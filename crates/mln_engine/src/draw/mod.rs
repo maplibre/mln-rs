@@ -58,6 +58,9 @@ pub(crate) mod vertex;
 pub(crate) mod vertex_attribute;
 pub(crate) mod vertices;
 
+use mln_gfx::gfx_types::AttributeDataType;
+use mln_gfx::shaders::program::Attribute;
+
 /// Binds again in `mesh` the vertices of its bucket's paint values that
 /// `refresh` makes, where `changes` says feature state rewrote them: a
 /// layer's [`prepare`](crate::layer::Layer::prepare) calls it with what its
@@ -74,6 +77,10 @@ pub fn refresh_paint_attributes(
         mesh.set_paint(res, &paint);
     }
 }
+
+/// The attribute `pos`, a vertex's position: two 16-bit integers, in tile
+/// units for a vertex of a tile.
+pub const POS: Attribute = Attribute::new("pos", AttributeDataType::Short2);
 
 pub use crate::draw::after_gpu::{AfterGpu, GpuEnd};
 pub use crate::draw::draws::{Depth, Draw, Draws, Group, LayerFrame, LendAt, Lent};
