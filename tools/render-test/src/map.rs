@@ -358,13 +358,13 @@ fn engine_camera(camera: &CameraOptions) -> mln_engine::camera::CameraOptions {
     }
 }
 
-/// The selector of a feature state operation: its feature, unless the id is
-/// empty.
+/// The selector of a feature state operation: its feature, if it names one.
+/// An empty id is a feature's id like any other.
 fn selector(source_id: &str, source_layer: Option<&str>, feature_id: Option<&str>) -> FeatureStateSelector {
     FeatureStateSelector {
         source_id: source_id.to_owned(),
         source_layer_id: source_layer.map(str::to_owned),
-        feature_id: feature_id.filter(|id| !id.is_empty()).map(|id| Identifier::String(id.to_owned())),
+        feature_id: feature_id.map(|id| Identifier::String(id.to_owned())),
         state_key: None,
     }
 }
