@@ -900,7 +900,7 @@ impl TestRunner {
                         return;
                     }
                     Err(panic) => {
-                        ctx.metadata.error_message = format!("Creating the map panicked: {}", panic_message(&panic));
+                        ctx.metadata.error_message = panic_error_message("Creating the map panicked", &panic);
                         ctx.metadata.render_errored += 1;
                         return;
                     }

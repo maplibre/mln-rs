@@ -240,6 +240,7 @@ impl Impl {
         let runtime = Runtime::with_registry(&RuntimeOptions::default(), Arc::clone(registry))
             .map_err(|e| format!("a runtime: {}", e.message))?;
         mln_runtime::testing::set_tile_worker_codec(&runtime, impl_options.tile_worker_codec);
+        watchdog::doing(Some("while setting the runtime's resource provider"));
         wait(runtime.set_resource_provider(Provider { file_source: Arc::clone(&file_source) }))
             .map_err(|e| e.message)?;
         let options = MapOptions {
@@ -260,6 +261,7 @@ impl Impl {
             local_ideographs: false,
             ..MapOptions::default()
         };
+        watchdog::doing(Some("while creating the map"));
         let (map, created) = runtime.create_map(options).map_err(|e| e.message)?;
         wait(Ok(created)).map_err(|e| format!("a map: {}", e.message))?;
         let target = RenderTarget::Offscreen { size: metadata.size, device: Some(device.clone()) };
@@ -278,12 +280,15 @@ impl Impl {
         let (session, attached) = map.attach(target, attach).map_err(|e| e.message)?;
         let work = session.take_driver_work().map_err(|e| e.message)?;
         let driven = Driven { work, woken, signal };
+        watchdog::doing(Some("while attaching the map's render session"));
         driven.wait(Ok(attached)).map_err(|e| format!("a render session: {}", e.message))?;
         if let Some(max_pitch) = metadata.max_pitch {
+            watchdog::doing(Some("while setting the map's bounds"));
             driven
                 .wait(map.set_bounds(BoundOptions { max_pitch: Some(f64::from(max_pitch)), ..Default::default() }))
                 .map_err(|e| e.message)?;
         }
+        watchdog::doing(None);
         Ok(Impl { session, driven, map, runtime, file_source, pixel_ratio: metadata.pixel_ratio, style_error: None })
     }
 

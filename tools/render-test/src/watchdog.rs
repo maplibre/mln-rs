@@ -16,18 +16,33 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TestTimedOut {
     pub(crate) limit: Duration,
+    /// What the test was doing, if it said ([`doing`]).
+    pub(crate) during: Option<&'static str>,
 }
 
 impl TestTimedOut {
     #[must_use]
     pub(crate) fn message(&self) -> String {
-        format!("Test timed out after {} s (--timeout)", self.limit.as_secs_f64())
+        let limit = self.limit.as_secs_f64();
+        match self.during {
+            Some(during) => format!("Test timed out after {limit} s (--timeout) {during}"),
+            None => format!("Test timed out after {limit} s (--timeout)"),
+        }
     }
 }
 
 thread_local! {
     /// The deadline of the test that this thread runs, and its limit.
     static DEADLINE: Cell<Option<(Instant, Duration)>> = const { Cell::new(None) };
+    /// What the test on this thread is doing, which a timeout reports.
+    static DOING: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+/// Says what the test on this thread does until the next call, such as
+/// `"while creating the map"`, for the message of a timeout meanwhile.
+/// `None` says nothing.
+pub(crate) fn doing(what: Option<&'static str>) {
+    DOING.set(what);
 }
 
 /// The per-test limit.
@@ -46,6 +61,7 @@ impl Watchdog {
     #[must_use]
     pub(crate) fn arm(&self) -> WatchdogGuard {
         DEADLINE.set(Some((Instant::now() + self.limit, self.limit)));
+        DOING.set(None);
         WatchdogGuard(())
     }
 }
@@ -75,7 +91,7 @@ fn check(deadline: Option<(Instant, Duration)>) {
         && Instant::now() >= at
     {
         // resume_unwind: no panic-hook message; the runner reports it.
-        std::panic::resume_unwind(Box::new(TestTimedOut { limit }));
+        std::panic::resume_unwind(Box::new(TestTimedOut { limit, during: DOING.get() }));
     }
 }
 
