@@ -62,19 +62,22 @@ web_bind() {
                     opt_flags+=("$flag")
                 fi
             done
+            # Keep target_features on pass 1 so pass 2 reads only the module's
+            # actual features (avoiding --all-features, which enables
+            # experimental encodings such as compact-imports).
             wasm-opt -Oz --converge --one-caller-inline-max-function-size=20 --zero-filled-memory --low-memory-unused \
-                --strip-producers --strip-target-features "${opt_flags[@]}" "$out/${crate}_bg.wasm" -o "$out/${crate}_bg.wasm"
+                --strip-producers "${opt_flags[@]}" "$out/${crate}_bg.wasm" -o "$out/${crate}_bg.wasm"
             mkdir -p "$MLN_WASM_KEEP_NAMES_DIR"
             local named="${crate}_bg.wasm"
             case "$out" in
                 */webgl) named="${crate}_webgl_bg.wasm" ;;
                 */gl) named="${crate}_gl_bg.wasm" ;;
             esac
-            cp "$out/${crate}_bg.wasm" "$MLN_WASM_KEEP_NAMES_DIR/$named"
+            wasm-opt --strip-target-features -g "$out/${crate}_bg.wasm" -o "$MLN_WASM_KEEP_NAMES_DIR/$named"
             if [[ "$stripped" == true ]]; then
-                # Pass 1 stripped target_features, so pass --all-features for
-                # wasm-opt's validator to accept reference-types/multi-table.
-                wasm-opt --all-features --strip-debug "$out/${crate}_bg.wasm" -o "$out/${crate}_bg.wasm"
+                wasm-opt --strip-target-features --strip-debug "$out/${crate}_bg.wasm" -o "$out/${crate}_bg.wasm"
+            else
+                wasm-opt --strip-target-features -g "$out/${crate}_bg.wasm" -o "$out/${crate}_bg.wasm"
             fi
         else
             wasm-opt -Oz --converge --one-caller-inline-max-function-size=20 --zero-filled-memory --low-memory-unused \
