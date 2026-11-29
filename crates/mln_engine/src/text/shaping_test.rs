@@ -198,11 +198,14 @@ fn zwsp() {
     }
 
     // 2 lines at a maximum width of 0: no empty line before leading
-    // whitespace
+    // whitespace, or whitespace after a newline
     // 中
     // 中
     {
         let string = TaggedString::new(u(" 中中"), section_options.clone());
+        let shaping = test_get_shaping(&string, 0);
+        assert_eq!(shaping.lines.len(), 2);
+        let string = TaggedString::new(u("中\n 中"), section_options.clone());
         let shaping = test_get_shaping(&string, 0);
         assert_eq!(shaping.lines.len(), 2);
     }
