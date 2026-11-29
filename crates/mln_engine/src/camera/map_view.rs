@@ -68,9 +68,10 @@ impl LogicalExtent {
     }
 
     /// The size in physical pixels of a target with this extent: each
-    /// dimension times the scale factor, rounded to the nearest pixel, and at
-    /// least one. `None` for an empty size, a scale factor that isn't finite
-    /// and positive, or a dimension too large for `u32`.
+    /// dimension times the scale factor, rounded to the nearest pixel, so a
+    /// dimension under half a pixel has none. `None` for an empty size, a
+    /// scale factor that isn't finite and positive, or a dimension too large
+    /// for `u32`.
     ///
     /// A host that fits its surface or view to the map's target sizes it by
     /// this, so that the two agree to the pixel. Rounding keeps a product a
@@ -82,7 +83,7 @@ impl LogicalExtent {
             return None;
         }
         let physical = |logical: u32| {
-            let pixels = (f64::from(logical) * self.scale_factor).round().max(1.0);
+            let pixels = (f64::from(logical) * self.scale_factor).round();
             (pixels <= f64::from(u32::MAX)).then_some(pixels as u32)
         };
         Some(Size::new(physical(self.size.width)?, physical(self.size.height)?))
@@ -250,7 +251,7 @@ mod tests {
         assert_eq!(physical(870, 615, five_thirds), Some(Size::new(1450, 1025)));
         assert_eq!(physical(871, 616, five_thirds), Some(Size::new(1452, 1027)));
         assert_eq!(physical(410, 731, 2.625), Some(Size::new(1076, 1919)));
-        assert_eq!(physical(1, 3, 0.25), Some(Size::new(1, 1)));
+        assert_eq!(physical(1, 3, 0.25), Some(Size::new(0, 1)));
         assert_eq!(physical(u32::MAX, 1, 1.0), Some(Size::new(u32::MAX, 1)));
         assert_eq!(physical(0x8000_0000, 1, 2.0), None);
         assert_eq!(physical(0, 1, 1.0), None);

@@ -1056,7 +1056,8 @@ typedef struct mln_render_target {
  * Computes the size in pixels of a target with a logical size and scale factor.
  *
  * This is the size at which the library draws a surface or exported target of
- * `extent`.
+ * `extent`. A dimension is zero for a target too small to cover a pixel, which
+ * the library draws no frames into.
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the scaled size doesn't fit in `uint32_t`.

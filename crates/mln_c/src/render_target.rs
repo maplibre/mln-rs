@@ -1214,7 +1214,7 @@ mod tests {
         assert_eq!(call(3, 5, 1.5), (MLN_STATUS_OK, 5, 8));
         // Android's 2.625 density: 1076.25 and 1918.875 pixels.
         assert_eq!(call(410, 731, 2.625), (MLN_STATUS_OK, 1076, 1919));
-        assert_eq!(call(1, 3, 0.25), (MLN_STATUS_OK, 1, 1));
+        assert_eq!(call(1, 3, 0.25), (MLN_STATUS_OK, 0, 1));
         assert_eq!(call(u32::MAX, 1, 1.0), (MLN_STATUS_OK, u32::MAX, 1));
         // A failed call leaves the outputs alone.
         assert_eq!(call(0x8000_0000, 1, 2.0), (MLN_STATUS_INVALID_ARGUMENT, 7, 7));
