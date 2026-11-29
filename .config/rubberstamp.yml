@@ -31,9 +31,8 @@ ci:
     FreeBSD cross-compilation or platform code for `freebsd`, OpenHarmony or
     HarmonyOS platform code for `ohos`, the test packages for AWS Device Farm's
     phones for `android-device-farm` and `ios-device-farm`, browser builds or
-    rendered web output for `web`, performance-sensitive runtime or rendering
-    hot paths for `bench`, or Cargo manifests and file
-    additions/deletions/renames for `package`.
+    rendered web output for `web`, benchmarks for `bench`, or Cargo manifests
+    and file additions/deletions/renames for `package`.
 
     Changing a job's definition in `.github/workflows/ci.yml`,
     `tools/ci/jobs.json`, or `.github/actions/setup-ci-deps/` puts the units
@@ -216,18 +215,43 @@ ci:
           then: apply
     bench:
       covers: >-
-        Deterministic count-based benchmarks (`mln-bench`) measuring CPU
-        instructions, heap allocations, peak and retained memory, draw calls,
-        GPU pipeline counts, and simulated network loading against `main`.
-        Needed for changes to hot paths (style parsing or evaluation, vector or
-        MLT or GeoJSON decoding, text shaping, tile layout, symbol placement,
-        rendering, shaders, caching, networking, worker codec), explicit `perf`
-        changes, or `tools/bench/**`. Docs, test-only edits, CI/tooling, cold
-        error paths, or small fixes that cannot affect runtime work do not need
-        it.
+        Runs `mln-bench` on Linux x64 (WebGPU on lavapipe) and reports
+        deterministic count changes against `main`.
       rules:
         - if:
             files:
               - tools/bench/**
               - crates/*/src/bench.rs
           then: apply
+        - if:
+            ask:
+              question:
+                Does this pull request aim to improve runtime performance?
+              threshold: 0.65
+          then: apply
+        - if:
+            ask:
+              question: Does this pull request aim to reduce memory usage?
+              threshold: 0.65
+          then: apply
+        - if:
+            ask:
+              question: Does this diff change the work done per rendered frame?
+              threshold: 0.7
+          unless:
+            ask:
+              question:
+                Are the runtime changes limited to cold paths that rarely run?
+              threshold: 0.5
+          then: apply
+        - if:
+            ask:
+              question: Does this diff change the work done per loaded tile?
+              threshold: 0.7
+          unless:
+            ask:
+              question:
+                Are the runtime changes limited to cold paths that rarely run?
+              threshold: 0.5
+          then: apply
+      otherwise: skip
