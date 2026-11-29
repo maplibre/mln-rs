@@ -192,6 +192,18 @@ jobs:
             target/tmp/render_tests*
           if-no-files-found: ignore
 
+      - name: Record diff for patch coverage
+        if: >-
+          ${{ !cancelled() && matrix.coverage == 'true' && github.event_name ==
+          'pull_request' }}
+        run: |
+          if [[ -f target/llvm-cov/lcov.info ]]; then
+            base=$(git log -1 --format=%P HEAD | awk '{print $1}')
+            if [[ -n "$base" ]] && git fetch --no-tags --depth=1 origin "$base" 2>/dev/null; then
+              git diff --unified=0 "$base" HEAD > target/llvm-cov/pr.diff || true
+            fi
+          fi
+
       - name: Upload coverage for the PR comment
         if: >-
           ${{ !cancelled() && matrix.coverage == 'true' && github.event_name ==
@@ -199,7 +211,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-report-lcov-test-${{ matrix.os }}-${{ matrix.backend }}
-          path: target/llvm-cov/lcov.info
+          path: |
+            target/llvm-cov/lcov.info
+            target/llvm-cov/pr.diff
           retention-days: 1
           if-no-files-found: ignore
 
@@ -293,6 +307,18 @@ jobs:
             target/tmp/render_tests*
           if-no-files-found: ignore
 
+      - name: Record diff for patch coverage
+        if: >-
+          ${{ !cancelled() && matrix.coverage == 'true' && github.event_name ==
+          'pull_request' }}
+        run: |
+          if [[ -f target/llvm-cov/lcov.info ]]; then
+            base=$(git log -1 --format=%P HEAD | awk '{print $1}')
+            if [[ -n "$base" ]] && git fetch --no-tags --depth=1 origin "$base" 2>/dev/null; then
+              git diff --unified=0 "$base" HEAD > target/llvm-cov/pr.diff || true
+            fi
+          fi
+
       - name: Upload coverage for the PR comment
         if: >-
           ${{ !cancelled() && matrix.coverage == 'true' && github.event_name ==
@@ -300,7 +326,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-report-lcov-backend-${{ matrix.os }}-${{ matrix.backend }}
-          path: target/llvm-cov/lcov.info
+          path: |
+            target/llvm-cov/lcov.info
+            target/llvm-cov/pr.diff
           retention-days: 1
           if-no-files-found: ignore
 

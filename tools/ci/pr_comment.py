@@ -180,29 +180,66 @@ def parse_patch_added_lines(patch: str) -> set[int]:
     return added
 
 
-def compute_patch_coverage(
-    changed_files: list[dict], lcov: dict[str, dict[int, int]]
+def parse_unified_diff_added_lines(diff_text: str) -> dict[str, set[int]]:
+    """Parse a multi-file `git diff` into {repo_relative_path: {added_line_numbers}}."""
+    added_by_file: dict[str, set[int]] = {}
+    current_path: str | None = None
+    new_line = 0
+    in_hunk = False
+    for line in diff_text.splitlines():
+        if line.startswith("diff --git "):
+            current_path = None
+            in_hunk = False
+            continue
+        if line.startswith("+++ "):
+            target = line[4:].strip()
+            if target == "/dev/null":
+                current_path = None
+            else:
+                if target.startswith("b/"):
+                    target = target[2:]
+                if target.startswith('"') and target.endswith('"'):
+                    target = target[1:-1]
+                target = target.lstrip("/")
+                if ".." not in pathlib.PurePosixPath(target).parts:
+                    current_path = target
+                else:
+                    current_path = None
+            in_hunk = False
+            continue
+        match = HUNK_RE.match(line)
+        if match and current_path is not None:
+            new_line = int(match.group(1))
+            in_hunk = True
+            continue
+        if not in_hunk or current_path is None:
+            continue
+        if line.startswith("+") and not line.startswith("+++"):
+            added_by_file.setdefault(current_path, set()).add(new_line)
+            new_line += 1
+        elif line.startswith("-") and not line.startswith("---"):
+            continue
+        elif line.startswith("\\"):
+            continue
+        else:
+            new_line += 1
+    return added_by_file
+
+
+def compute_patch_coverage_from_added(
+    added_by_file: dict[str, set[int]],
+    lcov: dict[str, dict[int, int]],
+    *,
+    truncated_files: list[str] | None = None,
 ) -> PatchCoverage:
-    """Intersect changed PR lines with LCOV coverable lines."""
+    """Intersect {path: {added_line_numbers}} with LCOV coverable lines."""
     covered = 0
     coverable = 0
     missed_by_file: dict[str, list[int]] = {}
-    truncated_files: list[str] = []
-
-    for entry in changed_files:
-        if entry.get("status") == "removed":
-            continue
-        filename = entry.get("filename")
-        if not isinstance(filename, str):
-            continue
+    for filename, added in added_by_file.items():
         file_cov = lcov.get(filename)
         if not file_cov:
             continue
-        patch = entry.get("patch")
-        if not isinstance(patch, str):
-            truncated_files.append(filename)
-            continue
-        added = parse_patch_added_lines(patch)
         missed: list[int] = []
         for lineno in sorted(added):
             hits = file_cov.get(lineno)
@@ -215,12 +252,37 @@ def compute_patch_coverage(
                 missed.append(lineno)
         if missed:
             missed_by_file[filename] = missed
-
     return PatchCoverage(
         covered=covered,
         coverable=coverable,
         missed_by_file=missed_by_file,
-        truncated_files=sorted(truncated_files),
+        truncated_files=sorted(truncated_files or []),
+    )
+
+
+def compute_patch_coverage(
+    changed_files: list[dict], lcov: dict[str, dict[int, int]]
+) -> PatchCoverage:
+    """Intersect changed PR lines from GitHub's pulls/files API with LCOV coverable lines."""
+    added_by_file: dict[str, set[int]] = {}
+    truncated_files: list[str] = []
+
+    for entry in changed_files:
+        if entry.get("status") == "removed":
+            continue
+        filename = entry.get("filename")
+        if not isinstance(filename, str):
+            continue
+        if filename not in lcov:
+            continue
+        patch = entry.get("patch")
+        if not isinstance(patch, str):
+            truncated_files.append(filename)
+            continue
+        added_by_file[filename] = parse_patch_added_lines(patch)
+
+    return compute_patch_coverage_from_added(
+        added_by_file, lcov, truncated_files=truncated_files
     )
 
 
@@ -523,6 +585,17 @@ def upsert_comment(repo: str, pr_number: int, body: str) -> None:
         )
 
 
+def pr_still_matches_head(repo: str, pr_number: int, head_sha: str) -> bool:
+    """Re-fetch the PR immediately before publishing to guard against newer pushes."""
+    live = gh_api_json(f"repos/{repo}/pulls/{pr_number}")
+    if not isinstance(live, dict):
+        return False
+    return (
+        live.get("state") == "open"
+        and (live.get("head") or {}).get("sha") == head_sha
+    )
+
+
 def update_pr_comment(repo: str, run_id: str) -> None:
     run = gh_api_json(f"repos/{repo}/actions/runs/{run_id}")
     assert isinstance(run, dict)
@@ -547,6 +620,7 @@ def update_pr_comment(repo: str, run_id: str) -> None:
     artifacts = list_run_artifacts(repo, run_id)
     preview: PreviewInfo | None = None
     lcov_datasets: list[dict[str, dict[int, int]]] = []
+    tested_diff: str | None = None
 
     with tempfile.TemporaryDirectory() as tmp:
         workdir = pathlib.Path(tmp)
@@ -562,16 +636,25 @@ def update_pr_comment(repo: str, run_id: str) -> None:
                         lcov_datasets.append(
                             parse_lcov(path.read_text(errors="replace"), repo_name=repo_name)
                         )
+                    elif path.name == "pr.diff" and tested_diff is None:
+                        tested_diff = path.read_text(errors="replace")
 
     coverage: PatchCoverage | None = None
     if lcov_datasets:
         merged = merge_lcov(lcov_datasets)
-        file_pages = gh_api_json(
-            f"repos/{repo}/pulls/{pr_number}/files?per_page=100", paginate=True
-        )
-        assert isinstance(file_pages, list)
-        changed_files = [entry for page in file_pages for entry in page]
-        coverage = compute_patch_coverage(changed_files, merged)
+        if tested_diff is not None:
+            # Recorded from the exact synthetic merge commit that lcov.info
+            # measured, keeping line numbers aligned even when base moved.
+            coverage = compute_patch_coverage_from_added(
+                parse_unified_diff_added_lines(tested_diff), merged
+            )
+        else:
+            file_pages = gh_api_json(
+                f"repos/{repo}/pulls/{pr_number}/files?per_page=100", paginate=True
+            )
+            assert isinstance(file_pages, list)
+            changed_files = [entry for page in file_pages for entry in page]
+            coverage = compute_patch_coverage(changed_files, merged)
 
     report = ReportData(
         repository=repo,
@@ -585,6 +668,10 @@ def update_pr_comment(repo: str, run_id: str) -> None:
     body = render_comment(report)
     if body is None:
         print("No CI report sections produced; skipping comment.")
+        return
+
+    if not pr_still_matches_head(repo, pr_number, head_sha):
+        print(f"PR #{pr_number} moved past {head_sha} while building report; skipping.")
         return
 
     upsert_comment(repo, pr_number, body)

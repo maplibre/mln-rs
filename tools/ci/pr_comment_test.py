@@ -8,17 +8,22 @@ import tempfile
 import unittest
 import zipfile
 
+from unittest import mock
+
 from tools.ci.pr_comment import (
     MARKER,
     PatchCoverage,
     PreviewInfo,
     ReportData,
     compute_patch_coverage,
+    compute_patch_coverage_from_added,
     format_line_ranges,
     merge_lcov,
     normalize_source_path,
     parse_lcov,
     parse_patch_added_lines,
+    parse_unified_diff_added_lines,
+    pr_still_matches_head,
     render_comment,
     safe_extract_zip,
     sanitize_preview_url,
@@ -212,6 +217,50 @@ class SanitizeAndRenderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):
                 safe_extract_zip(buf.getvalue(), pathlib.Path(tmp))
+
+    def test_parse_unified_diff_added_lines_and_coverage(self) -> None:
+        diff_text = "\n".join(
+            [
+                "diff --git a/crates/mln_engine/src/a.rs b/crates/mln_engine/src/a.rs",
+                "--- a/crates/mln_engine/src/a.rs",
+                "+++ b/crates/mln_engine/src/a.rs",
+                "@@ -20,0 +25,2 @@",
+                "+let x = 1;",
+                "+let y = 2;",
+                "diff --git a/crates/mln_engine/src/deleted.rs b/crates/mln_engine/src/deleted.rs",
+                "--- a/crates/mln_engine/src/deleted.rs",
+                "+++ /dev/null",
+                "@@ -1,2 +0,0 @@",
+                "-old1",
+                "-old2",
+                "diff --git a/../escape.rs b/../escape.rs",
+                "--- a/../escape.rs",
+                "+++ b/../escape.rs",
+                "@@ -1,0 +1,1 @@",
+                "+bad",
+            ]
+        )
+        added = parse_unified_diff_added_lines(diff_text)
+        self.assertEqual(added, {"crates/mln_engine/src/a.rs": {25, 26}})
+        cov = compute_patch_coverage_from_added(
+            added, {"crates/mln_engine/src/a.rs": {25: 1, 26: 0}}
+        )
+        self.assertEqual(cov.covered, 1)
+        self.assertEqual(cov.coverable, 2)
+        self.assertEqual(cov.missed_by_file, {"crates/mln_engine/src/a.rs": [26]})
+
+    def test_pr_still_matches_head(self) -> None:
+        with mock.patch(
+            "tools.ci.pr_comment.gh_api_json",
+            return_value={"state": "open", "head": {"sha": "abc"}},
+        ):
+            self.assertTrue(pr_still_matches_head("maplibre/mln-rs", 1, "abc"))
+            self.assertFalse(pr_still_matches_head("maplibre/mln-rs", 1, "def"))
+        with mock.patch(
+            "tools.ci.pr_comment.gh_api_json",
+            return_value={"state": "closed", "head": {"sha": "abc"}},
+        ):
+            self.assertFalse(pr_still_matches_head("maplibre/mln-rs", 1, "abc"))
 
 
 if __name__ == "__main__":
