@@ -710,6 +710,12 @@ jobs:
       - name: Enable perf counters when permitted
         run: sudo sysctl -w kernel.perf_event_paranoid=1 2>/dev/null || true
 
+      - name: Run benchmarks
+        if: github.event_name == 'workflow_dispatch'
+        run: >-
+          cargo run -q --profile benchmark --config tools/bench/profile.toml -p
+          mln-rs-bench -- run
+
       - name: Record main benchmark baseline
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: >-
