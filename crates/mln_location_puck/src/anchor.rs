@@ -123,6 +123,7 @@ pub(crate) fn to_screen(view: &View, tile: UnwrappedTileID, point: [f64; 2], hei
 
 #[cfg(test)]
 mod tests {
+    use approx::{abs_diff_eq, assert_abs_diff_eq};
     use mln_engine::camera::TransformState;
     use mln_style::size::Size;
     use mln_style::types::{ProjectionDefinition, ProjectionType};
@@ -150,10 +151,8 @@ mod tests {
     }
 
     fn assert_near(expected: ScreenCoordinate, actual: ScreenCoordinate) {
-        assert!(
-            (expected.x - actual.x).abs() < 1e-6 && (expected.y - actual.y).abs() < 1e-6,
-            "{expected:?} {actual:?}"
-        );
+        assert_abs_diff_eq!(expected.x, actual.x, epsilon = 1e-6);
+        assert_abs_diff_eq!(expected.y, actual.y, epsilon = 1e-6);
     }
 
     #[test]
@@ -185,10 +184,10 @@ mod tests {
             assert_near(screen(view, copy), to_screen(view, anchor.tile, anchor.point, 0.0).unwrap());
         }
         let expected = 8.0 * f64::from(EXTENT) / (M2PI * EARTH_RADIUS_M * 12f64.to_radians().cos());
-        assert!((anchors[1].tile_units_per_meter - expected).abs() < 1e-9);
-        assert!((anchors[1].distance - view.camera_to_center_distance()).abs() < 1.0);
+        assert_abs_diff_eq!(anchors[1].tile_units_per_meter, expected, epsilon = 1e-9);
+        assert_abs_diff_eq!(anchors[1].distance, view.camera_to_center_distance(), epsilon = 1.0);
         let tile_units = f64::from(anchors[1].tile.pixels_to_tile_units(1.0, view.zoom() as f32));
-        assert!((anchors[1].pixels_to_tile_units - tile_units).abs() < 1e-4);
+        assert_abs_diff_eq!(anchors[1].pixels_to_tile_units, tile_units, epsilon = 1e-4);
     }
 
     #[test]
@@ -233,7 +232,7 @@ mod tests {
             let from = to_screen(view, anchor.tile, anchor.point, 0.0).unwrap();
             let to = to_screen(view, anchor.tile, east, 0.0).unwrap();
             let length = (to.x - from.x).hypot(to.y - from.y);
-            assert!((length - 10.0).abs() < 0.1, "{latitude}: {length}");
+            assert!(abs_diff_eq!(length, 10.0, epsilon = 0.1), "{latitude}: {length}");
         }
     }
 }

@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use approx::abs_diff_eq;
 use glam::DVec2;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 
@@ -117,7 +118,8 @@ fn lower_half() -> impl Iterator<Item = ScreenCoordinate> {
 
 fn assert_same_pixel(expected: ScreenCoordinate, actual: ScreenCoordinate, tolerance: f64, what: &str) {
     assert!(
-        (expected.x - actual.x).abs() <= tolerance && (expected.y - actual.y).abs() <= tolerance,
+        abs_diff_eq!(expected.x, actual.x, epsilon = tolerance)
+            && abs_diff_eq!(expected.y, actual.y, epsilon = tolerance),
         "{what}: {actual:?}, not {expected:?}"
     );
 }

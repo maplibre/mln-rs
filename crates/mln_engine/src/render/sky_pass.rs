@@ -174,6 +174,7 @@ impl SkyPass {
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
     use mln_style::geo::LatLng;
     use mln_style::property::evaluated::Evaluated;
     use mln_style::types::Position;
@@ -198,9 +199,7 @@ mod tests {
     }
 
     fn assert_sun(expected: [f32; 3], sun: [f32; 4]) {
-        for (expected, actual) in expected.iter().zip(sun) {
-            assert!((expected - actual).abs() < 1e-5, "expected {expected:?}, got {sun:?}");
-        }
+        assert_abs_diff_eq!(expected[..], sun[..3], epsilon = 1e-5);
     }
 
     // In the globe's frame +x points to 0°N 90°E, +y to the North Pole and

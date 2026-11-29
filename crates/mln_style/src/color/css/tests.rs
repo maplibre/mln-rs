@@ -3,6 +3,8 @@
 // values" mocks hslToRgb to see the parsed hue, saturation and lightness;
 // here it converts the expected ones with `hsl_to_srgb` instead.
 
+use approx::abs_diff_eq;
+
 use super::*;
 
 /// The tolerance of `toEqual`, which compares JS doubles that Rust's f64
@@ -20,7 +22,7 @@ fn rgba(text: &str) -> Option<[f64; 4]> {
 }
 
 fn within(actual: [f64; 4], expected: [f64; 4], tolerance: f64) -> bool {
-    actual.iter().zip(expected).all(|(actual, expected)| (actual - expected).abs() <= tolerance)
+    abs_diff_eq!(&actual[..], &expected[..], epsilon = tolerance)
 }
 
 #[track_caller]
@@ -324,7 +326,10 @@ fn hsl_functions_should_parse_valid_hsl_values_and_convert_to_rgb() {
     let actual = rgba(text);
     assert!(
         actual.is_some_and(|[r, g, b, alpha]| {
-            (r - 0.63).abs() <= CLOSE_TO && (g - 0.3).abs() <= CLOSE_TO && (b - 0.9).abs() <= EXACT && alpha == 1.0
+            abs_diff_eq!(r, 0.63, epsilon = CLOSE_TO)
+                && abs_diff_eq!(g, 0.3, epsilon = CLOSE_TO)
+                && abs_diff_eq!(b, 0.9, epsilon = EXACT)
+                && alpha == 1.0
         }),
         "{text}: expected [~0.63, ~0.3, 0.9, 1], got {actual:?}"
     );

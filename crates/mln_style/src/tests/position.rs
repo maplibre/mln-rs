@@ -1,10 +1,11 @@
-use crate::tests::assert_near;
+use approx::assert_abs_diff_eq;
+
 use crate::types::Position;
 
 #[track_caller]
 fn expect_array_eq(got: [f32; 3], expected: [f32; 3]) {
     for i in 0..3 {
-        assert_near(f64::from(got[i]), f64::from(expected[i]), 0.00001);
+        assert_abs_diff_eq!(f64::from(got[i]), f64::from(expected[i]), epsilon = 0.00001);
     }
 }
 

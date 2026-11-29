@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use approx::{abs_diff_eq, assert_abs_diff_eq};
 use glam::DVec2;
 use mln_style::Edit;
 use mln_style::geo::{LatLng, WrapMode};
@@ -195,7 +196,7 @@ pub(super) fn world(location: &LatLng) -> DVec2 {
 }
 
 pub(super) fn assert_near(expected: f64, actual: f64, tolerance: f64, what: &str) {
-    assert!((expected - actual).abs() <= tolerance, "{what}: {actual}, not {expected}");
+    assert!(abs_diff_eq!(expected, actual, epsilon = tolerance), "{what}: {actual}, not {expected}");
 }
 
 /// Hands `event` to the map as its renderer would, and has the map handle it.
@@ -276,12 +277,12 @@ fn a_camera_at_rest_stands_on_the_ground_and_a_moving_one_holds() {
     });
     report(&mut map, ground_event(&flat(Some(800.0), 700.0)));
     let (altitude, floor) = self::ground(&map);
-    assert!((altitude - 500.0).abs() < 1e-6, "{altitude}");
+    assert_abs_diff_eq!(altitude, 500.0, epsilon = 1e-6);
     assert_eq!(Some(700.0), floor);
 
     map.cancel_transitions();
     let (altitude, _) = self::ground(&map);
-    assert!((altitude - 800.0).abs() < 1e-6, "{altitude}");
+    assert_abs_diff_eq!(altitude, 800.0, epsilon = 1e-6);
 }
 
 /// The terrain moves a camera at rest without camera events, whatever moves
@@ -360,7 +361,7 @@ fn an_unclamped_center_keeps_its_altitude() {
     map.jump_to(&CameraOptions { center_altitude: Some(2000.0), ..Default::default() });
     report(&mut map, ground_event(&flat(Some(500.0), 300.0)));
     let (altitude, floor) = ground(&map);
-    assert!((altitude - 2000.0).abs() < 1e-6, "{altitude}");
+    assert_abs_diff_eq!(altitude, 2000.0, epsilon = 1e-6);
     assert_eq!(Some(300.0), floor);
 
     // Clamping it again stands it on the ground.
@@ -403,7 +404,7 @@ fn the_camera_returns_to_sea_level_once_terrain_stops() {
     map.set_center_clamped_to_ground(true);
     map.trigger_repaint();
     let (altitude, _) = ground(&map);
-    assert!((altitude - 100.0).abs() < 1e-6, "{altitude}");
+    assert_abs_diff_eq!(altitude, 100.0, epsilon = 1e-6);
 }
 
 /// A still map that waits for no still image publishes no update, but its
@@ -569,7 +570,7 @@ fn a_pitch_animation_eases_onto_ground_that_lands() {
 
     map.cancel_transitions();
     let (altitude, _) = ground(&map);
-    assert!((altitude - 800.0).abs() < 1e-6, "{altitude}");
+    assert_abs_diff_eq!(altitude, 800.0, epsilon = 1e-6);
 }
 
 /// A jump that would put the eye below sea level before the renderer drew
