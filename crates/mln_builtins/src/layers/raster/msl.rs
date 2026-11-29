@@ -11,6 +11,8 @@ struct FragmentStage {
     float4 position [[position, invariant]];
     float3 pos0;
     float3 pos1;
+    // How much of the parent's image shows, and the fading opacity.
+    float2 fade;
 };
 
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
@@ -39,7 +41,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     // This is also the same value as the EXTENT we are using for our tile buffer pos coordinates,
     // so math for modifying either is consistent.
     const float2 pos0 = (((float2(vertx.texture_pos) / 8192.0) - 0.5) / props.buffer_scale ) + 0.5;
-    const float2 pos1 = (pos0 * props.scale_parent) + props.tl_parent;
+    const float2 pos1 = (pos0 * drawable.scale_parent) + drawable.tl_parent;
     // The texture coordinates weighted by the reciprocal of the
     // denominator, blended as the position is, interpolate projectively.
     const float weight = mix(1.0 / denominator, 1.0, props.image_warp.z);
@@ -48,6 +50,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .position    = position,
         .pos0        = float3(pos0 * weight, weight),
         .pos1        = float3(pos1 * weight, weight),
+        .fade        = float2(drawable.fade_t, drawable.fade_opacity),
     };
 }
 
@@ -61,8 +64,8 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     if (color1.a > 0.0) {
         color1.rgb = color1.rgb / color1.a;
     }
-    float4 color = mix(color0, color1, props.fade_t);
-    color.a *= props.opacity;
+    float4 color = mix(color0, color1, in.fade.x);
+    color.a *= props.opacity * in.fade.y;
     float3 rgb = color.rgb;
 
     // spin

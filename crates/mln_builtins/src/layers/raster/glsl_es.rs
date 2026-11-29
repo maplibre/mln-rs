@@ -5,6 +5,8 @@ use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource};
 pub(crate) const RASTER: GlslEsSource = GlslEsSource {
     vertex: r"out vec3 v_pos0;
 out vec3 v_pos1;
+// How much of the parent's image shows, and the fading opacity.
+out vec2 v_fade;
 
 void main() {
     // The vertices span the unit square, which the warp puts on the quad
@@ -34,10 +36,12 @@ void main() {
     float weight = mix(1.0 / denominator, 1.0, u_image_warp.z);
     v_pos0 = vec3(pos0 * weight, weight);
     v_pos1 = vec3(pos1 * weight, weight);
+    v_fade = vec2(u_fade_t, u_fade_opacity);
 }
 ",
     fragment: r"in highp vec3 v_pos0;
 in highp vec3 v_pos1;
+in vec2 v_fade;
 
 void main() {
 
@@ -50,8 +54,8 @@ void main() {
     if (color1.a > 0.0) {
         color1.rgb = color1.rgb / color1.a;
     }
-    vec4 color = mix(color0, color1, u_fade_t);
-    float alpha = color.a * u_opacity;
+    vec4 color = mix(color0, color1, v_fade.x);
+    float alpha = color.a * u_opacity * v_fade.y;
     vec3 rgb = color.rgb;
 
     // spin

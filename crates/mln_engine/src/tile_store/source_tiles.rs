@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use mln_style::collections::VecMap;
 use mln_style::crs::{WorldBox, WorldMapping};
@@ -14,6 +15,7 @@ use mln_style::layer::SourceKind;
 use mln_style::property::value::PropertyValue;
 use mln_style::range::Range;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
+use mln_style::time::Instant;
 use mln_style::{Source, constants};
 use smallvec::SmallVec;
 
@@ -125,11 +127,29 @@ struct Rendered {
     held_since: Option<u64>,
     /// Whether the tile draws a visible layer here.
     needs_rendering: bool,
+    /// How the tile fades, while it does.
+    fade: Option<TileFade>,
+}
+
+/// How a raster tile that an update renders fades, for the layers that fade
+/// tiles ([`Layer::tile_fade`](crate::layer::Layer::tile_fade)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TileFade {
+    /// The loaded tile above it, whose image it blends with: the tile it
+    /// fades in from, or out to. `None` for a tile that fades in over what
+    /// is under it.
+    pub(crate) parent: Option<OverscaledTileID>,
+    /// How long the fade has run at the update's time: since the tile first
+    /// showed, for one that fades in, or since the parent did.
+    pub(crate) elapsed: Duration,
+    /// Whether the tile fades in, rather than out to its parent, which
+    /// replaces it.
+    pub(crate) fade_in: bool,
 }
 
 impl Rendered {
     fn ideal(key: OverscaledTileID) -> Self {
-        Rendered { key, held_since: None, needs_rendering: false }
+        Rendered { key, held_since: None, needs_rendering: false, fade: None }
     }
 
     fn is_held(&self) -> bool {
@@ -144,6 +164,8 @@ pub(crate) struct RenderedTile<'a> {
     pub(crate) slot: usize,
     /// The entry is no longer ideal, and stays so that its symbols fade out.
     pub(crate) hold_for_fade: bool,
+    /// How the tile fades, while it does.
+    pub(crate) fade: Option<TileFade>,
 }
 
 pub(crate) struct SourceTiles {
@@ -255,6 +277,66 @@ impl CoverContext<'_, '_, '_> {
 
     fn in_cover(&self, key: &OverscaledTileID) -> bool {
         self.source.tiles.get(key).is_some_and(|slot| !slot.place.is_cached())
+    }
+
+    /// Fades the rendered tiles that first showed less than `duration`
+    /// before `now` in, each from its nearest loaded parent, which stays
+    /// loaded for it, or from nothing. A tile rendered before that one of
+    /// them now covers stays rendered, fading out to it, while it fades in.
+    fn fade_tiles(&mut self, now: Instant, duration: Duration) {
+        let rendered: Vec<(UnwrappedTileID, OverscaledTileID)> =
+            self.source.rendered.iter().map(|(id, entry)| (*id, entry.key)).collect();
+        for (id, key) in rendered {
+            let Some(shown_since) = self.tile(&key).and_then(|tile| tile.shown_since) else {
+                continue;
+            };
+            let elapsed = now.saturating_duration_since(shown_since);
+            if elapsed >= duration {
+                continue;
+            }
+            let parent = self.keep_loaded_parent(&key);
+            if let Some(entry) = self.source.rendered.get_mut(&id) {
+                entry.fade = Some(TileFade { parent, elapsed, fade_in: true });
+            }
+        }
+
+        let previously: Vec<(UnwrappedTileID, OverscaledTileID)> =
+            self.previously_rendered.iter().map(|(id, entry)| (*id, entry.key)).collect();
+        for (id, key) in previously {
+            if self.source.rendered.contains_key(&id) || !self.is_renderable(&key) {
+                continue;
+            }
+            let Some((parent, fade)) = self.rendered_above(&id).filter(|(_, fade)| fade.fade_in) else {
+                continue;
+            };
+            // Optional, so that it requests nothing.
+            self.retain_tile(&key, TileNecessity::Optional);
+            let fade = TileFade { parent: Some(parent), elapsed: fade.elapsed, fade_in: false };
+            self.source.rendered.insert(id, Rendered { fade: Some(fade), ..Rendered::ideal(key) });
+        }
+    }
+
+    /// The nearest loaded tile above `key`, in the cover or the cache, which
+    /// stays in the cover for this update; `None` if there is none, or the
+    /// cache can't give it back.
+    fn keep_loaded_parent(&mut self, key: &OverscaledTileID) -> Option<OverscaledTileID> {
+        let parent = (0..key.overscaled_z).rev().map(|z| key.scaled_to(z)).find(|parent| self.is_renderable(parent))?;
+        if !self.in_cover(&parent) && !self.source.cache_pop(&parent, self.ctx) {
+            return None;
+        }
+        // Optional, so that it requests nothing.
+        self.retain_tile(&parent, TileNecessity::Optional);
+        Some(parent)
+    }
+
+    /// The nearest tile above `id` that the update renders, with its fade,
+    /// if it has one.
+    fn rendered_above(&self, id: &UnwrappedTileID) -> Option<(OverscaledTileID, TileFade)> {
+        let entry = (0..id.canonical.z)
+            .rev()
+            .map(|z| UnwrappedTileID::with_wrap(id.wrap, id.canonical.scaled_to(z)))
+            .find_map(|above| self.source.rendered.get(&above))?;
+        Some((entry.key, entry.fade?))
     }
 }
 
@@ -423,6 +505,12 @@ impl SourceTiles {
 
     pub(crate) fn tile(&self, id: &OverscaledTileID) -> Option<&Tile> {
         self.tiles.get(id).map(|slot| &slot.tile)
+    }
+
+    /// Tile `id`, with where it is among the tiles (`contents_at`).
+    pub(crate) fn tile_at(&self, id: &OverscaledTileID) -> Option<(usize, &Tile)> {
+        let slot = self.tiles.index_of(id)?;
+        Some((slot, &self.tiles.get_index(slot)?.1.tile))
     }
 
     /// What tile `id` shows, which is at `slot` of the tiles if they haven't
@@ -621,6 +709,25 @@ impl SourceTiles {
         }
     }
 
+    /// Stamps the raster tiles that show for the first time in a continuous
+    /// update with its time, and returns that time with how long the
+    /// source's layers fade tiles for, if they do: not under terrain, whose
+    /// drapes keep what they drew.
+    fn stamp_shown(
+        &mut self,
+        update: &CoverUpdate<'_, '_>,
+        parameters: &TileParameters<'_>,
+    ) -> Option<(Instant, Duration)> {
+        let now = parameters.time.filter(|_| self.info.kind == SourceKind::Raster)?;
+        for slot in self.tiles.values_mut() {
+            if slot.tile.shown_since.is_none() && slot.tile.is_renderable() {
+                slot.tile.shown_since = Some(now);
+            }
+        }
+        let duration = update.layers.iter().map(|layer| layer.entry().tile_fade(layer)).max().unwrap_or_default();
+        (parameters.terrain.is_none() && !duration.is_zero()).then_some((now, duration))
+    }
+
     pub(crate) fn update_cover(&mut self, update: &CoverUpdate<'_, '_>, ctx: &mut StoreContext) {
         let parameters = update.parameters;
         let subdivision_granularity = parameters.subdivision_granularity;
@@ -665,6 +772,8 @@ impl SourceTiles {
         }
 
         self.handle_wrap_jump(parameters.view.world_copy_longitude() as f32, ctx);
+
+        let fade = self.stamp_shown(update, parameters);
 
         let zoom = mln_style::math::clamp_f64(
             parameters.view.zoom() + parameters.tile_lod_zoom_shift,
@@ -851,12 +960,16 @@ impl SourceTiles {
                 };
                 let held_since = entry.held_since.unwrap_or(commits);
                 if tile.fades_out() && commits < held_since + PLACEMENTS_HELD_FOR_FADE {
-                    let entry = Rendered { held_since: Some(held_since), needs_rendering: false, ..entry };
+                    let entry = Rendered { held_since: Some(held_since), needs_rendering: false, fade: None, ..entry };
                     // Optional, so that it requests nothing.
                     cover.retain_tile(&key, TileNecessity::Optional);
                     debug_assert!(cover.is_renderable(&key));
                     cover.source.rendered.entry(unwrapped).or_insert(entry);
                 }
+            }
+
+            if let Some((now, duration)) = fade {
+                cover.fade_tiles(now, duration);
             }
         }
 
@@ -1141,7 +1254,7 @@ impl SourceTiles {
         self.rendered.iter().filter_map(|(id, entry)| {
             let slot = self.tiles.index_of(&entry.key)?;
             let tile = &self.tiles.get_index(slot)?.1.tile;
-            Some(RenderedTile { id, tile, slot, hold_for_fade: entry.is_held() })
+            Some(RenderedTile { id, tile, slot, hold_for_fade: entry.is_held(), fade: entry.fade })
         })
     }
 
@@ -1612,6 +1725,12 @@ impl SourceTiles {
     #[must_use]
     pub(crate) fn has_fading_tiles(&self) -> bool {
         self.rendered.values().any(Rendered::is_held)
+    }
+
+    /// Whether a tile of the last update fades in or out.
+    #[must_use]
+    pub(crate) fn has_tile_fades(&self) -> bool {
+        self.rendered.values().any(|entry| entry.fade.is_some())
     }
 }
 

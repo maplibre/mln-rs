@@ -56,6 +56,8 @@ mod placement;
 mod prefetch;
 // Rendered and source queries through filters, global state and zoom.
 mod queries;
+// Raster tiles that fade in, and out to the tiles that replace them.
+mod raster_fade;
 // Maps that load one style after another.
 mod recycle_map;
 // GeoJSON sources tiled again when the style's registered projection changes.
