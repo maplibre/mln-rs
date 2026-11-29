@@ -46,7 +46,7 @@ laid out differently; a change over twice its noise is marked. --rounds
 runs each side n times, and marks the wall time when a rank test finds it
 changed. --own-harness builds the ref with its own harness instead, and
 compares the scenarios both harnesses have. --base-samples reuses a
-recorded baseline when its harness and environment match this checkout,
+recorded baseline when its commit, harness, and environment match,
 falling back to building <ref> otherwise.
 Rounds run alone among the machine's benchmark runs,
 and not at all while its load average is over --max-load (a quarter of its

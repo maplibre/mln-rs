@@ -189,6 +189,9 @@ pub(crate) fn record_baseline(filters: &[String], out: &Path) -> Result<(), Stri
     if !root.join("tools/bench/profile.toml").exists() {
         return Err(format!("{} has no tools/bench to baseline", root.display()));
     }
+    if !git(&root, &["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
+        return Err("working tree has uncommitted changes; commit or stash them before recording a baseline".to_owned());
+    }
     let commit = git(&root, &["rev-parse", "HEAD"])?;
 
     eprintln!("mln-bench: building baseline for {}", short(&commit));
@@ -200,7 +203,9 @@ pub(crate) fn record_baseline(filters: &[String], out: &Path) -> Result<(), Stri
     let binary = keep_binary(&built, &work.join("bin/baseline"))?;
 
     eprintln!("mln-bench: building layout probe for {}", short(&commit));
-    let built_probe = build(&root, &root.join("Cargo.toml"), None, Some("layout-probe"))?;
+    // Build the layout probe in a separate target directory under the lock so
+    // it cannot overwrite a concurrent `compare`'s candidate executable.
+    let built_probe = build(&root, &root.join("Cargo.toml"), Some(&work.join("target")), Some("layout-probe"))?;
     let probe = keep_binary(&built_probe, &work.join("bin/baseline-probe"))?;
 
     let _measuring = host::measuring(false)?;
@@ -243,12 +248,16 @@ pub(crate) fn record_baseline(filters: &[String], out: &Path) -> Result<(), Stri
 /// when the comparison must fall back to building `<ref>`.
 fn match_baseline<'a>(
     baseline: &'a Baseline,
+    expected_commit: &str,
     selected: &[&Scenario],
     warmups: &[Run],
     harness: &str,
 ) -> Result<Vec<Vec<&'a Run>>, String> {
     if baseline.format != BASELINE_FORMAT {
         return Err(format!("unsupported baseline format {}", baseline.format));
+    }
+    if baseline.commit != expected_commit {
+        return Err(format!("commit changed ({} -> {})", short(&baseline.commit), short(expected_commit)));
     }
     if baseline.harness != harness {
         return Err(format!("harness changed ({} -> {harness})", baseline.harness));
@@ -271,13 +280,15 @@ fn match_baseline<'a>(
 }
 
 /// Compares `candidate` against a pre-recorded `baseline_path` when its
-/// harness and environment match, returning `Ok(None)` to fall back to
-/// building `<ref>` otherwise.
+/// commit, harness, and environment match, returning `Ok(None)` to fall back
+/// to building `<ref>` otherwise.
 fn try_compare_with_baseline(
     candidate: &Path,
     selected: &[&Scenario],
     baseline_path: &Path,
+    samples_dir: &Path,
     base_label: &str,
+    expected_commit: &str,
 ) -> Result<Option<Comparison>, String> {
     let raw = match std::fs::read_to_string(baseline_path) {
         Ok(raw) => raw,
@@ -304,7 +315,7 @@ fn try_compare_with_baseline(
     eprintln!("mln-bench: warming up this checkout");
     let warmups = warm_up(candidate, selected)?;
     let harness = harness_of(&warmups)?;
-    let matched = match match_baseline(&baseline, selected, &warmups, &harness) {
+    let matched = match match_baseline(&baseline, expected_commit, selected, &warmups, &harness) {
         Ok(matched) => matched,
         Err(reason) => {
             eprintln!("mln-bench: cached baseline unusable ({reason}); building {base_label}");
@@ -321,7 +332,7 @@ fn try_compare_with_baseline(
         if candidate_runs[0].harness != harness {
             return Err(format!("{}: a side's harness changed while it ran", scenario.name));
         }
-        let mut layout = BTreeMap::new();
+        let mut layout = layout_noise(samples_dir, scenario.name, &candidate_runs[0].environment);
         accumulate_layout_noise(&baseline.samples, scenario.name, &candidate_runs[0].environment, &mut layout);
         let base_side = Base { runs: &base_counts[..1], counts: &base_counts, layout: &layout };
         let mut comparison = compare_scenario(scenario, &base_side, &candidate_runs, None);
@@ -376,6 +387,7 @@ pub(crate) fn compare(options: &Options) -> Result<Comparison, String> {
     if !root.join("tools/bench/profile.toml").exists() {
         return Err(format!("{} has no tools/bench to compare with", root.display()));
     }
+    let commit = git(&root, &["rev-parse", "--verify", &format!("{}^{{commit}}", options.base)])?;
     let own = options.own_harness;
 
     eprintln!("mln-bench: building this checkout");
@@ -389,12 +401,17 @@ pub(crate) fn compare(options: &Options) -> Result<Comparison, String> {
     if let Some(baseline_path) = &options.base_samples
         && options.rounds.is_none()
         && !own
-        && let Some(comparison) = try_compare_with_baseline(&candidate, &selected, baseline_path, &options.base)?
+        && let Some(comparison) = try_compare_with_baseline(
+            &candidate,
+            &selected,
+            baseline_path,
+            &work.join("samples"),
+            &options.base,
+            &commit,
+        )?
     {
         return Ok(comparison);
     }
-
-    let commit = git(&root, &["rev-parse", "--verify", &format!("{}^{{commit}}", options.base)])?;
 
     let whose = if own { "its own" } else { "this checkout's" };
     eprintln!("mln-bench: building {} ({}) with {whose} harness", options.base, short(&commit));
@@ -1366,7 +1383,7 @@ mod tests {
         let baseline =
             Baseline { format: BASELINE_FORMAT, commit: "abc1234".to_owned(), harness: "h".to_owned(), samples };
         let warmup = run(1000.0, 1.0);
-        let matched = match_baseline(&baseline, &[&SCENARIO], std::slice::from_ref(&warmup), "h").unwrap();
+        let matched = match_baseline(&baseline, "abc1234", &[&SCENARIO], std::slice::from_ref(&warmup), "h").unwrap();
         assert_eq!(matched.len(), 1);
         assert_eq!(matched[0].len(), 3);
 
@@ -1374,13 +1391,16 @@ mod tests {
         accumulate_layout_noise(&baseline.samples, SCENARIO.name, &warmup.environment, &mut noise);
         assert!((noise["instructions"] - (24.0 / 1001.0)).abs() < 1e-9);
 
-        assert!(match_baseline(&baseline, &[&SCENARIO], std::slice::from_ref(&warmup), "other-harness").is_err());
+        assert!(match_baseline(&baseline, "def5678", &[&SCENARIO], std::slice::from_ref(&warmup), "h").is_err());
+        assert!(
+            match_baseline(&baseline, "abc1234", &[&SCENARIO], std::slice::from_ref(&warmup), "other-harness").is_err()
+        );
 
         let mut other_env = warmup;
         other_env.environment.cpu = "different-cpu".to_owned();
-        assert!(match_baseline(&baseline, &[&SCENARIO], &[other_env], "h").is_err());
+        assert!(match_baseline(&baseline, "abc1234", &[&SCENARIO], &[other_env], "h").is_err());
 
-        assert!(match_baseline(&baseline, &[&OTHER], &[run(1000.0, 1.0)], "h").is_err());
+        assert!(match_baseline(&baseline, "abc1234", &[&OTHER], &[run(1000.0, 1.0)], "h").is_err());
     }
 
     /// Runs `git args` in `dir`, as a committer of its own.
