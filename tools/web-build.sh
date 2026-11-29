@@ -52,7 +52,31 @@ web_bind() {
     dir=$([[ "$profile" == dev ]] && echo debug || echo "$profile")
     wasm-bindgen --target web --out-dir "$out" "$target/wasm32-unknown-unknown/$dir/$crate.wasm"
     if [[ "$profile" == release ]]; then
-        wasm-opt -Oz --converge --one-caller-inline-max-function-size=20 --zero-filled-memory --low-memory-unused \
-            --strip-producers --strip-target-features "$@" "$out/${crate}_bg.wasm" -o "$out/${crate}_bg.wasm"
+        if [[ -n "${MLN_WASM_KEEP_NAMES_DIR:-}" ]]; then
+            local opt_flags=() stripped=false flag
+            for flag in "$@"; do
+                if [[ "$flag" == --strip-debug ]]; then
+                    opt_flags+=(-g)
+                    stripped=true
+                else
+                    opt_flags+=("$flag")
+                fi
+            done
+            wasm-opt -Oz --converge --one-caller-inline-max-function-size=20 --zero-filled-memory --low-memory-unused \
+                --strip-producers --strip-target-features "${opt_flags[@]}" "$out/${crate}_bg.wasm" -o "$out/${crate}_bg.wasm"
+            mkdir -p "$MLN_WASM_KEEP_NAMES_DIR"
+            local named="${crate}_bg.wasm"
+            case "$out" in
+                */webgl) named="${crate}_webgl_bg.wasm" ;;
+                */gl) named="${crate}_gl_bg.wasm" ;;
+            esac
+            cp "$out/${crate}_bg.wasm" "$MLN_WASM_KEEP_NAMES_DIR/$named"
+            if [[ "$stripped" == true ]]; then
+                wasm-opt --strip-debug "$out/${crate}_bg.wasm" -o "$out/${crate}_bg.wasm"
+            fi
+        else
+            wasm-opt -Oz --converge --one-caller-inline-max-function-size=20 --zero-filled-memory --low-memory-unused \
+                --strip-producers --strip-target-features "$@" "$out/${crate}_bg.wasm" -o "$out/${crate}_bg.wasm"
+        fi
     fi
 }
