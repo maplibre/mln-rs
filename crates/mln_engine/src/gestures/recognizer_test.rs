@@ -7,7 +7,7 @@
 use std::ops::{Deref, DerefMut};
 use std::time::Duration;
 
-use approx::{abs_diff_eq, assert_abs_diff_eq};
+use approx::assert_abs_diff_eq;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::hash::HashMap;
 use mln_style::size::Size;
@@ -282,7 +282,7 @@ fn dragging_pans_and_glides_on() {
     assert!((40..=43).contains(&frames), "momentum runs for a while: {frames}");
     let after = rig.project(ground);
     let glide = (30.0 / 0.112 - 10.0) / (std::f64::consts::LN_2 / 0.14);
-    assert!(abs_diff_eq!(after.x, 500.0 + glide, epsilon = 0.01), "and carries on in the same direction: {after:?}");
+    assert_abs_diff_eq!(after.x, 500.0 + glide, epsilon = 0.01);
     assert_abs_diff_eq!(after.y, 300.0, epsilon = 1e-6);
     assert!(rig.input.take_events().is_empty(), "a drag isn't a click");
 }
@@ -445,11 +445,11 @@ fn a_cancelled_platform_pinch_doesnt_glide_and_a_touch_takes_over() {
     assert_abs_diff_eq!(rig.zoom(), 12.5, epsilon = 1e-9);
 
     rig.pinch(2.0, 0.0, PinchPhase::Begin);
-    assert!(abs_diff_eq!(rig.zoom(), 13.5, epsilon = 1e-9), "a begin applies its own scale");
+    assert_abs_diff_eq!(rig.zoom(), 13.5, epsilon = 1e-9);
     rig.down(1, PointerKind::Touch, 300.0, 300.0);
     rig.pinch(2.0, 0.0, PinchPhase::Update);
     rig.pinch(1.0, 0.0, PinchPhase::End);
-    assert!(abs_diff_eq!(rig.zoom(), 13.5, epsilon = 1e-9), "the touch has the map");
+    assert_abs_diff_eq!(rig.zoom(), 13.5, epsilon = 1e-9);
     rig.up(1, 300.0, 300.0);
     assert_eq!(rig.settle(), 0);
 }
@@ -1287,7 +1287,7 @@ fn a_drag_on_the_globe_holds_the_location_it_grabbed() {
             let mut rig = globe_rig(30.0, zoom, pitch);
             let drift = drag_drift(&mut rig, path);
             assert!(drift < 0.01, "{name} at zoom {zoom}, pitch {pitch}: {drift} px");
-            assert!(abs_diff_eq!(rig.bearing(), 0.0, epsilon = 1e-9), "{name}: bearing {}", rig.bearing());
+            assert_abs_diff_eq!(rig.bearing(), 0.0, epsilon = 1e-9);
         }
     }
     let mut rig = globe_rig(60.0, 2.0, 0.0);

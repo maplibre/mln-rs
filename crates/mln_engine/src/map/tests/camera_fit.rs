@@ -1,7 +1,7 @@
 //! `Map::camera_for_lat_lngs`: which padding a fit keeps, and how its margin
 //! and maximum zoom frame the area.
 
-use approx::{abs_diff_eq, assert_abs_diff_eq};
+use approx::assert_abs_diff_eq;
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::size::Size;
 
@@ -90,8 +90,8 @@ fn a_fit_sets_the_bearing_and_pitch_it_fits_at() {
     map.jump_to(&CameraOptions { bearing: Some(30.0), pitch: Some(10.0), ..Default::default() });
 
     let camera = map.camera_for_lat_lng_bounds(&route(), &CameraFitOptions::default()).unwrap();
-    assert!(abs_diff_eq!(camera.bearing.unwrap(), 30.0, epsilon = 1e-9), "{camera:?}");
-    assert!(abs_diff_eq!(camera.pitch.unwrap(), 10.0, epsilon = 1e-9), "{camera:?}");
+    assert_abs_diff_eq!(camera.bearing.unwrap(), 30.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(camera.pitch.unwrap(), 10.0, epsilon = 1e-9);
     assert_eq!(camera.padding, Some(EdgeInsets::default()));
 }
 

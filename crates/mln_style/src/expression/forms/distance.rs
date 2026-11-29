@@ -1322,19 +1322,13 @@ mod tests {
 
             let brute =
                 set1.iter().flat_map(|p| set2.iter().map(|q| ruler.distance(*p, *q))).fold(f64::INFINITY, f64::min);
-            assert_relative_eq!(
-                brute,
-                points_to_points_distance(&set1, &set2, &ruler).unwrap(),
-                epsilon = 1e-6,
-                max_relative = 1e-6
-            );
+            assert_relative_eq!(brute, points_to_points_distance(&set1, &set2, &ruler).unwrap(), max_relative = 1e-6);
 
             if size2 >= 2 {
                 let brute = set1.iter().map(|p| point_to_line_distance(p, &set2, &ruler)).fold(f64::INFINITY, f64::min);
                 assert_relative_eq!(
                     brute,
                     points_to_line_distance(&set1, &set2, &ruler, INFINITE_DISTANCE).unwrap(),
-                    epsilon = 1e-6,
                     max_relative = 1e-6
                 );
             }
@@ -1344,14 +1338,12 @@ mod tests {
                 assert_relative_eq!(
                     brute,
                     line_to_line_distance(&set1, &set2, &ruler, INFINITE_DISTANCE).unwrap(),
-                    epsilon = 1e-6,
                     max_relative = 1e-6
                 );
                 let brute = line_to_polygon_range_distance(&set1, &(0, size1 - 1), &polygon, &ruler).unwrap();
                 assert_relative_eq!(
                     brute,
                     line_to_polygon_distance(&set1, &polygon, &ruler, INFINITE_DISTANCE).unwrap(),
-                    epsilon = 1e-6,
                     max_relative = 1e-6
                 );
             }
@@ -1360,7 +1352,6 @@ mod tests {
             assert_relative_eq!(
                 brute,
                 points_to_polygon_distance(&set1, &polygon, &ruler, INFINITE_DISTANCE).unwrap(),
-                epsilon = 1e-6,
                 max_relative = 1e-6
             );
         }

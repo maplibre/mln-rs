@@ -754,7 +754,7 @@ pub(crate) fn reproject_line_labels(
 mod tests {
     use std::f32::consts::{FRAC_PI_2, TAU};
 
-    use approx::{assert_abs_diff_eq, relative_eq};
+    use approx::{assert_abs_diff_eq, assert_relative_eq};
     use geometry::Point;
     use glam::Vec2;
     use mln_engine::camera::transform::Transform;
@@ -922,7 +922,7 @@ mod tests {
         let projected = projector.project(&Point::new(f64::from(anchor.x), f64::from(anchor.y)), 0.0);
         let camera_to_anchor = projected.signed_distance_from_camera / view.camera_to_center_distance();
         let drawn = 24.0 * (0.5 + 0.5 / camera_to_anchor) as f32;
-        assert!(relative_eq!(font_size, drawn, max_relative = 1e-3), "{font_size} px, drawn at {drawn} px");
+        assert_relative_eq!(font_size, drawn, max_relative = 1e-3);
         assert!(camera_to_anchor < 0.8, "{camera_to_anchor} of the camera's distance to the center");
     }
 }

@@ -45,7 +45,7 @@ fn linear(color: &Color, opacity: f32) -> [f32; 4] {
 
 #[cfg(test)]
 mod tests {
-    use approx::{abs_diff_eq, assert_abs_diff_eq};
+    use approx::assert_abs_diff_eq;
     use mln_style::geo::LatLng;
     use mln_style::property::evaluated::Evaluated;
     use mln_style::size::Size;
@@ -85,7 +85,7 @@ mod tests {
     fn the_fog_fades_in_from_60_to_70_degrees_of_pitch() {
         for (pitch, expected) in [(59.0, 0.0), (60.0, 0.0), (65.0, 0.5), (70.0, 1.0), (85.0, 1.0)] {
             let fog = terrain_fog(Some(&sky()), pitched(pitch).view());
-            assert!(abs_diff_eq!(opacity(&fog), expected, epsilon = 1e-6), "{} at {pitch}°", opacity(&fog));
+            assert_abs_diff_eq!(opacity(&fog), expected, epsilon = 1e-6);
         }
         assert_eq!(TerrainFog::NONE, terrain_fog(Some(&sky()), pitched(30.0).view()));
     }

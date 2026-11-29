@@ -635,7 +635,7 @@ impl Polygon {
 mod tests {
     use std::cell::RefCell;
 
-    use approx::{abs_diff_eq, assert_abs_diff_eq};
+    use approx::assert_abs_diff_eq;
     use geo_types::{Geometry, LineString, Point};
     use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
 
@@ -770,12 +770,12 @@ mod tests {
     fn a_tile_counts_by_its_area_inside_the_view() {
         assert_abs_diff_eq!(screen_share(&square(-1.0, 1.0, -1.0, 1.0)), 1.0, epsilon = 1e-9);
         assert_abs_diff_eq!(screen_share(&square(0.0, 1.0, 0.0, 1.0)), 0.25, epsilon = 1e-9);
-        assert!(abs_diff_eq!(screen_share(&square(-3.0, 3.0, -3.0, 3.0)), 1.0, epsilon = 1e-9), "clipped to the view");
-        assert!(abs_diff_eq!(screen_share(&square(0.5, 2.5, -1.0, 1.0)), 0.25, epsilon = 1e-9), "half of it outside");
-        assert!(abs_diff_eq!(screen_share(&square(2.0, 3.0, 2.0, 3.0)), 0.0, epsilon = 1e-9), "outside");
+        assert_abs_diff_eq!(screen_share(&square(-3.0, 3.0, -3.0, 3.0)), 1.0, epsilon = 1e-9);
+        assert_abs_diff_eq!(screen_share(&square(0.5, 2.5, -1.0, 1.0)), 0.25, epsilon = 1e-9);
+        assert_abs_diff_eq!(screen_share(&square(2.0, 3.0, 2.0, 3.0)), 0.0, epsilon = 1e-9);
         let mut behind = square(-1.0, 1.0, -1.0, 1.0);
         behind.w_axis *= -1.0;
-        assert!(abs_diff_eq!(screen_share(&behind), 0.0, epsilon = 1e-9), "behind the camera: w is negative");
+        assert_abs_diff_eq!(screen_share(&behind), 0.0, epsilon = 1e-9);
     }
 
     #[test]

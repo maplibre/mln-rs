@@ -1,6 +1,6 @@
 use std::f64::consts::PI;
 
-use approx::{abs_diff_eq, assert_abs_diff_eq};
+use approx::assert_abs_diff_eq;
 use glam::dcamera::rh::proj::opengl::perspective;
 use glam::{DMat4, DVec3, DVec4, dvec3};
 
@@ -299,7 +299,7 @@ fn a_camera_looking_straight_down_at_the_globe_sees_up_to_its_horizon() {
             let near = view.extend(height);
             let distance = ideal_near_far_plane_distance(horizon, near);
             let expected = height - 1.0 / height;
-            assert!(abs_diff_eq!(distance, expected, epsilon = 1e-9), "{angle} {height}: {distance} != {expected}");
+            assert_abs_diff_eq!(distance, expected, epsilon = 1e-9);
         }
     }
 }

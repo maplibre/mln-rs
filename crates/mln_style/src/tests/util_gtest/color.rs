@@ -74,13 +74,10 @@ fn hsl_with_alpha_matches_hsla() {
     assert_ulps_eq!(hsl.a, hsla.a);
 }
 
+/// `actual` is the premultiplied color `r, g, b, a`, within 1e-5.
 #[track_caller]
 fn expect_color(actual: Color, r: f32, g: f32, b: f32, a: f32) {
-    let abs_error = f64::from(1e-5f32);
-    assert_abs_diff_eq!(f64::from(r), f64::from(actual.r), epsilon = abs_error);
-    assert_abs_diff_eq!(f64::from(g), f64::from(actual.g), epsilon = abs_error);
-    assert_abs_diff_eq!(f64::from(b), f64::from(actual.b), epsilon = abs_error);
-    assert_abs_diff_eq!(f64::from(a), f64::from(actual.a), epsilon = abs_error);
+    assert_abs_diff_eq!(&[r, g, b, a][..], &[actual.r, actual.g, actual.b, actual.a][..], epsilon = 1e-5);
 }
 
 // Expected values come from colorjs.io, by the CSS Color 4 editors, premultiplied.

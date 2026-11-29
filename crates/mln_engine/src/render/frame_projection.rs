@@ -59,7 +59,7 @@ pub(crate) fn compute(
 
 #[cfg(test)]
 mod tests {
-    use approx::{abs_diff_eq, assert_abs_diff_eq};
+    use approx::assert_abs_diff_eq;
     use mln_style::geo::LatLng;
     use mln_style::size::Size;
     use mln_style::types::ProjectionDefinition;
@@ -115,10 +115,8 @@ mod tests {
             let mut expected = transform.view.lat_lng_to_screen_coordinate(&lat_lng);
             expected.y = f64::from(SIZE.height) - expected.y;
             let (x, y, _) = project(&projection.matrix, mercator(&lat_lng));
-            assert!(
-                abs_diff_eq!(x, expected.x, epsilon = 1e-6) && abs_diff_eq!(y, expected.y, epsilon = 1e-6),
-                "{lat_lng:?}: {x}, {y} {expected:?}"
-            );
+            assert_abs_diff_eq!(x, expected.x, epsilon = 1e-6);
+            assert_abs_diff_eq!(y, expected.y, epsilon = 1e-6);
         }
         // The padding moves the center, at its altitude, off the middle of the
         // view. The map scales meters at the camera's latitude, a little off

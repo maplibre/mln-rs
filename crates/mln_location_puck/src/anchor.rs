@@ -123,7 +123,7 @@ pub(crate) fn to_screen(view: &View, tile: UnwrappedTileID, point: [f64; 2], hei
 
 #[cfg(test)]
 mod tests {
-    use approx::{abs_diff_eq, assert_abs_diff_eq};
+    use approx::assert_abs_diff_eq;
     use mln_engine::camera::TransformState;
     use mln_style::size::Size;
     use mln_style::types::{ProjectionDefinition, ProjectionType};
@@ -148,11 +148,6 @@ mod tests {
     fn screen(view: &View, at: LatLng) -> ScreenCoordinate {
         let point = view.lat_lng_to_screen_coordinate(&at);
         ScreenCoordinate::new(point.x, f64::from(view.size().height) - point.y)
-    }
-
-    fn assert_near(expected: ScreenCoordinate, actual: ScreenCoordinate) {
-        assert_abs_diff_eq!(expected.x, actual.x, epsilon = 1e-6);
-        assert_abs_diff_eq!(expected.y, actual.y, epsilon = 1e-6);
     }
 
     #[test]
@@ -181,7 +176,9 @@ mod tests {
             assert_eq!(CanonicalTileID::new(3, 4, 3), anchor.tile.canonical);
             assert!(anchor.point.iter().all(|v| (0.0..f64::from(EXTENT)).contains(v)), "{anchor:?}");
             let copy = LatLng::new(12.0, 21.0 + 360.0 * f64::from(anchor.tile.wrap)).unwrap();
-            assert_near(screen(view, copy), to_screen(view, anchor.tile, anchor.point, 0.0).unwrap());
+            let (expected, actual) = (screen(view, copy), to_screen(view, anchor.tile, anchor.point, 0.0).unwrap());
+            assert_abs_diff_eq!(expected.x, actual.x, epsilon = 1e-6);
+            assert_abs_diff_eq!(expected.y, actual.y, epsilon = 1e-6);
         }
         let expected = 8.0 * f64::from(EXTENT) / (M2PI * EARTH_RADIUS_M * 12f64.to_radians().cos());
         assert_abs_diff_eq!(anchors[1].tile_units_per_meter, expected, epsilon = 1e-9);
@@ -210,10 +207,10 @@ mod tests {
         let view = state.view();
         let anchors = flat(view, LatLng::new(30.0, 40.0).unwrap());
         assert_eq!(1, anchors.len());
-        assert_near(
-            screen(view, LatLng::new(30.0, 40.0).unwrap()),
-            to_screen(view, anchors[0].tile, anchors[0].point, 0.0).unwrap(),
-        );
+        let expected = screen(view, LatLng::new(30.0, 40.0).unwrap());
+        let actual = to_screen(view, anchors[0].tile, anchors[0].point, 0.0).unwrap();
+        assert_abs_diff_eq!(expected.x, actual.x, epsilon = 1e-6);
+        assert_abs_diff_eq!(expected.y, actual.y, epsilon = 1e-6);
         assert_eq!(flat(view, LatLng::new(0.0, 180.0).unwrap()), []);
     }
 
@@ -232,7 +229,7 @@ mod tests {
             let from = to_screen(view, anchor.tile, anchor.point, 0.0).unwrap();
             let to = to_screen(view, anchor.tile, east, 0.0).unwrap();
             let length = (to.x - from.x).hypot(to.y - from.y);
-            assert!(abs_diff_eq!(length, 10.0, epsilon = 0.1), "{latitude}: {length}");
+            assert_abs_diff_eq!(length, 10.0, epsilon = 0.1);
         }
     }
 }

@@ -11,7 +11,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use approx::{assert_abs_diff_eq, assert_ulps_eq};
+use approx::{assert_abs_diff_eq, assert_relative_eq, assert_ulps_eq};
 use glam::{DMat4, DQuat, DVec3, DVec4, EulerRot, dvec3};
 use mln_style::constants::{EXTENT, LATITUDE_MAX, LONGITUDE_MAX, TILE_SIZE_D};
 use mln_style::geo::LatLngBounds;
@@ -46,13 +46,6 @@ fn sc(x: f64, y: f64) -> ScreenCoordinate {
 
 fn insets(top: f64, left: f64, bottom: f64, right: f64) -> EdgeInsets {
     EdgeInsets::new(top, left, bottom, right)
-}
-
-/// `actual` at C++'s screen point `expected`, within the 1e-7 of its
-/// distance from the origin that C++'s float field of view moves it.
-#[track_caller]
-fn assert_cpp_pixel(expected: f64, actual: f64) {
-    assert_abs_diff_eq!(expected, actual, epsilon = expected.abs() * 1e-7 + 1e-9);
 }
 
 const ABS_DOUBLE_ERROR: f64 = 1e-5;
@@ -751,19 +744,19 @@ fn antimeridian() {
     // San Francisco
     let coordinate_san_francisco = ll(37.7833, -122.4167);
     let pixel_sf = transform.lat_lng_to_screen_coordinate(&coordinate_san_francisco);
-    assert_cpp_pixel(151.792_494_371_764_32, pixel_sf.x);
-    assert_cpp_pixel(383.767_207_825_276_6, pixel_sf.y);
+    assert_relative_eq!(151.792_494_371_764_32, pixel_sf.x, max_relative = 1e-7);
+    assert_relative_eq!(383.767_207_825_276_6, pixel_sf.y, max_relative = 1e-7);
 
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, -181.0)), ..Default::default() });
 
     let pixel_sf_longest = transform.lat_lng_to_screen_coordinate(&coordinate_san_francisco);
-    assert_cpp_pixel(-357.363_066_164_128_16, pixel_sf_longest.x);
+    assert_relative_eq!(-357.363_066_164_128_16, pixel_sf_longest.x, max_relative = 1e-7);
     assert_ulps_eq!(pixel_sf.y, pixel_sf_longest.y);
     let mut unwrapped_sf = coordinate_san_francisco.wrapped();
     unwrapped_sf.unwrap_for_shortest_path(&transform.view().center(WrapMode::Wrapped));
 
     let pixel_sf_shortest = transform.lat_lng_to_screen_coordinate(&unwrapped_sf);
-    assert_cpp_pixel(666.636_943_852_191_7, pixel_sf_shortest.x);
+    assert_relative_eq!(666.636_943_852_191_7, pixel_sf_shortest.x, max_relative = 1e-7);
     assert_ulps_eq!(pixel_sf.y, pixel_sf_shortest.y);
 
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 179.0)), ..Default::default() });
@@ -775,19 +768,19 @@ fn antimeridian() {
     let coordinate_waikiri = ll(-16.9310, 179.9787);
     transform.jump_to(&CameraOptions { center: Some(coordinate_waikiri), zoom: Some(10.0), ..Default::default() });
     let pixel_waikiri = transform.lat_lng_to_screen_coordinate(&coordinate_waikiri);
-    assert_cpp_pixel(500.0, pixel_waikiri.x);
-    assert_cpp_pixel(500.0, pixel_waikiri.y);
+    assert_relative_eq!(500.0, pixel_waikiri.x, max_relative = 1e-7);
+    assert_relative_eq!(500.0, pixel_waikiri.y, max_relative = 1e-7);
 
     transform
         .jump_to(&CameraOptions { center: Some(ll(coordinate_waikiri.latitude(), 180.0213)), ..Default::default() });
     let pixel_waikiri_longest = transform.lat_lng_to_screen_coordinate(&coordinate_waikiri);
-    assert_cpp_pixel(524_725.964_381_082_3, pixel_waikiri_longest.x);
+    assert_relative_eq!(524_725.964_381_082_3, pixel_waikiri_longest.x, max_relative = 1e-7);
     assert_ulps_eq!(pixel_waikiri.y, pixel_waikiri_longest.y);
 
     let mut unwrapped_waikiri = coordinate_waikiri.wrapped();
     unwrapped_waikiri.unwrap_for_shortest_path(&transform.view().center(WrapMode::Wrapped));
     let pixel_waikiri_shortest = transform.lat_lng_to_screen_coordinate(&unwrapped_waikiri);
-    assert_cpp_pixel(437.959_252_726_483_44, pixel_waikiri_shortest.x);
+    assert_relative_eq!(437.959_252_726_483_44, pixel_waikiri_shortest.x, max_relative = 1e-7);
     assert_ulps_eq!(pixel_waikiri.y, pixel_waikiri_shortest.y);
 
     let coordinate_from_pixel =
@@ -1675,7 +1668,7 @@ fn free_camera_options_set_orientation() {
     transform.set_free_camera_options(&options);
     assert_ulps_eq!(deg2rad(33.0), transform.state().view().angle());
     assert_ulps_eq!(deg2rad(22.0), transform.state().view().pitch());
-    assert_ulps_eq!(deg2rad(11.0) as f32, transform.state().view().roll() as f32);
+    assert_ulps_eq!(deg2rad(11.0), transform.state().view().roll());
 }
 
 // gtest: Transform.FreeCameraOptionsClampToBounds

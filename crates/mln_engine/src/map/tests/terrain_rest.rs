@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use approx::{abs_diff_eq, assert_abs_diff_eq};
+use approx::assert_abs_diff_eq;
 use glam::{DVec2, DVec3};
 use mln_style::constants::DEFAULT_TRANSITION_EASE;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
@@ -213,8 +213,7 @@ fn an_anchored_zoom_under_a_pitch_change_ends_on_the_ground() {
     let view = transform.view();
     assert_eq!(70.0, view.pitch().to_degrees().round());
     assert_eq!(zoom, view.zoom(), "the zoom it asked for");
-    let off = view.center_altitude() - ground.at(view.center(WrapMode::Wrapped)).unwrap();
-    assert!(abs_diff_eq!(off, 0.0, epsilon = 1e-6), "the last frame stands {off} m off the ground");
+    assert_abs_diff_eq!(view.center_altitude(), ground.at(view.center(WrapMode::Wrapped)).unwrap(), epsilon = 1e-6);
 }
 
 /// A command whose anchor first leaves the plane it holds on at its last
@@ -247,8 +246,7 @@ fn an_anchor_dropped_on_the_last_frame_ends_on_the_ground() {
     transform.update_transitions(Some(end));
     assert!(!transform.in_transition());
     let view = transform.view().clone();
-    let off = view.center_altitude() - ground.at(view.center(WrapMode::Wrapped)).unwrap();
-    assert!(abs_diff_eq!(off, 0.0, epsilon = 1e-3), "the command ends {off} m off the ground");
+    assert_abs_diff_eq!(view.center_altitude(), ground.at(view.center(WrapMode::Wrapped)).unwrap(), epsilon = 1e-3);
     let events: Vec<_> = transform
         .drain_events()
         .map(|event| match event {
@@ -390,11 +388,8 @@ fn a_command_ends_at_the_center_and_zoom_it_asked_for() {
                 assert_holds(&view, grabbed, anchor, &what);
             } else {
                 let center = view.center(WrapMode::Wrapped);
-                assert!(abs_diff_eq!(center.latitude(), destination.latitude(), epsilon = 1e-9), "{what}: {center:?}");
-                assert!(
-                    abs_diff_eq!(center.longitude(), destination.longitude(), epsilon = 1e-9),
-                    "{what}: {center:?}"
-                );
+                assert_abs_diff_eq!(center.latitude(), destination.latitude(), epsilon = 1e-9);
+                assert_abs_diff_eq!(center.longitude(), destination.longitude(), epsilon = 1e-9);
             }
             assert_on_ground(&view, &*ground, &what);
             assert_at_rest(&mut map, &what);

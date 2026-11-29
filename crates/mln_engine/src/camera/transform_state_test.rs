@@ -1,4 +1,4 @@
-use approx::{abs_diff_eq, assert_abs_diff_eq, assert_relative_eq, relative_eq};
+use approx::{assert_abs_diff_eq, assert_relative_eq};
 use glam::{DQuat, DVec2, DVec3, DVec4, Vec4Swizzles};
 use mln_style::constants::LATITUDE_MAX;
 use mln_style::geo::LatLng;
@@ -116,7 +116,7 @@ fn globe_and_mercator_latitude_to_y_agree() {
         let globe = phi.tan().asinh();
         let f = phi.sin();
         let mercator = 0.5 * ((1.0 + f) / (1.0 - f)).ln();
-        assert!(abs_diff_eq!(globe, mercator, epsilon = 1e-12), "{latitude}: {globe} vs {mercator}");
+        assert_abs_diff_eq!(globe, mercator, epsilon = 1e-12);
     }
 }
 
@@ -300,12 +300,6 @@ fn alpine(pitched: bool) -> TransformState {
     .unwrap()
 }
 
-/// Fails unless the numbers are the same but for the last bits, which differ
-/// by the target's math library.
-fn assert_same(expected: &[f64], actual: &[f64]) {
-    assert_relative_eq!(expected, actual, epsilon = 1e-12, max_relative = 1e-12);
-}
-
 /// Without terrain the planes and matrices are those of the flat map, and a
 /// terrain that goes away restores them.
 #[test]
@@ -365,11 +359,11 @@ fn matrices_without_terrain_are_unchanged() {
         for _ in 0..2 {
             let view = state.view();
             assert_eq!(1.0, view.near_z());
-            assert_same(&[far_z], &[view.far_z()]);
-            assert_same(&projection, &view.projection_matrix().to_cols_array());
+            assert_relative_eq!(far_z, view.far_z(), max_relative = 1e-12);
+            assert_relative_eq!(&projection[..], &view.projection_matrix().to_cols_array()[..], max_relative = 1e-12);
             let near_clipped = f64::from((0.1 * view.camera_to_center_distance()) as u16);
             let clipped = view.projection_matrix_with(near_clipped, false).row(2).to_array();
-            assert_same(&clipped_z, &clipped);
+            assert_relative_eq!(&clipped_z[..], &clipped[..], max_relative = 1e-12);
 
             let before = view.clone();
             state.set_terrain_min_elevation(Some(-2000.0));
@@ -407,7 +401,7 @@ fn the_center_at_its_altitude_draws_at_the_center() {
         let view = state.view();
         let center = Projection::project(&view.center(mln_style::geo::WrapMode::Unwrapped), view.scale());
         let clip = view.projection_matrix() * DVec4::new(center.x, center.y, center_altitude, 1.0);
-        assert!(abs_diff_eq!(clip.xy() / clip.w, DVec2::ZERO, epsilon = 1e-9), "zoom {zoom}: {clip}");
+        assert_abs_diff_eq!(clip.xy() / clip.w, DVec2::ZERO, epsilon = 1e-9);
     }
 }
 
@@ -647,10 +641,7 @@ fn flat_far_planes_are_gl_js_planes() {
         .to_state()
         .unwrap();
         let far_z = state.view().far_z();
-        assert!(
-            relative_eq!(far_z, expected, max_relative = 1e-12),
-            "zoom {zoom}, pitch {pitch}: {far_z} vs {expected}"
-        );
+        assert_relative_eq!(far_z, expected, max_relative = 1e-12);
     }
 }
 
@@ -674,10 +665,7 @@ fn the_camera_to_sea_level_distance_is_gl_js_s() {
         let expected =
             f64::max(camera_to_center / 2.0, camera_to_center + altitude * pixels_per_meter / limited_pitch.cos());
         let distance = view.camera_to_sea_level_distance();
-        assert!(
-            relative_eq!(distance, expected, max_relative = 1e-12),
-            "{distance} vs {expected} at {pitch}°, {altitude} m"
-        );
+        assert_relative_eq!(distance, expected, max_relative = 1e-12);
         if altitude == 0.0 {
             assert_eq!(camera_to_center, distance);
         }
@@ -792,13 +780,13 @@ fn the_globe_draws_the_center_at_its_altitude_at_the_center() {
         let center = VerticalPerspectiveProjection::surface_vector(&view.center(WrapMode::Unwrapped))
             * (1.0 + center_altitude / GLOBE_RADIUS);
         let clip = view.globe_view_projection_matrix() * center.extend(1.0);
-        assert!(abs_diff_eq!(clip.xy() / clip.w, DVec2::ZERO, epsilon = 1e-9), "zoom {zoom}: {clip}");
+        assert_abs_diff_eq!(clip.xy() / clip.w, DVec2::ZERO, epsilon = 1e-9);
         let radius = VerticalPerspectiveProjection::globe_radius_pixels(
             Projection::world_size(view.scale()),
             view.center(WrapMode::Unwrapped).latitude(),
         );
         let distance = (view.globe_camera_position() - center).length() * radius;
-        assert!(abs_diff_eq!(distance, view.camera_to_center_distance(), epsilon = 1e-6), "zoom {zoom}: {distance}");
+        assert_abs_diff_eq!(distance, view.camera_to_center_distance(), epsilon = 1e-6);
     }
 }
 
@@ -1108,7 +1096,7 @@ fn the_globe_eye_and_near_plane_are_the_cameras() {
     let eye = view.eye_position();
     assert_abs_diff_eq!(eye.truncate(), DVec2::new(expected.x, expected.y), epsilon = 1e-12);
     let height = (south.hypot(up) - 1.0) * GLOBE_RADIUS;
-    assert!(abs_diff_eq!(eye.z, height, epsilon = 1e-6), "the eye {} m up, not {height}", eye.z);
+    assert_abs_diff_eq!(eye.z, height, epsilon = 1e-6);
 
     let eye = on_sphere(eye);
     let raised_center =
@@ -1119,7 +1107,7 @@ fn the_globe_eye_and_near_plane_are_the_cameras() {
     assert!((middle - forward * view.near_z() / radius).length() * radius < 1e-3, "{middle}");
     for point in points {
         let along = (on_sphere(point) - eye).dot(forward) * radius;
-        assert!(abs_diff_eq!(along, view.near_z(), epsilon = 1e-3), "{point} is {along} px along the view");
+        assert_abs_diff_eq!(along, view.near_z(), epsilon = 1e-3);
     }
 }
 
@@ -1138,7 +1126,7 @@ fn raising_the_eye_on_the_globe_clears_a_ridge() {
     assert!(state.raise_eye(ridge - eye.z));
     let raised = state.view();
     let raised_eye = raised.eye_position();
-    assert!(abs_diff_eq!(raised_eye.z, ridge, epsilon = 0.01), "the eye {} m up, the ridge {ridge} m", raised_eye.z);
+    assert_abs_diff_eq!(raised_eye.z, ridge, epsilon = 0.01);
     let center = |view: &crate::camera::View| view.center(WrapMode::Unwrapped);
     assert_abs_diff_eq!(center(raised).latitude(), center(&before).latitude(), epsilon = 1e-9);
     assert_abs_diff_eq!(center(raised).longitude(), center(&before).longitude(), epsilon = 1e-9);
@@ -1174,7 +1162,7 @@ fn recentering_on_the_globe_keeps_the_eye() {
     assert_eq!((before.pitch(), before.angle()), (view.pitch(), view.angle()));
     let moved = (view.globe_camera_position() - eye).length() * GLOBE_RADIUS;
     assert!(moved < 1.0, "the eye moved {moved} m");
-    assert!(abs_diff_eq!(view.center_altitude(), 1000.0, epsilon = 0.01), "the center {} m up", view.center_altitude());
+    assert_abs_diff_eq!(view.center_altitude(), 1000.0, epsilon = 0.01);
     let off = (crate::camera::VerticalPerspectiveProjection::surface_vector(&view.center(WrapMode::Unwrapped))
         - point.normalize())
     .length()

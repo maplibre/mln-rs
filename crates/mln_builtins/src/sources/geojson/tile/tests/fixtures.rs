@@ -6,7 +6,7 @@ use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
-use approx::{assert_abs_diff_eq, assert_ulps_eq, ulps_eq};
+use approx::{assert_abs_diff_eq, assert_ulps_eq};
 use geo_types::{Coord, Geometry, LineString, MultiLineString, Point, Polygon};
 use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
 use serde_json::Value as Json;
@@ -33,7 +33,7 @@ fn compare_values(a: &Value, b: &Value) {
     if a == b {
         return;
     }
-    assert!(ulps_eq!(to_double(a), to_double(b)), "{a:?} != {b:?}");
+    assert_ulps_eq!(to_double(a), to_double(b));
 }
 
 fn compare_maps(a: &PropertyMap, b: &PropertyMap) {

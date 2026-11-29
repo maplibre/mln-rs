@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use approx::{abs_diff_eq, assert_abs_diff_eq};
+use approx::assert_abs_diff_eq;
 use mln_style::error::ErrorKind;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::size::Size;
@@ -315,10 +315,8 @@ fn projection_from_a_view_matches_the_map() {
     for lat_lng in [ll(5.0, 185.0), ll(-10.0, 178.0), ll(12.0, -170.0)] {
         let expected = map.pixel_for_lat_lng(&lat_lng);
         let actual = projection.pixel_for_lat_lng(&lat_lng);
-        assert!(
-            abs_diff_eq!(actual.x, expected.x, epsilon = 1e-6) && abs_diff_eq!(actual.y, expected.y, epsilon = 1e-6),
-            "{lat_lng:?}"
-        );
+        assert_abs_diff_eq!(actual.x, expected.x, epsilon = 1e-6);
+        assert_abs_diff_eq!(actual.y, expected.y, epsilon = 1e-6);
     }
 
     let round_trip = view.to_view().unwrap().map_view(view.extent.scale_factor);
@@ -393,10 +391,8 @@ fn projection_from_a_globe_view_matches_the_map() {
     for lat_lng in [ll(87.0, 40.0), ll(60.0, 100.0), far_side] {
         let expected = map.pixel_for_lat_lng(&lat_lng);
         let actual = projection.pixel_for_lat_lng(&lat_lng);
-        assert!(
-            abs_diff_eq!(actual.x, expected.x, epsilon = 1e-6) && abs_diff_eq!(actual.y, expected.y, epsilon = 1e-6),
-            "{lat_lng:?}"
-        );
+        assert_abs_diff_eq!(actual.x, expected.x, epsilon = 1e-6);
+        assert_abs_diff_eq!(actual.y, expected.y, epsilon = 1e-6);
         assert_eq!(projection.is_location_occluded(&lat_lng), map.is_location_occluded(&lat_lng), "{lat_lng:?}");
     }
 
