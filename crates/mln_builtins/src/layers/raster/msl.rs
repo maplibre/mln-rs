@@ -58,13 +58,11 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     // read and cross-fade colors from the main and parent tiles
     float4 color0 = image0.sample(image0_sampler, in.pos0.xy / in.pos0.z);
     float4 color1 = image1.sample(image1_sampler, in.pos1.xy / in.pos1.z);
-    if (color0.a > 0.0) {
-        color0.rgb = color0.rgb / color0.a;
-    }
-    if (color1.a > 0.0) {
-        color1.rgb = color1.rgb / color1.a;
-    }
+    // Premultiplied colors blend, and the blend's color is then unpremultiplied.
     float4 color = mix(color0, color1, in.fade.x);
+    if (color.a > 0.0) {
+        color.rgb = color.rgb / color.a;
+    }
     color.a *= props.opacity * in.fade.y;
     float3 rgb = color.rgb;
 

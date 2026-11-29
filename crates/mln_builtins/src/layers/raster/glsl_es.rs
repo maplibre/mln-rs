@@ -48,13 +48,11 @@ void main() {
     // read and cross-fade colors from the main and parent tiles
     vec4 color0 = texture(u_image0, v_pos0.xy / v_pos0.z);
     vec4 color1 = texture(u_image1, v_pos1.xy / v_pos1.z);
-    if (color0.a > 0.0) {
-        color0.rgb = color0.rgb / color0.a;
-    }
-    if (color1.a > 0.0) {
-        color1.rgb = color1.rgb / color1.a;
-    }
+    // Premultiplied colors blend, and the blend's color is then unpremultiplied.
     vec4 color = mix(color0, color1, v_fade.x);
+    if (color.a > 0.0) {
+        color.rgb = color.rgb / color.a;
+    }
     float alpha = color.a * u_opacity * v_fade.y;
     vec3 rgb = color.rgb;
 

@@ -57,17 +57,14 @@ struct FragmentInput {
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-    var color0 = textureSample(image0, image0_sampler, in.pos0.xy / in.pos0.z);
-    var color1 = textureSample(image1, image1_sampler, in.pos1.xy / in.pos1.z);
+    let color0 = textureSample(image0, image0_sampler, in.pos0.xy / in.pos0.z);
+    let color1 = textureSample(image1, image1_sampler, in.pos1.xy / in.pos1.z);
 
-    if (color0.a > 0.0) {
-        color0 = vec4<f32>(color0.rgb / color0.a, color0.a);
-    }
-    if (color1.a > 0.0) {
-        color1 = vec4<f32>(color1.rgb / color1.a, color1.a);
-    }
-
+    // Premultiplied colors blend, and the blend's color is then unpremultiplied.
     var color = mix(color0, color1, in.fade.x);
+    if (color.a > 0.0) {
+        color = vec4<f32>(color.rgb / color.a, color.a);
+    }
     color.a = color.a * props.opacity * in.fade.y;
     var rgb = color.rgb;
 

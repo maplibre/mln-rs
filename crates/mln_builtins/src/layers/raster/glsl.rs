@@ -57,13 +57,11 @@ void main() {
     // read and cross-fade colors from the main and parent tiles
     vec4 color0 = texture(sampler2D(image0_texture, image0_sampler), frag_position0.xy / frag_position0.z);
     vec4 color1 = texture(sampler2D(image1_texture, image1_sampler), frag_position1.xy / frag_position1.z);
-    if (color0.a > 0.0) {
-        color0.rgb = color0.rgb / color0.a;
-    }
-    if (color1.a > 0.0) {
-        color1.rgb = color1.rgb / color1.a;
-    }
+    // Premultiplied colors blend, and the blend's color is then unpremultiplied.
     vec4 color = mix(color0, color1, frag_fade.x);
+    if (color.a > 0.0) {
+        color.rgb = color.rgb / color.a;
+    }
     color.a *= props.opacity * frag_fade.y;
     vec3 rgb = color.rgb;
 
