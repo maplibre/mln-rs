@@ -72,7 +72,9 @@ web_bind() {
             esac
             cp "$out/${crate}_bg.wasm" "$MLN_WASM_KEEP_NAMES_DIR/$named"
             if [[ "$stripped" == true ]]; then
-                wasm-opt --strip-debug "$out/${crate}_bg.wasm" -o "$out/${crate}_bg.wasm"
+                # Pass 1 stripped target_features, so pass --all-features for
+                # wasm-opt's validator to accept reference-types/multi-table.
+                wasm-opt --all-features --strip-debug "$out/${crate}_bg.wasm" -o "$out/${crate}_bg.wasm"
             fi
         else
             wasm-opt -Oz --converge --one-caller-inline-max-function-size=20 --zero-filled-memory --low-memory-unused \
