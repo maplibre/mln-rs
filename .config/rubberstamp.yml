@@ -31,7 +31,8 @@ ci:
     FreeBSD cross-compilation or platform code for `freebsd`, OpenHarmony or
     HarmonyOS platform code for `ohos`, the test packages for AWS Device Farm's
     phones for `android-device-farm` and `ios-device-farm`, browser builds or
-    rendered web output for `web`, or Cargo manifests and file
+    rendered web output for `web`, performance-sensitive runtime or rendering
+    hot paths for `bench`, or Cargo manifests and file
     additions/deletions/renames for `package`.
 
     Changing a job's definition in `.github/workflows/ci.yml`,
@@ -212,4 +213,21 @@ ci:
               - Cargo.toml
               - Cargo.lock
               - "**/Cargo.toml"
+          then: apply
+    bench:
+      covers: >-
+        Deterministic count-based benchmarks (`mln-bench`) measuring CPU
+        instructions, heap allocations, peak and retained memory, draw calls,
+        GPU pipeline counts, and simulated network loading against `main`.
+        Needed for changes to hot paths (style parsing or evaluation, vector or
+        MLT or GeoJSON decoding, text shaping, tile layout, symbol placement,
+        rendering, shaders, caching, networking, worker codec), explicit `perf`
+        changes, or `tools/bench/**`. Docs, test-only edits, CI/tooling, cold
+        error paths, or small fixes that cannot affect runtime work do not need
+        it.
+      rules:
+        - if:
+            files:
+              - tools/bench/**
+              - crates/*/src/bench.rs
           then: apply
