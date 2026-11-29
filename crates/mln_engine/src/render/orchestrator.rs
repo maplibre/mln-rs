@@ -1612,7 +1612,8 @@ impl RenderOrchestrator {
         // below it.
         let layers = self.style.as_ref().map(|style| Arc::clone(style.get_layer_list())).unwrap_or_default();
         let is_volume = |id: &str| filtered_layers.get(id).is_some_and(|layer| layer.volume());
-        // The 3D layers' features, by their layer's place, farthest first.
+        // The 3D layers' features, by their layer's place, nearest first;
+        // those as near as each other in their layers' order.
         let mut volumes: Vec<(usize, &str, Found)> = Vec::new();
         for (index, style_layer) in layers.iter().enumerate().rev() {
             let id = style_layer.get_id();
@@ -1623,7 +1624,8 @@ impl RenderOrchestrator {
             }
         }
         let distance = |found: &Found| found.distance.unwrap_or(f64::INFINITY);
-        volumes.sort_by(|(.., a), (.., b)| distance(b).total_cmp(&distance(a)));
+        volumes.sort_by(|(.., a), (.., b)| distance(a).total_cmp(&distance(b)));
+        let mut volumes = volumes.into_iter().peekable();
         let mut push = |id: &str, mut found: Found| {
             id.clone_into(&mut found.feature.layer);
             result.push(found.feature);
@@ -1634,7 +1636,7 @@ impl RenderOrchestrator {
                 continue;
             }
             if is_volume(id) {
-                while let Some((_, id, found)) = volumes.pop_if(|(nearest, ..)| *nearest >= index) {
+                while let Some((_, id, found)) = volumes.next_if(|(nearest, ..)| *nearest >= index) {
                     push(id, found);
                 }
             } else if let Some(features) = results_by_layer.remove(id) {
