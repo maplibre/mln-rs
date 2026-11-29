@@ -198,7 +198,7 @@ jobs:
           'pull_request' }}
         run: |
           if [[ -f target/llvm-cov/lcov.info ]]; then
-            base=$(git log -1 --format=%P HEAD | awk '{print $1}')
+            base=$(git cat-file commit HEAD | awk '/^parent / {print $2; exit}')
             if [[ -n "$base" ]] && git fetch --no-tags --depth=1 origin "$base" 2>/dev/null; then
               git diff --unified=0 "$base" HEAD > target/llvm-cov/pr.diff || true
             fi
@@ -313,7 +313,7 @@ jobs:
           'pull_request' }}
         run: |
           if [[ -f target/llvm-cov/lcov.info ]]; then
-            base=$(git log -1 --format=%P HEAD | awk '{print $1}')
+            base=$(git cat-file commit HEAD | awk '/^parent / {print $2; exit}')
             if [[ -n "$base" ]] && git fetch --no-tags --depth=1 origin "$base" 2>/dev/null; then
               git diff --unified=0 "$base" HEAD > target/llvm-cov/pr.diff || true
             fi
