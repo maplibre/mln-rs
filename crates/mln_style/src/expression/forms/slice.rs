@@ -1,7 +1,5 @@
 use crate::conversion::Convertible;
-use crate::expression::forms::length::{
-    get_unicode_character_offset_on_validated_utf8, unicode_length_on_validated_utf8,
-};
+use crate::expression::forms::length::char_byte_offset;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
 use crate::expression::value::{Value, type_of};
@@ -26,8 +24,8 @@ pub(crate) struct Slice {
 
 impl Slice {
     /// The input's type.
-    pub(crate) fn get_type(&self) -> Type {
-        self.input.get_type()
+    pub(crate) fn type_(&self) -> Type {
+        self.input.type_()
     }
 
     fn evaluate_for_array_input(array: &[Value], from: f64, to: Option<f64>) -> Value {
@@ -38,14 +36,14 @@ impl Slice {
 
     /// Slices by chars (Unicode scalar values).
     fn evaluate_for_string_input(string: &str, from: f64, to: Option<f64>) -> Value {
-        let length = unicode_length_on_validated_utf8(string);
+        let length = string.chars().count();
         let from = resolve_index(from, length);
         let to = to.map_or(length, |to| resolve_index(to, length));
         if from >= to {
             return Value::String(String::new());
         }
-        let from_bytes = get_unicode_character_offset_on_validated_utf8(string, from);
-        let to_bytes = get_unicode_character_offset_on_validated_utf8(string, to);
+        let from_bytes = char_byte_offset(string, from);
+        let to_bytes = char_byte_offset(string, to);
         Value::String(string[from_bytes..to_bytes].to_owned())
     }
 
@@ -64,7 +62,7 @@ impl Slice {
             return None;
         };
 
-        let input_type = input.get_type();
+        let input_type = input.type_();
         if !(input_type.is_array() || input_type == Type::String || input_type == Type::Value) {
             ctx.error(format!(
                 "Expected first argument to be of type array or string, but found {} instead",

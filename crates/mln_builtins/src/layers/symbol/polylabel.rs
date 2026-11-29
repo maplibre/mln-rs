@@ -13,7 +13,7 @@ pub(crate) type Polygon<T> = Vec<LinearRing<T>>;
 
 // get squared distance from a point to a segment
 #[must_use]
-pub(crate) fn get_seg_dist_sq(p: &Point<f64>, a: &Point<f64>, b: &Point<f64>) -> f64 {
+pub(crate) fn seg_dist_sq(p: &Point<f64>, a: &Point<f64>, b: &Point<f64>) -> f64 {
     let mut x = a.x;
     let mut y = a.y;
     let mut dx = b.x - x;
@@ -55,7 +55,7 @@ pub(crate) fn point_to_polygon_dist(point: &Point<f64>, polygon: &Polygon<f64>) 
                 inside = !inside;
             }
 
-            min_dist_sq = f64::min(min_dist_sq, get_seg_dist_sq(point, a, b));
+            min_dist_sq = f64::min(min_dist_sq, seg_dist_sq(point, a, b));
             j = i;
         }
     }
@@ -108,7 +108,7 @@ impl PartialEq for QueuedCell {
 impl Eq for QueuedCell {}
 
 // get polygon centroid, or `None` for an empty polygon or outer ring
-pub(crate) fn get_centroid_cell(polygon: &Polygon<f64>) -> Option<Cell> {
+pub(crate) fn centroid_cell(polygon: &Polygon<f64>) -> Option<Cell> {
     let mut area = 0.0;
     let mut c = Point::new(0.0, 0.0);
     let ring = polygon.first()?;
@@ -181,7 +181,7 @@ pub(crate) fn polylabel(polygon: &Polygon<f64>, precision: f64) -> Option<Point<
     }
 
     // take centroid as the first best guess
-    let mut best_cell = get_centroid_cell(polygon)?;
+    let mut best_cell = centroid_cell(polygon)?;
 
     // special case for rectangular polygons
     let bbox_cell = Cell::new(Point::new(min.x + size.x / 2.0, min.y + size.y / 2.0), 0.0, polygon);

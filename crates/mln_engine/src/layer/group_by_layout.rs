@@ -19,8 +19,8 @@ pub(crate) struct LayoutGroupKey {
     pub(crate) type_info: LayerTypeInfo,
     pub(crate) source: String,
     pub(crate) source_layer: String,
-    pub(crate) min_zoom: f32,
-    pub(crate) max_zoom: f32,
+    pub(crate) min_zoom: f64,
+    pub(crate) max_zoom: f64,
     pub(crate) visibility: VisibilityType,
 
     // Filter - compared by pointer, then by expression
@@ -82,7 +82,7 @@ impl PartialEq for LayoutGroupKey {
 
 fn create_group_key(style: &Arc<dyn ErasedLayerStyle>) -> LayoutGroupKey {
     // 0.0 == -0.0.
-    let zoom_bits = |zoom: f32| if zoom == 0.0 { 0 } else { zoom.to_bits() };
+    let zoom_bits = |zoom: f64| if zoom == 0.0 { 0 } else { zoom.to_bits() };
     let mut state = std::hash::DefaultHasher::new();
     style.info().name.hash(&mut state);
     style.base().source.hash(&mut state);

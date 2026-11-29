@@ -33,11 +33,11 @@ fn assertion_type(name: &str) -> Option<Type> {
 impl Assertion {
     pub(crate) fn new_expr(type_: Type, inputs: Vec<Expr>) -> Expr {
         assert!(!inputs.is_empty(), "Assertion without inputs");
-        let typed = inputs.iter().map(|input| input.get_type() == type_).collect();
+        let typed = inputs.iter().map(|input| input.type_() == type_).collect();
         Expr::new(Node::Assertion(Box::new(Assertion { type_, inputs: inputs.into(), typed })))
     }
 
-    pub(crate) fn get_type(&self) -> &Type {
+    pub(crate) fn type_(&self) -> &Type {
         &self.type_
     }
 
@@ -185,7 +185,7 @@ impl Assertion {
     }
 
     pub(crate) fn serialize(&self) -> FeatureValue {
-        let mut serialized = vec![FeatureValue::String(self.get_operator().to_owned())];
+        let mut serialized = vec![FeatureValue::String(self.operator().to_owned())];
 
         if let Type::Array(array) = &self.type_
             && matches!(array.item_type, Type::String | Type::Number | Type::Boolean)
@@ -205,7 +205,7 @@ impl Assertion {
         FeatureValue::Array(serialized)
     }
 
-    pub(crate) fn get_operator(&self) -> &'static str {
+    pub(crate) fn operator(&self) -> &'static str {
         match self.type_ {
             Type::Array(_) => "array",
             Type::String => "string",
@@ -227,12 +227,12 @@ fn read_feature(input: &Expr, params: &EvaluationContext<'_>) -> Option<EvalResu
         Role::FeatureProperty if overload.result == Type::Value => {
             let key = compound.args()[0].literal_value()?.as_str()?;
             Some(match params.feature {
-                Some(feature) => Ok(feature.get_value(key)),
+                Some(feature) => Ok(feature.value(key)),
                 None => Err(feature_unavailable()),
             })
         }
         Role::FeatureId => Some(match params.feature {
-            Some(feature) => Ok(identifier_to_feature_value(feature.get_id())),
+            Some(feature) => Ok(identifier_to_feature_value(feature.id())),
             None => Err(feature_unavailable()),
         }),
         _ => None,

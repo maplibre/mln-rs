@@ -8,7 +8,7 @@ use mln_style::feature::{Feature, Identifier, Value, ValueObject};
 use mln_style::tile_id::CanonicalTileID;
 
 pub(crate) struct Input {
-    pub(crate) zoom: Option<f32>,
+    pub(crate) zoom: Option<f64>,
     pub(crate) heatmap_density: Option<f64>,
     pub(crate) canonical: Option<CanonicalTileID>,
     pub(crate) available_images: VecSet<String>,
@@ -205,7 +205,7 @@ fn parse_inputs(inputs_value: &serde_json::Value, data: &mut TestData) -> Result
 
         // Parse evaluation context, zoom.
         let evaluation_context = &input[0];
-        let zoom = evaluation_context.get("zoom").map(|z| z.as_f64().expect("number") as f32);
+        let zoom = evaluation_context.get("zoom").map(|z| z.as_f64().expect("number"));
 
         // Parse heatmap density
         let heatmap_density = evaluation_context.get("heatmapDensity").map(|h| h.as_f64().expect("number"));
@@ -453,7 +453,7 @@ pub(crate) fn parse_expression(
     } else {
         parsed = ctx.parse_layer_property_expression(&convertible);
         if parsed.is_none() {
-            for parsing_error in ctx.get_errors() {
+            for parsing_error in ctx.errors() {
                 let mut error_map = ValueObject::new();
                 error_map.insert("key".to_owned(), Value::String(parsing_error.key));
                 error_map.insert("error".to_owned(), Value::String(parsing_error.message));
@@ -467,7 +467,7 @@ pub(crate) fn parse_expression(
     if let Some(p) = &parsed {
         result.compiled.is_feature_constant = !p.has(Dependency::FEATURE);
         result.compiled.is_zoom_constant = !p.has(Dependency::ZOOM);
-        result.compiled.serialized_type = type_::to_string(&p.get_type());
+        result.compiled.serialized_type = type_::to_string(&p.type_());
         result.serialized = Some(p.serialize());
     }
     parsed

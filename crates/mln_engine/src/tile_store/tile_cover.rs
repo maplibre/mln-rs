@@ -719,7 +719,7 @@ mod globe {
             let mut desired_z = f64::from(z);
             if allow_variable_zoom {
                 let dist_to_tile_2d = distance_to_tile_2d(camera_coord[0] - center_world, camera_coord[1], &tile);
-                desired_z = whole_zoom(tile_zoom.call(
+                desired_z = whole_zoom(tile_zoom.zoom_for(
                     requested_center_zoom,
                     dist_to_tile_2d,
                     distance_z,
@@ -1025,7 +1025,7 @@ pub(crate) fn terrain_tile_cover(
         zoom_range,
         overscaled_z,
         ranges,
-        Some(&|requested, d2, dz, d3| tile_zoom.call(requested, d2, dz, d3)),
+        Some(&|requested, d2, dz, d3| tile_zoom.zoom_for(requested, d2, dz, d3)),
     )
 }
 

@@ -103,7 +103,7 @@ impl Match {
         Expr::new(Node::Match(Box::new(Match { type_, input, labels, outputs: outputs.into(), otherwise })))
     }
 
-    pub(crate) fn get_type(&self) -> &Type {
+    pub(crate) fn type_(&self) -> &Type {
         &self.type_
     }
 
@@ -111,7 +111,7 @@ impl Match {
     fn select(&self, params: &EvaluationContext<'_>) -> EvalResult<&Expr> {
         let index = match &self.labels {
             Labels::Int(labels) => {
-                let key = if self.input.get_type() == Type::Number {
+                let key = if self.input.type_() == Type::Number {
                     int_label(self.input.eval_num(params)?)
                 } else {
                     match &*self.input.evaluate_ref(params)? {
@@ -122,7 +122,7 @@ impl Match {
                 key.and_then(|key| labels.get(&key))
             }
             Labels::String(labels) => {
-                let key: Option<Cow<'_, str>> = if self.input.get_type() == Type::String {
+                let key: Option<Cow<'_, str>> = if self.input.type_() == Type::String {
                     Some(self.input.eval_str(params)?)
                 } else {
                     match self.input.evaluate(params)? {
@@ -302,7 +302,7 @@ pub(crate) fn parse_match(value: &Convertible<'_>, ctx: &mut ParsingContext) -> 
 
     let mut input_type: Option<Type> = None;
     let mut output_type: Option<Type> = None;
-    if let Some(expected) = ctx.get_expected()
+    if let Some(expected) = ctx.expected()
         && expected != Type::Value
     {
         output_type = Some(expected);
@@ -336,7 +336,7 @@ pub(crate) fn parse_match(value: &Convertible<'_>, ctx: &mut ParsingContext) -> 
         let output = ctx.parse(&value.array_member(i + 1), i + 1, output_type.clone(), None)?;
 
         if output_type.is_none() {
-            output_type = Some(output.get_type());
+            output_type = Some(output.type_());
         }
 
         branches.push((labels, output));
@@ -351,9 +351,9 @@ pub(crate) fn parse_match(value: &Convertible<'_>, ctx: &mut ParsingContext) -> 
         ctx.error(format!("Expected at least 4 arguments, but found only {}.", length - 1));
         return None;
     };
-    let output_type = output_type.unwrap_or_else(|| otherwise.get_type());
+    let output_type = output_type.unwrap_or_else(|| otherwise.type_());
 
-    let actual_input_type = input.get_type();
+    let actual_input_type = input.type_();
     if actual_input_type != Type::Value
         && let Some(err) = check_subtype(&input_type, &actual_input_type)
     {

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::conversion::{Convertible, get_json_type};
+use crate::conversion::{Convertible, json_type};
 use crate::expression::parse::{Bindings, ParseResult, ParsingContext};
 use crate::expression::{Expr, Node, SharedExpr};
 use crate::feature::Value as FeatureValue;
@@ -33,10 +33,7 @@ impl Let {
         let mut i = 1;
         while i < length - 1 {
             let Some(name) = value.array_member(i).to_string() else {
-                ctx.error_at(
-                    format!("Expected string, but found {} instead.", get_json_type(&value.array_member(i))),
-                    i,
-                );
+                ctx.error_at(format!("Expected string, but found {} instead.", json_type(&value.array_member(i))), i);
                 return None;
             };
 
@@ -53,8 +50,7 @@ impl Let {
             i += 2;
         }
 
-        let result =
-            ctx.parse_with_bindings(&value.array_member(length - 1), length - 1, ctx.get_expected(), &bindings)?;
+        let result = ctx.parse_with_bindings(&value.array_member(length - 1), length - 1, ctx.expected(), &bindings)?;
 
         Some(Expr::new(Node::Let(Box::new(Let { bindings, result }))))
     }
@@ -103,7 +99,7 @@ impl Var {
             return None;
         };
 
-        let Some(binding_value) = ctx.get_binding(&name) else {
+        let Some(binding_value) = ctx.binding(&name) else {
             ctx.error_at(
                 format!(
                     r#"Unknown variable "{name}". Make sure "{name}" has been bound in an enclosing "let" expression before using it."#

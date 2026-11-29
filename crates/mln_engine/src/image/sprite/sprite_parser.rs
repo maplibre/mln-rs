@@ -7,7 +7,7 @@ use std::sync::Arc;
 use geometry::Point;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::Error;
-use mln_style::image::{Image, ImageContent, ImageStretches, Impl, TextFit};
+use mln_style::image::{ImageContent, ImageStretches, StyleImage, TextFit};
 use mln_style::size::Size;
 use mln_style::string::to_string_double;
 use serde_json::{Map, Value as JSValue};
@@ -38,7 +38,7 @@ pub(crate) fn create_style_image(
     content: Option<ImageContent>,
     text_fit_width: Option<TextFit>,
     text_fit_height: Option<TextFit>,
-) -> Option<Image> {
+) -> Option<StyleImage> {
     // Disallow invalid parameter configurations.
     if width <= 0
         || height <= 0
@@ -72,7 +72,7 @@ pub(crate) fn create_style_image(
     PremultipliedImage::copy(image, &mut dst_image, Point::new(src_x as u32, src_y as u32), Point::new(0, 0), size)
         .expect("sprite metrics were validated");
 
-    match Image::new(
+    match StyleImage::new(
         id.to_owned(),
         dst_image,
         ratio as f32,
@@ -164,7 +164,7 @@ fn text_fit(entry: &Map<String, JSValue>, name: &str, property: &str) -> Option<
 /// lists, as [`parse_sprite`] does. Answers through `respond`, at once or,
 /// where the platform decodes images asynchronously (the browser), later.
 #[expect(clippy::needless_pass_by_value, reason = "a job owns its inputs, as one sent to another thread does")]
-pub fn load_sprite(id: String, image: Data, json: Data, respond: Respond<Result<Vec<Arc<Impl>>, Error>>) {
+pub fn load_sprite(id: String, image: Data, json: Data, respond: Respond<Result<Vec<Arc<StyleImage>>, Error>>) {
     decoder::decode(&image, move |raster| respond(raster.and_then(|raster| parse_sprite(&id, &raster, &json))));
 }
 
@@ -174,10 +174,10 @@ pub fn load_sprite(id: String, image: Data, json: Data, respond: Respond<Result<
 /// an object. An entry that isn't an object is skipped, a member of the
 /// wrong type is logged and treated as absent, and an image whose metrics
 /// don't fit the sheet is logged and skipped.
-pub fn parse_sprite(id: &str, image: &PremultipliedImage, json: &[u8]) -> Result<Vec<Arc<Impl>>, Error> {
-    let doc: JSValue = serde_json::from_slice(json).map_err(|e| Error::native(format!("Failed to parse JSON: {e}")))?;
+pub fn parse_sprite(id: &str, image: &PremultipliedImage, json: &[u8]) -> Result<Vec<Arc<StyleImage>>, Error> {
+    let doc: JSValue = serde_json::from_slice(json).map_err(|e| Error::failed(format!("Failed to parse JSON: {e}")))?;
     let JSValue::Object(entries) = doc else {
-        return Err(Error::native("Sprite JSON root must be an object"));
+        return Err(Error::failed("Sprite JSON root must be an object"));
     };
 
     let mut images = Vec::with_capacity(entries.len());
@@ -201,7 +201,7 @@ pub fn parse_sprite(id: &str, image: &PremultipliedImage, json: &[u8]) -> Result
             text_fit(entry, name, "textFitHeight"),
         );
         if let Some(image) = image {
-            images.push(image.base_impl);
+            images.push(Arc::new(image));
         }
     }
     Ok(images)

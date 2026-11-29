@@ -457,7 +457,7 @@ impl ValueConverter for f32 {
         Type::Number
     }
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
-        if expression.get_type() != Type::Number {
+        if expression.type_() != Type::Number {
             return Self::from_expression_value(&expression.evaluate(context).ok()?);
         }
         expression.eval_num(context).ok().map(|n| n as f32)
@@ -496,7 +496,7 @@ macro_rules! simple_value_converter {
                 $type_
             }
             fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
-                if expression.get_type() != $type_ {
+                if expression.type_() != $type_ {
                     return Self::from_expression_value(&expression.evaluate(context).ok()?);
                 }
                 $evaluate(expression, context)
@@ -522,7 +522,7 @@ impl ValueConverter for Color {
         Type::Color
     }
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
-        if expression.get_type() != Type::Color {
+        if expression.type_() != Type::Color {
             return Self::from_expression_value(&expression.evaluate(context).ok()?);
         }
         expression.eval_color(context).ok()
@@ -603,7 +603,7 @@ impl ValueConverter for Position {
         Type::array_n(Type::Number, 3)
     }
     fn to_expression_value(&self) -> Value {
-        self.get_spherical().to_expression_value()
+        self.spherical().to_expression_value()
     }
     fn from_expression_value(value: &Value) -> Option<Self> {
         <[f32; 3]>::from_expression_value(value).map(Position::new)
@@ -615,7 +615,7 @@ impl ValueConverter for Rotation {
         Type::Number
     }
     fn to_expression_value(&self) -> Value {
-        self.get_angle().to_expression_value()
+        self.angle().to_expression_value()
     }
     fn from_expression_value(value: &Value) -> Option<Self> {
         f64::from_expression_value(value).map(Rotation::new)

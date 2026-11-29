@@ -1,5 +1,5 @@
 // The operations reach the map of one map configuration through the
-// `TestRunnerImpl` trait (`TestContext::get_map`): map.rs implements it over
+// `TestMap` trait (`TestContext::map_mut`): map.rs implements it over
 // an `mln_runtime` map and its offscreen render session, the tests over a
 // mock map, and `--self-check` replaces rendering with the test's expected
 // image.
@@ -44,7 +44,7 @@ pub struct CameraOptions {
     pub(crate) roll: Option<f64>,
 }
 
-/// How a `TestRunnerImpl` call can fail.
+/// How a `TestMap` call can fail.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MapError {
     /// The style has no layer with the id.
@@ -101,7 +101,7 @@ pub(crate) fn in_assets_suite(style_path: &str, asset_path: &str) -> bool {
 /// cross-source collision setting, seen through the calls the runner and the
 /// operations make. The provided methods return `MapError::Unsupported`;
 /// implementations override what they support.
-pub trait TestRunnerImpl {
+pub trait TestMap {
     /// Prepares the map for a test: clears the renderer's data, sets the
     /// session's and the map's size, the map's projection mode (axonometric,
     /// x and y skew) from `metadata`, and loads its style.
@@ -265,15 +265,15 @@ pub enum QueryGeometry {
     Box(ScreenBox),
 }
 
-/// Creates the `TestRunnerImpl` for a test: the file source, and a map of
+/// Creates the `TestMap` for a test: the file source, and a map of
 /// the test's map mode, size, pixel ratio and cross-source collisions with a
 /// render session that draws it, plus the `maxPitch` bound when it is set.
-pub type ImplFactory =
-    Box<dyn Fn(&TestMetadata, &ResourceOptions, &ImplOptions) -> Result<Box<dyn TestRunnerImpl>, String>>;
+pub type TestMapFactory =
+    Box<dyn Fn(&TestMetadata, &ResourceOptions, &TestMapOptions) -> Result<Box<dyn TestMap>, String>>;
 
 /// How the runner's options set up a map.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ImplOptions {
+pub struct TestMapOptions {
     /// Set by `--tileWorkerCodec=<n>`: the map's tile workers are in n
     /// worker instances, reached through the worker codec (0: on the
     /// runtime's thread pool).
@@ -282,7 +282,7 @@ pub struct ImplOptions {
 
 pub(crate) struct TestContext<'a> {
     metadata: &'a mut TestMetadata,
-    runner_impl: Option<&'a mut dyn TestRunnerImpl>,
+    test_map: Option<&'a mut dyn TestMap>,
     pub(crate) active_gfx_probe: GfxProbe,
     pub(crate) baseline_gfx_probe: GfxProbe,
     pub(crate) gfx_probe_active: bool,
@@ -292,7 +292,7 @@ impl<'a> TestContext<'a> {
     pub(crate) fn new(metadata: &'a mut TestMetadata) -> Self {
         TestContext {
             metadata,
-            runner_impl: None,
+            test_map: None,
             active_gfx_probe: GfxProbe::default(),
             baseline_gfx_probe: GfxProbe::default(),
             gfx_probe_active: false,
@@ -301,17 +301,17 @@ impl<'a> TestContext<'a> {
 
     /// A context whose map is already set.
     #[cfg(test)]
-    pub(crate) fn with_impl(metadata: &'a mut TestMetadata, runner_impl: &'a mut dyn TestRunnerImpl) -> Self {
-        TestContext { runner_impl: Some(runner_impl), ..TestContext::new(metadata) }
+    pub(crate) fn with_map(metadata: &'a mut TestMetadata, test_map: &'a mut dyn TestMap) -> Self {
+        TestContext { test_map: Some(test_map), ..TestContext::new(metadata) }
     }
 
-    pub(crate) fn get_metadata(&mut self) -> &mut TestMetadata {
+    pub(crate) fn metadata_mut(&mut self) -> &mut TestMetadata {
         self.metadata
     }
 
     /// The map of the test. Panics if the context has none.
-    pub(crate) fn get_map(&mut self) -> &mut dyn TestRunnerImpl {
-        &mut **self.runner_impl.as_mut().expect("runnerImpl")
+    pub(crate) fn map_mut(&mut self) -> &mut dyn TestMap {
+        &mut **self.test_map.as_mut().expect("a test map")
     }
 
     /// Errors the test with `message`: logs it and records it.
@@ -342,10 +342,10 @@ pub(crate) type TestOperation = Box<dyn Fn(&mut TestContext<'_>) -> bool>;
 pub(crate) type TestOperations = Vec<TestOperation>;
 
 pub(crate) struct TestRunner {
-    maps: HashMap<String, Box<dyn TestRunnerImpl>>,
+    maps: HashMap<String, Box<dyn TestMap>>,
     manifest: Manifest,
     /// Creates the map for a test; `None` without a map implementation.
-    factory: Option<ImplFactory>,
+    factory: Option<TestMapFactory>,
     /// `--self-check`: the "rendered" image is the test's expected image.
     self_check: bool,
     /// Where actual.png and diff.png go.
@@ -353,14 +353,14 @@ pub(crate) struct TestRunner {
     /// The per-test wall-clock limit (watchdog.rs).
     watchdog: Option<crate::watchdog::Watchdog>,
     /// What the factory sets up the maps with.
-    impl_options: ImplOptions,
+    map_options: TestMapOptions,
 }
 
 impl TestRunner {
     #[must_use]
     pub(crate) fn new(
         manifest: Manifest,
-        factory: Option<ImplFactory>,
+        factory: Option<TestMapFactory>,
         self_check: bool,
         output_path: PathBuf,
     ) -> Self {
@@ -373,13 +373,13 @@ impl TestRunner {
             self_check,
             output_path,
             watchdog: None,
-            impl_options: ImplOptions::default(),
+            map_options: TestMapOptions::default(),
         }
     }
 
     /// Sets what the factory sets up the maps with from now on.
-    pub(crate) fn set_impl_options(&mut self, options: ImplOptions) {
-        self.impl_options = options;
+    pub(crate) fn set_map_options(&mut self, options: TestMapOptions) {
+        self.map_options = options;
     }
 
     /// Errors a test that runs longer than `limit` (`None`: no limit).
@@ -868,14 +868,14 @@ impl TestRunner {
         };
 
         if !ctx.metadata.ignored_test {
-            for operation in get_before_operations(&self.manifest) {
+            for operation in before_operations(&self.manifest) {
                 if !operation(&mut ctx) {
                     return;
                 }
             }
         }
 
-        let asset_path = self.manifest.get_asset_path();
+        let asset_path = self.manifest.asset_path();
         let assets_only = !asset_path.is_empty() && in_assets_suite(&ctx.metadata.paths.style_path, asset_path);
         let key = format!(
             "{}/{}/{}/{}/{}",
@@ -897,15 +897,15 @@ impl TestRunner {
                     return;
                 };
                 let resource_options = ResourceOptions {
-                    cache_path: self.manifest.get_cache_path().to_string(),
+                    cache_path: self.manifest.cache_path().to_string(),
                     asset_path: asset_path.to_string(),
                     assets_only,
                 };
                 let created =
-                    catch_unwind(AssertUnwindSafe(|| factory(ctx.metadata, &resource_options, &self.impl_options)));
+                    catch_unwind(AssertUnwindSafe(|| factory(ctx.metadata, &resource_options, &self.map_options)));
                 match created {
-                    Ok(Ok(runner_impl)) => {
-                        self.maps.insert(key.clone(), runner_impl);
+                    Ok(Ok(test_map)) => {
+                        self.maps.insert(key.clone(), test_map);
                     }
                     Ok(Err(message)) => {
                         ctx.metadata.error_message = format!("Failed to create the map: {message}");
@@ -920,7 +920,7 @@ impl TestRunner {
                 }
             }
 
-            ctx.runner_impl = Some(self.maps.get_mut(&key).expect("inserted above").as_mut());
+            ctx.test_map = Some(self.maps.get_mut(&key).expect("inserted above").as_mut());
             // A panic here, such as a test's timeout or a map whose runtime stopped
             // after a panic in the library, errors this test instead of
             // ending the run, and drops the map, which may be inconsistent.
@@ -928,7 +928,7 @@ impl TestRunner {
             match rendered {
                 Ok(image) => image,
                 Err(panic) => {
-                    ctx.runner_impl = None;
+                    ctx.test_map = None;
                     ctx.metadata.error_message = panic_error_message("Rendering panicked", &panic);
                     ctx.metadata.render_errored += 1;
                     drop_map(&mut self.maps, &key, &panic);
@@ -938,7 +938,7 @@ impl TestRunner {
         };
 
         if !ctx.metadata.ignored_test {
-            for operation in get_after_operations(&self.manifest) {
+            for operation in after_operations(&self.manifest) {
                 if !operation(&mut ctx) {
                     return;
                 }
@@ -948,7 +948,7 @@ impl TestRunner {
         // The query runs after the operations, on the features of the last
         // frame.
         let mut features = Vec::new();
-        if !ctx.metadata.render_test && ctx.runner_impl.is_some() {
+        if !ctx.metadata.render_test && ctx.test_map.is_some() {
             // `queryGeometry[0]` and `[1]` are numbers: a point; else a box.
             let is_point = ctx
                 .metadata
@@ -966,14 +966,14 @@ impl TestRunner {
                 QueryGeometry::Box(ctx.metadata.query_geometry_box)
             };
             let options = ctx.metadata.query_options.clone();
-            let queried = catch_unwind(AssertUnwindSafe(|| ctx.get_map().query_rendered_features(&geometry, &options)));
+            let queried = catch_unwind(AssertUnwindSafe(|| ctx.map_mut().query_rendered_features(&geometry, &options)));
             match queried {
                 Ok(Ok(result)) => features = result,
                 Ok(Err(error)) => {
                     ctx.fail_operation("queryRenderedFeatures", error);
                 }
                 Err(panic) => {
-                    ctx.runner_impl = None;
+                    ctx.test_map = None;
                     ctx.metadata.error_message = panic_error_message("Query panicked", &panic);
                     ctx.metadata.render_errored += 1;
                     drop_map(&mut self.maps, &key, &panic);
@@ -996,8 +996,8 @@ impl TestRunner {
 /// The map part of `TestRunner::run`: `reset_context`, the default camera,
 /// then `run_test` (or, in tile mode, one `run_test` per covering tile).
 fn render_with_map(ctx: &mut TestContext<'_>, operations: &[TestOperation]) -> PremultipliedImage {
-    let runner_impl = &mut **ctx.runner_impl.as_mut().expect("runnerImpl");
-    if let Err(error) = runner_impl.reset_context(ctx.metadata) {
+    let test_map = &mut **ctx.test_map.as_mut().expect("a test map");
+    if let Err(error) = test_map.reset_context(ctx.metadata) {
         return map_error_image(ctx, error);
     }
 
@@ -1005,13 +1005,13 @@ fn render_with_map(ctx: &mut TestContext<'_>, operations: &[TestOperation]) -> P
         return render_tiles(ctx, operations);
     }
 
-    if let Err(error) = ctx.get_map().jump_to_default_camera() {
+    if let Err(error) = ctx.map_mut().jump_to_default_camera() {
         return map_error_image(ctx, error);
     }
     run_test(ctx, operations)
 }
 
-fn get_tile_center_coordinates(tile_id: &TileId) -> LatLng {
+fn tile_center_coordinates(tile_id: &TileId) -> LatLng {
     let scale = f64::from(1u32 << tile_id.z);
     let tile_center = Point::new(
         (f64::from(tile_id.x) + 0.5) * mln_style::constants::TILE_SIZE_D,
@@ -1022,13 +1022,13 @@ fn get_tile_center_coordinates(tile_id: &TileId) -> LatLng {
         .expect("tile center")
 }
 
-fn get_tile_screen_pixel_size(pixel_ratio: f32) -> u32 {
+fn tile_screen_pixel_size(pixel_ratio: f32) -> u32 {
     (mln_style::constants::TILE_SIZE_D * f64::from(pixel_ratio)) as u32
 }
 
-fn get_image_tile_offset(dims: &std::collections::BTreeSet<u32>, dim: u32, pixel_ratio: f32) -> u32 {
+fn image_tile_offset(dims: &std::collections::BTreeSet<u32>, dim: u32, pixel_ratio: f32) -> u32 {
     if let Some(index) = dims.iter().position(|&d| d == dim) {
-        index as u32 * get_tile_screen_pixel_size(pixel_ratio)
+        index as u32 * tile_screen_pixel_size(pixel_ratio)
     } else {
         debug_assert!(false);
         0
@@ -1040,14 +1040,14 @@ fn get_image_tile_offset(dims: &std::collections::BTreeSet<u32>, dim: u32, pixel
 /// into one image. A label that a tile border cuts off shows in the stitched
 /// image against the expected one.
 fn render_tiles(ctx: &mut TestContext<'_>, operations: &[TestOperation]) -> PremultipliedImage {
-    let camera = match ctx.get_map().default_camera() {
+    let camera = match ctx.map_mut().default_camera() {
         Ok(camera) => camera,
         Err(error) => return map_error_image(ctx, error),
     };
     debug_assert!(camera.zoom.is_some());
     debug_assert!(camera.center.is_some());
     let zoom = camera.zoom.unwrap_or(0.0) as u8;
-    let tile_ids = match ctx.get_map().tile_cover_for_camera(&camera, zoom) {
+    let tile_ids = match ctx.map_mut().tile_cover_for_camera(&camera, zoom) {
         Ok(tile_ids) => tile_ids,
         Err(error) => return map_error_image(ctx, error),
     };
@@ -1060,7 +1060,7 @@ fn render_tiles(ctx: &mut TestContext<'_>, operations: &[TestOperation]) -> Prem
         debug_assert_eq!(tile_id.z, zoom);
     }
     let pixel_ratio = ctx.metadata.pixel_ratio;
-    let tile_screen_size = get_tile_screen_pixel_size(pixel_ratio);
+    let tile_screen_size = tile_screen_pixel_size(pixel_ratio);
 
     let mut result = PremultipliedImage::new(Size::new(
         x_dims.len() as u32 * tile_screen_size,
@@ -1068,14 +1068,14 @@ fn render_tiles(ctx: &mut TestContext<'_>, operations: &[TestOperation]) -> Prem
     ));
     for tile_id in &tile_ids {
         let reset = {
-            let runner_impl = &mut **ctx.runner_impl.as_mut().expect("runnerImpl");
-            runner_impl.reset_context(ctx.metadata)
+            let test_map = &mut **ctx.test_map.as_mut().expect("a test map");
+            test_map.reset_context(ctx.metadata)
         };
         if let Err(error) = reset {
             return map_error_image(ctx, error);
         }
-        let camera_for_tile = CameraOptions { center: Some(get_tile_center_coordinates(tile_id)), ..camera.clone() };
-        if let Err(error) = ctx.get_map().jump_to(&camera_for_tile) {
+        let camera_for_tile = CameraOptions { center: Some(tile_center_coordinates(tile_id)), ..camera.clone() };
+        if let Err(error) = ctx.map_mut().jump_to(&camera_for_tile) {
             return map_error_image(ctx, error);
         }
 
@@ -1085,8 +1085,8 @@ fn render_tiles(ctx: &mut TestContext<'_>, operations: &[TestOperation]) -> Prem
             ctx.metadata.render_errored += 1;
             return PremultipliedImage::default();
         }
-        let x_offset = get_image_tile_offset(&x_dims, tile_id.x, pixel_ratio);
-        let y_offset = get_image_tile_offset(&y_dims, tile_id.y, pixel_ratio);
+        let x_offset = image_tile_offset(&x_dims, tile_id.x, pixel_ratio);
+        let y_offset = image_tile_offset(&y_dims, tile_id.y, pixel_ratio);
 
         let size = result_for_tile.size;
         if let Err(e) = PremultipliedImage::copy(
@@ -1125,10 +1125,10 @@ fn run_test(ctx: &mut TestContext<'_>, operations: &[TestOperation]) -> Premulti
     }
 
     if ctx.metadata.outputs_image {
-        match ctx.get_map().render() {
+        match ctx.map_mut().render() {
             Ok(image) => result = image,
             Err(e) => {
-                let metadata = ctx.get_metadata();
+                let metadata = ctx.metadata_mut();
                 metadata.error_message = format!("Rendering failed: {e}");
                 metadata.render_errored += 1;
             }
@@ -1162,7 +1162,7 @@ fn self_check_image(metadata: &TestMetadata) -> PremultipliedImage {
 /// Drops the map a test panicked in, which may be inconsistent. If the test
 /// timed out, it first logs the map's state (`dump_debug_logs`), so the output
 /// says whether a tile never loaded or the frame never drew.
-fn drop_map(maps: &mut HashMap<String, Box<dyn TestRunnerImpl>>, key: &str, panic: &Box<dyn std::any::Any + Send>) {
+fn drop_map(maps: &mut HashMap<String, Box<dyn TestMap>>, key: &str, panic: &Box<dyn std::any::Any + Send>) {
     let Some(mut map) = maps.remove(key) else {
         return;
     };
@@ -1212,21 +1212,21 @@ fn panic_message(panic: &Box<dyn std::any::Any + Send>) -> String {
 /// test, which would otherwise pass without rendering.
 fn unsupported_operation(operation: String) -> TestOperation {
     Box::new(move |ctx: &mut TestContext<'_>| {
-        ctx.get_metadata().error_message = format!("Unsupported operation: {operation}");
-        ctx.get_metadata().render_errored += 1;
+        ctx.metadata_mut().error_message = format!("Unsupported operation: {operation}");
+        ctx.metadata_mut().render_errored += 1;
         false
     })
 }
 
-fn get_before_operations(manifest: &Manifest) -> TestOperations {
+fn before_operations(manifest: &Manifest) -> TestOperations {
     let mut result: TestOperations = Vec::new();
-    for probe in manifest.get_probes() {
+    for probe in manifest.probes() {
         if probe == NETWORK_PROBE_OP {
             result.push(Box::new(|ctx: &mut TestContext<'_>| {
                 assert!(!ProxyFileSource::is_tracking_active());
                 ProxyFileSource::set_tracking_active(true);
-                ctx.get_metadata().metrics.network.entry(format!("{NETWORK_PROBE_OP} - default - start")).or_insert(
-                    NetworkProbe::new(ProxyFileSource::get_request_count(), ProxyFileSource::get_transferred_size()),
+                ctx.metadata_mut().metrics.network.entry(format!("{NETWORK_PROBE_OP} - default - start")).or_insert(
+                    NetworkProbe::new(ProxyFileSource::request_count(), ProxyFileSource::transferred_size()),
                 );
                 true
             }));
@@ -1241,13 +1241,13 @@ fn get_before_operations(manifest: &Manifest) -> TestOperations {
     result
 }
 
-fn get_after_operations(manifest: &Manifest) -> TestOperations {
+fn after_operations(manifest: &Manifest) -> TestOperations {
     let mut result: TestOperations = Vec::new();
-    for probe in manifest.get_probes() {
+    for probe in manifest.probes() {
         if probe == NETWORK_PROBE_OP {
             result.push(Box::new(|ctx: &mut TestContext<'_>| {
-                ctx.get_metadata().metrics.network.entry(format!("{NETWORK_PROBE_OP} - default - end")).or_insert(
-                    NetworkProbe::new(ProxyFileSource::get_request_count(), ProxyFileSource::get_transferred_size()),
+                ctx.metadata_mut().metrics.network.entry(format!("{NETWORK_PROBE_OP} - default - end")).or_insert(
+                    NetworkProbe::new(ProxyFileSource::request_count(), ProxyFileSource::transferred_size()),
                 );
                 ProxyFileSource::set_tracking_active(false);
                 true

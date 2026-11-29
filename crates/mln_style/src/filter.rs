@@ -132,7 +132,7 @@ pub fn convert_filter(value: &Convertible<'_>, functions: &Arc<Functions>, error
     };
     let Some(parsed) = parsed else {
         error.message =
-            if legacy.is_some() { conversion_errors(&parsing_context) } else { parsing_context.get_combined_errors() };
+            if legacy.is_some() { conversion_errors(&parsing_context) } else { parsing_context.combined_errors() };
         return None;
     };
     let legacy_filter = legacy.is_some().then(|| owned(value)).filter(|_| !value.is_undefined());

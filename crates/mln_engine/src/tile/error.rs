@@ -24,6 +24,6 @@ impl TileError {
 
 impl From<TileError> for mln_style::error::Error {
     fn from(error: TileError) -> Self {
-        mln_style::error::Error::native(error.to_string())
+        mln_style::error::Error::failed(error.to_string())
     }
 }

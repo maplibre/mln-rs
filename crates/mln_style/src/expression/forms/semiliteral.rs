@@ -23,9 +23,9 @@ impl Semiliteral {
     }
 
     /// An array of the elements' count, of their type when they share one.
-    pub(crate) fn get_type(&self) -> Type {
-        let item_type = self.elements.first().map_or(Type::Value, Expr::get_type);
-        let homogeneous = self.elements.iter().all(|element| element.get_type() == item_type);
+    pub(crate) fn type_(&self) -> Type {
+        let item_type = self.elements.first().map_or(Type::Value, Expr::type_);
+        let homogeneous = self.elements.iter().all(|element| element.type_() == item_type);
         type_::Array::with_n(if homogeneous { item_type } else { Type::Value }, Some(self.elements.len())).into()
     }
 

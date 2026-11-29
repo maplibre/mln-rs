@@ -23,39 +23,39 @@ pub(crate) struct Manifest {
 
 impl Manifest {
     #[must_use]
-    pub(crate) fn get_ignores(&self) -> &[(String, String)] {
+    pub(crate) fn ignores(&self) -> &[(String, String)] {
         &self.ignores
     }
     #[must_use]
-    pub(crate) fn get_test_paths(&self) -> &[TestPaths] {
+    pub(crate) fn test_paths(&self) -> &[TestPaths] {
         &self.test_paths
     }
     #[must_use]
-    pub(crate) fn get_test_root_path(&self) -> &str {
+    pub(crate) fn test_root_path(&self) -> &str {
         &self.test_root_path
     }
     #[cfg(test)]
     #[must_use]
-    pub(crate) fn get_manifest_path(&self) -> &str {
+    pub(crate) fn manifest_path(&self) -> &str {
         &self.manifest_path
     }
     #[cfg(test)]
     #[must_use]
-    pub(crate) fn get_result_path(&self) -> &str {
+    pub(crate) fn result_path(&self) -> &str {
         &self.result_path
     }
     #[must_use]
-    pub(crate) fn get_cache_path(&self) -> &str {
+    pub(crate) fn cache_path(&self) -> &str {
         &self.cache_path
     }
     /// The directory whose files stand in for the cache's
     /// `local://` resources, or empty.
     #[must_use]
-    pub(crate) fn get_asset_path(&self) -> &str {
+    pub(crate) fn asset_path(&self) -> &str {
         &self.asset_path
     }
     #[must_use]
-    pub(crate) fn get_probes(&self) -> &BTreeSet<String> {
+    pub(crate) fn probes(&self) -> &BTreeSet<String> {
         &self.probes
     }
 
@@ -83,7 +83,7 @@ fn parse_ignores(ignores_paths: &[String]) -> Vec<(String, String)> {
 /// The directories that may hold a test's expected.png and metrics.json:
 /// `default_expectation_path`, the absolute path of the test's style.json,
 /// then `test_id` under each of the absolute `expectated_paths`.
-fn get_test_expectations(default_expectation_path: &str, test_id: &str, expectated_paths: &[String]) -> Vec<String> {
+fn test_expectations(default_expectation_path: &str, test_id: &str, expectated_paths: &[String]) -> Vec<String> {
     let mut expectations = vec![default_expectation_path.to_string()];
     for expected_path in expectated_paths {
         expectations.push(filesystem::join(expected_path, test_id));
@@ -93,7 +93,7 @@ fn get_test_expectations(default_expectation_path: &str, test_id: &str, expectat
 
 /// `path` resolved against `manifest_path` if it is relative, in normal
 /// form; empty, with a warning, if it doesn't exist.
-fn get_valid_path(manifest_path: &str, path: &str) -> String {
+fn valid_path(manifest_path: &str, path: &str) -> String {
     let mut result = path.to_string();
     if filesystem::is_relative(&result) {
         result = filesystem::join(manifest_path, &result);
@@ -127,7 +127,7 @@ impl ManifestParser {
                 invalid("result_path");
                 return None;
             };
-            manifest.result_path = filesystem::join(&get_valid_path(&manifest.manifest_path, result_path), "");
+            manifest.result_path = filesystem::join(&valid_path(&manifest.manifest_path, result_path), "");
             if manifest.result_path.is_empty() {
                 return None;
             }
@@ -137,7 +137,7 @@ impl ManifestParser {
                 invalid("cache_path");
                 return None;
             };
-            manifest.cache_path = filesystem::join(&get_valid_path(&manifest.manifest_path, "."), cache_path);
+            manifest.cache_path = filesystem::join(&valid_path(&manifest.manifest_path, "."), cache_path);
             if manifest.cache_path.is_empty() {
                 return None;
             }
@@ -147,7 +147,7 @@ impl ManifestParser {
                 invalid("asset_path");
                 return None;
             };
-            manifest.asset_path = get_valid_path(&manifest.manifest_path, asset_path);
+            manifest.asset_path = valid_path(&manifest.manifest_path, asset_path);
             if manifest.asset_path.is_empty() {
                 return None;
             }
@@ -158,7 +158,7 @@ impl ManifestParser {
                 invalid("base_test_path");
                 return None;
             };
-            base_test_path = get_valid_path(&manifest.manifest_path, test_path);
+            base_test_path = valid_path(&manifest.manifest_path, test_path);
             if base_test_path.is_empty() {
                 return None;
             }
@@ -169,7 +169,7 @@ impl ManifestParser {
                 invalid("metric_path");
                 return None;
             };
-            expected_metric_path = get_valid_path(&manifest.manifest_path, metric_path);
+            expected_metric_path = valid_path(&manifest.manifest_path, metric_path);
             if expected_metric_path.is_empty() {
                 return None;
             }
@@ -188,7 +188,7 @@ impl ManifestParser {
                     invalid("expectation path item");
                     return None;
                 };
-                expectation_paths.push(get_valid_path(&manifest.manifest_path, value));
+                expectation_paths.push(valid_path(&manifest.manifest_path, value));
                 if expectation_paths.last().is_some_and(String::is_empty) {
                     return None;
                 }
@@ -208,7 +208,7 @@ impl ManifestParser {
                     invalid("ignore path item");
                     return None;
                 };
-                ignore_paths.push(get_valid_path(&manifest.manifest_path, value));
+                ignore_paths.push(valid_path(&manifest.manifest_path, value));
                 if ignore_paths.last().is_some_and(String::is_empty) {
                     return None;
                 }
@@ -299,8 +299,8 @@ impl ManifestParser {
                 let expected_metric_paths = vec![expected_metric_path.clone()];
                 manifest.test_paths.push(TestPaths::new(
                     test_path,
-                    get_test_expectations(&default_expectation_path, &test_id, &expectation_paths),
-                    get_test_expectations(&default_expectation_path, &test_id, &expected_metric_paths),
+                    test_expectations(&default_expectation_path, &test_id, &expectation_paths),
+                    test_expectations(&default_expectation_path, &test_id, &expected_metric_paths),
                 ));
             }
         }

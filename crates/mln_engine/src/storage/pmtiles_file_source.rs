@@ -86,7 +86,8 @@ fn byte_range(offset: u64, length: u64) -> Option<(u64, u64)> {
     Some((offset, offset.checked_add(length.checked_sub(1)?)?))
 }
 
-/// The members of `PMTilesFileSource::Impl`.
+/// What a PMTiles file source's requests share: the file source that loads
+/// the archives and the parts of them read so far.
 struct State {
     /// Loads the archives' bytes.
     file_source: Arc<dyn FileSource>,
@@ -149,7 +150,7 @@ fn answer(r: &Responder, cache_only: bool, response: Response) {
 /// How a request's reads load: only from the cache for a cache-only
 /// request, else from the cache and the network.
 fn loading_method(cache_only: bool) -> LoadingMethod {
-    if cache_only { LoadingMethod::CacheOnly } else { LoadingMethod::All }
+    if cache_only { LoadingMethod::CACHE } else { LoadingMethod::ALL }
 }
 
 impl State {
@@ -161,7 +162,7 @@ impl State {
         self.file_source.load(resource, responder);
     }
 
-    fn get_header(self: &Arc<Self>, url: &str, req: &Task, cache_only: bool, callback: AsyncCallback) {
+    fn fetch_header(self: &Arc<Self>, url: &str, req: &Task, cache_only: bool, callback: AsyncCallback) {
         if self.header_cache.lock().contains_key(url) {
             callback(None);
             return;
@@ -233,7 +234,7 @@ impl State {
         let _ = self.store_directory(url, offset, length, directory);
     }
 
-    fn get_metadata(self: &Arc<Self>, url: &str, req: &Task, cache_only: bool, callback: AsyncCallback) {
+    fn fetch_metadata(self: &Arc<Self>, url: &str, req: &Task, cache_only: bool, callback: AsyncCallback) {
         if self.metadata_cache.lock().contains_key(url) {
             callback(None);
             return;
@@ -242,7 +243,7 @@ impl State {
         let this = Arc::downgrade(self);
         let url = url.to_owned();
         let task = Arc::clone(req);
-        self.get_header(
+        self.fetch_header(
             &url.clone(),
             req,
             cache_only,
@@ -375,7 +376,7 @@ impl State {
         Ok(self.directory_cache.lock().entry(url.to_owned()).or_default().store(directory_cache_key, directory))
     }
 
-    fn get_directory(
+    fn fetch_directory(
         self: &Arc<Self>,
         url: &str,
         req: &Task,
@@ -395,7 +396,7 @@ impl State {
         let this = Arc::downgrade(self);
         let url = url.to_owned();
         let task = Arc::clone(req);
-        self.get_header(
+        self.fetch_header(
             &url.clone(),
             req,
             cache_only,
@@ -462,7 +463,7 @@ impl State {
         clippy::too_many_arguments,
         reason = "the request, tile and directory location of one step of the directory walk, how to read it, and its callback"
     )]
-    fn get_tile_address(
+    fn find_tile_address(
         self: &Arc<Self>,
         url: &str,
         req: &Task,
@@ -488,7 +489,7 @@ impl State {
         let this = Arc::downgrade(self);
         let url = url.to_owned();
         let task = Arc::clone(req);
-        self.get_directory(
+        self.fetch_directory(
             &url.clone(),
             req,
             directory_offset,
@@ -521,7 +522,7 @@ impl State {
                         return;
                     }
 
-                    this.get_tile_address(
+                    this.find_tile_address(
                         &url,
                         &task,
                         tile_id,
@@ -544,10 +545,10 @@ impl State {
     /// Generate a tilejson resource from .pmtiles file
     fn request_tilejson(self: &Arc<Self>, req: &Task, resource: &Resource, r: &Responder) {
         let url = extract_url(&resource.url);
-        let cache_only = resource.loading_method == LoadingMethod::CacheOnly;
+        let cache_only = resource.loading_method == LoadingMethod::CACHE;
 
         let (this, r, url2) = (Arc::downgrade(self), r.clone(), url.clone());
-        self.get_metadata(
+        self.fetch_metadata(
             &url,
             req,
             cache_only,
@@ -571,7 +572,7 @@ impl State {
     /// Load data for specific tile
     fn request_tile(self: &Arc<Self>, req: &Task, resource: &Resource, r: &Responder) {
         let url = extract_url(&resource.url);
-        let cache_only = resource.loading_method == LoadingMethod::CacheOnly;
+        let cache_only = resource.loading_method == LoadingMethod::CACHE;
         let Some(tile_data) = resource.tile_data.clone() else {
             let mut response = Response::new();
             response.error = Some(Box::new(ResourceError::new(Reason::Other, "tile resource without tile data")));
@@ -581,7 +582,7 @@ impl State {
 
         let (this, r, url2) = (Arc::downgrade(self), r.clone(), url.clone());
         let task = Arc::clone(req);
-        self.get_header(
+        self.fetch_header(
             &url,
             req,
             cache_only,
@@ -625,7 +626,7 @@ impl State {
                     return;
                 };
                 let (this2, r, url, tile_task) = (Arc::downgrade(&this), r.clone(), url2.clone(), Arc::clone(&task));
-                this.get_tile_address(
+                this.find_tile_address(
                     &url2,
                     &task,
                     tile_id,
@@ -847,8 +848,8 @@ mod tests {
     #[test]
     fn a_tile_reads_the_header_and_root_directory_at_once() {
         let (held, source) = source();
-        let (_task, _request, answers) = request(&source, 0, 0, LoadingMethod::All);
-        assert_eq!(held.waiting(), [((0, 16_383), LoadingMethod::All)]);
+        let (_task, _request, answers) = request(&source, 0, 0, LoadingMethod::ALL);
+        assert_eq!(held.waiting(), [((0, 16_383), LoadingMethod::ALL)]);
         held.answer(None);
         let tile = held.waiting();
         assert!(matches!(tile[..], [((first, _), _)] if first > 16_383), "the tile's range, not a directory: {tile:?}");
@@ -861,17 +862,17 @@ mod tests {
     #[test]
     fn a_cache_only_request_reads_only_the_cache() {
         let (held, archive) = source();
-        let (_task, _request, answers) = request(&archive, 0, 0, LoadingMethod::CacheOnly);
-        assert_eq!(held.waiting(), [((0, 16_383), LoadingMethod::CacheOnly)]);
+        let (_task, _request, answers) = request(&archive, 0, 0, LoadingMethod::CACHE);
+        assert_eq!(held.waiting(), [((0, 16_383), LoadingMethod::CACHE)]);
         held.answer(None);
         let tile = held.waiting();
-        assert!(matches!(tile[..], [((first, _), LoadingMethod::CacheOnly)] if first > 16_383), "{tile:?}");
+        assert!(matches!(tile[..], [((first, _), LoadingMethod::CACHE)] if first > 16_383), "{tile:?}");
         held.answer(Some(Reason::NotFound));
         let answers = answers.lock();
         assert!(answers[0].no_content && answers[0].error.is_none());
 
         let (held, archive) = source();
-        let (_task, _request, answers) = request(&archive, 0, 0, LoadingMethod::CacheOnly);
+        let (_task, _request, answers) = request(&archive, 0, 0, LoadingMethod::CACHE);
         let (_, responder) = held.0.lock().pop().unwrap();
         let mut miss = Response::new();
         miss.no_content = true;

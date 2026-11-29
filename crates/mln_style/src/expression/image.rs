@@ -36,7 +36,7 @@ impl Image {
     }
 
     #[must_use]
-    pub fn empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.image_id.is_empty()
     }
 }

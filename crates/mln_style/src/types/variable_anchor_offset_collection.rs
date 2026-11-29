@@ -28,7 +28,7 @@ impl VariableAnchorOffsetCollection {
     }
 
     #[must_use]
-    pub fn get_offset_by_anchor(&self, anchor_type: &SymbolAnchorType) -> [f32; 2] {
+    pub fn offset_by_anchor(&self, anchor_type: &SymbolAnchorType) -> [f32; 2] {
         for entry in &self.anchor_offsets {
             if *anchor_type == entry.anchor_type {
                 return entry.offset;
@@ -128,8 +128,8 @@ mod tests {
             AnchorOffsetPair::new(SymbolAnchorType::Top, [1.0, 2.0]),
             AnchorOffsetPair::new(SymbolAnchorType::Left, [3.0, 4.0]),
         ]);
-        assert_eq!(c.get_offset_by_anchor(&SymbolAnchorType::Left), [3.0, 4.0]);
-        assert_eq!(c.get_offset_by_anchor(&SymbolAnchorType::Bottom), [0.0, 0.0]);
+        assert_eq!(c.offset_by_anchor(&SymbolAnchorType::Left), [3.0, 4.0]);
+        assert_eq!(c.offset_by_anchor(&SymbolAnchorType::Bottom), [0.0, 0.0]);
         assert_eq!(c.to_string(), r#"["top",[1,2],"left",[3,4]]"#);
     }
 }

@@ -21,9 +21,7 @@ use mln_style::geo::LatLng;
 
 use crate::file_source::{Assets, proxy_loader};
 use crate::metadata::{MapMode, TerrainSkirtLength, TestMetadata};
-use crate::runner::{
-    CameraOptions, ImplFactory, ImplOptions, MapError, QueryGeometry, ResourceOptions, TestRunnerImpl,
-};
+use crate::runner::{CameraOptions, MapError, QueryGeometry, ResourceOptions, TestMap, TestMapFactory, TestMapOptions};
 use crate::watchdog;
 
 /// The device that the runner, the benchmarks and the tests of the crates
@@ -155,7 +153,7 @@ impl Driven {
 /// Whether `error` says that the runtime or the session stopped after a
 /// panic in the library, which leaves the map unusable.
 fn stopped(error: &Error) -> bool {
-    error.kind == ErrorKind::Native && error.message.contains("stopped after a panic")
+    error.kind == ErrorKind::Failed && error.message.contains("stopped after a panic")
 }
 
 /// An error of a command, which errors the test.
@@ -204,7 +202,7 @@ impl ResourceProvider for Provider {
 /// A runtime, and a map on it that an offscreen session draws, for the
 /// tests of one map mode, pixel ratio, cross-source collision setting,
 /// terrain skirt and asset setting.
-pub(crate) struct Impl {
+pub(crate) struct RuntimeMap {
     session: RenderSession,
     driven: Driven,
     map: Map,
@@ -218,7 +216,7 @@ pub(crate) struct Impl {
     style_error: Option<String>,
 }
 
-impl Impl {
+impl RuntimeMap {
     /// A runtime with `registry`, which loads through a
     /// [`proxy_loader`], and a map on it for a test with `metadata`, which
     /// renders on `device`.
@@ -226,10 +224,10 @@ impl Impl {
         registry: &Arc<Registry>,
         metadata: &TestMetadata,
         resource_options: &ResourceOptions,
-        impl_options: ImplOptions,
+        map_options: TestMapOptions,
         pool: &Pool,
         device: &Device,
-    ) -> Result<Impl, String> {
+    ) -> Result<RuntimeMap, String> {
         let assets = (!resource_options.asset_path.is_empty())
             .then_some(Assets { path: resource_options.asset_path.as_str(), only: resource_options.assets_only });
         let loader_options = mln_engine::storage::ResourceOptions {
@@ -239,7 +237,7 @@ impl Impl {
         let file_source = proxy_loader(&loader_options, assets, pool);
         let runtime = Runtime::with_registry(&RuntimeOptions::default(), Arc::clone(registry))
             .map_err(|e| format!("a runtime: {}", e.message))?;
-        mln_runtime::testing::set_tile_worker_codec(&runtime, impl_options.tile_worker_codec);
+        mln_runtime::testing::set_tile_worker_codec(&runtime, map_options.tile_worker_codec);
         watchdog::doing(Some("while setting the runtime's resource provider"));
         wait(runtime.set_resource_provider(Provider { file_source: Arc::clone(&file_source) }))
             .map_err(|e| e.message)?;
@@ -289,7 +287,15 @@ impl Impl {
                 .map_err(|e| e.message)?;
         }
         watchdog::doing(None);
-        Ok(Impl { session, driven, map, runtime, file_source, pixel_ratio: metadata.pixel_ratio, style_error: None })
+        Ok(RuntimeMap {
+            session,
+            driven,
+            map,
+            runtime,
+            file_source,
+            pixel_ratio: metadata.pixel_ratio,
+            style_error: None,
+        })
     }
 
     /// Records whether the style load of `loaded` failed.
@@ -340,7 +346,7 @@ impl Impl {
     }
 }
 
-impl Drop for Impl {
+impl Drop for RuntimeMap {
     /// Lets go of the session, the map and the runtime, and waits for them,
     /// so that nothing of them is left running when the runner exits.
     fn drop(&mut self) {
@@ -374,7 +380,7 @@ fn selector(source_id: &str, source_layer: Option<&str>, feature_id: Option<&str
     }
 }
 
-impl TestRunnerImpl for Impl {
+impl TestMap for RuntimeMap {
     fn reset_context(&mut self, metadata: &TestMetadata) -> Result<(), MapError> {
         self.driven.wait(self.session.clear_data()).map_err(|e| command_error(&e))?;
         let extent = LogicalExtent { size: metadata.size, scale_factor: f64::from(self.pixel_ratio) };
@@ -649,7 +655,7 @@ impl TestRunnerImpl for Impl {
         };
         // An image that doesn't decode or isn't valid errors the test.
         let image = mln_engine::image::decode_image(&bytes).map_err(|e| MapError::Failed(e.to_string()))?;
-        let image = mln_style::image::Impl::new(
+        let image = mln_style::image::StyleImage::new(
             name.to_string(),
             image,
             pixel_ratio,
@@ -692,11 +698,11 @@ fn map_mode(mode: MapMode) -> mln_engine::map::MapMode {
 /// The factory `TestRunner::run` uses for `maps[key]`, whose maps draw with
 /// `registry`'s layer and source types: the built-in ones, and those of the
 /// crates whose tests run.
-pub fn factory(registry: Arc<Registry>) -> ImplFactory {
+pub fn factory(registry: Arc<Registry>) -> TestMapFactory {
     // The runner's file source reads the cache database on these threads.
     let pool = Pool::new(4);
-    Box::new(move |metadata: &TestMetadata, resource_options: &ResourceOptions, impl_options: &ImplOptions| {
+    Box::new(move |metadata: &TestMetadata, resource_options: &ResourceOptions, map_options: &TestMapOptions| {
         let device = harness_device().map_err(|e| e.message)?;
-        Ok(Box::new(Impl::new(&registry, metadata, resource_options, *impl_options, &pool, &device)?))
+        Ok(Box::new(RuntimeMap::new(&registry, metadata, resource_options, *map_options, &pool, &device)?))
     })
 }

@@ -1,4 +1,4 @@
-// Port-only: a front end of Convertible over `mln::Value` itself, so that
+// A front end of Convertible over the feature `Value` itself, so that
 // what `Layer::serialize()` returns converts back without a detour through
 // JSON text. A tile worker in another wasm instance gets its layers this way
 // (mln_style's wire.rs). It reads a value

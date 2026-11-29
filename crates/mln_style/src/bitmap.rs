@@ -43,13 +43,18 @@ impl AlphaMode for Exclusive {
     const CHANNELS: usize = 1;
 }
 
-/// Why an image operation failed: an image without pixels or of the wrong
-/// length, or coordinates outside an image.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
+/// Why an image operation failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ImageError {
-    InvalidArgument(&'static str),
-    OutOfRange(&'static str),
+    /// The pixel buffer's length doesn't match the image's size.
+    #[error("the pixels don't match the image's size")]
+    WrongLength,
+    /// The source or destination image has no pixels.
+    #[error("the image has no pixels")]
+    NoPixels,
+    /// The rectangle doesn't fit inside the source or destination image.
+    #[error("the rectangle is outside the image")]
+    OutsideImage,
 }
 
 /// An image: `size` plus `channels * width * height` bytes.
@@ -114,7 +119,7 @@ impl<M: AlphaMode> Image<M> {
     pub fn from_slice(size: Size, src: &[u8]) -> Result<Self, ImageError> {
         let mut image = Image { size, data: Vec::new(), _mode: PhantomData };
         if src.len() != image.bytes() {
-            return Err(ImageError::InvalidArgument("mismatched image size"));
+            return Err(ImageError::WrongLength);
         }
         if image.bytes() != 0 {
             image.data = src.to_vec();
@@ -180,7 +185,7 @@ impl<M: AlphaMode> Image<M> {
         }
 
         if !dst_img.valid() {
-            return Err(ImageError::InvalidArgument("invalid destination for image clear"));
+            return Err(ImageError::NoPixels);
         }
 
         if size.width > dst_img.size.width
@@ -188,7 +193,7 @@ impl<M: AlphaMode> Image<M> {
             || pt.x > dst_img.size.width - size.width
             || pt.y > dst_img.size.height - size.height
         {
-            return Err(ImageError::OutOfRange("out of range destination coordinates for image clear"));
+            return Err(ImageError::OutsideImage);
         }
 
         let stride = dst_img.stride();
@@ -201,7 +206,7 @@ impl<M: AlphaMode> Image<M> {
 
     /// Copy image data within `rect` from `src` to the rectangle of the same
     /// size at `pt` in `dst`. If the specified bounds exceed the bounds of the
-    /// source or destination, return `ImageError::OutOfRange`. Borrowing
+    /// source or destination, return `ImageError::OutsideImage`. Borrowing
     /// rules rule out copying within a single image.
     pub fn copy(
         src_img: &Self,
@@ -215,11 +220,11 @@ impl<M: AlphaMode> Image<M> {
         }
 
         if !src_img.valid() {
-            return Err(ImageError::InvalidArgument("invalid source for image copy"));
+            return Err(ImageError::NoPixels);
         }
 
         if !dst_img.valid() {
-            return Err(ImageError::InvalidArgument("invalid destination for image copy"));
+            return Err(ImageError::NoPixels);
         }
 
         if size.width > src_img.size.width
@@ -227,7 +232,7 @@ impl<M: AlphaMode> Image<M> {
             || src_pt.x > src_img.size.width - size.width
             || src_pt.y > src_img.size.height - size.height
         {
-            return Err(ImageError::OutOfRange("out of range source coordinates for image copy"));
+            return Err(ImageError::OutsideImage);
         }
 
         if size.width > dst_img.size.width
@@ -235,7 +240,7 @@ impl<M: AlphaMode> Image<M> {
             || dst_pt.x > dst_img.size.width - size.width
             || dst_pt.y > dst_img.size.height - size.height
         {
-            return Err(ImageError::OutOfRange("out of range destination coordinates for image copy"));
+            return Err(ImageError::OutsideImage);
         }
 
         let src_stride = src_img.stride();
@@ -320,7 +325,7 @@ mod tests {
         let mut dst10 = PremultipliedImage::new(Size::new(10, 10));
         let p = |x, y| Point::new(x, y);
         let s = Size::new;
-        let out_of_range = |r: Result<(), ImageError>| matches!(r, Err(ImageError::OutOfRange(_)));
+        let out_of_range = |r: Result<(), ImageError>| matches!(r, Err(ImageError::OutsideImage));
 
         assert!(out_of_range(PremultipliedImage::copy(&src5, &mut dst10, p(0, 0), p(0, 0), s(6, 1))));
         assert!(out_of_range(PremultipliedImage::copy(&src5, &mut dst10, p(0, 0), p(0, 0), s(1, 6))));
@@ -371,10 +376,7 @@ mod tests {
         assert_eq!(AlphaImage::new(Size::new(2, 3)).bytes(), 6);
         assert!(!PremultipliedImage::default().valid());
         assert!(!PremultipliedImage::new(Size::new(0, 3)).valid());
-        assert_eq!(
-            PremultipliedImage::from_slice(Size::new(1, 1), &[1, 2, 3]),
-            Err(ImageError::InvalidArgument("mismatched image size"))
-        );
+        assert_eq!(PremultipliedImage::from_slice(Size::new(1, 1), &[1, 2, 3]), Err(ImageError::WrongLength));
         assert_eq!(PremultipliedImage::from_slice(Size::new(1, 1), &[1, 2, 3, 4]).unwrap().data, vec![1, 2, 3, 4]);
 
         let mut image = PremultipliedImage::new(Size::new(3, 3));
@@ -386,12 +388,12 @@ mod tests {
         assert_eq!(&image.data[28..36], &[0; 8]);
         assert!(matches!(
             PremultipliedImage::clear(&mut image, Point::new(2, 2), Size::new(2, 2)),
-            Err(ImageError::OutOfRange(_))
+            Err(ImageError::OutsideImage)
         ));
         let mut empty = PremultipliedImage::default();
         assert!(matches!(
             PremultipliedImage::clear(&mut empty, Point::new(0, 0), Size::new(1, 1)),
-            Err(ImageError::InvalidArgument(_))
+            Err(ImageError::NoPixels)
         ));
         PremultipliedImage::clear(&mut empty, Point::new(0, 0), Size::new(0, 1)).unwrap();
 

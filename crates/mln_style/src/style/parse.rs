@@ -93,7 +93,7 @@ fn is_number(value: &Json<'_>) -> bool {
     value.is_number()
 }
 
-fn get_double(value: &Json<'_>) -> f64 {
+fn number_or_zero(value: &Json<'_>) -> f64 {
     value.as_f64().unwrap_or(0.0)
 }
 
@@ -111,7 +111,7 @@ impl Parser {
         if let Some(version_value) = member(object, "version") {
             // A number's integer part; anything else is no version.
             let version = if is_number(version_value) {
-                version_value.as_i64().unwrap_or_else(|| get_double(version_value) as i64)
+                version_value.as_i64().unwrap_or_else(|| number_or_zero(version_value) as i64)
             } else {
                 0
             };
@@ -142,31 +142,31 @@ impl Parser {
         if let Some(value) = member(object, "centerAltitude")
             && is_number(value)
         {
-            self.center_altitude = get_double(value);
+            self.center_altitude = number_or_zero(value);
         }
 
         if let Some(value) = member(object, "zoom")
             && is_number(value)
         {
-            self.zoom = get_double(value);
+            self.zoom = number_or_zero(value);
         }
 
         if let Some(value) = member(object, "bearing")
             && is_number(value)
         {
-            self.bearing = get_double(value);
+            self.bearing = number_or_zero(value);
         }
 
         if let Some(value) = member(object, "pitch")
             && is_number(value)
         {
-            self.pitch = get_double(value);
+            self.pitch = number_or_zero(value);
         }
 
         if let Some(value) = member(object, "roll")
             && is_number(value)
         {
-            self.roll = get_double(value);
+            self.roll = number_or_zero(value);
         }
 
         if let Some(value) = member(object, "transition") {

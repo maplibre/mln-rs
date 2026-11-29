@@ -33,6 +33,17 @@ impl Converter for f32 {
     }
 }
 
+impl Converter for f64 {
+    fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<f64> {
+        let converted = value.to_double();
+        if converted.is_none() {
+            error.message = "value must be a number".to_owned();
+            return None;
+        }
+        converted
+    }
+}
+
 impl Converter for String {
     fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<String> {
         let converted = value.to_string();

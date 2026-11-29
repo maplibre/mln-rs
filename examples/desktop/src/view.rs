@@ -112,17 +112,17 @@ impl StyleInfo {
     fn read(map: &mut mln_engine::map::Map) -> StyleInfo {
         let style = map.style();
         let attributions = style
-            .get_sources()
+            .sources()
             .iter()
             .filter_map(|source| {
                 map.registry().source_attribution(source).filter(|attribution| !attribution.is_empty())
             })
             .collect();
         StyleInfo {
-            name: style.get_name().to_owned(),
+            name: style.name().to_owned(),
             attributions,
-            layers: style.get_layers().len(),
-            sources: style.get_sources().len(),
+            layers: style.layers().len(),
+            sources: style.sources().len(),
         }
     }
 }

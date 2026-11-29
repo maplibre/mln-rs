@@ -19,15 +19,15 @@ struct StubGeometryTileFeature {
 }
 
 impl GeometryTileFeature for StubGeometryTileFeature {
-    fn get_type(&self) -> FeatureType {
+    fn feature_type(&self) -> FeatureType {
         FeatureType::Unknown
     }
 
-    fn get_value(&self, key: &str) -> Option<FeatureValue> {
+    fn value(&self, key: &str) -> Option<FeatureValue> {
         self.properties.get(key).cloned()
     }
 
-    fn get_properties(&self) -> Cow<'_, PropertyMap> {
+    fn properties(&self) -> Cow<'_, PropertyMap> {
         Cow::Borrowed(&self.properties)
     }
 }

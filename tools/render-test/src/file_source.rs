@@ -95,12 +95,12 @@ impl ProxyFileSource {
     }
 
     /// Returns the total amount of requests.
-    pub(crate) fn get_request_count() -> usize {
+    pub(crate) fn request_count() -> usize {
         REQUEST_COUNT.load(Ordering::SeqCst)
     }
 
     /// Returns the size of transferred data (in bytes).
-    pub(crate) fn get_transferred_size() -> usize {
+    pub(crate) fn transferred_size() -> usize {
         TRANSFERRED_SIZE.load(Ordering::SeqCst)
     }
 
@@ -143,7 +143,7 @@ impl FileSource for ProxyFileSource {
         // If offline, force always loading the resource from the cache so we
         // don't make any network request.
         if OFFLINE.load(Ordering::SeqCst) {
-            transformed.loading_method = LoadingMethod::CacheOnly;
+            transformed.loading_method = LoadingMethod::CACHE;
         }
 
         // This is needed for compatibility with the style tests that are
@@ -163,7 +163,7 @@ impl FileSource for ProxyFileSource {
         let outer = responder.clone();
         let (request, inner) = Request::new(move |response: Response| {
             answered(number);
-            if logged.loading_method == LoadingMethod::CacheOnly && response.no_content {
+            if logged.loading_method == LoadingMethod::CACHE && response.no_content {
                 match (&logged.tile_data, logged.kind) {
                     (Some(tile_data), Kind::Tile) => {
                         log::info!("Resource not found in cache: {}({})", logged.url, tile_data.url_template);

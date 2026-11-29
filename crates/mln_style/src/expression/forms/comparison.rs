@@ -94,7 +94,7 @@ pub(crate) struct Comparison {
 
 impl Comparison {
     pub(crate) fn new_expr(op: &str, lhs: Expr, rhs: Expr, collator: Option<Expr>) -> Expr {
-        let (lhs_type, rhs_type) = (lhs.get_type(), rhs.get_type());
+        let (lhs_type, rhs_type) = (lhs.type_(), rhs.type_());
         debug_assert!(is_comparable_type(op, &lhs_type) && is_comparable_type(op, &rhs_type));
         let operands = match (&lhs_type, &rhs_type) {
             _ if collator.is_some() => Operands::Collated,
@@ -119,7 +119,7 @@ impl Comparison {
         }
     }
 
-    pub(crate) fn get_operator(&self) -> &'static str {
+    pub(crate) fn operator(&self) -> &'static str {
         self.op.as_str()
     }
 
@@ -133,7 +133,7 @@ impl Comparison {
 
     pub(crate) fn serialize(&self) -> FeatureValue {
         let mut serialized =
-            vec![FeatureValue::String(self.get_operator().to_owned()), self.lhs.serialize(), self.rhs.serialize()];
+            vec![FeatureValue::String(self.operator().to_owned()), self.lhs.serialize(), self.rhs.serialize()];
         if let Some(collator) = &self.collator {
             serialized.push(collator.serialize());
         }
@@ -212,7 +212,7 @@ pub(crate) fn parse_comparison(value: &Convertible<'_>, ctx: &mut ParsingContext
     };
 
     let mut lhs = ctx.parse(&value.array_member(1), 1, Some(Type::Value), None)?;
-    let lhs_type = lhs.get_type();
+    let lhs_type = lhs.type_();
     if !is_comparable_type(&op, &lhs_type) {
         ctx.error_at(
             format!(r#""{}" comparisons are not supported for type '{}'."#, op, type_::to_string(&lhs_type)),
@@ -222,7 +222,7 @@ pub(crate) fn parse_comparison(value: &Convertible<'_>, ctx: &mut ParsingContext
     }
 
     let mut rhs = ctx.parse(&value.array_member(2), 2, Some(Type::Value), None)?;
-    let rhs_type = rhs.get_type();
+    let rhs_type = rhs.type_();
     if !is_comparable_type(&op, &rhs_type) {
         ctx.error_at(
             format!(r#""{}" comparisons are not supported for type '{}'."#, op, type_::to_string(&rhs_type)),

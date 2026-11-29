@@ -78,7 +78,7 @@ impl FormatExpression {
     }
 
     #[must_use]
-    pub fn get_sections(&self) -> &[FormatExpressionSection] {
+    pub fn sections(&self) -> &[FormatExpressionSection] {
         &self.sections
     }
 

@@ -21,7 +21,7 @@ use crate::log::{self, Event};
 use crate::manifest_parser::{Manifest, ManifestParser};
 use crate::metadata::{TestMetadata, TestPaths, TestStatistics};
 use crate::parser::{create_result_page, parse_test_metadata, serialize_json_value};
-use crate::runner::{ImplFactory, ImplOptions, TestRunner};
+use crate::runner::{TestMapFactory, TestMapOptions, TestRunner};
 use crate::{filesystem, jobs};
 
 const HELP: &str = "  render-test {OPTIONS}
@@ -71,7 +71,7 @@ pub struct Arguments {
     /// in this process; 0: one per CPU). See jobs.rs.
     pub(crate) jobs: usize,
     /// The number of worker instances behind the worker codec that run the
-    /// maps' tile workers (0: the map's thread pool). See `ImplOptions`.
+    /// maps' tile workers (0: the map's thread pool). See `TestMapOptions`.
     pub(crate) tile_worker_codec: usize,
     /// Not an option: the `render-test` executable the workers
     /// run (`None`: this executable). Tests, which run the runner from the
@@ -307,11 +307,11 @@ fn run_with_alternate_sources(
 pub(crate) fn create_runner(
     arguments: &Arguments,
     manifest: Manifest,
-    factory: Option<ImplFactory>,
+    factory: Option<TestMapFactory>,
     output_path: PathBuf,
 ) -> TestRunner {
     let mut runner = TestRunner::new(manifest, factory, arguments.self_check, output_path);
-    runner.set_impl_options(ImplOptions { tile_worker_codec: arguments.tile_worker_codec });
+    runner.set_map_options(TestMapOptions { tile_worker_codec: arguments.tile_worker_codec });
     if !arguments.self_check && arguments.timeout_millis > 0 {
         runner.set_test_timeout(Some(std::time::Duration::from_millis(arguments.timeout_millis)));
     }
@@ -477,7 +477,7 @@ pub struct RunResult {
 /// code. `factory` creates the map for a test (`None`: only `--self-check`
 /// can pass).
 #[must_use]
-pub fn run_render_tests(args: &[String], factory: Option<ImplFactory>) -> i32 {
+pub fn run_render_tests(args: &[String], factory: Option<TestMapFactory>) -> i32 {
     // A worker of a `--jobs` run (jobs.rs).
     if let [_, flag, dir] = args
         && flag == jobs::WORKER_FLAG
@@ -491,7 +491,7 @@ pub fn run_render_tests(args: &[String], factory: Option<ImplFactory>) -> i32 {
 }
 
 /// Runs the render tests with parsed `arguments`.
-pub fn run_render_tests_with(arguments: &Arguments, factory: Option<ImplFactory>) -> RunResult {
+pub fn run_render_tests_with(arguments: &Arguments, factory: Option<TestMapFactory>) -> RunResult {
     let early = |return_code: i32| RunResult { return_code, stats: TestStatistics::default(), metadatas: Vec::new() };
 
     let Arguments { recycle_map, shuffle, online, seed, manifest_path, test_filter, .. } = arguments.clone();
@@ -513,13 +513,13 @@ pub fn run_render_tests_with(arguments: &Arguments, factory: Option<ImplFactory>
         manifest_data.do_shuffle(seed);
     }
 
-    let jobs = jobs::job_count(arguments.jobs, manifest_data.get_test_paths().len());
+    let jobs = jobs::job_count(arguments.jobs, manifest_data.test_paths().len());
     let metadatas = if jobs > 1 {
         jobs::run_jobs(arguments, &manifest_data, &output_path, jobs)
     } else {
-        let ignores = manifest_data.get_ignores().to_vec();
-        let test_paths = manifest_data.get_test_paths().to_vec();
-        let root_length = manifest_data.get_test_root_path().len();
+        let ignores = manifest_data.ignores().to_vec();
+        let test_paths = manifest_data.test_paths().to_vec();
+        let root_length = manifest_data.test_root_path().len();
         let mut runner = create_runner(arguments, manifest_data, factory, output_path.clone());
         test_paths
             .iter()

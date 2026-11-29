@@ -172,11 +172,11 @@ impl OfflineRegionDefinition {
 }
 
 /// Decodes a region definition from JSON. A definition that isn't one fails
-/// with [`ErrorKind::Native`](mln_style::error::ErrorKind), and one
+/// with [`ErrorKind::Failed`](mln_style::error::ErrorKind), and one
 /// with invalid values with the constructors' error.
 #[cfg(any(test, feature = "sqlite"))]
 pub(crate) fn decode_offline_region_definition(region: &[u8]) -> Result<OfflineRegionDefinition, Error> {
-    let malformed = || Error::native("Malformed offline region definition");
+    let malformed = || Error::failed("Malformed offline region definition");
 
     let doc: Json = serde_json::from_slice(region).map_err(|_| malformed())?;
     let doc = doc.as_object().ok_or_else(malformed)?;
@@ -210,7 +210,7 @@ pub(crate) fn decode_offline_region_definition(region: &[u8]) -> Result<OfflineR
         let geometry = serde_json::from_value::<geojson::Geometry>(geometry.clone())
             .map_err(geojson::Error::from)
             .and_then(mln_style::feature::geojson::geometry)
-            .map_err(|e| Error::native(e.to_string()))?;
+            .map_err(|e| Error::failed(e.to_string()))?;
         Ok(OfflineGeometryRegionDefinition::new(
             style_url,
             geometry,

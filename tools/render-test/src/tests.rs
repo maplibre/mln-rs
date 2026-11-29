@@ -1,6 +1,6 @@
 // Tests of the runner, on the shared fixtures (testdata/, from
 // the package directory `cargo test` runs them in) and on small generated
-// suites with a mock TestRunnerImpl.
+// suites with a mock TestMap.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ use crate::manifest_parser::ManifestParser;
 use crate::metadata::{MapMode, TerrainSkirtLength, TestMetadata};
 use crate::parser::{parse_test_metadata, parse_test_operations};
 use crate::render_test::{Arguments, RunResult, parse_arguments, run_render_tests_with};
-use crate::runner::{ImplFactory, ImplOptions, MapError, ResourceOptions, TestContext, TestRunner, TestRunnerImpl};
+use crate::runner::{MapError, ResourceOptions, TestContext, TestMap, TestMapFactory, TestMapOptions, TestRunner};
 
 const OUR_MANIFEST: &str = "manifests/linux-wgpu.json";
 const LINUX_OPENGL_MANIFEST: &str = "testdata/metrics/linux-opengl.json";
@@ -72,15 +72,15 @@ fn solid(size: Size, rgba: [u8; 4]) -> PremultipliedImage {
 fn parses_our_manifest() {
     in_package_dir();
     let manifest = ManifestParser::parse_manifest(OUR_MANIFEST, String::new()).unwrap();
-    assert_eq!(manifest.get_manifest_path(), "manifests");
-    assert_eq!(manifest.get_result_path(), "manifests");
-    assert_eq!(manifest.get_test_root_path(), INTEGRATION);
-    assert_eq!(manifest.get_cache_path(), "manifests/../testdata/metrics/cache-style.db");
-    assert_eq!(manifest.get_asset_path(), "testdata/metrics/integration/gljs/assets");
-    assert!(manifest.get_probes().is_empty());
+    assert_eq!(manifest.manifest_path(), "manifests");
+    assert_eq!(manifest.result_path(), "manifests");
+    assert_eq!(manifest.test_root_path(), INTEGRATION);
+    assert_eq!(manifest.cache_path(), "manifests/../testdata/metrics/cache-style.db");
+    assert_eq!(manifest.asset_path(), "testdata/metrics/integration/gljs/assets");
+    assert!(manifest.probes().is_empty());
 
     // Ignore files in manifest order, members in document order.
-    let ignores = manifest.get_ignores();
+    let ignores = manifest.ignores();
     assert_eq!(
         ignores[0],
         (
@@ -98,7 +98,7 @@ fn parses_our_manifest() {
     assert!(!ignores.iter().any(|(id, _)| id == "render-tests/background-color/default"));
 
     let default = manifest
-        .get_test_paths()
+        .test_paths()
         .iter()
         .find(|t| t.style_path.ends_with("/render-tests/background-color/default/style.json"))
         .unwrap();
@@ -129,7 +129,7 @@ fn filters_tests_by_regex_search_on_the_path() {
     in_package_dir();
     let manifest = ManifestParser::parse_manifest(OUR_MANIFEST, M1_FILTER.to_string()).unwrap();
     let mut ids: Vec<&str> =
-        manifest.get_test_paths().iter().map(|t| t.style_path.strip_prefix(INTEGRATION).unwrap()).collect();
+        manifest.test_paths().iter().map(|t| t.style_path.strip_prefix(INTEGRATION).unwrap()).collect();
     ids.sort_unstable();
     assert_eq!(
         ids,
@@ -152,7 +152,7 @@ fn shuffle_order_depends_only_on_the_seed() {
     in_package_dir();
     let manifest = ManifestParser::parse_manifest(OUR_MANIFEST, String::new()).unwrap();
     let ids = |m: &crate::manifest_parser::Manifest| -> Vec<String> {
-        m.get_test_paths().iter().map(|t| t.style_path.clone()).collect()
+        m.test_paths().iter().map(|t| t.style_path.clone()).collect()
     };
     let shuffled = |seed| {
         let mut m = manifest.clone();
@@ -174,11 +174,11 @@ fn shuffle_order_depends_only_on_the_seed() {
 fn parses_the_linux_opengl_manifest() {
     in_package_dir();
     let manifest = ManifestParser::parse_manifest(LINUX_OPENGL_MANIFEST, "background-color".to_string()).unwrap();
-    assert_eq!(manifest.get_manifest_path(), "testdata/metrics");
-    assert_eq!(manifest.get_test_root_path(), INTEGRATION);
-    assert_eq!(manifest.get_cache_path(), "testdata/metrics/cache-style.db");
-    assert_eq!(manifest.get_probes().iter().collect::<Vec<_>>(), vec!["probeNetwork"]);
-    let paths = manifest.get_test_paths();
+    assert_eq!(manifest.manifest_path(), "testdata/metrics");
+    assert_eq!(manifest.test_root_path(), INTEGRATION);
+    assert_eq!(manifest.cache_path(), "testdata/metrics/cache-style.db");
+    assert_eq!(manifest.probes().iter().collect::<Vec<_>>(), vec!["probeNetwork"]);
+    let paths = manifest.test_paths();
     assert!(!paths.is_empty() && paths.iter().all(|t| t.style_path.contains("/background-color/")));
 }
 
@@ -218,12 +218,12 @@ fn manifest_errors() {
         &format!(r#"{{"base_test_path": {integration}, "filter": "background-visibility/none/", "result_path": "."}}"#),
     )
     .unwrap();
-    assert_eq!(manifest.get_test_paths().len(), 1);
-    assert_eq!(manifest.get_result_path(), generic(&dir));
+    assert_eq!(manifest.test_paths().len(), 1);
+    assert_eq!(manifest.result_path(), generic(&dir));
     let path = dir.join("filter.json");
     let manifest =
         ManifestParser::parse_manifest(path.to_str().unwrap(), "background-color/default/".to_string()).unwrap();
-    let paths = manifest.get_test_paths();
+    let paths = manifest.test_paths();
     assert_eq!(paths.len(), 1);
     assert!(paths[0].style_path.ends_with("/render-tests/background-color/default/style.json"));
 }
@@ -305,7 +305,7 @@ impl MockMap {
     }
 }
 
-impl TestRunnerImpl for MockMap {
+impl TestMap for MockMap {
     fn reset_context(&mut self, metadata: &TestMetadata) -> Result<(), MapError> {
         self.size = Size::new(
             (metadata.size.width as f32 * metadata.pixel_ratio) as u32,
@@ -359,7 +359,7 @@ fn run_operations(id: &str, map: &mut MockMap) -> (TestMetadata, bool) {
     let operations = parse_test_operations(&metadata).unwrap();
     let mut ok = true;
     {
-        let mut ctx = TestContext::with_impl(&mut metadata, map);
+        let mut ctx = TestContext::with_map(&mut metadata, map);
         for operation in &operations {
             if !operation(&mut ctx) {
                 ok = false;
@@ -396,7 +396,7 @@ fn terrain_operations_drive_the_map() {
     let operations = parse_test_operations(&metadata).unwrap();
     let calls = Rc::new(RefCell::new(Vec::new()));
     let mut map = MockMap::new(Rc::clone(&calls), [0, 0, 0, 255]);
-    let mut ctx = TestContext::with_impl(&mut metadata, &mut map);
+    let mut ctx = TestContext::with_map(&mut metadata, &mut map);
     assert!(operations.iter().all(|operation| operation(&mut ctx)));
     assert_eq!(
         *calls.borrow(),
@@ -426,7 +426,7 @@ fn known_unsupported_operations_error_the_test() {
         assert_eq!(operations.len(), 1, "{name}");
         let calls = Rc::new(RefCell::new(Vec::new()));
         let mut map = MockMap::new(calls, [0, 0, 0, 255]);
-        let mut ctx = TestContext::with_impl(&mut metadata, &mut map);
+        let mut ctx = TestContext::with_map(&mut metadata, &mut map);
         assert!(!operations[0](&mut ctx), "{name}");
         assert_eq!(metadata.render_errored, 1, "{name}");
         assert!(
@@ -490,7 +490,7 @@ fn a_failed_operation_errors_the_test() {
     let operations = parse_test_operations(&metadata).unwrap();
     let calls = Rc::new(RefCell::new(Vec::new()));
     let mut map = MockMap::new(Rc::clone(&calls), [0, 0, 0, 255]);
-    let mut ctx = TestContext::with_impl(&mut metadata, &mut map);
+    let mut ctx = TestContext::with_map(&mut metadata, &mut map);
     assert!(!operations[0](&mut ctx));
     assert_eq!(metadata.render_errored, 1);
     assert_eq!(metadata.error_message, "setPaintProperty background failed: conversion failed: not a color");
@@ -530,7 +530,7 @@ fn idle_renders_like_wait() {
     let operations = parse_test_operations(&metadata).unwrap();
     let calls = Rc::new(RefCell::new(Vec::new()));
     let mut map = MockMap::new(Rc::clone(&calls), [0, 0, 0, 255]);
-    let mut ctx = TestContext::with_impl(&mut metadata, &mut map);
+    let mut ctx = TestContext::with_map(&mut metadata, &mut map);
     assert!(operations[0](&mut ctx));
     assert_eq!(*calls.borrow(), vec!["render"]);
 }
@@ -697,8 +697,8 @@ impl Suite {
     }
 }
 
-fn mock_factory() -> ImplFactory {
-    Box::new(|_metadata: &TestMetadata, _options: &ResourceOptions, _impl_options: &ImplOptions| {
+fn mock_factory() -> TestMapFactory {
+    Box::new(|_metadata: &TestMetadata, _options: &ResourceOptions, _map_options: &TestMapOptions| {
         Ok(Box::new(MockMap::new(Rc::new(RefCell::new(Vec::new())), [0, 0, 0, 0])))
     })
 }
@@ -944,7 +944,7 @@ fn gljs_fixtures_parse_and_no_ignore_is_stale() {
 
     let manifest = ManifestParser::parse_manifest(OUR_MANIFEST, String::new()).unwrap();
     let ignored: Vec<&str> =
-        manifest.get_ignores().iter().map(|(id, _)| id.as_str()).filter(|id| id.starts_with("gljs/")).collect();
+        manifest.ignores().iter().map(|(id, _)| id.as_str()).filter(|id| id.starts_with("gljs/")).collect();
     for id in &ids {
         let metadata = parse_test_metadata(&style_paths(id));
         assert_eq!(metadata.error_message, "", "{id}");

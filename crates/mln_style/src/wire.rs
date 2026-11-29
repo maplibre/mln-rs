@@ -29,9 +29,9 @@ pub struct SharedLayer;
 impl Kind for SharedLayer {
     type Value = dyn ErasedLayerStyle;
 
-    fn write(impl_: &dyn ErasedLayerStyle, w: &mut Writer) {
-        mln_wire::write_str(w, impl_.info().name);
-        impl_.write(w);
+    fn write(style: &dyn ErasedLayerStyle, w: &mut Writer) {
+        mln_wire::write_str(w, style.info().name);
+        style.write(w);
     }
 
     fn read(r: &mut Reader<'_>) -> Option<Arc<dyn ErasedLayerStyle>> {

@@ -58,12 +58,12 @@ impl Literal {
     }
 
     #[must_use]
-    pub(crate) fn get_type(&self) -> &Type {
+    pub(crate) fn type_(&self) -> &Type {
         &self.type_
     }
 
     #[must_use]
-    pub(crate) fn get_value(&self) -> &Value {
+    pub(crate) fn value(&self) -> &Value {
         &self.value
     }
 
@@ -86,7 +86,7 @@ impl Literal {
             }
             let parsed_value = parse_value(&value.array_member(1), ctx)?;
 
-            if let (Some(Type::Array(expected)), Value::Array(items)) = (ctx.get_expected(), &parsed_value)
+            if let (Some(Type::Array(expected)), Value::Array(items)) = (ctx.expected(), &parsed_value)
                 && let Type::Array(t) = type_of(&parsed_value)
                 && t.n == Some(0)
                 && (expected.n.is_none() || expected.n == Some(0))

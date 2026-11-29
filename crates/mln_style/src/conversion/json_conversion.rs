@@ -150,7 +150,7 @@ mod tests {
         assert_eq!(seen, 2);
     }
 
-    // Port-only: rapidjson asserts these preconditions; here they are total.
+    // The accessors are total: they take any value.
     #[test]
     fn accessors_outside_their_preconditions() {
         let number = serde_json::json!(1);

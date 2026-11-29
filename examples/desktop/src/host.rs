@@ -53,9 +53,9 @@ fn frame_pacer(window: &Window) -> Result<Arc<FramePacer>, Error> {
     {
         use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-        let handle = window.window_handle().map_err(|e| Error::native(format!("the window has no handle: {e}")))?;
+        let handle = window.window_handle().map_err(|e| Error::failed(format!("the window has no handle: {e}")))?;
         let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-            return Err(Error::native("the window is not an AppKit window"));
+            return Err(Error::failed("the window is not an AppKit window"));
         };
         // SAFETY: the handle's view is the window's NSView, and this runs on
         // the main thread with the window alive.

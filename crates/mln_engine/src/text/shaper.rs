@@ -47,7 +47,7 @@ pub struct ShapedText {
 }
 
 /// The language all text shapes in: "c", the C locale's.
-fn get_default_language() -> Language {
+fn default_language() -> Language {
     Language::new("c").expect("non-empty")
 }
 
@@ -55,7 +55,7 @@ fn get_default_language() -> Language {
 /// script of their bases, regardless of their own script. Uses the Unicode
 /// version of HarfRust's own tables.
 #[must_use]
-pub(crate) fn get_unicode_script(c: char) -> [u8; 4] {
+pub(crate) fn unicode_script(c: char) -> [u8; 4] {
     if c.general_category() == GeneralCategory::NonspacingMark {
         return Script::INHERITED.tag().to_be_bytes();
     }
@@ -168,7 +168,7 @@ impl Shaper {
             // Spaces, punctuation, and marks belong to the letters before
             // them, or to the first letters.
             for &ch in text {
-                let script = get_unicode_script(ch);
+                let script = unicode_script(ch);
                 let part_script = if is_neutral(&script) { INVALID } else { script };
                 match text_parts.last_mut() {
                     Some(last) if part_script == INVALID || last.script == script || last.script == INVALID => {
@@ -190,7 +190,7 @@ impl Shaper {
             text_parts.reverse();
         } else {
             for &ch in text {
-                let script = get_unicode_script(ch);
+                let script = unicode_script(ch);
                 match text_parts.last_mut() {
                     Some(last) if last.script == script || script == *b"Zinh" => last.text.push(ch),
                     _ => text_parts.push(TextPart { text: vec![ch], script }),
@@ -221,7 +221,7 @@ impl Shaper {
     /// Shapes one part of a run, of one script.
     fn shape_part(&self, font: &harfrust::Font, text: &[char], script: [u8; 4], rtl: bool) -> Option<Buffer> {
         let shaper_font = ShaperFont::new(font).with_scale(SDF_FONT_SIZE * 64).with_font_funcs(Some(&NoGlyphExtents));
-        let language = get_default_language();
+        let language = default_language();
         let features = no_fraction_features();
 
         let mut buffer = Buffer::new();
@@ -259,14 +259,14 @@ mod tests {
 
     #[test]
     fn script_segmentation_classifies_characters() {
-        assert_eq!(&get_unicode_script('a'), b"Latn");
-        assert_eq!(&get_unicode_script(' '), b"Zyyy");
-        assert_eq!(&get_unicode_script('\u{0301}'), b"Zinh");
-        assert_eq!(&get_unicode_script('\u{0941}'), b"Zinh"); // Devanagari vowel sign U (Mn)
-        assert_eq!(&get_unicode_script('\u{0627}'), b"Arab");
-        assert_eq!(&get_unicode_script('\u{4E2D}'), b"Hani");
-        assert_eq!(&get_unicode_script('\u{AC00}'), b"Hang");
-        assert_eq!(&get_unicode_script('\u{20000}'), b"Hani"); // CJK Extension B
-        assert_eq!(&get_unicode_script('\u{1F600}'), b"Zyyy");
+        assert_eq!(&unicode_script('a'), b"Latn");
+        assert_eq!(&unicode_script(' '), b"Zyyy");
+        assert_eq!(&unicode_script('\u{0301}'), b"Zinh");
+        assert_eq!(&unicode_script('\u{0941}'), b"Zinh"); // Devanagari vowel sign U (Mn)
+        assert_eq!(&unicode_script('\u{0627}'), b"Arab");
+        assert_eq!(&unicode_script('\u{4E2D}'), b"Hani");
+        assert_eq!(&unicode_script('\u{AC00}'), b"Hang");
+        assert_eq!(&unicode_script('\u{20000}'), b"Hani"); // CJK Extension B
+        assert_eq!(&unicode_script('\u{1F600}'), b"Zyyy");
     }
 }

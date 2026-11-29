@@ -6,7 +6,7 @@ use crate::types::VerticalAlign;
 
 fn evaluate(document: &Convertible<'_>) -> Value {
     let mut ctx = ParsingContext::new(&Functions::with_builtins());
-    let expression = ctx.parse_expression(document, None).unwrap_or_else(|| panic!("{:?}", ctx.get_errors()));
+    let expression = ctx.parse_expression(document, None).unwrap_or_else(|| panic!("{:?}", ctx.errors()));
     expression.evaluate(&EvaluationContext::default()).unwrap()
 }
 

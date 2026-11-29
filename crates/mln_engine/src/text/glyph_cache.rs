@@ -127,7 +127,7 @@ impl GlyphCache {
     /// The number of glyphs alive, not counting ranges. Walks the whole
     /// table.
     #[cfg(test)]
-    pub(crate) fn size(&self) -> usize {
+    pub(crate) fn live_glyphs(&self) -> usize {
         let inner = self.inner.lock();
         inner.glyphs.buckets.values().flatten().filter(|weak| weak.strong_count() > 0).count()
     }

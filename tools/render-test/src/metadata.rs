@@ -4,7 +4,7 @@ use geometry::Point;
 use mln_style::size::Size;
 
 /// The map's mode. The runner keeps its own copy of the map's enum so that
-/// it does not depend on the map crate; `TestRunnerImpl` implementations
+/// it does not depend on the map crate; `TestMap` implementations
 /// convert.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u32)]

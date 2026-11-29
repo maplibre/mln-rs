@@ -170,7 +170,7 @@ fn lat_lon_to_tile_coordinates(point: &Coord<f64>, canonical: &CanonicalTileID) 
     Point::new(x.clamp(-limit, limit) as i64, y.clamp(-limit, limit) as i64)
 }
 
-fn get_tile_polygon(polygon: &Polygon<f64>, canonical: &CanonicalTileID, bbox: &mut WithinBBox) -> TilePolygon {
+fn tile_polygon(polygon: &Polygon<f64>, canonical: &CanonicalTileID, bbox: &mut WithinBBox) -> TilePolygon {
     let mut result = Vec::with_capacity(1 + polygon.interiors().len());
     for ring in std::iter::once(polygon.exterior()).chain(polygon.interiors()) {
         let mut temp = Vec::with_capacity(ring.0.len());
@@ -184,16 +184,16 @@ fn get_tile_polygon(polygon: &Polygon<f64>, canonical: &CanonicalTileID, bbox: &
     result
 }
 
-fn get_tile_polygons(
+fn tile_polygons(
     polygon_geo_set: &Geometry<f64>,
     canonical: &CanonicalTileID,
     bbox: &mut WithinBBox,
 ) -> Vec<TilePolygon> {
     match polygon_geo_set {
-        Geometry::MultiPolygon(polygons) => polygons.iter().map(|pg| get_tile_polygon(pg, canonical, bbox)).collect(),
-        Geometry::Polygon(polygon) => vec![get_tile_polygon(polygon, canonical, bbox)],
-        Geometry::Rect(rect) => vec![get_tile_polygon(&rect.to_polygon(), canonical, bbox)],
-        Geometry::Triangle(triangle) => vec![get_tile_polygon(&triangle.to_polygon(), canonical, bbox)],
+        Geometry::MultiPolygon(polygons) => polygons.iter().map(|pg| tile_polygon(pg, canonical, bbox)).collect(),
+        Geometry::Polygon(polygon) => vec![tile_polygon(polygon, canonical, bbox)],
+        Geometry::Rect(rect) => vec![tile_polygon(&rect.to_polygon(), canonical, bbox)],
+        Geometry::Triangle(triangle) => vec![tile_polygon(&triangle.to_polygon(), canonical, bbox)],
         _ => Vec::new(),
     }
 }
@@ -228,7 +228,7 @@ fn world_size(canonical: &CanonicalTileID) -> i64 {
     (f64::from(EXTENT) * 2f64.powi(i32::from(canonical.z))) as i64
 }
 
-fn get_tile_points(
+fn tile_points(
     points: &GeometryCoordinates,
     canonical: &CanonicalTileID,
     bbox: &mut WithinBBox,
@@ -246,7 +246,7 @@ fn get_tile_points(
     results
 }
 
-fn get_tile_lines(
+fn tile_lines(
     lines: &[GeometryCoordinates],
     canonical: &CanonicalTileID,
     bbox: &mut WithinBBox,
@@ -284,23 +284,23 @@ fn feature_within_polygons(
     polygon_geo_set: &Geometry<f64>,
 ) -> bool {
     let mut poly_bbox = DEFAULT_WITHIN_BBOX;
-    let polygons = get_tile_polygons(polygon_geo_set, canonical, &mut poly_bbox);
+    let polygons = tile_polygons(polygon_geo_set, canonical, &mut poly_bbox);
     // An empty multi-polygon contains nothing.
     if polygons.is_empty() {
         return false;
     }
     // A geometry that can't be decoded is within nothing.
-    let Ok(geometries) = feature.get_geometries() else {
+    let Ok(geometries) = feature.geometries() else {
         return false;
     };
-    match feature.get_type() {
+    match feature.feature_type() {
         FeatureType::Point => {
             // A point feature without a geometry is within nothing.
             let Some(first) = geometries.first() else {
                 return false;
             };
             let mut point_bbox = DEFAULT_WITHIN_BBOX;
-            let points = get_tile_points(first, canonical, &mut point_bbox, &poly_bbox);
+            let points = tile_points(first, canonical, &mut point_bbox, &poly_bbox);
             if !box_within_box(&point_bbox, &poly_bbox) {
                 return false;
             }
@@ -309,7 +309,7 @@ fn feature_within_polygons(
         }
         FeatureType::LineString => {
             let mut line_bbox = DEFAULT_WITHIN_BBOX;
-            let multi_line_string = get_tile_lines(&geometries, canonical, &mut line_bbox, &poly_bbox);
+            let multi_line_string = tile_lines(&geometries, canonical, &mut line_bbox, &poly_bbox);
             if !box_within_box(&line_bbox, &poly_bbox) {
                 return false;
             }
@@ -338,7 +338,7 @@ fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> Option<GeoJ
     None
 }
 
-fn get_polygon_info(geometry: Option<&geojson::Geometry>, ctx: &mut ParsingContext) -> Option<Geometry<f64>> {
+fn parse_polygons(geometry: Option<&geojson::Geometry>, ctx: &mut ParsingContext) -> Option<Geometry<f64>> {
     match geometry.map(|g| crate::feature::geojson::geometry(g.clone())) {
         Some(Ok(geometry)) if to_feature_type(Some(&geometry)) == FeatureType::Polygon => return Some(geometry),
         Some(Err(e)) => {
@@ -386,7 +386,7 @@ impl TryFrom<FeatureValue> for Within {
         let mut ctx = ParsingContext::without_functions();
         parse_value(&Convertible::from(&value), &mut ctx)
             .and_then(|geojson_source| Within::from_source(geojson_source, &mut ctx))
-            .ok_or_else(|| ctx.get_combined_errors())
+            .ok_or_else(|| ctx.combined_errors())
     }
 }
 
@@ -415,7 +415,7 @@ impl Within {
     /// non-polygon before that reports an error.
     fn from_source(geojson_source: GeoJson, ctx: &mut ParsingContext) -> Option<Within> {
         let candidates = geojson_geometries(&geojson_source);
-        let found = candidates.iter().find_map(|geometry| get_polygon_info(*geometry, ctx));
+        let found = candidates.iter().find_map(|geometry| parse_polygons(*geometry, ctx));
         // An empty collection has no geometry to report an error about.
         if candidates.is_empty() {
             ctx.error(POLYGON_REQUIRED.to_owned());
@@ -429,7 +429,7 @@ impl Within {
         let (Some(feature), Some(canonical)) = (params.feature, params.canonical) else {
             return false;
         };
-        let geometry_type = feature.get_type();
+        let geometry_type = feature.feature_type();
         // Currently only support Point and LineString types in Polygon/Polygons
         if geometry_type == FeatureType::Point || geometry_type == FeatureType::LineString {
             return feature_within_polygons(feature, canonical, &self.geometries);
@@ -465,22 +465,22 @@ mod tests {
         let document = serde_json::json!(["within", {"type": "FeatureCollection", "features": []}]);
         let mut ctx = ParsingContext::new(&Functions::with_builtins());
         assert!(ctx.parse_expression(&Convertible::from(&document), None).is_none());
-        assert_eq!(ctx.get_errors().len(), 1);
-        assert_eq!(ctx.get_errors()[0].message, POLYGON_REQUIRED);
+        assert_eq!(ctx.errors().len(), 1);
+        assert_eq!(ctx.errors()[0].message, POLYGON_REQUIRED);
     }
 
     struct PointFeature(crate::feature::GeometryCollection);
 
     impl GeometryTileFeature for PointFeature {
-        fn get_type(&self) -> FeatureType {
+        fn feature_type(&self) -> FeatureType {
             FeatureType::Point
         }
 
-        fn get_value(&self, _key: &str) -> Option<FeatureValue> {
+        fn value(&self, _key: &str) -> Option<FeatureValue> {
             None
         }
 
-        fn get_geometries(&self) -> Result<Cow<'_, crate::feature::GeometryCollection>, crate::error::Error> {
+        fn geometries(&self) -> Result<Cow<'_, crate::feature::GeometryCollection>, crate::error::Error> {
             Ok(Cow::Borrowed(&self.0))
         }
     }

@@ -56,7 +56,7 @@ pub use parse::{
 pub use stops::Stops;
 pub use type_::Type;
 pub use value::{Value, ValueConverter, from_expression_value};
-pub use zoom_curve::{ZoomCurvePtr, find_zoom_curve_checked};
+pub use zoom_curve::{ZoomCurve, find_zoom_curve_checked};
 
 #[cfg(test)]
 mod tests;

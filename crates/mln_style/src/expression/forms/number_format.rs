@@ -18,8 +18,9 @@ const MAX_FRACTION_DIGITS_KEY: &str = "max-fraction-digits";
 /// The platform's default locale stands in when the locale is empty,
 /// malformed or its language unsupported. The number is rounded half to even
 /// to at most `max` fraction digits and padded to at least `min`. Omitted
-/// limits default to 0 and 3, or to the currency's digits for currency, and
-/// an explicit maximum wins over a minimum. The limits are from 0 to 100. With an ISO 4217 currency code, it
+/// limits default to 0 and 3, or to the currency's digits for currency. The
+/// limits are from 0 to 100, and a minimum is at most a maximum given with
+/// it. With an ISO 4217 currency code, it
 /// formats as an amount of that currency, with the locale's pattern and
 /// symbol. Otherwise, with a unit `Intl.NumberFormat` takes, it formats as a
 /// measure in that unit, with the locale's short pattern for it. An empty
@@ -27,8 +28,9 @@ const MAX_FRACTION_DIGITS_KEY: &str = "max-fraction-digits";
 ///
 /// # Errors
 ///
-/// When the currency isn't three ASCII letters, the unit isn't one
-/// `Intl.NumberFormat` takes, or the platform fails to format.
+/// When the minimum is larger than the maximum, the currency isn't three
+/// ASCII letters, the unit isn't one `Intl.NumberFormat` takes, or the
+/// platform fails to format.
 fn format_number(
     number: f64,
     locale: &str,
@@ -43,7 +45,7 @@ fn format_number(
         (None, Some(unit)) => Style::Unit(unit),
         (None, None) => Style::Decimal,
     };
-    locale::format_number(number, locale, style, FractionDigits::new(min, max))
+    locale::format_number(number, locale, style, FractionDigits::new(min, max)?)
 }
 
 /// `["number-format", number, options]`.
@@ -88,7 +90,7 @@ impl NumberFormat {
             return None;
         };
 
-        let t = number_result.get_type();
+        let t = number_result.type_();
         if t != Type::Number {
             ctx.error(format!("Expected argument of type number, but found {} instead.", type_::to_string(&t)));
             return None;
@@ -231,7 +233,6 @@ mod tests {
         assert_eq!(format(987_654_321.234_567, "en-US", "", Some(15), Some(20)), "987,654,321.234567000000000");
         assert_eq!(format(987_654_321.234_567, "en-US", "", Some(2), Some(4)), "987,654,321.2346");
         assert_eq!(format(12.3, "en-US", "", Some(4), None), "12.3000");
-        assert_eq!(format(12.355, "en-US", "", Some(4), Some(2)), "12.36");
         assert_eq!(format(12.345, "en-US", "", None, Some(2)), "12.34");
         assert_eq!(format(0.5, "en-US", "", None, Some(0)), "0");
         assert_eq!(format(1.5, "en-US", "", None, Some(0)), "2");
@@ -354,7 +355,8 @@ mod tests {
         assert_eq!(formatted, format!("0.5{}", "0".repeat(99)));
     }
 
-    /// A limit out of range fails to evaluate, whatever the backend.
+    /// A limit out of range, or a minimum larger than the maximum, fails to
+    /// evaluate, whatever the backend.
     #[test]
     fn fraction_digit_limits_out_of_range_fail_to_evaluate() {
         let evaluate = |options: serde_json::Value| {
@@ -369,5 +371,7 @@ mod tests {
         assert!(evaluate(serde_json::json!({"min-fraction-digits": -1})).is_err());
         assert!(evaluate(serde_json::json!({"max-fraction-digits": 101})).is_err());
         assert!(evaluate(serde_json::json!({"min-fraction-digits": ["/", 0, 0]})).is_err());
+        assert!(evaluate(serde_json::json!({"min-fraction-digits": 2, "max-fraction-digits": 2})).is_ok());
+        assert!(evaluate(serde_json::json!({"min-fraction-digits": 4, "max-fraction-digits": 2})).is_err());
     }
 }

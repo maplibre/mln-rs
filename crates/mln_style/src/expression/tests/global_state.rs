@@ -27,8 +27,8 @@ fn state(entries: &[(&str, FeatureValue)]) -> GlobalStateMap {
 fn parse() {
     let expr = parse_expression(r#"["global-state", "showLabels"]"#, None).unwrap();
     assert!(expr.as_compound().is_some());
-    assert_eq!("global-state", expr.get_operator());
-    assert_eq!(expr.get_type(), Type::Value);
+    assert_eq!("global-state", expr.operator());
+    assert_eq!(expr.type_(), Type::Value);
     assert!(expr.has(Dependency::GLOBAL_STATE));
 }
 

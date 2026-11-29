@@ -90,10 +90,10 @@ impl Stops {
 /// The smallest range of stops that covers the interval from `lower` to
 /// `upper`.
 #[must_use]
-pub(crate) fn get_covering_stops(stops: &Stops, lower: f64, upper: f64) -> Range<f32> {
+pub(crate) fn covering_stops(stops: &Stops, lower: f64, upper: f64) -> Range<f64> {
     debug_assert!(!stops.is_empty());
     if stops.is_empty() {
-        return Range::new(f32::NAN, f32::NAN);
+        return Range::new(f64::NAN, f64::NAN);
     }
 
     let mut min_it = stops.lower_bound(lower);
@@ -107,7 +107,7 @@ pub(crate) fn get_covering_stops(stops: &Stops, lower: f64, upper: f64) -> Range
     }
     let last = stops.key(end - 1);
     Range::new(
-        (if min_it == end { last } else { stops.key(min_it) }) as f32,
-        (if max_it == end { last } else { stops.key(max_it) }) as f32,
+        if min_it == end { last } else { stops.key(min_it) },
+        if max_it == end { last } else { stops.key(max_it) },
     )
 }

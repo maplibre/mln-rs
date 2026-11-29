@@ -84,13 +84,13 @@ impl ValueFactory for String {
 /// The spherical coordinates as an array.
 impl ValueFactory for Position {
     fn make_value(&self) -> Value {
-        self.get_spherical().make_value()
+        self.spherical().make_value()
     }
 }
 
 impl ValueFactory for Rotation {
     fn make_value(&self) -> Value {
-        Value::Double(self.get_angle())
+        Value::Double(self.angle())
     }
 }
 
@@ -173,7 +173,7 @@ pub(crate) fn make_style_property<T: ValueFactory>(value: &PropertyValue<T>) -> 
     match value {
         PropertyValue::Undefined => StyleProperty::default(),
         PropertyValue::Constant(t) => StyleProperty::new(make_value(t), Kind::Constant),
-        PropertyValue::Expression(fn_) => StyleProperty::new(fn_.get_expression().serialize(), Kind::Expression),
+        PropertyValue::Expression(fn_) => StyleProperty::new(fn_.expression().serialize(), Kind::Expression),
     }
 }
 
@@ -187,7 +187,7 @@ pub(crate) fn make_transition_style_property(value: &TransitionOptions) -> Style
 
 #[must_use]
 pub(crate) fn make_color_ramp_style_property(value: &ColorRampPropertyValue) -> StyleProperty {
-    match value.get_expression() {
+    match value.expression() {
         Some(expression) => StyleProperty::new(expression.serialize(), Kind::Expression),
         None => StyleProperty::default(),
     }

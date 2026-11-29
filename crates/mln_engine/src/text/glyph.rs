@@ -91,10 +91,10 @@ pub struct GlyphID {
 }
 
 impl GlyphID {
-    /// The glyph for `codepoint`, truncated to 16 bits, of type `FontPBF`.
+    /// The glyph PBF glyph with `code`, a BMP code point.
     #[must_use]
-    pub fn new(codepoint: u32) -> Self {
-        GlyphID { code: codepoint as u16, type_: GlyphIDType::FontPBF }
+    pub const fn new(code: u16) -> Self {
+        GlyphID { code, type_: GlyphIDType::FontPBF }
     }
 
     /// The glyph PBF glyph of `c`. Glyph PBFs only cover the BMP, so a
@@ -138,7 +138,7 @@ impl Ord for GlyphID {
 
 impl From<u16> for GlyphID {
     fn from(code: u16) -> Self {
-        GlyphID::new(u32::from(code))
+        GlyphID::new(code)
     }
 }
 
@@ -152,7 +152,7 @@ pub(crate) type GlyphIDs = BTreeSet<GlyphID>;
 
 /// The 256-glyph range that contains `glyph`. Only works for the BMP.
 #[must_use]
-pub fn get_glyph_range(glyph: GlyphID) -> GlyphRange {
+pub fn glyph_range(glyph: GlyphID) -> GlyphRange {
     let start = glyph.code & 0xff00;
     GlyphRange::new(start, start | 0xff, glyph.type_)
 }
@@ -516,16 +516,15 @@ mod tests {
         let b = GlyphID::with_type(0, GlyphIDType::face(NonZeroU16::MIN));
         assert!(a < b);
         assert_eq!(b.hash(), 0x10000);
-        assert_eq!(GlyphID::new(0x1F600).code, 0xF600);
         assert_eq!(GlyphID::from_char('\u{FFFF}'), Some(GlyphID::new(0xFFFF)));
         assert_eq!(GlyphID::from_char('\u{1F600}'), None);
     }
 
     #[test]
-    fn glyph_range() {
-        let r = get_glyph_range(GlyphID::new(0x41));
+    fn glyph_range_is_the_256_glyphs_around_a_glyph() {
+        let r = glyph_range(GlyphID::new(0x41));
         assert_eq!((r.first, r.second), (0, 255));
-        let r = get_glyph_range(GlyphID::new(0xFFFF));
+        let r = glyph_range(GlyphID::new(0xFFFF));
         assert_eq!((r.first, r.second), (65280, 65535));
     }
 

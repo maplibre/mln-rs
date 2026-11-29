@@ -23,7 +23,7 @@ use crate::metadata::{
     FileSizeProbe, GfxProbe, GfxProbeMemory, MapMode, MemoryProbe, NetworkProbe, TerrainSkirtLength, TestMetadata,
     TestMetrics, TestPaths, TestStatistics,
 };
-use crate::runner::{CameraOptions, MapError, TestContext, TestOperation, TestOperations, TestRunnerImpl};
+use crate::runner::{CameraOptions, MapError, TestContext, TestMap, TestOperation, TestOperations};
 
 pub(crate) type ErrorMessage = String;
 
@@ -205,28 +205,28 @@ pub(crate) fn read_expected_json_entries(base: &str) -> Vec<String> {
 fn type_error(expected: &str, v: &serde_json::Value) -> String {
     format!("expected {expected}, not {v}")
 }
-fn get_u64(v: &serde_json::Value) -> Result<u64, String> {
+fn to_u64(v: &serde_json::Value) -> Result<u64, String> {
     v.as_u64().ok_or_else(|| type_error("a non-negative integer", v))
 }
-fn get_u32(v: &serde_json::Value) -> Result<u32, String> {
+fn to_u32(v: &serde_json::Value) -> Result<u32, String> {
     v.as_u64().and_then(|u| u32::try_from(u).ok()).ok_or_else(|| type_error("a 32-bit unsigned integer", v))
 }
-fn get_i32(v: &serde_json::Value) -> Result<i32, String> {
+fn to_i32(v: &serde_json::Value) -> Result<i32, String> {
     v.as_i64().and_then(|i| i32::try_from(i).ok()).ok_or_else(|| type_error("a 32-bit integer", v))
 }
-fn get_f64(v: &serde_json::Value) -> Result<f64, String> {
+fn to_f64(v: &serde_json::Value) -> Result<f64, String> {
     v.as_f64().ok_or_else(|| type_error("a number", v))
 }
-fn get_f32(v: &serde_json::Value) -> Result<f32, String> {
-    get_f64(v).map(|d| d as f32)
+fn to_f32(v: &serde_json::Value) -> Result<f32, String> {
+    to_f64(v).map(|d| d as f32)
 }
-fn get_str(v: &serde_json::Value) -> Result<&str, String> {
+fn to_str(v: &serde_json::Value) -> Result<&str, String> {
     v.as_str().ok_or_else(|| type_error("a string", v))
 }
-fn get_bool(v: &serde_json::Value) -> Result<bool, String> {
+fn to_bool(v: &serde_json::Value) -> Result<bool, String> {
     v.as_bool().ok_or_else(|| type_error("a boolean", v))
 }
-fn get_array(v: &serde_json::Value) -> Result<&[serde_json::Value], String> {
+fn to_array(v: &serde_json::Value) -> Result<&[serde_json::Value], String> {
     v.as_array().map(Vec::as_slice).ok_or_else(|| type_error("an array", v))
 }
 fn index(v: &serde_json::Value, i: usize) -> &serde_json::Value {
@@ -245,7 +245,7 @@ pub(crate) fn read_expected_metrics(path: &str) -> Result<TestMetrics, ErrorMess
         let Some(value) = document.get(key) else {
             return Ok(());
         };
-        for probe_value in get_array(value).map_err(|e| format!("{key}: {e}"))? {
+        for probe_value in to_array(value).map_err(|e| format!("{key}: {e}"))? {
             read(probe_value).map_err(|e| format!("{key} probe {probe_value}: {e}"))?;
         }
         Ok(())
@@ -255,53 +255,51 @@ pub(crate) fn read_expected_metrics(path: &str) -> Result<TestMetrics, ErrorMess
     let document = read_json(path)?;
 
     probes(&document, "file-size", |probe_value| {
-        let mark = get_str(index(probe_value, 0))?.to_string();
-        let file_path = get_str(index(probe_value, 1))?.to_string();
-        let size = get_u64(index(probe_value, 2))?;
+        let mark = to_str(index(probe_value, 0))?.to_string();
+        let file_path = to_str(index(probe_value, 1))?.to_string();
+        let size = to_u64(index(probe_value, 2))?;
         result.file_size.entry(mark).or_insert(FileSizeProbe::new(file_path, size, 0.0));
         Ok(())
     })?;
 
     probes(&document, "memory", |probe_value| {
-        let mark = get_str(index(probe_value, 0))?.to_string();
-        let probe =
-            MemoryProbe::new(get_u64(index(probe_value, 1))? as usize, get_u64(index(probe_value, 2))? as usize);
+        let mark = to_str(index(probe_value, 0))?.to_string();
+        let probe = MemoryProbe::new(to_u64(index(probe_value, 1))? as usize, to_u64(index(probe_value, 2))? as usize);
         result.memory.entry(mark).or_insert(probe);
         Ok(())
     })?;
 
     probes(&document, "network", |probe_value| {
-        let mark = get_str(index(probe_value, 0))?.to_string();
-        let probe =
-            NetworkProbe::new(get_u64(index(probe_value, 1))? as usize, get_u64(index(probe_value, 2))? as usize);
+        let mark = to_str(index(probe_value, 0))?.to_string();
+        let probe = NetworkProbe::new(to_u64(index(probe_value, 1))? as usize, to_u64(index(probe_value, 2))? as usize);
         result.network.entry(mark).or_insert(probe);
         Ok(())
     })?;
 
     probes(&document, "fps", |probe_value| {
-        let mark = get_str(index(probe_value, 0))?.to_string();
+        let mark = to_str(index(probe_value, 0))?.to_string();
         let probe = crate::metadata::FpsProbe {
-            average: get_f32(index(probe_value, 1))?,
-            min_one_pc: get_f32(index(probe_value, 2))?,
-            tolerance: get_f32(index(probe_value, 3))?,
+            average: to_f32(index(probe_value, 1))?,
+            min_one_pc: to_f32(index(probe_value, 2))?,
+            tolerance: to_f32(index(probe_value, 3))?,
         };
         result.fps.entry(mark).or_insert(probe);
         Ok(())
     })?;
 
     probes(&document, "gfx", |probe_value| {
-        let mark = get_str(index(probe_value, 0))?.to_string();
+        let mark = to_str(index(probe_value, 0))?.to_string();
         let memory = |i: usize| -> Result<GfxProbeMemory, String> {
             Ok(GfxProbeMemory {
-                allocated: get_i32(index(index(probe_value, i), 0))?,
-                peak: get_i32(index(index(probe_value, i), 1))?,
+                allocated: to_i32(index(index(probe_value, i), 0))?,
+                peak: to_i32(index(index(probe_value, i), 1))?,
             })
         };
         let probe = GfxProbe {
-            num_draw_calls: get_i32(index(probe_value, 1))?,
-            num_textures: get_i32(index(probe_value, 2))?,
-            num_buffers: get_i32(index(probe_value, 3))?,
-            num_frame_buffers: get_i32(index(probe_value, 4))?,
+            num_draw_calls: to_i32(index(probe_value, 1))?,
+            num_textures: to_i32(index(probe_value, 2))?,
+            num_buffers: to_i32(index(probe_value, 3))?,
+            num_frame_buffers: to_i32(index(probe_value, 4))?,
             mem_textures: memory(5)?,
             mem_index_buffers: memory(6)?,
             mem_vertex_buffers: memory(7)?,
@@ -355,10 +353,10 @@ fn parse_test_value(test_value: &serde_json::Value, metadata: &mut TestMetadata)
         test_value.get(key).map(|v| get(v).map_err(|e| format!("{key}: {e}"))).transpose()
     }
     fn point(v: &serde_json::Value) -> Result<(f64, f64), String> {
-        Ok((get_f64(index(v, 0))?, get_f64(index(v, 1))?))
+        Ok((to_f64(index(v, 0))?, to_f64(index(v, 1))?))
     }
 
-    if let Some(map_mode) = field(test_value, "mapMode", get_str)? {
+    if let Some(map_mode) = field(test_value, "mapMode", to_str)? {
         metadata.outputs_image = true;
         match map_mode {
             "tile" => {
@@ -376,7 +374,7 @@ fn parse_test_value(test_value: &serde_json::Value, metadata: &mut TestMetadata)
         }
     }
 
-    if let Some(width) = field(test_value, "width", get_u32)? {
+    if let Some(width) = field(test_value, "width", to_u32)? {
         if metadata.map_mode == MapMode::Tile {
             log::warning(Event::ParseStyle, "The 'width' metadata field is ignored in tile map mode");
         } else {
@@ -384,7 +382,7 @@ fn parse_test_value(test_value: &serde_json::Value, metadata: &mut TestMetadata)
         }
     }
 
-    if let Some(height) = field(test_value, "height", get_u32)? {
+    if let Some(height) = field(test_value, "height", to_u32)? {
         if metadata.map_mode == MapMode::Tile {
             log::warning(Event::ParseStyle, "The 'height' metadata field is ignored in tile map mode");
         } else {
@@ -392,33 +390,33 @@ fn parse_test_value(test_value: &serde_json::Value, metadata: &mut TestMetadata)
         }
     }
 
-    if let Some(max_pitch) = field(test_value, "maxPitch", get_f32)? {
+    if let Some(max_pitch) = field(test_value, "maxPitch", to_f32)? {
         metadata.max_pitch = Some(max_pitch);
     }
 
-    if let Some(pixel_ratio) = field(test_value, "pixelRatio", get_f32)? {
+    if let Some(pixel_ratio) = field(test_value, "pixelRatio", to_f32)? {
         metadata.pixel_ratio = pixel_ratio;
     }
 
-    if let Some(allowed) = field(test_value, "allowed", get_f64)? {
+    if let Some(allowed) = field(test_value, "allowed", to_f64)? {
         metadata.allowed = allowed;
     }
 
-    if let Some(threshold) = field(test_value, "threshold", get_f64)? {
+    if let Some(threshold) = field(test_value, "threshold", to_f64)? {
         metadata.threshold = threshold;
     }
 
-    if let Some(description) = field(test_value, "description", get_str)? {
+    if let Some(description) = field(test_value, "description", to_str)? {
         metadata.description = description.to_string();
     }
 
     // The test's operations are parsed when it runs (`parse_test_operations`).
 
-    if let Some(cross_source_collisions) = field(test_value, "crossSourceCollisions", get_bool)? {
+    if let Some(cross_source_collisions) = field(test_value, "crossSourceCollisions", to_bool)? {
         metadata.cross_source_collisions = cross_source_collisions;
     }
 
-    if let Some(length) = field(test_value, "terrainSkirtLength", get_str)? {
+    if let Some(length) = field(test_value, "terrainSkirtLength", to_str)? {
         metadata.terrain_skirt_length = match length {
             "auto" => TerrainSkirtLength::Auto,
             "none" => TerrainSkirtLength::None,
@@ -426,7 +424,7 @@ fn parse_test_value(test_value: &serde_json::Value, metadata: &mut TestMetadata)
         };
     }
 
-    if let Some(axonometric) = field(test_value, "axonometric", get_bool)? {
+    if let Some(axonometric) = field(test_value, "axonometric", to_bool)? {
         metadata.axonometric = axonometric;
     }
 
@@ -457,13 +455,13 @@ fn parse_test_value(test_value: &serde_json::Value, metadata: &mut TestMetadata)
         metadata.render_test = false;
     }
 
-    if let Some(ignore_probing) = field(test_value, "ignoreProbing", get_bool)? {
+    if let Some(ignore_probing) = field(test_value, "ignoreProbing", to_bool)? {
         metadata.ignore_probing = ignore_probing;
     }
 
     if let Some(query_options) = test_value.get("queryOptions") {
         let layers = field(query_options, "layers", |layers| {
-            get_array(layers)?.iter().map(|layer| get_str(layer).map(str::to_string)).collect()
+            to_array(layers)?.iter().map(|layer| to_str(layer).map(str::to_string)).collect()
         })
         .map_err(|e| format!("queryOptions.{e}"))?;
         if layers.is_some() {
@@ -586,13 +584,10 @@ pub(crate) fn unsupported_operation_entry(name: &str) -> TestOperation {
     Box::new(move |ctx: &mut TestContext<'_>| ctx.fail_unsupported(&what))
 }
 
-/// An operation that makes one `TestRunnerImpl` call with `call` and errors
+/// An operation that makes one `TestMap` call with `call` and errors
 /// the test if it fails, naming the operation by `label`.
-fn map_operation(
-    label: String,
-    call: impl Fn(&mut dyn TestRunnerImpl) -> Result<(), MapError> + 'static,
-) -> TestOperation {
-    Box::new(move |ctx: &mut TestContext<'_>| match call(ctx.get_map()) {
+fn map_operation(label: String, call: impl Fn(&mut dyn TestMap) -> Result<(), MapError> + 'static) -> TestOperation {
+    Box::new(move |ctx: &mut TestContext<'_>| match call(ctx.map_mut()) {
         Ok(()) => true,
         Err(error) => ctx.fail_operation(&label, error),
     })
@@ -611,7 +606,7 @@ pub(crate) fn parse_test_operations(metadata: &TestMetadata) -> Result<TestOpera
         return Err(format!("Operations must be an array, not {operations}"));
     };
     for operation_array in operations_array {
-        let name = get_str(index(operation_array, 0)).map_err(|e| format!("Invalid operation name: {e}"))?;
+        let name = to_str(index(operation_array, 0)).map_err(|e| format!("Invalid operation name: {e}"))?;
         match parse_operation(name, operation_array, metadata) {
             Ok(Some(operation)) => result.push(operation),
             Ok(None) => return Err(format!("Unsupported operation: {name}")),
@@ -641,13 +636,13 @@ fn parse_operation(
         // wait; idle, GL JS's wait until the map is idle. A still image
         // renders once everything is loaded and placed, with no
         // transitions, so it is idle too.
-        Box::new(|ctx: &mut TestContext<'_>| match ctx.get_map().render() {
+        Box::new(|ctx: &mut TestContext<'_>| match ctx.map_mut().render() {
             Ok(_) => true,
             Err(e) => ctx.fail(format!("Rendering failed: {e}")),
         })
     } else if name == SLEEP_OP {
         // sleep
-        let duration = if size >= 2 { Duration::from_millis(get_u64(arg(1))?) } else { Duration::from_secs(3) };
+        let duration = if size >= 2 { Duration::from_millis(to_u64(arg(1))?) } else { Duration::from_secs(3) };
         map_operation(label, move |map| map.sleep(duration))
     } else if name == ADD_IMAGE_OP || name == UPDATE_IMAGE_OP {
         // addImage | updateImage
@@ -657,17 +652,17 @@ fn parse_operation(
         if size == 4 {
             let image_options = arg(3);
             if let Some(value) = image_options.get("pixelRatio") {
-                pixel_ratio = get_f32(value)?;
+                pixel_ratio = to_f32(value)?;
             }
             if let Some(value) = image_options.get("sdf") {
-                sdf = get_bool(value)?;
+                sdf = to_bool(value)?;
             }
         }
 
-        let image_name: String = get_str(arg(1))?.chars().filter(|&c| c != '"').collect();
-        let image_path = get_str(arg(2))?.to_string();
+        let image_name: String = to_str(arg(1))?.chars().filter(|&c| c != '"').collect();
+        let image_path = to_str(arg(2))?.to_string();
         Box::new(move |ctx: &mut TestContext<'_>| {
-            match ctx.get_map().add_image(&image_name, &image_path, pixel_ratio, sdf) {
+            match ctx.map_mut().add_image(&image_name, &image_path, pixel_ratio, sdf) {
                 Ok(()) => true,
                 Err(MapError::LoadFailed) => ctx.fail(format!("{label} failed: {image_path} didn't load")),
                 Err(error) => ctx.fail_operation(&label, error),
@@ -675,7 +670,7 @@ fn parse_operation(
         })
     } else if name == REMOVE_IMAGE_OP {
         // removeImage
-        let image_name = get_str(arg(1))?.to_string();
+        let image_name = to_str(arg(1))?.to_string();
         map_operation(label, move |map| map.remove_image(&image_name))
     } else if name == SET_STYLE_OP {
         // setStyle: a URL or a style.
@@ -691,39 +686,39 @@ fn parse_operation(
     } else if name == SET_CENTER_OP {
         // setCenter
         let center_array = arg(1);
-        let center = LatLng::new(get_f64(index(center_array, 1))?, get_f64(index(center_array, 0))?)
-            .map_err(|e| e.to_string())?;
+        let center =
+            LatLng::new(to_f64(index(center_array, 1))?, to_f64(index(center_array, 0))?).map_err(|e| e.to_string())?;
         camera_operation(label, CameraOptions { center: Some(center), ..CameraOptions::default() })
     } else if name == SET_ZOOM_OP {
         // setZoom
-        camera_operation(label, CameraOptions { zoom: Some(get_f64(arg(1))?), ..Default::default() })
+        camera_operation(label, CameraOptions { zoom: Some(to_f64(arg(1))?), ..Default::default() })
     } else if name == SET_BEARING_OP {
         // setBearing
-        camera_operation(label, CameraOptions { bearing: Some(get_f64(arg(1))?), ..Default::default() })
+        camera_operation(label, CameraOptions { bearing: Some(to_f64(arg(1))?), ..Default::default() })
     } else if name == SET_PITCH_OP {
         // setPitch
-        camera_operation(label, CameraOptions { pitch: Some(get_f64(arg(1))?), ..Default::default() })
+        camera_operation(label, CameraOptions { pitch: Some(to_f64(arg(1))?), ..Default::default() })
     } else if name == SET_ROLL_OP {
         // setRoll
-        camera_operation(label, CameraOptions { roll: Some(get_f64(arg(1))?), ..Default::default() })
+        camera_operation(label, CameraOptions { roll: Some(to_f64(arg(1))?), ..Default::default() })
     } else if name == SET_CENTER_ALTITUDE_OP {
         // setCenterAltitude
-        camera_operation(label, CameraOptions { center_altitude: Some(get_f64(arg(1))?), ..Default::default() })
+        camera_operation(label, CameraOptions { center_altitude: Some(to_f64(arg(1))?), ..Default::default() })
     } else if name == SET_CENTER_CLAMPED_TO_GROUND_OP {
         // setCenterClampedToGround
-        let clamped = get_bool(arg(1))?;
+        let clamped = to_bool(arg(1))?;
         map_operation(label, move |map| map.set_center_clamped_to_ground(clamped))
     } else if name == SET_FILTER_OP {
-        // setFilter: the TestRunnerImpl converts the filter when the
+        // setFilter: the TestMap converts the filter when the
         // operation runs.
-        let layer_name = get_str(arg(1))?.to_string();
+        let layer_name = to_str(arg(1))?.to_string();
         let filter = arg(2).clone();
         map_operation(label, move |map| map.set_layer_filter(&layer_name, &filter))
     } else if name == SET_LAYER_ZOOM_RANGE_OP {
         // setLayerZoomRange
-        let layer_name = get_str(arg(1))?.to_string();
-        let min_zoom = get_f32(arg(2))?;
-        let max_zoom = get_f32(arg(3))?;
+        let layer_name = to_str(arg(1))?.to_string();
+        let min_zoom = to_f32(arg(2))?;
+        let max_zoom = to_f32(arg(3))?;
         map_operation(label, move |map| map.set_layer_zoom_range(&layer_name, min_zoom, max_zoom))
     } else if name == SET_LIGHT_OP {
         // setLight: the light is converted when the operation runs.
@@ -739,33 +734,33 @@ fn parse_operation(
         map_operation(label, move |map| map.add_layer(&json))
     } else if name == REMOVE_LAYER_OP {
         // removeLayer
-        let layer_name = get_str(arg(1))?.to_string();
+        let layer_name = to_str(arg(1))?.to_string();
         map_operation(label, move |map| map.remove_layer(&layer_name))
     } else if name == ADD_SOURCE_OP {
         // addSource
-        let source_name = get_str(arg(1))?.to_string();
+        let source_name = to_str(arg(1))?.to_string();
         let json = serialize_json_value(arg(2));
         map_operation(label, move |map| map.add_source(&source_name, &json))
     } else if name == REMOVE_SOURCE_OP {
         // removeSource
-        let source_name = get_str(arg(1))?.to_string();
+        let source_name = to_str(arg(1))?.to_string();
         map_operation(label, move |map| map.remove_source(&source_name))
     } else if name == SET_LAYOUT_PROPERTY_OP || name == SET_PAINT_PROPERTY_OP {
         // set{Paint|Layout}Property
-        let layer_name = get_str(arg(1))?.to_string();
-        let property_name = get_str(arg(2))?.to_string();
+        let layer_name = to_str(arg(1))?.to_string();
+        let property_name = to_str(arg(2))?.to_string();
         let value = arg(3).clone();
         map_operation(label, move |map| map.set_layer_property(&layer_name, &property_name, &value))
     } else if name == SET_GLOBAL_STATE_PROPERTY_OP {
         // setGlobalStateProperty
-        let property_name = get_str(arg(1))?.to_string();
+        let property_name = to_str(arg(1))?.to_string();
         let value = arg(2).clone();
         map_operation(label, move |map| map.set_global_state_property(&property_name, &value))
     } else if name == FILE_SIZE_PROBE_OP {
         // probeFileSize
-        let mark = get_str(arg(1))?.to_string();
-        let path = get_str(arg(2))?.to_string();
-        let tolerance = get_f32(arg(3))?;
+        let mark = to_str(arg(1))?.to_string();
+        let path = to_str(arg(2))?.to_string();
+        let tolerance = to_f32(arg(3))?;
 
         let compressed = size == 5;
 
@@ -787,7 +782,7 @@ fn parse_operation(
                 Err(e) => return ctx.fail(format!("{label} failed: {path}: {e}")),
             };
 
-            ctx.get_metadata().metrics.file_size.entry(mark.clone()).or_insert(FileSizeProbe::new(
+            ctx.metadata_mut().metrics.file_size.entry(mark.clone()).or_insert(FileSizeProbe::new(
                 path.clone(),
                 size,
                 tolerance,
@@ -804,12 +799,13 @@ fn parse_operation(
         })
     } else if name == NETWORK_PROBE_OP {
         // probeNetwork
-        let mark = get_str(arg(1))?.to_string();
+        let mark = to_str(arg(1))?.to_string();
         Box::new(move |ctx: &mut TestContext<'_>| {
-            ctx.get_metadata().metrics.network.entry(mark.clone()).or_insert(NetworkProbe::new(
-                ProxyFileSource::get_request_count(),
-                ProxyFileSource::get_transferred_size(),
-            ));
+            ctx.metadata_mut()
+                .metrics
+                .network
+                .entry(mark.clone())
+                .or_insert(NetworkProbe::new(ProxyFileSource::request_count(), ProxyFileSource::transferred_size()));
             true
         })
     } else if name == NETWORK_PROBE_END_OP {
@@ -823,14 +819,14 @@ fn parse_operation(
         // its id, which removeFeatureState may omit to select every feature
         // of the source.
         let feature_options = arg(1);
-        let source_id = get_str(&feature_options["source"]).map_err(|e| format!("source: {e}"))?.to_string();
+        let source_id = to_str(&feature_options["source"]).map_err(|e| format!("source: {e}"))?.to_string();
         let source_layer = match feature_options.get("sourceLayer") {
-            Some(layer) => Some(get_str(layer).map_err(|e| format!("sourceLayer: {e}"))?.to_string()),
+            Some(layer) => Some(to_str(layer).map_err(|e| format!("sourceLayer: {e}"))?.to_string()),
             None => None,
         };
         let feature_id = match feature_options.get("id") {
             Some(serde_json::Value::String(id)) => Some(id.clone()),
-            Some(id) => Some(get_u64(id).map_err(|e| format!("id: {e}"))?.to_string()),
+            Some(id) => Some(to_u64(id).map_err(|e| format!("id: {e}"))?.to_string()),
             None => None,
         };
         let required_id =
@@ -848,7 +844,7 @@ fn parse_operation(
             map_operation(label, move |map| map.get_feature_state(&source_id, source_layer.as_deref(), &feature_id))
         } else {
             // removeFeatureState
-            let state_key = if size >= 3 { Some(get_str(arg(2))?.to_string()) } else { None };
+            let state_key = if size >= 3 { Some(to_str(arg(2))?.to_string()) } else { None };
             map_operation(label, move |map| {
                 map.remove_feature_state(
                     &source_id,
@@ -882,23 +878,23 @@ fn parse_operation(
         unsupported_operation_entry(name)
     } else if name == SET_TILE_LOD_MIN_RADIUS_OP {
         // setTileLodMinRadius
-        let min_radius = get_f64(arg(1))?;
+        let min_radius = to_f64(arg(1))?;
         map_operation(label, move |map| map.set_tile_lod_min_radius(min_radius))
     } else if name == SET_TILE_LOD_SCALE_OP {
         // setTileLodScale
-        let scale = get_f64(arg(1))?;
+        let scale = to_f64(arg(1))?;
         map_operation(label, move |map| map.set_tile_lod_scale(scale))
     } else if name == SET_TILE_LOD_PITCH_THRESHOLD_OP {
         // setTileLodPitchThreshold
-        let pitch_threshold = get_f64(arg(1))?;
+        let pitch_threshold = to_f64(arg(1))?;
         map_operation(label, move |map| map.set_tile_lod_pitch_threshold(pitch_threshold))
     } else if name == SET_TILE_LOD_ZOOM_SHIFT_OP {
         // setTileLodZoomShift
-        let zoom_shift = get_f64(arg(1))?;
+        let zoom_shift = to_f64(arg(1))?;
         map_operation(label, move |map| map.set_tile_lod_zoom_shift(zoom_shift))
     } else if name == SET_TILE_LOD_MODE_OP {
         // setTileLodMode
-        let mode_name = get_str(arg(1))?;
+        let mode_name = to_str(arg(1))?;
         let mode = mode_name.parse::<TileLodMode>().map_err(|_| format!("unknown tile LOD mode {mode_name}"))?;
         map_operation(label, move |map| map.set_tile_lod_mode(mode))
     } else {

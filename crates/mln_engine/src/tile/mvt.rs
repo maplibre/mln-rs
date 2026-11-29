@@ -166,7 +166,7 @@ impl MvtLayer<'_> {
     }
 
     /// Groups by geometry type and by the value-table index of each key's
-    /// first tag, as `get_value` reads it: equal indices are equal values.
+    /// first tag, as `value` reads it: equal indices are equal values.
     /// Equal values at distinct indices only split a group. `None` for a
     /// malformed feature, leaving its error to `feature`.
     pub(crate) fn group_features(&self, keys: &[String]) -> Option<FeatureGroups> {
@@ -223,11 +223,11 @@ pub struct MvtFeature<'a> {
 
 impl MvtFeature<'_> {
     /// The tags; [`MvtLayer::feature`] checked them.
-    fn properties(&self) -> impl Iterator<Item = (&str, MvtValueRef<'_>)> {
+    fn tags(&self) -> impl Iterator<Item = (&str, MvtValueRef<'_>)> {
         self.feature.properties().map_while(Result::ok)
     }
 
-    pub(crate) fn get_type(&self) -> FeatureType {
+    pub(crate) fn feature_type(&self) -> FeatureType {
         match self.feature.geom_type_value().and_then(MvtGeometryType::from_i32) {
             Some(MvtGeometryType::Point) => FeatureType::Point,
             Some(MvtGeometryType::LineString) => FeatureType::LineString,
@@ -236,14 +236,14 @@ impl MvtFeature<'_> {
         }
     }
 
-    pub(crate) fn get_id(&self) -> Identifier {
+    pub(crate) fn id(&self) -> Identifier {
         self.feature.id().map_or(Identifier::Null, Identifier::Uint)
     }
 
     /// The value of the first tag whose key is `key`; `None` for none or a
     /// null value.
-    pub(crate) fn get_value(&self, key: &str) -> Option<Value> {
-        let (_, value) = self.properties().find(|&(tag_key, _)| tag_key == key)?;
+    pub(crate) fn value(&self, key: &str) -> Option<Value> {
+        let (_, value) = self.tags().find(|&(tag_key, _)| tag_key == key)?;
         match value {
             MvtValueRef::Null => None,
             value => Some(to_value(value)),
@@ -253,10 +253,10 @@ impl MvtFeature<'_> {
     /// Every property. A repeated key keeps its first value. The tags are
     /// sorted by key before they are copied, so that the map is built by
     /// appending and a repeated key is copied once.
-    pub(crate) fn get_properties(&self) -> PropertyMap {
+    pub(crate) fn properties(&self) -> PropertyMap {
         // A feature seldom has a key twice: room for one tag per key.
         let mut tags = Vec::with_capacity(self.layer.keys().len());
-        tags.extend(self.properties());
+        tags.extend(self.tags());
         // Stable, so the first of a repeated key stays first and is kept.
         tags.sort_by_key(|&(key, _)| key);
         tags.dedup_by(|(a, _), (b, _)| a == b);

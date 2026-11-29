@@ -2,7 +2,7 @@ use crate::color::{Color, ColorSpace};
 use crate::conversion::Convertible;
 use crate::expression::interpolator::{CubicBezierInterpolator, ExponentialInterpolator, Interpolator};
 use crate::expression::parse::{ParseResult, ParsingContext};
-use crate::expression::stops::{Stops, get_covering_stops};
+use crate::expression::stops::{Stops, covering_stops};
 use crate::expression::type_::{self, Type};
 use crate::expression::value::{Value, type_of};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, EvaluationResult, Expr, Node};
@@ -75,17 +75,17 @@ enum Located<'a> {
 }
 
 impl Interpolate {
-    pub(crate) fn get_type(&self) -> &Type {
+    pub(crate) fn type_(&self) -> &Type {
         &self.type_
     }
 
     #[must_use]
-    pub(crate) fn get_input(&self) -> &Expr {
+    pub(crate) fn input(&self) -> &Expr {
         &self.input
     }
 
     #[must_use]
-    pub fn get_stop_count(&self) -> usize {
+    pub fn stop_count(&self) -> usize {
         self.stops.len()
     }
 
@@ -98,8 +98,8 @@ impl Interpolate {
     /// Return the smallest range of stops that covers the interval
     /// [lower, upper].
     #[must_use]
-    pub fn get_covering_stops(&self, lower: f64, upper: f64) -> Range<f32> {
-        get_covering_stops(&self.stops, lower, upper)
+    pub fn covering_stops(&self, lower: f64, upper: f64) -> Range<f64> {
+        covering_stops(&self.stops, lower, upper)
     }
 
     #[must_use]
@@ -107,7 +107,7 @@ impl Interpolate {
         self.interpolator.interpolation_factor(input_levels, input_value)
     }
 
-    pub(crate) fn get_operator(&self) -> &'static str {
+    pub(crate) fn operator(&self) -> &'static str {
         match self.color_space {
             ColorSpace::Lab => "interpolate-lab",
             ColorSpace::Hcl => "interpolate-hcl",
@@ -237,7 +237,7 @@ impl Interpolate {
     }
 
     pub(crate) fn serialize(&self) -> FeatureValue {
-        let mut serialized = vec![FeatureValue::String(self.get_operator().to_owned())];
+        let mut serialized = vec![FeatureValue::String(self.operator().to_owned())];
 
         match &self.interpolator {
             Interpolator::Exponential(exponential) => {
@@ -357,7 +357,7 @@ pub(crate) fn parse_interpolate(value: &Convertible<'_>, ctx: &mut ParsingContex
     let mut output_type: Option<Type> = None;
     if color_space != ColorSpace::Rgb {
         output_type = Some(Type::Color);
-    } else if let Some(expected) = ctx.get_expected()
+    } else if let Some(expected) = ctx.expected()
         && expected != Type::Value
     {
         output_type = Some(expected);
@@ -388,7 +388,7 @@ pub(crate) fn parse_interpolate(value: &Convertible<'_>, ctx: &mut ParsingContex
 
         let output = ctx.parse(&value.array_member(i + 1), i + 1, output_type.clone(), None)?;
         if output_type.is_none() {
-            output_type = Some(output.get_type());
+            output_type = Some(output.type_());
         }
 
         stops.emplace(label, output);
@@ -430,6 +430,6 @@ pub(crate) fn create_interpolate(
             return None;
         }
     };
-    assert_eq!(input.get_type(), Type::Number);
+    assert_eq!(input.type_(), Type::Number);
     Some(Expr::new(Node::Interpolate(Box::new(Interpolate { type_, interpolator, color_space, input, stops, output }))))
 }

@@ -48,10 +48,10 @@ pub enum DatabaseError {
     /// The operation failed, such as on a malformed region definition in the
     /// database.
     #[error("{0}")]
-    Runtime(String),
+    Failed(String),
     /// An argument was invalid, such as a region definition's zoom range.
     #[error("{0}")]
-    Logic(String),
+    InvalidArgument(String),
     /// The database has no offline region with this ID.
     #[error("no offline region has ID {0}")]
     RegionNotFound(i64),
@@ -74,20 +74,20 @@ impl From<FromSqlError> for DatabaseError {
 impl From<Error> for DatabaseError {
     fn from(e: Error) -> Self {
         match e.kind {
-            ErrorKind::InvalidArgument => DatabaseError::Logic(e.message),
-            _ => DatabaseError::Runtime(e.message),
+            ErrorKind::InvalidArgument => DatabaseError::InvalidArgument(e.message),
+            _ => DatabaseError::Failed(e.message),
         }
     }
 }
 
 impl From<DatabaseError> for Error {
-    /// An invalid argument for [`DatabaseError::Logic`], not found for
-    /// [`DatabaseError::RegionNotFound`], and a native error otherwise.
+    /// An invalid argument for [`DatabaseError::InvalidArgument`], not found for
+    /// [`DatabaseError::RegionNotFound`], and [`ErrorKind::Failed`] otherwise.
     fn from(error: DatabaseError) -> Self {
         let kind = match error {
-            DatabaseError::Logic(_) => ErrorKind::InvalidArgument,
+            DatabaseError::InvalidArgument(_) => ErrorKind::InvalidArgument,
             DatabaseError::RegionNotFound(_) => ErrorKind::NotFound,
-            _ => ErrorKind::Native,
+            _ => ErrorKind::Failed,
         };
         Error::new(kind, error.to_string())
     }
@@ -130,9 +130,9 @@ impl DatabaseSizeChangeStats {
     }
 
     fn new(db: &mut OfflineDatabase) -> DbResult<Self> {
-        let page_size = db.get_pragma_i64("PRAGMA page_size")?.max(0);
-        let page_count = db.get_pragma_i64("PRAGMA page_count")?;
-        let freelist_count = db.get_pragma_i64("PRAGMA freelist_count")?;
+        let page_size = db.pragma_i64("PRAGMA page_size")?.max(0);
+        let page_count = db.pragma_i64("PRAGMA page_count")?;
+        let freelist_count = db.pragma_i64("PRAGMA freelist_count")?;
         let mut stats = DatabaseSizeChangeStats { page_size, page_count, initial_size: 0 };
         stats.initial_size = stats.size(page_count, freelist_count);
         Ok(stats)
@@ -141,15 +141,15 @@ impl DatabaseSizeChangeStats {
     /// Returns difference between current database size and database size at
     /// the time of creation of this object.
     fn diff(&self, db: &mut OfflineDatabase) -> DbResult<i64> {
-        let page_count = db.get_pragma_i64("PRAGMA page_count")?;
-        let freelist_count = db.get_pragma_i64("PRAGMA freelist_count")?;
+        let page_count = db.pragma_i64("PRAGMA page_count")?;
+        let freelist_count = db.pragma_i64("PRAGMA freelist_count")?;
         Ok(self.size(page_count, freelist_count).saturating_sub(self.initial_size))
     }
 
     /// Returns how many bytes were released comparing to a database size at
     /// the time of creation of this object.
     fn bytes_released(&self, db: &mut OfflineDatabase) -> DbResult<u64> {
-        let freelist_count = db.get_pragma_i64("PRAGMA freelist_count")?;
+        let freelist_count = db.pragma_i64("PRAGMA freelist_count")?;
         let released = self.initial_size.saturating_sub(self.size(self.page_count, freelist_count));
         Ok(u64::try_from(released).unwrap_or(0))
     }
@@ -242,7 +242,7 @@ impl OfflineDatabase {
             return Ok(());
         }
 
-        let user_version = self.get_pragma_i64("PRAGMA user_version")?;
+        let user_version = self.pragma_i64("PRAGMA user_version")?;
         match user_version {
             0 | 1 => {
                 // Newly created database, or old cache-only database; remove
@@ -292,7 +292,7 @@ impl OfflineDatabase {
     /// Sets the callback that runs after a cache hit leaves `accessed`
     /// timestamps waiting to be written; the owner then calls
     /// [`flush_accessed`](Self::flush_accessed) later. It runs inside `get`
-    /// and `get_region_resource`, so it must not use this database.
+    /// and `region_resource`, so it must not use this database.
     pub(crate) fn set_accessed_callback(&mut self, callback: Box<dyn FnMut() + Send>) {
         self.accessed_callback = Some(callback);
     }
@@ -334,7 +334,7 @@ impl OfflineDatabase {
 
     /// Runs the `accessed` updates in the open transaction.
     fn apply_pending_accessed(&mut self) -> DbResult<()> {
-        self.get_db()?;
+        self.db()?;
         let Some(conn) = &self.db else {
             return Ok(());
         };
@@ -411,10 +411,10 @@ impl OfflineDatabase {
                 // We failed to delete the database file.
                 log::error!(target: log_target::DATABASE, code = i64::from(*code); "Can't {action}: {message}");
             }
-            DatabaseError::Runtime(message) => {
+            DatabaseError::Failed(message) => {
                 log::error!(target: log_target::DATABASE, "Can't {action}: {message}");
             }
-            DatabaseError::Logic(_) => {
+            DatabaseError::InvalidArgument(_) => {
                 log::error!(target: log_target::DATABASE, "Can't {action}");
             }
             // `RegionNotFound` is the caller's to report.
@@ -440,7 +440,7 @@ impl OfflineDatabase {
 
     fn remove_old_cache_table(&mut self) -> DbResult<()> {
         self.check_flags()?;
-        exec(self.get_db()?, "DROP TABLE IF EXISTS http_cache")?;
+        exec(self.db()?, "DROP TABLE IF EXISTS http_cache")?;
         if self.autopack {
             self.vacuum()?;
         }
@@ -451,11 +451,11 @@ impl OfflineDatabase {
         self.check_flags()?;
 
         self.vacuum()?;
-        let db = self.get_db()?;
+        let db = self.db()?;
         exec(db, "PRAGMA journal_mode = DELETE")?;
         exec(db, "PRAGMA synchronous = FULL")?;
         self.with_transaction(Begin::Deferred, |this| {
-            let db = this.get_db()?;
+            let db = this.db()?;
             exec(db, OFFLINE_DATABASE_SCHEMA)?;
             exec(db, "PRAGMA user_version = 6")?;
             Ok(())
@@ -465,7 +465,7 @@ impl OfflineDatabase {
     fn migrate_to_version3(&mut self) -> DbResult<()> {
         self.check_flags()?;
         self.vacuum()?;
-        exec(self.get_db()?, "PRAGMA user_version = 3")?;
+        exec(self.db()?, "PRAGMA user_version = 3")?;
         Ok(())
     }
 
@@ -473,7 +473,7 @@ impl OfflineDatabase {
 
     fn migrate_to_version5(&mut self) -> DbResult<()> {
         self.check_flags()?;
-        let db = self.get_db()?;
+        let db = self.db()?;
         exec(db, "PRAGMA journal_mode = DELETE")?;
         exec(db, "PRAGMA synchronous = FULL")?;
         exec(db, "PRAGMA user_version = 5")?;
@@ -483,7 +483,7 @@ impl OfflineDatabase {
     fn migrate_to_version6(&mut self) -> DbResult<()> {
         self.check_flags()?;
         self.with_transaction(Begin::Deferred, |this| {
-            let db = this.get_db()?;
+            let db = this.db()?;
             exec(db, "ALTER TABLE resources ADD COLUMN must_revalidate INTEGER NOT NULL DEFAULT 0")?;
             exec(db, "ALTER TABLE tiles ADD COLUMN must_revalidate INTEGER NOT NULL DEFAULT 0")?;
             exec(db, "PRAGMA user_version = 6")?;
@@ -493,13 +493,13 @@ impl OfflineDatabase {
 
     fn vacuum(&mut self) -> DbResult<()> {
         self.check_flags()?;
-        if self.get_pragma_i64("PRAGMA auto_vacuum")? == 2 {
-            exec(self.get_db()?, "PRAGMA incremental_vacuum")?;
+        if self.pragma_i64("PRAGMA auto_vacuum")? == 2 {
+            exec(self.db()?, "PRAGMA incremental_vacuum")?;
         } else {
             // A database without pages, such as a new one in memory, takes
             // the setting with its first table, and has nothing to vacuum.
-            let empty = self.get_pragma_i64("PRAGMA page_count")? == 0;
-            let db = self.get_db()?;
+            let empty = self.pragma_i64("PRAGMA page_count")? == 0;
+            let db = self.db()?;
             exec(db, "PRAGMA auto_vacuum = INCREMENTAL")?;
             if !empty {
                 exec(db, "VACUUM")?;
@@ -510,13 +510,13 @@ impl OfflineDatabase {
 
     fn check_flags(&self) -> DbResult<()> {
         if self.read_only {
-            return Err(DatabaseError::Runtime("Cannot modify database in read-only mode".to_owned()));
+            return Err(DatabaseError::Failed("Cannot modify database in read-only mode".to_owned()));
         }
         Ok(())
     }
 
     /// The connection, which opens the database if it isn't open.
-    fn get_db(&mut self) -> DbResult<&Connection> {
+    fn db(&mut self) -> DbResult<&Connection> {
         if self.db.is_none() {
             self.initialize()?;
         }
@@ -526,7 +526,7 @@ impl OfflineDatabase {
     /// Runs `sql`, a statement that returns no rows, with `params` bound;
     /// returns the number of rows changed.
     fn execute(&mut self, sql: &str, params: impl rusqlite::Params) -> DbResult<u64> {
-        let conn = self.get_db()?;
+        let conn = self.db()?;
         let mut stmt = conn.prepare_cached(sql)?;
         Ok(stmt.execute(params)? as u64)
     }
@@ -539,7 +539,7 @@ impl OfflineDatabase {
         params: impl rusqlite::Params,
         f: impl FnOnce(&Row<'_>) -> DbResult<T>,
     ) -> DbResult<Option<T>> {
-        let conn = self.get_db()?;
+        let conn = self.db()?;
         let mut stmt = conn.prepare_cached(sql)?;
         let mut rows = stmt.query(params)?;
         match rows.next()? {
@@ -550,17 +550,17 @@ impl OfflineDatabase {
 
     /// The row id of the last statement's insert.
     fn last_insert_row_id(&mut self) -> DbResult<i64> {
-        let conn = self.get_db()?;
+        let conn = self.db()?;
         Ok(conn.last_insert_rowid())
     }
 
     /// Runs `f` in a transaction that commits after `f` succeeds and rolls
     /// back when `f` fails.
     fn with_transaction<T>(&mut self, begin: Begin, f: impl FnOnce(&mut Self) -> DbResult<T>) -> DbResult<T> {
-        exec(self.get_db()?, begin.sql())?;
+        exec(self.db()?, begin.sql())?;
         match f(self) {
             Ok(value) => {
-                exec(self.get_db()?, "COMMIT TRANSACTION")?;
+                exec(self.db()?, "COMMIT TRANSACTION")?;
                 Ok(value)
             }
             Err(e) => {
@@ -573,7 +573,7 @@ impl OfflineDatabase {
         }
     }
 
-    fn get_pragma_i64(&mut self, sql: &str) -> DbResult<i64> {
+    fn pragma_i64(&mut self, sql: &str) -> DbResult<i64> {
         Ok(self.query_row(sql, [], |row| Ok(row.get(0)?))?.unwrap_or(0))
     }
 
@@ -666,7 +666,7 @@ impl OfflineDatabase {
         let renews = renews(response);
         let compressed = match &response.data {
             Some(data) if !renews => {
-                Some(compress(data).map_err(DatabaseError::Runtime)?).filter(|c| c.len() < data.len())
+                Some(compress(data).map_err(DatabaseError::Failed)?).filter(|c| c.len() < data.len())
             }
             _ => None,
         };
@@ -825,7 +825,7 @@ impl OfflineDatabase {
         skip_malformed: bool,
     ) -> DbResult<OfflineRegions> {
         let rows = {
-            let mut stmt = self.get_db()?.prepare_cached(sql)?;
+            let mut stmt = self.db()?.prepare_cached(sql)?;
             let mut rows = stmt.query(params)?;
             let mut result = Vec::new();
             while let Some(row) = rows.next()? {
@@ -855,7 +855,7 @@ impl OfflineDatabase {
     }
 
     /// The region `region_id`, or `None` when the database has none.
-    pub(crate) fn get_region(&mut self, region_id: i64) -> DbResult<Option<OfflineRegion>> {
+    pub(crate) fn region(&mut self, region_id: i64) -> DbResult<Option<OfflineRegion>> {
         let sql = "SELECT id, definition, description FROM regions WHERE id = ?1";
         let result = self.read_regions(sql, params![region_id], false).map(|regions| regions.into_iter().next());
         self.report(result, "get region")
@@ -883,7 +883,7 @@ impl OfflineDatabase {
     }
 
     /// How long the region's stored resources stay usable.
-    pub(crate) fn get_region_expiry(&mut self, region_id: i64) -> DbResult<OfflineRegionExpiry> {
+    pub(crate) fn region_expiry(&mut self, region_id: i64) -> DbResult<OfflineRegionExpiry> {
         let result = (|| -> DbResult<OfflineRegionExpiry> {
             let mut sql = Vec::new();
             for table in [Table::Tiles, Table::Resources] {
@@ -895,7 +895,7 @@ impl OfflineDatabase {
             }
             let now = now();
             let mut expiry = OfflineRegionExpiry::default();
-            let mut stmt = self.get_db()?.prepare_cached(&sql.join(" UNION ALL "))?;
+            let mut stmt = self.db()?.prepare_cached(&sql.join(" UNION ALL "))?;
             let mut rows = stmt.query(params![region_id])?;
             while let Some(row) = rows.next()? {
                 let caching = read_caching(row, 0)?;
@@ -928,14 +928,14 @@ impl OfflineDatabase {
 
         let result = (|| -> DbResult<OfflineRegions> {
             // A sideloaded database has the main database's version, 6.
-            let side_user_version = self.get_pragma_i64("PRAGMA side.user_version")?;
-            let main_user_version = self.get_pragma_i64("PRAGMA user_version")?;
+            let side_user_version = self.pragma_i64("PRAGMA side.user_version")?;
+            let main_user_version = self.pragma_i64("PRAGMA user_version")?;
             if side_user_version != main_user_version {
-                return Err(DatabaseError::Runtime("Merge database has incorrect user_version".to_owned()));
+                return Err(DatabaseError::Failed("Merge database has incorrect user_version".to_owned()));
             }
 
             self.with_transaction(Begin::Deferred, |this| {
-                exec(this.get_db()?, MERGE_SIDELOADED_DATABASE_SQL)?;
+                exec(this.db()?, MERGE_SIDELOADED_DATABASE_SQL)?;
                 Ok(())
             })?;
 
@@ -943,13 +943,13 @@ impl OfflineDatabase {
                        JOIN regions r ON sr.definition = r.definition AND sr.description IS r.description \
                        ORDER BY r.id";
             let result = self.read_regions(sql, [], false)?;
-            exec(self.get_db()?, "DETACH DATABASE side")?;
+            exec(self.db()?, "DETACH DATABASE side")?;
             Ok(result)
         })();
 
         match result {
             Err(e) => {
-                exec(self.get_db()?, "DETACH DATABASE side")?;
+                exec(self.db()?, "DETACH DATABASE side")?;
                 log::error!(target: log_target::DATABASE, "{e}");
                 Err(e)
             }
@@ -997,7 +997,7 @@ impl OfflineDatabase {
 
     /// The stored copy of `resource`, with its stored size, whether or not
     /// the ambient cache is enabled.
-    pub(crate) fn get_region_resource(&mut self, resource: &Resource) -> Option<(Response, u64)> {
+    pub(crate) fn region_resource(&mut self, resource: &Resource) -> Option<(Response, u64)> {
         let result = self.get_internal(resource);
         self.report(result, "read region resource").ok().flatten()
     }
@@ -1107,7 +1107,7 @@ impl OfflineDatabase {
     }
 
     #[cfg(test)]
-    pub(crate) fn get_region_definition(&mut self, region_id: i64) -> Result<OfflineRegionDefinition, DatabaseError> {
+    pub(crate) fn region_definition(&mut self, region_id: i64) -> Result<OfflineRegionDefinition, DatabaseError> {
         let result = (|| -> DbResult<OfflineRegionDefinition> {
             // A missing region reads as an empty, malformed definition.
             let definition = self
@@ -1123,7 +1123,7 @@ impl OfflineDatabase {
 
     /// The number and size of the resources that the region holds, tiles
     /// included, and of its tiles.
-    pub(crate) fn get_region_completed_status(&mut self, region_id: i64) -> DbResult<OfflineRegionStatus> {
+    pub(crate) fn region_completed_status(&mut self, region_id: i64) -> DbResult<OfflineRegionStatus> {
         let result = (|| -> DbResult<OfflineRegionStatus> {
             let mut status = OfflineRegionStatus::default();
             for table in [Table::Tiles, Table::Resources] {
@@ -1517,7 +1517,7 @@ fn read_response(row: &Row<'_>) -> DbResult<(Response, u64, i64)> {
         None => response.no_content = true,
         Some(data) => {
             size = data.len() as u64;
-            let data = if row.get(3)? { decompress(data).map_err(DatabaseError::Runtime)? } else { data.to_vec() };
+            let data = if row.get(3)? { decompress(data).map_err(DatabaseError::Failed)? } else { data.to_vec() };
             response.data = Some(Arc::new(data));
         }
     }

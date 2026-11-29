@@ -37,7 +37,7 @@ use crate::log::{self, Event};
 use crate::manifest_parser::{Manifest, ManifestParser};
 use crate::metadata::{TestMetadata, TestPaths};
 use crate::render_test::{Arguments, TestStatus, create_runner, finish_test, prepare_test, run_test};
-use crate::runner::ImplFactory;
+use crate::runner::TestMapFactory;
 
 /// The hidden option that makes `render-test` a worker:
 /// `render-test --render-test-worker <dir>`.
@@ -89,10 +89,10 @@ pub(crate) fn run_jobs(
         }
     };
 
-    let ignores = manifest.get_ignores();
-    let root_length = manifest.get_test_root_path().len();
+    let ignores = manifest.ignores();
+    let root_length = manifest.test_root_path().len();
     let mut metadatas = Vec::new();
-    for (index, test_path) in manifest.get_test_paths().iter().enumerate() {
+    for (index, test_path) in manifest.test_paths().iter().enumerate() {
         let error = match read_result(&dir, index, test_path) {
             Ok(WorkerResult::Finished(metadata)) => {
                 metadatas.push(*metadata);
@@ -126,7 +126,7 @@ fn start(arguments: &Arguments, manifest: &Manifest, dir: &Path) -> io::Result<P
     }
     fs::create_dir_all(dir.join(CLAIMS_DIR))?;
     fs::create_dir_all(dir.join(RESULTS_DIR))?;
-    let run = Run { arguments: arguments.clone(), tests: manifest.get_test_paths().to_vec() };
+    let run = Run { arguments: arguments.clone(), tests: manifest.test_paths().to_vec() };
     fs::write(dir.join(RUN_FILE), serde_json::to_vec(&run)?)?;
     arguments.worker_program.clone().map_or_else(std::env::current_exe, Ok)
 }
@@ -220,7 +220,7 @@ fn unfinished_claims(dir: &Path, pid: u32) -> Vec<usize> {
 /// The worker of `render-test --render-test-worker <dir>`: runs the tests of
 /// the run in `dir` that no other worker has taken, until every test is
 /// taken. Returns 0 when no test is left.
-pub(crate) fn run_worker(dir: &Path, factory: Option<ImplFactory>) -> i32 {
+pub(crate) fn run_worker(dir: &Path, factory: Option<TestMapFactory>) -> i32 {
     let run: Run = match fs::read(dir.join(RUN_FILE)).and_then(|bytes| Ok(serde_json::from_slice(&bytes)?)) {
         Ok(run) => run,
         Err(e) => {
@@ -239,8 +239,8 @@ pub(crate) fn run_worker(dir: &Path, factory: Option<ImplFactory>) -> i32 {
         log::error(Event::General, "No output directory: pass --output <dir>");
         return 1;
     };
-    let ignores = manifest.get_ignores().to_vec();
-    let root_length = manifest.get_test_root_path().len();
+    let ignores = manifest.ignores().to_vec();
+    let root_length = manifest.test_root_path().len();
     let mut runner = create_runner(arguments, manifest, factory, output_path);
 
     for (index, test_path) in run.tests.iter().enumerate() {

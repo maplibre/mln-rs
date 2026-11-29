@@ -61,7 +61,7 @@ static ASSETS: OnceLock<AssetManager> = OnceLock::new();
 /// nothing. Without it, app assets fail, and HTTP requests fail unless the
 /// process has a Java VM of its own.
 ///
-/// Fails with [`ErrorKind::Native`](mln_style::error::ErrorKind) when JNI fails,
+/// Fails with [`ErrorKind::Failed`](mln_style::error::ErrorKind) when JNI fails,
 /// such as for a `context` that is no `Context`, and leaves no Java exception
 /// pending.
 ///
@@ -91,8 +91,8 @@ pub unsafe fn init(jni_env: *mut c_void, context: *mut c_void) -> Result<(), Err
         .into_outcome();
     match outcome {
         Outcome::Ok(()) => Ok(()),
-        Outcome::Err(error) => Err(Error::native(format!("Android initialization failed: {error}"))),
-        Outcome::Panic(_) => Err(Error::native("Android initialization panicked")),
+        Outcome::Err(error) => Err(Error::failed(format!("Android initialization failed: {error}"))),
+        Outcome::Panic(_) => Err(Error::failed("Android initialization panicked")),
     }
 }
 

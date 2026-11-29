@@ -204,7 +204,7 @@ fn to_string_value(value: &Value) -> Value {
     Value::String(to_string(value))
 }
 
-fn get_coerce_function(t: &Type) -> CoerceFunction {
+fn coerce_function(t: &Type) -> CoerceFunction {
     match t {
         Type::Boolean => |v| Ok(Value::Bool(to_boolean(v))),
         Type::Color => |v| to_color(v).map(Value::Color),
@@ -238,7 +238,7 @@ impl Coercion {
         Expr::new(Node::Coercion(Box::new(Coercion { type_, inputs: inputs.into() })))
     }
 
-    pub(crate) fn get_type(&self) -> &Type {
+    pub(crate) fn type_(&self) -> &Type {
         &self.type_
     }
 
@@ -300,7 +300,7 @@ impl Coercion {
     }
 
     pub(crate) fn evaluate(&self, params: &EvaluationContext<'_>) -> EvaluationResult {
-        self.coerce(params, get_coerce_function(&self.type_))
+        self.coerce(params, coerce_function(&self.type_))
     }
 
     pub(crate) fn eval_num(&self, params: &EvaluationContext<'_>) -> EvalResult<f64> {
@@ -318,7 +318,7 @@ impl Coercion {
         // The input of a string coercion that is already a string is
         // borrowed, not converted.
         let input = &self.inputs[0];
-        if input.get_type() == Type::String {
+        if input.type_() == Type::String {
             return input.eval_str(params);
         }
         self.coerce(params, |v| Ok(Cow::Owned(to_string(v))))
@@ -357,14 +357,14 @@ impl Coercion {
                 self.inputs[0].serialize()
             }
             _ => {
-                let mut serialized = vec![FeatureValue::String(self.get_operator().to_owned())];
+                let mut serialized = vec![FeatureValue::String(self.operator().to_owned())];
                 serialized.extend(self.inputs.iter().map(Expr::serialize));
                 FeatureValue::Array(serialized)
             }
         }
     }
 
-    pub(crate) fn get_operator(&self) -> &'static str {
+    pub(crate) fn operator(&self) -> &'static str {
         match &self.type_ {
             Type::Boolean => "to-boolean",
             Type::Color => "to-color",

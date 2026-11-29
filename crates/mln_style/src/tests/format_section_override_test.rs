@@ -44,15 +44,15 @@ impl StubGeometryTileFeature {
 }
 
 impl GeometryTileFeature for StubGeometryTileFeature {
-    fn get_type(&self) -> FeatureType {
+    fn feature_type(&self) -> FeatureType {
         FeatureType::Point
     }
 
-    fn get_value(&self, key: &str) -> Option<FeatureValue> {
+    fn value(&self, key: &str) -> Option<FeatureValue> {
         self.properties.get(key).cloned()
     }
 
-    fn get_properties(&self) -> Cow<'_, PropertyMap> {
+    fn properties(&self) -> Cow<'_, PropertyMap> {
         Cow::Borrowed(&self.properties)
     }
 }
@@ -106,7 +106,7 @@ fn format_section_override() {
         assert_eq!(Color::blue(), prop_expr.evaluate(&ctx, Color::default()));
 
         // Override implies a feature dependency (See `::isFeatureConstant`)
-        assert_eq!(Dependency::OVERRIDE | Dependency::FEATURE, prop_expr.get_dependencies());
+        assert_eq!(Dependency::OVERRIDE | Dependency::FEATURE, prop_expr.dependencies());
 
         let override2 = create_override(dds_value_red.clone(), "text-color");
         let prop_expr_dds = PropertyExpression::<Color>::new(override2);
