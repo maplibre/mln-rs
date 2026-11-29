@@ -40,8 +40,6 @@ pub(crate) fn create_style_image(
     text_fit_height: Option<TextFit>,
 ) -> Option<Image> {
     // Disallow invalid parameter configurations.
-    let image_width = image.size.width as i32;
-    let image_height = image.size.height as i32;
     if width <= 0
         || height <= 0
         || width > 1024
@@ -50,10 +48,8 @@ pub(crate) fn create_style_image(
         || ratio > 10.0
         || src_x < 0
         || src_y < 0
-        || i64::from(src_x) >= i64::from(image.size.width)
-        || i64::from(src_y) >= i64::from(image.size.height)
-        || src_x.wrapping_add(width) > image_width
-        || src_y.wrapping_add(height) > image_height
+        || i64::from(src_x) + i64::from(width) > i64::from(image.size.width)
+        || i64::from(src_y) + i64::from(height) > i64::from(image.size.height)
     {
         let message = format!(
             "Can't create image with invalid metrics: {}x{}@{},{} in {}x{}@{}x sprite",

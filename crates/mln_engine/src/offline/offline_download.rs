@@ -739,10 +739,10 @@ impl OfflineDownload {
     fn complete_stored_resource(&mut self, db: &mut OfflineDatabase, resource: &Resource, size: u64) {
         self.resources_to_be_marked_as_used.push(resource.clone());
         self.status.completed_resource_count += 1;
-        self.status.completed_resource_size = self.status.completed_resource_size.wrapping_add(size);
+        self.status.completed_resource_size += size;
         if resource.kind == Kind::Tile {
             self.status.completed_tile_count += 1;
-            self.status.completed_tile_size = self.status.completed_tile_size.wrapping_add(size);
+            self.status.completed_tile_size += size;
         }
         self.notify_status_changed();
         self.continue_download(db);

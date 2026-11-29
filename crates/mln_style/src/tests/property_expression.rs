@@ -173,10 +173,12 @@ fn issue8460() {
         fn1.evaluate(&EvaluationContext::with_zoom_feature(15.1, Some(&one_integer())), -1.0),
         epsilon = 0.01
     );
+    // The zoom is an f32, and 15.2 as one is 15.19999980926..., just below
+    // the stop.
     assert_abs_diff_eq!(
         600.0,
         fn1.evaluate(&EvaluationContext::with_zoom_feature(15.2, Some(&one_integer())), -1.0),
-        epsilon = 0.00
+        epsilon = 1e-3
     );
     assert_abs_diff_eq!(
         600.0,
@@ -200,10 +202,12 @@ fn issue8460() {
         fn2.evaluate(&EvaluationContext::with_zoom_feature(15.1, Some(&one_integer())), -1.0),
         epsilon = 0.01
     );
+    // The zoom is an f32, and 15.2 as one is 15.19999980926..., just below
+    // the stop.
     assert_abs_diff_eq!(
         300.0,
         fn2.evaluate(&EvaluationContext::with_zoom_feature(15.2, Some(&one_integer())), -1.0),
-        epsilon = 0.00
+        epsilon = 1e-3
     );
     assert_abs_diff_eq!(
         385.71,

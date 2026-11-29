@@ -956,10 +956,7 @@ fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> Option<GeoJ
         // object value, quoted with ["distance", GeoJSONObj]
         let length = value.array_length();
         if length != 2 {
-            ctx.error(format!(
-                "'distance' expression requires one argument, but found {} instead.",
-                length.wrapping_sub(1)
-            ));
+            ctx.error(format!("'distance' expression requires one argument, but found {} instead.", length - 1));
             return None;
         }
 

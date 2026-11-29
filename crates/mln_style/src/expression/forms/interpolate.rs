@@ -124,7 +124,7 @@ impl Interpolate {
 
     /// The stop outputs the input selects, and how far it is between them.
     fn locate(&self, params: &EvaluationContext<'_>) -> EvalResult<Located<'_>> {
-        let x = self.input.eval_num(params)? as f32;
+        let x = self.input.eval_num(params)?;
         if x.is_nan() {
             return Err(EvaluationError::new("Input is not a number."));
         }
@@ -133,14 +133,14 @@ impl Interpolate {
             return Err(EvaluationError::new("No stops in exponential curve."));
         }
 
-        let it = self.stops.upper_bound(f64::from(x));
+        let it = self.stops.upper_bound(x);
         if it == self.stops.len() {
             return Ok(Located::At(self.stops.output(self.stops.len() - 1)));
         }
         if it == 0 {
             return Ok(Located::At(self.stops.output(0)));
         }
-        let t = self.interpolation_factor(Range::new(self.stops.key(it - 1), self.stops.key(it)), f64::from(x));
+        let t = self.interpolation_factor(Range::new(self.stops.key(it - 1), self.stops.key(it)), x);
         let (lower, upper) = (self.stops.output(it - 1), self.stops.output(it));
         Ok(if t == 0.0 {
             Located::At(lower)
@@ -212,7 +212,7 @@ impl Interpolate {
             (Value::VariableAnchorOffsetCollection(a), Value::VariableAnchorOffsetCollection(b)) => {
                 // The offsets are f32. Collections whose anchors differ fail
                 // to evaluate.
-                match VariableAnchorOffsetCollection::interpolate(a, b, t as f32) {
+                match VariableAnchorOffsetCollection::interpolate(a, b, t) {
                     Ok(v) => Value::VariableAnchorOffsetCollection(v),
                     Err(e) => return Err(EvaluationError::new(e)),
                 }

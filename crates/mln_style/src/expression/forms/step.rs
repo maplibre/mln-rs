@@ -113,7 +113,7 @@ impl Step {
 
     /// The output of the last stop at or below the input.
     pub(crate) fn eval<'e, T: Output<'e>>(&'e self, params: &EvaluationContext<'_>) -> EvalResult<T> {
-        let x = self.input.eval_num(params)? as f32;
+        let x = self.input.eval_num(params)?;
         if x.is_nan() {
             return Err(EvaluationError::new("Input is not a number."));
         }
@@ -122,7 +122,7 @@ impl Step {
             return Err(EvaluationError::new("No stops in step curve."));
         }
 
-        let it = self.stops.upper_bound(f64::from(x));
+        let it = self.stops.upper_bound(x);
         T::eval(self.stops.output(it.saturating_sub(1)), params)
     }
 

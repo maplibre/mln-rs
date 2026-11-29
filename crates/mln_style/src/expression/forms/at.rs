@@ -59,7 +59,7 @@ impl At {
             return Err(EvaluationError::new(format!(
                 "Array index out of bounds: {} > {}.",
                 to_string_double(i),
-                (input_array.len() as u64).wrapping_sub(1)
+                to_string_double(input_array.len() as f64 - 1.0)
             )));
         }
         if i != i.floor() {

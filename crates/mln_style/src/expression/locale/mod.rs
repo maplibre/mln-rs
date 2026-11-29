@@ -21,7 +21,8 @@
 //!   supports them. The collator's resolved locale is the language it
 //!   compares in, with the extensions it honors.
 //! - A number formats with the locale's digits, separators and grouping,
-//!   rounded half to even to the fraction limits. With a currency, it takes
+//!   rounded half to even to the fraction limits, which are at most
+//!   [`MAX_FRACTION_DIGITS`]. With a currency, it takes
 //!   the locale's currency pattern and symbol, and the currency's digits
 //!   unless the limits override them. With a unit, it takes the locale's
 //!   short pattern for the unit, as `Intl.NumberFormat` does by default.
@@ -89,8 +90,12 @@ pub(crate) enum Style<'a> {
     Unit(Unit),
 }
 
+/// The most fraction digits a number formats with, as in `Intl.NumberFormat`.
+pub(crate) const MAX_FRACTION_DIGITS: u8 = 100;
+
 /// The fraction digit limits of a number format, as the expression gives
-/// them, with an explicit maximum winning over a larger minimum.
+/// them, with an explicit maximum winning over a larger minimum. Each is at
+/// most [`MAX_FRACTION_DIGITS`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct FractionDigits {
     pub(crate) min: Option<u8>,

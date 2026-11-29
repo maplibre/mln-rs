@@ -1,6 +1,6 @@
-// Integer arithmetic on tile coordinates wraps where it overflows, which
-// products of coordinates far apart can. Rings and lines with fewer than two
-// points have no edges.
+// The geometry tests take differences and products of tile coordinates in
+// `i128`, where they are exact. Rings and lines with fewer than two points
+// have no edges.
 
 use std::f64::consts::PI;
 
@@ -54,55 +54,61 @@ fn box_within_box(bbox1: &WithinBBox, bbox2: &WithinBBox) -> bool {
     true
 }
 
+/// The largest polygon coordinate, in magnitude. A feature's coordinates,
+/// from a tile's `u32` coordinates and `i16` offsets, shifted by at most a
+/// world's width toward the polygon, stay within 2^63 of it. Differences
+/// then fit in 64 bits and cross products of two differences in `i128`.
+const COORDINATE_LIMIT: i64 = 1 << 61;
+
+/// `to - from`, widened for products.
+fn delta(from: &Point<i64>, to: &Point<i64>) -> Point<i128> {
+    Point::new(i128::from(to.x) - i128::from(from.x), i128::from(to.y) - i128::from(from.y))
+}
+
+/// The z component of the cross product of `u` and `v`.
+fn cross(u: &Point<i128>, v: &Point<i128>) -> i128 {
+    u.x * v.y - u.y * v.x
+}
+
+/// Whether a ray from `p` toward +x crosses the edge from `p1` to `p2`.
 fn ray_intersect(p: &Point<i64>, p1: &Point<i64>, p2: &Point<i64>) -> bool {
-    ((p1.y > p.y) != (p2.y > p.y))
-        && (p.x
-            < (p2.x.wrapping_sub(p1.x))
-                .wrapping_mul(p.y.wrapping_sub(p1.y))
-                .wrapping_div(p2.y.wrapping_sub(p1.y))
-                .wrapping_add(p1.x))
+    if (p1.y > p.y) == (p2.y > p.y) {
+        return false;
+    }
+    // Whether p is left of where the edge crosses p's y, with both sides
+    // multiplied by the edge's height, which isn't 0, to stay exact.
+    let edge = delta(p1, p2);
+    let to_p = delta(p1, p);
+    let (lhs, rhs) = (to_p.x * edge.y, edge.x * to_p.y);
+    if edge.y > 0 { lhs < rhs } else { lhs > rhs }
 }
 
 /// Check if point p is on line segment with end points p1 and p2.
 fn point_on_boundary(p: &Point<i64>, p1: &Point<i64>, p2: &Point<i64>) -> bool {
     // requirements of point p on line segment:
-    // 1. colinear: cross product of vector p->p1(x1, y1) and vector
-    //    p->p2(x2, y2) equals to 0
+    // 1. colinear: cross product of vector p->p1 and vector p->p2 equals 0
     // 2. p is between p1 and p2
-    let x1 = p.x.wrapping_sub(p1.x);
-    let y1 = p.y.wrapping_sub(p1.y);
-    let x2 = p.x.wrapping_sub(p2.x);
-    let y2 = p.y.wrapping_sub(p2.y);
-    (x1.wrapping_mul(y2).wrapping_sub(x2.wrapping_mul(y1)) == 0)
-        && (x1.wrapping_mul(x2) <= 0)
-        && (y1.wrapping_mul(y2) <= 0)
+    let v1 = delta(p1, p);
+    let v2 = delta(p2, p);
+    cross(&v1, &v2) == 0 && v1.x * v2.x <= 0 && v1.y * v2.y <= 0
 }
 
 fn segment_intersect_segment(a: &Point<i64>, b: &Point<i64>, c: &Point<i64>, d: &Point<i64>) -> bool {
     // a, b are end points for line segment1, c and d are end points for
     // line segment2
-    let perp = |v1: &Point<i64>, v2: &Point<i64>| v1.x.wrapping_mul(v2.y).wrapping_sub(v1.y.wrapping_mul(v2.x));
 
     // check if two segments are parallel or not
     // precondition is end point a, b is inside polygon, if line a->b is
     // parallel to polygon edge c->d, then a->b won't intersect with c->d
-    let vector_p = Point::new(b.x.wrapping_sub(a.x), b.y.wrapping_sub(a.y));
-    let vector_q = Point::new(d.x.wrapping_sub(c.x), d.y.wrapping_sub(c.y));
-    if perp(&vector_q, &vector_p) == 0 {
+    if cross(&delta(c, d), &delta(a, b)) == 0 {
         return false;
     }
 
     // check if p1 and p2 are in different sides of line segment q1->q2
     let two_sided = |p1: &Point<i64>, p2: &Point<i64>, q1: &Point<i64>, q2: &Point<i64>| {
-        // q1->p1 (x1, y1), q1->p2 (x2, y2), q1->q2 (x3, y3)
-        let x1 = p1.x.wrapping_sub(q1.x);
-        let y1 = p1.y.wrapping_sub(q1.y);
-        let x2 = p2.x.wrapping_sub(q1.x);
-        let y2 = p2.y.wrapping_sub(q1.y);
-        let x3 = q2.x.wrapping_sub(q1.x);
-        let y3 = q2.y.wrapping_sub(q1.y);
-        let ret1 = x1.wrapping_mul(y3).wrapping_sub(x3.wrapping_mul(y1));
-        let ret2 = x2.wrapping_mul(y3).wrapping_sub(x3.wrapping_mul(y2));
+        let q = delta(q1, q2);
+        let ret1 = cross(&delta(q1, p1), &q);
+        let ret2 = cross(&delta(q1, p2), &q);
         (ret1 > 0 && ret2 < 0) || (ret1 < 0 && ret2 > 0)
     };
 
@@ -159,8 +165,9 @@ fn lat_lon_to_tile_coordinates(point: &Coord<f64>, canonical: &CanonicalTileID) 
     let y =
         (LONGITUDE_MAX - crate::math::rad2deg((point.y * PI / DEGREES_MAX + PI / 4.0).tan().ln())) * size / DEGREES_MAX;
 
-    // `as` saturates a coordinate beyond `i64`'s range, such as a pole's.
-    Point::new(x as i64, y as i64)
+    // A coordinate beyond the limit, such as a pole's, is clamped to it.
+    let limit = COORDINATE_LIMIT as f64;
+    Point::new(x.clamp(-limit, limit) as i64, y.clamp(-limit, limit) as i64)
 }
 
 fn get_tile_polygon(polygon: &Polygon<f64>, canonical: &CanonicalTileID, bbox: &mut WithinBBox) -> TilePolygon {
@@ -194,10 +201,10 @@ fn get_tile_polygons(
 fn update_point(p: &mut Point<i64>, bbox: &mut WithinBBox, poly_bbox: &WithinBBox, world_size: i64) {
     if p.x < poly_bbox[0] || p.x > poly_bbox[2] {
         let get_shift = |point: &Point<i64>, polygon_side: i64, size: i64| -> i64 {
-            if point.x.wrapping_sub(polygon_side) > size / 2 {
+            if point.x - polygon_side > size / 2 {
                 return -size;
             }
-            if polygon_side.wrapping_sub(point.x) > size / 2 {
+            if polygon_side - point.x > size / 2 {
                 return size;
             }
             0
@@ -207,7 +214,7 @@ fn update_point(p: &mut Point<i64>, bbox: &mut WithinBBox, poly_bbox: &WithinBBo
         if shift == 0 {
             shift = get_shift(p, poly_bbox[2], world_size);
         }
-        p.x = p.x.wrapping_add(shift);
+        p.x += shift;
     }
     update_bbox(bbox, p);
 }
@@ -259,7 +266,8 @@ fn get_tile_lines(
     }
 
     let world_size = world_size(canonical);
-    if bbox[2].wrapping_sub(bbox[0]) <= world_size / 2 {
+    // An empty bbox, max below min, is narrow too.
+    if bbox[2].saturating_sub(bbox[0]) <= world_size / 2 {
         *bbox = DEFAULT_WITHIN_BBOX;
         for line in &mut results {
             for p in line.iter_mut() {
@@ -475,6 +483,43 @@ mod tests {
         fn get_geometries(&self) -> Result<Cow<'_, crate::feature::GeometryCollection>, crate::error::Error> {
             Ok(Cow::Borrowed(&self.0))
         }
+    }
+
+    /// A square around `center`, far out in tile coordinates, where the
+    /// cross products of its edges overflow `i64`.
+    fn far_square(half: i64, center: Point<i64>) -> Vec<Point<i64>> {
+        [(-half, -half), (half, -half), (half, half), (-half, half), (-half, -half)]
+            .into_iter()
+            .map(|(x, y)| Point::new(center.x + x, center.y + y))
+            .collect()
+    }
+
+    #[test]
+    fn far_coordinates_do_not_overflow() {
+        let half = 1 << 40;
+        let center = Point::new(COORDINATE_LIMIT - half, -(COORDINATE_LIMIT - half));
+        let polygon = vec![far_square(half, center)];
+        assert!(point_within_polygon(&center, &polygon, BoundaryMode::Outside));
+        let outside = Point::new(center.x - half - 1, center.y);
+        assert!(!point_within_polygon(&outside, &polygon, BoundaryMode::Outside));
+        let on_edge = Point::new(center.x + half, center.y + 3);
+        assert!(point_within_polygon(&on_edge, &polygon, BoundaryMode::Inside));
+        assert!(!point_within_polygon(&on_edge, &polygon, BoundaryMode::Outside));
+        // A line from the center out of the square crosses its edge.
+        assert!(!line_string_within_polygon(&[center, outside], &polygon));
+        assert!(line_string_within_polygon(&[center, Point::new(center.x + 5, center.y - 7)], &polygon));
+    }
+
+    /// The edge's crossing of the point's y is compared exactly, not
+    /// truncated: (1, 1) is left of the edge from (0, 0) to (3, 2), which
+    /// crosses y = 1 at x = 1.5.
+    #[test]
+    fn ray_crossing_is_exact() {
+        let (p1, p2) = (Point::new(0, 0), Point::new(3, 2));
+        assert!(ray_intersect(&Point::new(1, 1), &p1, &p2));
+        assert!(!ray_intersect(&Point::new(2, 1), &p1, &p2));
+        assert!(ray_intersect(&Point::new(1, 1), &p2, &p1));
+        assert!(!ray_intersect(&Point::new(2, 1), &p2, &p1));
     }
 
     /// An empty multi-polygon parses, and contains nothing.

@@ -80,6 +80,12 @@ fn error(reason: Reason, message: impl Into<String>) -> ResourceError {
     ResourceError::new(reason, message)
 }
 
+/// The data range of the `length` bytes at `offset`, or `None` for no
+/// bytes or for bytes past the last that a `u64` addresses.
+fn byte_range(offset: u64, length: u64) -> Option<(u64, u64)> {
+    Some((offset, offset.checked_add(length.checked_sub(1)?)?))
+}
+
 /// The members of `PMTilesFileSource::Impl`.
 struct State {
     /// Loads the archives' bytes.
@@ -273,8 +279,18 @@ impl State {
                         ];
                         let encoding = (header.tile_type == TileType::Mlt).then(|| ("encoding", json!("mlt")));
                         let metadata = match serde_json::from_slice(data) {
+                            _ if data.is_empty() => serde_json::Map::new(),
                             Ok(Json::Object(metadata)) => metadata,
-                            _ => serde_json::Map::new(),
+                            Ok(_) => {
+                                let message = "Error parsing PMTiles metadata: not a JSON object";
+                                callback(Some(Box::new(error(Reason::Other, message))));
+                                return;
+                            }
+                            Err(e) => {
+                                let message = format!("Error parsing PMTiles metadata: {e}");
+                                callback(Some(Box::new(error(Reason::Other, message))));
+                                return;
+                            }
                         };
                         let tilejson = archive_tilejson(members.into_iter().chain(encoding), metadata);
                         this.metadata_cache.lock().entry(url.clone()).or_insert(tilejson);
@@ -284,12 +300,13 @@ impl State {
                 };
 
                 if header.metadata_length() > 0 {
+                    let Some(range) = byte_range(header.metadata_offset(), header.metadata_length()) else {
+                        callback(Some(Box::new(error(Reason::Other, "PMTiles metadata range overflows"))));
+                        return;
+                    };
                     let mut resource = Resource::new(Kind::Source, url.clone());
                     resource.loading_method = loading_method(cache_only);
-                    resource.data_range = Some((
-                        header.metadata_offset(),
-                        header.metadata_offset().wrapping_add(header.metadata_length()).wrapping_sub(1),
-                    ));
+                    resource.data_range = Some(range);
 
                     let callback = Arc::clone(&callback);
                     this.request(&task, &resource, move |response_metadata: Response| {
@@ -309,11 +326,7 @@ impl State {
                         let Some(data) = &response_metadata.data else {
                             callback(Some(Box::new(error(
                                 Reason::Other,
-                                format!(
-                                    "PMTiles metadata response has no data (range={}-{})",
-                                    header.metadata_offset(),
-                                    header.metadata_offset().wrapping_add(header.metadata_length()).wrapping_sub(1)
-                                ),
+                                format!("PMTiles metadata response has no data (range={}-{})", range.0, range.1),
                             ))));
                             return;
                         };
@@ -395,12 +408,15 @@ impl State {
 
                 let header = Arc::clone(&this.header_cache.lock()[&url]);
 
+                let Some(range) = byte_range(directory_offset, u64::from(directory_length)) else {
+                    let message =
+                        format!("Invalid PMTiles directory range: {directory_length} bytes at {directory_offset}");
+                    callback(Err(Box::new(error(Reason::Other, message))));
+                    return;
+                };
                 let mut resource = Resource::new(Kind::Source, url.clone());
                 resource.loading_method = loading_method(cache_only);
-                resource.data_range = Some((
-                    directory_offset,
-                    directory_offset.wrapping_add(u64::from(directory_length)).wrapping_sub(1),
-                ));
+                resource.data_range = Some(range);
 
                 let (this2, url, callback) = (Arc::downgrade(&this), url.clone(), Arc::clone(&callback));
                 this.request(&task, &resource, move |response: Response| {
@@ -494,8 +510,14 @@ impl State {
                 let entry: Option<DirEntry> = directory.find_tile_id(tile_id).copied();
 
                 if let Some(entry) = entry {
+                    let base = if entry.run_length() > 0 { header.data_offset() } else { header.leaf_offset() };
+                    let Some(offset) = base.checked_add(entry.offset()) else {
+                        let message = "Error fetching PMTiles tile address: entry offset overflows";
+                        callback((0, 0), Some(Box::new(error(Reason::Other, message))));
+                        return;
+                    };
                     if entry.run_length() > 0 {
-                        callback((header.data_offset().wrapping_add(entry.offset()), entry.length()), None);
+                        callback((offset, entry.length()), None);
                         return;
                     }
 
@@ -503,7 +525,7 @@ impl State {
                         &url,
                         &task,
                         tile_id,
-                        header.leaf_offset().wrapping_add(entry.offset()),
+                        offset,
                         entry.length(),
                         directory_depth + 1,
                         cache_only,
@@ -594,13 +616,21 @@ impl State {
                     }
                 };
 
+                let Ok(root_length) = u32::try_from(header.root_length()) else {
+                    let mut response = Response::new();
+                    response.no_content = true;
+                    response.error =
+                        Some(Box::new(error(Reason::Other, "Error fetching PMTiles tile: root directory too long")));
+                    answer(&r, cache_only, response);
+                    return;
+                };
                 let (this2, r, url, tile_task) = (Arc::downgrade(&this), r.clone(), url2.clone(), Arc::clone(&task));
                 this.get_tile_address(
                     &url2,
                     &task,
                     tile_id,
                     header.root_offset(),
-                    header.root_length() as u32,
+                    root_length,
                     0,
                     cache_only,
                     Arc::new(move |tile_address: (u64, u32), tile_error: ErrorPtr| {
@@ -620,12 +650,17 @@ impl State {
                             return;
                         }
 
+                        let Some(range) = byte_range(tile_address.0, u64::from(tile_address.1)) else {
+                            let mut response = Response::new();
+                            response.no_content = true;
+                            response.error =
+                                Some(Box::new(error(Reason::Other, "Error fetching PMTiles tile: range overflows")));
+                            answer(&r, cache_only, response);
+                            return;
+                        };
                         let mut tile_resource = Resource::new(Kind::Source, url.clone());
                         tile_resource.loading_method = loading_method(cache_only);
-                        tile_resource.data_range = Some((
-                            tile_address.0,
-                            tile_address.0.wrapping_add(u64::from(tile_address.1)).wrapping_sub(1),
-                        ));
+                        tile_resource.data_range = Some(range);
 
                         let (r, header) = (r.clone(), Arc::clone(&header));
                         this2.request(&tile_task, &tile_resource, move |tile_response: Response| {
@@ -774,7 +809,7 @@ mod tests {
                 let mut response = Response::new();
                 match error {
                     Some(reason) => response.error = Some(Box::new(ResourceError::new(reason, "down"))),
-                    None => response.data = read_file(&path(), resource.data_range).map(Arc::new),
+                    None => response.data = Some(Arc::new(read_file(&path(), resource.data_range).unwrap())),
                 }
                 responder.send(response);
             }

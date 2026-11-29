@@ -333,10 +333,12 @@ pub(crate) fn run_test(
 
     let (mut metadata, ignore_reason) = prepare_test(test_path, ignores, root_length)?;
 
+    // A test whose metadata is invalid errored as it was parsed, and
+    // doesn't run.
     if metadata.document_object_empty() {
         metadata.metrics_errored += 1;
         metadata.render_errored += 1;
-    } else {
+    } else if metadata.render_errored == 0 {
         runner.run(&mut metadata);
     }
 

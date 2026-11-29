@@ -107,7 +107,7 @@ fn delete_file(filename: &str) -> DbResult<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => {
             let code = e.raw_os_error().unwrap_or(0);
-            let what = std::io::Error::from_raw_os_error(code).to_string();
+            let what = e.to_string();
             let what = what.split(" (os error").next().unwrap_or(&what).to_owned();
             Err(DatabaseError::Io { code, message: format!("Could not delete file {filename}: {what}") })
         }
@@ -117,18 +117,25 @@ fn delete_file(filename: &str) -> DbResult<()> {
 /// The database size (pages in use) when it was created. The database is
 /// passed to the methods that query it.
 struct DatabaseSizeChangeStats {
-    page_size: u64,
-    page_count: u64,
-    initial_size: u64,
+    page_size: i64,
+    page_count: i64,
+    initial_size: i64,
 }
 
 impl DatabaseSizeChangeStats {
+    /// The bytes of the pages in use, of `page_count` pages of which
+    /// `freelist_count` are free.
+    fn size(&self, page_count: i64, freelist_count: i64) -> i64 {
+        self.page_size.saturating_mul(page_count.saturating_sub(freelist_count).max(0))
+    }
+
     fn new(db: &mut OfflineDatabase) -> DbResult<Self> {
-        let page_size = db.get_pragma_i64("PRAGMA page_size")? as u64;
-        let page_count = db.get_pragma_i64("PRAGMA page_count")? as u64;
+        let page_size = db.get_pragma_i64("PRAGMA page_size")?.max(0);
+        let page_count = db.get_pragma_i64("PRAGMA page_count")?;
         let freelist_count = db.get_pragma_i64("PRAGMA freelist_count")?;
-        let initial_size = page_size.wrapping_mul(page_count.wrapping_sub(freelist_count as u64));
-        Ok(DatabaseSizeChangeStats { page_size, page_count, initial_size })
+        let mut stats = DatabaseSizeChangeStats { page_size, page_count, initial_size: 0 };
+        stats.initial_size = stats.size(page_count, freelist_count);
+        Ok(stats)
     }
 
     /// Returns difference between current database size and database size at
@@ -136,21 +143,20 @@ impl DatabaseSizeChangeStats {
     fn diff(&self, db: &mut OfflineDatabase) -> DbResult<i64> {
         let page_count = db.get_pragma_i64("PRAGMA page_count")?;
         let freelist_count = db.get_pragma_i64("PRAGMA freelist_count")?;
-        let current_size = (self.page_size as i64).wrapping_mul(page_count.wrapping_sub(freelist_count));
-        Ok(current_size.wrapping_sub(self.initial_size as i64))
+        Ok(self.size(page_count, freelist_count).saturating_sub(self.initial_size))
     }
 
     /// Returns how many bytes were released comparing to a database size at
     /// the time of creation of this object.
     fn bytes_released(&self, db: &mut OfflineDatabase) -> DbResult<u64> {
         let freelist_count = db.get_pragma_i64("PRAGMA freelist_count")?;
-        let current_size = self.page_size.wrapping_mul(self.page_count.wrapping_sub(freelist_count as u64));
-        Ok((self.initial_size.wrapping_sub(current_size) as i64).max(0) as u64)
+        let released = self.initial_size.saturating_sub(self.size(self.page_count, freelist_count));
+        Ok(u64::try_from(released).unwrap_or(0))
     }
 
     /// Returns page size for the database.
     fn page_size(&self) -> u64 {
-        self.page_size
+        self.page_size.unsigned_abs()
     }
 }
 
@@ -1166,7 +1172,7 @@ impl OfflineDatabase {
     ) -> DbResult<bool> {
         self.check_flags()?;
         let mut new_ambient_cache_size =
-            self.ambient_cache_size()?.wrapping_add(needed_free_size).wrapping_add(stats.page_size());
+            self.ambient_cache_size()?.saturating_add(needed_free_size).saturating_add(stats.page_size());
 
         if apply_accessed
             && new_ambient_cache_size > self.maximum_ambient_cache_size
@@ -1226,7 +1232,7 @@ impl OfflineDatabase {
             // Update current ambient cache size, based on how many bytes were
             // released.
             let released = stats.bytes_released(self)?;
-            new_ambient_cache_size = (new_ambient_cache_size as i64).wrapping_sub(released as i64).max(0) as u64;
+            new_ambient_cache_size = new_ambient_cache_size.saturating_sub(released);
 
             if resource_changes == 0 && tile_changes == 0 {
                 return Ok(false);
@@ -1366,7 +1372,7 @@ impl OfflineDatabase {
         debug_assert!(self.current_ambient_cache_size.is_some());
         if let Some(current) = self.current_ambient_cache_size {
             let diff = stats.diff(self)?;
-            self.current_ambient_cache_size = Some((current as i64).wrapping_add(diff).max(0) as u64);
+            self.current_ambient_cache_size = Some(current.saturating_add_signed(diff));
         }
         Ok(())
     }

@@ -62,11 +62,10 @@ pub struct GlyphRange {
 }
 
 impl GlyphRange {
-    /// The range `first..=second` of `type_`. The bounds are truncated to
-    /// `u16`.
+    /// The range `first..=second` of `type_`.
     #[must_use]
-    pub fn new(first: u32, second: u32, type_: GlyphIDType) -> Self {
-        GlyphRange { first: first as u16, second: second as u16, type_ }
+    pub fn new(first: u16, second: u16, type_: GlyphIDType) -> Self {
+        GlyphRange { first, second, type_ }
     }
 }
 
@@ -154,11 +153,8 @@ pub(crate) type GlyphIDs = BTreeSet<GlyphID>;
 /// The 256-glyph range that contains `glyph`. Only works for the BMP.
 #[must_use]
 pub fn get_glyph_range(glyph: GlyphID) -> GlyphRange {
-    let start = (u32::from(glyph.code) / 256) * 256;
-    let end = start + 255;
-    let start = start.min(65280);
-    let end = end.min(65535);
-    GlyphRange::new(start, end, glyph.type_)
+    let start = glyph.code & 0xff00;
+    GlyphRange::new(start, start | 0xff, glyph.type_)
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default, mln_wire::Wire)]

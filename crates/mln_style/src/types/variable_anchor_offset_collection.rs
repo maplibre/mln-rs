@@ -1,4 +1,5 @@
 use crate::feature::Value;
+use crate::interpolate::Interpolate;
 use crate::string::to_string_double;
 use crate::types::SymbolAnchorType;
 
@@ -64,7 +65,7 @@ impl VariableAnchorOffsetCollection {
 
     /// Interpolates the offsets of matching anchors. Fails when the
     /// collections' lengths or anchors differ.
-    pub fn interpolate(a: &Self, b: &Self, t: f32) -> Result<Self, String> {
+    pub fn interpolate(a: &Self, b: &Self, t: f64) -> Result<Self, String> {
         if a.len() != b.len() {
             return Err(format!("Cannot interpolate values of different length. from: {a}, to: {b}"));
         }
@@ -73,16 +74,14 @@ impl VariableAnchorOffsetCollection {
             let a_pair = &a[index];
             let b_pair = &b[index];
             if a_pair.anchor_type != b_pair.anchor_type {
-                // Quirk kept: no separator between the index and "from".
                 return Err(format!(
-                    "Cannot interpolate values containing mismatched anchors. index: {}from: {}, to: {}",
+                    "Cannot interpolate values containing mismatched anchors. index: {}, from: {}, to: {}",
                     index,
                     a_pair.anchor_type.as_str(),
                     b_pair.anchor_type.as_str()
                 ));
             }
-            let lerp = |x: f32, y: f32| x * (1.0_f32 - t) + y * t;
-            let offset = [lerp(a_pair.offset[0], b_pair.offset[0]), lerp(a_pair.offset[1], b_pair.offset[1])];
+            let offset = a_pair.offset.interpolate(&b_pair.offset, t);
             offset_map.push(AnchorOffsetPair::new(a_pair.anchor_type, offset));
         }
 

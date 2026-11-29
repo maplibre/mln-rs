@@ -238,10 +238,9 @@ impl Layer {
         } else if name == "source-layer" {
             if let Some(source_layer) = convert::<String>(value, &mut error) {
                 if self.info().source == SourceKind::None {
-                    // Quirk kept: no space between "to" and "the".
                     log::warn!(
                         target: log_target::GENERAL,
-                        "'source-layer' property cannot be set tothe layer {}",
+                        "'source-layer' property cannot be set on the layer {}",
                         self.style.base().id
                     );
                     return None;
@@ -255,7 +254,7 @@ impl Layer {
             if self.info().source == SourceKind::None {
                 log::warn!(
                     target: log_target::GENERAL,
-                    "'source' property cannot be set tothe layer {}",
+                    "'source' property cannot be set on the layer {}",
                     self.style.base().id
                 );
                 return None;

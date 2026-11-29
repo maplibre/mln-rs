@@ -67,15 +67,11 @@ impl PartialEq for Position {
     }
 }
 
-/// Interpolates the cartesian coordinates, in float.
+/// Interpolates the cartesian coordinates.
 impl Interpolate for Position {
     fn interpolate(&self, to: &Self, t: f64) -> Self {
-        let t = t as f32;
-        let a = self.get_cartesian();
-        let b = to.get_cartesian();
-        let interpolated: [f32; 3] = std::array::from_fn(|i| a[i] * (1.0_f32 - t) + b[i] * t);
         let mut pos = Position::default();
-        pos.set_cartesian(interpolated);
+        pos.set_cartesian(self.get_cartesian().interpolate(&to.get_cartesian(), t));
         pos
     }
 }

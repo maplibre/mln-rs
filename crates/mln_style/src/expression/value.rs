@@ -615,10 +615,10 @@ impl ValueConverter for Rotation {
         Type::Number
     }
     fn to_expression_value(&self) -> Value {
-        (self.get_angle() as f32).to_expression_value()
+        self.get_angle().to_expression_value()
     }
     fn from_expression_value(value: &Value) -> Option<Self> {
-        f32::from_expression_value(value).map(|angle| Rotation::new(f64::from(angle)))
+        f64::from_expression_value(value).map(Rotation::new)
     }
 }
 

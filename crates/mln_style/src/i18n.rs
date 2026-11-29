@@ -249,7 +249,7 @@ pub fn glyph_range_is_entirely_locally_generated(range_start: u16) -> bool {
     // from the first codepoint alone.
     const GLYPHS_PER_RANGE: u16 = 256;
     (0..GLYPHS_PER_RANGE).all(|offset| {
-        char::from_u32(u32::from(range_start.wrapping_add(offset))).is_some_and(allows_fixed_width_glyph_generation)
+        char::from_u32(u32::from(range_start) + u32::from(offset)).is_some_and(allows_fixed_width_glyph_generation)
     })
 }
 

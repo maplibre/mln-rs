@@ -1,5 +1,4 @@
-// Tests of the runner port. The C++ runner has no unit tests of its own;
-// these check the ported behaviour on the shared fixtures (testdata/, from
+// Tests of the runner, on the shared fixtures (testdata/, from
 // the package directory `cargo test` runs them in) and on small generated
 // suites with a mock TestRunnerImpl.
 
@@ -18,7 +17,7 @@ use crate::render_test::{Arguments, RunResult, parse_arguments, run_render_tests
 use crate::runner::{ImplFactory, ImplOptions, MapError, ResourceOptions, TestContext, TestRunner, TestRunnerImpl};
 
 const OUR_MANIFEST: &str = "manifests/linux-wgpu.json";
-const CPP_MANIFEST: &str = "testdata/metrics/linux-opengl.json";
+const LINUX_OPENGL_MANIFEST: &str = "testdata/metrics/linux-opengl.json";
 const INTEGRATION: &str = "testdata/metrics/integration";
 
 const M1_FILTER: &str = "/render-tests/(background-color/(default|literal|function|colorSpace-hcl|colorSpace-lab|transition)|background-opacity/color|background-visibility/(none|visible))/style\\.json$";
@@ -48,7 +47,7 @@ fn tmp_dir(name: &str) -> tempfile::TempDir {
 }
 
 /// `path` in the generic format the runner returns paths in, `/` on Windows
-/// too, as C++'s `generic_string()`.
+/// too.
 fn generic(path: &Path) -> String {
     let path = path.to_str().unwrap();
     if cfg!(windows) { path.replace('\\', "/") } else { path.to_string() }
@@ -93,9 +92,9 @@ fn parses_our_manifest() {
         "render-tests/background-color/transition".to_string(),
         "https://github.com/mapbox/mapbox-gl-native/issues/10619".to_string()
     )));
-    // The port's own ignore file is read last (its entries come and go).
+    // mln-rs's own ignore file is read last (its entries come and go).
     assert!(ignores.iter().any(|(id, _)| id.starts_with("query-tests/") || id.starts_with("render-tests/")));
-    // M1 tests are not ignored by the port.
+    // M1 tests are not ignored by mln-rs.
     assert!(!ignores.iter().any(|(id, _)| id == "render-tests/background-color/default"));
 
     let default = manifest
@@ -108,9 +107,9 @@ fn parses_our_manifest() {
         default.expectations,
         vec![
             format!("{INTEGRATION}/render-tests/background-color/default/"),
-            // platform-linux first, as in C++'s OpenGL manifest: the runner
-            // checks the paths from the last one, so a platform-linux-opengl
-            // baseline wins where both exist, and the port's own over both.
+            // platform-linux first: the runner checks the paths from the last
+            // one, so a platform-linux-opengl baseline wins where both exist,
+            // and mln-rs's own over both.
             "testdata/metrics/expectations/platform-linux/render-tests/background-color/default/".to_string(),
             "testdata/metrics/expectations/platform-linux-opengl/render-tests/background-color/default/".to_string(),
             "expectations/render-tests/background-color/default/".to_string(),
@@ -172,9 +171,9 @@ fn shuffle_order_depends_only_on_the_seed() {
 }
 
 #[test]
-fn parses_the_cpp_linux_manifest() {
+fn parses_the_linux_opengl_manifest() {
     in_package_dir();
-    let manifest = ManifestParser::parse_manifest(CPP_MANIFEST, "background-color".to_string()).unwrap();
+    let manifest = ManifestParser::parse_manifest(LINUX_OPENGL_MANIFEST, "background-color".to_string()).unwrap();
     assert_eq!(manifest.get_manifest_path(), "testdata/metrics");
     assert_eq!(manifest.get_test_root_path(), INTEGRATION);
     assert_eq!(manifest.get_cache_path(), "testdata/metrics/cache-style.db");
@@ -345,6 +344,9 @@ impl TestRunnerImpl for MockMap {
         if layer != "background" {
             return Err(MapError::LayerNotFound);
         }
+        if value == "invalid" {
+            return Err(MapError::Conversion("not a color".to_string()));
+        }
         if name == "background-color" && value == "white" {
             self.color = [255, 255, 255, 255];
         }
@@ -447,15 +449,76 @@ fn operations_that_fail_to_parse_are_an_error() {
     assert_eq!(error(serde_json::json!([["wait"], ["frobnicate"]])), "Unsupported operation: frobnicate");
     assert_eq!(
         error(serde_json::json!([["panGesture", "x", 1, [0, 0, 1], [1, 1, 2]]])),
-        "Map mode must be Continuous for panGesture operation"
+        "Invalid panGesture operation: the map mode must be continuous"
     );
     assert!(error(serde_json::json!([["setCenter", [0, 91]]])).starts_with("Invalid setCenter operation: "));
-    assert_eq!(error(serde_json::json!([["setTileLodMode", "nearest"]])), "Unknown tile LOD mode: nearest");
     assert_eq!(
-        error(serde_json::json!([["setFeatureState", {"source": "s", "id": 1}, {"hover": {}}]])),
-        "Could not get feature state value, state key: hover"
+        error(serde_json::json!([["setTileLodMode", "nearest"]])),
+        "Invalid setTileLodMode operation: unknown tile LOD mode nearest"
+    );
+    // An argument of the wrong type, or a missing one.
+    assert_eq!(
+        error(serde_json::json!([["setZoom", "2"]])),
+        r#"Invalid setZoom operation: expected a number, not "2""#
+    );
+    assert_eq!(error(serde_json::json!([["setZoom"]])), "Invalid setZoom operation: expected a number, not null");
+    assert_eq!(
+        error(serde_json::json!([["setPaintProperty", 1, "fill-color", "red"]])),
+        "Invalid setPaintProperty operation: expected a string, not 1"
+    );
+    assert_eq!(error(serde_json::json!([[1]])), "Invalid operation name: expected a string, not 1");
+    assert_eq!(
+        error(serde_json::json!([["setFeatureState", {"source": "s", "id": 1}, true]])),
+        "Invalid setFeatureState operation: expected an object, not true"
+    );
+    assert_eq!(
+        error(serde_json::json!([["setFeatureState", {"source": "s"}, {}]])),
+        "Invalid setFeatureState operation: id: expected a string or a non-negative integer"
     );
     assert_eq!(error(serde_json::json!({"wait": true})), r#"Operations must be an array, not {"wait":true}"#);
+}
+
+#[test]
+fn a_failed_operation_errors_the_test() {
+    let mut metadata = TestMetadata {
+        document: serde_json::json!({"metadata": {"test": {"operations": [
+            ["setPaintProperty", "background", "background-color", "invalid"],
+            ["wait"],
+        ]}}}),
+        ..TestMetadata::default()
+    };
+    let operations = parse_test_operations(&metadata).unwrap();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let mut map = MockMap::new(Rc::clone(&calls), [0, 0, 0, 255]);
+    let mut ctx = TestContext::with_impl(&mut metadata, &mut map);
+    assert!(!operations[0](&mut ctx));
+    assert_eq!(metadata.render_errored, 1);
+    assert_eq!(metadata.error_message, "setPaintProperty background failed: conversion failed: not a color");
+}
+
+#[test]
+fn metadata_of_the_wrong_type_errors_the_test() {
+    let tmp = tmp_dir("metadata");
+    let parse = |test: serde_json::Value| {
+        let path = tmp.path().join("style.json");
+        write(&path, serde_json::json!({"version": 8, "metadata": {"test": test}}).to_string());
+        let paths = crate::metadata::TestPaths::new(path.to_str().unwrap().to_string(), vec![], vec![]);
+        let metadata = parse_test_metadata(&paths);
+        (metadata.render_errored, metadata.error_message)
+    };
+    assert_eq!(parse(serde_json::json!({"width": 64, "allowed": 0.01})), (0, String::new()));
+    assert_eq!(
+        parse(serde_json::json!({"width": "64"})),
+        (1, r#"Invalid metadata.test: width: expected a 32-bit unsigned integer, not "64""#.to_string())
+    );
+    assert_eq!(
+        parse(serde_json::json!({"mapMode": "still"})),
+        (1, "Invalid metadata.test: mapMode: unknown map mode still".to_string())
+    );
+    assert_eq!(
+        parse(serde_json::json!({"queryGeometry": [[0, 0], [10]]})),
+        (1, "Invalid metadata.test: queryGeometry: expected a number, not null".to_string())
+    );
 }
 
 #[test]
@@ -495,7 +558,7 @@ fn check_at(dir: &Path, actual: &PremultipliedImage, expectations: Vec<String>, 
 }
 
 #[test]
-fn compares_against_expectations_like_cpp() {
+fn compares_against_expectations() {
     let tmp = tmp_dir("compare");
     let dir = tmp.path().to_owned();
     let size = Size::new(8, 8);
@@ -569,12 +632,14 @@ fn compares_against_expectations_like_cpp() {
     assert_eq!(m.render_errored, 1);
     assert_eq!(m.error_message, "Invalid size for actual image");
 
-    // An expected image larger than the actual one (undefined behaviour in
-    // C++) fails instead of reading out of bounds.
-    let small_dir = dir.join("small/");
-    write(&small_dir.join("expected.png"), encode_png(&solid(Size::new(16, 16), [255, 0, 0, 255])));
-    let m = check(&dir, &red, vec![d(&small_dir)]);
-    assert_eq!((m.render_failed, m.difference), (1, 1.0));
+    // An expected image of another size fails, even one whose pixels match
+    // the start of the actual image's.
+    for (name, expected_size) in [("larger", Size::new(16, 16)), ("smaller", Size::new(4, 4))] {
+        let sized_dir = dir.join(format!("{name}/"));
+        write(&sized_dir.join("expected.png"), encode_png(&solid(expected_size, [255, 0, 0, 255])));
+        let m = check(&dir, &red, vec![d(&sized_dir)]);
+        assert_eq!((m.render_failed, m.difference), (1, 1.0), "{name}");
+    }
 }
 
 // --- render_test: statuses and return codes over a generated suite ---

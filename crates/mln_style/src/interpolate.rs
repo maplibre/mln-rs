@@ -1,7 +1,3 @@
-// Values interpolate with a double `t` (`Interpolate::interpolate`) or a
-// float one (`interpolate_f32`). An impl that defines only one of the two
-// gets the other by converting `t`.
-
 use geometry::Point;
 
 use crate::color::{Color, ColorSpace};
@@ -10,15 +6,10 @@ use crate::geo::{LatLng, WrapMode};
 use crate::padding::Padding;
 use crate::range::Range;
 
+/// A value that blends toward another: `t` is 0 at `self` and 1 at `to`.
 pub trait Interpolate: Sized {
     #[must_use]
     fn interpolate(&self, to: &Self, t: f64) -> Self;
-
-    /// Interpolates with a float `t`. Defaults to promoting `t`.
-    #[must_use]
-    fn interpolate_f32(&self, to: &Self, t: f32) -> Self {
-        self.interpolate(to, f64::from(t))
-    }
 }
 
 /// `a * (1.0 - t) + b * t`.
@@ -28,14 +19,10 @@ impl Interpolate for f64 {
     }
 }
 
+/// In `f64`, rounded to `f32` once.
 impl Interpolate for f32 {
     fn interpolate(&self, to: &Self, t: f64) -> Self {
-        // In double, rounded to float once.
         (f64::from(*self) * (1.0 - t) + f64::from(*to) * t) as f32
-    }
-
-    fn interpolate_f32(&self, to: &Self, t: f32) -> Self {
-        *self * (1.0f32 - t) + *to * t
     }
 }
 
@@ -46,18 +33,8 @@ impl Interpolate for Point<f64> {
     }
 }
 
-/// Interpolates in float: a double `t` is narrowed to float first.
-impl<const N: usize> Interpolate for [f32; N] {
-    fn interpolate(&self, to: &Self, t: f64) -> Self {
-        self.interpolate_f32(to, t as f32)
-    }
-
-    fn interpolate_f32(&self, to: &Self, t: f32) -> Self {
-        std::array::from_fn(|i| self[i].interpolate_f32(&to[i], t))
-    }
-}
-
-impl<const N: usize> Interpolate for [f64; N] {
+/// Interpolates each element.
+impl<T: Interpolate, const N: usize> Interpolate for [T; N] {
     fn interpolate(&self, to: &Self, t: f64) -> Self {
         std::array::from_fn(|i| self[i].interpolate(&to[i], t))
     }
@@ -77,15 +54,6 @@ impl Interpolate for Padding {
             self.right.interpolate(&to.right, t),
             self.bottom.interpolate(&to.bottom, t),
             self.left.interpolate(&to.left, t),
-        )
-    }
-
-    fn interpolate_f32(&self, to: &Self, t: f32) -> Self {
-        Padding::new(
-            self.top.interpolate_f32(&to.top, t),
-            self.right.interpolate_f32(&to.right, t),
-            self.bottom.interpolate_f32(&to.bottom, t),
-            self.left.interpolate_f32(&to.left, t),
         )
     }
 }
@@ -128,17 +96,18 @@ pub fn interpolate<T: Interpolate>(from: &T, to: &T, t: f64) -> T {
     from.interpolate(to, t)
 }
 
+/// How far `z` is through `range`, 0 at its min and 1 at its max, on an
+/// exponential curve of `base` (linear for 1). A range of one value gives 0.
 #[must_use]
-pub fn interpolation_factor(base: f32, range: Range<f32>, z: f32) -> f32 {
+pub fn interpolation_factor(base: f64, range: Range<f64>, z: f64) -> f64 {
     let zoom_diff = range.max - range.min;
     let zoom_progress = z - range.min;
     if zoom_diff == 0.0 {
         0.0
-    } else if base == 1.0f32 {
+    } else if base == 1.0 {
         zoom_progress / zoom_diff
     } else {
-        ((f64::from(base).powf(f64::from(zoom_progress)) - 1.0) / (f64::from(base).powf(f64::from(zoom_diff)) - 1.0))
-            as f32
+        (base.powf(zoom_progress) - 1.0) / (base.powf(zoom_diff) - 1.0)
     }
 }
 
@@ -147,14 +116,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn float_overloads() {
-        // 0.1f32 * (1 - 0.3) + 0.7 * 0.3 differs between the overloads.
+    fn f32_interpolates_in_f64() {
         let a = 0.1f32;
         let b = 0.7f32;
-        assert_eq!(a.interpolate_f32(&b, 0.3), a * (1.0 - 0.3f32) + b * 0.3f32);
-        assert_eq!(a.interpolate(&b, 0.3), (f64::from(a) * 0.7 + f64::from(b) * 0.3) as f32);
-        let arr = [a, b];
-        assert_eq!(arr.interpolate(&[b, a], 0.3), arr.interpolate_f32(&[b, a], 0.3f32));
+        let expected = (f64::from(a) * 0.7 + f64::from(b) * 0.3) as f32;
+        assert_eq!(a.interpolate(&b, 0.3), expected);
+        assert_eq!([a, b].interpolate(&[b, a], 0.3)[0], expected);
     }
 
     fn lat_lng(lat: f64, lon: f64) -> LatLng {
@@ -189,9 +156,6 @@ mod tests {
     fn factor() {
         assert_eq!(interpolation_factor(1.0, Range::new(0.0, 10.0), 5.0), 0.5);
         assert_eq!(interpolation_factor(2.0, Range::new(3.0, 3.0), 5.0), 0.0);
-        assert_eq!(
-            interpolation_factor(2.0, Range::new(0.0, 2.0), 1.0),
-            ((2.0f64.powf(1.0) - 1.0) / (2.0f64.powf(2.0) - 1.0)) as f32
-        );
+        assert_eq!(interpolation_factor(2.0, Range::new(0.0, 2.0), 1.0), 1.0 / 3.0);
     }
 }

@@ -22,6 +22,8 @@ name = "render-test"
 path = "src/main.rs"
 
 [dependencies]
+# The images of the HTML report, as data: URLs.
+base64 = "0.22"
 fastrand.workspace = true
 geojson.workspace = true
 geometry.workspace = true

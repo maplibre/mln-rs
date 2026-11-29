@@ -176,8 +176,8 @@ pub(crate) fn asset_response(name: &[u8], data_range: Option<(u64, u64)>) -> Res
                 response.error = error(Reason::NotFound, format!("Cannot find asset {display}"));
             } else {
                 match read_range(Asset(asset), data_range) {
-                    Some(data) => response.data = Some(Arc::new(data)),
-                    None => response.error = error(Reason::Other, format!("Cannot read asset {display}")),
+                    Ok(data) => response.data = Some(Arc::new(data)),
+                    Err(e) => response.error = error(Reason::Other, format!("Cannot read asset {display}: {e}")),
                 }
             }
         }

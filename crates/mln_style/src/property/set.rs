@@ -39,7 +39,7 @@ enum Stage {
     /// Its delay hasn't passed yet.
     Delayed,
     /// It is this share of the way from the prior value, in [0, 1).
-    Running(f32),
+    Running(f64),
     Ended,
 }
 
@@ -73,7 +73,7 @@ impl<V: StyleValue> Transitioning<V> {
         let Some(running) = now.saturating_duration_since(start).checked_sub(self.delay) else {
             return Stage::Delayed;
         };
-        if running < self.duration { Stage::Running(running.div_duration_f32(self.duration)) } else { Stage::Ended }
+        if running < self.duration { Stage::Running(running.div_duration_f64(self.duration)) } else { Stage::Ended }
     }
 
     /// The value at `parameters.now`, as `evaluation` says, with `default`
@@ -106,9 +106,7 @@ impl<V: StyleValue> Transitioning<V> {
         }
         let prior_value = prior.evaluate(evaluation, parameters, default);
         match stage {
-            Stage::Running(t) => {
-                prior_value.interpolate_f32(&final_value, DEFAULT_TRANSITION_EASE.solve(f64::from(t), 0.001) as f32)
-            }
+            Stage::Running(t) => prior_value.interpolate(&final_value, DEFAULT_TRANSITION_EASE.solve(t, 0.001)),
             Stage::Delayed | Stage::Ended => prior_value,
         }
     }

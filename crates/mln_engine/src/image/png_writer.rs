@@ -92,8 +92,8 @@ mod tests {
         assert_eq!(&image.data[..], &[128, 0, 0, 128]);
     }
 
-    // Not in the C++ suite: a larger image with every alpha value survives
-    // encode -> decode as premultiply(unpremultiply(x)).
+    // A larger image with every alpha value survives encode -> decode as
+    // premultiply(unpremultiply(x)).
     #[test]
     fn png_round_trip_large() {
         let size = Size::new(256, 3);
@@ -117,21 +117,14 @@ mod tests {
 
     #[test]
     fn png_reader_errors() {
-        assert_eq!(
-            crate::image::png_reader::decode_png(b"\x89PNG").unwrap_err().message,
-            "PNG reader: Could not read image"
-        );
-        assert_eq!(
-            crate::image::png_reader::decode_png(b"\x89PNGxxxxxxxx").unwrap_err().message,
-            "File or stream is not a png"
-        );
+        for data in [&b"\x89PNG"[..], b"\x89PNGxxxxxxxx"] {
+            assert_eq!(
+                crate::image::png_reader::decode_png(data).unwrap_err().message,
+                "invalid PNG: no PNG signature"
+            );
+        }
         let truncated = &encode_png(&PremultipliedImage::new(Size::new(4, 4)))[..40];
-        assert!(
-            crate::image::png_reader::decode_png(truncated)
-                .unwrap_err()
-                .message
-                .starts_with("failed to read invalid png: '")
-        );
+        assert!(crate::image::png_reader::decode_png(truncated).unwrap_err().message.starts_with("invalid PNG: "));
     }
 
     // Decodes every expected.png of the M1 render tests: they are 8-bit RGBA

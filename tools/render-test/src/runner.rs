@@ -55,8 +55,20 @@ pub enum MapError {
     LoadFailed,
     /// The implementation doesn't support the named call. The test errors.
     Unsupported(String),
-    /// Any other failure of the call. The test errors with its message.
-    Exception(String),
+    /// Any other failure of the call, with its message.
+    Failed(String),
+}
+
+impl std::fmt::Display for MapError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            MapError::LayerNotFound => f.write_str("layer not found"),
+            MapError::Conversion(message) => write!(f, "conversion failed: {message}"),
+            MapError::LoadFailed => f.write_str("the resource didn't load"),
+            MapError::Unsupported(what) => write!(f, "unsupported: {what}"),
+            MapError::Failed(message) => f.write_str(message),
+        }
+    }
 }
 
 fn unsupported<T>(what: &str) -> Result<T, MapError> {
@@ -118,6 +130,8 @@ pub trait TestRunnerImpl {
     fn add_image(&mut self, _name: &str, _image_path: &str, _pixel_ratio: f32, _sdf: bool) -> Result<(), MapError> {
         unsupported("add_image")
     }
+    /// Removes the style's image `name`; an image it doesn't have is an
+    /// error.
     fn remove_image(&mut self, _name: &str) -> Result<(), MapError> {
         unsupported("remove_image")
     }
@@ -134,7 +148,8 @@ pub trait TestRunnerImpl {
     fn add_layer(&mut self, _json: &str) -> Result<(), MapError> {
         unsupported("add_layer")
     }
-    fn remove_layer(&mut self, _id: &str) -> Result<bool, MapError> {
+    /// Removes the layer `id` (`LayerNotFound` if there is none).
+    fn remove_layer(&mut self, _id: &str) -> Result<(), MapError> {
         unsupported("remove_layer")
     }
     /// Parses a source with id `id` from `json` and adds it to the style.
@@ -155,11 +170,13 @@ pub trait TestRunnerImpl {
     fn set_center_clamped_to_ground(&mut self, _clamped: bool) -> Result<(), MapError> {
         unsupported("set_center_clamped_to_ground")
     }
-    fn remove_source(&mut self, _id: &str) -> Result<bool, MapError> {
+    /// Removes the source `id`; one the style doesn't have, or that a layer
+    /// uses, is an error.
+    fn remove_source(&mut self, _id: &str) -> Result<(), MapError> {
         unsupported("remove_source")
     }
     /// Sets the property `name` of `layer` (`LayerNotFound` if there is
-    /// none). The runner ignores an error from setting the property.
+    /// none, `Conversion` for a value that doesn't fit the property).
     fn set_layer_property(&mut self, _layer: &str, _name: &str, _value: &serde_json::Value) -> Result<(), MapError> {
         unsupported("set_layer_property")
     }
@@ -167,15 +184,14 @@ pub trait TestRunnerImpl {
     fn set_global_state_property(&mut self, _name: &str, _value: &serde_json::Value) -> Result<(), MapError> {
         unsupported("set_global_state_property")
     }
-    /// Renders a still image (a failure makes the operation return false),
-    /// then sets the feature's state.
+    /// Renders a still image, then sets the feature's state.
     fn set_feature_state(
         &mut self,
         _source_id: &str,
         _source_layer: Option<&str>,
         _feature_id: &str,
         _state: &mln_style::feature::PropertyMap,
-    ) -> Result<bool, MapError> {
+    ) -> Result<(), MapError> {
         unsupported("setFeatureState operation (Renderer feature state)")
     }
     /// Renders a still image, then reads the feature's state.
@@ -184,7 +200,7 @@ pub trait TestRunnerImpl {
         _source_id: &str,
         _source_layer: Option<&str>,
         _feature_id: &str,
-    ) -> Result<bool, MapError> {
+    ) -> Result<(), MapError> {
         unsupported("getFeatureState operation (Renderer feature state)")
     }
     /// Renders a still image, then removes the feature's state.
@@ -194,7 +210,7 @@ pub trait TestRunnerImpl {
         _source_layer: Option<&str>,
         _feature_id: Option<&str>,
         _state_key: Option<&str>,
-    ) -> Result<bool, MapError> {
+    ) -> Result<(), MapError> {
         unsupported("removeFeatureState operation (Renderer feature state)")
     }
     /// The `sleep` operation: wait for `duration` while the map runs.
@@ -298,22 +314,26 @@ impl<'a> TestContext<'a> {
         &mut **self.runner_impl.as_mut().expect("runnerImpl")
     }
 
-    /// For `MapError::Exception`: errors the test.
-    pub(crate) fn fail_exception(&mut self, what: &str) -> bool {
-        log::warning(Event::General, &format!("{}: uncaught exception: {what}", self.metadata.id));
-        self.metadata.error_message = what.to_string();
+    /// Errors the test with `message`: logs it and records it.
+    pub(crate) fn fail(&mut self, message: String) -> bool {
+        log::warning(Event::General, &format!("{}: {message}", self.metadata.id));
+        self.metadata.error_message = message;
         self.metadata.render_errored += 1;
         false
+    }
+
+    /// Errors the test with `error` of a call that `operation` made.
+    pub(crate) fn fail_operation(&mut self, operation: &str, error: MapError) -> bool {
+        match error {
+            MapError::Unsupported(what) => self.fail_unsupported(&what),
+            error => self.fail(format!("{operation} failed: {error}")),
+        }
     }
 
     /// For operations the runner doesn't support: logs, records the
     /// message and errors the test, so it can never pass by skipping work.
     pub(crate) fn fail_unsupported(&mut self, what: &str) -> bool {
-        let message = format!("Unsupported: {what}");
-        log::warning(Event::General, &format!("{}: {message}", self.metadata.id));
-        self.metadata.error_message = message;
-        self.metadata.render_errored += 1;
-        false
+        self.fail(format!("Unsupported: {what}"))
     }
 }
 
@@ -507,27 +527,23 @@ impl TestRunner {
                         return;
                     }
                 };
-                let width = expected_image.size.width as usize;
-                let height = expected_image.size.height as usize;
-                // Compares the expected image's `width * height` pixels with
-                // the start of the actual image's buffer. An expected image
-                // with more pixels than the actual one differs in every pixel.
-                let len = width * height * 4;
+                // An expected image of another size than the actual one
+                // differs in every pixel.
                 let mut diff_image = PremultipliedImage::new(actual_image.size);
-                let pixels = if len <= actual_image.data.len() {
+                let pixels = if expected_image.size == actual_image.size {
                     image_diff::differing_pixels(
-                        &actual_image.data[..len],
+                        &actual_image.data,
                         &expected_image.data,
                         expected_image.size.width,
                         expected_image.size.height,
                         metadata.threshold,
-                        Some(&mut diff_image.data[..len]),
+                        Some(&mut diff_image.data),
                     ) as f64
                 } else {
                     log::warning(
                         Event::General,
                         &format!(
-                            "{}: expected image {}x{} is larger than the actual image {}x{}",
+                            "{}: expected image {entry} is {}x{}, the actual image {}x{}",
                             metadata.id,
                             expected_image.size.width,
                             expected_image.size.height,
@@ -535,10 +551,10 @@ impl TestRunner {
                             actual_image.size.height
                         ),
                     );
-                    f64::from(expected_image.size.area())
+                    expected_image.size.area() as f64
                 };
 
-                let difference = pixels / f64::from(expected_image.size.area());
+                let difference = pixels / expected_image.size.area() as f64;
                 if closest.as_ref().is_none_or(|(closest, ..)| difference < *closest) {
                     closest = Some((difference, maybe_expected_image, diff_image));
                 }
@@ -588,13 +604,17 @@ impl TestRunner {
         // In case no metrics.json is found, skip assigning the expectedMetrics to
         // metadata, otherwise, take the first found metrics.
         if let Some(entry) = expected_metrics_paths.first() {
-            let maybe_expected_metrics = read_expected_metrics(entry);
-            if maybe_expected_metrics.is_empty() {
-                result_metadata.error_message = format!("Failed to load expected metrics {entry}");
-                result_metadata.metrics_errored += 1;
-                return;
+            match read_expected_metrics(entry) {
+                Ok(expected_metrics) if !expected_metrics.is_empty() => {
+                    result_metadata.expected_metrics = expected_metrics;
+                }
+                result => {
+                    let why = result.err().unwrap_or_else(|| "it has no probes".to_string());
+                    result_metadata.error_message = format!("Failed to load expected metrics {entry}: {why}");
+                    result_metadata.metrics_errored += 1;
+                    return;
+                }
             }
-            result_metadata.expected_metrics = maybe_expected_metrics;
         }
 
         if result_metadata.expected_metrics.is_empty() {
@@ -949,12 +969,8 @@ impl TestRunner {
             let queried = catch_unwind(AssertUnwindSafe(|| ctx.get_map().query_rendered_features(&geometry, &options)));
             match queried {
                 Ok(Ok(result)) => features = result,
-                Ok(Err(MapError::Unsupported(what))) => {
-                    ctx.fail_unsupported(&what);
-                }
                 Ok(Err(error)) => {
-                    ctx.metadata.error_message = format!("{error:?}");
-                    ctx.metadata.render_errored += 1;
+                    ctx.fail_operation("queryRenderedFeatures", error);
                 }
                 Err(panic) => {
                     ctx.runner_impl = None;
@@ -1093,12 +1109,8 @@ fn map_error_image(ctx: &mut TestContext<'_>, error: MapError) -> PremultipliedI
         MapError::Unsupported(what) => {
             ctx.fail_unsupported(&what);
         }
-        MapError::Exception(what) => {
-            ctx.fail_exception(&what);
-        }
         other => {
-            ctx.metadata.error_message = format!("{other:?}");
-            ctx.metadata.render_errored += 1;
+            ctx.fail(other.to_string());
         }
     }
     PremultipliedImage::default()

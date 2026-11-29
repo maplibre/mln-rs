@@ -265,11 +265,4 @@ impl<T: Clone + Interpolate> Interpolate for Evaluated<T> {
             _ => self.clone(),
         }
     }
-
-    fn interpolate_f32(&self, to: &Self, t: f32) -> Self {
-        match (self, to) {
-            (Evaluated::Constant(a), Evaluated::Constant(b)) => Evaluated::Constant(a.interpolate_f32(b, t)),
-            _ => self.clone(),
-        }
-    }
 }

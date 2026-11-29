@@ -19,8 +19,8 @@ pub(crate) type DecodeDone = Box<dyn FnOnce(DecodeResult)>;
 #[cfg(target_family = "wasm")]
 pub(crate) trait ImageDecoder: Send + Sync {
     /// Decodes `data`, an image of type `kind`, as `decode_image` does
-    /// (premultiplied RGBA8, a WebP that can't be decoded an empty image),
-    /// and calls `done` with the result exactly once: before returning, or
+    /// (premultiplied RGBA8, or an invalid-argument error for data that
+    /// doesn't decode), and calls `done` with the result exactly once: before returning, or
     /// later on the calling thread.
     fn decode(&self, data: &[u8], kind: ImageType, done: DecodeDone);
 }

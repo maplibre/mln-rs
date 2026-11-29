@@ -516,9 +516,9 @@ fn parse_font_file(face_name: &str, font_file: &JsonObject<'_>, warnings: &mut V
                     continue;
                 }
                 // Each end is a whole hex number.
-                let parse = |s: &[u8]| std::str::from_utf8(s).ok().and_then(|s| i32::from_str_radix(s, 16).ok());
+                let parse = |s: &[u8]| std::str::from_utf8(s).ok().and_then(|s| u32::from_str_radix(s, 16).ok());
                 match (parse(start), parse(end)) {
-                    (Some(start), Some(end)) => font_face.ranges.push((start as u32, end as u32)),
+                    (Some(start), Some(end)) => font_face.ranges.push((start, end)),
                     _ => warnings
                         .push(format!("Invalid unicode-range in font-face: {}", String::from_utf8_lossy(range_string))),
                 }

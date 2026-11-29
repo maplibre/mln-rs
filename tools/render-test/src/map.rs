@@ -164,7 +164,7 @@ fn command_error(error: &Error) -> MapError {
         // The runner drops a map whose test panicked.
         panic!("{}", error.message);
     }
-    MapError::Exception(error.message.clone())
+    MapError::Failed(error.message.clone())
 }
 
 /// A style conversion's error, or another error of a command.
@@ -334,10 +334,9 @@ impl Impl {
     }
 
     /// Renders a still image first, so that the renderer has the features
-    /// whose state an operation reads or changes: `false` when the image
-    /// fails.
-    fn rendered(&mut self) -> bool {
-        self.render().is_ok()
+    /// whose state an operation reads or changes.
+    fn rendered(&mut self) -> Result<(), MapError> {
+        self.render().map(drop).map_err(|e| MapError::Failed(format!("Rendering failed: {e}")))
     }
 }
 
@@ -464,7 +463,6 @@ impl TestRunnerImpl for Impl {
         match self.driven.wait(self.map.set_style_layer_property(layer, name, value.to_string())) {
             Ok(_) => Ok(()),
             Err(error) if error.kind == ErrorKind::NotFound => Err(MapError::LayerNotFound),
-            // The runner ignores a value that doesn't fit the property.
             Err(error) => Err(conversion_or_command_error(&error)),
         }
     }
@@ -487,10 +485,10 @@ impl TestRunnerImpl for Impl {
             .map_err(|e| conversion_or_command_error(&e))
     }
 
-    fn remove_layer(&mut self, id: &str) -> Result<bool, MapError> {
+    fn remove_layer(&mut self, id: &str) -> Result<(), MapError> {
         match self.driven.wait(self.map.remove_style_layer(id)) {
-            Ok(_) => Ok(true),
-            Err(error) if error.kind == ErrorKind::NotFound => Ok(false),
+            Ok(_) => Ok(()),
+            Err(error) if error.kind == ErrorKind::NotFound => Err(MapError::LayerNotFound),
             Err(error) => Err(command_error(&error)),
         }
     }
@@ -516,16 +514,13 @@ impl TestRunnerImpl for Impl {
         source_layer: Option<&str>,
         feature_id: &str,
         state: &mln_style::feature::PropertyMap,
-    ) -> Result<bool, MapError> {
-        if !self.rendered() {
-            return Ok(false);
-        }
+    ) -> Result<(), MapError> {
+        self.rendered()?;
         let selector = selector(source_id, source_layer, Some(feature_id));
         let state = state.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
         match self.driven.wait(self.map.set_feature_state(&selector, state)) {
-            Ok(_) => Ok(true),
-            Err(error) if error.kind == ErrorKind::InvalidArgument => Ok(false),
-            Err(error) => Err(command_error(&error)),
+            Ok(_) => Ok(()),
+            Err(error) => Err(conversion_or_command_error(&error)),
         }
     }
 
@@ -534,15 +529,12 @@ impl TestRunnerImpl for Impl {
         source_id: &str,
         source_layer: Option<&str>,
         feature_id: &str,
-    ) -> Result<bool, MapError> {
-        if !self.rendered() {
-            return Ok(false);
-        }
+    ) -> Result<(), MapError> {
+        self.rendered()?;
         let selector = selector(source_id, source_layer, Some(feature_id));
         match self.driven.wait(self.map.feature_state(&selector)) {
-            Ok(_) => Ok(true),
-            Err(error) if error.kind == ErrorKind::InvalidArgument => Ok(false),
-            Err(error) => Err(command_error(&error)),
+            Ok(_) => Ok(()),
+            Err(error) => Err(conversion_or_command_error(&error)),
         }
     }
 
@@ -552,18 +544,15 @@ impl TestRunnerImpl for Impl {
         source_layer: Option<&str>,
         feature_id: Option<&str>,
         state_key: Option<&str>,
-    ) -> Result<bool, MapError> {
-        if !self.rendered() {
-            return Ok(false);
-        }
+    ) -> Result<(), MapError> {
+        self.rendered()?;
         let selector = FeatureStateSelector {
             state_key: state_key.map(str::to_owned),
             ..selector(source_id, source_layer, feature_id)
         };
         match self.driven.wait(self.map.remove_feature_state(&selector)) {
-            Ok(_) => Ok(true),
-            Err(error) if error.kind == ErrorKind::InvalidArgument => Ok(false),
-            Err(error) => Err(command_error(&error)),
+            Ok(_) => Ok(()),
+            Err(error) => Err(conversion_or_command_error(&error)),
         }
     }
 
@@ -642,12 +631,8 @@ impl TestRunnerImpl for Impl {
             .map_err(|e| conversion_or_command_error(&e))
     }
 
-    fn remove_source(&mut self, id: &str) -> Result<bool, MapError> {
-        match self.driven.wait(self.map.remove_style_source(id)) {
-            Ok(_) => Ok(true),
-            Err(error) if matches!(error.kind, ErrorKind::NotFound | ErrorKind::InvalidState) => Ok(false),
-            Err(error) => Err(command_error(&error)),
-        }
+    fn remove_source(&mut self, id: &str) -> Result<(), MapError> {
+        self.driven.wait(self.map.remove_style_source(id)).map(drop).map_err(|e| command_error(&e))
     }
 
     fn add_image(&mut self, name: &str, image_path: &str, pixel_ratio: f32, sdf: bool) -> Result<(), MapError> {
@@ -663,7 +648,7 @@ impl TestRunnerImpl for Impl {
             return Err(MapError::LoadFailed);
         };
         // An image that doesn't decode or isn't valid errors the test.
-        let image = mln_engine::image::decode_image(&bytes).map_err(|e| MapError::Exception(e.to_string()))?;
+        let image = mln_engine::image::decode_image(&bytes).map_err(|e| MapError::Failed(e.to_string()))?;
         let image = mln_style::image::Impl::new(
             name.to_string(),
             image,
@@ -675,16 +660,12 @@ impl TestRunnerImpl for Impl {
             None,
             None,
         )
-        .map_err(|e| MapError::Exception(e.to_string()))?;
+        .map_err(|e| MapError::Failed(e.to_string()))?;
         self.driven.wait(self.map.set_style_image(image)).map(drop).map_err(|e| command_error(&e))
     }
 
     fn remove_image(&mut self, name: &str) -> Result<(), MapError> {
-        match self.driven.wait(self.map.remove_style_image(name)) {
-            Ok(_) => Ok(()),
-            Err(error) if error.kind == ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(command_error(&error)),
-        }
+        self.driven.wait(self.map.remove_style_image(name)).map(drop).map_err(|e| command_error(&e))
     }
 
     fn sleep(&mut self, duration: Duration) -> Result<(), MapError> {

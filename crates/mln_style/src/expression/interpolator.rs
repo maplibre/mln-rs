@@ -15,11 +15,7 @@ impl ExponentialInterpolator {
 
     #[must_use]
     pub(crate) fn interpolation_factor(self, input_levels: Range<f64>, input: f64) -> f64 {
-        f64::from(interpolation_factor(
-            self.base as f32,
-            Range::new(input_levels.min as f32, input_levels.max as f32),
-            input as f32,
-        ))
+        interpolation_factor(self.base, input_levels, input)
     }
 }
 
@@ -70,14 +66,7 @@ impl CubicBezierInterpolator {
 
     #[must_use]
     pub(crate) fn interpolation_factor(&self, input_levels: Range<f64>, input: f64) -> f64 {
-        self.bezier.solve(
-            f64::from(interpolation_factor(
-                1.0,
-                Range::new(input_levels.min as f32, input_levels.max as f32),
-                input as f32,
-            )),
-            1e-6,
-        )
+        self.bezier.solve(interpolation_factor(1.0, input_levels, input), 1e-6)
     }
 }
 
