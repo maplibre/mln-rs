@@ -11,7 +11,7 @@
 // the render thread. Its glyphs then go through the `GlyphCache` the store is
 // given (thread-safe, so renderers on other threads can share it), and each
 // range keeps its glyphs in one shared map; `Entry::glyphs` holds only the
-// local and HarfBuzz glyphs.
+// local and font-face glyphs.
 //
 // A character that glyph PBFs can draw takes its glyph from the first
 // source that has it, in the order `pbf_first` gives: the stack's glyph PBF,
@@ -147,7 +147,7 @@ impl Entry {
     }
 }
 
-/// The loaded HarfBuzz shapers of each font stack, by font face type.
+/// The loaded shapers of each font stack, by font face type.
 type Shapers = VecMap<FontStack, VecMap<GlyphIDType, Rc<dyn FontFaceShaper>>>;
 
 /// What the font-face engine's `prepare` reported, and whether a font file

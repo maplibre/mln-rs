@@ -18,16 +18,13 @@ pub type GeometryCoordinates = Vec<GeometryCoordinate>;
 /// The rings or lines of a feature's geometry, with the triangles of a
 /// pre-tessellated polygon.
 ///
-/// `Clone` keeps the triangles, as the C++ `clone()` does (C++ makes the
-/// copy constructor private). `==` compares only the rings, as the
-/// `std::vector` base does in C++.
+/// `Clone` keeps the triangles. `==` compares only the rings: the triangles
+/// are a tessellation of them.
 #[derive(Clone, Debug, Default)]
 pub struct GeometryCollection {
     rings: Vec<GeometryCoordinates>,
-    /// The pre-tessellated triangles of an MLT polygon feature: C++
-    /// `std::shared_ptr<const mlt::MapLibreTile> triangleOwner` plus the
-    /// `std::span<const std::uint32_t> triangles` into its index buffer; here
-    /// the shared buffer and the span's range in it.
+    /// The pre-tessellated triangles of an MLT polygon feature: the tile's
+    /// shared index buffer and the range of this feature's triangles in it.
     triangles: Option<(Arc<[u32]>, Range<usize>)>,
 }
 

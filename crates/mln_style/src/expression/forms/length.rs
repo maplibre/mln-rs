@@ -43,18 +43,14 @@ fn is_continuation_byte(b: u8) -> bool {
     (b & 0xC0) == 0x80
 }
 
-/// Get the number of unicode characters of an utf-8 string.
-/// Precondition: the string must be valid utf-8 (otherwise, the result may be
-/// incorrect).
+/// The number of chars (Unicode scalar values) of `s`.
 #[must_use]
 pub(crate) fn unicode_length_on_validated_utf8(s: &str) -> usize {
     s.bytes().filter(|b| !is_continuation_byte(*b)).count()
 }
 
-/// Get the byte offset of a unicode character offset in a utf-8 string: the
-/// byte offset of the (start of the) unicode character with the requested
-/// offset, or `s.len()` if `char_offset` is larger than the number of
-/// unicode characters or otherwise invalid.
+/// The byte offset of the char at `char_offset` in `s`, or `s.len()` when
+/// `s` has no char there.
 #[must_use]
 pub(crate) fn get_unicode_character_offset_on_validated_utf8(s: &str, char_offset: usize) -> usize {
     let mut cur_char = 0;

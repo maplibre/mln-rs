@@ -1,9 +1,6 @@
-// The JSON is parsed with serde_json (`preserve_order`, so members come in
-// document order as with rapidjson). Deviations: syntax
-// error messages after "Failed to parse JSON: " are serde_json's, not
-// rapidjson's "<message> at offset N"; with duplicate keys rapidjson visits
-// every member, serde_json keeps the last value; rapidjson does not
-// validate UTF-8, serde_json rejects invalid UTF-8.
+// The index's members come in document order (serde_json's
+// `preserve_order`). Of duplicate keys the last one counts, and invalid UTF-8
+// fails to parse.
 
 use std::sync::Arc;
 
@@ -176,17 +173,12 @@ pub fn load_sprite(id: String, image: Data, json: Data, respond: Respond<Result<
 }
 
 /// Cuts `image`, a decoded sprite sheet, into the images that `json`, a
-/// sprite index, lists. An image named `name` is `name` in the sprite
-/// `default` and `id:name` in another. Fails when `json` isn't JSON or isn't
+/// sprite index, lists, in the index's order. An image named `name` is
+/// `name` in the sprite `default` and `id:name` in another. Fails when `json` isn't JSON or isn't
 /// an object. An entry that isn't an object is skipped, a member of the
 /// wrong type is logged and treated as absent, and an image whose metrics
 /// don't fit the sheet is logged and skipped.
 pub fn parse_sprite(id: &str, image: &PremultipliedImage, json: &[u8]) -> Result<Vec<Arc<Impl>>, Error> {
-    // `doc.Parse<0>(json.c_str())`: the string ends at the first NUL.
-    let json = match json.iter().position(|&b| b == 0) {
-        Some(nul) => &json[..nul],
-        None => json,
-    };
     let doc: JSValue = serde_json::from_slice(json).map_err(|e| Error::native(format!("Failed to parse JSON: {e}")))?;
     let JSValue::Object(entries) = doc else {
         return Err(Error::native("Sprite JSON root must be an object"));
@@ -215,16 +207,6 @@ pub fn parse_sprite(id: &str, image: &PremultipliedImage, json: &[u8]) -> Result
         if let Some(image) = image {
             images.push(image.base_impl);
         }
-    }
-
-    // C++: assert([&images] { std::sort(images.begin(), images.end());
-    // return std::unique(images.begin(), images.end()) == images.end(); }());
-    // The assertion sorts `images` (by id) as a side effect, so builds with
-    // assertions return them sorted and NDEBUG builds in document order.
-    // Ported as is: debug_assertions plays the role of !NDEBUG.
-    if cfg!(debug_assertions) {
-        images.sort_by(|a, b| a.id.cmp(&b.id));
-        assert!(images.windows(2).all(|w| w[0].id != w[1].id), "duplicate sprite image ids");
     }
     Ok(images)
 }

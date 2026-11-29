@@ -40,7 +40,7 @@ use crate::expression::forms::within::Within;
 use crate::expression::type_::Type;
 use crate::expression::value::{Value, hash_value, type_of};
 use crate::expression::{Dependency, EvalResult, EvaluationContext, EvaluationError, EvaluationResult};
-use crate::feature::Value as MbglValue;
+use crate::feature::Value as FeatureValue;
 
 /// The kinds of expression node. Each holds its own operands.
 #[derive(Clone, PartialEq, mln_wire::Wire)]
@@ -308,7 +308,7 @@ impl Expr {
     /// The expression as the style specification's JSON, which parses back
     /// to an expression that evaluates alike.
     #[must_use]
-    pub fn serialize(&self) -> MbglValue {
+    pub fn serialize(&self) -> FeatureValue {
         match &self.node {
             Node::Literal(l) => l.serialize(),
             Node::Compound(c) => c.serialize(),
@@ -341,10 +341,10 @@ impl Expr {
     }
 
     /// The operator followed by each operand, serialized.
-    pub(crate) fn default_serialize(&self) -> MbglValue {
-        let mut serialized = vec![MbglValue::String(self.get_operator().to_owned())];
+    pub(crate) fn default_serialize(&self) -> FeatureValue {
+        let mut serialized = vec![FeatureValue::String(self.get_operator().to_owned())];
         self.each_child(&mut |child| serialized.push(child.serialize()));
-        MbglValue::Array(serialized)
+        FeatureValue::Array(serialized)
     }
 
     /// Statically analyzes the expression, enumerating its possible outputs.

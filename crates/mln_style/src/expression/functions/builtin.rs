@@ -7,11 +7,9 @@ use crate::color::Color;
 use crate::expression::forms::coercion::rgba;
 use crate::expression::forms::length::get_unicode_character_offset_on_validated_utf8;
 use crate::expression::type_::{self, Type};
-use crate::expression::value::{ObjectType, Value, from_mbgl_value_owned, to_string, type_of};
-use crate::expression::{
-    Dependency, EvalResult, EvaluationContext, EvaluationError, EvaluationResult, Expr, mbgl_to_expression_value,
-};
-use crate::feature::{GeometryTileFeature, Identifier as FeatureIdentifier, Value as MbglValue};
+use crate::expression::value::{ObjectType, Value, from_feature_value, from_feature_value_owned, to_string, type_of};
+use crate::expression::{Dependency, EvalResult, EvaluationContext, EvaluationError, EvaluationResult, Expr};
+use crate::feature::{GeometryTileFeature, Identifier as FeatureIdentifier, Value as FeatureValue};
 use crate::geometry::FeatureType;
 use crate::i18n;
 use crate::math::{fmax, fmin};
@@ -123,13 +121,13 @@ fn feature<'p>(cx: &EvaluationContext<'p>) -> EvalResult<&'p dyn GeometryTileFea
 }
 
 /// A feature id as a feature value: `None` for no id.
-pub(crate) fn identifier_to_mbgl(id: FeatureIdentifier) -> Option<MbglValue> {
+pub(crate) fn identifier_to_feature_value(id: FeatureIdentifier) -> Option<FeatureValue> {
     match id {
         FeatureIdentifier::Null => None,
-        FeatureIdentifier::Uint(v) => Some(MbglValue::Uint(v)),
-        FeatureIdentifier::Int(v) => Some(MbglValue::Int(v)),
-        FeatureIdentifier::Double(v) => Some(MbglValue::Double(v)),
-        FeatureIdentifier::String(v) => Some(MbglValue::String(v)),
+        FeatureIdentifier::Uint(v) => Some(FeatureValue::Uint(v)),
+        FeatureIdentifier::Int(v) => Some(FeatureValue::Int(v)),
+        FeatureIdentifier::Double(v) => Some(FeatureValue::Double(v)),
+        FeatureIdentifier::String(v) => Some(FeatureValue::String(v)),
     }
 }
 
@@ -240,7 +238,7 @@ fn div(args: &[Expr], cx: &EvaluationContext<'_>) -> EvalResult<f64> {
     Ok(args[0].eval_num(cx)? / args[1].eval_num(cx)?)
 }
 
-/// Rust's float `%` is C fmod.
+/// Rust's float `%` is JavaScript's: the remainder takes the dividend's sign.
 fn rem(args: &[Expr], cx: &EvaluationContext<'_>) -> EvalResult<f64> {
     Ok(args[0].eval_num(cx)? % args[1].eval_num(cx)?)
 }
@@ -273,7 +271,7 @@ unary! {
     asin => asin;
     acos => acos;
     atan => atan;
-    /// C `round` rounds half away from zero, as `f64::round` does.
+    /// Rounds half away from zero, as the style spec's `round` does.
     round => round;
     floor => floor;
     ceil => ceil;
@@ -378,13 +376,13 @@ fn accumulated(_: &[Expr], cx: &EvaluationContext<'_>) -> EvaluationResult {
         None => {
             Err(EvaluationError::new("The 'accumulated' expression is unavailable in the current evaluation context."))
         }
-        Some(v) => Ok(mbgl_to_expression_value(v)),
+        Some(v) => Ok(from_feature_value(v)),
     }
 }
 
 fn get(args: &[Expr], cx: &EvaluationContext<'_>) -> EvaluationResult {
     let key = args[0].eval_str(cx)?;
-    Ok(feature(cx)?.get_value(&key).map_or(Value::Null, from_mbgl_value_owned))
+    Ok(feature(cx)?.get_value(&key).map_or(Value::Null, from_feature_value_owned))
 }
 
 fn get_object(args: &[Expr], cx: &EvaluationContext<'_>) -> EvaluationResult {
@@ -399,7 +397,7 @@ fn get_object(args: &[Expr], cx: &EvaluationContext<'_>) -> EvaluationResult {
 fn properties(_: &[Expr], cx: &EvaluationContext<'_>) -> EvaluationResult {
     let mut result = ObjectType::new();
     for (k, v) in feature(cx)?.get_properties().iter() {
-        result.insert(k.clone(), mbgl_to_expression_value(v));
+        result.insert(k.clone(), from_feature_value(v));
     }
     Ok(Value::Object(result))
 }
@@ -417,13 +415,13 @@ fn split(args: &[Expr], cx: &EvaluationContext<'_>) -> EvaluationResult {
 fn feature_state(args: &[Expr], cx: &EvaluationContext<'_>) -> EvaluationResult {
     let key = args[0].eval_str(cx)?;
     let state = cx.feature_state.and_then(|state| state.get(&*key));
-    Ok(state.map_or(Value::Null, mbgl_to_expression_value))
+    Ok(state.map_or(Value::Null, from_feature_value))
 }
 
 fn global_state(args: &[Expr], cx: &EvaluationContext<'_>) -> EvaluationResult {
     let key = args[0].eval_str(cx)?;
     let state = cx.global_state.and_then(|state| state.get(&*key));
-    Ok(state.map_or(Value::Null, mbgl_to_expression_value))
+    Ok(state.map_or(Value::Null, from_feature_value))
 }
 
 /// `["error", message]` fails with its message.

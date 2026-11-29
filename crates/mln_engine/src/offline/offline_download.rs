@@ -40,8 +40,8 @@ use crate::text::glyph::{
 };
 use crate::tile_store::tile_cover::{TileCover, covering_zoom_level, tile_count_bounds, tile_count_geometry};
 
-const K_RESOURCES_BATCH_SIZE: usize = 64;
-const K_MARK_BATCH_SIZE: usize = 200;
+const RESOURCES_BATCH_SIZE: usize = 64;
+const MARK_BATCH_SIZE: usize = 200;
 
 // Generic functions
 
@@ -51,18 +51,11 @@ fn covering_zoom_range(
     tile_size: u16,
     zoom_range: Range<u8>,
 ) -> Range<u8> {
-    // `std::max<double>` / `std::min<double>`.
-    let a = f64::from(covering_zoom_level(definition.min_zoom(), round_zoom, tile_size));
-    let b = f64::from(zoom_range.min);
-    let min_z = if a < b { b } else { a };
-    let a = f64::from(covering_zoom_level(definition.max_zoom(), round_zoom, tile_size));
-    let b = f64::from(zoom_range.max);
-    let max_z = if b < a { b } else { a };
+    let min_z = covering_zoom_level(definition.min_zoom(), round_zoom, tile_size).max(i32::from(zoom_range.min));
+    let max_z = covering_zoom_level(definition.max_zoom(), round_zoom, tile_size).min(i32::from(zoom_range.max));
 
-    debug_assert!(min_z >= 0.0);
-    debug_assert!(max_z >= 0.0);
-    debug_assert!(min_z < f64::from(u8::MAX));
-    debug_assert!(max_z < f64::from(u8::MAX));
+    debug_assert!((0..i32::from(u8::MAX)).contains(&min_z));
+    debug_assert!((0..i32::from(u8::MAX)).contains(&max_z));
     Range::new(min_z as u8, max_z as u8)
 }
 
@@ -519,7 +512,7 @@ impl OfflineDownload {
             }
         }
 
-        if self.resources_to_be_marked_as_used.len() >= K_MARK_BATCH_SIZE {
+        if self.resources_to_be_marked_as_used.len() >= MARK_BATCH_SIZE {
             self.mark_pending_used_resources(db);
         }
 
@@ -719,7 +712,7 @@ impl OfflineDownload {
         // Flush buffer periodically.
         // Have to keep `resourcesRemaining.empty()` as the following
         // condition would fail otherwise.
-        if self.buffer.len() == K_RESOURCES_BATCH_SIZE || self.resources_remaining.is_empty() {
+        if self.buffer.len() == RESOURCES_BATCH_SIZE || self.resources_remaining.is_empty() {
             self.flush_resources_buffer(db);
         }
 

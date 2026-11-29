@@ -314,7 +314,7 @@ fn evaluate(expression: &Expr, inputs: &Inputs) -> Result<String, Error> {
     };
     let result = result.map_err(|error| Error::invalid_argument(format!("expression: {}", error.message())))?;
     // A NaN or infinite number becomes null, as `JSON.stringify()` writes it.
-    Ok(mln_style::conversion::value_to_json(&mln_style::expression::value::to_mbgl_value(&result)).to_string())
+    Ok(mln_style::conversion::value_to_json(&mln_style::expression::value::to_feature_value(&result)).to_string())
 }
 
 /// `mln_style_expression_evaluate()`.

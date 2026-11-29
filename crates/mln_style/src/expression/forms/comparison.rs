@@ -7,7 +7,7 @@ use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::{self, Type};
 use crate::expression::value::{Value, type_of};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node};
-use crate::feature::Value as MbglValue;
+use crate::feature::Value as FeatureValue;
 
 fn is_comparable_type(op: &str, t: &Type) -> bool {
     if op == "==" || op == "!=" {
@@ -131,13 +131,13 @@ impl Comparison {
         }
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
+    pub(crate) fn serialize(&self) -> FeatureValue {
         let mut serialized =
-            vec![MbglValue::String(self.get_operator().to_owned()), self.lhs.serialize(), self.rhs.serialize()];
+            vec![FeatureValue::String(self.get_operator().to_owned()), self.lhs.serialize(), self.rhs.serialize()];
         if let Some(collator) = &self.collator {
             serialized.push(collator.serialize());
         }
-        MbglValue::Array(serialized)
+        FeatureValue::Array(serialized)
     }
 
     pub(crate) fn eval_bool(&self, params: &EvaluationContext<'_>) -> EvalResult<bool> {

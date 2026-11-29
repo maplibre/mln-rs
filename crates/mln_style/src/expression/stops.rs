@@ -100,8 +100,8 @@ pub(crate) fn get_covering_stops(stops: &Stops, lower: f64, upper: f64) -> Range
     let max_it = stops.lower_bound(upper);
     let end = stops.len();
 
-    // lower_bound yields first element >= lowerZoom, but we want the *last*
-    // element <= lowerZoom, so if we found a stop > lowerZoom, back up by one.
+    // lower_bound yields the first stop >= `lower`, but we want the *last*
+    // stop <= `lower`, so if we found a stop > `lower`, back up by one.
     if min_it != 0 && min_it != end && stops.key(min_it) > lower {
         min_it -= 1;
     }

@@ -126,11 +126,11 @@ impl TileLayer<'_> {
             TileLayer::Mlt(layer, id) => layer.feature(index).map(|feature| Feature::Mlt(feature, *id)),
             TileLayer::Features(features) => match features.get(index) {
                 Some(feature) => Ok(Feature::Features(feature)),
-                None => Err(TileError::vector_range_check(index, features.len())),
+                None => Err(TileError::out_of_range(index, features.len())),
             },
             TileLayer::Cut(layer) => match layer.features().get(index) {
                 Some(feature) => Ok(Feature::Cut(feature)),
-                None => Err(TileError::vector_range_check(index, layer.features().len())),
+                None => Err(TileError::out_of_range(index, layer.features().len())),
             },
         }
     }

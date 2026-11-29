@@ -37,17 +37,14 @@ const PMTILES_FIRST_READ: u64 = 16_384;
 // limit so it doesn't grow unlimited
 const MAX_DIRECTORY_CACHE_ENTRIES: usize = 100;
 
-/// Parses a PMTiles header with C++'s `pmtiles::deserialize_header` checks
-/// and error texts, then reads the fields through the pmtiles crate. Unlike
-/// C++, the crate refuses a compression or a tile type that the spec doesn't
-/// define; a compression that C++ would read and then refuse fails with
-/// C++'s message.
+/// Parses a version 3 PMTiles header. A compression or a tile type that the
+/// spec doesn't define is an error.
 fn deserialize_header(s: &[u8]) -> Result<Header, String> {
     if !s.starts_with(b"PMTiles") {
-        return Err("pmtiles magic number exception".to_owned());
+        return Err("not a PMTiles archive".to_owned());
     }
     if s.len() != 127 || s.get(7) != Some(&0x3) {
-        return Err("pmtiles version: must be 3".to_owned());
+        return Err("PMTiles version must be 3".to_owned());
     }
     Header::try_from_bytes(Bytes::copy_from_slice(s)).map_err(|e| match e {
         PmtError::InvalidCompression => "Compression method not supported".to_owned(),
@@ -55,8 +52,7 @@ fn deserialize_header(s: &[u8]) -> Result<Header, String> {
     })
 }
 
-/// The tile id of `z/x/y`, with the C++ `pmtiles::zxy_to_tileid` error
-/// texts.
+/// The tile id of `z/x/y`, or why it has none.
 fn zxy_to_tileid(z: u8, x: u32, y: u32) -> Result<TileId, &'static str> {
     TileCoord::new(z, x, y)
         .map(TileId::from)
@@ -358,11 +354,9 @@ impl State {
         directory_data: Vec<u8>,
     ) -> Result<Arc<Directory>, String> {
         let directory_cache_key = format!("{url}|{directory_offset}|{directory_length}");
-        // Unlike C++, the crate refuses a directory with an entry of length 0
-        // (C++ reads it, and the entry finds no tile), a first entry whose
-        // offset continues a previous one, or a run past the last tile ID,
-        // and it reads a directory with bytes after its entries, which C++
-        // refuses. Its errors have the crate's texts.
+        // A directory with an entry of length 0, a first entry whose offset
+        // continues a previous one, or a run past the last tile ID is an
+        // error; bytes after its entries are ignored.
         let directory = Directory::try_from(Bytes::from(directory_data)).map_err(|e| e.to_string())?;
 
         Ok(self.directory_cache.lock().entry(url.to_owned()).or_default().store(directory_cache_key, directory))
@@ -556,7 +550,6 @@ impl State {
     fn request_tile(self: &Arc<Self>, req: &Task, resource: &Resource, r: &Responder) {
         let url = extract_url(&resource.url);
         let cache_only = resource.loading_method == LoadingMethod::CacheOnly;
-        // C++ dereferences `resource.tileData` unchecked.
         let Some(tile_data) = resource.tile_data.clone() else {
             let mut response = Response::new();
             response.error = Some(Box::new(ResourceError::new(Reason::Other, "tile resource without tile data")));
@@ -582,7 +575,6 @@ impl State {
 
                 let header = Arc::clone(&this.header_cache.lock()[&url2]);
 
-                // `std::cmp_less(z, min_zoom) || std::cmp_greater(z, max_zoom)`.
                 let z = i32::from(tile_data.z);
                 if z < i32::from(header.min_zoom) || z > i32::from(header.max_zoom) {
                     let mut response = Response::new();

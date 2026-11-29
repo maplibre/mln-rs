@@ -1,7 +1,6 @@
-// Integer arithmetic on tile coordinates wraps where the C++ int64_t
-// arithmetic could overflow (UB in C++; it wraps on the targets we build
-// for). Rings and lines with fewer than two points walk no edges (C++ reads
-// out of bounds for an empty one).
+// Integer arithmetic on tile coordinates wraps where it overflows, which
+// products of coordinates far apart can. Rings and lines with fewer than two
+// points have no edges.
 
 use std::f64::consts::PI;
 
@@ -13,12 +12,10 @@ use crate::constants::{DEGREES_MAX, EXTENT, LONGITUDE_MAX};
 use crate::conversion::{Convertible, Error};
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::{EvaluationContext, Expr, Node};
-use crate::feature::{GeometryCoordinates, GeometryTileFeature, Value as MbglValue};
+use crate::feature::{GeometryCoordinates, GeometryTileFeature, Value as FeatureValue};
 use crate::geometry::{FeatureType, to_feature_type};
 use crate::log_target;
 use crate::tile_id::CanonicalTileID;
-
-// --- util/geometry_util ---
 
 /// A bounding box: min x, min y, max x, max y.
 type WithinBBox = [i64; 4];
@@ -162,8 +159,7 @@ fn lat_lon_to_tile_coordinates(point: &Coord<f64>, canonical: &CanonicalTileID) 
     let y =
         (LONGITUDE_MAX - crate::math::rad2deg((point.y * PI / DEGREES_MAX + PI / 4.0).tan().ln())) * size / DEGREES_MAX;
 
-    // `util::clamp<int64_t>(static_cast<int64_t>(x), min, max)`; `as`
-    // saturates where the C++ cast is UB.
+    // `as` saturates a coordinate beyond `i64`'s range, such as a pole's.
     Point::new(x as i64, y as i64)
 }
 
@@ -216,10 +212,9 @@ fn update_point(p: &mut Point<i64>, bbox: &mut WithinBBox, poly_bbox: &WithinBBo
     update_bbox(bbox, p);
 }
 
-/// `EXTENT * coordinate`, wrapping as in C++: an int32 times a uint32 is a
-/// uint32 product there, widened to `int64_t` afterwards.
+/// The world coordinate of a tile's edge, from its tile coordinate.
 fn tile_shift(coordinate: u32) -> i64 {
-    i64::from((EXTENT as u32).wrapping_mul(coordinate))
+    i64::from(EXTENT) * i64::from(coordinate)
 }
 
 fn world_size(canonical: &CanonicalTileID) -> i64 {
@@ -292,8 +287,7 @@ fn feature_within_polygons(
     };
     match feature.get_type() {
         FeatureType::Point => {
-            // C++ asserts a geometry and reads `geometries.at(0)` (which
-            // throws when there is none).
+            // A point feature without a geometry is within nothing.
             let Some(first) = geometries.first() else {
                 return false;
             };
@@ -373,14 +367,14 @@ impl mln_wire::Wire for Within {
     }
 
     fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
-        Within::try_from(MbglValue::read(r)?).ok().or_else(|| r.fail("invalid within GeoJSON"))
+        Within::try_from(FeatureValue::read(r)?).ok().or_else(|| r.fail("invalid within GeoJSON"))
     }
 }
 
-impl TryFrom<MbglValue> for Within {
+impl TryFrom<FeatureValue> for Within {
     type Error = String;
 
-    fn try_from(value: MbglValue) -> Result<Self, String> {
+    fn try_from(value: FeatureValue) -> Result<Self, String> {
         let mut ctx = ParsingContext::without_functions();
         parse_value(&Convertible::from(&value), &mut ctx)
             .and_then(|geojson_source| Within::from_source(geojson_source, &mut ctx))
@@ -388,7 +382,7 @@ impl TryFrom<MbglValue> for Within {
     }
 }
 
-impl From<Within> for MbglValue {
+impl From<Within> for FeatureValue {
     fn from(within: Within) -> Self {
         within.source_value()
     }
@@ -440,12 +434,12 @@ impl Within {
         false
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
-        MbglValue::Array(vec![MbglValue::String("within".to_owned()), self.source_value()])
+    pub(crate) fn serialize(&self) -> FeatureValue {
+        FeatureValue::Array(vec![FeatureValue::String("within".to_owned()), self.source_value()])
     }
 
     /// The GeoJSON, as a style value.
-    fn source_value(&self) -> MbglValue {
+    fn source_value(&self) -> FeatureValue {
         crate::conversion::json_to_value(&serde_json::to_value(&self.geojson_source).unwrap_or_default())
     }
 }
@@ -474,7 +468,7 @@ mod tests {
             FeatureType::Point
         }
 
-        fn get_value(&self, _key: &str) -> Option<MbglValue> {
+        fn get_value(&self, _key: &str) -> Option<FeatureValue> {
             None
         }
 

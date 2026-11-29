@@ -1,15 +1,14 @@
-// libjpeg is replaced by zune-jpeg, asked for libjpeg's default output color
-// space, of which C++ keeps the first three components (the one, replicated,
-// of a grayscale image):
+// zune-jpeg decodes to libjpeg's default output color space, of which the
+// image keeps the first three components (the one, replicated, of a
+// grayscale image):
 //
 //   grayscale    -> grayscale
 //   YCbCr, RGB   -> RGB
 //   CMYK         -> CMYK, as stored
 //   YCCK         -> CMYK, converted below as libjpeg's ycck_cmyk_convert does
 //
-// C++ throws on libjpeg's first warning, not only on its errors, so the
-// decoder runs in strict mode, which fails where libjpeg warns (truncated
-// data, stray bytes or markers).
+// The decoder runs in strict mode, so that truncated data and stray bytes or
+// markers fail rather than decode to a partial image.
 
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::Error;

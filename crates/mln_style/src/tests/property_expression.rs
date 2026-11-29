@@ -6,7 +6,7 @@ use crate::collections::VecSet;
 use crate::expression::dsl::{self, get, get_str, image, linear, literal, literal_str, number, step, zoom};
 use crate::expression::parse::create_expression_from_str;
 use crate::expression::{Dependency, EvaluationContext, Functions, Image, Value};
-use crate::feature::{GeometryCollection, Value as MbglValue, geojson};
+use crate::feature::{GeometryCollection, Value as FeatureValue, geojson};
 use crate::geometry::FeatureType;
 use crate::property::evaluated::Evaluated;
 use crate::property::evaluation::PropertyEvaluationParameters;
@@ -15,19 +15,19 @@ use crate::property::value::{PropertyValue, StyleValue as _};
 use crate::tile_id::CanonicalTileID;
 
 fn one_integer() -> StubGeometryTileFeature {
-    StubGeometryTileFeature::new(property_map(&[("property", MbglValue::Uint(1))]))
+    StubGeometryTileFeature::new(property_map(&[("property", FeatureValue::Uint(1))]))
 }
 
 fn one_double() -> StubGeometryTileFeature {
-    StubGeometryTileFeature::new(property_map(&[("property", MbglValue::Double(1.0))]))
+    StubGeometryTileFeature::new(property_map(&[("property", FeatureValue::Double(1.0))]))
 }
 
 fn one_string() -> StubGeometryTileFeature {
-    StubGeometryTileFeature::new(property_map(&[("property", MbglValue::String("1".into()))]))
+    StubGeometryTileFeature::new(property_map(&[("property", FeatureValue::String("1".into()))]))
 }
 
 fn one_image() -> StubGeometryTileFeature {
-    StubGeometryTileFeature::new(property_map(&[("image_name", MbglValue::String("maki-11".into()))]))
+    StubGeometryTileFeature::new(property_map(&[("image_name", FeatureValue::String("maki-11".into()))]))
 }
 
 fn empty_tile_feature() -> StubGeometryTileFeature {

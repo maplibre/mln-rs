@@ -17,7 +17,7 @@ use crate::expression::parse::ParsingContext;
 use crate::expression::type_::Type;
 use crate::expression::value::{ObjectType, Value};
 use crate::expression::{Dependency, EvaluationContext, Expr, Functions, GlobalStateMap};
-use crate::feature::{GeometryTileFeature, PropertyMap, Value as MbglValue};
+use crate::feature::{GeometryTileFeature, PropertyMap, Value as FeatureValue};
 use crate::geometry::FeatureType;
 use crate::layer::LayerStyle;
 use crate::layers::symbol_layer::{
@@ -38,7 +38,7 @@ struct StubGeometryTileFeature {
 }
 
 impl StubGeometryTileFeature {
-    fn new(entries: &[(&str, MbglValue)]) -> Self {
+    fn new(entries: &[(&str, FeatureValue)]) -> Self {
         StubGeometryTileFeature { properties: entries.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect() }
     }
 }
@@ -48,7 +48,7 @@ impl GeometryTileFeature for StubGeometryTileFeature {
         FeatureType::Point
     }
 
-    fn get_value(&self, key: &str) -> Option<MbglValue> {
+    fn get_value(&self, key: &str) -> Option<FeatureValue> {
         self.properties.get(key).cloned()
     }
 
@@ -79,8 +79,8 @@ fn parse_expression(json: &str, expected: Option<Type>) -> Option<Expr> {
 // gtest: PropertyExpression.FormatSectionOverride
 #[test]
 fn format_section_override() {
-    let one_double = StubGeometryTileFeature::new(&[("property", MbglValue::Double(1.0))]);
-    let one_color = StubGeometryTileFeature::new(&[("color", MbglValue::String("red".to_owned()))]);
+    let one_double = StubGeometryTileFeature::new(&[("property", FeatureValue::Double(1.0))]);
+    let one_color = StubGeometryTileFeature::new(&[("color", FeatureValue::String("red".to_owned()))]);
 
     let formatted_section = Value::Object(ObjectType::from([("text-color".to_owned(), Value::Color(Color::blue()))]));
     let ctx = EvaluationContext::from_feature(Some(&one_double)).with_formatted_section(Some(&formatted_section));
@@ -136,7 +136,7 @@ fn format_section_override_uses_captured_state() {
 
     let mut property_expression = PropertyExpression::<Color>::from_expr(expr);
     let state: Arc<GlobalStateMap> =
-        Arc::new(GlobalStateMap::from([("labelColor".to_owned(), MbglValue::String("red".to_owned()))]));
+        Arc::new(GlobalStateMap::from([("labelColor".to_owned(), FeatureValue::String("red".to_owned()))]));
     property_expression.capture_global_state(Some(state));
 
     let default_value = per_feature(property_expression);
@@ -329,7 +329,7 @@ fn symbol_layer_overrides() {
         };
 
         let state: Arc<GlobalStateMap> =
-            Arc::new(GlobalStateMap::from([("labelColor".to_owned(), MbglValue::String("red".to_owned()))]));
+            Arc::new(GlobalStateMap::from([("labelColor".to_owned(), FeatureValue::String("red".to_owned()))]));
         set_overrides(
             &unevaluated_layout_with_text_field(overridden_formatted()),
             &mut paint,

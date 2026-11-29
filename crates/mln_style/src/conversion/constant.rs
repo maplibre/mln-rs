@@ -74,7 +74,7 @@ fn convert_enum_vector<T: FromStr>(value: &Convertible<'_>, error: &mut Error) -
     Some(result)
 }
 
-// The explicit instantiations in constant.cpp.
+// The style's enums, which convert from their string values.
 macro_rules! enum_converters {
     ($($t:ty),* $(,)?) => {
         $(impl Converter for $t {

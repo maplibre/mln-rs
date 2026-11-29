@@ -4,7 +4,7 @@ use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::stops::{Stops, get_covering_stops};
 use crate::expression::type_::Type;
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node, Output};
-use crate::feature::Value as MbglValue;
+use crate::feature::Value as FeatureValue;
 use crate::range::Range;
 
 /// `["step", input, output, label, output, ...]`.
@@ -135,15 +135,15 @@ impl Step {
         self.stops.values().for_each(visit);
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
-        let mut serialized = vec![MbglValue::String("step".to_owned()), self.input.serialize()];
+    pub(crate) fn serialize(&self) -> FeatureValue {
+        let mut serialized = vec![FeatureValue::String("step".to_owned()), self.input.serialize()];
         for (i, (k, v)) in self.stops.iter().enumerate() {
             // The base output's label is -infinity, which isn't written.
             if i > 0 {
-                serialized.push(MbglValue::Double(k));
+                serialized.push(FeatureValue::Double(k));
             }
             serialized.push(v.serialize());
         }
-        MbglValue::Array(serialized)
+        FeatureValue::Array(serialized)
     }
 }

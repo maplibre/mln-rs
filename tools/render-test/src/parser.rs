@@ -1,9 +1,7 @@
-// rapidjson is replaced by serde_json (with `preserve_order`, so objects
-// keep document order). Differences that matter:
-// - parse error messages are serde_json's, not
-//   `formatJSONParseError` ("<rapidjson message> at offset N");
-// - rapidjson keeps duplicate object members, serde_json the last one; the
-//   ignore files are read member by member (`read_json_object_members`).
+// The runner reads JSON with serde_json, with `preserve_order`, so objects
+// keep document order. serde_json keeps the last of duplicate object
+// members, so the ignore files are read member by member
+// (`read_json_object_members`).
 
 use std::fmt::{self, Write};
 use std::str::FromStr;
@@ -74,14 +72,10 @@ const RESULTS_HEADER_BUTTON: &str = r"
 </h1>
 ";
 
-// query: `toJSON` with `indent` 2 and `singleLine` false, the only form the
-// runner uses. rapidjson's PrettyWriter and serde_json's pretty printer lay
-// out JSON the same way (two-space indent, `"key": value`, `[]`/`{}` when
-// empty); number spelling may differ (the text is only parsed back, written
-// to actual.json and shown in the report).
+// A query's results are pretty-printed JSON, with a two-space indent. The
+// text is only parsed back, written to actual.json and shown in the report.
 
-/// `value` as a JSON value (object members sorted by key, as C++ writes
-/// them).
+/// `value` as a JSON value (object members sorted by key).
 fn value_to_json(value: &Value) -> serde_json::Value {
     match value {
         Value::Null => serde_json::Value::Null,
@@ -133,8 +127,7 @@ pub(crate) fn read_json_with_text(json_path: &str) -> Result<(serde_json::Value,
     Ok((value, text))
 }
 
-/// The members of a JSON object in document order, duplicates kept
-/// (rapidjson's `GetObject()` iteration).
+/// The members of a JSON object in document order, duplicates kept.
 struct ObjectMembers(Vec<(String, serde_json::Value)>);
 
 impl<'de> Deserialize<'de> for ObjectMembers {
@@ -164,7 +157,7 @@ pub(crate) fn read_json_object_members(json_path: &str) -> Result<Vec<(String, s
     serde_json::from_slice::<ObjectMembers>(&bytes).map(|members| members.0).map_err(|e| e.to_string())
 }
 
-/// `value` as compact JSON, as rapidjson's `Writer` writes it.
+/// `value` as compact JSON.
 #[must_use]
 pub(crate) fn serialize_json_value(value: &serde_json::Value) -> String {
     serde_json::to_string(value).expect("serde_json::Value serializes")
@@ -172,8 +165,8 @@ pub(crate) fn serialize_json_value(value: &serde_json::Value) -> String {
 
 fn read_expected_entries(regex: &Regex, base: &str) -> Vec<String> {
     let mut expected_entries = Vec::new();
-    // C++ throws from directory_iterator on an unreadable directory; callers
-    // only pass existing directories.
+    // An unreadable directory has no entries: callers only pass existing
+    // directories.
     let Ok(entries) = filesystem::directory_entries(base) else {
         return expected_entries;
     };
@@ -185,8 +178,7 @@ fn read_expected_entries(regex: &Regex, base: &str) -> Vec<String> {
     expected_entries
 }
 
-// `std::regex_match` (whole string) with ECMAScript syntax; the patterns are
-// the same in the Rust regex dialect.
+// Each matches a whole path.
 static EXPECTED_IMAGE_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:.*[/\\]expected.*.png)$").unwrap());
 static EXPECTED_METRIC_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:.*[/\\]metrics.json)$").unwrap());
 static EXPECTED_JSON_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:.*[/\\]expected.*.json)$").unwrap());
@@ -206,8 +198,8 @@ pub(crate) fn read_expected_json_entries(base: &str) -> Vec<String> {
     read_expected_entries(&EXPECTED_JSON_REGEX, base)
 }
 
-// rapidjson getters on values the C++ code `assert`s the type of. In a
-// release build a wrong type reads garbage; the port reads 0 / "" instead.
+// Getters for values of a known type, which read a value of another type as
+// 0, "" or false.
 fn get_u64(v: &serde_json::Value) -> u64 {
     v.as_u64().or_else(|| v.as_f64().map(|d| d as u64)).unwrap_or(0)
 }
@@ -352,7 +344,6 @@ pub(crate) fn parse_test_metadata(paths: &TestPaths) -> TestMetadata {
         if metadata.map_mode == MapMode::Tile {
             log::warning(Event::ParseStyle, "The 'width' metadata field is ignored in tile map mode");
         } else {
-            // `GetInt()` assigned to `uint32_t`.
             metadata.size.width = get_i32(member(test_value, "width")) as u32;
         }
     }
@@ -385,7 +376,7 @@ pub(crate) fn parse_test_metadata(paths: &TestPaths) -> TestMetadata {
         metadata.description = get_str(member(test_value, "description")).to_string();
     }
 
-    // Test operations handled in runner.cpp.
+    // The test's operations are parsed when it runs (`parse_test_operations`).
 
     if has("crossSourceCollisions") {
         metadata.cross_source_collisions = get_bool(member(test_value, "crossSourceCollisions"));
@@ -456,8 +447,8 @@ pub(crate) fn parse_test_metadata(paths: &TestPaths) -> TestMetadata {
     metadata
 }
 
-/// The map's tile level-of-detail mode, parsed from the names the C++
-/// runner gives it.
+/// The map's tile level-of-detail mode, by the names the setTileLodMode
+/// operation gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TileLodMode {
     Default,
@@ -534,8 +525,8 @@ use test_operation_names::{
     SET_TILE_LOD_SCALE_OP, SET_TILE_LOD_ZOOM_SHIFT_OP, SET_ZOOM_OP, SLEEP_OP, UPDATE_IMAGE_OP, WAIT_OP,
 };
 
-/// The `Value` of a JSON value, as the runner's C++ conversion reads it:
-/// null and false are `false`, arrays and objects have no value.
+/// The `Value` of a JSON value of feature state: null and false are `false`,
+/// arrays and objects have no value.
 fn json_to_value(value: &serde_json::Value) -> Option<Value> {
     match value {
         serde_json::Value::Null | serde_json::Value::Bool(false) => Some(Value::Bool(false)),
@@ -552,11 +543,10 @@ fn json_to_value(value: &serde_json::Value) -> Option<Value> {
     }
 }
 
-/// The state conversion of the setFeatureState operation (parser.cpp
-/// `convertFn` over `eachMember(state, ...)`), with its quirks: an array
-/// value becomes `{key: [...]}` but is not stored, an object recurses and
-/// stores the last nested value under the outer key too. Fails on a key
-/// that no value has been read for yet, such as one whose value is `{}`.
+/// The state of the setFeatureState operation: an array value becomes
+/// `{key: [...]}` but is not stored, an object recurses and stores the last
+/// nested value under the outer key too. Fails on a key that no value has
+/// been read for yet, such as one whose value is `{}`.
 fn parse_feature_state(state: &serde_json::Value) -> Result<mln_style::feature::PropertyMap, String> {
     struct Parse {
         state_value: Value,
@@ -616,8 +606,8 @@ pub(crate) fn unsupported_operation_entry(name: &str) -> TestOperation {
     Box::new(move |ctx: &mut TestContext<'_>| ctx.fail_unsupported(&what))
 }
 
-/// Handles a `TestRunnerImpl` call made by an operation that, in C++,
-/// cannot fail (it returns `true`).
+/// Handles a `TestRunnerImpl` call made by an operation that passes unless
+/// the call is unsupported or fails with `MapError::Exception`.
 fn infallible(ctx: &mut TestContext<'_>, result: Result<(), MapError>) -> bool {
     match result {
         Err(MapError::Unsupported(what)) => ctx.fail_unsupported(&what),
@@ -655,7 +645,6 @@ pub(crate) fn parse_test_operations(metadata: &TestMetadata) -> Result<TestOpera
                 duration = Duration::from_millis(u64::from(get_u64(arg(1)) as u32));
             }
             result.push(Box::new(move |ctx: &mut TestContext<'_>| {
-                // C++ runs its loop until a timer fires.
                 let result = ctx.get_map().sleep(duration);
                 infallible(ctx, result)
             }));
@@ -678,9 +667,6 @@ pub(crate) fn parse_test_operations(metadata: &TestMetadata) -> Result<TestOpera
             let image_path = get_str(arg(2)).to_string();
 
             result.push(Box::new(move |ctx: &mut TestContext<'_>| {
-                // C++ requests "mapbox://render-tests/" + imagePath through
-                // the runner's file source, decodes it and calls
-                // Style::addImage.
                 match ctx.get_map().add_image(&image_name, &image_path, pixel_ratio, sdf) {
                     Ok(()) => true,
                     Err(MapError::Unsupported(what)) => ctx.fail_unsupported(&what),
@@ -716,8 +702,7 @@ pub(crate) fn parse_test_operations(metadata: &TestMetadata) -> Result<TestOpera
         } else if name == SET_CENTER_OP {
             // setCenter
             let center_array = arg(1);
-            // C++ `LatLng` throws std::domain_error on an invalid latitude or
-            // longitude, which the runner does not catch.
+            // An invalid latitude or longitude errors the test.
             match LatLng::new(get_f64(index(center_array, 1)), get_f64(index(center_array, 0))) {
                 Ok(center) => {
                     result.push(camera_operation(CameraOptions { center: Some(center), ..CameraOptions::default() }));
@@ -755,10 +740,8 @@ pub(crate) fn parse_test_operations(metadata: &TestMetadata) -> Result<TestOpera
         } else if name == SET_FILTER_OP {
             // setFilter
             let layer_name = get_str(arg(1)).to_string();
-            // C++ converts the filter here and reports a conversion error
-            // when the operation runs; the conversion lives in mln_style, so
-            // the TestRunnerImpl converts (conversion error first, then
-            // "Layer not found").
+            // The TestRunnerImpl converts the filter when the operation
+            // runs (a conversion error first, then "Layer not found").
             let filter = arg(2).clone();
             result.push(Box::new(move |ctx: &mut TestContext<'_>| {
                 match ctx.get_map().set_layer_filter(&layer_name, &filter) {
@@ -793,10 +776,7 @@ pub(crate) fn parse_test_operations(metadata: &TestMetadata) -> Result<TestOpera
                 }
             }));
         } else if name == SET_LIGHT_OP {
-            // setLight (conformance). C++ converts the light while parsing
-            // and, on error, sets "Unable to convert light: ..." and returns
-            // no operations at all; the conversion needs mln_style, so here it
-            // happens when the operation runs, with the same message.
+            // setLight: the light is converted when the operation runs.
             let json = serialize_json_value(arg(1));
             result.push(Box::new(move |ctx: &mut TestContext<'_>| match ctx.get_map().set_light(&json) {
                 Err(MapError::Conversion(message)) => {
@@ -868,8 +848,6 @@ pub(crate) fn parse_test_operations(metadata: &TestMetadata) -> Result<TestOpera
             // set{Paint|Layout}Property
             let layer_name = get_str(arg(1)).to_string();
             let property_name = get_str(arg(2)).to_string();
-            // C++ serializes the value here and re-parses it when the
-            // operation runs; a clone is the same value.
             let value = arg(3).clone();
             result.push(Box::new(move |ctx: &mut TestContext<'_>| {
                 match ctx.get_map().set_layer_property(&layer_name, &property_name, &value) {
@@ -879,8 +857,7 @@ pub(crate) fn parse_test_operations(metadata: &TestMetadata) -> Result<TestOpera
                     }
                     Err(MapError::Unsupported(what)) => ctx.fail_unsupported(&what),
                     Err(MapError::Exception(what)) => ctx.fail_exception(&what),
-                    // `Layer::setProperty` returns an optional<Error> the
-                    // runner ignores.
+                    // The runner ignores a value that doesn't convert.
                     Ok(()) | Err(MapError::Conversion(_) | MapError::LoadFailed) => true,
                 }
             }));
@@ -953,7 +930,6 @@ pub(crate) fn parse_test_operations(metadata: &TestMetadata) -> Result<TestOpera
             let source_layer: Option<String> = feature_options.get("sourceLayer").map(|v| get_str(v).to_string());
             let feature_id = match feature_options.get("id") {
                 Some(serde_json::Value::String(id)) => id.clone(),
-                // `util::toString(GetUint64())`
                 Some(serde_json::Value::Number(n)) => n.as_u64().unwrap_or(0).to_string(),
                 _ => String::new(),
             };
@@ -982,8 +958,7 @@ pub(crate) fn parse_test_operations(metadata: &TestMetadata) -> Result<TestOpera
                     finish(ctx, result)
                 }));
             } else {
-                // removeFeatureState: featureID is always passed (a
-                // std::string converts to a non-empty optional).
+                // removeFeatureState: the feature id is always passed.
                 let state_key: Option<String> = if size >= 3 { Some(get_str(arg(2)).to_string()) } else { None };
                 result.push(Box::new(move |ctx: &mut TestContext<'_>| {
                     let result = ctx.get_map().remove_feature_state(
@@ -1047,8 +1022,6 @@ pub(crate) fn parse_test_operations(metadata: &TestMetadata) -> Result<TestOpera
             }));
         } else if name == SET_TILE_LOD_MODE_OP {
             // setTileLodMode
-            // C++ calls `.value()` on the optional: an unknown name throws
-            // std::bad_optional_access, which the runner does not catch.
             let Ok(mode) = get_str(arg(1)).parse::<TileLodMode>() else {
                 return Err(format!("Unknown tile LOD mode: {}", get_str(arg(1))));
             };
@@ -1071,10 +1044,8 @@ fn camera_operation(camera: CameraOptions) -> TestOperation {
     })
 }
 
-/// Encodes `data` in base64 as C++ does with boost's
-/// `insert_linebreaks<base64_from_binary<transform_width<const char*, 6, 8>>, 72>`,
-/// which emits the last partial sextet zero-padded and no `=` padding, with
-/// a `\n` after every 72 characters (none at the end).
+/// Encodes `data` in base64: the last partial sextet zero-padded, no `=`
+/// padding, and a `\n` after every 72 characters (none at the end).
 #[must_use]
 pub(crate) fn encode_base64(data: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1136,8 +1107,6 @@ pub(crate) fn create_result_item(metadata: &TestMetadata) -> String {
             }
         }
     } else {
-        // FIXME: there are several places that errorMessage is not filled
-        // comment out assert(!metadata.errorMessage.empty());
         let _ = writeln!(html, "<p style=\"color: red\"><strong>Error:</strong> {}</p>", metadata.error_message);
     }
 

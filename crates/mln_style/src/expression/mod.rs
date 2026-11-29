@@ -28,7 +28,6 @@ mod zoom_curve;
 pub use dependency::{Dependency, collect_global_state_refs, feature_property_keys, global_state_refs_intersect};
 #[cfg(test)]
 pub(crate) use evaluate::evaluate_feature;
-pub(crate) use evaluate::mbgl_to_expression_value;
 pub use evaluate::{
     EvalResult, EvaluationContext, EvaluationError, EvaluationResult, GlobalStateMap, evaluate_accumulated,
     evaluate_feature_with_context, with_geojson_feature,

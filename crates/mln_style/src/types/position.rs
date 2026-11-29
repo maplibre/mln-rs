@@ -67,8 +67,7 @@ impl PartialEq for Position {
     }
 }
 
-/// Narrows a double t to float first, then interpolates the cartesian arrays
-/// with float arithmetic, as C++ does (it only has the float-t overload).
+/// Interpolates the cartesian coordinates, in float.
 impl Interpolate for Position {
     fn interpolate(&self, to: &Self, t: f64) -> Self {
         let t = t as f32;

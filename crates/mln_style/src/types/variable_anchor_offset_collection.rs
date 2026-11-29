@@ -62,8 +62,8 @@ impl VariableAnchorOffsetCollection {
         self.anchor_offsets.iter()
     }
 
-    /// Interpolates the offsets of matching anchors. Fails, with the messages
-    /// C++ throws, when the collections' lengths or anchors differ.
+    /// Interpolates the offsets of matching anchors. Fails when the
+    /// collections' lengths or anchors differ.
     pub fn interpolate(a: &Self, b: &Self, t: f32) -> Result<Self, String> {
         if a.len() != b.len() {
             return Err(format!("Cannot interpolate values of different length. from: {a}, to: {b}"));

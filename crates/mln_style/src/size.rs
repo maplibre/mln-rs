@@ -11,7 +11,7 @@ impl Size {
         Size { width, height }
     }
 
-    /// The area, wrapping on overflow as C++'s `uint32_t` product does.
+    /// The area, wrapping on overflow.
     #[must_use]
     pub const fn area(&self) -> u32 {
         self.width.wrapping_mul(self.height)

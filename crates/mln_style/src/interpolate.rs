@@ -1,7 +1,6 @@
-// C++ `util::interpolate(a, b, t)` has a `double t` and a `float t`
-// overload; `Interpolate::interpolate` is the first, `interpolate_f32` the
-// second. Specializations that only define one of the two get the other
-// through C++'s implicit conversion of `t`, and so do the impls here.
+// Values interpolate with a double `t` (`Interpolate::interpolate`) or a
+// float one (`interpolate_f32`). An impl that defines only one of the two
+// gets the other by converting `t`.
 
 use geometry::Point;
 
@@ -15,15 +14,14 @@ pub trait Interpolate: Sized {
     #[must_use]
     fn interpolate(&self, to: &Self, t: f64) -> Self;
 
-    /// Interpolates with a float `t`. Defaults to promoting `t`, which is
-    /// what C++ does for specializations without a float overload.
+    /// Interpolates with a float `t`. Defaults to promoting `t`.
     #[must_use]
     fn interpolate_f32(&self, to: &Self, t: f32) -> Self {
         self.interpolate(to, f64::from(t))
     }
 }
 
-/// The primary template: `a * (1.0 - t) + b * t`.
+/// `a * (1.0 - t) + b * t`.
 impl Interpolate for f64 {
     fn interpolate(&self, to: &Self, t: f64) -> Self {
         *self * (1.0 - t) + *to * t
@@ -32,7 +30,7 @@ impl Interpolate for f64 {
 
 impl Interpolate for f32 {
     fn interpolate(&self, to: &Self, t: f64) -> Self {
-        // static_cast<float>(a * (1.0 - t) + b * t)
+        // In double, rounded to float once.
         (f64::from(*self) * (1.0 - t) + f64::from(*to) * t) as f32
     }
 
@@ -41,8 +39,7 @@ impl Interpolate for f32 {
     }
 }
 
-/// The primary template on `mapbox::geometry::point<double>` (point
-/// arithmetic: `a * (1.0 - t) + b * t` per coordinate).
+/// `a * (1.0 - t) + b * t` per coordinate.
 impl Interpolate for Point<f64> {
     fn interpolate(&self, to: &Self, t: f64) -> Self {
         Point::new(self.x * (1.0 - t) + to.x * t, self.y * (1.0 - t) + to.y * t)
@@ -105,7 +102,7 @@ impl Interpolate for LatLng {
     }
 }
 
-// `Uninterpolated` specializations: the result is `a`.
+// Types that don't interpolate: the result is `self`.
 
 impl Interpolate for bool {
     fn interpolate(&self, _to: &Self, _t: f64) -> Self {

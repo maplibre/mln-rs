@@ -1,4 +1,4 @@
-// Polygon fixup runs on i_overlay, where C++ uses wagyu. Ring classification
+// Polygon fixup runs on i_overlay. Ring classification
 // and the conversions to and from longitude/latitude are in
 // `mln_style::feature`, where expressions reach them.
 

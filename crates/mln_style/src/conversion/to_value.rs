@@ -1,5 +1,5 @@
 use crate::color::Color;
-use crate::expression::value::to_mbgl_value;
+use crate::expression::value::to_feature_value;
 use crate::expression::{Formatted, Image, Value as ExpressionValue};
 use crate::feature::Value;
 use crate::geo::LatLng;
@@ -112,7 +112,7 @@ impl ValueFactory for Image {
 /// parse back as a `{token}` expression.
 impl ValueFactory for Formatted {
     fn make_value(&self) -> Value {
-        to_mbgl_value(&ExpressionValue::Formatted(self.clone()))
+        to_feature_value(&ExpressionValue::Formatted(self.clone()))
     }
 }
 

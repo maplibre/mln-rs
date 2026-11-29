@@ -1,6 +1,5 @@
-// Cached glyphs are held through `std::sync::Weak`. C++'s
-// `std::unordered_multimap` is a map from hash to a bucket of weak
-// references.
+// Cached glyphs are held through `std::sync::Weak`, in a map from hash to a
+// bucket of weak references.
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};

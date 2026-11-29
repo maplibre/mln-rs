@@ -306,9 +306,9 @@ impl LibraryInstance {
         // version renders without them.
         let api_version = loader_version.min(vk::API_VERSION_1_2);
         let app_info = vk::ApplicationInfo::default()
-            .application_name(c"maplibre-native")
+            .application_name(c"mln-rs")
             .application_version(1)
-            .engine_name(c"maplibre-native")
+            .engine_name(c"mln-rs")
             .engine_version(1)
             .api_version(api_version);
         let layer_pointers = pointers(&layers);

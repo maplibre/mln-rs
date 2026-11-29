@@ -1,4 +1,4 @@
-// Port-only: layers' style data and their expressions in the `mln_wire`
+// Layers' style data and their expressions in the `mln_wire`
 // encoding, for a tile worker in another wasm instance (mln_engine's
 // tile/worker_codec).
 //

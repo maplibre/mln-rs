@@ -87,9 +87,9 @@ impl ConversionTraits for Value {
 
     fn to_value(&self) -> Option<Value> {
         match self {
-            // As the JSON front end: null converts to `false`.
-            Value::Null => Some(Value::Bool(false)),
-            Value::Bool(_) | Value::Uint(_) | Value::Int(_) | Value::Double(_) | Value::String(_) => Some(self.clone()),
+            Value::Null | Value::Bool(_) | Value::Uint(_) | Value::Int(_) | Value::Double(_) | Value::String(_) => {
+                Some(self.clone())
+            }
             Value::Array(_) | Value::Object(_) => None,
         }
     }

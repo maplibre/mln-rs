@@ -1,7 +1,5 @@
-// `decodeImage` and `encodePNG`, declared in image.hpp, are implemented by the
-// platform (platform/default/src/mln/util/{image,png_reader,png_writer}.cpp);
-// their port lives in //crates/mln_engine/src/image so that this file
-// stays dependency-free.
+// Decoding images and encoding PNGs live in //crates/mln_engine/src/image,
+// so that this file stays dependency-free.
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -18,7 +16,7 @@ pub enum ImageAlphaMode {
     Exclusive,
 }
 
-/// The `ImageAlphaMode Mode` template parameter of `mln::Image<Mode>`.
+/// The alpha mode of an [`Image`], as its type parameter.
 pub trait AlphaMode {
     const MODE: ImageAlphaMode;
     /// The bytes per pixel: 1 for `Exclusive`, 4 otherwise.
@@ -45,8 +43,8 @@ impl AlphaMode for Exclusive {
     const CHANNELS: usize = 1;
 }
 
-/// The exceptions `Image` throws in C++ (`std::invalid_argument`,
-/// `std::out_of_range`), with the same messages.
+/// Why an image operation failed: an image without pixels or of the wrong
+/// length, or coordinates outside an image.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub enum ImageError {
@@ -56,10 +54,7 @@ pub enum ImageError {
 
 /// An image: `size` plus `channels * width * height` bytes.
 ///
-/// C++ holds the pixels in a nullable `std::unique_ptr<uint8_t[]>`; here an
-/// empty `data` plays the role of `nullptr` (a default-constructed or
-/// moved-from image). C++ images are move-only with an explicit `clone()`;
-/// here `Clone` is that `clone()`.
+/// An empty `data` is an image without pixels, such as the default image.
 ///
 /// An image crosses with its pixels as a payload (serialization/payload.rs),
 /// and only images whose pixels fill their size read back.
@@ -109,8 +104,7 @@ pub type AlphaImage = Image<Exclusive>;
 impl<M: AlphaMode> Image<M> {
     pub const CHANNELS: usize = M::CHANNELS;
 
-    /// `Image(Size)`: zero-initialized pixels (`std::make_unique<uint8_t[]>`
-    /// value-initializes).
+    /// An image of zeroed pixels.
     #[must_use]
     pub fn new(size: Size) -> Self {
         let bytes = M::CHANNELS * size.width as usize * size.height as usize;
@@ -134,8 +128,8 @@ impl<M: AlphaMode> Image<M> {
         Image { size, data, _mode: PhantomData }
     }
 
-    /// Splits the image into its size and pixel buffer (the C++ code moves
-    /// `data` out of one image type into another).
+    /// Splits the image into its size and pixel buffer, which can make an
+    /// image of another alpha mode.
     #[must_use]
     pub fn into_parts(self) -> (Size, Vec<u8>) {
         (self.size, self.data)
@@ -172,7 +166,7 @@ impl<M: AlphaMode> Image<M> {
             new_image.fill(0);
             let copy_size =
                 Size::new(std::cmp::min(self.size.width, size.width), std::cmp::min(self.size.height, size.height));
-            // Both rectangles are in bounds by construction, as in C++.
+            // Both rectangles are in bounds by construction.
             Self::copy(self, &mut new_image, Point::new(0, 0), Point::new(0, 0), copy_size)
                 .expect("resize copy is in bounds");
         }
@@ -207,9 +201,8 @@ impl<M: AlphaMode> Image<M> {
 
     /// Copy image data within `rect` from `src` to the rectangle of the same
     /// size at `pt` in `dst`. If the specified bounds exceed the bounds of the
-    /// source or destination, return `ImageError::OutOfRange` (C++ throws
-    /// `std::out_of_range`). Borrowing rules rule out copying within a single
-    /// image (a C++ `assert`).
+    /// source or destination, return `ImageError::OutOfRange`. Borrowing
+    /// rules rule out copying within a single image.
     pub fn copy(
         src_img: &Self,
         dst_img: &mut Self,
@@ -274,11 +267,11 @@ impl<M: AlphaMode> Clone for Image<M> {
     }
 }
 
-/// `operator==` compares the pixel bytes only (`std::equal` over both
-/// `[data, data + bytes())` ranges).
+/// Images are equal when their sizes and pixels are; bytes of `data` past the
+/// pixels don't count.
 impl<M: AlphaMode> PartialEq for Image<M> {
     fn eq(&self, other: &Self) -> bool {
-        self.pixels() == other.pixels()
+        self.size == other.size && self.pixels() == other.pixels()
     }
 }
 

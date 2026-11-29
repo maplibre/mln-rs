@@ -4,7 +4,7 @@ use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::{self, Type};
 use crate::expression::value::Value;
 use crate::expression::{EvaluationContext, EvaluationResult, Expr, Node};
-use crate::feature::Value as MbglValue;
+use crate::feature::Value as FeatureValue;
 
 /// `["semiliteral", [...]]`: an array whose elements are expressions.
 #[derive(Clone, PartialEq, mln_wire::Wire)]
@@ -62,8 +62,8 @@ impl Semiliteral {
         Ok(Value::Array(values))
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
+    pub(crate) fn serialize(&self) -> FeatureValue {
         let values = self.elements.iter().map(Expr::serialize).collect();
-        MbglValue::Array(vec![MbglValue::String("semiliteral".to_owned()), MbglValue::Array(values)])
+        FeatureValue::Array(vec![FeatureValue::String("semiliteral".to_owned()), FeatureValue::Array(values)])
     }
 }

@@ -44,7 +44,7 @@ impl ImagePosition {
     }
 
     /// The top-left corner inside the padding; the sums are computed in `i32`
-    /// and narrowed to `u16`, as in C++.
+    /// and narrowed to `u16`.
     #[must_use]
     pub fn tl(&self) -> [u16; 2] {
         [

@@ -5,7 +5,8 @@ use crate::expression::parse::ParsingError;
 use crate::expression::{Dependency, Expr, Node};
 use crate::log_target;
 
-/// The alternatives of `variant<const Interpolate*, const Step*, ParsingError>`.
+/// The zoom curve found in an expression, or why the expression's use of
+/// `zoom` is invalid.
 #[derive(Clone)]
 pub(crate) enum ZoomCurve<'a> {
     Interpolate(&'a Interpolate),

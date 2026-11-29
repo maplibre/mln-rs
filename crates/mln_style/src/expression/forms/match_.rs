@@ -8,16 +8,17 @@ use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::{Type, check_subtype};
 use crate::expression::value::Value;
 use crate::expression::{EvalResult, EvaluationContext, Expr, Node, Output};
-use crate::feature::Value as MbglValue;
+use crate::feature::Value as FeatureValue;
 
-/// A match label type: `int64_t` or `std::string`.
+/// A match label type: `i64` or `String`.
 pub trait MatchLabel: Ord + Clone + Send + Sync + 'static {
     /// Wraps a label map of this type.
     #[doc(hidden)]
     fn wrap(labels: VecMap<Self, usize>) -> Labels;
-    /// `Match<T>::evaluate`'s lookup key for an input value, if it can match.
+    /// The label an input value selects: `None` for a value of another type,
+    /// `Some(None)` for one that selects no label of this type.
     fn from_input(input: &Value) -> Option<Option<Self>>;
-    fn to_mbgl(&self) -> MbglValue;
+    fn to_feature_value(&self) -> FeatureValue;
     fn from_input_type(label: &InputType) -> Self;
 }
 
@@ -31,8 +32,8 @@ impl MatchLabel for String {
             _ => None,
         }
     }
-    fn to_mbgl(&self) -> MbglValue {
-        MbglValue::String(self.clone())
+    fn to_feature_value(&self) -> FeatureValue {
+        FeatureValue::String(self.clone())
     }
     fn from_input_type(label: &InputType) -> Self {
         match label {
@@ -49,21 +50,15 @@ impl MatchLabel for i64 {
     fn from_input(input: &Value) -> Option<Option<Self>> {
         match input {
             Value::Number(numeric) => {
-                // static_cast<int64_t>(std::floor(numeric)) as clang compiles
-                // it (cvttsd2si: out of range and NaN give INT64_MIN).
-                let floored = numeric.floor();
-                let rounded = if (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&floored) {
-                    floored as i64
-                } else {
-                    i64::MIN
-                };
-                if *numeric == rounded as f64 { Some(Some(rounded)) } else { Some(None) }
+                // Only an integer in `i64`'s range can equal a label.
+                let in_range = (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(numeric);
+                Some((in_range && numeric.fract() == 0.0).then_some(*numeric as i64))
             }
             _ => None,
         }
     }
-    fn to_mbgl(&self) -> MbglValue {
-        MbglValue::Int(*self)
+    fn to_feature_value(&self) -> FeatureValue {
+        FeatureValue::Int(*self)
     }
     fn from_input_type(label: &InputType) -> Self {
         match label {
@@ -156,31 +151,33 @@ impl Match {
         visit(&self.otherwise);
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
-        let mut serialized = vec![MbglValue::String("match".to_owned()), self.input.serialize()];
+    pub(crate) fn serialize(&self) -> FeatureValue {
+        let mut serialized = vec![FeatureValue::String("match".to_owned()), self.input.serialize()];
 
         // Each output once, after the labels that select it, in the order of
         // its first label (labels are sorted, so the order is defined).
-        let mut grouped: Vec<(usize, Vec<MbglValue>)> = Vec::new();
-        let mut group = |label: MbglValue, output: usize| match grouped.iter_mut().find(|(o, _)| *o == output) {
+        let mut grouped: Vec<(usize, Vec<FeatureValue>)> = Vec::new();
+        let mut group = |label: FeatureValue, output: usize| match grouped.iter_mut().find(|(o, _)| *o == output) {
             Some((_, labels)) => labels.push(label),
             None => grouped.push((output, vec![label])),
         };
         match &self.labels {
-            Labels::Int(labels) => labels.iter().for_each(|(label, &output)| group(label.to_mbgl(), output)),
-            Labels::String(labels) => labels.iter().for_each(|(label, &output)| group(label.to_mbgl(), output)),
+            Labels::Int(labels) => labels.iter().for_each(|(label, &output)| group(label.to_feature_value(), output)),
+            Labels::String(labels) => {
+                labels.iter().for_each(|(label, &output)| group(label.to_feature_value(), output));
+            }
         }
 
         for (output, labels) in grouped {
-            match <[MbglValue; 1]>::try_from(labels) {
+            match <[FeatureValue; 1]>::try_from(labels) {
                 Ok([label]) => serialized.push(label),
-                Err(labels) => serialized.push(MbglValue::Array(labels)),
+                Err(labels) => serialized.push(FeatureValue::Array(labels)),
             }
             serialized.push(self.outputs[output].serialize());
         }
 
         serialized.push(self.otherwise.serialize());
-        MbglValue::Array(serialized)
+        FeatureValue::Array(serialized)
     }
 }
 
@@ -208,7 +205,7 @@ fn parse_input_value(
     let not_safe = || format!("Branch labels must be integers no larger than {}.", Value::max_safe_integer());
 
     match input.to_value() {
-        Some(MbglValue::Uint(n)) => {
+        Some(FeatureValue::Uint(n)) => {
             if Value::is_safe_integer_u64(n) {
                 type_ = Some(Type::Number);
                 result = Some(InputType::Int(n as i64));
@@ -216,7 +213,7 @@ fn parse_input_value(
                 parent_context.error_at(not_safe(), index);
             }
         }
-        Some(MbglValue::Int(n)) => {
+        Some(FeatureValue::Int(n)) => {
             if Value::is_safe_integer_i64(n) {
                 type_ = Some(Type::Number);
                 result = Some(InputType::Int(n));
@@ -224,7 +221,7 @@ fn parse_input_value(
                 parent_context.error_at(not_safe(), index);
             }
         }
-        Some(MbglValue::Double(n)) => {
+        Some(FeatureValue::Double(n)) => {
             if !Value::is_safe_integer_f64(n) {
                 parent_context.error_at(not_safe(), index);
             } else if n != n.floor() {
@@ -234,7 +231,7 @@ fn parse_input_value(
                 result = Some(InputType::Int(n as i64));
             }
         }
-        Some(MbglValue::String(s)) => {
+        Some(FeatureValue::String(s)) => {
             type_ = Some(Type::String);
             result = Some(InputType::String(s));
         }
@@ -368,8 +365,8 @@ pub(crate) fn parse_match(value: &Convertible<'_>, ctx: &mut ParsingContext) -> 
         Type::Number => create::<i64>(output_type, input, branches, otherwise, ctx),
         Type::String => create::<String>(output_type, input, branches, otherwise, ctx),
         _ => {
-            // unreachable: inputType is set by parseInputValue(), which only
-            // accepts string and (integer) numeric values.
+            // Unreachable: `parse_input_value` only gives string and integer
+            // labels.
             debug_assert!(false);
             None
         }

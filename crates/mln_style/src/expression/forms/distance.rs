@@ -12,12 +12,12 @@ use super::within::BoundaryMode;
 use crate::conversion::{Convertible, Error};
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node};
-use crate::feature::{GeometryTileFeature, Value as MbglValue, convert_geometry};
+use crate::feature::{GeometryTileFeature, Value as FeatureValue, convert_geometry};
 use crate::geometry::{FeatureType, to_feature_type};
 use crate::log_target;
 use crate::tile_id::CanonicalTileID;
 
-// The algorithms work on `mapbox::geometry`'s shapes, as in C++: a polygon
+// The algorithms work on `geometry`'s points, in the shapes below: a polygon
 // is its rings, the exterior first. `Geometry::from_geo` converts to them.
 type LineString<T> = Vec<Point<T>>;
 type MultiPoint<T> = Vec<Point<T>>;
@@ -63,7 +63,7 @@ impl Geometry<f64> {
     }
 }
 
-/// A cheap ruler in meters, over the port's points.
+/// A cheap ruler in meters, over `geometry`'s points.
 struct Ruler(CheapRuler<f64>);
 
 impl Ruler {
@@ -75,8 +75,6 @@ impl Ruler {
         self.0.distance(&(a.x, a.y).into(), &(b.x, b.y).into())
     }
 }
-
-// --- util/geometry_util ---
 
 /// A bounding box: min x, min y, max x, max y.
 type DistanceBBox = [f64; 4];
@@ -586,7 +584,7 @@ fn line_to_polygon_distance(
     Some(mini_dist)
 }
 
-/// The four pairs of the halves of two split ranges, in the C++ order.
+/// The four pairs of the halves of two split ranges.
 fn split_pairs(
     a: (Option<IndexRange>, Option<IndexRange>),
     b: (Option<IndexRange>, Option<IndexRange>),
@@ -1022,14 +1020,14 @@ impl mln_wire::Wire for Distance {
     }
 
     fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
-        Distance::try_from(MbglValue::read(r)?).ok().or_else(|| r.fail("invalid distance GeoJSON"))
+        Distance::try_from(FeatureValue::read(r)?).ok().or_else(|| r.fail("invalid distance GeoJSON"))
     }
 }
 
-impl TryFrom<MbglValue> for Distance {
+impl TryFrom<FeatureValue> for Distance {
     type Error = String;
 
-    fn try_from(value: MbglValue) -> Result<Self, String> {
+    fn try_from(value: FeatureValue) -> Result<Self, String> {
         let mut ctx = ParsingContext::without_functions();
         parse_value(&Convertible::from(&value), &mut ctx)
             .and_then(|geojson_source| Distance::from_source(geojson_source, &mut ctx))
@@ -1037,7 +1035,7 @@ impl TryFrom<MbglValue> for Distance {
     }
 }
 
-impl From<Distance> for MbglValue {
+impl From<Distance> for FeatureValue {
     fn from(distance: Distance) -> Self {
         distance.serialize()
     }
@@ -1079,12 +1077,12 @@ impl Distance {
         ))
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
-        MbglValue::Array(vec![MbglValue::String("distance".to_owned()), self.source_value()])
+    pub(crate) fn serialize(&self) -> FeatureValue {
+        FeatureValue::Array(vec![FeatureValue::String("distance".to_owned()), self.source_value()])
     }
 
     /// The GeoJSON, as a style value.
-    fn source_value(&self) -> MbglValue {
+    fn source_value(&self) -> FeatureValue {
         crate::conversion::json_to_value(&serde_json::to_value(&self.geojson_source).unwrap_or_default())
     }
 }
@@ -1100,7 +1098,7 @@ mod tests {
     use crate::expression::value::Value;
     use crate::expression::{EvaluationResult, Functions};
     use crate::feature::{
-        GeometryCollection, GeometryCoordinate, Identifier, Value as MbglValue, convert_geometry_to_tile,
+        GeometryCollection, GeometryCoordinate, Identifier, Value as FeatureValue, convert_geometry_to_tile,
     };
 
     struct Feature {
@@ -1113,7 +1111,7 @@ mod tests {
             self.type_
         }
 
-        fn get_value(&self, _key: &str) -> Option<MbglValue> {
+        fn get_value(&self, _key: &str) -> Option<FeatureValue> {
             None
         }
 
@@ -1228,14 +1226,14 @@ mod tests {
     fn serializes_its_geojson() {
         let expression = r#"["distance", {"type": "LineString", "coordinates": [[0, 0], [0, 5], [5, 5]]}]"#;
         let parsed = create_expression_from_str(expression, &Functions::with_builtins()).expect("expression parses");
-        let MbglValue::Array(serialized) = parsed.serialize() else {
+        let FeatureValue::Array(serialized) = parsed.serialize() else {
             panic!("not an array");
         };
-        assert_eq!(serialized[0], MbglValue::String("distance".to_owned()));
-        let MbglValue::Object(geojson) = &serialized[1] else {
+        assert_eq!(serialized[0], FeatureValue::String("distance".to_owned()));
+        let FeatureValue::Object(geojson) = &serialized[1] else {
             panic!("not an object");
         };
-        assert_eq!(geojson.get("type"), Some(&MbglValue::String("LineString".to_owned())));
+        assert_eq!(geojson.get("type"), Some(&FeatureValue::String("LineString".to_owned())));
     }
 
     /// Pseudo-random points around Helsinki, deterministic.

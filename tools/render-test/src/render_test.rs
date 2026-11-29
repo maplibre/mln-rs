@@ -1,6 +1,6 @@
-// Options that C++ does not have:
+// Besides the options that pick and order the tests, the runner takes:
 // - `--output <dir>` (required): where actual.png, diff.png and the HTML
-//   report go. C++ writes them next to the tests and the manifest.
+//   report go.
 // - `--self-check`: renders nothing; every test's "actual" image is its
 //   expected image, so the run exercises manifest parsing, metadata and
 //   operation parsing, comparison and reporting. Exits non-zero unless
@@ -24,17 +24,9 @@ use crate::parser::{create_result_page, parse_test_metadata, serialize_json_valu
 use crate::runner::{ImplFactory, ImplOptions, TestRunner};
 use crate::{filesystem, jobs};
 
-// SHOW_ANSI_COLORS is not defined in the C++ build either.
-const ANSI_COLOR_RED: &str = "";
-const ANSI_COLOR_GREEN: &str = "";
-const ANSI_COLOR_YELLOW: &str = "";
-const ANSI_COLOR_GRAY: &str = "";
-const ANSI_COLOR_LIGHT_GRAY: &str = "";
-const ANSI_COLOR_RESET: &str = "";
-
 const HELP: &str = "  render-test {OPTIONS}
 
-    MapLibre Native Test Runner
+    mln-rs Render Test Runner
 
   OPTIONS:
 
@@ -43,7 +35,7 @@ const HELP: &str = "  render-test {OPTIONS}
       -s, --shuffle                     Toggle shuffling the tests order
       -o, --online                      Toggle online mode (by default tests
                                         will run offline)
-      --seed=[seed]                     Shuffle seed (default: random)
+      --seed=[seed]                     Shuffle seed (default: 1)
       -p[manifestPath],
       --manifestPath=[manifestPath]     Test manifest file path
       -f[filter], --filter=[filter]     Test filter regex
@@ -87,8 +79,9 @@ pub struct Arguments {
     pub worker_program: Option<PathBuf>,
 }
 
-/// Parses the command-line arguments. Prints the same messages as C++, and
-/// returns `Err(code)` where C++ calls `exit(code)`.
+/// Parses the command-line arguments. `Err` is the exit code of a run that
+/// doesn't start: 0 after `--help`, 1 for an option it can't parse, 2 without
+/// a manifest and 3 for a manifest that doesn't exist.
 pub fn parse_arguments(args: &[String]) -> Result<Arguments, i32> {
     let mut recycle_map = false;
     let mut shuffle = false;
@@ -281,7 +274,7 @@ fn run_with_alternate_sources(
             continue;
         }
 
-        // `Value::Swap`: the two members keep their positions.
+        // The two members keep their positions.
         let swap = |document: &mut serde_json::Value| {
             let sources = &mut document[SOURCES_KEY];
             let target = sources[target_name].take();
@@ -310,7 +303,7 @@ fn run_with_alternate_sources(
     }
 }
 
-/// The `TestRunner` of `runRenderTests`, with the per-test time limit.
+/// The `TestRunner` of a run, with the per-test time limit.
 pub(crate) fn create_runner(
     arguments: &Arguments,
     manifest: Manifest,
@@ -325,8 +318,8 @@ pub(crate) fn create_runner(
     runner
 }
 
-/// One iteration of the `runRenderTests` loop: runs the test at `test_path`,
-/// sets its status and prints it. `None`: the test is skipped.
+/// Runs the test at `test_path`, sets its status and prints it. `None`: the
+/// test is skipped.
 pub(crate) fn run_test(
     runner: &mut TestRunner,
     test_path: &TestPaths,
@@ -365,7 +358,7 @@ pub(crate) fn run_test(
     Some(metadata)
 }
 
-/// The start of the `runRenderTests` loop body: the test's metadata, with
+/// The start of a test's run: the test's metadata, with
 /// its id, and its ignore reason if the ignores list it. `None` (after
 /// printing so) when the test is skipped: its ignore reason starts with
 /// "skip".
@@ -380,13 +373,13 @@ pub(crate) fn prepare_test(
     metadata.id = default_expectations[root_length + 1..default_expectations.len() - 1].to_string();
     let id = metadata.id.clone();
 
-    // `pair.first == ignoreName` compares std::filesystem paths.
+    // Compared as paths, by their components.
     let ignore_name = Path::new(&id);
     let mut ignore_reason = None;
     if let Some((_, reason)) = ignores.iter().find(|(name, _)| Path::new(name) == ignore_name) {
         metadata.ignored_test = true;
         if reason.starts_with("skip") {
-            println!("{ANSI_COLOR_GRAY}* skipped {id} ({reason}){ANSI_COLOR_RESET}");
+            println!("* skipped {id} ({reason})");
             log::info(Event::General, &format!("* skipped {id}({reason})"));
             return None;
         }
@@ -405,7 +398,7 @@ pub(crate) enum TestStatus {
     Errored,
 }
 
-/// The end of the `runRenderTests` loop body: the status and color of a
+/// The end of a test's run: the status and color of a
 /// test that ran, and its printed result. The statistics and the return
 /// code follow from the status (`tally`).
 pub(crate) fn finish_test(metadata: &mut TestMetadata, ignore_reason: Option<&str>, status: TestStatus) {
@@ -415,30 +408,30 @@ pub(crate) fn finish_test(metadata: &mut TestMetadata, ignore_reason: Option<&st
             metadata.status = "ignored passed".to_string();
             metadata.color = "#E8A408".to_string();
             // A stale ignore: say so, so a run's log names it.
-            println!("{ANSI_COLOR_YELLOW}* ignored passed {id} ({ignore_reason}){ANSI_COLOR_RESET}");
+            println!("* ignored passed {id} ({ignore_reason})");
             log::info(Event::General, &format!("* ignored passed {id} ({ignore_reason})"));
         } else {
             metadata.status = "ignored failed".to_string();
             metadata.color = "#9E9E9E".to_string();
-            println!("{ANSI_COLOR_LIGHT_GRAY}* ignore {id} ({ignore_reason}){ANSI_COLOR_RESET}");
+            println!("* ignore {id} ({ignore_reason})");
             log::info(Event::General, &format!("* ignore {id} ({ignore_reason})"));
         }
     } else if status == TestStatus::Passed {
         metadata.status = "passed".to_string();
         metadata.color = "green".to_string();
-        println!("{ANSI_COLOR_GREEN}* passed {id}{ANSI_COLOR_RESET}");
+        println!("* passed {id}");
         log::info(Event::General, &format!("* passed {id}"));
     } else if status == TestStatus::Errored {
         metadata.status = "errored".to_string();
         metadata.color = "red".to_string();
-        println!("{ANSI_COLOR_RED}* errored {id}{ANSI_COLOR_RESET}");
-        println!("{ANSI_COLOR_RED}* error: {}{ANSI_COLOR_RESET}", metadata.error_message);
+        println!("* errored {id}");
+        println!("* error: {}", metadata.error_message);
         log::info(Event::General, &format!("* errored {id}"));
         log::info(Event::General, &format!("* error {}", metadata.error_message));
     } else {
         metadata.status = "failed".to_string();
         metadata.color = "red".to_string();
-        println!("{ANSI_COLOR_RED}* failed {id}{ANSI_COLOR_RESET}");
+        println!("* failed {id}");
         log::info(Event::General, &format!("* failed {id}"));
     }
 }
@@ -513,8 +506,7 @@ pub fn run_render_tests_with(arguments: &Arguments, factory: Option<ImplFactory>
     };
 
     if shuffle {
-        // printf("%d", uint32_t)
-        println!("{ANSI_COLOR_YELLOW}Shuffle seed: {}{ANSI_COLOR_RESET}", seed as i32);
+        println!("Shuffle seed: {seed}");
         // The manifest, not the runner: a `--jobs` run has no runner here.
         manifest_data.do_shuffle(seed);
     }
@@ -550,43 +542,23 @@ pub fn run_render_tests_with(arguments: &Arguments, factory: Option<ImplFactory>
     let percent = |n: u32| 100.0 * f64::from(n) / f64::from(count);
 
     if stats.passed_tests != 0 {
-        println!(
-            "{ANSI_COLOR_GREEN}{} passed ({:.1}%){ANSI_COLOR_RESET}",
-            stats.passed_tests,
-            percent(stats.passed_tests)
-        );
+        println!("{} passed ({:.1}%)", stats.passed_tests, percent(stats.passed_tests));
         log::info(Event::General, &format!("{} passed tests", stats.passed_tests));
     }
     if stats.ignore_passed_tests != 0 {
-        println!(
-            "{ANSI_COLOR_YELLOW}{} passed but were ignored ({:.1}%){ANSI_COLOR_RESET}",
-            stats.ignore_passed_tests,
-            percent(stats.ignore_passed_tests)
-        );
+        println!("{} passed but were ignored ({:.1}%)", stats.ignore_passed_tests, percent(stats.ignore_passed_tests));
         log::info(Event::General, &format!("{} passed tests but were ignored", stats.ignore_passed_tests));
     }
     if stats.ignore_failed_tests != 0 {
-        println!(
-            "{ANSI_COLOR_LIGHT_GRAY}{} ignored ({:.1}%){ANSI_COLOR_RESET}",
-            stats.ignore_failed_tests,
-            percent(stats.ignore_failed_tests)
-        );
+        println!("{} ignored ({:.1}%)", stats.ignore_failed_tests, percent(stats.ignore_failed_tests));
         log::info(Event::General, &format!("{} ignored tests", stats.ignore_failed_tests));
     }
     if stats.failed_tests != 0 {
-        println!(
-            "{ANSI_COLOR_RED}{} failed ({:.1}%){ANSI_COLOR_RESET}",
-            stats.failed_tests,
-            percent(stats.failed_tests)
-        );
+        println!("{} failed ({:.1}%)", stats.failed_tests, percent(stats.failed_tests));
         log::info(Event::General, &format!("{} failed tests", stats.failed_tests));
     }
     if stats.errored_tests != 0 {
-        println!(
-            "{ANSI_COLOR_RED}{} errored ({:.1}%){ANSI_COLOR_RESET}",
-            stats.errored_tests,
-            percent(stats.errored_tests)
-        );
+        println!("{} errored ({:.1}%)", stats.errored_tests, percent(stats.errored_tests));
         log::info(Event::General, &format!("{} errored tests", stats.errored_tests));
     }
 

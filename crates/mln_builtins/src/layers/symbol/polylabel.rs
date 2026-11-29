@@ -1,22 +1,15 @@
-// Ports vendor/polylabel/include/mapbox/polylabel.hpp (mapbox::polylabel and
-// mapbox::detail::{getSegDistSq, pointToPolygonDist, Cell,
-// getCentroidCell}) for `T = double`, the instantiation
-// layout/symbol_layout.cpp uses.
-//
-// The debug printing is not ported.
+// A polygon's pole of inaccessibility, the interior point farthest from its
+// outline, by mapbox/polylabel's algorithm.
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
 use geometry::Point;
 
-/// `mapbox::geometry::linear_ring<T>`
+/// A closed ring of points.
 pub(crate) type LinearRing<T> = Vec<Point<T>>;
-/// `mapbox::geometry::polygon<T>`: the exterior ring, then the holes.
+/// The exterior ring, then the holes.
 pub(crate) type Polygon<T> = Vec<LinearRing<T>>;
-
-/// `polygon.at(0)` / `ring.at(0)` on an empty vector (`std::out_of_range`).
-const OUT_OF_RANGE: &str = "vector::_M_range_check: __n (which is 0) >= this->size() (which is 0)";
 
 // get squared distance from a point to a segment
 #[must_use]
@@ -70,7 +63,7 @@ pub(crate) fn point_to_polygon_dist(point: &Point<f64>, polygon: &Polygon<f64>) 
     (if inside { 1.0 } else { -1.0 }) * min_dist_sq.sqrt()
 }
 
-/// `Cell<double>`
+/// A square of the grid that covers the polygon.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Cell {
     /// cell center
@@ -114,11 +107,11 @@ impl PartialEq for QueuedCell {
 
 impl Eq for QueuedCell {}
 
-// get polygon centroid
-pub(crate) fn get_centroid_cell(polygon: &Polygon<f64>) -> Result<Cell, String> {
+// get polygon centroid, or `None` for an empty polygon or outer ring
+pub(crate) fn get_centroid_cell(polygon: &Polygon<f64>) -> Option<Cell> {
     let mut area = 0.0;
     let mut c = Point::new(0.0, 0.0);
-    let ring = polygon.first().ok_or(OUT_OF_RANGE)?;
+    let ring = polygon.first()?;
 
     let len = ring.len();
     let mut j = len.wrapping_sub(1);
@@ -132,11 +125,11 @@ pub(crate) fn get_centroid_cell(polygon: &Polygon<f64>) -> Result<Cell, String> 
         j = i;
     }
 
-    let centre = if area == 0.0 { *ring.first().ok_or(OUT_OF_RANGE)? } else { Point::new(c.x / area, c.y / area) };
-    Ok(Cell::new(centre, 0.0, polygon))
+    let centre = if area == 0.0 { *ring.first()? } else { Point::new(c.x / area, c.y / area) };
+    Some(Cell::new(centre, 0.0, polygon))
 }
 
-/// `mapbox::geometry::envelope(ring)`: (min, max).
+/// The bounding box of `ring`: (min, max).
 fn envelope(ring: &LinearRing<f64>) -> (Point<f64>, Point<f64>) {
     let mut min = Point::new(f64::INFINITY, f64::INFINITY);
     let mut max = Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -157,11 +150,11 @@ fn envelope(ring: &LinearRing<f64>) -> (Point<f64>, Point<f64>) {
     (min, max)
 }
 
-/// `polylabel(polygon, precision)` (C++ default precision: 1). `Err` is the
-/// `std::out_of_range` of an empty polygon or outer ring.
-pub(crate) fn polylabel(polygon: &Polygon<f64>, precision: f64) -> Result<Point<f64>, String> {
+/// The pole of inaccessibility of `polygon`, to within `precision`, or `None`
+/// for an empty polygon or outer ring.
+pub(crate) fn polylabel(polygon: &Polygon<f64>, precision: f64) -> Option<Point<f64>> {
     // find the bounding box of the outer ring
-    let (min, max) = envelope(polygon.first().ok_or(OUT_OF_RANGE)?);
+    let (min, max) = envelope(polygon.first()?);
 
     let size = Point::new(max.x - min.x, max.y - min.y);
 
@@ -173,7 +166,7 @@ pub(crate) fn polylabel(polygon: &Polygon<f64>, precision: f64) -> Result<Point<
     let mut cell_queue = BinaryHeap::new();
 
     if cell_size == 0.0 {
-        return Ok(min);
+        return Some(min);
     }
 
     // cover polygon with initial cells
@@ -216,7 +209,7 @@ pub(crate) fn polylabel(polygon: &Polygon<f64>, precision: f64) -> Result<Point<
         cell_queue.push(QueuedCell(Cell::new(Point::new(cell.c.x + h, cell.c.y + h), h, polygon)));
     }
 
-    Ok(best_cell.c)
+    Some(best_cell.c)
 }
 
 #[cfg(test)]

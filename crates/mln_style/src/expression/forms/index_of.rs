@@ -33,8 +33,7 @@ impl IndexOf {
             Value::Null => "null".to_owned(),
             Value::Number(n) => to_string_double(*n),
             _ => {
-                // it should be impossible to get here - we do validation in
-                // evaluate()
+                // Unreachable: `eval_num` checks the keyword's type.
                 debug_assert!(false);
                 String::new()
             }

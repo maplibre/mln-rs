@@ -1,6 +1,7 @@
-// rapidjson parsing is serde_json (as everywhere in the port); `IsDouble()`
-// is `is_f64()` (a number written with a fraction or exponent, or an integer
-// too large for 64 bits).
+// Region definitions are JSON in the format MapLibre Native's offline API
+// writes, so that this reads its databases. A zoom or a pixel ratio must be
+// `is_f64()`: a number written with a fraction or exponent, or an integer too
+// large for 64 bits.
 
 use geo_types::Geometry;
 use mln_style::error::Error;
@@ -109,8 +110,7 @@ impl OfflineGeometryRegionDefinition {
     }
 }
 
-/// The offline region definition types supported
-/// (`std::variant<OfflineTilePyramidRegionDefinition, OfflineGeometryRegionDefinition>`).
+/// The offline region definition types supported.
 #[derive(Clone, Debug, PartialEq)]
 pub enum OfflineRegionDefinition {
     TilePyramid(OfflineTilePyramidRegionDefinition),
@@ -130,7 +130,7 @@ impl From<OfflineGeometryRegionDefinition> for OfflineRegionDefinition {
 }
 
 impl OfflineRegionDefinition {
-    // The common members, for the C++ `std::visit([](auto& region) {...})`.
+    // The members both kinds of definition have.
 
     #[must_use]
     pub fn style_url(&self) -> &str {
@@ -180,14 +180,11 @@ impl OfflineRegionDefinition {
 pub(crate) fn decode_offline_region_definition(region: &[u8]) -> Result<OfflineRegionDefinition, Error> {
     let malformed = || Error::native("Malformed offline region definition");
 
-    // `doc.Parse<0>(region.c_str())` (stops at the first NUL byte).
-    let end = region.iter().position(|&b| b == 0).unwrap_or(region.len());
-    let doc: Option<Json> = serde_json::from_slice(&region[..end]).ok();
+    let doc: Option<Json> = serde_json::from_slice(region).ok();
     let Some(doc) = doc else {
         return Err(malformed());
     };
-    // `HasMember` on a non-object asserts in C++; a definition is always an
-    // object.
+    // A definition is always an object.
     let member = |name: &str| doc.as_object().and_then(|o| o.get(name));
     let is_double = |v: Option<&Json>| v.is_some_and(Json::is_f64);
 
@@ -218,8 +215,7 @@ pub(crate) fn decode_offline_region_definition(region: &[u8]) -> Result<OfflineR
 
     if let Some(bounds) = member("bounds") {
         // `bounds` is present but may be invalid when `geometry` is valid:
-        // C++ then reads the members of whatever it holds (undefined for a
-        // non-array); the port treats that as malformed.
+        // that is malformed too.
         let bounds = bounds.as_array().filter(|b| b.len() == 4).ok_or_else(malformed)?;
         let get = |i: usize| bounds[i].as_f64().unwrap_or_default();
         let latlng = |lat: f64, lon: f64| LatLng::new(lat, lon);
@@ -282,8 +278,8 @@ pub(crate) fn encode_offline_region_definition(region: &OfflineRegionDefinition)
     Json::Object(json).to_string()
 }
 
-/// Arbitrary binary region metadata. The contents are opaque to the mbgl
-/// implementation; it just stores and retrieves a BLOB.
+/// Arbitrary binary region metadata, which the database stores and returns
+/// as is.
 pub type OfflineRegionMetadata = Vec<u8>;
 
 /// A region is either inactive (not downloading, but previously-downloaded

@@ -1,10 +1,8 @@
-// The module is `type_` because `type` is a Rust keyword. The C++ constants
-// (`type::Number`, ...) are the enum variants (`Type::Number`, ...).
+// The module is `type_` because `type` is a Rust keyword.
 
 use std::fmt;
 
-/// The type of an expression's value, with the variants in the C++ variant's
-/// order.
+/// The type of an expression's value.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, mln_wire::Wire)]
 pub enum Type {
     Null,

@@ -8,8 +8,7 @@
 // The runner process (the parent) writes the run's arguments and its list
 // of tests to a work directory and starts n workers,
 // `<worker program> --render-test-worker <dir>`. The list is passed on
-// because the manifest lists the tests in `readdir` order (as C++ does),
-// which two processes need not see alike. A worker takes the first test
+// because the parent may have shuffled it. A worker takes the first test
 // that no worker has taken by creating `<dir>/claims/<index>` (only one
 // process can create it), runs the test as the sequential runner does
 // (`run_test`) and writes its result to `<dir>/results/<index>`, until every
@@ -231,7 +230,7 @@ pub(crate) fn run_worker(dir: &Path, factory: Option<ImplFactory>) -> i32 {
     };
     let arguments = &run.arguments;
 
-    // As runRenderTests prepares its run. The tests are the parent's.
+    // As `run_render_tests_with` prepares its run. The tests are the parent's.
     ProxyFileSource::set_offline(!arguments.online);
     let Some(manifest) = ManifestParser::parse_manifest(&arguments.manifest_path, arguments.test_filter.clone()) else {
         return 5;

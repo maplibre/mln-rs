@@ -991,7 +991,7 @@ impl SymbolLayout {
                             .map(|ring| ring.iter().map(|p| Point::new(f64::from(p.x), f64::from(p.y))).collect())
                             .collect();
                         // To a pixel, in tile units.
-                        let Ok(poi) = polylabel::polylabel(&rings, f64::from(EXTENT) / TILE_SIZE_D) else {
+                        let Some(poi) = polylabel::polylabel(&rings, f64::from(EXTENT) / TILE_SIZE_D) else {
                             continue;
                         };
                         let anchor = Anchor::new(poi.x as f32, poi.y as f32, 0.0, None);
@@ -1498,7 +1498,7 @@ impl SymbolLayout {
                         formatted_text.verticalize_punctuation();
                         // Vertical POI label placement is meant to be used
                         // for scripts that support vertical writing mode,
-                        // thus, default style::TextJustifyType::Left
+                        // thus, default TextJustifyType::Left
                         // justification is used. If Latin scripts would need
                         // to be supported, this should take into account
                         // other justifications.

@@ -32,7 +32,7 @@ fn parse_results() {
 
     let error = layer.feature(17154).err().unwrap();
     assert!(matches!(error, TileError::OutOfRange(_)));
-    assert_eq!(error.to_string(), "vector::_M_range_check: __n (which is 17154) >= this->size() (which is 17154)");
+    assert_eq!(error.to_string(), "index 17154 is out of range for 17154 elements");
 
     let feature = layer.feature(0).unwrap();
     assert_eq!(feature.get_type(), FeatureType::LineString);

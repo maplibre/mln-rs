@@ -1,12 +1,11 @@
 use std::ops::{BitAnd, BitOr, BitOrAssign};
 
 /// The render passes a layer draws in. A bitmask (`Opaque | Translucent` is a
-/// valid value), so a newtype rather than a Rust enum. The associated constants
-/// keep the C++ enumerator names.
+/// valid value), so a newtype rather than a Rust enum.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RenderPass(pub u8);
 
-#[expect(non_upper_case_globals, reason = "the bit flags keep the C++ enumerator names")]
+#[expect(non_upper_case_globals, reason = "the bit flags read as enum variants")]
 impl RenderPass {
     /// No pass.
     pub const None: RenderPass = RenderPass(0);

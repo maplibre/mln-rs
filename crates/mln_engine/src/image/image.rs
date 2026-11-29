@@ -9,8 +9,8 @@ pub(crate) enum ImageType {
     Jpeg,
 }
 
-/// The magic-byte dispatch of `mln::decodeImage`: the type of the image in
-/// `data`, if it is one of the three.
+/// The type of the image in `data` by its magic bytes, if it is one of the
+/// three.
 #[must_use]
 pub(crate) fn image_type(data: &[u8]) -> Option<ImageType> {
     let read_uint = |offset: usize| -> u32 {

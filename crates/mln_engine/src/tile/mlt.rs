@@ -409,7 +409,7 @@ impl Layer {
         })
     }
 
-    /// The geometry of feature `index`, scaled to `util::EXTENT`. Decoding
+    /// The geometry of feature `index`, scaled to [`EXTENT`]. Decoding
     /// closes polygon rings, which the tile stores without their closing
     /// vertex.
     fn geometry(&self, index: usize) -> Result<GeometryCollection, TileError> {
@@ -542,7 +542,7 @@ impl<'a> MltLayer<'a> {
         if index < self.len() {
             Ok(MltFeature { layer: self.0, index })
         } else {
-            Err(TileError::vector_range_check(index, self.len()))
+            Err(TileError::out_of_range(index, self.len()))
         }
     }
 

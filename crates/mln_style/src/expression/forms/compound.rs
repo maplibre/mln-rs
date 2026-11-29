@@ -12,7 +12,7 @@ use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::check_subtype;
 use crate::expression::value::Value;
 use crate::expression::{EvalResult, EvaluationContext, EvaluationResult, Expr, Node, Output, type_};
-use crate::feature::Value as MbglValue;
+use crate::feature::Value as FeatureValue;
 
 /// A call of a function with typed arguments.
 #[derive(Clone)]
@@ -65,10 +65,10 @@ impl CompoundExpression {
         &self.args
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
-        let mut serialized = vec![MbglValue::String(self.overload.name().to_owned())];
+    pub(crate) fn serialize(&self) -> FeatureValue {
+        let mut serialized = vec![FeatureValue::String(self.overload.name().to_owned())];
         serialized.extend(self.args.iter().map(Expr::serialize));
-        MbglValue::Array(serialized)
+        FeatureValue::Array(serialized)
     }
 
     pub(crate) fn eval_num(&self, cx: &EvaluationContext<'_>) -> EvalResult<f64> {

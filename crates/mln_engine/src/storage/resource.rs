@@ -125,7 +125,7 @@ pub enum TileFormat {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LoadingMethod(pub u8);
 
-#[expect(non_upper_case_globals, reason = "the bit flags keep MapLibre Native's names")]
+#[expect(non_upper_case_globals, reason = "the bit flags read as enum variants")]
 impl LoadingMethod {
     #[cfg(test)]
     pub(crate) const None: LoadingMethod = LoadingMethod(0b00);
@@ -137,7 +137,7 @@ impl LoadingMethod {
     pub const All: LoadingMethod = LoadingMethod(0b01 | 0b10);
 }
 
-/// `Resource`.
+/// A request for a resource: what to load, from where, and how.
 #[derive(Clone, Debug)]
 pub struct Resource {
     pub kind: Kind,

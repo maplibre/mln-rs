@@ -4,7 +4,7 @@ use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::{self, Type};
 use crate::expression::value::to_string;
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node};
-use crate::feature::{Value as MbglValue, ValueObject};
+use crate::feature::{Value as FeatureValue, ValueObject};
 
 const LOCALE_KEY: &str = "locale";
 const CURRENCY_KEY: &str = "currency";
@@ -56,10 +56,10 @@ pub(crate) struct NumberFormat {
     max_fraction_digits: Option<Expr>,
 }
 
-/// Truncates `d` to `u8` through `i32`, as C++ `static_cast<uint8_t>(double)`
-/// does on x86-64.
-fn static_cast_u8(d: f64) -> u8 {
-    (if d > -2_147_483_649.0 && d < 2_147_483_648.0 { d as i32 } else { i32::MIN }) as u8
+/// A fraction digit limit: truncated toward zero, and saturated to `u8`'s
+/// range (NaN is 0).
+fn fraction_digits(d: f64) -> u8 {
+    d as u8
 }
 
 impl NumberFormat {
@@ -146,12 +146,12 @@ impl NumberFormat {
 
         let mut evaluated_min_fraction_digits = None;
         if let Some(min) = &self.min_fraction_digits {
-            evaluated_min_fraction_digits = Some(static_cast_u8(min.eval_num(params)?));
+            evaluated_min_fraction_digits = Some(fraction_digits(min.eval_num(params)?));
         }
 
         let mut evaluated_max_fraction_digits = None;
         if let Some(max) = &self.max_fraction_digits {
-            evaluated_max_fraction_digits = Some(static_cast_u8(max.eval_num(params)?));
+            evaluated_max_fraction_digits = Some(fraction_digits(max.eval_num(params)?));
         }
 
         format_number(
@@ -175,7 +175,7 @@ impl NumberFormat {
         }
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
+    pub(crate) fn serialize(&self) -> FeatureValue {
         let mut options = ValueObject::new();
         if let Some(locale) = &self.locale {
             options.insert(LOCALE_KEY.to_owned(), locale.serialize());
@@ -192,10 +192,10 @@ impl NumberFormat {
         if let Some(max) = &self.max_fraction_digits {
             options.insert(MAX_FRACTION_DIGITS_KEY.to_owned(), max.serialize());
         }
-        MbglValue::Array(vec![
-            MbglValue::String("number-format".to_owned()),
+        FeatureValue::Array(vec![
+            FeatureValue::String("number-format".to_owned()),
             self.number.serialize(),
-            MbglValue::Object(options),
+            FeatureValue::Object(options),
         ])
     }
 }

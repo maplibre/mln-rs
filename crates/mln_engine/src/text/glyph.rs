@@ -45,7 +45,8 @@ impl GlyphIDType {
     }
 }
 
-/// `GLYPHS_PER_GLYPH_RANGE` etc. (`glyph_range.hpp`).
+/// The glyphs in a glyph PBF range, and the ranges of a font stack: all of
+/// them, and those that aren't entirely ideographs, which are drawn locally.
 #[cfg(any(test, feature = "sqlite"))]
 pub(crate) const GLYPHS_PER_GLYPH_RANGE: u32 = 256;
 #[cfg(any(test, feature = "sqlite"))]
@@ -62,7 +63,7 @@ pub struct GlyphRange {
 
 impl GlyphRange {
     /// The range `first..=second` of `type_`. The bounds are truncated to
-    /// `u16`, as in C++.
+    /// `u16`.
     #[must_use]
     pub fn new(first: u32, second: u32, type_: GlyphIDType) -> Self {
         GlyphRange { first: first as u16, second: second as u16, type_ }
@@ -83,8 +84,7 @@ impl Ord for GlyphRange {
 }
 
 /// A glyph: `code` (a BMP character in glyph PBFs, or a font's glyph index)
-/// and `type`; `hash` is the two read as one little-endian `char32_t`, which
-/// is what C++ compares.
+/// and `type`. Glyphs order by `hash`, the two as one `u32`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, mln_wire::Wire)]
 pub struct GlyphID {
     pub code: u16,
@@ -117,7 +117,7 @@ impl GlyphID {
         GlyphID { code: index, type_ }
     }
 
-    /// The `hash` member of the union (x86-64 / arm64 are little endian).
+    /// The type in the high 16 bits and the code in the low ones.
     #[must_use]
     pub(crate) fn hash(self) -> u32 {
         (u32::from(self.type_.id()) << 16) | u32::from(self.code)
@@ -173,7 +173,7 @@ pub struct GlyphMetrics {
     pub is_double_resolution: bool,
 }
 
-/// `Glyph`.
+/// A glyph's bitmap and metrics.
 #[derive(Clone, PartialEq, Debug, Default, mln_wire::Wire)]
 pub struct Glyph {
     pub id: GlyphID,

@@ -1,5 +1,4 @@
-// Note the central quirk, kept on purpose: Color stores a *premultiplied*
-// color, all four channels 0..1. `parse` premultiplies; `to_array` /
+// Color stores a *premultiplied* color, all four channels 0..1. `parse` premultiplies; `to_array` /
 // `stringify` un-premultiply back to 0..255 channels (with alpha rounded to
 // two decimals). A color outside sRGB is clipped to it channel by channel, and
 // keeps its unclipped red, green and blue for interpolation, as the style
@@ -334,7 +333,7 @@ impl Color {
     }
 
     /// Internal constructor without range asserts (interpolation can
-    /// transiently leave 0..1 in the same way the C++ aggregate init does).
+    /// transiently leave 0..1).
     #[must_use]
     pub const fn new_unchecked(r: f32, g: f32, b: f32, a: f32) -> Self {
         Color { r, g, b, a, straight: None }
@@ -384,8 +383,8 @@ impl Color {
     }
 
     /// Parse a CSS color string as the style spec does, returning a
-    /// premultiplied Color. Unlike the C++ core, it keeps the channels'
-    /// precision rather than rounding them to 8 bits.
+    /// premultiplied Color. It keeps the channels' precision rather than
+    /// rounding them to 8 bits.
     #[must_use]
     pub fn parse(s: &str) -> Option<Color> {
         let (rgb, alpha) = css::parse(s)?;
@@ -429,7 +428,7 @@ impl Color {
         }
     }
 
-    /// Port-only: `to_array` in double precision and without rounding alpha.
+    /// `to_array` in double precision and without rounding alpha.
     fn exact_array(&self) -> [f64; 4] {
         let a = f64::from(self.a);
         let channel = |c: f32| (f64::from(c) / a * 255.0).clamp(0.0, 255.0);
@@ -465,12 +464,12 @@ impl Color {
     /// Emit as an rgba expression array for expression serialization (avoids
     /// "Bare objects invalid" parse errors in expression round trips).
     ///
-    /// Port-only: when the C++ values (`to_array`) don't make this color
-    /// again (the "rgba" expression premultiplies them back), it writes
-    /// values that do. `to_array` divides in float, so a serialized layer
-    /// could parse back to slightly other colors, and a tile worker in
-    /// another wasm instance, which gets its layers that way, would write
-    /// other colors into its buckets.
+    /// It writes the `to_array` values when they make this color again (the
+    /// "rgba" expression premultiplies them back), and otherwise values that
+    /// do. `to_array` divides in float, so a serialized layer could parse
+    /// back to slightly other colors, and a tile worker in another wasm
+    /// instance, which gets its layers that way, would write other colors
+    /// into its buckets.
     #[must_use]
     pub fn serialize(&self) -> Value {
         let mut array = self.to_array();

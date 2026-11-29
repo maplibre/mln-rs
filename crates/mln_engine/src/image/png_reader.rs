@@ -1,13 +1,12 @@
-// libpng is replaced by the `png` crate, configured to produce the same
-// pixels as the C++ transform chain:
+// The `png` crate decodes to straight RGBA8:
 //
-//   png_set_expand (palette, gray < 8 bit, tRNS)  -> Transformations::EXPAND
-//   png_set_strip_16 (keep the high byte)          -> Transformations::STRIP_16
-//   png_set_gray_to_rgb                            -> done below
-//   png_set_add_alpha(0xff, PNG_FILLER_AFTER)      -> done below
+//   palette, gray < 8 bit, tRNS  -> expanded (Transformations::EXPAND)
+//   16-bit channels              -> their high byte (Transformations::STRIP_16)
+//   gray                         -> RGB, done below
+//   no alpha                     -> opaque alpha, done below
 //
-// Neither applies gamma, sRGB or ICC profile conversions (libpng only does when
-// asked). Interlaced images are deinterlaced by both.
+// No gamma, sRGB or ICC profile conversion applies. Interlaced images are
+// deinterlaced.
 
 use mln_style::bitmap::{PremultipliedImage, UnassociatedImage};
 use mln_style::error::Error;

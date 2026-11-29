@@ -51,7 +51,7 @@ pub struct Impl {
 }
 
 impl PartialEq for Impl {
-    /// Image impls compare by id, as in C++.
+    /// Image impls compare by id, the key a style holds them by.
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
     }

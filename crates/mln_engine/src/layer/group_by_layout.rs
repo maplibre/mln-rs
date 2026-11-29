@@ -1,9 +1,8 @@
-// Deviation: C++ groups into an `unordered_map` keyed by `LayoutGroupKey`
-// and the worker iterates it in hash order; the port keeps the groups in
-// the order their first layer appears. Groups are independent (one bucket
-// each); only the feature index's sort indices, used by queries, follow
-// the group order. Filters key the groups by their expressions, so layers
-// with equal filters share a bucket whether or not they share the filter.
+// Groups keep the order their first layer appears in. Groups are
+// independent (one bucket each); only the feature index's sort indices, used
+// by queries, follow the group order. Filters key the groups by their
+// expressions, so layers with equal filters share a bucket whether or not
+// they share the filter.
 
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -122,7 +121,6 @@ pub(crate) fn group_layers(layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> GroupMap
         let key = create_group_key(&layer.shared_style());
         let mut candidate = first.get(&key.hash).copied();
         let mut last = None;
-        // libstdc++ compares the new key against the stored one.
         while let Some(index) = candidate
             && key != group_map[index].0
         {

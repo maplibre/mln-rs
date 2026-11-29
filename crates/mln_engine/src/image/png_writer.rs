@@ -1,6 +1,5 @@
-// Encodes PNGs without a PNG library, exactly like C++: unpremultiply, one
-// IDAT chunk with filter type 0 on every scanline, zlib-compressed by
-// `util::compress`.
+// Encodes PNGs without a PNG library: unpremultiply, one IDAT chunk with
+// filter type 0 on every scanline, zlib-compressed by `compress`.
 
 use mln_style::bitmap::PremultipliedImage;
 
@@ -51,8 +50,7 @@ pub fn encode_png(pre: &PremultipliedImage) -> Vec<u8> {
         idat.push(0); // filter type 0
         idat.extend_from_slice(&src.data[y * stride..(y + 1) * stride]);
     }
-    // C++ throws "failed to initialize deflate" if zlib cannot start; an
-    // in-memory flate2 encoder cannot fail.
+    // An in-memory flate2 encoder cannot fail.
     let idat = compress(&idat).expect("in-memory deflate");
 
     // Assemble the PNG.

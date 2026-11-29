@@ -463,12 +463,7 @@ impl OfflineDatabase {
         Ok(())
     }
 
-    // Schema version 4 was WAL journal + NORMAL sync. It was reverted during
-    // pre-release development and the migration was removed entirely to
-    // avoid potential conflicts from quickly (and needlessly) switching
-    // journal and sync modes.
-    //
-    // See: https://github.com/mapbox/mapbox-gl-native/pull/6320
+    // No released database has schema version 4, so nothing migrates to it.
 
     fn migrate_to_version5(&mut self) -> DbResult<()> {
         self.check_flags()?;
@@ -947,9 +942,7 @@ impl OfflineDatabase {
         })();
 
         match result {
-            // `catch (const std::runtime_error& ex)`: everything but the
-            // logic errors, which propagate (side stays attached).
-            Err(e) if !matches!(e, DatabaseError::Logic(_)) => {
+            Err(e) => {
                 exec(self.get_db()?, "DETACH DATABASE side")?;
                 log::error!(target: log_target::DATABASE, "{e}");
                 Err(e)

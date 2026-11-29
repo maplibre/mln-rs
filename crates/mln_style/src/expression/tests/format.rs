@@ -1,6 +1,6 @@
 use crate::conversion::Convertible;
 use crate::expression::parse::ParsingContext;
-use crate::expression::value::{Value, to_mbgl_value};
+use crate::expression::value::{Value, to_feature_value};
 use crate::expression::{EvaluationContext, Functions};
 use crate::types::VerticalAlign;
 
@@ -24,6 +24,6 @@ fn vertical_align_applies_to_text_and_image_sections_and_round_trips() {
     assert_eq!(aligns, [Some(VerticalAlign::Top), Some(VerticalAlign::Center), None]);
 
     // A formatted value serializes as the expression that makes it.
-    let serialized = to_mbgl_value(&value);
+    let serialized = to_feature_value(&value);
     assert_eq!(evaluate(&Convertible::from(&serialized)), value);
 }

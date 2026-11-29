@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::conversion::{Convertible, get_json_type};
 use crate::expression::parse::{Bindings, ParseResult, ParsingContext};
 use crate::expression::{Expr, Node, SharedExpr};
-use crate::feature::Value as MbglValue;
+use crate::feature::Value as FeatureValue;
 
 /// `["let", name, value, ..., result]`.
 #[derive(Clone, PartialEq, mln_wire::Wire)]
@@ -66,14 +66,14 @@ impl Let {
         visit(&self.result);
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
-        let mut serialized = vec![MbglValue::String("let".to_owned())];
+    pub(crate) fn serialize(&self) -> FeatureValue {
+        let mut serialized = vec![FeatureValue::String("let".to_owned())];
         for (name, value) in &self.bindings {
-            serialized.push(MbglValue::String(name.clone()));
+            serialized.push(FeatureValue::String(name.clone()));
             serialized.push(value.serialize());
         }
         serialized.push(self.result.serialize());
-        MbglValue::Array(serialized)
+        FeatureValue::Array(serialized)
     }
 }
 
@@ -116,7 +116,7 @@ impl Var {
         Some(Expr::new(Node::Var(Box::new(Var { name, value: binding_value }))))
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
-        MbglValue::Array(vec![MbglValue::String("var".to_owned()), MbglValue::String(self.name.clone())])
+    pub(crate) fn serialize(&self) -> FeatureValue {
+        FeatureValue::Array(vec![FeatureValue::String("var".to_owned()), FeatureValue::String(self.name.clone())])
     }
 }

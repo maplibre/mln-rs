@@ -78,8 +78,8 @@ fn wait_to_release<T: Send + 'static>(completion: Result<Completion<T>, Error>) 
 }
 
 /// A render session's graphics work, which runs on the runner's thread
-/// ([`Driver::CallerThread`]) while it waits, as the maps of C++'s runner
-/// render on its thread: no two maps' frames ever render at once.
+/// ([`Driver::CallerThread`]) while it waits, so that no two maps' frames
+/// ever render at once.
 struct Driven {
     work: DriverWork,
     /// Whether the session has work for this thread.
@@ -158,8 +158,8 @@ fn stopped(error: &Error) -> bool {
     error.kind == ErrorKind::Native && error.message.contains("stopped after a panic")
 }
 
-/// An error of a command that C++ would throw and the runner doesn't catch.
-fn exception(error: &Error) -> MapError {
+/// An error of a command, which errors the test.
+fn command_error(error: &Error) -> MapError {
     if stopped(error) {
         // The runner drops a map whose test panicked.
         panic!("{}", error.message);
@@ -167,11 +167,11 @@ fn exception(error: &Error) -> MapError {
     MapError::Exception(error.message.clone())
 }
 
-/// A style conversion's error, or one the runner doesn't catch.
-fn conversion_or_exception(error: &Error) -> MapError {
+/// A style conversion's error, or another error of a command.
+fn conversion_or_command_error(error: &Error) -> MapError {
     match error.kind {
         ErrorKind::InvalidArgument => MapError::Conversion(error.message.clone()),
-        _ => exception(error),
+        _ => command_error(error),
     }
 }
 
@@ -304,7 +304,7 @@ impl Impl {
     /// The style's default camera, as its loaded document gives it.
     fn style_camera(&mut self) -> Result<CameraOptions, MapError> {
         let root = |name: &str| -> Result<Option<serde_json::Value>, MapError> {
-            let json = self.driven.wait(self.map.style_root_property(name)).map_err(|e| exception(&e))?;
+            let json = self.driven.wait(self.map.style_root_property(name)).map_err(|e| command_error(&e))?;
             Ok(json.and_then(|json| serde_json::from_str(&json).ok()))
         };
         // A missing or invalid member is its default, as the style parser
@@ -330,11 +330,12 @@ impl Impl {
 
     /// Changes the map's tile settings.
     fn set_tile(&mut self, options: TileOptions) -> Result<(), MapError> {
-        self.driven.wait(self.map.set_tile_options(options)).map(drop).map_err(|e| exception(&e))
+        self.driven.wait(self.map.set_tile_options(options)).map(drop).map_err(|e| command_error(&e))
     }
 
-    /// Renders a still image first, as C++ does before it reaches the
-    /// renderer for feature state: `false` when the image fails.
+    /// Renders a still image first, so that the renderer has the features
+    /// whose state an operation reads or changes: `false` when the image
+    /// fails.
     fn rendered(&mut self) -> bool {
         self.render().is_ok()
     }
@@ -376,18 +377,18 @@ fn selector(source_id: &str, source_layer: Option<&str>, feature_id: Option<&str
 
 impl TestRunnerImpl for Impl {
     fn reset_context(&mut self, metadata: &TestMetadata) -> Result<(), MapError> {
-        self.driven.wait(self.session.clear_data()).map_err(|e| exception(&e))?;
+        self.driven.wait(self.session.clear_data()).map_err(|e| command_error(&e))?;
         let extent = LogicalExtent { size: metadata.size, scale_factor: f64::from(self.pixel_ratio) };
-        self.driven.wait(self.session.resize(extent)).map_err(|e| exception(&e))?;
+        self.driven.wait(self.session.resize(extent)).map_err(|e| command_error(&e))?;
         let mode = ProjectionMode::default()
             .with_axonometric(metadata.axonometric)
             .with_x_skew(metadata.x_skew)
             .with_y_skew(metadata.y_skew);
-        self.driven.wait(self.map.set_projection_mode(mode)).map_err(|e| exception(&e))?;
+        self.driven.wait(self.map.set_projection_mode(mode)).map_err(|e| command_error(&e))?;
         // A test that unclamps the center leaves the map to the next one.
         let viewport = ViewportOptions { center_clamped_to_ground: Some(true), ..Default::default() };
-        self.driven.wait(self.map.set_viewport_options(viewport)).map_err(|e| exception(&e))?;
-        // The operations after the load see the parsed style, as in C++.
+        self.driven.wait(self.map.set_viewport_options(viewport)).map_err(|e| command_error(&e))?;
+        // The operations after the load see the parsed style.
         let loaded = self.driven.wait(self.map.set_style_json(metadata.document_json.clone()));
         self.style_loaded(loaded);
         Ok(())
@@ -431,8 +432,10 @@ impl TestRunnerImpl for Impl {
         camera: &CameraOptions,
         zoom: u8,
     ) -> Result<Vec<crate::runner::TileId>, MapError> {
-        let bounds =
-            self.driven.wait(self.map.lat_lng_bounds_for_camera(engine_camera(camera))).map_err(|e| exception(&e))?;
+        let bounds = self
+            .driven
+            .wait(self.map.lat_lng_bounds_for_camera(engine_camera(camera)))
+            .map_err(|e| command_error(&e))?;
         Ok(mln_engine::tile_store::tile_cover::tile_cover_bounds(&bounds, zoom)
             .into_iter()
             .map(|id| crate::runner::TileId { z: id.canonical.z, x: id.canonical.x, y: id.canonical.y, wrap: id.wrap })
@@ -442,7 +445,7 @@ impl TestRunnerImpl for Impl {
     fn jump_to(&mut self, camera: &CameraOptions) -> Result<(), MapError> {
         let update =
             CameraUpdate { mode: CameraUpdateMode::Jump, camera: engine_camera(camera), ..CameraUpdate::default() };
-        self.driven.wait(self.map.update_camera(update)).map(drop).map_err(|e| exception(&e))
+        self.driven.wait(self.map.update_camera(update)).map(drop).map_err(|e| command_error(&e))
     }
 
     fn load_style_json(&mut self, json: &str) -> Result<(), MapError> {
@@ -462,7 +465,7 @@ impl TestRunnerImpl for Impl {
             Ok(_) => Ok(()),
             Err(error) if error.kind == ErrorKind::NotFound => Err(MapError::LayerNotFound),
             // The runner ignores a value that doesn't fit the property.
-            Err(error) => Err(conversion_or_exception(&error)),
+            Err(error) => Err(conversion_or_command_error(&error)),
         }
     }
 
@@ -471,21 +474,24 @@ impl TestRunnerImpl for Impl {
             match self.driven.wait(self.map.set_style_layer_property(layer, name, zoom.to_string())) {
                 Ok(_) => {}
                 Err(error) if error.kind == ErrorKind::NotFound => return Err(MapError::LayerNotFound),
-                Err(error) => return Err(conversion_or_exception(&error)),
+                Err(error) => return Err(conversion_or_command_error(&error)),
             }
         }
         Ok(())
     }
 
     fn add_layer(&mut self, json: &str) -> Result<(), MapError> {
-        self.driven.wait(self.map.add_style_layer_json(json, None)).map(drop).map_err(|e| conversion_or_exception(&e))
+        self.driven
+            .wait(self.map.add_style_layer_json(json, None))
+            .map(drop)
+            .map_err(|e| conversion_or_command_error(&e))
     }
 
     fn remove_layer(&mut self, id: &str) -> Result<bool, MapError> {
         match self.driven.wait(self.map.remove_style_layer(id)) {
             Ok(_) => Ok(true),
             Err(error) if error.kind == ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(exception(&error)),
+            Err(error) => Err(command_error(&error)),
         }
     }
 
@@ -493,7 +499,7 @@ impl TestRunnerImpl for Impl {
         match self.driven.wait(self.map.set_style_layer_property(layer, "filter", filter.to_string())) {
             Ok(_) => Ok(()),
             Err(error) if error.kind == ErrorKind::NotFound => Err(MapError::LayerNotFound),
-            Err(error) => Err(conversion_or_exception(&error)),
+            Err(error) => Err(conversion_or_command_error(&error)),
         }
     }
 
@@ -501,7 +507,7 @@ impl TestRunnerImpl for Impl {
         self.driven
             .wait(self.map.set_global_state_property(name, value.to_string()))
             .map(drop)
-            .map_err(|e| exception(&e))
+            .map_err(|e| command_error(&e))
     }
 
     fn set_feature_state(
@@ -519,7 +525,7 @@ impl TestRunnerImpl for Impl {
         match self.driven.wait(self.map.set_feature_state(&selector, state)) {
             Ok(_) => Ok(true),
             Err(error) if error.kind == ErrorKind::InvalidArgument => Ok(false),
-            Err(error) => Err(exception(&error)),
+            Err(error) => Err(command_error(&error)),
         }
     }
 
@@ -536,7 +542,7 @@ impl TestRunnerImpl for Impl {
         match self.driven.wait(self.map.feature_state(&selector)) {
             Ok(_) => Ok(true),
             Err(error) if error.kind == ErrorKind::InvalidArgument => Ok(false),
-            Err(error) => Err(exception(&error)),
+            Err(error) => Err(command_error(&error)),
         }
     }
 
@@ -557,7 +563,7 @@ impl TestRunnerImpl for Impl {
         match self.driven.wait(self.map.remove_feature_state(&selector)) {
             Ok(_) => Ok(true),
             Err(error) if error.kind == ErrorKind::InvalidArgument => Ok(false),
-            Err(error) => Err(exception(&error)),
+            Err(error) => Err(command_error(&error)),
         }
     }
 
@@ -582,7 +588,7 @@ impl TestRunnerImpl for Impl {
             QueryGeometry::Point(point) => RenderedQueryGeometry::Point(*point),
             QueryGeometry::Box(screen_box) => RenderedQueryGeometry::Box { min: screen_box.min, max: screen_box.max },
         };
-        self.driven.wait(self.session.query_rendered_features(geometry, options)).map_err(|e| exception(&e))
+        self.driven.wait(self.session.query_rendered_features(geometry, options)).map_err(|e| command_error(&e))
     }
 
     fn set_tile_lod_min_radius(&mut self, value: f64) -> Result<(), MapError> {
@@ -593,7 +599,7 @@ impl TestRunnerImpl for Impl {
         self.set_tile(TileOptions { lod_scale: Some(value), ..Default::default() })
     }
 
-    /// The runner gives the threshold in radians, as C++ takes it.
+    /// The tests give the threshold in radians.
     fn set_tile_lod_pitch_threshold(&mut self, value: f64) -> Result<(), MapError> {
         self.set_tile(TileOptions { lod_pitch_threshold: Some(mln_style::math::rad2deg(value)), ..Default::default() })
     }
@@ -614,36 +620,38 @@ impl TestRunnerImpl for Impl {
         self.driven
             .wait(self.map.set_style_root_property("light", json))
             .map(drop)
-            .map_err(|e| conversion_or_exception(&e))
+            .map_err(|e| conversion_or_command_error(&e))
     }
 
     fn set_terrain(&mut self, json: &str) -> Result<(), MapError> {
         self.driven.wait(self.map.set_style_root_property("terrain", json)).map(drop).map_err(|e| match e.kind {
             ErrorKind::Unsupported => MapError::Unsupported(e.message),
-            _ => conversion_or_exception(&e),
+            _ => conversion_or_command_error(&e),
         })
     }
 
     fn set_center_clamped_to_ground(&mut self, clamped: bool) -> Result<(), MapError> {
         let viewport = ViewportOptions { center_clamped_to_ground: Some(clamped), ..Default::default() };
-        self.driven.wait(self.map.set_viewport_options(viewport)).map(drop).map_err(|e| exception(&e))
+        self.driven.wait(self.map.set_viewport_options(viewport)).map(drop).map_err(|e| command_error(&e))
     }
 
     fn add_source(&mut self, id: &str, json: &str) -> Result<(), MapError> {
-        self.driven.wait(self.map.add_style_source_json(id, json)).map(drop).map_err(|e| conversion_or_exception(&e))
+        self.driven
+            .wait(self.map.add_style_source_json(id, json))
+            .map(drop)
+            .map_err(|e| conversion_or_command_error(&e))
     }
 
     fn remove_source(&mut self, id: &str) -> Result<bool, MapError> {
         match self.driven.wait(self.map.remove_style_source(id)) {
             Ok(_) => Ok(true),
             Err(error) if matches!(error.kind, ErrorKind::NotFound | ErrorKind::InvalidState) => Ok(false),
-            Err(error) => Err(exception(&error)),
+            Err(error) => Err(command_error(&error)),
         }
     }
 
     fn add_image(&mut self, name: &str, image_path: &str, pixel_ratio: f32, sdf: bool) -> Result<(), MapError> {
-        // C++ requests "mapbox://render-tests/" + imagePath from the
-        // runner's file source.
+        // The suite's images load through the runner's file source.
         let (sender, responses) = mpsc::channel();
         let _request = self.file_source.request(
             &Resource::image(&format!("mapbox://render-tests/{image_path}")),
@@ -654,8 +662,7 @@ impl TestRunnerImpl for Impl {
         let Some(bytes) = watchdog::recv(&responses).flatten() else {
             return Err(MapError::LoadFailed);
         };
-        // C++ `decodeImage` and the `style::Image` constructor throw (not
-        // caught by the runner).
+        // An image that doesn't decode or isn't valid errors the test.
         let image = mln_engine::image::decode_image(&bytes).map_err(|e| MapError::Exception(e.to_string()))?;
         let image = mln_style::image::Impl::new(
             name.to_string(),
@@ -669,14 +676,14 @@ impl TestRunnerImpl for Impl {
             None,
         )
         .map_err(|e| MapError::Exception(e.to_string()))?;
-        self.driven.wait(self.map.set_style_image(image)).map(drop).map_err(|e| exception(&e))
+        self.driven.wait(self.map.set_style_image(image)).map(drop).map_err(|e| command_error(&e))
     }
 
     fn remove_image(&mut self, name: &str) -> Result<(), MapError> {
         match self.driven.wait(self.map.remove_style_image(name)) {
             Ok(_) => Ok(()),
             Err(error) if error.kind == ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(exception(&error)),
+            Err(error) => Err(command_error(&error)),
         }
     }
 

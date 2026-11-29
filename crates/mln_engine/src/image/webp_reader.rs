@@ -1,7 +1,5 @@
-// libwebp (`WebPGetInfo` + `WebPDecodeRGBAInto`) is replaced by the
-// `image-webp` crate: lossless (VP8L) images
-// decode to the same pixels; lossy (VP8) images use its bilinear ("fancy")
-// chroma upsampling, which libwebp also uses by default.
+// The `image-webp` crate decodes. Lossy (VP8) images use its bilinear
+// ("fancy") chroma upsampling.
 
 use std::io::Cursor;
 
@@ -12,7 +10,7 @@ use crate::image::premultiply::premultiply;
 use crate::log_target;
 
 /// Decodes WebP `data`. Logs a warning and returns an empty image when the
-/// data can't be decoded, as C++ does.
+/// data can't be decoded.
 #[must_use]
 pub(crate) fn decode_webp(data: &[u8]) -> PremultipliedImage {
     let Ok(mut decoder) = image_webp::WebPDecoder::new(Cursor::new(data)) else {

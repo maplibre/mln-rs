@@ -219,8 +219,7 @@ impl Map {
             feature_state: FeatureStateStore::default(),
             camera_mutated: false,
             tile: TileSettings {
-                // util::DEFAULT_PREFETCH_ZOOM_DELTA
-                prefetch_zoom_delta: 4,
+                prefetch_zoom_delta: mln_style::constants::DEFAULT_PREFETCH_ZOOM_DELTA,
                 lod_min_radius: 3.0,
                 lod_scale: 1.0,
                 lod_pitch_threshold: 60.0,
@@ -1701,8 +1700,6 @@ fn changed_sources(before: &Style, after: &Style) -> Vec<String> {
         .collect()
 }
 
-// gtests-core: the free function `cameraForLatLngs(latLngs, transform,
-// padding)` of map.cpp (Map::cameraForLatLngs and MapProjection use it).
 /// The center and zoom that fit `lat_lngs`, as `transform` shows them,
 /// inside the view inset by `padding` and `margin`, for a camera with
 /// `padding`, at a zoom no higher than `max_zoom` or the transform's limit.
@@ -1748,7 +1745,7 @@ fn camera_for_lat_lngs_on_screen(
     let mut sw_pixel = ScreenCoordinate::new(f64::INFINITY, f64::INFINITY);
     for lat_lng in lat_lngs {
         let pixel = transform.lat_lng_to_screen_coordinate(lat_lng);
-        // std::min / std::max
+        // A NaN pixel moves neither corner.
         sw_pixel.x = if pixel.x < sw_pixel.x { pixel.x } else { sw_pixel.x };
         ne_pixel.x = if ne_pixel.x < pixel.x { pixel.x } else { ne_pixel.x };
         sw_pixel.y = if pixel.y < sw_pixel.y { pixel.y } else { sw_pixel.y };

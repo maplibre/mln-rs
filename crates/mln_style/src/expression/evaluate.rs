@@ -7,9 +7,9 @@ use crate::collections::VecSet;
 use crate::expression::Expr;
 use crate::expression::forms::image::UnavailableImages;
 use crate::expression::type_::Type;
-use crate::expression::value::{Value, from_mbgl_value, type_of};
+use crate::expression::value::{Value, type_of};
 use crate::feature::geojson_feature::GeoJSONFeature;
-use crate::feature::{Feature, FeatureState, GeometryTileFeature, Value as MbglValue, ValueObject};
+use crate::feature::{Feature, FeatureState, GeometryTileFeature, Value as FeatureValue, ValueObject};
 use crate::font_face::FontCoverage;
 use crate::tile_id::CanonicalTileID;
 
@@ -62,7 +62,7 @@ pub type EvaluationResult = Result<Value, EvaluationError>;
 #[derive(Clone, Copy, Default)]
 pub struct EvaluationContext<'a> {
     pub zoom: Option<f32>,
-    pub accumulated: Option<&'a MbglValue>,
+    pub accumulated: Option<&'a FeatureValue>,
     pub feature: Option<&'a dyn GeometryTileFeature>,
     pub color_ramp_parameter: Option<f64>,
     pub elevation: Option<f32>,
@@ -99,7 +99,7 @@ impl<'a> EvaluationContext<'a> {
 
     #[must_use]
     pub(crate) fn from_accumulated(
-        accumulated: Option<&'a MbglValue>,
+        accumulated: Option<&'a FeatureValue>,
         feature: Option<&'a dyn GeometryTileFeature>,
     ) -> Self {
         EvaluationContext { accumulated, feature, ..Default::default() }
@@ -184,7 +184,7 @@ pub(crate) fn evaluate_feature(
     e.evaluate(&EvaluationContext::with_color_ramp(zoom, Some(&f), color_ramp_parameter))
 }
 
-pub fn evaluate_accumulated(e: &Expr, accumulated: Option<&MbglValue>, feature: &Feature<f64>) -> EvaluationResult {
+pub fn evaluate_accumulated(e: &Expr, accumulated: Option<&FeatureValue>, feature: &Feature<f64>) -> EvaluationResult {
     let f = GeoJSONFeature::new(feature);
     e.evaluate(&EvaluationContext::from_accumulated(accumulated, Some(&f)))
 }
@@ -213,10 +213,4 @@ pub fn with_geojson_feature<R>(
         None => GeoJSONFeature::new(feature),
     };
     f(&EvaluationContext { feature: Some(&view), ..params })
-}
-
-/// Converts a feature value to an expression value, for the feature
-/// accessors.
-pub(crate) fn mbgl_to_expression_value(v: &MbglValue) -> Value {
-    from_mbgl_value(v)
 }

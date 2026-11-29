@@ -1,8 +1,6 @@
 use crate::interpolate::Interpolate;
 
-// Could be made a template class if needed
-// template <size_t Period>
-// size_t period() const noexcept { return Period; }
+/// An angle in degrees, wrapped into 0..360.
 #[derive(Clone, Copy, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct Rotation {
     angle: f64,

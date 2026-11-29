@@ -6,12 +6,12 @@ use crate::expression::stops::{Stops, get_covering_stops};
 use crate::expression::type_::{self, Type};
 use crate::expression::value::{Value, type_of};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, EvaluationResult, Expr, Node};
-use crate::feature::Value as MbglValue;
+use crate::feature::Value as FeatureValue;
 use crate::padding::Padding;
 use crate::range::Range;
 use crate::types::VariableAnchorOffsetCollection;
 
-/// The `T` of `InterpolateImpl<T>`.
+/// The type of an interpolation's outputs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, mln_wire::Wire)]
 enum InterpolateOutput {
     Number,
@@ -51,7 +51,7 @@ fn interpolate_float(a: f32, b: f32, t: f64) -> f32 {
     (f64::from(a) * (1.0 - t) + f64::from(b) * t) as f32
 }
 
-/// The generic `Interpolator<double>`.
+/// Linear interpolation from `a` to `b`.
 fn interpolate_double(a: f64, b: f64, t: f64) -> f64 {
     a * (1.0 - t) + b * t
 }
@@ -210,17 +210,14 @@ impl Interpolate {
                 Value::ProjectionDefinition(crate::interpolate::interpolate(a, b, t))
             }
             (Value::VariableAnchorOffsetCollection(a), Value::VariableAnchorOffsetCollection(b)) => {
-                // Interpolator<VariableAnchorOffsetCollection> only has a
-                // float overload. It throws std::runtime_error on mismatched
-                // collections, which propagates out of evaluate() in C++.
-                // Here it is an evaluation error.
+                // The offsets are f32. Collections whose anchors differ fail
+                // to evaluate.
                 match VariableAnchorOffsetCollection::interpolate(a, b, t as f32) {
                     Ok(v) => Value::VariableAnchorOffsetCollection(v),
                     Err(e) => return Err(EvaluationError::new(e)),
                 }
             }
             (Value::Array(a), Value::Array(b)) => {
-                // Interpolator<std::vector<Value>>
                 debug_assert_eq!(a.len(), b.len());
                 if a.is_empty() {
                     return Ok(Value::Array(Vec::new()));
@@ -239,42 +236,41 @@ impl Interpolate {
         })
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
-        let mut serialized = vec![MbglValue::String(self.get_operator().to_owned())];
+    pub(crate) fn serialize(&self) -> FeatureValue {
+        let mut serialized = vec![FeatureValue::String(self.get_operator().to_owned())];
 
         match &self.interpolator {
             Interpolator::Exponential(exponential) => {
                 if exponential.base == 1.0 {
-                    serialized.push(MbglValue::Array(vec![MbglValue::String("linear".to_owned())]));
+                    serialized.push(FeatureValue::Array(vec![FeatureValue::String("linear".to_owned())]));
                 } else {
-                    serialized.push(MbglValue::Array(vec![
-                        MbglValue::String("exponential".to_owned()),
-                        MbglValue::Double(exponential.base),
+                    serialized.push(FeatureValue::Array(vec![
+                        FeatureValue::String("exponential".to_owned()),
+                        FeatureValue::Double(exponential.base),
                     ]));
                 }
             }
             Interpolator::CubicBezier(cubic_bezier) => {
-                // `ub.getP1()`, `ub.getP2()` in C++ (see `control_points`).
                 let [x1, y1, x2, y2] = cubic_bezier.control_points();
-                serialized.push(MbglValue::Array(vec![
-                    MbglValue::String("cubic-bezier".to_owned()),
-                    MbglValue::Double(x1),
-                    MbglValue::Double(y1),
-                    MbglValue::Double(x2),
-                    MbglValue::Double(y2),
+                serialized.push(FeatureValue::Array(vec![
+                    FeatureValue::String("cubic-bezier".to_owned()),
+                    FeatureValue::Double(x1),
+                    FeatureValue::Double(y1),
+                    FeatureValue::Double(x2),
+                    FeatureValue::Double(y2),
                 ]));
             }
         }
         serialized.push(self.input.serialize());
         for (k, v) in self.stops.iter() {
-            serialized.push(MbglValue::Double(k));
+            serialized.push(FeatureValue::Double(k));
             serialized.push(v.serialize());
         }
-        MbglValue::Array(serialized)
+        FeatureValue::Array(serialized)
     }
 }
 
-/// The label of an interpolate/step stop (`toValue` of a JSON number).
+/// The label of an interpolate/step stop: a number.
 pub(crate) fn parse_stop_label(value: &Convertible<'_>) -> Option<f64> {
     value.to_double()
 }

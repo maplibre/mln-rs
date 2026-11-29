@@ -48,7 +48,7 @@ fn stringify_filter(json: &str) -> String {
     assert_eq!(error.message, "");
 
     let value = filter.unwrap().serialize();
-    crate::expression::value::stringify(&crate::expression::value::from_mbgl_value(&value))
+    crate::expression::value::stringify(&crate::expression::value::from_feature_value(&value))
 }
 
 fn s(v: &str) -> Value {

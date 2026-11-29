@@ -138,12 +138,12 @@ fn is_constant(expression: &Expr) -> bool {
     let mut children_constant = true;
     expression.each_child(&mut |child| {
         // We can _almost_ assume that if `expressions` children are constant,
-        // they would already have been evaluated to Literal values when they
+        // they would already have been evaluated to literals when they
         // were parsed. Type annotations are the exception, because they might
         // have been inferred and added after a child was parsed.
 
-        // So we recurse into isConstant() for the children of type
-        // annotations, but otherwise simply check whether they are Literals.
+        // So we recurse into `is_constant` for the children of type
+        // annotations, but otherwise simply check whether they are literals.
         if is_type_annotation {
             children_constant = children_constant && is_constant(child);
         } else {
@@ -300,8 +300,7 @@ impl ParsingContext {
         parsed
     }
 
-    /// Parse a child expression. For use by individual `Expression::parse()`
-    /// methods.
+    /// Parse a child expression. For use by the forms' parsers.
     pub(crate) fn parse(
         &mut self,
         value: &Convertible<'_>,
@@ -363,11 +362,8 @@ impl ParsingContext {
         self.errors.borrow_mut().clear();
     }
 
-    /// Parse the given style-spec JSON value into an Expression object.
-    /// Specifically, this function is responsible for determining the
-    /// expression type (either Literal, or the one named in value[0]) and
-    /// dispatching to the appropriate `ParseXxxx::parse(const` V&,
-    /// `ParsingContext`) method.
+    /// Parse the given style-spec JSON value as an expression: a literal, or
+    /// the form or function that `value[0]` names.
     fn parse_value(
         &mut self,
         value: &Convertible<'_>,

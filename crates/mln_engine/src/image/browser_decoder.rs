@@ -2,7 +2,7 @@
 //! WebP decoders stay out of the wasm module.
 //!
 //! `createImageBitmap` decodes without premultiplying or converting colours,
-//! as libpng and libwebp decode for C++, and its straight RGBA8 texels are
+//! as the native decoders decode, and its straight RGBA8 texels are
 //! read back through a `VideoFrame` or a canvas (`read_bitmap`), then
 //! premultiplied as the Rust decoders premultiply them. The decoding and the
 //! readback are Orbis's (github.com/sargunv/orbis, crates/orb-web's host).

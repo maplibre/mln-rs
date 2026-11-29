@@ -15,9 +15,9 @@ pub(crate) struct SymbolFeature {
     feature_type: FeatureType,
     id: Identifier,
     properties: PropertyMap,
-    /// The feature's own geometry (`feature->getGeometries()`).
+    /// The feature's own geometry.
     original_geometry: GeometryCollection,
-    /// The mutable copy (`geometry`), merged by mergeLines and cleared once
+    /// The mutable copy (`geometry`), merged by `merge_lines` and cleared once
     /// laid out.
     pub(crate) geometry: GeometryCollection,
     pub(crate) formatted_text: Option<TaggedString>,

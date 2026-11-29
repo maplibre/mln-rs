@@ -1,5 +1,3 @@
-// The C++ `TileZoomFunction::operator()` is `TileZoomFunction::call`.
-
 use mln_style::math::deg2rad;
 
 /// The pitch at which Mercator's horizon reaches the top of the screen, in
@@ -38,9 +36,7 @@ impl TileZoomFunction {
     pub(crate) const DEFAULT_TILE_COUNT_MAX_MIN_RATIO: f64 = 3.0;
 
     /// The terms that depend on the field of view alone are computed once
-    /// here, for a whole cover. (C++ defaults the last two arguments to
-    /// `DEFAULT_MAX_ZOOM_LEVELS_ON_SCREEN` and
-    /// `DEFAULT_TILE_COUNT_MAX_MIN_RATIO`.)
+    /// here, for a whole cover.
     #[must_use]
     pub(crate) fn new(
         camera_vertical_fov_degrees: f64,
@@ -101,7 +97,7 @@ impl TileZoomFunction {
 /// their tile leaves the screen. GL JS `getElevationForTileCulling`:
 /// `center_elevation` is the terrain height under the map center and
 /// `max_content_elevation` the tallest content the style is known to hold;
-/// both are zero without terrain (C++ defaults them to 0).
+/// both are zero without terrain.
 #[must_use]
 pub(crate) fn elevation_for_tile_culling(
     pitch_degrees: f64,

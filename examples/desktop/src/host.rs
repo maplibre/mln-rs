@@ -68,7 +68,7 @@ fn frame_pacer(window: &Window) -> Result<Arc<FramePacer>, Error> {
     }
 }
 
-/// The window's size before it opens, in logical pixels (C++'s 1024x768).
+/// The window's size before it opens, in logical pixels.
 const WINDOW_SIZE: LogicalSize<f64> = LogicalSize::new(1024.0, 768.0);
 
 /// What the main thread and the runtime hand the render thread, in the order

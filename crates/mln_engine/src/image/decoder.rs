@@ -1,10 +1,7 @@
-// Port-only: the map's image decoding.
-//
-// C++ links one `decodeImage` per platform and calls it synchronously where
-// an image arrives. Here those places call `decode`, which hands the bytes to
-// the platform's decoder: `decode_image` on the calling thread natively, and
-// the browser's on wasm, which answers later from the event loop, on the
-// thread that asked.
+// The map's image decoding. Where an image arrives, the map calls `decode`,
+// which hands the bytes to the platform's decoder: `decode_image` on the
+// calling thread natively, and the browser's on wasm, which answers later
+// from the event loop, on the thread that asked.
 
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::Error;

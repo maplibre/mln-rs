@@ -48,7 +48,7 @@ impl Manifest {
     pub(crate) fn get_cache_path(&self) -> &str {
         &self.cache_path
     }
-    /// Port-only: the directory whose files stand in for the cache's
+    /// The directory whose files stand in for the cache's
     /// `local://` resources, or empty.
     #[must_use]
     pub(crate) fn get_asset_path(&self) -> &str {
@@ -59,8 +59,7 @@ impl Manifest {
         &self.probes
     }
 
-    /// Shuffles the tests into an order that depends only on `seed`. It is
-    /// not the order the C++ runner picks for the same seed.
+    /// Shuffles the tests into an order that depends only on `seed`.
     pub(crate) fn do_shuffle(&mut self, seed: u32) {
         fastrand::Rng::with_seed(u64::from(seed)).shuffle(&mut self.test_paths);
     }
@@ -73,7 +72,7 @@ fn parse_ignores(ignores_paths: &[String]) -> Vec<(String, String)> {
             continue;
         };
         for (ignore, reason) in members {
-            // C++ reads the value with GetString().
+            // A reason that isn't a string is empty.
             let reason = reason.as_str().unwrap_or_default().to_string();
             ignores.push((ignore, reason));
         }
@@ -94,11 +93,6 @@ fn get_test_expectations(default_expectation_path: &str, test_id: &str, expectat
 
 /// `path` resolved against `manifest_path` if it is relative, in normal
 /// form; empty, with a warning, if it doesn't exist.
-///
-/// C++ keeps the base path in a function-local `static`, so every manifest
-/// after the first one in a process resolves against the first manifest's
-/// directory. The runner parses one manifest per process; this uses the
-/// manifest it is given (unit tests parse several).
 fn get_valid_path(manifest_path: &str, path: &str) -> String {
     let mut result = path.to_string();
     if filesystem::is_relative(&result) {
@@ -117,12 +111,7 @@ impl ManifestParser {
     pub(crate) fn parse_manifest(manifest_path: &str, mut test_filter: String) -> Option<Manifest> {
         let mut manifest = Manifest::default();
         let file_path = manifest_path;
-        // C++: manifestPath.substr(0, manifestPath.find(filename)).
-        let name = filesystem::filename(file_path);
-        manifest.manifest_path = match manifest_path.find(name) {
-            Some(i) if !name.is_empty() => manifest_path[..i].to_string(),
-            _ => manifest_path.to_string(),
-        };
+        manifest.manifest_path = filesystem::remove_filename(manifest_path);
 
         let Ok(document) = read_json(file_path) else {
             log::error(Event::General, &format!("Provided manifest file: {file_path} is not a valid json"));
@@ -190,7 +179,7 @@ impl ManifestParser {
             let Some(values) = expectation_path_value.as_array() else {
                 log::warning(
                     Event::General,
-                    &format!("Provided expectation_paths inside the manifest file: %s is not a valid array{file_path}"),
+                    &format!("Provided expectation_paths inside the manifest file: {file_path} is not a valid array"),
                 );
                 return None;
             };
@@ -231,7 +220,7 @@ impl ManifestParser {
             let Some(values) = probes_value.as_array() else {
                 log::warning(
                     Event::General,
-                    &format!("Provided probes inside the manifest file: {file_path}is not a valid array"),
+                    &format!("Provided probes inside the manifest file: {file_path} is not a valid array"),
                 );
                 return None;
             };
@@ -267,15 +256,13 @@ impl ManifestParser {
             manifest.result_path.pop();
         }
 
-        // C++ would iterate "" (and throw) without a base_test_path.
+        // Without a base_test_path, there are no tests to list.
         if manifest.test_root_path.is_empty() {
             log::error(Event::General, &format!("No base_test_path is provided inside the manifest file: {file_path}"));
             return None;
         }
 
-        // `std::regex(testFilter)` (ECMAScript) with `std::regex_search`; the
-        // Rust regex dialect covers the filters in use (no look-around or
-        // back-references).
+        // A test runs when the filter matches part of its path.
         let filter = if test_filter.is_empty() {
             None
         } else {

@@ -5,8 +5,7 @@ use std::sync::Arc;
 use crate::storage::response::{Reason, ResourceError, Response};
 
 /// The path bytes as they are (POSIX paths are bytes; on other platforms
-/// invalid UTF-8 is an error, as `std::filesystem`'s UTF-8 conversion throws
-/// there).
+/// paths are Unicode, so invalid UTF-8 is an error).
 #[cfg_attr(unix, expect(clippy::unnecessary_wraps, reason = "only a non-Unix path can fail to convert"))]
 pub(crate) fn path_from_utf8(path: &[u8]) -> Result<PathBuf, String> {
     #[cfg(unix)]
@@ -21,10 +20,9 @@ pub(crate) fn path_from_utf8(path: &[u8]) -> Result<PathBuf, String> {
 }
 
 /// The whole file, or `data_range`'s bytes (`end - start + 1` of them,
-/// zero-padded past the end as in C++), or `None` when the file can't be
-/// opened. A range too large to allocate (e.g. from a corrupt PMTiles
-/// header) is `None` too; C++ throws `std::length_error` or `std::bad_alloc`,
-/// uncaught.
+/// zero-padded past the end), or `None` when the file can't be opened. A
+/// range too large to allocate (e.g. from a corrupt PMTiles header) is
+/// `None` too.
 #[must_use]
 pub(crate) fn read_file(path: &std::path::Path, data_range: Option<(u64, u64)>) -> Option<Vec<u8>> {
     read_range(std::fs::File::open(path).ok()?, data_range)
@@ -38,15 +36,14 @@ pub(crate) fn read_range(mut file: impl Read + Seek, data_range: Option<(u64, u6
         let mut data = Vec::new();
         data.try_reserve_exact(usize::try_from(size).ok()?).ok()?;
         if file.seek(SeekFrom::Start(first)).is_ok() {
-            // A read error stops the read, as in C++.
+            // A read error stops the read.
             let _ = (&mut file).take(size).read_to_end(&mut data);
         }
         data.resize(size as usize, 0);
         Some(data)
     } else {
         let mut data = Vec::new();
-        // `data << file.rdbuf()`: a read error (e.g. a directory) stops
-        // the copy.
+        // A read error (e.g. a directory) stops the read.
         let _ = file.read_to_end(&mut data);
         Some(data)
     }
@@ -60,14 +57,13 @@ pub(crate) fn local_file_response(path: &[u8], data_range: Option<(u64, u64)>) -
     let path = match path_from_utf8(path) {
         Ok(path) => path,
         Err(message) => {
-            // `catch (const std::filesystem::filesystem_error& exception)`.
             response.error = Some(Box::new(ResourceError::new(Reason::Other, message)));
             return response;
         }
     };
 
-    // `std::filesystem::status(path, error)`: a failure other than "not
-    // found" (e.g. a name that is too long) is `file_type::none`.
+    // A failure other than "not found" (e.g. a name that is too long) is
+    // neither, and the read reports it.
     let status = std::fs::metadata(&path);
     let not_found = matches!(&status, Err(e) if e.kind() == std::io::ErrorKind::NotFound);
     let is_directory = matches!(&status, Ok(metadata) if metadata.is_dir());

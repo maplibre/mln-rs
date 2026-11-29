@@ -157,7 +157,7 @@ impl MvtLayer<'_> {
     pub(crate) fn feature(&self, i: usize) -> Result<MvtFeature<'_>, TileError> {
         let feature = match self.layer.feature(i) {
             Some(feature) => feature?,
-            None => return Err(TileError::vector_range_check(i, self.layer.feature_count())),
+            None => return Err(TileError::out_of_range(i, self.layer.feature_count())),
         };
         for property in feature.properties() {
             property?;
@@ -263,7 +263,7 @@ impl MvtFeature<'_> {
         tags.into_iter().map(|(key, value)| (key.to_owned(), to_value(value))).collect()
     }
 
-    /// The geometry, scaled to `util::EXTENT`. Version 1 polygons go
+    /// The geometry, scaled to [`EXTENT`]. Version 1 polygons go
     /// through [`fixup_polygons`].
     pub(crate) fn geometry(&self) -> Result<GeometryCollection, TileError> {
         let scale = EXTENT as f32 / self.layer.extent() as f32;
@@ -295,11 +295,11 @@ fn to_value(value: MvtValueRef<'_>) -> Value {
 }
 
 /// Decodes a feature's geometry commands into rings, scaling each
-/// coordinate by `scale` and rounding it, as `mapbox::vector_tile`'s
-/// `feature::getGeometries` does. A `MoveTo` starts a new ring (each point
-/// of a multipoint is a ring of its own), a `ClosePath` repeats the ring's
-/// first point, and no commands give one empty ring. The errors are C++'s
-/// `std::runtime_error` texts, or fast-mvt's for malformed commands.
+/// coordinate by `scale` and rounding it. A `MoveTo` starts a new ring
+/// (each point of a multipoint is a ring of its own), a `ClosePath` repeats
+/// the ring's first point, and no commands give one empty ring. Fails for
+/// an unknown command, a command short of its parameters, a coordinate
+/// outside the `i16` range, or fast-mvt's error for malformed commands.
 fn decode_geometry(
     mut commands: impl Iterator<Item = MvtResult<u32>>,
     scale: f32,
@@ -324,7 +324,8 @@ fn decode_geometry(
     }
 
     /// The most points a command reserves room for: its count comes from
-    /// the tile, unchecked (C++ caps it the same way).
+    /// the tile, unchecked, and a malformed tile mustn't reserve much more
+    /// than it holds.
     const MAX_RESERVE: usize = 1024 * 1024 / 16;
 
     let mut next = || commands.next().transpose().map_err(|e| e.to_string());
@@ -352,7 +353,7 @@ fn decode_geometry(
                     let px = (x as f32 * scale).round();
                     let py = (y as f32 * scale).round();
                     if px > max || px < min || py > max || py < min {
-                        return Err("paths outside valid range of coordinate_type".to_owned());
+                        return Err("geometry coordinates outside the i16 range".to_owned());
                     }
                     // A NaN scale passes the range check and becomes 0.
                     ring.push(Point::new(px as i16, py as i16));
@@ -405,6 +406,6 @@ mod tests {
         let error = |commands: &[u32], scale| decode_geometry(commands.iter().copied().map(Ok), scale).unwrap_err();
         assert_eq!(error(&[3], 1.0), "unknown command");
         assert_eq!(error(&[17, 2, 4, 2], 1.0), "geometry command parameters past the end");
-        assert_eq!(error(&[9, 2, 0], 40000.0), "paths outside valid range of coordinate_type");
+        assert_eq!(error(&[9, 2, 0], 40000.0), "geometry coordinates outside the i16 range");
     }
 }

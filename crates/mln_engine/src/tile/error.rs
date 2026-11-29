@@ -9,16 +9,15 @@ pub enum TileError {
     /// A feature's geometry that can't be decoded.
     #[error("{0}")]
     Geometry(String),
-    /// An index past the end, with libstdc++'s message for it.
+    /// An index past the end.
     #[error(transparent)]
     OutOfRange(#[from] mln_style::feature::OutOfRange),
 }
 
 impl TileError {
-    /// The error for index `n` of a vector of `size` elements, with the
-    /// message libstdc++'s `std::vector::at` throws.
+    /// The error for index `n` of a list of `size` elements.
     #[must_use]
-    pub(crate) fn vector_range_check(n: usize, size: usize) -> TileError {
+    pub(crate) fn out_of_range(n: usize, size: usize) -> TileError {
         TileError::OutOfRange(mln_style::feature::OutOfRange { index: n, len: size })
     }
 }

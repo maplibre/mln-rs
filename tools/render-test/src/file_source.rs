@@ -18,7 +18,7 @@ static TRANSFERRED_SIZE: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static OFFLINE: AtomicBool = AtomicBool::new(true);
 
-/// Port-only: the requests passed on and neither answered nor cancelled yet,
+/// The requests passed on and neither answered nor cancelled yet,
 /// by request number: each URL and when it was requested. A test that times
 /// out reports them (watchdog.rs), so a hang says what it waited for.
 static PENDING: Mutex<BTreeMap<u64, (String, Instant)>> = Mutex::new(BTreeMap::new());
@@ -40,7 +40,7 @@ pub(crate) fn answered(number: u64) {
 /// offline and maps the test URLs (`local://`, `http://localhost:2900/`) to
 /// the `http://` URLs the cache stores.
 ///
-/// Port-only: a test URL whose path is a file under `assets` loads that file
+/// A test URL whose path is a file under `assets` loads that file
 /// instead, so a test can bring its own tiles and images without rows in the
 /// cache database.
 pub(crate) struct ProxyFileSource {
@@ -104,7 +104,7 @@ impl ProxyFileSource {
         TRANSFERRED_SIZE.load(Ordering::SeqCst)
     }
 
-    /// Port-only: the URLs of the requests that are neither answered nor
+    /// The URLs of the requests that are neither answered nor
     /// cancelled, oldest first, with how long ago each was made.
     pub(crate) fn pending_requests() -> Vec<(String, Duration)> {
         let now = Instant::now();
@@ -149,20 +149,13 @@ impl FileSource for ProxyFileSource {
         // This is needed for compatibility with the style tests that are
         // using local:// instead of http:// which is the schema we support
         // for cached files.
-        if replace_prefix(&mut transformed.url, "local://")
-            && transformed.kind == Kind::Tile
-            && let Some(tile_data) = &mut transformed.tile_data
-        {
-            // C++ replaces the first 8 characters unconditionally.
-            tile_data.url_template.replace_range(..8.min(tile_data.url_template.len()), "http://");
-        }
-
-        if replace_prefix(&mut transformed.url, "http://localhost:2900/")
-            && transformed.kind == Kind::Tile
-            && let Some(tile_data) = &mut transformed.tile_data
-        {
-            // C++ replaces the first 22 characters unconditionally.
-            tile_data.url_template.replace_range(..22.min(tile_data.url_template.len()), "http://");
+        for prefix in ["local://", "http://localhost:2900/"] {
+            if replace_prefix(&mut transformed.url, prefix)
+                && transformed.kind == Kind::Tile
+                && let Some(tile_data) = &mut transformed.tile_data
+            {
+                replace_prefix(&mut tile_data.url_template, prefix);
+            }
         }
 
         let number = track(&transformed.url);
@@ -200,7 +193,7 @@ impl FileSource for ProxyFileSource {
 }
 
 /// A `ProxyFileSource` over a loader for `resource_options`, whose cache
-/// database is read-only while offline (`TestRunner::registerProxyFileSource()`).
+/// database is read-only while offline.
 /// `assets` is the files that load in place of the cache's resources, if any.
 #[must_use]
 pub fn proxy_loader(
