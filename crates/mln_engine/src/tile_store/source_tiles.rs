@@ -279,24 +279,29 @@ impl CoverContext<'_, '_, '_> {
         self.source.tiles.get(key).is_some_and(|slot| !slot.place.is_cached())
     }
 
-    /// Fades the rendered tiles that first showed less than `duration`
-    /// before `now` in, each from its nearest loaded parent, which stays
-    /// loaded for it, or from nothing. A tile rendered before that one of
-    /// them now covers stays rendered, fading out to it, while it fades in.
+    /// Fades the rendered tiles that started rendering less than `duration`
+    /// before `now` in, each from the nearest loaded parent it started
+    /// from, which stays loaded for it, or from nothing. A tile rendered
+    /// before that one of them now covers stays rendered, fading out to it,
+    /// while it fades in.
     fn fade_tiles(&mut self, now: Instant, duration: Duration) {
-        let rendered: Vec<(UnwrappedTileID, OverscaledTileID)> =
-            self.source.rendered.iter().map(|(id, entry)| (*id, entry.key)).collect();
-        for (id, key) in rendered {
-            let Some(shown_since) = self.tile(&key).and_then(|tile| tile.shown_since) else {
-                continue;
+        let rendered: Vec<(UnwrappedTileID, OverscaledTileID, Option<TileFade>)> =
+            self.source.rendered.iter().map(|(id, entry)| (*id, entry.key, entry.fade)).collect();
+        for (id, key, started) in rendered {
+            let elapsed =
+                self.tile(&key).and_then(|tile| tile.shown_since).map(|since| now.saturating_duration_since(since));
+            let fade = match elapsed {
+                Some(elapsed) if elapsed < duration => {
+                    let parent = match started {
+                        Some(started) => started.parent.filter(|parent| self.keep_parent(parent)),
+                        None => self.keep_loaded_parent(&key),
+                    };
+                    Some(TileFade { parent, elapsed, fade_in: true })
+                }
+                _ => None,
             };
-            let elapsed = now.saturating_duration_since(shown_since);
-            if elapsed >= duration {
-                continue;
-            }
-            let parent = self.keep_loaded_parent(&key);
             if let Some(entry) = self.source.rendered.get_mut(&id) {
-                entry.fade = Some(TileFade { parent, elapsed, fade_in: true });
+                entry.fade = fade;
             }
         }
 
@@ -316,17 +321,22 @@ impl CoverContext<'_, '_, '_> {
         }
     }
 
-    /// The nearest loaded tile above `key`, in the cover or the cache, which
-    /// stays in the cover for this update; `None` if there is none, or the
-    /// cache can't give it back.
+    /// The nearest loaded tile above `key`, which stays in the cover for
+    /// this update ([`keep_parent`](Self::keep_parent)).
     fn keep_loaded_parent(&mut self, key: &OverscaledTileID) -> Option<OverscaledTileID> {
         let parent = (0..key.overscaled_z).rev().map(|z| key.scaled_to(z)).find(|parent| self.is_renderable(parent))?;
-        if !self.in_cover(&parent) && !self.source.cache_pop(&parent, self.ctx) {
-            return None;
+        self.keep_parent(&parent).then_some(parent)
+    }
+
+    /// Keeps `parent`, a tile that another fades with, in the cover for this
+    /// update, from the cache if need be; whether it can, loaded.
+    fn keep_parent(&mut self, parent: &OverscaledTileID) -> bool {
+        if !self.is_renderable(parent) || (!self.in_cover(parent) && !self.source.cache_pop(parent, self.ctx)) {
+            return false;
         }
         // Optional, so that it requests nothing.
-        self.retain_tile(&parent, TileNecessity::Optional);
-        Some(parent)
+        self.retain_tile(parent, TileNecessity::Optional);
+        true
     }
 
     /// The nearest tile above `id` that the update renders, with its fade,
@@ -436,9 +446,20 @@ impl RenderablesContext for CoverContext<'_, '_, '_> {
         // A globe tile found under another wrap is drawn once, under its own.
         let id = if self.finds_tiles_across_wraps() { &key.to_unwrapped() } else { id };
         debug_assert!(self.tile(key).is_some_and(Tile::is_renderable));
-        self.source.rendered.entry(*id).or_insert(Rendered::ideal(*key));
+        if self.source.rendered.contains_key(id) {
+            return;
+        }
         // Still rendering this tile, no need for special fading logic.
-        self.previously_rendered.remove(id);
+        let previous = self.previously_rendered.remove(id).filter(|previous| previous.key == *key);
+        if previous.is_none() {
+            // Fades start from the update that starts rendering the tile.
+            if let Some(slot) = self.source.tiles.get_mut(key) {
+                slot.tile.shown_since = self.update.parameters.time;
+            }
+        }
+        // A fade in keeps the image it started from.
+        let fade = previous.and_then(|previous| previous.fade).filter(|fade| fade.fade_in);
+        self.source.rendered.insert(*id, Rendered { fade, ..Rendered::ideal(*key) });
     }
 
     fn prefetched_tiles(&self) -> Vec<PrefetchedTile> {
@@ -709,23 +730,14 @@ impl SourceTiles {
         }
     }
 
-    /// Stamps the raster tiles that show for the first time in a continuous
-    /// update with its time, and returns that time with how long the
-    /// source's layers fade tiles for, if they do: not under terrain, whose
+    /// The continuous update's time, with how long the source's layers fade
+    /// its tiles for, if they do: raster tiles, not under terrain, whose
     /// drapes keep what they drew.
-    fn stamp_shown(
-        &mut self,
-        update: &CoverUpdate<'_, '_>,
-        parameters: &TileParameters<'_>,
-    ) -> Option<(Instant, Duration)> {
-        let now = parameters.time.filter(|_| self.info.kind == SourceKind::Raster)?;
-        for slot in self.tiles.values_mut() {
-            if slot.tile.shown_since.is_none() && slot.tile.is_renderable() {
-                slot.tile.shown_since = Some(now);
-            }
-        }
+    fn tile_fade(&self, update: &CoverUpdate<'_, '_>) -> Option<(Instant, Duration)> {
+        let parameters = update.parameters;
+        let now = parameters.time.filter(|_| self.info.kind == SourceKind::Raster && parameters.terrain.is_none())?;
         let duration = update.layers.iter().map(|layer| layer.entry().tile_fade(layer)).max().unwrap_or_default();
-        (parameters.terrain.is_none() && !duration.is_zero()).then_some((now, duration))
+        (!duration.is_zero()).then_some((now, duration))
     }
 
     pub(crate) fn update_cover(&mut self, update: &CoverUpdate<'_, '_>, ctx: &mut StoreContext) {
@@ -773,7 +785,7 @@ impl SourceTiles {
 
         self.handle_wrap_jump(parameters.view.world_copy_longitude() as f32, ctx);
 
-        let fade = self.stamp_shown(update, parameters);
+        let fade = self.tile_fade(update);
 
         let zoom = mln_style::math::clamp_f64(
             parameters.view.zoom() + parameters.tile_lod_zoom_shift,
@@ -968,8 +980,9 @@ impl SourceTiles {
                 }
             }
 
-            if let Some((now, duration)) = fade {
-                cover.fade_tiles(now, duration);
+            match fade {
+                Some((now, duration)) => cover.fade_tiles(now, duration),
+                None => cover.source.rendered.values_mut().for_each(|entry| entry.fade = None),
             }
         }
 
@@ -1646,8 +1659,9 @@ impl SourceTiles {
         let mut new_render_tiles: VecMap<UnwrappedTileID, Rendered> = VecMap::default();
         for (id, entry) in std::mem::take(&mut self.rendered) {
             let new_id = id.unwrap_to(id.wrap.wrapping_add(wrap_delta));
-            let key = key_map.get(&entry.key).copied().unwrap_or(entry.key);
-            new_render_tiles.entry(new_id).or_insert(Rendered { key, ..entry });
+            let moved = |key: OverscaledTileID| key_map.get(&key).copied().unwrap_or(key);
+            let fade = entry.fade.map(|fade| TileFade { parent: fade.parent.map(moved), ..fade });
+            new_render_tiles.entry(new_id).or_insert(Rendered { key: moved(entry.key), fade, ..entry });
         }
         self.rendered = new_render_tiles;
     }

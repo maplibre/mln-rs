@@ -421,11 +421,12 @@ impl Layer for RenderRasterLayer {
             });
             let mesh = match parent {
                 Some((_, image, texture)) if fade.fade_t > 0.0 => {
-                    if kept.faded.as_ref().is_none_or(|(faded, _)| *faded != image) {
-                        let mesh = new_mesh(&mut cx.res, &kept.shader, &kept.geometry, &kept.texture, &texture);
-                        kept.faded = Some((image, mesh));
+                    if kept.faded.as_ref().is_some_and(|(faded, _)| *faded != image) {
+                        kept.faded = None;
                     }
-                    kept.faded.as_ref().map_or(&kept.mesh, |(_, mesh)| mesh)
+                    let res = &mut cx.res;
+                    let (shader, geometry, own) = (&kept.shader, &kept.geometry, &kept.texture);
+                    &kept.faded.get_or_insert_with(|| (image, new_mesh(res, shader, geometry, own, &texture))).1
                 }
                 _ => {
                     kept.faded = None;

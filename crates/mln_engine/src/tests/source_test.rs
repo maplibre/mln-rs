@@ -1424,6 +1424,28 @@ fn zoomed_out_raster_tiles_fade_out_to_their_parent() {
     assert!(turned.pyramid().rendered().all(|tile| tile.id.canonical.z == 2), "the children go");
 }
 
+/// Zoomed back out to tiles that have faded in before, the raster tiles
+/// rendered meanwhile fade out to them again as they fade back in.
+#[test]
+fn zooming_back_out_fades_to_the_parents_again() {
+    let mut turned = TurningSource::of(Tiled::Raster, "mercator", Size::new(512, 512), 0);
+    let start = mln_style::time::Instant::now();
+    turned.time = Some(start);
+    turned.load(0.0, 2.0);
+    turned.time = Some(start + Duration::from_secs(1));
+    turned.load(0.0, 3.0);
+    turned.time = Some(start + Duration::from_secs(2));
+    turned.update(0.0, 3.0);
+    assert!(!turned.store.has_tile_fades(), "faded in");
+
+    turned.time = Some(start + Duration::from_secs(3));
+    turned.load(0.0, 2.0);
+    for tile in turned.pyramid().rendered() {
+        let fade = tile.fade.unwrap_or_else(|| panic!("{} snapped", tile.tile.id));
+        assert_eq!(tile.tile.id.canonical.z == 2, fade.fade_in, "{}: {fade:?}", tile.tile.id);
+    }
+}
+
 /// A globe turned to its far side before any tile there has loaded draws the
 /// source's first level in their place.
 fn globe_far_side_falls_back_to_the_base_level(size: Size, min_zoom: u8, zoom: f64) {

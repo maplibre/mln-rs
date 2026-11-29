@@ -129,8 +129,8 @@ pub(crate) struct Tile {
     /// The tile has shown contents, failed, or heard its data is still fresh
     /// since it last started loading: it has done what it can for now.
     pub(super) settled: bool,
-    /// The time of the first continuous update that found the tile
-    /// renderable, from which a layer that fades tiles in fades it.
+    /// The time of the continuous update that started rendering the tile,
+    /// since it last did, from which a layer that fades tiles in fades it.
     pub(crate) shown_since: Option<Instant>,
 }
 
