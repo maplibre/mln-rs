@@ -197,6 +197,16 @@ fn zwsp() {
         assert_eq!(shaping.lines.len(), 3);
     }
 
+    // 2 lines at a maximum width of 0: no empty line before leading
+    // whitespace
+    // 中
+    // 中
+    {
+        let string = TaggedString::new(u(" 中中"), section_options.clone());
+        let shaping = test_get_shaping(&string, 0);
+        assert_eq!(shaping.lines.len(), 2);
+    }
+
     // 1 empty line: a line never starts at a zero width space.
     {
         let string = TaggedString::new(u("\u{200b}\u{200b}\u{200b}\u{200b}\u{200b}"), section_options);

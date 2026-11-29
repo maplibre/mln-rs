@@ -170,6 +170,11 @@ pub(crate) fn determine_line_breaks(
     let mut breaks: Vec<Break> = Vec::new();
     for opportunity in opportunities(text, &line_text(text)) {
         let x = measure_to(opportunity.index);
+        // A break after only whitespace leaves an empty first line, which a
+        // target width of 0 would score as well as no break.
+        if x == 0.0 && !opportunity.mandatory {
+            continue;
+        }
         let penalty = penalty(opportunity, chars[opportunity.index - 1], suggests_breaks);
         breaks.push(evaluate_break(opportunity.index, x, target_width, &breaks, penalty, false));
     }
