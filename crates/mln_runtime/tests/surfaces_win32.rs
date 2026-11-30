@@ -112,7 +112,7 @@ impl TestWindow {
         let command = if minimized { SW_SHOWMINNOACTIVE } else { SW_SHOWNOACTIVATE };
         // SAFETY: the live window, whose thread handles the messages.
         let _ = unsafe { ShowWindow(self.handle(), command) };
-        assert!(eventually(|| self.is_minimized() == minimized), "the window minimized: {minimized}");
+        eventually(|| self.is_minimized() == minimized);
     }
 }
 

@@ -122,11 +122,10 @@ fn a_session_fails_once_its_web_gpu_device_is_lost() {
     let Device::WebGpu(webgpu) = &device else { unreachable!("a WebGPU device") };
     webgpu.device().destroy();
     // wgpu runs the device-lost callback as it polls the device.
-    let reported = eventually(|| {
+    eventually(|| {
         let _ = webgpu.device().poll(wgpu::PollType::Poll);
         webgpu.lost().is_some()
     });
-    assert!(reported, "the device reports its loss");
     assert_eq!(FrameDisposition::Failed, render(&session));
     let failure = session.snapshot().unwrap().failure.expect("a failure");
     assert_eq!(failure.kind, ErrorKind::TargetLost);
@@ -593,7 +592,7 @@ mod vulkan {
         assert_eq!(FrameDisposition::Rendered, render(&session));
         let frame = session.acquire_frame().unwrap().expect("a frame");
         let (producer, value) = produced(&frame);
-        assert!(eventually(|| host.counter(producer) >= value));
+        eventually(|| host.counter(producer) >= value);
         frame.release(timeline_sync(timeline, 1)).unwrap();
         wait(session.set_ring(Size::new(SIZE.width / 2, SIZE.height / 2), Host::ring(&images)));
         assert_eq!(FrameDisposition::Rendered, render(&session));
@@ -601,7 +600,7 @@ mod vulkan {
         let (_, value) = produced(&frame);
         assert!(host.counter(producer) < value, "the frame didn't wait for the host's timeline");
         host.signal(timeline, 1);
-        assert!(eventually(|| host.counter(producer) >= value));
+        eventually(|| host.counter(producer) >= value);
         drop(frame);
         wait(session.detach());
     }
@@ -632,7 +631,7 @@ mod vulkan {
             assert_eq!(FrameDisposition::Rendered, render(&session));
             let frame = session.acquire_frame().unwrap().expect("a frame");
             let (producer, produced) = timeline_of(&frame);
-            assert!(eventually(|| host.counter(producer) >= produced));
+            eventually(|| host.counter(producer) >= produced);
             frame.release(timeline_sync(timeline, value)).unwrap();
             // The next frame waits for the host's timeline on the device.
             assert_eq!(FrameDisposition::Rendered, render(&session));
@@ -645,7 +644,7 @@ mod vulkan {
             let ended = vk::Semaphore::from_raw(sync.handle);
             assert!(host.counter(ended) < sync.value, "the frame ran before the host's timeline");
             host.signal(timeline, value);
-            assert!(eventually(|| host.counter(ended) >= sync.value));
+            eventually(|| host.counter(ended) >= sync.value);
         }
         // Without images, a release lets go of none.
         assert_eq!(Some(GpuSync::of(SyncKind::CpuComplete)), wait(session.release_target()));
@@ -999,7 +998,7 @@ mod d3d12_ring {
             host.reads.Signal(value + 1).unwrap();
         }
         // SAFETY: as above.
-        assert!(eventually(|| unsafe { fence.GetCompletedValue() } >= sync.value));
+        eventually(|| unsafe { fence.GetCompletedValue() } >= sync.value);
         drop(frame);
         wait(session.detach());
         // SAFETY: the test's handle, which the detached session let go of.
@@ -1040,7 +1039,7 @@ mod d3d12_ring {
                 host.reads.Signal(value).unwrap();
             }
             // SAFETY: as above.
-            assert!(eventually(|| unsafe { ended.GetCompletedValue() } >= sync.value));
+            eventually(|| unsafe { ended.GetCompletedValue() } >= sync.value);
         }
         wait(session.detach());
         // SAFETY: the test's handle, which the detached session let go of.
@@ -1619,10 +1618,10 @@ mod gl {
         session.dispose().unwrap();
         drop(session);
         // The session ends once its thread let go of what it could.
-        assert!(eventually(|| !frame.session_live()));
+        eventually(|| !frame.session_live());
         assert!(is_fence(), "the dispose deleted the fence of a frame that a view holds");
         drop(view);
-        assert!(eventually(|| !is_fence()));
+        eventually(|| !is_fence());
         drop(frame);
     }
 
@@ -1768,7 +1767,7 @@ mod metal {
             // frame goes back.
             let event: Retained<ProtocolObject<dyn MTLSharedEvent>> =
                 unsafe { Retained::retain(sync.handle as usize as *mut ProtocolObject<dyn MTLSharedEvent>) }.unwrap();
-            assert!(eventually(|| event.signaledValue() >= sync.value));
+            eventually(|| event.signaledValue() >= sync.value);
             assert_eq!(expected, read(&textures[frame.slot()]));
             frame.release(ConsumerSync::of(GpuSync::of(SyncKind::CpuComplete))).unwrap();
         }
@@ -1816,7 +1815,7 @@ mod metal {
                 unsafe { Retained::retain(sync.handle as usize as *mut ProtocolObject<dyn MTLSharedEvent>) }.unwrap();
             assert!(event.signaledValue() < sync.value, "the frame ran before the host's event");
             host.setSignaledValue(value);
-            assert!(eventually(|| event.signaledValue() >= sync.value));
+            eventually(|| event.signaledValue() >= sync.value);
         }
         // Without textures, a release or a new ring lets go of none.
         assert_eq!(Some(GpuSync::of(SyncKind::CpuComplete)), wait(session.release_target()));

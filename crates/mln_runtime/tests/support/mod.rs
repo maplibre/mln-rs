@@ -4,7 +4,6 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Once};
-use std::time::Duration;
 
 use mln_engine::map::MapMode;
 use mln_engine::storage::Response;
@@ -17,9 +16,6 @@ use parking_lot::{Condvar, Mutex};
 
 pub(crate) mod lends;
 pub(crate) mod still;
-
-/// How long the deadline loops of some tests wait.
-pub(crate) const TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) const EMPTY_STYLE: &str = r#"{"version":8,"sources":{},"layers":[]}"#;
 
@@ -118,10 +114,6 @@ pub(crate) fn level_terrain_map(runtime: &Runtime) -> (Map, RenderSession) {
     (map, session)
 }
 
-/// How long the deadline loops of some tests wait for what a command waits
-/// on, such as the network.
-pub(crate) const COMPLETION_TIMEOUT: Duration = Duration::from_secs(120);
-
 /// Waits for the result of `completion`, on any thread but the one that
 /// resolves it.
 #[track_caller]
@@ -146,13 +138,12 @@ pub(crate) fn wait_err<T: Send + 'static + std::fmt::Debug>(completion: Result<C
 }
 
 /// Waits until `done` holds, polling it between other threads' turns, for a
-/// state that no event reports. It has no deadline, so it returns true:
-/// nextest ends a test that hangs.
-pub(crate) fn eventually(mut done: impl FnMut() -> bool) -> bool {
+/// state that no event reports. It has no deadline: nextest ends a test that
+/// hangs.
+pub(crate) fn eventually(mut done: impl FnMut() -> bool) {
     while !done() {
         std::thread::yield_now();
     }
-    true
 }
 
 /// A count that callbacks add to and tests wait on, such as the calls of a

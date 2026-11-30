@@ -978,7 +978,7 @@ fn dropping_the_last_handle_detaches_the_session() {
     let runtime = runtime();
     let map = red_map(&runtime);
     drop(attach(&map));
-    assert!(eventually(|| map.attach(offscreen(SIZE), AttachOptions::default()).is_ok()));
+    eventually(|| map.attach(offscreen(SIZE), AttachOptions::default()).is_ok());
 }
 
 #[test]
