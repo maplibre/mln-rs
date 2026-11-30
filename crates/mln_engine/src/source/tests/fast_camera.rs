@@ -19,7 +19,6 @@ use mln_style::layer::{Layer, LayerStyle};
 use mln_style::layers::{Fill, Raster};
 use mln_style::size::Size;
 use mln_style::sources::{raster_source, vector_source};
-use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tileset::PartialTileset;
 use parking_lot::Mutex;
 
@@ -34,20 +33,13 @@ use crate::storage::chrono::{Timestamp, now};
 use crate::storage::constants::DEFAULT_MAXIMUM_CONCURRENT_REQUESTS;
 use crate::storage::response::{Reason, ResourceError};
 use crate::storage::{FileSource, Resource, Responder, Response};
-use crate::tile_store::TileLodMode;
 use crate::tile_store::source_tiles::SourceTiles;
 use crate::tile_store::store::TileStore;
-use crate::tile_store::tile_parameters::TileParameters;
 
 /// The requests in flight at once.
 const SLOTS: usize = DEFAULT_MAXIMUM_CONCURRENT_REQUESTS as usize;
 /// The frames a request in flight takes: 100 ms at 60 frames a second.
 const LATENCY: usize = 6;
-
-fn read_file(relative: &str) -> Vec<u8> {
-    let path = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("testdata").join(relative);
-    std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
 
 // MARK: - The network
 
@@ -84,8 +76,8 @@ impl Network {
     fn new() -> Self {
         Network {
             requests: Mutex::default(),
-            vector_tile: Arc::new(read_file("test/fixtures/map/issue12432/0-0-0.mvt")),
-            raster_tile: Arc::new(read_file("test/fixtures/annotations/emerald.png")),
+            vector_tile: Arc::new(crate::tests::testdata("test/fixtures/map/issue12432/0-0-0.mvt")),
+            raster_tile: Arc::new(crate::tests::testdata("test/fixtures/annotations/emerald.png")),
         }
     }
 
@@ -279,28 +271,9 @@ impl Scene {
             ..Default::default()
         });
         let file_source: Arc<dyn FileSource> = Arc::<Network>::clone(&self.network);
-        let parameters = TileParameters {
-            pixel_ratio: 1.0,
-            view: self.transform.view(),
-            min_zoom: self.transform.state().min_zoom(),
-            max_zoom: self.transform.state().limits().max_zoom,
-            file_source: Some(file_source),
-            mode: MapMode::Continuous,
-            time: None,
-            // The map's default.
-            prefetch_zoom_delta: 4,
-            tile_lod_min_radius: 3.0,
-            tile_lod_scale: 1.0,
-            tile_lod_pitch_threshold: (60.0 / 180.0) * std::f64::consts::PI,
-            tile_lod_zoom_shift: 0.0,
-            tile_lod_mode: TileLodMode::Default,
-            subdivision_granularity: SubdivisionGranularitySetting::none(),
-            global_state: None,
-            font_faces: None,
-            glyph_pbfs: true,
-            placement_commits: 0,
-            terrain: None,
-        };
+        let mut parameters = super::tile_parameters(self.transform.state(), MapMode::Continuous, Some(file_source));
+        // The map's default.
+        parameters.prefetch_zoom_delta = 4;
         // The first frame lays the tiles out.
         let relayout = !self.laid_out;
         self.laid_out = true;

@@ -1,16 +1,9 @@
 // Coordinate reference systems for the tests of registered projections.
 pub(crate) mod crs;
-// Cameras that move faster than the network answers.
-mod fast_camera_test;
 // The log records a test catches.
 pub(crate) mod fixture_log;
-// The tiles of each kind.
-mod tile;
-// GeoJSON sources' tiles.
-mod geojson_tile_test;
 // GeoJSON in a registered projection.
 mod geojson_crs_test;
-mod source_test;
 // Malformed vector tiles become tile errors, not panics.
 mod malformed_tile_test;
 // The context destroys what it released after what was made of it.
@@ -19,10 +12,10 @@ mod release_test;
 mod texture_mips_test;
 // A tile drives its layout jobs.
 mod tile_jobs_test;
+// What a tile shows as its loads end.
+mod tile_state_test;
 // The tile store keeps a tile's data, work and contents apart.
 mod tile_store_test;
-// Vector tiles' data.
-mod vector_tile_test;
 
 // The tests' own source types.
 pub(crate) mod types;
@@ -55,6 +48,36 @@ pub(crate) fn registry_builder() -> crate::RegistryBuilder {
 pub(crate) fn testdata(relative: &str) -> Vec<u8> {
     let path = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("testdata").join(relative);
     std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// An opaque PNG whose pixels differ from their neighbours.
+pub(crate) fn png(width: u32, height: u32) -> crate::storage::Data {
+    let mut image = mln_style::bitmap::PremultipliedImage::new(mln_style::size::Size::new(width, height));
+    for (i, pixel) in image.data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        pixel.copy_from_slice(&[(i % 251) as u8, (i / 7 % 253) as u8, (i * 3 % 255) as u8, 255]);
+    }
+    std::sync::Arc::new(crate::image::encode_png(&image))
+}
+
+/// A 16 by 16 DEM image whose pixels differ from their neighbours and from
+/// those of other `seed`s.
+pub(crate) fn dem_png(seed: u32) -> crate::storage::Data {
+    let mut image = mln_style::bitmap::PremultipliedImage::new(mln_style::size::Size::new(16, 16));
+    for (i, pixel) in image.data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let i = i as u32;
+        *pixel = [((seed * 37 + i) % 256) as u8, (i * 7 % 256) as u8, ((i * 3 + seed) % 256) as u8, 255];
+    }
+    std::sync::Arc::new(crate::image::encode_png(&image))
+}
+
+/// Tile workers in `count` worker instances on threads, reached only
+/// through the worker codec.
+pub(crate) fn remote_workers(count: usize) -> crate::worker::worker_codec::RemoteWorkers {
+    use crate::worker::worker_codec::{RemoteWorkers, ThreadWorkerInstances};
+    let registry = registry();
+    RemoteWorkers::new(std::sync::Arc::clone(&registry), move |replies| {
+        Box::new(ThreadWorkerInstances::new(count, registry, &replies))
+    })
 }
 
 /// A pool for a test's background work.
@@ -303,17 +326,6 @@ impl OneTile {
         necessity: crate::tile_store::tile::TileNecessity,
     ) {
         self.with_at(id, |tile| tile.set_necessity(necessity));
-    }
-
-    /// How many changes the store reported since the last call, after it
-    /// took in what arrived.
-    pub(crate) fn changes(&mut self) -> usize {
-        self.store.receive();
-        self.store
-            .take_events()
-            .into_iter()
-            .filter(|event| matches!(event, crate::tile_store::store::StoreEvent::Changed))
-            .count()
     }
 
     /// Adds another tile, `id`, to the source, which loads nothing itself.
