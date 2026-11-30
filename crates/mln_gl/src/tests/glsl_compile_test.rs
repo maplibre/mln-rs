@@ -88,7 +88,8 @@ struct Variant {
 
 /// The variants of `program` that the tests compile: in each projection
 /// variant, with every property read per vertex and with every one read
-/// from its uniform.
+/// from its uniform, and with every property per vertex and each of its
+/// variant defines.
 fn variants(program: &'static Program) -> Vec<Variant> {
     let parameters = ProgramParameters::new(1.0);
     let mut property_sets = vec![&[][..]];
@@ -102,6 +103,14 @@ fn variants(program: &'static Program) -> Vec<Variant> {
                 what: format!("{} ({variant:?}, {})", program.name, ["attributes", "uniforms"][i]),
                 key: program.variant_key(&parameters, property_set, variant),
                 uniforms: i == 1,
+                flat: !variant.stands() && stands(program),
+            });
+        }
+        for define in program.variant_defines() {
+            variants.push(Variant {
+                what: format!("{} ({variant:?}, {define})", program.name),
+                key: program.variant_key(&parameters, &[], variant).with_define(define),
+                uniforms: false,
                 flat: !variant.stands() && stands(program),
             });
         }
