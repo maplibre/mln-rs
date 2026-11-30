@@ -13,30 +13,28 @@
 //!   file that names the `Borrow` or `BorrowMut` trait and never `RefCell` counts
 //!   none: its calls are the trait's.
 //!
-//! One in the workspace's test code (`#[cfg(test)]` items, the files of their
-//! modules, and the files under a package's `tests/`):
+//! Two more outside `patches/` and this tool, whose tests name the patterns:
 //!
-//! - `clock`: calls that read the wall clock or wait out a timeout:
-//!   `Instant::now`, `SystemTime::now`, `.elapsed()`, `thread::sleep`, `recv_timeout`,
-//!   `wait_timeout` and `park_timeout`, and their kin in the crates the
-//!   workspace can depend on, such as `tokio::time::sleep`, smol's `Timer`,
-//!   libc's `nanosleep` and `parking_lot`'s timed waits, also under the names a
-//!   `use` gives them (`use std::thread::sleep as nap;`, then `nap(`). A test
-//!   that reads the wall clock or waits out a timeout passes or fails with its
-//!   machine's speed; read time from a held clock and wait on events instead.
+//! - `clock`, in the workspace's test code (`#[cfg(test)]` items, the files of
+//!   their modules, and the files under a package's `tests/`): `Instant::now`,
+//!   `SystemTime::now`, `.elapsed()`, `thread::sleep` (or a `sleep` imported
+//!   from `std::thread`), `recv_timeout`, `wait_timeout` and `park_timeout`. A
+//!   test that reads the wall clock or waits out a timeout passes or fails
+//!   with its machine's speed; read time from a held clock and wait on events
+//!   instead.
+//! - `port`, in all code but the libraries that `vendor/` keeps from
+//!   third-party code, which credit their sources: lines that trace code to
+//!   the C++ suite it was ported from, such as a `// gtest:` marker, a `.cpp`
+//!   or `.hpp` file, `Port-only`, or a mention of `C++`, `gtest` or `gtests`
+//!   (also as part of a name, such as `gtest_sky`) or `mbgl`, and once more for
+//!   a test file whose path names `gtest` or `gtests`. Code answers to
+//!   mln-rs's contracts, and a test's name says which.
 //!
-//! And one in all of the workspace's Rust code but `vendor/`'s libraries,
-//! which credit the third-party code they keep:
-//!
-//! - `port`: lines that trace code to the C++ suite it was ported from, such
-//!   as a `// gtest:` marker, a `.cpp` or `.hpp` file, `Port-only`, or a
-//!   mention of `C++`, `gtest` or `gtests` (also as part of a name, such as
-//!   `gtest_sky`) or `mbgl`, and once more for a test file whose path names
-//!   `gtest` or `gtests`. Code answers to mln-rs's contracts, and a test's name
-//!   says which.
-//!
-//! `patches/` and this tool, whose tests name the patterns, count neither
-//! `clock` nor `port`.
+//! The scan reads text, not Rust. It ends a `#[cfg(test)]` item at its closing
+//! brace by counting braces, and it reads strings and block comments as code,
+//! so a rare form can miscount, such as a brace in a string or a clock call in
+//! a comment. It nudges rather than proves: review raises or lowers a count it
+//! gets wrong by hand.
 //!
 //! `tools/ratchet/baseline.toml` records the counts. A file absent from it allows
 //! none, and a count above its baseline fails. A count below its baseline also
@@ -44,7 +42,6 @@
 //! never raises a count or adds a file: a change that needs more raises the count
 //! by hand, where the review sees it. When a file moves, rename its key by hand.
 
-mod clock;
 #[cfg(test)]
 mod tests;
 
@@ -72,7 +69,7 @@ const RULES: [Rule; 4] = [
     Rule { name: "panic", advice: "Return errors instead of panicking in library code." },
     Rule { name: "borrow", advice: "Give state one owner instead of borrowing it from a RefCell." },
     Rule { name: "clock", advice: "Read time from a held clock and wait on events in tests." },
-    Rule { name: "port", advice: "Describe code in mln-rs's terms, and name a test for the behavior it checks." },
+    Rule { name: "port", advice: "Name a test for the behavior it checks, not for the C++ test it came from." },
 ];
 
 /// Each rule's count per file, for the files whose count isn't zero.
@@ -90,9 +87,19 @@ static TEST_DIRECTORY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:(?:crates|vendor|examples|tools)/[^/]+/)?tests/").unwrap());
 static UNSCANNED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:patches|tools/ratchet)/").unwrap());
 static THIRD_PARTY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^vendor/").unwrap());
+static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b(?:Instant::now|SystemTime::now|thread::sleep|recv_timeout|wait_timeout\w*|park_timeout)\b|\.elapsed\(\)",
+    )
+    .unwrap()
+});
+static SLEEP_IMPORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bthread::(?:sleep\b|\{[^}]*\bsleep\b)").unwrap());
+static SLEEP_CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[^\w.:])sleep\s*\(").unwrap());
+static SLEEP_DEFINITION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bfn\s+sleep\b").unwrap());
 static PORT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"C\+\+|(?:\b|_)gtests?(?:\b|_)|\bmbgl\b|\bPort-only\b|\w\.[ch]pp\b").unwrap());
 static PORTED_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[/_])gtests?(?:[_./]|$)").unwrap());
+static TEST_ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#\[cfg\((?:all\()?test\b[^\]]*\]\s*").unwrap());
 static PATH_ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^#\[path\s*=\s*"([^"]+)"\]"#).unwrap());
 static MOD_DECLARATION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;").unwrap());
@@ -240,19 +247,22 @@ impl<'a> Source<'a> {
         [panic, borrow]
     }
 
-    /// The clock reads in test code, outside its comments and literals.
     fn clock_count(&self) -> usize {
-        let mut within = Within::Code;
-        let code: Vec<String> = self
-            .lines
-            .iter()
-            .zip(&self.tests)
-            .filter_map(|(line, test)| {
-                let code = code_outside_literals(line, &mut within);
-                test.then_some(code)
+        let code: Vec<&str> =
+            self.lines.iter().zip(&self.tests).filter(|(_, test)| **test).map(|(line, _)| code_part(line)).collect();
+        let imports_sleep = code.iter().any(|line| SLEEP_IMPORT.is_match(line));
+        code.iter()
+            // An import names a clock without reading it.
+            .filter(|line| !line.trim_start().starts_with("use "))
+            .map(|line| {
+                let sleeps = if imports_sleep && !SLEEP_DEFINITION.is_match(line) {
+                    SLEEP_CALL.find_iter(line).count()
+                } else {
+                    0
+                };
+                CLOCK.find_iter(line).count() + sleeps
             })
-            .collect();
-        clock::count(&code.iter().map(String::as_str).collect::<Vec<_>>())
+            .sum()
     }
 
     /// The lines that trace code to the C++ suite, but in a library that
@@ -311,14 +321,12 @@ fn code_part(line: &str) -> &str {
     line
 }
 
-/// Index past the item at `start`, by counting braces from its first line
-/// outside comments and literals.
+/// Index past the item at `start`, by counting braces from its first line.
 fn block_end(lines: &[&str], start: usize) -> usize {
     let mut depth = 0;
     let mut opened = false;
-    let mut within = Within::Code;
     for (index, line) in lines.iter().enumerate().skip(start) {
-        let line = &code_outside_literals(line, &mut within);
+        let line = code_part(line);
         if depth == 0 && line.split_once(';').is_some_and(|(before, _)| !before.contains('{')) {
             return index + 1;
         }
@@ -331,136 +339,19 @@ fn block_end(lines: &[&str], start: usize) -> usize {
     lines.len()
 }
 
-/// Where a line of code begins: in code, or inside a string, raw string (with
-/// its `#`s) or block comment (at its nesting depth) that an earlier line
-/// opened.
-#[derive(Clone, Copy)]
-enum Within {
-    Code,
-    String,
-    RawString(usize),
-    Comment(usize),
-}
-
-/// The code of `line`, which begins `within` and leaves it where the next line
-/// begins: without its comments and the contents of its string and character
-/// literals, whose braces and semicolons don't end an item.
-fn code_outside_literals(line: &str, within: &mut Within) -> String {
-    let chars: Vec<char> = line.chars().collect();
-    let at = |index: usize| chars.get(index).copied();
-    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
-    let mut code = String::new();
-    let mut index = 0;
-    while let Some(c) = at(index) {
-        match *within {
-            Within::String => match c {
-                '\\' => index += 1,
-                '"' => *within = Within::Code,
-                _ => {}
-            },
-            Within::RawString(hashes) => {
-                if c == '"' && (1..=hashes).all(|offset| at(index + offset) == Some('#')) {
-                    index += hashes;
-                    *within = Within::Code;
-                }
-            }
-            Within::Comment(depth) => match (c, at(index + 1)) {
-                ('*', Some('/')) => {
-                    index += 1;
-                    *within = if depth == 1 {
-                        // A comment parts the tokens on either side of it.
-                        code.push(' ');
-                        Within::Code
-                    } else {
-                        Within::Comment(depth - 1)
-                    };
-                }
-                ('/', Some('*')) => {
-                    index += 1;
-                    *within = Within::Comment(depth + 1);
-                }
-                _ => {}
-            },
-            Within::Code => match (c, at(index + 1)) {
-                ('/', Some('/')) => break,
-                ('/', Some('*')) => {
-                    index += 1;
-                    *within = Within::Comment(1);
-                }
-                ('"', _) => *within = Within::String,
-                // A raw string, after any `b` or `c` of its prefix.
-                ('r', _)
-                    if index.checked_sub(1).and_then(at).is_none_or(|before| {
-                        !is_ident(before)
-                            || matches!(before, 'b' | 'c')
-                                && index.checked_sub(2).and_then(at).is_none_or(|c| !is_ident(c))
-                    }) =>
-                {
-                    let hashes = chars[index + 1..].iter().take_while(|&&c| c == '#').count();
-                    if at(index + 1 + hashes) == Some('"') {
-                        index += 1 + hashes;
-                        *within = Within::RawString(hashes);
-                    } else {
-                        code.push(c);
-                    }
-                }
-                // A character literal, which a lifetime's `'` doesn't close.
-                ('\'', Some('\\')) => {
-                    index = (index + 3..chars.len()).find(|&end| chars[end] == '\'').unwrap_or(chars.len());
-                }
-                ('\'', _) if at(index + 2) == Some('\'') => index += 2,
-                _ => code.push(c),
-            },
-        }
-        index += 1;
-    }
-    code
-}
-
-/// Where a `#[cfg(...)]` that builds its item only for tests ends on `line`:
-/// one of `test`, or of `all(...)` with `test` among its predicates, in any
-/// order. `any(..., test)` gates code that other builds have too.
-fn test_attribute_end(line: &str) -> Option<usize> {
-    let rest = line.strip_prefix("#[cfg(")?;
-    let close = rest.find(")]")?;
-    let predicate = code_outside_literals(&rest[..close], &mut Within::Code);
-    let predicate = predicate.trim();
-    let test_only = predicate == "test"
-        || predicate.strip_prefix("all(").and_then(|all| all.strip_suffix(')')).is_some_and(|all| {
-            let mut depth = 0usize;
-            let mut start = 0;
-            let mut predicates = Vec::new();
-            for (index, byte) in all.bytes().enumerate() {
-                match byte {
-                    b'(' => depth += 1,
-                    b')' => depth = depth.saturating_sub(1),
-                    b',' if depth == 0 => {
-                        predicates.push(all[start..index].trim());
-                        start = index + 1;
-                    }
-                    _ => {}
-                }
-            }
-            predicates.push(all[start..].trim());
-            predicates.contains(&"test")
-        });
-    let end = "#[cfg(".len() + close + ")]".len();
-    test_only.then(|| end + line[end..].len() - line[end..].trim_start().len())
-}
-
 /// Whether each line is in a `#[cfg(test)]` item.
 fn test_lines(lines: &[&str]) -> Vec<bool> {
     let mut tests = vec![false; lines.len()];
     let mut index = 0;
     while index < lines.len() {
         let stripped = lines[index].trim();
-        let Some(attribute_end) = test_attribute_end(stripped) else {
+        let Some(attribute) = TEST_ATTRIBUTE.find(stripped) else {
             index += 1;
             continue;
         };
         // The gated item follows the attribute on its line or below any
         // further attributes.
-        let mut start = if attribute_end < stripped.len() { index } else { index + 1 };
+        let mut start = if attribute.end() < stripped.len() { index } else { index + 1 };
         while start < lines.len() && lines[start].trim().starts_with("#[") {
             start += 1;
         }
@@ -495,7 +386,7 @@ fn read_baseline(path: &Path) -> Result<Counts, String> {
 
 fn write_baseline(path: &Path, baseline: &Counts) -> Result<(), String> {
     let mut text = String::from(
-        "# Library panic sites and RefCell borrows, tests' wall-clock reads, and\n\
+        "# Library panic sites and RefCell borrows, and tests' wall-clock reads and\n\
          # traces of the C++ port, per file (tools/ratchet).\n\
          # Counts only fall: `mise run ratchet --update` lowers them. Raise one by hand\n\
          # in the change that needs it.\n",
