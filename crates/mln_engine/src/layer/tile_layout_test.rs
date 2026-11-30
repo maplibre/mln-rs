@@ -1,5 +1,4 @@
-// A tile's layout in two stages (layout/tile_layout.rs), and the job that
-// runs them.
+// A tile's layout in two stages, and the job that runs them.
 
 use std::sync::Arc;
 
@@ -14,9 +13,9 @@ use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use serde_json::json;
 
+use super::{LayoutInput, LayoutParams, Resolved, build, discover};
 use crate::image::image_store::ImageType;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
-use crate::layer::tile_layout::{LayoutInput, LayoutParams, Resolved, build, discover};
 use crate::map::MapMode;
 use crate::text::glyph::GlyphID;
 use crate::tile::{OverscaledTileID, TileData};

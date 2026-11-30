@@ -132,3 +132,7 @@ impl GlyphCache {
         inner.glyphs.buckets.values().flatten().filter(|weak| weak.strong_count() > 0).count()
     }
 }
+
+#[cfg(test)]
+#[path = "glyph_cache_test.rs"]
+mod tests;

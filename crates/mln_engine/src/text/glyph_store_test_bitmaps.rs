@@ -1,8 +1,7 @@
-// The bitmaps of test/text/glyph_manager.test.cpp (`stubBitmap`, `sdfBitmap`),
-// 30x30, copied verbatim (they are test data in the C++ test source, not
-// fixtures).
+// A 30×30 glyph of '中' as a local font draws it, and as the glyph store
+// keeps it.
 
-/// Alpha channel rendering of '中'.
+/// The local font's alpha bitmap of '中'.
 #[rustfmt::skip]
 pub(crate) const STUB_BITMAP: [u8; 900] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -37,7 +36,7 @@ pub(crate) const STUB_BITMAP: [u8; 900] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 
-/// SDF transformation of '中'.
+/// `STUB_BITMAP` as a signed distance field, of radius 8 and cutoff 0.25.
 #[rustfmt::skip]
 pub(crate) const SDF_BITMAP: [u8; 900] = [
     0, 0, 0, 0, 0, 0, 0, 0, 19, 48, 76, 101, 119, 127, 127, 127, 126, 118, 100, 75, 48, 19, 0, 0, 0, 0, 0, 0, 0, 0,

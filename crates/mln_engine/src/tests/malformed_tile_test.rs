@@ -1,5 +1,5 @@
-// Port-only tests: a malformed vector tile reaches the tile as its error
-// (`onTileError`), and never panics the tile worker.
+// A malformed vector tile reaches the tile store as its tile's error, and
+// never panics the tile's job.
 
 use std::sync::Arc;
 
@@ -262,7 +262,6 @@ fn valid_tile_loads() {
     assert_eq!(load(valid_tile(), &all_layers()), Outcome::Loaded);
 }
 
-// As C++ Source.VectorTileCorrupt, with a truncated tile.
 #[test]
 fn truncated_tile_is_a_tile_error() {
     let tile = valid_tile();
@@ -321,7 +320,7 @@ proptest! {
     }
 }
 
-// querySourceFeatures returns the error of a feature it can't read.
+// A source query returns the error of a feature it can't read.
 #[test]
 fn query_of_a_bad_value_is_an_error() {
     let data = crate::tile::TileData::Mvt(crate::tile::MvtTile::new(Arc::new(tile_with_bad_value())));

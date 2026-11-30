@@ -1,4 +1,4 @@
-// Port-only: the tile store drives each tile's jobs (tile/job.rs): one job
+// The tile store drives each tile's jobs (tile/job.rs): one job
 // in flight and a generation, results applied only when the generation
 // matches, a geometry tile's dependencies resolved from the store's glyphs
 // and images between jobs, and jobs lost with their lane run again. Raster

@@ -87,10 +87,6 @@ impl FixtureLog {
         count
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.records.lock().is_empty()
-    }
-
     /// The number of records no `count` matched.
     pub(crate) fn unchecked_count(&self) -> usize {
         self.records.lock().iter().filter(|(_, checked)| !checked).count()

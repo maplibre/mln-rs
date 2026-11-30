@@ -1,4 +1,4 @@
-// Port-only: the tile store keeps a tile's data, work and contents apart.
+// The tile store keeps a tile's data, work and contents apart.
 // Data events name their load and never the layout's generation; replies
 // apply only to the generation that asked; contents keep the data they were
 // built from while newer data lays out; and a tile that leaves and comes
@@ -812,7 +812,7 @@ fn a_tile_lays_out_again_once_a_failed_glyph_range_loads() {
     tiles.update();
     assert_eq!(file_source.pending(), 1, "the range's request again");
     let mut glyphs = Response::new();
-    glyphs.data = Some(Arc::new(crate::tests::text::read_file("test/fixtures/resources/glyphs.pbf")));
+    glyphs.data = Some(Arc::new(crate::tests::testdata("test/fixtures/resources/glyphs.pbf")));
     file_source.respond(glyphs);
     tiles.settle(&[first, second]);
     assert!(has_glyph(&tiles, &second));
