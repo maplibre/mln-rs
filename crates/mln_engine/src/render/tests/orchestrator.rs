@@ -1,9 +1,11 @@
+//! What the orchestrator drops on its workers, and that it waits for them.
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 
+use super::orchestrator;
 use crate::exec::pool::Pool;
-use crate::render::orchestrator::RenderOrchestrator;
 
 /// Calls its function as it drops.
 struct OnDrop<F: FnOnce()>(Option<F>);
@@ -16,20 +18,8 @@ impl<F: FnOnce()> Drop for OnDrop<F> {
     }
 }
 
-fn orchestrator(pool: &Pool) -> RenderOrchestrator {
-    RenderOrchestrator::new(
-        true,
-        crate::text::local_fonts::LocalGlyphs::default(),
-        Arc::default(),
-        crate::text::font_face_engine::default_engine(),
-        crate::tests::registry(),
-        Arc::new(|| {}),
-        pool,
-    )
-}
-
 #[test]
-fn drops_on_a_worker() {
+fn a_value_dropped_on_the_workers_drops_on_a_worker() {
     let orchestrator = orchestrator(&crate::tests::pool());
     let (sender, dropped_on) = mpsc::channel();
     orchestrator.drop_on_workers(OnDrop(Some(move || sender.send(thread::current().id()).unwrap())));

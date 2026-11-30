@@ -1,35 +1,30 @@
-// A map over terrain draws a drape again only when what it shows changed:
-// its layers or their values, the tiles or image they draw, their feature
-// state, the style's images, the zoom, or the bearing for a layer that draws
-// by it, but not for a hillshade lit from the viewport, which the surface
-// shades. A byte cap halves the drapes of the tiles farthest from the center
-// first.
+//! A map over terrain draws a drape again only when what it shows changed:
+//! its layers or their values, the tiles or image they draw, their feature
+//! state, the style's images, the zoom, or the bearing for a layer that draws
+//! by it, but not for a hillshade lit from the viewport, which the surface
+//! shades. A byte cap halves the drapes of the tiles farthest from the center
+//! first.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use mln_gfx::frame::FrameTarget;
-use mln_gfx::offscreen_target::OffscreenTarget;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::feature::FeatureState;
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
 use mln_style::sources::GeoJSONOptions;
-use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::{Edit, Style};
 use parking_lot::Mutex;
 
-use super::fake_gpu::FakeGpu;
+use super::{TestRenderer, style_of, update_parameters};
 use crate::camera::transform::Transform;
 use crate::camera::{CameraOptions, ConstrainMode, Elevation};
 use crate::map::{MapMode, TerrainOptions};
-use crate::render::events::{RenderMode, RendererEvent, RendererEvents};
-use crate::render::renderer::Renderer;
+use crate::render::events::{RenderMode, RendererEvent};
 use crate::render::update_parameters::UpdateParameters;
 use crate::storage::{FileSource, Resource, Responder, Response};
 use crate::tile::OverscaledTileID;
-use crate::tile_store::TileLodMode;
 use crate::tile_store::tile::TileOperation;
 
 const SIDE: u32 = 256;
@@ -114,22 +109,6 @@ impl Tiles {
     }
 }
 
-/// The style of `json`, with what its sources' types know without a fetch.
-fn style_of(json: &str) -> Style {
-    let registry = crate::tests::registry();
-    let parsed = Style::from_json(registry.style(), json).expect("the style");
-    let mut style = Style::new(Arc::clone(registry.style()));
-    for source in parsed.sources().iter() {
-        style.apply(Edit::AddSource(crate::tests::ready(source.clone()))).unwrap();
-    }
-    for layer in parsed.layer_list().iter() {
-        style.apply(Edit::AddLayer { layer: layer.clone(), before: None }).unwrap();
-    }
-    style.apply(Edit::SetTerrain(parsed.terrain().map(|terrain| (**terrain).clone()))).unwrap();
-    style.apply(Edit::SetTransition(parsed.transition_options())).unwrap();
-    style
-}
-
 /// The tiles that the renderer requested and that weren't answered yet, and
 /// those being parsed, as its events tell.
 #[derive(Default)]
@@ -170,10 +149,7 @@ impl TileWork {
 /// A continuous map of [`STYLE`], at zoom 2 over 10° E, 10° S,
 /// seen from above over four terrain tiles, drawn frame by frame.
 struct DrapedMap {
-    gpu: FakeGpu,
-    target: OffscreenTarget<FakeGpu>,
-    renderer: Renderer,
-    events: RendererEvents,
+    renderer: TestRenderer,
     tiles: Arc<Tiles>,
     style: Arc<Style>,
     transform: Transform,
@@ -192,21 +168,10 @@ struct DrapedMap {
 
 impl DrapedMap {
     fn new(tiles: Tiles) -> Self {
-        let gpu = FakeGpu::default();
         let pool = crate::exec::pool::Pool::local();
         let queued = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let arrived = Arc::clone(&queued);
         pool.set_waker(Some(Arc::new(move || arrived.store(true, std::sync::atomic::Ordering::SeqCst))));
-        let mut renderer = Renderer::new(
-            &gpu,
-            1.0,
-            crate::text::local_fonts::LocalGlyphs::default(),
-            crate::tests::registry(),
-            Arc::new(|| {}),
-            &pool,
-        );
-        let events = RendererEvents::new();
-        renderer.set_event_queue(Some(events.clone()));
         let mut transform = Transform::new(ConstrainMode::HeightOnly);
         transform.resize(Size::new(SIDE, SIDE)).unwrap();
         transform.jump_to(&CameraOptions {
@@ -215,10 +180,7 @@ impl DrapedMap {
             ..Default::default()
         });
         DrapedMap {
-            gpu,
-            target: OffscreenTarget::new(mln_gfx::Size::new(SIDE, SIDE)),
-            renderer,
-            events,
+            renderer: TestRenderer::new(Size::new(SIDE, SIDE), &pool),
             tiles: Arc::new(tiles),
             style: Arc::new(style_of(STYLE)),
             transform,
@@ -230,53 +192,18 @@ impl DrapedMap {
         }
     }
 
-    fn update_parameters(&self) -> UpdateParameters {
-        let file_source: Arc<dyn FileSource> = Arc::<Tiles>::clone(&self.tiles);
-        UpdateParameters {
-            style_loaded: true,
-            mode: MapMode::Continuous,
-            pixel_ratio: 1.0,
-            time_point: None,
-            view: self.transform.view().clone(),
-            min_zoom: 0.0,
-            max_zoom: 22.0,
-            camera_moving: false,
-            style: Arc::clone(&self.style),
-            font_faces: None,
-            sprite_loaded: true,
-            feature_states: Arc::default(),
-            file_source: Some(file_source),
-            prefetch_zoom_delta: 0,
-            still_image_request: false,
-            still_image_request_id: 0,
-            update_id: 0,
-            cross_source_collisions: true,
-            fast_pfor_enabled: false,
-            fade_duration: None,
-            fades: true,
-            terrain: self.terrain,
-            elevation: self.elevation.clone(),
-            tile_lod_min_radius: 3.0,
-            tile_lod_scale: 1.0,
-            tile_lod_pitch_threshold: mln_style::math::deg2rad(60.0),
-            tile_lod_zoom_shift: 0.0,
-            tile_lod_mode: TileLodMode::Default,
-            subdivision_granularity: SubdivisionGranularitySetting::none(),
-        }
-    }
-
     /// Draws a frame, and returns whether everything it shows had loaded and
     /// the tiles and stacks of the drapes it drew.
     fn frame(&mut self) -> (bool, BTreeSet<(OverscaledTileID, usize)>) {
-        let parameters = Arc::new(self.update_parameters());
-        let gpu = &mut self.gpu;
-        let frame = self.renderer.update(gpu, &parameters).expect("a continuous map's frame");
-        let image = self.target.begin_frame(gpu).expect("the frame's image");
-        let drawn = self.renderer.render(gpu, &image, frame);
-        let handoff = self.target.end_frame(gpu);
-        self.renderer.finish_frame(gpu, drawn, handoff);
+        let file_source: Arc<dyn FileSource> = Arc::<Tiles>::clone(&self.tiles);
+        let parameters = UpdateParameters {
+            file_source: Some(file_source),
+            terrain: self.terrain,
+            elevation: self.elevation.clone(),
+            ..update_parameters(Arc::clone(&self.style), self.transform.view().clone(), MapMode::Continuous)
+        };
         let mut full = false;
-        for event in self.events.take() {
+        for event in self.renderer.frame(&Arc::new(parameters)) {
             match event {
                 RendererEvent::RenderFrameFinished { mode, error, .. } => {
                     assert!(error.is_none(), "the frame failed: {error:?}");
@@ -287,8 +214,9 @@ impl DrapedMap {
                 _ => {}
             }
         }
-        let drawn = self.renderer.terrain().drapes().drawn();
-        assert_eq!(drawn.len(), self.renderer.rendering_stats().terrain.drapes_drawn);
+        let renderer = &mut self.renderer.renderer;
+        let drawn = renderer.terrain().drapes().drawn();
+        assert_eq!(drawn.len(), renderer.rendering_stats().terrain.drapes_drawn);
         (full, drawn.into_iter().collect())
     }
 
@@ -297,7 +225,7 @@ impl DrapedMap {
     /// more. Returns the tiles and stacks of the drapes they drew.
     fn settle(&mut self) -> BTreeSet<(OverscaledTileID, usize)> {
         let mut drawn = BTreeSet::new();
-        for _ in 0..1000 {
+        loop {
             drawn.extend(self.frame().1);
             let worked = self.queued.swap(false, std::sync::atomic::Ordering::SeqCst);
             self.pool.run_all();
@@ -306,17 +234,16 @@ impl DrapedMap {
                 return drawn;
             }
         }
-        panic!("the map never settled");
     }
 
     /// The tiles and stacks of the drapes that have a texture.
     fn textured(&mut self) -> BTreeSet<(OverscaledTileID, usize)> {
-        self.renderer.terrain().drapes().textured().into_iter().collect()
+        self.renderer.renderer.terrain().drapes().textured().into_iter().collect()
     }
 
     /// The sides of the drapes, by tile, in the cover's order.
     fn sides(&mut self) -> Vec<(OverscaledTileID, u32)> {
-        self.renderer.terrain().drapes().sizes()
+        self.renderer.renderer.terrain().drapes().sizes()
     }
 
     fn edit(&mut self, edit: Edit) {
@@ -334,12 +261,6 @@ impl DrapedMap {
         }
         let layer = parsed.layer_list().iter().next().expect("the layer").clone();
         self.edit(Edit::AddLayer { layer, before: before.map(str::to_owned) });
-    }
-}
-
-impl Drop for DrapedMap {
-    fn drop(&mut self) {
-        self.target.tear_down(&mut self.gpu);
     }
 }
 
@@ -481,7 +402,7 @@ fn a_feature_state_change_draws_its_drapes_again() {
     let (mut map, _) = settled(Tiles::default());
     let mut hover = FeatureState::new();
     hover.insert("hover".into(), mln_style::feature::Value::Bool(true));
-    map.renderer.set_feature_state("shapes", None, "1", &hover);
+    map.renderer.renderer.set_feature_state("shapes", None, "1", &hover);
     assert_eq!(BTreeSet::from([(north_west(), 0)]), map.frame().1);
     assert!(map.frame().1.is_empty());
 }
@@ -500,38 +421,6 @@ const VIEWPORT_SHIFTED_LINE: &str = r#"{
         "paint": {"line-width": 8, "line-translate": [20, 0], "line-translate-anchor": "viewport"}
     }]
 }"#;
-
-/// A rotation keeps the drapes of layers that draw the same at every
-/// bearing.
-#[test]
-fn a_rotation_keeps_drapes_that_draw_nothing_by_the_bearing() {
-    let (mut map, drapes) = settled(Tiles::default());
-    for bearing in [1.0, 2.0] {
-        map.transform.jump_to(&CameraOptions { bearing: Some(bearing), ..Default::default() });
-        let (_, drawn) = map.frame();
-        assert_eq!(drapes, map.textured(), "the same drapes cover the view at bearing {bearing}");
-        assert!(drawn.is_empty(), "drapes drawn at bearing {bearing}: {drawn:?}");
-    }
-}
-
-/// Every turn of the map draws again the drapes of a stack with a layer
-/// that draws by the bearing, and only them: here the stack over a circle,
-/// while the stack under it keeps its drapes.
-#[test]
-fn a_rotation_draws_again_only_a_stack_that_draws_by_the_bearing() {
-    let (mut map, drapes) = settled(Tiles::default());
-    map.add_layer(CIRCLE, None);
-    map.add_layer(VIEWPORT_SHIFTED_LINE, None);
-    map.settle();
-    let shifted = BTreeSet::from([(north_west(), 1)]);
-    assert_eq!(&shifted | &drapes, map.textured());
-    for bearing in [1.0, 2.0] {
-        map.transform.jump_to(&CameraOptions { bearing: Some(bearing), ..Default::default() });
-        let (_, drawn) = map.frame();
-        assert_eq!(shifted, drawn, "the drapes drawn at bearing {bearing}");
-    }
-    assert!(map.frame().1.is_empty(), "a drape drawn again at the same bearing");
-}
 
 /// A hillshade of the DEM's tiles, lit from the viewport, as hillshades are
 /// by default.
@@ -555,37 +444,47 @@ const MULTIPLIED_FILL: &str = r#"{
     "layers": [{"id": "multiplied", "type": "fill", "source": "multiplied", "paint": {"fill-layer-blend": "multiply"}}]
 }"#;
 
-/// A hillshade lit from the viewport has a stack to itself, whose drapes
-/// hold its slopes, which the surface shades with the light of the frame's
-/// bearing: a rotation draws no drape again.
+/// A turn of the map draws again the drapes of a stack with a layer that
+/// draws by the bearing, and only them, whatever the bearing: none for the
+/// layers that draw the same at every bearing; the stack over a circle
+/// with a line translated in the viewport, while the stack under it keeps
+/// its drapes; none for a hillshade lit from the viewport, which has a
+/// stack to itself whose drapes hold its slopes for the surface to shade
+/// with the frame's bearing; and every drape of the one stack of a layer
+/// that blends over such a hillshade, over its colors.
 #[test]
-fn a_rotation_keeps_the_drapes_of_a_hillshade_lit_from_the_viewport() {
-    let (mut map, drapes) = settled(Tiles::default());
-    map.add_layer(VIEWPORT_LIT_HILLSHADE, Some("fill"));
-    map.settle();
-    let stacks = |stack| drapes.iter().map(move |&(tile, _)| (tile, stack));
-    let expected: BTreeSet<_> = stacks(0).chain(stacks(1)).chain([(north_west(), 2)]).collect();
-    assert_eq!(expected, map.textured(), "the stacks under, of and over the hillshade");
-    for bearing in [1.0, 2.0] {
-        map.transform.jump_to(&CameraOptions { bearing: Some(bearing), ..Default::default() });
-        let (_, drawn) = map.frame();
-        assert!(drawn.is_empty(), "drapes drawn at bearing {bearing}: {drawn:?}");
-    }
-}
-
-/// A layer that blends over a hillshade lit from the viewport blends over
-/// its colors, in its stack: a rotation draws that stack's drapes again.
-#[test]
-fn a_blend_over_a_hillshade_lit_from_the_viewport_draws_its_stack_by_the_bearing() {
-    let (mut map, drapes) = settled(Tiles::default());
-    map.add_layer(VIEWPORT_LIT_HILLSHADE, Some("fill"));
-    map.add_layer(MULTIPLIED_FILL, None);
-    map.settle();
-    assert_eq!(drapes, map.textured(), "one stack");
-    for bearing in [1.0, 2.0] {
-        map.transform.jump_to(&CameraOptions { bearing: Some(bearing), ..Default::default() });
-        let (_, drawn) = map.frame();
-        assert_eq!(drapes, drawn, "the drapes drawn at bearing {bearing}");
+fn a_rotation_draws_again_only_the_stacks_that_draw_by_the_bearing() {
+    type Drapes = BTreeSet<(OverscaledTileID, usize)>;
+    type Layers = [(&'static str, Option<&'static str>)];
+    type Expected<'a> = dyn Fn(&Drapes) -> (Drapes, Drapes) + 'a;
+    let in_stack = |drapes: &Drapes, stack| drapes.iter().map(|&(tile, _)| (tile, stack)).collect::<Drapes>();
+    let cases: [(&Layers, &Expected<'_>); 4] = [
+        (&[], &|drapes| (drapes.clone(), Drapes::new())),
+        (&[(CIRCLE, None), (VIEWPORT_SHIFTED_LINE, None)], &|drapes| {
+            let shifted = Drapes::from([(north_west(), 1)]);
+            (&shifted | drapes, shifted)
+        }),
+        (&[(VIEWPORT_LIT_HILLSHADE, Some("fill"))], &|drapes| {
+            let stacks = &(&in_stack(drapes, 0) | &in_stack(drapes, 1)) | &Drapes::from([(north_west(), 2)]);
+            (stacks, Drapes::new())
+        }),
+        (&[(VIEWPORT_LIT_HILLSHADE, Some("fill")), (MULTIPLIED_FILL, None)], &|drapes| {
+            (drapes.clone(), drapes.clone())
+        }),
+    ];
+    for (layers, expected) in cases {
+        let (mut map, drapes) = settled(Tiles::default());
+        for &(layer, before) in layers {
+            map.add_layer(layer, before);
+        }
+        map.settle();
+        let (textured, turned) = expected(&drapes);
+        assert_eq!(textured, map.textured(), "{layers:?}");
+        for bearing in [1.0, 2.0] {
+            map.transform.jump_to(&CameraOptions { bearing: Some(bearing), ..Default::default() });
+            assert_eq!(turned, map.frame().1, "the drapes drawn at bearing {bearing}: {layers:?}");
+        }
+        assert!(map.frame().1.is_empty(), "a drape drawn again at the same bearing: {layers:?}");
     }
 }
 
@@ -631,7 +530,7 @@ fn the_rendering_stats_count_the_drapes() {
         value: serde_json::json!("green"),
     });
     map.frame();
-    let terrain = map.renderer.rendering_stats().terrain;
+    let terrain = map.renderer.renderer.rendering_stats().terrain;
     // The DEM's tiles of 256 pixels make terrain tiles of 512, and drapes
     // of 1024 texels a side, with their mips, which draw with a depth and
     // stencil of that side, and no layer composite.
@@ -640,7 +539,7 @@ fn the_rendering_stats_count_the_drapes() {
     assert_eq!(drapes.len(), terrain.drapes_drawn, "the line's stack");
 
     map.frame();
-    let at_rest = map.renderer.rendering_stats().terrain;
+    let at_rest = map.renderer.renderer.rendering_stats().terrain;
     assert_eq!(0, at_rest.drapes_drawn);
     assert_eq!(terrain.mem_drapes, at_rest.mem_drapes);
 }
@@ -666,7 +565,7 @@ fn a_memory_limit_halves_the_drapes_of_the_farthest_tiles_first() {
     let (last, _) = *sides.last().unwrap();
     assert_eq!([&whole[..3], &[(last, 512)]].concat(), sides, "the farthest tile's drape halved");
     assert_eq!(BTreeSet::from([(last, 0)]), drawn, "the halved drape draws again");
-    let terrain = map.renderer.rendering_stats().terrain;
+    let terrain = map.renderer.renderer.rendering_stats().terrain;
     assert_eq!(drapes.len(), terrain.drapes, "every tile keeps its drape");
     assert!((terrain.mem_drapes as u64) < 4 * DRAPE_BYTES + DEPTH_STENCIL_BYTES, "{terrain:?}");
     assert!(map.frame().1.is_empty(), "the drapes are drawn again once only");

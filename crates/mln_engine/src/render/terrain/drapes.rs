@@ -744,9 +744,9 @@ mod tests {
         transform.view().clone()
     }
 
-    /// On the globe, a drape draws its layers as on Mercator: its view isn't
-    /// the globe's, and its tile projects through the Mercator matrix onto
-    /// its texture, as GL JS draws its drapes.
+    /// On the globe, a drape draws its layers as on Mercator, so they draw as
+    /// flat as on a Mercator map: its view isn't the globe's, and its tile
+    /// projects through the Mercator matrix onto its texture.
     #[test]
     fn a_globe_drape_draws_on_mercator() {
         let view = globe(LatLng::new(30.0, 20.0).unwrap(), 3.0);
@@ -771,10 +771,10 @@ mod tests {
         assert_eq!(0.0, projection.projection_transition);
     }
 
-    /// The largest side is GL JS's, or the device's largest texture's: a
-    /// DEM of 512 pixels makes terrain tiles of 1024 and drapes of 2048,
-    /// and one of 1024 or 2048 drapes of 4096 or 8192, larger than many
-    /// devices take.
+    /// A drape is twice as wide as its tile, or as wide as the device's
+    /// largest texture where that is smaller: a DEM of 512 pixels makes
+    /// terrain tiles of 1024 and drapes of 2048, and one of 1024 or 2048
+    /// drapes of 4096 or 8192, larger than many devices take.
     #[test]
     fn the_largest_drape_fits_the_device() {
         assert_eq!(2048, drape_size(1024, 16384));
@@ -783,31 +783,10 @@ mod tests {
         assert_eq!(1, drape_size(1024, 0));
     }
 
-    /// Three tiles, nearest the center first, with two drapes each of 2048
-    /// texels a side, lowered under `cap`.
-    fn capped(cap: u64) -> [u32; 3] {
-        let mut sizes = [2048; 3];
-        cap_sizes(&mut sizes, &[2; 3], cap);
-        sizes
-    }
-
     /// The bytes of three tiles' two drapes each, of `sizes`, and of the
     /// depth and stencil of each side.
     fn held(sizes: [u32; 3]) -> u64 {
         held_bytes(&sizes, &[2; 3])
-    }
-
-    /// The cap lowers the largest side a step at a time, for the tiles
-    /// farthest from the center first: every tile takes a side before any
-    /// takes the next one down.
-    #[test]
-    fn the_cap_lowers_the_sides_of_the_farthest_tiles_first() {
-        assert_eq!([2048, 2048, 2048], capped(u64::MAX));
-        assert_eq!([2048, 2048, 1024], capped(held([2048, 2048, 1024])));
-        assert_eq!([2048, 1024, 1024], capped(held([2048, 1024, 1024])));
-        assert_eq!([1024, 1024, 1024], capped(held([2048, 1024, 1024]) - 1));
-        assert_eq!([1024, 1024, 512], capped(held([1024, 1024, 1024]) - 1));
-        assert_eq!([1024, 512, 512], capped(held([1024, 1024, 512]) - 1));
     }
 
     /// The cap counts a depth and stencil for each side the drapes have, and
@@ -822,10 +801,26 @@ mod tests {
         assert_eq!(texture_bytes(1024) + side(1024), held_bytes(&[2048, 1024], &[0, 1]));
     }
 
-    /// The cap lowers the sides as far as it needs, to a texel.
+    /// The cap lowers the largest side of three tiles' two drapes each, from
+    /// 2048 texels, a step at a time, for the tiles farthest from the center
+    /// first, as far as it needs, to a texel: every tile takes a side before
+    /// any takes the next one down.
     #[test]
-    fn the_cap_lowers_the_sides_as_far_as_it_needs() {
-        assert_eq!([128, 128, 64], capped(held([128, 128, 128]) - 1));
-        assert_eq!([1, 1, 1], capped(0));
+    fn the_cap_lowers_the_sides_of_the_farthest_tiles_first() {
+        let cases = [
+            (u64::MAX, [2048, 2048, 2048]),
+            (held([2048, 2048, 1024]), [2048, 2048, 1024]),
+            (held([2048, 1024, 1024]), [2048, 1024, 1024]),
+            (held([2048, 1024, 1024]) - 1, [1024, 1024, 1024]),
+            (held([1024, 1024, 1024]) - 1, [1024, 1024, 512]),
+            (held([1024, 1024, 512]) - 1, [1024, 512, 512]),
+            (held([128, 128, 128]) - 1, [128, 128, 64]),
+            (0, [1, 1, 1]),
+        ];
+        for (cap, expected) in cases {
+            let mut sizes = [2048; 3];
+            cap_sizes(&mut sizes, &[2; 3], cap);
+            assert_eq!(expected, sizes, "cap {cap}");
+        }
     }
 }

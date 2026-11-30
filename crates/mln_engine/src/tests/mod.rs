@@ -19,14 +19,6 @@ mod geojson_tile_test;
 // GeoJSON in a registered projection.
 mod geojson_crs_test;
 mod source_test;
-// A continuous map's cross-fades ask for frames until they end.
-mod crossfade_test;
-// The terrain's drapes: their projection, their stencil, the tiles a drape
-// draws, what draws one again, and their byte cap.
-mod drape_reuse_test;
-mod drape_test;
-// The renderer frees what it lets go of on its workers.
-mod drop_on_workers_test;
 // Malformed vector tiles become tile errors, not panics.
 mod malformed_tile_test;
 // The context destroys what it released after what was made of it.
@@ -37,8 +29,6 @@ mod texture_mips_test;
 mod tile_jobs_test;
 // The tile store keeps a tile's data, work and contents apart.
 mod tile_store_test;
-// Whether terrain draws, and its cover.
-mod terrain_test;
 // Vector tiles' data.
 mod vector_tile_test;
 
@@ -519,7 +509,7 @@ pub(crate) fn ready(source: mln_style::Source) -> mln_style::Source {
 /// Runs `f` with a [`FakeGpu`](fake_gpu::FakeGpu) and a context over it,
 /// which it then tears down, checking that the teardown destroyed everything
 /// that wasn't destroyed before.
-fn with_context(f: impl FnOnce(&mut dyn mln_gfx::gpu::Gpu, &mut crate::draw::context::Context)) {
+pub(crate) fn with_context(f: impl FnOnce(&mut dyn mln_gfx::gpu::Gpu, &mut crate::draw::context::Context)) {
     use mln_gfx::gpu::Gpu as _;
     let mut gpu = fake_gpu::FakeGpu::default();
     let mut context = crate::draw::context::Context::new(*gpu.caps(), 1.0);

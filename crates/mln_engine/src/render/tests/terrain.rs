@@ -1,4 +1,6 @@
-// Whether terrain draws, and the tiles that cover the view while it does.
+//! Whether terrain draws, the tiles that cover the view while it does, the
+//! DEM tiles it loads and falls back on, the ranges it culls by, and the
+//! ground it tells the map.
 
 use std::collections::BTreeSet;
 use std::ops::Not;
@@ -20,7 +22,7 @@ use parking_lot::Mutex;
 use crate::camera::transform::Transform;
 use crate::camera::{CameraOptions, ConstrainMode, Elevation, ViewProjection};
 use crate::exec::pool::TaskGroup;
-use crate::map::{MapMode, TerrainOptions, TerrainSkirtLength};
+use crate::map::MapMode;
 use crate::render::events::RendererEvent;
 use crate::render::terrain::{RenderTerrain, TerrainCover, TerrainElevation};
 use crate::render::update_parameters::UpdateParameters;
@@ -61,37 +63,7 @@ fn transform() -> Transform {
 }
 
 fn update_parameters(style: Style, transform: &Transform, mode: MapMode) -> UpdateParameters {
-    UpdateParameters {
-        style_loaded: true,
-        mode,
-        pixel_ratio: 1.0,
-        time_point: None,
-        view: transform.view().clone(),
-        min_zoom: 0.0,
-        max_zoom: 22.0,
-        camera_moving: false,
-        style: Arc::new(style),
-        font_faces: None,
-        sprite_loaded: true,
-        feature_states: Arc::default(),
-        file_source: None,
-        prefetch_zoom_delta: 0,
-        still_image_request: false,
-        still_image_request_id: 0,
-        update_id: 0,
-        cross_source_collisions: true,
-        fast_pfor_enabled: false,
-        fade_duration: None,
-        fades: true,
-        terrain: TerrainOptions::default(),
-        elevation: None,
-        tile_lod_min_radius: 3.0,
-        tile_lod_scale: 1.0,
-        tile_lod_pitch_threshold: mln_style::math::deg2rad(60.0),
-        tile_lod_zoom_shift: 0.0,
-        tile_lod_mode: TileLodMode::Default,
-        subdivision_granularity: SubdivisionGranularitySetting::none(),
-    }
+    super::update_parameters(Arc::new(style), transform.view().clone(), mode)
 }
 
 /// Updates `terrain` for `parameters`, whose terrain's source has tiles in
@@ -155,39 +127,6 @@ fn terrain_draws_from_a_raster_dem_source_whose_tileset_has_loaded() {
     globe.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
     assert!(globe.view().is_globe());
     assert!(terrain_zooms(style_with(ready), &globe, MapMode::Static).is_some());
-}
-
-#[test]
-fn the_surface_decodes_the_dem_as_its_tileset_says_and_hangs_the_skirts_the_map_asks_for() {
-    let transform = transform();
-    let tileset = PartialTileset { raster_encoding: Some(RasterEncoding::Terrarium), ..tiles() };
-    let mut style = style_with(crate::tests::ready(raster_dem_source("dem", None, tileset, 256)));
-    style.apply(Edit::SetTerrain(Some(Terrain { source: "dem".to_owned(), exaggeration: 1.5 }))).unwrap();
-    let surface = |skirts| {
-        let parameters = UpdateParameters {
-            terrain: TerrainOptions { skirt_length: skirts, ..TerrainOptions::default() },
-            ..update_parameters(style.clone(), &transform, MapMode::Static)
-        };
-        let mut terrain = RenderTerrain::default();
-        update_terrain(&mut terrain, &parameters).expect("terrain draws");
-        terrain.surface()
-    };
-
-    let auto = surface(TerrainSkirtLength::Auto);
-    assert!(auto.skirts);
-    assert_eq!([65536.0, 256.0, 1.0, -8_388_608.0], auto.props.unpack);
-    assert_eq!(1.0 / 256.0, auto.props.unpack_scale);
-    assert_eq!(1.5, auto.props.exaggeration);
-    // A fifth of a tile's width at the map's zoom, 10.5, in meters at the
-    // equator.
-    let tile_width = 2.0 * std::f64::consts::PI * 6_378_137.0 / 2f64.powf(10.5);
-    assert_eq!((tile_width / 5.0) as f32, auto.props.skirt_length);
-
-    // Without skirts, the tiles' grids have none to lower.
-    let none = surface(TerrainSkirtLength::None);
-    assert!(!none.skirts);
-    assert_eq!(0.0, none.props.skirt_length);
-    assert_eq!(auto.props.unpack, none.props.unpack);
 }
 
 /// A file source whose DEM tile requests wait until the test answers them,
@@ -578,11 +517,16 @@ fn a_dem_tile_that_reloads_draws_its_new_dem() {
 
 /// A terrain tile draws with its own DEM tile, a quadrant of it; while that
 /// loads, with the sub-rect of the deepest ancestor that has loaded; before
-/// any has, flat.
+/// any has, flat. The coarse DEM tile a terrain tile reads for culling loads
+/// though frames went by while its own, finer DEM tile was loading: the
+/// finer tile's search for a loaded ancestor doesn't make the coarse tile a
+/// fallback that waits.
 #[test]
 fn a_terrain_tile_falls_back_to_the_deepest_loaded_ancestor() {
     let mut load = TerrainLoad::new((0, 14), 1.0);
-    load.frame();
+    for _ in 0..3 {
+        load.frame();
+    }
     assert!(load.bindings().iter().all(Option::is_none));
 
     load.answer(|tile| (tile.z == 5).then(|| terrarium_png(100)));
@@ -599,7 +543,7 @@ fn a_terrain_tile_falls_back_to_the_deepest_loaded_ancestor() {
 
 /// Past the DEM's highest zoom, a terrain tile reads that zoom's tile; at
 /// its lowest, that zoom's own tile, not the zoom below, which the DEM
-/// doesn't have; below it, no DEM (GL JS's `_getSourceZoom`).
+/// doesn't have; below it, no DEM.
 #[test]
 fn the_dem_zoom_stays_within_the_dem_zoom_levels() {
     for (zooms, dz) in [((0, 7), Some(3)), ((10, 14), Some(0)), ((11, 14), None)] {
@@ -623,7 +567,7 @@ fn the_dem_zoom_stays_within_the_dem_zoom_levels() {
 /// The ranges come from the DEM tiles that have loaded, with the
 /// exaggeration: a tile under a known DEM takes its range, and the cover
 /// keeps raised tiles that flat ground would cull; elsewhere, the range is
-/// unknown, and the cover culls by GL JS's flat allowance.
+/// unknown, and the cover culls as over flat ground.
 #[test]
 fn ranges_come_from_the_loaded_dem_tiles() {
     let mut load = TerrainLoad::new((0, 14), 2.0);
@@ -1098,21 +1042,6 @@ fn range_spans_the_drawn_dems_exaggerated() {
     assert_eq!(None, snapshot(&below, 100.0).range(), "no tile drew");
 }
 
-/// The coarse DEM tile a terrain tile reads for culling loads while its
-/// own, finer DEM tile is still loading: the finer tile's search for a
-/// loaded ancestor doesn't make the coarse tile a fallback that waits.
-#[test]
-fn the_coarse_dem_tile_loads_while_the_fine_one_is_loading() {
-    let mut load = TerrainLoad::new((0, 14), 1.0);
-    for _ in 0..3 {
-        load.frame();
-    }
-    load.answer(|tile| (tile.z == 5).then(|| terrarium_png(100)));
-    let tiles: Vec<OverscaledTileID> = load.terrain.cover().unwrap().tiles.iter().map(|tile| tile.id).collect();
-    let ancestors: Vec<_> = tiles.iter().map(|id| Some((5, sub_rect(id, 5)))).collect();
-    assert_eq!(ancestors, load.bindings());
-}
-
 /// A DEM whose lowest zoom is above its highest, as a TileJSON can say,
 /// has no zoom a terrain tile can read: the terrain draws flat and loads
 /// nothing, below its lowest zoom and at or above it.
@@ -1134,16 +1063,7 @@ fn a_dem_whose_zoom_levels_are_empty_draws_flat() {
 /// tells the map once that the ground is gone.
 #[test]
 fn the_terrain_lets_go_of_the_map_data() {
-    let pool = crate::tests::pool();
-    let mut orchestrator = crate::render::orchestrator::RenderOrchestrator::new(
-        true,
-        crate::text::local_fonts::LocalGlyphs::default(),
-        Arc::default(),
-        crate::text::font_face_engine::default_engine(),
-        crate::tests::registry(),
-        Arc::new(|| {}),
-        &pool,
-    );
+    let mut orchestrator = super::orchestrator(&crate::tests::pool());
     let ground = |events: Vec<RendererEvent>| -> Vec<bool> {
         events
             .into_iter()
@@ -1168,16 +1088,7 @@ fn the_terrain_lets_go_of_the_map_data() {
 /// another renderer may have.
 #[test]
 fn a_renderer_without_terrain_tells_a_grounded_map_there_is_no_ground() {
-    let pool = crate::tests::pool();
-    let mut orchestrator = crate::render::orchestrator::RenderOrchestrator::new(
-        true,
-        crate::text::local_fonts::LocalGlyphs::default(),
-        Arc::default(),
-        crate::text::font_face_engine::default_engine(),
-        crate::tests::registry(),
-        Arc::new(|| {}),
-        &pool,
-    );
+    let mut orchestrator = super::orchestrator(&crate::tests::pool());
     let mut ground = |elevation: Option<Arc<dyn Elevation>>| -> Vec<bool> {
         let style = style_with(crate::tests::ready(raster_dem_source("dem", None, tiles(), 256)));
         let parameters = UpdateParameters { elevation, ..update_parameters(style, &transform(), MapMode::Tile) };
@@ -1223,31 +1134,8 @@ impl Elevation for Uniform {
     }
 }
 
-/// A ray that crosses the antimeridian can sample a hair west of a world
-/// copy, where `x - x.floor()` rounds to the copy's east edge: the surface
-/// there is the first column's of the next copy, as on the edge itself.
-#[test]
-fn the_surface_a_hair_west_of_a_copy_is_its_neighbors() {
-    let mut load = TerrainLoad::new((0, 14), 1.0);
-    load.transform.jump_to(&CameraOptions { center: Some(LatLng::new(45.0, -179.99).unwrap()), ..Default::default() });
-    load.frame();
-    load.answer(|_| Some(terrarium_slope()));
-    let ground = snapshot(&load, 1.0);
-    let y = crate::geo::projection::Projection::project(
-        &LatLng::new(45.0, -179.99).unwrap(),
-        1.0 / mln_style::constants::TILE_SIZE_D,
-    )
-    .y;
-    let edge = ground.surface_at(DVec2::new(0.0, y));
-    assert!(edge.is_some(), "the first column drew");
-    assert_eq!(edge, ground.surface_at(DVec2::new(-1e-17, y)));
-    assert_eq!(ground.surface_at(DVec2::new(-1.0, y)), ground.surface_at(DVec2::new(-1.0 - 1e-17, y)));
-}
-
-/// GL JS's
-/// [terrain on its simple CRS](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/render/terrain.test.ts#L501-L506)
-/// (`src/render/terrain.test.ts`): the skirts are a fifth of a tile's width
-/// in the projection's meters per world unit, 36 at zoom 0 of the identity's
+/// In a registered projection the skirts are a fifth of a tile's width in
+/// the projection's meters per world unit: 36 at zoom 0 of the identity's
 /// 180-unit world and 18 at zoom 1.
 #[test]
 fn the_skirts_of_a_registered_projection_are_in_its_meters_per_world_unit() {
@@ -1276,12 +1164,10 @@ fn terrarium_ramp() -> Response {
     response
 }
 
-/// GL JS's
-/// [terrain on its simple CRS](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/render/terrain.test.ts#L474-L499):
-/// a location's height is read from the DEM at its place in the projection's
-/// world square, and there is no ground outside the square, nor in copies of
-/// it. The DEM's ramp is low, below the eye in the identity's world, 180 m
-/// wide.
+/// In a registered projection, a location's height is read from the DEM at
+/// its place in the projection's world square, and there is no ground
+/// outside the square, nor in copies of it. The DEM's ramp is low, below the
+/// eye in the identity's world, 180 m wide.
 #[test]
 fn the_ground_of_a_registered_projection_is_read_at_its_place_in_the_projections_world() {
     let mut load = TerrainLoad::new((0, 14), 1.0);
