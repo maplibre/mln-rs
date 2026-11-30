@@ -242,8 +242,9 @@ fn a_continuous_map_finishes_loading_when_its_tiles_fail() {
     // The tiles are answered once a frame needed no repaint, so no frame is
     // coming when they fail.
     map.frames_until(map.event_count(), |_| false, |status| !status.needs_repaint);
+    let since = map.event_count();
     for request in held.lock().take().expect("the held requests") {
         let _ = request.respond(invalid());
     }
-    frames_until_loaded(&map);
+    map.frames_until(since, loading_finished, |_| false);
 }

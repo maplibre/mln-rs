@@ -264,7 +264,10 @@ fn place_again(map: &Display) {
 
 #[test]
 fn a_change_to_what_placement_reads_places_again() {
-    for (_, change) in changes_to_placement_inputs() {
+    for (name, change) in changes_to_placement_inputs() {
+        // A case that never places again hangs until nextest ends the test,
+        // which shows this output.
+        eprintln!("case: {name}");
         let map = labels_and_vehicles();
         settle_placed(&map);
         change(&map.map);
