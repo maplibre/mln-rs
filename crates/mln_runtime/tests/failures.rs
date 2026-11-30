@@ -20,7 +20,7 @@ use mln_runtime::{
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 
-use crate::display::Display;
+use crate::display::{Display, is_idle};
 use crate::support::lends::{self, LendingHost, runtime};
 use crate::support::{EventLog, result_of, wait};
 
@@ -232,9 +232,9 @@ fn a_continuous_map_on_a_target_without_pixels_isnt_ready() {
 }
 
 /// A continuous map whose frames keep failing reports it once, draws again
-/// once, and goes idle with everything loaded, its frames rendered with
-/// what did draw. Once the device works again, the next frame that
-/// anything causes draws the map.
+/// once on its own, and goes idle with everything loaded, its frames
+/// rendered with what did draw. Once the device works again, the next frame
+/// that anything causes draws the map.
 #[test]
 fn a_continuous_map_whose_frames_fail_reports_once_and_draws_again_once() {
     let Some((display, broken)) = broken_display() else { return };
@@ -242,16 +242,30 @@ fn a_continuous_map_whose_frames_fail_reports_once_and_draws_again_once() {
     assert_eq!(drawn.mode, RenderMode::Full, "{drawn:?}");
 
     broken.store(true, Ordering::SeqCst);
+    let since = display.event_count();
     wait(display.map.request_repaint());
-    let failing = display.settle();
-    assert_eq!(2, failing.len(), "the failed frame and the one that drew it again: {failing:?}");
+    let (_, failed) = display.frame(DemandMode::WaitForUpdate);
+    let failed = failed.expect("the failed frame renders what drew");
+    assert!(failed.needs_repaint, "the failed frame asks to draw again: {failed:?}");
+    // Nothing else changes the map: once the clock runs, the runtime draws
+    // the frame again.
+    display.release_clock();
+    let (again, _) = display.frame(DemandMode::WaitForUpdate);
+    assert_eq!(again.disposition, FrameDisposition::Rendered, "{again:?}");
+    display.wait_for_event(since, |event| is_idle(event).then_some(()));
+    let frames = display.events.events()[since..]
+        .iter()
+        .filter(|event| matches!(event.kind, RuntimeEventKind::Map(MapEvent::RenderFrameFinished(_))))
+        .count();
+    assert_eq!(2, frames, "the failed frame and the one that drew it again");
     assert_eq!(1, render_errors(&display.events).len(), "{:?}", render_errors(&display.events));
     assert!(display.map.snapshot().unwrap().fully_loaded);
 
     broken.store(false, Ordering::SeqCst);
     wait(display.map.request_repaint());
-    let recovered = display.settle();
-    assert!(recovered.iter().any(|status| status.mode == RenderMode::Full), "{recovered:?}");
+    let (_, recovered) = display.frame(DemandMode::WaitForUpdate);
+    let recovered = recovered.expect("a frame once the device works again");
+    assert_eq!(recovered.mode, RenderMode::Full, "{recovered:?}");
     assert_eq!(RED, center(&display.image()));
     assert_eq!(1, render_errors(&display.events).len());
 }

@@ -242,6 +242,15 @@ impl Display {
         wait(self.map.request_repaint());
     }
 
+    /// Lets go of the clock: frame demands set it from then on, and the
+    /// runtime schedules what the last frame waits for, such as a placement
+    /// or a retry, on the system's clock. [`advance`](Self::advance) and
+    /// [`frames_until`](Self::frames_until) need the clock held.
+    pub(crate) fn release_clock(&self) {
+        // A command, so that the runtime schedules the map's repaint then.
+        wait(self.map.with_core(|core| core.frame_clock().hold(None)));
+    }
+
     /// Draws each frame that the map asks for, as a display does, until
     /// `done` accepts the status of one, or `stop` accepts the events from
     /// the `since`th on while the map asks for no frame. Returns the statuses
