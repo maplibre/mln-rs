@@ -8,7 +8,7 @@ use crate::property::table::Kind;
 use crate::tests::util::FixtureLog;
 
 fn fixtures_dir() -> PathBuf {
-    std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("testdata/test/fixtures/style_parser")
+    std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("testdata/style_parser")
 }
 
 /// The name of every `<name>.info.json` in the fixture directory.
