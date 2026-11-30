@@ -20,6 +20,7 @@ fn counts_wall_clock_reads_and_waits_in_tests() {
     let cases = [
         ("let start = Instant::now();", 1),
         ("assert_eq!(\"start.elapsed()\", name); /* thread::sleep(delay) */", 0),
+        ("return/* now */Instant::now();", 1),
         ("let now = std::time::SystemTime::now();", 1),
         ("let since = SystemTime::UNIX_EPOCH.elapsed();", 1),
         ("assert!(start.elapsed() < LIMIT); let waited = sent.elapsed().as_secs_f64();", 2),
@@ -208,6 +209,8 @@ fn a_cfg_gates_tests_when_it_needs_test() {
         ("#[cfg(not(test))]", false),
         ("#[cfg(all(unix, not(test)))]", false),
         ("#[cfg(tests)]", false),
+        ("#[cfg(test /* only */)]", true),
+        ("#[cfg(all(flavor = \"a, test, b\", unix))]", false),
     ];
     for (line, test_only) in cases {
         assert_eq!(test_only, test_attribute_end(line).is_some(), "{line}");

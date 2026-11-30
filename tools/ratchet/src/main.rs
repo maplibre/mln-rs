@@ -367,7 +367,13 @@ fn code_outside_literals(line: &str, within: &mut Within) -> String {
             Within::Comment(depth) => match (c, at(index + 1)) {
                 ('*', Some('/')) => {
                     index += 1;
-                    *within = if depth == 1 { Within::Code } else { Within::Comment(depth - 1) };
+                    *within = if depth == 1 {
+                        // A comment parts the tokens on either side of it.
+                        code.push(' ');
+                        Within::Code
+                    } else {
+                        Within::Comment(depth - 1)
+                    };
                 }
                 ('/', Some('*')) => {
                     index += 1;
@@ -417,7 +423,8 @@ fn code_outside_literals(line: &str, within: &mut Within) -> String {
 fn test_attribute_end(line: &str) -> Option<usize> {
     let rest = line.strip_prefix("#[cfg(")?;
     let close = rest.find(")]")?;
-    let predicate = rest[..close].trim();
+    let predicate = code_outside_literals(&rest[..close], &mut Within::Code);
+    let predicate = predicate.trim();
     let test_only = predicate == "test"
         || predicate.strip_prefix("all(").and_then(|all| all.strip_suffix(')')).is_some_and(|all| {
             let mut depth = 0usize;
