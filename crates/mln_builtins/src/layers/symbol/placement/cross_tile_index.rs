@@ -627,13 +627,12 @@ mod tests {
             assert!(behind.signed_distance_from_camera < 0.0, "globe={globe}: {behind:?}");
             assert!(behind.point.x.abs() < 2.0 && behind.point.y.abs() < 2.0, "globe={globe}: {behind:?}");
 
-            let mut index = LayerIndex::default();
-            let mut ids = IdAllocator::default();
-            let mut bucket = make_bucket(vec![(4096.0, 4096.0, "center"), (4096.0, 7500.0, "behind")], 1);
-            index.add_bucket(tile_id, &projector, &mut bucket, &mut ids, SymbolHeights::default());
+            let mut fixture = Fixture::new();
+            fixture.camera = state.view().clone();
+            let mut bucket = bucket(&[(4096.0, 4096.0, "center"), (4096.0, 7500.0, "behind")], 1);
+            fixture.add_tile(tile_id, &mut bucket);
 
-            assert!(cross_tile_id(&bucket, 0).is_some(), "globe={globe}: center symbol should index");
-            assert_eq!(cross_tile_id(&bucket, 1), None, "globe={globe}: behind-camera symbol must not index");
+            assert_eq!(ids_of(&bucket), [Some(1), None], "globe={globe}");
         }
     }
 }
