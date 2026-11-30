@@ -329,9 +329,10 @@ fn input(input: &mln_gesture_input) -> Result<Input, Error> {
                 }
             }
             MLN_GESTURE_INPUT_DELTA_END => {
-                let end = input.data.delta_end;
-                let fling = if end.has_fling {
-                    let fling = end.fling;
+                // Without `has_fling`, `fling` may be uninitialized: it is
+                // read only with the flag.
+                let fling = if input.data.delta_end.has_fling {
+                    let fling = input.data.delta_end.fling;
                     Some(Fling {
                         position: geo::screen_point(fling.position)?,
                         pan: geo::screen_point(fling.pan)?,
