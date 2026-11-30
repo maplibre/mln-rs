@@ -14,7 +14,7 @@ use crate::expression::{Dependency, global_state_refs_intersect};
 use crate::interpolate::Interpolate;
 use crate::property::evaluated::{Evaluated, Evaluation};
 use crate::property::evaluation::PropertyEvaluationParameters;
-use crate::property::transition::{GlobalStateChange, TransitionOptions, TransitionParameters};
+use crate::property::transition::{GlobalStateChange, PropertyTransition, TransitionOptions, TransitionParameters};
 use crate::property::value::StyleValue;
 use crate::time::Instant;
 use crate::unitbezier::UnitBezier;
@@ -175,14 +175,14 @@ impl<V: StyleValue> Transitioning<V> {
 #[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct Transitionable<V> {
     pub value: V,
-    pub(crate) options: TransitionOptions,
+    pub(crate) options: PropertyTransition,
 }
 
 impl<V: StyleValue> Transitionable<V> {
     /// A value that transitions with the style's default transition.
     #[must_use]
     pub fn new(value: V) -> Self {
-        Transitionable { value, options: TransitionOptions::default() }
+        Transitionable { value, options: PropertyTransition::default() }
     }
 
     /// The value, in transition from `prior` as `params` and the value's
@@ -195,12 +195,7 @@ impl<V: StyleValue> Transitionable<V> {
                 return prior;
             }
         }
-        Transitioning::with_prior(
-            self.value.clone(),
-            prior,
-            &self.options.reverse_merge(&params.transition),
-            params.now,
-        )
+        Transitioning::with_prior(self.value.clone(), prior, &self.options.merged(&params.transition), params.now)
     }
 }
 

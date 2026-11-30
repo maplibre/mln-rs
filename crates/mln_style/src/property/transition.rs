@@ -40,12 +40,33 @@ impl TransitionOptions {
     }
 
     #[must_use]
-    pub(crate) fn reverse_merge(&self, defaults: &TransitionOptions) -> TransitionOptions {
+    pub(crate) fn is_defined(&self) -> bool {
+        self.duration.is_some() || self.delay.is_some()
+    }
+
+    #[must_use]
+    pub(crate) fn serialize(&self) -> Value {
+        PropertyTransition { duration: self.duration, delay: self.delay }.serialize()
+    }
+}
+
+/// A property's own transition, as a layer's `*-transition` sets it. The
+/// style's default transition fills in what it leaves unset, and holds what
+/// only the host sets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, mln_wire::Wire)]
+pub(crate) struct PropertyTransition {
+    pub(crate) duration: Option<Duration>,
+    pub(crate) delay: Option<Duration>,
+}
+
+impl PropertyTransition {
+    /// This transition, with the style's `defaults` for what it leaves unset.
+    #[must_use]
+    pub(crate) fn merged(&self, defaults: &TransitionOptions) -> TransitionOptions {
         TransitionOptions {
-            duration: if self.duration.is_some() { self.duration } else { defaults.duration },
-            delay: if self.delay.is_some() { self.delay } else { defaults.delay },
-            easing: self.easing.or(defaults.easing),
-            enable_placement_transitions: self.enable_placement_transitions,
+            duration: self.duration.or(defaults.duration),
+            delay: self.delay.or(defaults.delay),
+            ..*defaults
         }
     }
 
@@ -107,12 +128,19 @@ fn whole_milliseconds(number: f32) -> Duration {
 
 impl Converter for TransitionOptions {
     fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<TransitionOptions> {
+        let PropertyTransition { duration, delay } = PropertyTransition::convert(value, error)?;
+        Some(TransitionOptions::new(duration, delay, true))
+    }
+}
+
+impl Converter for PropertyTransition {
+    fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<PropertyTransition> {
         if !value.is_object() {
             error.message = "transition must be an object".to_owned();
             return None;
         }
 
-        let mut result = TransitionOptions::default();
+        let mut result = PropertyTransition::default();
 
         if let Some(duration) = value.object_member("duration") {
             let Some(number) = duration.to_number() else {
