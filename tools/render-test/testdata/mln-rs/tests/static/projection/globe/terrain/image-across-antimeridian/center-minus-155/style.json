@@ -2,9 +2,10 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "On the globe, centered on 155 degrees west, an image whose quad crosses the antimeridian drapes over flat terrain on both sides of it, as it draws without terrain but for its edges, which the surface filters.",
+      "description": "On the globe, centered on 155 degrees west, an image whose quad crosses the antimeridian drapes over flat terrain on both sides of it, as it draws without terrain but for its edges, which the surface filters. Its allowance is a few pixels at the image's corners, where the backends round the filtered edges apart.",
       "width": 256,
-      "height": 256
+      "height": 256,
+      "allowed": 0.0004
     }
   },
   "center": [
