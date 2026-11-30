@@ -152,6 +152,26 @@ fn transition_completes_and_drops_prior() {
     assert!(!t1.has_transition());
 }
 
+#[test]
+fn a_transition_eases_with_the_styles_curve_unless_its_own_sets_one() {
+    const NATIVE: [f64; 4] = [0.0, 0.0, 0.25, 1.0];
+    let at = |easing| TransitionOptions { duration: Some(Duration::from_millis(1000)), easing, ..Default::default() };
+    // (the style's transition, the property's own, progress after 250 ms)
+    let cases = [
+        // The default eases in: a quarter of the way in, it has come less than a quarter.
+        (at(None), TransitionOptions::default(), 0.0708),
+        (at(Some(NATIVE)), TransitionOptions::default(), 0.5481),
+        (at(Some(NATIVE)), TransitionOptions { easing: Some([0.0, 0.0, 1.0, 1.0]), ..Default::default() }, 0.25),
+    ];
+    for (style, own, expected) in cases {
+        let property = Transitionable { value: PropertyValue::Constant(1.0_f32), options: own };
+        let prior = Transitioning::new(PropertyValue::Constant(0.0_f32));
+        let mut property = property.transition(&TransitionParameters::new(Some(start()), style), prior);
+        let progress = evaluate(&mut property, Duration::from_millis(250));
+        assert!((progress - expected).abs() < 1e-3, "{style:?} {own:?}: {progress}");
+    }
+}
+
 /// `PossiblyEvaluated::evaluate::<P>(z, feature, ...)`, as the circle layer
 /// and the line bucket call it.
 #[test]

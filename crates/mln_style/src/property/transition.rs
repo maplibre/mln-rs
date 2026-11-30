@@ -2,6 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::collections::VecSet;
+#[cfg(doc)]
+use crate::constants::DEFAULT_STYLE_TRANSITION_EASE;
 use crate::conversion::{Converter, Convertible, Error};
 use crate::expression::GlobalStateMap;
 use crate::feature::{Value, ValueObject};
@@ -11,6 +13,12 @@ use crate::time::Instant;
 pub struct TransitionOptions {
     pub duration: Option<Duration>,
     pub delay: Option<Duration>,
+    /// The control points (x1, y1, x2, y2) of the cubic Bézier that eases
+    /// the transition, with x1 and x2 between 0 and 1.
+    /// [`DEFAULT_STYLE_TRANSITION_EASE`] when no transition sets one.
+    ///
+    /// A style can't set it: the style spec has no such key.
+    pub easing: Option<[f64; 4]>,
     pub enable_placement_transitions: bool,
 }
 
@@ -23,7 +31,7 @@ impl Default for TransitionOptions {
 impl TransitionOptions {
     #[must_use]
     pub fn new(duration: Option<Duration>, delay: Option<Duration>, enable_placement_transitions: bool) -> Self {
-        TransitionOptions { duration, delay, enable_placement_transitions }
+        TransitionOptions { duration, delay, easing: None, enable_placement_transitions }
     }
 
     #[must_use]
@@ -33,11 +41,12 @@ impl TransitionOptions {
 
     #[must_use]
     pub(crate) fn reverse_merge(&self, defaults: &TransitionOptions) -> TransitionOptions {
-        TransitionOptions::new(
-            if self.duration.is_some() { self.duration } else { defaults.duration },
-            if self.delay.is_some() { self.delay } else { defaults.delay },
-            self.enable_placement_transitions,
-        )
+        TransitionOptions {
+            duration: if self.duration.is_some() { self.duration } else { defaults.duration },
+            delay: if self.delay.is_some() { self.delay } else { defaults.delay },
+            easing: self.easing.or(defaults.easing),
+            enable_placement_transitions: self.enable_placement_transitions,
+        }
     }
 
     #[must_use]
