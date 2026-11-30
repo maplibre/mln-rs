@@ -145,16 +145,19 @@ trait SyncingHost {
 /// a texture that the host gave back waits for the host's sync, which the
 /// host signals only after the completion. Without textures, a release or a
 /// new ring lets go of none.
+///
+/// The caller holds `device` past the end, so that `host` destroys its
+/// objects before the device goes.
 #[cfg(any(
     all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))),
     all(feature = "d3d12", windows),
     all(feature = "metal", target_vendor = "apple", target_arch = "aarch64"),
 ))]
-fn a_new_ring_or_a_release_hands_over_the_sync_after_its_frames<H: SyncingHost>(device: Device, mut host: H) {
+fn a_new_ring_or_a_release_hands_over_the_sync_after_its_frames<H: SyncingHost>(device: &Device, mut host: H) {
     let (old, new) = ([host.texture()], [host.texture()]);
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
-    let target = RenderTarget::Borrowed { size: SIZE, ring: host.ring(&old), device };
+    let target = RenderTarget::Borrowed { size: SIZE, ring: host.ring(&old), device: device.clone() };
     let session = attach(&map, target, SyncKinds::of(&[H::KIND]));
     for value in [1, 2] {
         assert_eq!(FrameDisposition::Rendered, render(&session));
@@ -668,7 +671,7 @@ mod vulkan {
     fn a_new_ring_or_a_release_hands_over_the_sync_after_its_frames() {
         let Some((device, mut host)) = with_timelines() else { return };
         let timeline = host.timeline();
-        super::a_new_ring_or_a_release_hands_over_the_sync_after_its_frames(device, TimelineHost(host, timeline));
+        super::a_new_ring_or_a_release_hands_over_the_sync_after_its_frames(&device, TimelineHost(host, timeline));
     }
 
     // The host reads each frame on the queue that it shares with the
@@ -1029,7 +1032,7 @@ mod d3d12_ring {
     fn a_new_ring_or_a_release_hands_over_the_sync_after_its_frames() {
         let Some((device, host)) = Host::new() else { return };
         let reads_handle = host.share_reads();
-        super::a_new_ring_or_a_release_hands_over_the_sync_after_its_frames(device, FenceHost(host, reads_handle));
+        super::a_new_ring_or_a_release_hands_over_the_sync_after_its_frames(&device, FenceHost(host, reads_handle));
     }
 
     // A host that submits its reads to the device's queue needs no fence,
@@ -1772,7 +1775,7 @@ mod metal {
         let Some(device) = device_of(BackendType::Metal) else { return };
         let Device::Metal(metal) = &device else { unreachable!() };
         let host = EventHost(metal.clone(), metal.device().newSharedEvent().unwrap());
-        super::a_new_ring_or_a_release_hands_over_the_sync_after_its_frames(device, host);
+        super::a_new_ring_or_a_release_hands_over_the_sync_after_its_frames(&device, host);
     }
 }
 
