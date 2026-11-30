@@ -1315,8 +1315,8 @@ mod tests {
         use crate::generated::types::{
             MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
             MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION,
-            MLN_RENDER_TARGET_KIND_FLAG_OHOS_WINDOW, mln_gpu_device_capabilities, mln_gpu_device_options,
-            mln_render_session_capabilities,
+            MLN_RENDER_TARGET_KIND_FLAG_OHOS_WINDOW, MLN_STATUS_OK, mln_gpu_device_capabilities,
+            mln_gpu_device_options, mln_render_session_capabilities,
         };
         use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities};
         use crate::map::mln_map_set_style_json;
@@ -1590,7 +1590,8 @@ mod tests {
 
         use crate::generated::types::{
             MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
-            MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, mln_gpu_device_options, mln_render_session_capabilities,
+            MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, MLN_STATUS_OK, mln_gpu_device_options,
+            mln_render_session_capabilities,
         };
         use crate::gpu_device::mln_gpu_device_create;
         use crate::map::mln_map_set_style_json;
