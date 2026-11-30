@@ -96,7 +96,7 @@ mod tests {
     }
 
     #[test]
-    fn float_prefixes() {
+    fn float_prefix_is_the_longest_number_at_the_start() {
         assert_eq!(float_prefix(" -1.5e+3x"), "-1.5e+3");
         assert_eq!(float_prefix("6.02e-23"), "6.02e-23");
         assert_eq!(float_prefix(".5"), ".5");

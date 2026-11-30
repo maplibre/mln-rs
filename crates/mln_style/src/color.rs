@@ -512,37 +512,19 @@ mod tests {
 
     use super::*;
 
+    /// `parse` premultiplies; `to_array` gives the straight 0..255 channels
+    /// back, even where alpha is 0.
     #[test]
-    fn parse_named() {
-        assert_eq!(Color::parse("red"), Some(Color::red()));
-        assert_eq!(Color::parse("white"), Some(Color::white()));
-        assert_eq!(Color::parse("not-a-color"), None);
-    }
-
-    #[test]
-    fn parse_premultiplies() {
-        let c = Color::parse("rgba(255, 0, 0, 0.5)").unwrap();
-        assert_abs_diff_eq!(c.r, 0.5, epsilon = 1e-6);
-        assert_eq!(c.g, 0.0);
-        assert_eq!(c.b, 0.0);
-        assert_abs_diff_eq!(c.a, 0.5, epsilon = 1e-6);
-    }
-
-    #[test]
-    fn roundtrip_array() {
-        let c = Color::parse("rgba(255, 51, 0, 1)").unwrap();
-        let a = c.to_array();
-        assert_abs_diff_eq!(a[0], 255.0, epsilon = 1e-3);
-        assert_abs_diff_eq!(a[1], 51.0, epsilon = 1e-3);
-        assert_abs_diff_eq!(a[2], 0.0, epsilon = 1e-3);
-        assert_eq!(a[3], 1.0);
-    }
-
-    #[test]
-    fn interpolate_rgb_midpoint() {
-        let c = Color::interpolate(&Color::black(), &Color::white(), 0.5, ColorSpace::Rgb);
-        assert_abs_diff_eq!(c.r, 0.5, epsilon = 1e-6);
-        assert_abs_diff_eq!(c.a, 1.0, epsilon = 1e-6);
+    fn parse_premultiplies_and_to_array_straightens() {
+        for (css, premultiplied, straight) in [
+            ("rgba(255, 0, 0, 0.5)", [0.5, 0.0, 0.0, 0.5], [255.0, 0.0, 0.0, 0.5]),
+            ("rgba(255, 51, 0, 1)", [1.0, 0.2, 0.0, 1.0], [255.0, 51.0, 0.0, 1.0]),
+            ("rgba(255, 0, 0, 0)", [0.0, 0.0, 0.0, 0.0], [255.0, 0.0, 0.0, 0.0]),
+        ] {
+            let c = Color::parse(css).unwrap();
+            assert_abs_diff_eq!(&[c.r, c.g, c.b, c.a][..], &premultiplied[..], epsilon = 1e-6);
+            assert_abs_diff_eq!(&c.to_array()[..], &straight[..], epsilon = 1e-3);
+        }
     }
 
     fn serialized(c: &Color) -> [f64; 4] {

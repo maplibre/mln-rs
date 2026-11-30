@@ -143,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn get_offset_by_anchor() {
+    fn an_anchor_without_an_offset_has_none() {
         let c = VariableAnchorOffsetCollection::new(vec![
             AnchorOffsetPair::new(SymbolAnchorType::Top, [1.0, 2.0]),
             AnchorOffsetPair::new(SymbolAnchorType::Left, [3.0, 4.0]),

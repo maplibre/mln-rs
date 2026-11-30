@@ -134,7 +134,7 @@ mod tests {
     }
 
     #[test]
-    fn clamp_nan_matches_fminmax() {
+    fn clamp_min_and_max_skip_nan() {
         assert_eq!(clamp_f64(f64::NAN, 0.0, 1.0), 1.0);
         assert_eq!(clamp_f64(0.0, f64::NAN, f64::NAN), 0.0);
         assert_eq!(clamp_f64(0.0, f64::MIN, f64::MAX), 0.0);

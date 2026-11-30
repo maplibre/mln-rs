@@ -348,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn saturating_lat_lng() {
+    fn saturating_clamps_and_zeroes_what_new_rejects() {
         let lat_lng = LatLng::saturating(f64::NAN, f64::INFINITY, WrapMode::Unwrapped);
         assert_eq!((0.0, f64::MAX), (lat_lng.latitude(), lat_lng.longitude()));
         let lat_lng = LatLng::saturating(-100.0, f64::NAN, WrapMode::Unwrapped);
@@ -413,7 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn bounds_extend() {
+    fn extending_empty_bounds_covers_the_points() {
         let mut b = LatLngBounds::empty();
         assert!(!b.valid());
         b.extend(&LatLng::new(10.0, 20.0).unwrap());

@@ -73,7 +73,7 @@ mod tests {
     use crate::tests::util::{StubGeometryTileFeature, property_map};
 
     #[test]
-    fn css_order() {
+    fn values_expand_in_css_order() {
         assert_eq!(Padding::from_values(&[1.0]), Ok(Padding::uniform(1.0)));
         assert_eq!(Padding::from_values(&[1.0, 2.0]), Ok(Padding::new(1.0, 2.0, 1.0, 2.0)));
         assert_eq!(Padding::from_values(&[1.0, 2.0, 3.0]), Ok(Padding::new(1.0, 2.0, 3.0, 2.0)));

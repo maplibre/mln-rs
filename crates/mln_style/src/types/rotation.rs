@@ -52,7 +52,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wraps() {
+    fn angles_wrap_into_0_to_360() {
         assert_eq!(Rotation::new(370.0).angle(), 10.0);
         assert_eq!(Rotation::new(-10.0).angle(), 350.0);
         assert_eq!(Rotation::new(360.0).angle(), 0.0);
