@@ -7,18 +7,21 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 /// Calls that count by the path they're written with, whatever the file
-/// imports: the standard library's clocks, sleeps and timed waits, the timers
-/// of the async runtimes, libc's and Win32's clocks and sleeps, the browser's
-/// clock and timers, and `parking_lot`'s timed waits, which take a guard where
-/// a wait on an event takes a closure.
+/// imports: the standard library's clocks, sleeps and timed waits, an
+/// `.elapsed()` without arguments, as `Instant`'s and `SystemTime`'s read the
+/// clock where a held clock's take its time, the timers of the async runtimes,
+/// libc's and Win32's clocks and sleeps, the browser's clock and timers, and
+/// `parking_lot`'s timed waits, which take a guard where a wait on an event
+/// takes a closure.
 static CALLS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"\b(?:Instant::now|SystemTime::now|UNIX_EPOCH\.elapsed|thread::sleep\w*|recv_timeout|wait_timeout\w*",
+        r"\b(?:Instant::now|SystemTime::now|thread::sleep\w*|recv_timeout|wait_timeout\w*",
         r"|park_timeout\w*|tokio::time::(?:sleep\w*|timeout\w*|interval\w*)",
         r"|async_std::(?:task::sleep|future::timeout|io::timeout)|(?:smol|async_io)::Timer::\w+",
         r"|futures_timer::Delay::new|libc::(?:sleep|usleep|nanosleep|clock_gettime|clock_nanosleep|gettimeofday|time)",
         r"|Threading::Sleep(?:Ex)?|GetTickCount(?:64)?|QueryPerformanceCounter|GetSystemTime\w*|Date::now",
         r"|set_(?:timeout|interval)_with_\w+)\b",
+        r"|\.elapsed\(\s*\)",
         r"|\.wait_(?:for|until)\(\s*&mut\b|\.wait_while_(?:for|until)\(|\.try_(?:lock|read|write|upgradable_read)\w*_(?:for|until)\(",
     ))
     .unwrap()

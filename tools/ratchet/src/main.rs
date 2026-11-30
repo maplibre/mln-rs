@@ -17,7 +17,7 @@
 //! modules, and the files under a package's `tests/`):
 //!
 //! - `clock`: calls that read the wall clock or wait out a timeout:
-//!   `Instant::now`, `SystemTime::now`, `thread::sleep`, `recv_timeout`,
+//!   `Instant::now`, `SystemTime::now`, `.elapsed()`, `thread::sleep`, `recv_timeout`,
 //!   `wait_timeout` and `park_timeout`, and their kin in the crates the
 //!   workspace can depend on, such as `tokio::time::sleep`, smol's `Timer`,
 //!   libc's `nanosleep` and `parking_lot`'s timed waits, also under the names a
