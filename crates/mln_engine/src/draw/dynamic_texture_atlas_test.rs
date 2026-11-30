@@ -134,6 +134,21 @@ fn a_resized_image_of_the_same_area_gets_its_own_shape() {
     assert_eq!(u32::from(position.padded_rect.h - padding), wide.image.size.height);
 }
 
+/// A pack that fits no page takes a new one, as large as it needs.
+#[test]
+fn a_pack_that_fits_no_page_takes_a_new_one_as_large_as_it_needs() {
+    let mut pages = Pages::new();
+    let size = Size::new(600, 600);
+    let first = pages.images(&map(&image("first", false, size)), &ImageMap::new()).lease.page();
+    let page = pages.images(&map(&image("second", false, size)), &ImageMap::new());
+
+    assert_ne!(page.lease.page(), first, "the first page holds the first image");
+    let padding = 2 * ImagePosition::PADDING;
+    let rect = page.icons["second"].padded_rect;
+    assert_eq!((u32::from(rect.w - padding), u32::from(rect.h - padding)), (600, 600));
+    assert_eq!(pages.atlas.page_count(), 2);
+}
+
 /// A revision is forgotten with its last lease, so packing it again packs
 /// and uploads it under a new bin.
 #[test]
@@ -154,7 +169,6 @@ fn a_released_revision_is_packed_again_into_a_new_bin() {
 #[test]
 fn glyphs_share_a_bin_only_when_they_are_the_same_glyph() {
     let mut pages = Pages::new();
-    // These hashes and code points once gave both glyphs the same bin.
     let (b, a) = (glyph('B'), glyph('A'));
     let page = pages.glyphs(&GlyphMap::from([(0, font(&b)), (4, font(&a))]));
     let handles = page.lease.texture_handles();

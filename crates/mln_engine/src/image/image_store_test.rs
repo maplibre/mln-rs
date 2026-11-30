@@ -159,7 +159,7 @@ fn an_image_the_app_adds_when_asked_resolves_the_wait() {
 
 /// The store asks the app to remove the images it asked for and the app
 /// added once no tile uses them, never the sprite's; the bytes of those
-/// images are what count against the cache's size.
+/// images, at their latest size, are what count against the cache's size.
 #[test]
 fn requested_images_no_tile_uses_are_reported_unused() {
     let mut store = ImageStore::default();
@@ -178,6 +178,11 @@ fn requested_images_no_tile_uses_are_reported_unused() {
     };
 
     request(&mut store, &["missing"], 16);
+    assert!(!store.exceeds_cache_size_limit());
+    // An update counts the image's new size.
+    store.update_image(image("missing", 1024, 1.0, false));
+    assert!(store.exceeds_cache_size_limit());
+    store.update_image(image("missing", 16, 1.0, false));
     assert!(!store.exceeds_cache_size_limit());
     assert_eq!(unused(&mut store, &["missing"]), Vec::<String>::new());
     assert_eq!(unused(&mut store, &[]), ["missing"]);

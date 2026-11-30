@@ -2,36 +2,34 @@
 //! which the stack's layers draw into, flat, as a small frame of their own,
 //! and which the tile's draw of the stack samples.
 //!
-//! A drape draws the frame's layers with the map's camera, so zoom, bearing
-//! and line widths are the map's, through a projection of the tile's square
-//! of the world onto its texture ([`TransformParameters::for_drape`]). On the
-//! globe the camera is the map's on Mercator ([`View::mercator`]), as GL JS
-//! draws its drapes, so the layers draw as flat as on a Mercator map. A
-//! drape draws the tiles over its own tile: on Mercator those of its world
-//! copy; on the globe, which has no copies, those of any, in its own, so
-//! that near the antimeridian it holds the tiles that the cover puts in the
-//! next copy. Each draped layer has draws of its own in each drape of its
-//! stack, which the layer makes as it makes the frame's, for the drape's
-//! frame ([`RenderLayer::update_drape_draws`]), and which the engine draws
-//! with the drape's uniforms, clip masks and stencil. The drapes draw the
-//! layer's values of its tiles, which it keeps once for the frame and every
-//! drape a tile overlaps.
+//! A drape draws the frame's layers with the map's camera, so zoom, bearing and
+//! line widths are the map's, through a projection of the tile's square of the
+//! world onto its texture ([`TransformParameters::for_drape`]). On the globe
+//! the camera is the map's on Mercator ([`View::mercator`]), so the layers draw
+//! as flat as on a Mercator map. A drape draws the tiles over its own tile: on
+//! Mercator those of its world copy; on the globe, which has no copies, those
+//! of any, in its own, so that near the antimeridian it holds the tiles that
+//! the cover puts in the next copy. Each draped layer has draws of its own in
+//! each drape of its stack, which the layer makes as it makes the frame's, for
+//! the drape's frame ([`RenderLayer::update_drape_draws`]), and which the
+//! engine draws with the drape's uniforms, clip masks and stencil. The drapes
+//! draw the layer's values of its tiles, which it keeps once for the frame and
+//! every drape a tile overlaps.
 //!
 //! A drape draws again only when what its layers would draw it from differs
 //! from what they last drew it from ([`DrapeKey`]), or its side changes;
 //! otherwise it keeps its texels. A drape whose layers make no draw has no
 //! texture, so a stack that draws nothing in a tile holds no memory there.
 //!
-//! A drape takes GL JS's side, twice its tile's, or the device's largest
-//! texture where that is smaller ([`drape_size`]). Where the map sets a
-//! byte cap ([`TerrainOptions::drape_memory_limit`]), it lowers the sides
-//! of the tiles farthest from the view's center, last in the cover, where
-//! the drapes' textures and the depth and stencil they draw with would
-//! hold more; it never drops a tile. The sides are settled before the
-//! layers update their draws, so a drape that changes takes its tile's
-//! side at once. The cap counts as holding a texture every drape that
-//! does, and every drape whose layers draw from something new, which may
-//! draw something.
+//! A drape's side is twice its tile's, or the device's largest texture where
+//! that is smaller ([`drape_size`]). Where the map sets a byte cap
+//! ([`TerrainOptions::drape_memory_limit`]), it lowers the sides of the tiles
+//! farthest from the view's center, last in the cover, where the drapes'
+//! textures and the depth and stencil they draw with would hold more; it never
+//! drops a tile. The sides are settled before the layers update their draws, so
+//! a drape that changes takes its tile's side at once. The cap counts as
+//! holding a texture every drape that does, and every drape whose layers draw
+//! from something new, which may draw something.
 //!
 //! A draped layer with a layer opacity below 1 or a layer blend other than
 //! `normal` draws as a whole inside each drape, as in 2D
@@ -75,14 +73,13 @@ use crate::tile::OverscaledTileID;
 const COLOR: TextureFormat = TextureFormat::Rgba8Unorm;
 /// The format of the depth and stencil the drapes draw with.
 const DEPTH_STENCIL: TextureFormat = TextureFormat::Depth24PlusStencil8;
-/// The most samples the terrain takes of a drape along a pixel's footprint
-/// (GL JS's).
+/// The most samples the terrain takes of a drape along a pixel's footprint.
 const MAX_ANISOTROPY: u8 = 16;
 
 /// The most texels a side of the drapes of terrain tiles of `tile_size`
 /// pixels, on a device whose textures have at most `max_texture_size`
-/// texels a side: twice as wide, whatever the pixel ratio (GL JS's quality
-/// factor, the side of all of GL JS's drapes), or the device's largest.
+/// texels a side: twice as wide, whatever the pixel ratio, or the device's
+/// largest.
 pub(crate) fn drape_size(tile_size: u16, max_texture_size: u32) -> u32 {
     (u32::from(tile_size) * 2).min(max_texture_size).max(1)
 }
@@ -252,15 +249,16 @@ pub(crate) struct Drapes {
 
 impl Drapes {
     /// Starts a frame's update of the drapes, those of `cover`'s tiles in
-    /// `view`, and of `stacks` stacks: keeps the drapes of the tiles and
-    /// stacks it had, with what they keep of their layers and what they were drawn from, and
-    /// drops the others. Each tile's drapes take GL JS's side, at most
-    /// `max_texture_size` ([`drape_size`]), lowered where they would hold
-    /// more than `byte_cap` bytes ([`choose`](Self::choose)). The frame's
-    /// draped layers then give their keys ([`key_layer`](Self::key_layer)),
-    /// from which `choose` picks the drapes whose draws they update
-    /// ([`update_layer`](Self::update_layer)). The layers draw into the
-    /// drapes as on Mercator, on the globe too ([`View::mercator`]).
+    /// `view`, and of `stacks` stacks: keeps the drapes of the tiles and stacks
+    /// it had, with what they keep of their layers and what they were drawn
+    /// from, and drops the others. Each tile's drapes take twice the tile's
+    /// side, at most `max_texture_size` ([`drape_size`]), lowered where they
+    /// would hold more than `byte_cap` bytes ([`choose`](Self::choose)). The
+    /// frame's draped layers then give their keys
+    /// ([`key_layer`](Self::key_layer)), from which `choose` picks the drapes
+    /// whose draws they update ([`update_layer`](Self::update_layer)). The
+    /// layers draw into the drapes as on Mercator, on the globe too
+    /// ([`View::mercator`]).
     pub(crate) fn begin(
         &mut self,
         view: &View,

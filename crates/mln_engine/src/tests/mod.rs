@@ -472,6 +472,22 @@ pub(crate) fn style(
     })
 }
 
+/// A layer from its style JSON on source `s`, evaluated at zoom 0 as the
+/// `RenderOrchestrator` evaluates it.
+pub(crate) fn layer(mut json: serde_json::Value) -> std::sync::Arc<dyn crate::layer::layer_type::ErasedEvaluatedLayer> {
+    json["source"] = serde_json::json!("s");
+    let mut error = mln_style::conversion::Error::default();
+    let layer = mln_style::layer::convert_layer(
+        registry().style(),
+        &mln_style::conversion::Convertible::from(&json),
+        &mut error,
+    )
+    .unwrap_or_else(|| panic!("{}", error.message));
+    let mut render_layer = render_layer(layer.style());
+    render_layer.evaluate(&mln_style::property::evaluation::PropertyEvaluationParameters::new(0.0));
+    std::sync::Arc::clone(&render_layer.base().evaluated_properties)
+}
+
 /// The render layer of the layer `style`, of a type of the registry.
 pub(crate) fn render_layer(
     style: &std::sync::Arc<dyn mln_style::layer::ErasedLayerStyle>,

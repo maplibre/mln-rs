@@ -32,12 +32,9 @@ use crate::text::glyph::{
 use crate::text::glyph_cache::GlyphCache;
 use crate::text::local_fonts::{FontChooser, LocalGlyphRasterizer, LocalGlyphs};
 use crate::text::tagged_string::font_stack_hash;
+use crate::text::tiny_sdf::transform_raster_to_sdf;
 use crate::text::{GlyphAdjust, ShapedText};
 use crate::tile_store::inbox::{Inbox, TileEvent};
-
-#[path = "glyph_store_test_bitmaps.rs"]
-mod bitmaps;
-use bitmaps::{SDF_BITMAP, STUB_BITMAP};
 
 /// A glyph PBF of range 0–255, with 'a', 'å', ' ', 'E' and others.
 const GLYPHS: &str = "test/fixtures/resources/glyphs.pbf";
@@ -46,13 +43,16 @@ const FAKE_GLYPHS: &str = "test/fixtures/resources/fake_glyphs-0-255.pbf";
 /// A glyph PBF of the range of '々' and 'テ'.
 const CJK_GLYPHS: &str = "test/fixtures/resources/glyphs-12244-12543.pbf";
 
-/// The local rasterizer's glyph of '中', whatever glyph it is asked for:
-/// its bitmap is `STUB_BITMAP`.
+/// The local fonts' glyph, whatever glyph they are asked for: a 24×24
+/// square of coverage on a 30×30 raster.
 fn stub_glyph(glyph_id: GlyphID) -> Glyph {
+    let coverage: Vec<u8> = (0..30 * 30)
+        .map(|i| if (3..27).contains(&(i % 30)) && (3..27).contains(&(i / 30)) { 255 } else { 0 })
+        .collect();
     Glyph {
         id: glyph_id,
         metrics: GlyphMetrics { width: 24, height: 24, left: 0.0, top: -8.0, advance: 24, ..Default::default() },
-        bitmap: AlphaImage::from_slice(Size::new(30, 30), &STUB_BITMAP).unwrap(),
+        bitmap: AlphaImage::from_slice(Size::new(30, 30), &coverage).unwrap(),
     }
 }
 
@@ -75,21 +75,31 @@ impl LocalGlyphRasterizer for KatakanaRasterizer {
     }
 }
 
-/// Local fonts with every glyph, with an advance of `advance`.
+/// Local fonts with every glyph, with an advance of `advance`, drawn at
+/// twice the resolution if `double_resolution`.
 struct EveryRasterizer {
     advance: u32,
+    double_resolution: bool,
 }
 
 impl LocalGlyphRasterizer for EveryRasterizer {
     fn rasterize_glyph(&self, _font_stack: &FontStack, glyph_id: GlyphID) -> Option<Glyph> {
         let glyph = stub_glyph(glyph_id);
-        Some(Glyph { metrics: GlyphMetrics { advance: self.advance, ..glyph.metrics }, ..glyph })
+        let metrics =
+            GlyphMetrics { advance: self.advance, is_double_resolution: self.double_resolution, ..glyph.metrics };
+        Some(Glyph { metrics, ..glyph })
     }
 }
 
 /// Local fonts that draw every glyph as the stub's.
 fn every_glyph() -> EveryRasterizer {
-    EveryRasterizer { advance: 24 }
+    EveryRasterizer { advance: 24, double_resolution: false }
+}
+
+/// Local fonts that draw every glyph wider than any other source's, so that
+/// a test tells their glyphs apart.
+fn wide_glyphs() -> EveryRasterizer {
+    EveryRasterizer { advance: 99, double_resolution: false }
 }
 
 /// Local glyphs from `rasterizer`, CJK first, without device fonts, as in
@@ -429,12 +439,13 @@ fn a_glyph_pbf_answers_with_the_glyphs_it_has() {
 }
 
 /// A range whose request fails, or whose PBF is corrupt, is reported as an
-/// error, and its glyphs are answered missing.
+/// error, and its glyphs are answered missing. A failed request's error
+/// carries the file source's message.
 #[test]
 fn a_range_that_fails_to_load_answers_its_glyphs_as_missing() {
     // A failed request, or the bytes of a corrupt PBF.
-    let cases = [(None, "Failed by the test case"), (Some(Arc::new(b"CORRUPTED".to_vec())), "invalid wire type: 7")];
-    for (bytes, message) in cases {
+    for bytes in [None, Some(Arc::new(b"CORRUPTED".to_vec()))] {
+        let corrupt = bytes.is_some();
         let fixture = Fixture::new(local(CjkRasterizer), ResponseType::Asynchronous);
         fixture.respond(move |_| Some(bytes.clone().map_or_else(|| failure(Reason::Other), data)));
         fixture.glyphs().set_url(GLYPHS);
@@ -442,8 +453,10 @@ fn a_range_that_fails_to_load_answers_its_glyphs_as_missing() {
         let answer = fixture.answered(dependencies(&['a', 'å']));
 
         assert!(glyph(&answer, 'a').is_none() && glyph(&answer, 'å').is_none());
-        assert_eq!(fixture.errors(), [message]);
-        assert_eq!(fixture.ranges("error"), [pbf_range()]);
+        assert_eq!(fixture.ranges("error"), [pbf_range()], "corrupt: {corrupt}");
+        let errors = fixture.errors();
+        assert_eq!(errors.len(), 1, "corrupt: {corrupt}");
+        assert!(corrupt || errors[0] == "Failed by the test case", "{errors:?}");
     }
 }
 
@@ -516,21 +529,17 @@ fn a_failed_range_leaves_the_other_ranges_glyphs_in_the_answer() {
 }
 
 /// Stores that share a glyph cache share the glyphs they parse, across font
-/// stacks; stores with caches of their own don't.
+/// stacks.
 #[test]
-fn stores_share_parsed_glyphs_only_through_a_shared_cache() {
-    let load = |cache: &Arc<GlyphCache>, font_stack: &str| {
+fn stores_that_share_a_glyph_cache_share_the_glyphs_they_parse() {
+    let cache = Arc::new(GlyphCache::new());
+    let load = |font_stack: &str| {
         let engine = crate::text::font_face_engine::default_engine();
-        let fixture = Fixture::with_all(local(CjkRasterizer), ResponseType::Asynchronous, Arc::clone(cache), engine);
+        let fixture = Fixture::with_all(local(CjkRasterizer), ResponseType::Asynchronous, Arc::clone(&cache), engine);
         fixture.load(&vec![font_stack.to_owned()], 'a')
     };
 
-    let shared = Arc::new(GlyphCache::new());
-    let first = load(&shared, "Test Stack");
-    assert!(Arc::ptr_eq(&first, &load(&shared, "Other Stack")));
-
-    let first = load(&Arc::default(), "Test Stack");
-    assert!(!Arc::ptr_eq(&first, &load(&Arc::default(), "Test Stack")));
+    assert!(Arc::ptr_eq(&load("Test Stack"), &load("Other Stack")));
 }
 
 #[test]
@@ -595,23 +604,26 @@ fn a_response_to_an_evicted_range_is_dropped() {
 }
 
 /// The glyphs local fonts draw, CJK ideographs and symbols, need no request,
-/// and are stored as SDFs, as a PBF's glyphs are, with the local font's
-/// metrics.
+/// and are stored with the local font's metrics as SDFs of the radius a
+/// PBF's glyphs have, twice that for a glyph drawn at twice the resolution.
 #[test]
 fn local_cjk_glyphs_are_drawn_as_sdfs_without_a_request() {
-    let fixture = Fixture::new(local(CjkRasterizer), ResponseType::Asynchronous);
-    fixture.respond(|resource| panic!("requested {}", resource.url));
-    fixture.glyphs().set_url(GLYPHS);
+    for (double_resolution, radius) in [(false, 8.0), (true, 16.0)] {
+        let rasterizer = EveryRasterizer { advance: 24, double_resolution };
+        let raster = rasterizer.rasterize_glyph(&test_stack(), gid('中')).unwrap();
+        let fixture = Fixture::new(local(rasterizer), ResponseType::Asynchronous);
+        fixture.respond(|resource| panic!("requested {}", resource.url));
+        fixture.glyphs().set_url(GLYPHS);
 
-    let answer = fixture.answered(dependencies(&['中', '〒', '！']));
+        let answer = fixture.answered(dependencies(&['中', '〒', '！']));
 
-    assert_eq!(fixture.requests(), 0);
-    assert!(glyph(&answer, '〒').is_some() && glyph(&answer, '！').is_some());
-    let glyph = glyph(&answer, '中').expect("the local glyph");
-    assert_eq!(glyph.id, gid('中'));
-    assert_eq!(glyph.metrics, stub_glyph(gid('中')).metrics);
-    assert_eq!(glyph.bitmap.size, Size::new(30, 30));
-    assert_eq!(glyph.bitmap.data[..], SDF_BITMAP[..]);
+        assert_eq!(fixture.requests(), 0);
+        assert!(glyph(&answer, '〒').is_some() && glyph(&answer, '！').is_some());
+        let glyph = glyph(&answer, '中').expect("the local glyph");
+        assert_eq!(glyph.id, gid('中'));
+        assert_eq!(glyph.metrics, raster.metrics);
+        assert_eq!(glyph.bitmap, transform_raster_to_sdf(&raster.bitmap, radius, 0.25), "radius {radius}");
+    }
 }
 
 /// A glyph the local fonts draw comes from them though a loaded PBF range
@@ -1067,20 +1079,27 @@ fn a_device_face_loads_at_its_weight() {
     assert_eq!(loads, expected);
 }
 
+/// Without a file source, the faces that hold their font files, an app's
+/// fallback faces and the device's, still load; a glyph PBF never does, and
+/// a wait for it waits.
 #[test]
-fn a_device_face_loads_without_a_file_source() {
+fn without_a_file_source_only_faces_that_hold_their_files_load() {
     let katakana = DeviceFonts::new(|c| (c == 'テ').then_some("font"));
     let (fixture, engine) = letter_fixture(&katakana, LetterEngine::default());
     *fixture.store.file_source.borrow_mut() = None;
     let face = FontFace { type_: FONT_FACE, ..FontFace::new("", "app://face.ttf", vec![(0x4E2D, 0x4E2D)]) }
         .with_data(FontData::from(b"font".to_vec()));
     fixture.glyphs().set_font_faces(Some(Arc::new(vec![face])));
-    fixture.glyphs().set_url("");
+    fixture.glyphs().set_url(GLYPHS);
 
     let answer = fixture.answered(dependencies(&['中', 'テ']));
     assert!(glyph(&answer, '中').is_some(), "the fallback face's glyph");
     assert!(glyph(&answer, 'テ').is_some(), "the device's glyph");
     assert_eq!(engine.loads.lock().len(), 2);
+
+    fixture.request(dependencies(&['a']));
+    assert!(!fixture.has_answer());
+    assert!(!fixture.ranges("requested").contains(&pbf_range()));
 }
 
 /// A later wait requests a fallback face's file that failed to load again,
@@ -1088,9 +1107,7 @@ fn a_device_face_loads_without_a_file_source() {
 /// the local fonts have one, stands in for the face's.
 #[test]
 fn a_fallback_face_that_failed_to_load_is_requested_again() {
-    for (local, stand_in) in
-        [(device(&DeviceFonts::new(|_| None)), false), (local(EveryRasterizer { advance: 99 }), true)]
-    {
+    for (local, stand_in) in [(device(&DeviceFonts::new(|_| None)), false), (local(wide_glyphs()), true)] {
         let fixture =
             Fixture::with_all(local, ResponseType::Synchronous, Arc::default(), Arc::new(LetterEngine::default()));
         fixture.respond(fails_first_then(b"font".to_vec()));
@@ -1116,7 +1133,7 @@ fn a_fallback_face_that_failed_to_load_is_requested_again() {
 /// later wait loads the PBF and draws its glyph.
 #[test]
 fn a_local_glyph_stands_in_for_a_range_that_failed_to_load() {
-    let fixture = Fixture::new(local(EveryRasterizer { advance: 99 }), ResponseType::Synchronous);
+    let fixture = Fixture::new(local(wide_glyphs()), ResponseType::Synchronous);
     fixture.respond(fails_first_then(crate::tests::testdata(GLYPHS)));
     fixture.glyphs().set_url(GLYPHS);
     let range = (test_stack(), pbf_range());

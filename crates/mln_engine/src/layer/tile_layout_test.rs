@@ -1,38 +1,30 @@
 // A tile's layout in two stages, and the job that runs them.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use geo_types::{Geometry, LineString, Polygon};
-use mln_style::collections::VecSet;
-use mln_style::conversion::{Convertible, Error as ConversionError};
+use mln_style::bitmap::PremultipliedImage;
+use mln_style::collections::{VecMap, VecSet};
 use mln_style::crs::WorldMapping;
 use mln_style::feature::{Feature, Identifier, PropertyMap};
-use mln_style::layer::convert_layer;
-use mln_style::property::evaluation::PropertyEvaluationParameters;
+use mln_style::image::StyleImage;
+use mln_style::size::Size;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use serde_json::json;
 
-use super::{LayoutInput, LayoutParams, Resolved, build, discover};
+use super::{Dependencies, LayoutInput, LayoutParams, Resolved, build, discover};
 use crate::image::image_store::ImageType;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::map::MapMode;
-use crate::text::glyph::GlyphID;
+use crate::tests::layer;
+use crate::text::atlas::{ImagePosition, RectU16};
+use crate::text::glyph::{GlyphDependencies, GlyphID, GlyphIDType};
+use crate::text::tagged_string::font_stack_hash;
 use crate::tile::{OverscaledTileID, TileData};
-use crate::worker::job::{DataInput, DataKey, Job, JobId, JobResult, LayoutJob, Run, SourceKey, TileKey, run_job};
+use crate::worker::job::{DataInput, DataKey, Job, JobId, JobResult, LayoutJob, Run, SourceKey, TileKey};
 use crate::worker::tile_workers::InlineWorkers;
-
-/// A layer from its style JSON on source `s`, evaluated at zoom 0 as the
-/// `RenderOrchestrator` evaluates it.
-fn layer(mut json: serde_json::Value) -> Arc<dyn ErasedEvaluatedLayer> {
-    json["source"] = json!("s");
-    let mut error = ConversionError::default();
-    let layer = convert_layer(crate::tests::registry().style(), &Convertible::from(&json), &mut error)
-        .unwrap_or_else(|| panic!("{}", error.message));
-    let mut render_layer = crate::tests::render_layer(layer.style());
-    render_layer.evaluate(&PropertyEvaluationParameters::new(0.0));
-    Arc::clone(&render_layer.base().evaluated_properties)
-}
 
 /// Two squares.
 fn data() -> TileData {
@@ -121,8 +113,8 @@ fn build_indexes_the_layouts_that_waited_last() {
     assert!(built.buckets.contains_key("outline"));
 }
 
-/// The result of a job that lays tile 0/0/0 out with `layers`, `data` and
-/// `resolved`.
+/// The result of a job that lays tile 0/0/0 out with `layers`, `data`, the
+/// `available` images and `resolved`.
 fn run(layers: &[Arc<dyn ErasedEvaluatedLayer>], available: &[&str], resolved: Resolved) -> JobResult {
     let tile = TileKey { source: SourceKey(1), id: OverscaledTileID::from_zxy(0, 0, 0) };
     let key = DataKey { source: SourceKey(1), tile: CanonicalTileID::new(0, 0, 0), load: 1 };
@@ -159,74 +151,88 @@ fn a_layout_waiting_only_for_unavailable_images_finishes() {
 }
 
 /// A layout that uses no glyphs or images lays out in its first job, and
-/// reports that it needs none.
+/// reports that it needs none. It lays out only its tile's zoom's layers.
 #[test]
 fn a_layout_without_dependencies_takes_one_job() {
-    let layers = [layer(json!({"id": "outline", "type": "line"}))];
-    let JobResult::Laid(output) = run(&layers, &[], Resolved::default()) else {
-        panic!("expected the layout");
-    };
-    assert!(output.deps.glyphs.glyphs.is_empty() && output.deps.images.is_empty());
-    assert!(output.result.layer_render_data.contains_key("outline"));
-}
-
-/// A job lays out only its tile's zoom's layers.
-#[test]
-fn a_job_lays_out_the_layers_of_its_zoom() {
     let layers =
         [layer(json!({"id": "outline", "type": "line"})), layer(json!({"id": "near", "type": "line", "minzoom": 4}))];
     let JobResult::Laid(output) = run(&layers, &[], Resolved::default()) else {
         panic!("expected the layout");
     };
+    assert!(output.deps.glyphs.glyphs.is_empty() && output.deps.images.is_empty());
     assert!(output.result.layer_render_data.contains_key("outline"));
     assert!(!output.result.layer_render_data.contains_key("near"));
 }
 
-/// A resume of the generation of a first try that answered `NeedsDeps`
-/// builds from what the first try discovered, when the memo kept it; a job
-/// with other inputs discovers again.
+/// A change to a resolve's answer.
+type Change = fn(&mut Resolved);
+
+/// A layout's dependencies are satisfied once a resolve answers each: a
+/// glyph with its position or as missing, a text with its shaping, and an
+/// image with a position of its type or as missing.
 #[test]
-fn a_resume_builds_from_the_memo() {
-    use crate::worker::job::{DiscoveryMemo, JobTimes, SourceStyle};
+fn dependencies_are_satisfied_once_each_is_answered() {
+    let stack = vec!["Test".to_owned()];
+    let a = GlyphID::from(u16::from(b'a'));
+    let text = vec!['a'];
+    let dependencies = Dependencies {
+        glyphs: GlyphDependencies {
+            glyphs: VecMap::from([(stack.clone(), [a].into_iter().collect())]),
+            shapes: VecMap::from([(stack.clone(), VecMap::from([(GlyphIDType::SYSTEM, [text.clone()].into())]))]),
+        },
+        images: [("icon".to_owned(), ImageType::Icon), ("pattern".to_owned(), ImageType::Pattern)]
+            .into_iter()
+            .collect(),
+        unavailable_images: VecSet::new(),
+    };
+    let image = StyleImage::new(
+        "image".to_owned(),
+        PremultipliedImage::new(Size::new(2, 2)),
+        1.0,
+        false,
+        vec![],
+        vec![],
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    let position = ImagePosition::new(RectU16::default(), &image);
+    let answered = || Resolved {
+        glyphs: VecMap::from([(font_stack_hash(&stack), BTreeMap::from([(a, None)]))]),
+        shaping: VecMap::from([(
+            stack.clone(),
+            VecMap::from([(GlyphIDType::SYSTEM, BTreeMap::from([(text.clone(), Arc::default())]))]),
+        )]),
+        icons: [("icon".to_owned(), position.clone())].into_iter().collect(),
+        patterns: [("pattern".to_owned(), position.clone())].into_iter().collect(),
+        missing_images: VecSet::new(),
+    };
 
-    let memo = DiscoveryMemo::new(4);
-    let style = crate::tests::style(&[layer(json!({"id": "icons", "type": "symbol", "layout": {"icon-image": "a"}}))]);
-    let images = Arc::new(VecSet::new());
-    let job = |style: &Arc<SourceStyle>, images: &Arc<VecSet<String>>, resolved: Resolved, generation| {
-        let tile = TileKey { source: SourceKey(1), id: OverscaledTileID::from_zxy(0, 0, 0) };
-        let key = DataKey { source: SourceKey(1), tile: CanonicalTileID::new(0, 0, 0), load: 1 };
-        let job = LayoutJob {
-            style: Arc::clone(style),
-            available_images: Arc::clone(images),
-            data: DataInput::Full { key, data: Some(data()) },
-            params: params(),
-            resolved: Arc::new(resolved),
-        };
-        Run { id: JobId { tile, generation }, job: Job::Layout(job), superseded: Arc::default() }
-    };
-    let run = |run: Run| {
-        let (sender, out) = std::sync::mpsc::channel();
-        run_job(run, None, Some(&memo), move |reply, times: JobTimes| {
-            let _ = sender.send((reply.result, times));
-        });
-        out.try_recv().expect("a reply before returning")
-    };
-    let missing = || Resolved { missing_images: VecSet::from_iter(["a".to_owned()]), ..Resolved::default() };
-
-    let (JobResult::NeedsDeps(_), first) = run(job(&style, &images, Resolved::default(), 1)) else {
-        panic!("expected the dependencies");
-    };
-    assert!(!first.discover.is_zero());
-    let (JobResult::Laid(_), resume) = run(job(&style, &images, missing(), 1)) else {
-        panic!("expected the layout");
-    };
-    assert!(resume.discover.is_zero(), "the resume discovered nothing");
-
-    // Another set of images: the memo's discovery doesn't serve it.
-    assert!(matches!(run(job(&style, &images, Resolved::default(), 2)), (JobResult::NeedsDeps(_), _)));
-    let other = Arc::new(VecSet::new());
-    let (JobResult::Laid(_), times) = run(job(&style, &other, missing(), 2)) else {
-        panic!("expected the layout");
-    };
-    assert!(!times.discover.is_zero());
+    let cases: [(&str, Change, bool); 5] = [
+        ("everything answered", |_| {}, true),
+        (
+            "the pattern missing",
+            |resolved| {
+                resolved.patterns.clear();
+                resolved.missing_images.insert("pattern".to_owned());
+            },
+            true,
+        ),
+        ("a glyph unanswered", |resolved| resolved.glyphs.clear(), false),
+        ("a text unshaped", |resolved| resolved.shaping.clear(), false),
+        (
+            "the pattern placed as an icon",
+            |resolved| {
+                let position = resolved.patterns.remove("pattern").unwrap();
+                resolved.icons.insert("pattern".to_owned(), position);
+            },
+            false,
+        ),
+    ];
+    for (case, change, satisfied) in cases {
+        let mut resolved = answered();
+        change(&mut resolved);
+        assert_eq!(dependencies.satisfied_by(&resolved), satisfied, "{case}");
+    }
 }
