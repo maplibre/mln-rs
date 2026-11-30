@@ -1,7 +1,7 @@
-use super::with_context;
 use crate::draw::indexes::DrawIndexes;
 use crate::draw::range::DrawRange;
 use crate::layer::RasterLayoutVertex;
+use crate::tests::with_context;
 
 // Stored vertices free their CPU copy once they are in a buffer.
 #[test]

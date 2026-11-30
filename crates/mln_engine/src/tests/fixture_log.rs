@@ -1,5 +1,5 @@
-//! `test/src/mln/test/fixture_log_observer.hpp`'s `FixtureLog`, over the
-//! `tracing` crate and for the calling thread.
+//! The records that the library logs through `tracing` on the calling
+//! thread, for a test that checks what it logged.
 
 use std::fmt::Write as _;
 use std::sync::Arc;

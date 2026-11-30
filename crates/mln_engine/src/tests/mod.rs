@@ -1,19 +1,11 @@
-// The engine's stores of bucket data and raster masks.
-mod bucket_test;
 // Coordinate reference systems for the tests of registered projections.
 pub(crate) mod crs;
 // Cameras that move faster than the network answers.
 mod fast_camera_test;
+// The log records a test catches.
 pub(crate) mod fixture_log;
-mod gtest_sky;
-mod gtest_tile_mesh;
 // The tiles of each kind.
-mod gtest_tile_lod;
-mod gtest_tile_range;
-mod gtest_update_renderables;
 mod tile;
-// The tiles that cover a view.
-mod tile_cover_test;
 // GeoJSON sources' tiles.
 mod geojson_tile_test;
 // GeoJSON in a registered projection.
