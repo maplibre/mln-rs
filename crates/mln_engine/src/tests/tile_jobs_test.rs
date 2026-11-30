@@ -1,4 +1,4 @@
-// The tile store drives each tile's jobs (tile/job.rs): one job
+// The tile store drives each tile's jobs (worker/job.rs): one job
 // in flight and a generation, results applied only when the generation
 // matches, a geometry tile's dependencies resolved from the store's glyphs
 // and images between jobs, and jobs lost with their lane run again. Raster
@@ -695,7 +695,7 @@ impl WorkerInstances for Instances {
 /// another while it lays the tile out with them: each time the tile's job
 /// runs again, on a new worker with new tables, and the tile lays out.
 #[test]
-fn a_worker_lost_during_discovery_and_during_a_resume() {
+fn a_job_whose_worker_is_lost_runs_again_on_a_new_worker() {
     let instances = Instances::new(1);
     let mut test = Test::new(instances.workers(), &["marker"]);
     test.load(&[icons(&json!("marker"), 1.0)]);
@@ -868,7 +868,7 @@ fn raster_decodes_apply_in_any_order() {
 /// A Web Worker that dies while it decodes a raster-dem tile: the tile kept
 /// its data, which it sends again to the worker in its place.
 #[test]
-fn a_worker_lost_during_a_decode() {
+fn a_decode_whose_worker_is_lost_runs_again_with_the_kept_data() {
     let pool = TaskGroup::new(&crate::tests::pool());
     let instances = Instances::new(1);
     let kind = SourceKind::RasterDem;

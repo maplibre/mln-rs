@@ -25,6 +25,7 @@ use crate::map::MapMode;
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::storage::{FileSource, Kind, Response};
 use crate::tile::OverscaledTileID;
+use crate::tile::vector_tile_test::{bytes_field, mutate, mutation, varint, varint_field};
 use crate::tile_store::TileLodMode;
 use crate::tile_store::store::StoreEvent;
 use crate::tile_store::tile_parameters::TileParameters;
@@ -131,26 +132,6 @@ fn load(tile: Vec<u8>, layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> Outcome {
     drop(store);
     thread_pool.wait();
     outcome
-}
-
-// protobuf encoding for hand-made tiles.
-fn varint(out: &mut Vec<u8>, mut value: u64) {
-    while value >= 0x80 {
-        out.push((value as u8) | 0x80);
-        value >>= 7;
-    }
-    out.push(value as u8);
-}
-
-fn varint_field(out: &mut Vec<u8>, tag: u64, value: u64) {
-    varint(out, tag << 3);
-    varint(out, value);
-}
-
-fn bytes_field(out: &mut Vec<u8>, tag: u64, bytes: &[u8]) {
-    varint(out, (tag << 3) | 2);
-    varint(out, bytes.len() as u64);
-    out.extend_from_slice(bytes);
 }
 
 fn packed(values: &[u64]) -> Vec<u8> {
@@ -281,40 +262,12 @@ fn bad_value_is_a_tile_error() {
     }
 }
 
-/// A truncation or some overwritten bytes.
-#[derive(Clone, Debug)]
-enum Mutation {
-    Truncate(prop::sample::Index),
-    Overwrite(Vec<(prop::sample::Index, u8)>),
-}
-
-fn mutation() -> impl Strategy<Value = Mutation> {
-    prop_oneof![
-        any::<prop::sample::Index>().prop_map(Mutation::Truncate),
-        prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..6).prop_map(Mutation::Overwrite),
-    ]
-}
-
-fn mutate(data: &[u8], mutation: &Mutation) -> Vec<u8> {
-    match mutation {
-        Mutation::Truncate(index) => data[..index.index(data.len())].to_vec(),
-        Mutation::Overwrite(bytes) => {
-            let mut data = data.to_vec();
-            for (index, byte) in bytes {
-                let index = index.index(data.len());
-                data[index] = *byte;
-            }
-            data
-        }
-    }
-}
-
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
     // Every mutation loads or errors the tile, and none panics its job.
     #[test]
-    fn mutated_tiles_load_or_error(mutation in mutation()) {
+    fn mutated_tiles_load_or_error(mutation in mutation(6)) {
         let outcome = load(mutate(&valid_tile(), &mutation), &all_layers());
         prop_assert_ne!(outcome, Outcome::Error("the tile's job panicked".to_owned()));
     }
