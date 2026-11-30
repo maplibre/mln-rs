@@ -255,8 +255,9 @@ fn change(at: &impl Fn(f32) -> Color, here: &Color, next: &Color) -> u8 {
 /// The highest that an extrusion of `feature` in `layer` stands in a tile at
 /// `zoom`, which draws from it up to the next zoom, in meters, with the
 /// global state `global_state`: of its value as laid out, and of the value
-/// it has at either zoom, which a height that reads only the zoom has at
-/// the frame's.
+/// it has at any zoom in between, which a height that reads only the zoom
+/// has at the frame's. That value is highest at either zoom or at a stop of
+/// its zoom curve between them.
 fn top(
     layer: &EvaluatedLayer<FillExtrusion>,
     feature: &dyn GeometryTileFeature,
@@ -266,13 +267,20 @@ fn top(
     let context = |zoom: f32| {
         EvaluationContext::with_zoom_feature(f64::from(zoom), Some(feature)).with_global_state(global_state)
     };
-    let value = |zoom: f32| match &layer.style.paint.fill_extrusion_height.value {
-        PropertyValue::Undefined => 0.0,
-        PropertyValue::Constant(height) => *height,
-        PropertyValue::Expression(expression) => expression.evaluate(&context(zoom), 0.0),
-    };
     let laid_out = |zoom: f32| layer.paint.fill_extrusion_height.evaluate(&context(zoom));
-    [zoom, zoom + 1.0].into_iter().map(|zoom| value(zoom).max(laid_out(zoom))).fold(0.0, f32::max)
+    let ends = laid_out(zoom).max(laid_out(zoom + 1.0));
+    match &layer.style.paint.fill_extrusion_height.value {
+        PropertyValue::Undefined => ends,
+        PropertyValue::Constant(height) => ends.max(*height),
+        PropertyValue::Expression(expression) => {
+            let stops = expression.zoom_stops().into_iter().map(|stop| stop as f32);
+            [zoom, zoom + 1.0]
+                .into_iter()
+                .chain(stops.filter(|stop| (zoom..zoom + 1.0).contains(stop)))
+                .map(|zoom| expression.evaluate(&context(zoom), 0.0))
+                .fold(ends, f32::max)
+        }
+    }
 }
 
 /// The binder of `fill-extrusion-color`: a plain one, or one of the colors
