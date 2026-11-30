@@ -288,9 +288,11 @@ impl Shown<'_> {
             } else {
                 label_plane.project(tile_anchor)
             };
-            let past_horizon =
-                !pitch_with_map && tile_projector.is_past_mercator_horizon(f64::from(projected.camera_distance));
-            if projected.occluded || projected.camera_distance <= 0.0 || past_horizon {
+            if !pitch_with_map
+                && (projected.occluded
+                    || projected.camera_distance <= 0.0
+                    || tile_projector.is_past_mercator_horizon(f64::from(projected.camera_distance)))
+            {
                 return None;
             }
             let projected_anchor = projected.point;
