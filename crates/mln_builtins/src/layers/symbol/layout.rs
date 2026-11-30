@@ -1282,10 +1282,12 @@ fn add_quad(buffer: &mut Buffer, run: &RunInfo, quad: &SymbolQuad) -> usize {
     buffer.dynamic_attribute_data.extend([SymbolBucket::dynamic_layout_attributes(anchor, 0.0, 0.0); 4]);
     buffer.opacity_attribute_data.extend([SymbolBucket::opacity_attributes(true, 1.0); 4]);
     // The icons that turn with the map and the rest draw the same vertices
-    // with triangles of their own.
+    // with triangles of their own. A segment ends where the other's quads
+    // come between, so that drawing the segments of both in the order of
+    // their vertices keeps the quads' order.
     let triangles = if run.map_aligned { &mut buffer.map_triangles } else { &mut buffer.triangles };
     let mut triangles = Indexed { indexes: &mut triangles.indexes, segments: &mut triangles.segments };
-    triangles.add_keyed_among(buffer.attribute_data.get_mut(), first, run.sort_key, [[0, 1, 2], [1, 2, 3]])
+    triangles.add_keyed(buffer.attribute_data.get_mut(), first, run.sort_key, [[0, 1, 2], [1, 2, 3]])
 }
 
 impl Layout<Symbol> for SymbolLayout {

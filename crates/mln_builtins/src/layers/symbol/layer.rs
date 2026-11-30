@@ -782,32 +782,44 @@ impl Layer for RenderSymbolLayer {
             let sort_segments =
                 sort_features_by_key || (constant_sort_key && !bucket.layout.symbol_sort_key.is_constant());
             let mut add_renderables = |buffer: &Buffer, type_: SymbolType| {
-                for map_aligned in [false, true] {
-                    let segments = &buffer.triangles(map_aligned).segments;
-                    let group = |sort_key, segment| SegmentGroup {
-                        sort_key,
-                        type_,
-                        map_aligned,
-                        tile_index,
-                        tile_id: tile.render_tile().id(),
-                        overscaled_z: tile_id.overscaled_z,
-                        segment,
-                    };
-                    if sort_segments {
-                        // Features need to be rendered in a specific order, so
-                        // we add each segment individually
-                        for (i, segment) in segments.iter().enumerate() {
-                            renderable_segments.push(group(segment.sort_key, Some(i)));
-                        }
-                    } else if let Some(first) = segments.first() {
-                        // Features can be rendered in the order produced, and
-                        // as grouped by the bucket. With an explicit constant
-                        // key, the segment's key keeps text above icons across
-                        // tiles.
-                        let sort_key = if constant_sort_key { first.sort_key } else { serial_key };
-                        renderable_segments.push(group(sort_key, None));
+                let group = |map_aligned, sort_key, segment| SegmentGroup {
+                    sort_key,
+                    type_,
+                    map_aligned,
+                    tile_index,
+                    tile_id: tile.render_tile().id(),
+                    overscaled_z: tile_id.overscaled_z,
+                    segment,
+                };
+                // Icons of both alignments draw each segment of either apart,
+                // in the order of their vertices, which is the order of the
+                // features.
+                let mixed = !buffer.triangles.segments.is_empty() && !buffer.map_triangles.segments.is_empty();
+                if sort_segments || mixed {
+                    // Features need to be rendered in a specific order, so we
+                    // add each segment individually
+                    let mut segments: Vec<(bool, usize, &SegmentBase)> = [false, true]
+                        .into_iter()
+                        .flat_map(|map_aligned| {
+                            let segments = buffer.triangles(map_aligned).segments.iter().enumerate();
+                            segments.map(move |(i, segment)| (map_aligned, i, segment))
+                        })
+                        .collect();
+                    segments.sort_by_key(|(_, _, segment)| segment.vertex_offset);
+                    for (map_aligned, i, segment) in segments {
+                        let sort_key = if sort_segments || constant_sort_key { segment.sort_key } else { serial_key };
+                        renderable_segments.push(group(map_aligned, sort_key, Some(i)));
                         serial_key += 1.0;
                     }
+                } else if let Some((map_aligned, first)) = [false, true].into_iter().find_map(|map_aligned| {
+                    buffer.triangles(map_aligned).segments.first().map(|first| (map_aligned, first))
+                }) {
+                    // Features can be rendered in the order produced, and as
+                    // grouped by the bucket. With an explicit constant key,
+                    // the segment's key keeps text above icons across tiles.
+                    let sort_key = if constant_sort_key { first.sort_key } else { serial_key };
+                    renderable_segments.push(group(map_aligned, sort_key, None));
+                    serial_key += 1.0;
                 }
             };
 

@@ -123,31 +123,6 @@ impl Indexed<'_> {
         sort_key: f32,
         primitives: impl IntoIterator<Item = [u32; N]>,
     ) -> usize {
-        self.add_after(vertices, first, sort_key, false, primitives)
-    }
-
-    /// [`Indexed::add_keyed`] into indexes that draw some of the vertices,
-    /// which other indexes over the same vertices draw the rest of: a mesh
-    /// that fits continues the last segment even past vertices that the
-    /// segment doesn't draw.
-    pub(crate) fn add_keyed_among<V: Copy, const N: usize>(
-        &mut self,
-        vertices: &mut Vec<V>,
-        first: usize,
-        sort_key: f32,
-        primitives: impl IntoIterator<Item = [u32; N]>,
-    ) -> usize {
-        self.add_after(vertices, first, sort_key, true, primitives)
-    }
-
-    fn add_after<V: Copy, const N: usize>(
-        &mut self,
-        vertices: &mut Vec<V>,
-        first: usize,
-        sort_key: f32,
-        skips: bool,
-        primitives: impl IntoIterator<Item = [u32; N]>,
-    ) -> usize {
         let mut primitives = primitives.into_iter().peekable();
         if primitives.peek().is_none() {
             return 0;
@@ -165,20 +140,19 @@ impl Indexed<'_> {
         self.indexes.reserve(N * primitives.size_hint().0);
         let segment = match self.segments.last_mut() {
             Some(last)
-                if (last.vertex_offset + last.vertex_length == first
-                    || (skips && last.vertex_offset + last.vertex_length < first))
-                    && first + count - last.vertex_offset <= MAX_SEGMENT_VERTICES
+                if last.vertex_offset + last.vertex_length == first
+                    && last.vertex_length + count <= MAX_SEGMENT_VERTICES
                     && last.sort_key.total_cmp(&sort_key).is_eq() =>
             {
                 last
             }
             _ => self.segments.push_mut(SegmentBase { sort_key, ..SegmentBase::new(first, index_offset) }),
         };
-        let base = first - segment.vertex_offset;
+        let base = segment.vertex_length;
         for primitive in primitives {
             self.indexes.extend_from_slice(&primitive.map(|i| (base as u32 + i) as u16));
         }
-        segment.vertex_length = base + count;
+        segment.vertex_length += count;
         segment.index_length += self.indexes.len() - index_offset;
         base
     }
@@ -286,29 +260,16 @@ mod tests {
     }
 
     #[test]
-    fn a_mesh_continues_a_segment_past_vertices_it_skips_only_among_other_indexes() {
-        // Whether the indexes are among others, and the segments they take.
-        for (among, segment_count) in [(false, 2), (true, 1)] {
-            let (mut vertices, mut indexes, mut segments) = (Vec::new(), Vec::new(), Vec::new());
-            let mut indexed = Indexed { indexes: &mut indexes, segments: &mut segments };
-            let mut add = |vertices: &mut Vec<u32>, values: [u32; 3]| {
-                let first = vertices.len();
-                vertices.extend(values);
-                if among {
-                    indexed.add_keyed_among(vertices, first, 0.0, [[0, 1, 2]])
-                } else {
-                    indexed.add_keyed(vertices, first, 0.0, [[0, 1, 2]])
-                }
-            };
-            add(&mut vertices, [0, 1, 2]);
-            // Vertices that the segments don't draw, such as another index
-            // buffer's.
-            vertices.extend([100, 101]);
-            let base = add(&mut vertices, [3, 4, 5]);
-            assert_eq!(base, if among { 5 } else { 0 });
-            assert_eq!(segments.len(), segment_count);
-            assert_eq!(drawn::<3>(&vertices, &indexes, &segments), [[0, 1, 2], [3, 4, 5]]);
-        }
+    fn a_mesh_continues_a_segment_only_where_it_ends() {
+        let (mut vertices, mut indexes, mut segments) = (Vec::new(), Vec::new(), Vec::new());
+        let mut indexed = Indexed { indexes: &mut indexes, segments: &mut segments };
+        let mut expected = add_mesh(&mut vertices, &mut indexed, 3, &[[0, 1, 2]]);
+        // Vertices that the segments don't draw, such as another index
+        // buffer's.
+        vertices.extend([100, 101]);
+        expected.extend(add_mesh(&mut vertices, &mut indexed, 3, &[[0, 1, 2]]));
+        assert_eq!(segments.len(), 2);
+        assert_eq!(drawn::<3>(&vertices, &indexes, &segments), expected);
     }
 
     #[test]

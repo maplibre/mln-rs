@@ -620,10 +620,11 @@ impl SymbolBucket {
         state.sorted_angle = angle;
 
         // The current approach to sorting doesn't sort across text and icon
-        // segments so don't try. Sorting within segments separately seemed
-        // not to be worth the complexity.
+        // segments, nor across the icons of both alignments, which draw
+        // apart, so don't try. Sorting within segments separately seemed not
+        // to be worth the complexity.
         let buffers = [&state.text, &state.icon, &state.sdf_icon];
-        if buffers.iter().any(|buffer| buffer.triangles.segments.len() > 1 || buffer.map_triangles.segments.len() > 1) {
+        if buffers.iter().any(|buffer| buffer.triangles.segments.len() + buffer.map_triangles.segments.len() > 1) {
             return false;
         }
 
