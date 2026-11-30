@@ -93,7 +93,6 @@ static THIRD_PARTY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^vendor/").u
 static PORT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"C\+\+|(?:\b|_)gtests?(?:\b|_)|\bmbgl\b|\bPort-only\b|\w\.[ch]pp\b").unwrap());
 static PORTED_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[/_])gtests?(?:[_./]|$)").unwrap());
-static TEST_ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#\[cfg\((?:all\()?test\b[^\]]*\]\s*").unwrap());
 static PATH_ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^#\[path\s*=\s*"([^"]+)"\]"#).unwrap());
 static MOD_DECLARATION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;").unwrap());
@@ -403,19 +402,49 @@ fn code_outside_literals(line: &str, within: &mut Within) -> String {
     code
 }
 
+/// Where a `#[cfg(...)]` that builds its item only for tests ends on `line`:
+/// one of `test`, or of `all(...)` with `test` among its predicates, in any
+/// order. `any(..., test)` gates code that other builds have too.
+fn test_attribute_end(line: &str) -> Option<usize> {
+    let rest = line.strip_prefix("#[cfg(")?;
+    let close = rest.find(")]")?;
+    let predicate = rest[..close].trim();
+    let test_only = predicate == "test"
+        || predicate.strip_prefix("all(").and_then(|all| all.strip_suffix(')')).is_some_and(|all| {
+            let mut depth = 0usize;
+            let mut start = 0;
+            let mut predicates = Vec::new();
+            for (index, byte) in all.bytes().enumerate() {
+                match byte {
+                    b'(' => depth += 1,
+                    b')' => depth = depth.saturating_sub(1),
+                    b',' if depth == 0 => {
+                        predicates.push(all[start..index].trim());
+                        start = index + 1;
+                    }
+                    _ => {}
+                }
+            }
+            predicates.push(all[start..].trim());
+            predicates.contains(&"test")
+        });
+    let end = "#[cfg(".len() + close + ")]".len();
+    test_only.then(|| end + line[end..].len() - line[end..].trim_start().len())
+}
+
 /// Whether each line is in a `#[cfg(test)]` item.
 fn test_lines(lines: &[&str]) -> Vec<bool> {
     let mut tests = vec![false; lines.len()];
     let mut index = 0;
     while index < lines.len() {
         let stripped = lines[index].trim();
-        let Some(attribute) = TEST_ATTRIBUTE.find(stripped) else {
+        let Some(attribute_end) = test_attribute_end(stripped) else {
             index += 1;
             continue;
         };
         // The gated item follows the attribute on its line or below any
         // further attributes.
-        let mut start = if attribute.end() < stripped.len() { index } else { index + 1 };
+        let mut start = if attribute_end < stripped.len() { index } else { index + 1 };
         while start < lines.len() && lines[start].trim().starts_with("#[") {
             start += 1;
         }

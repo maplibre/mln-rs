@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::{RULES, Source, is_test_file, read_baseline, scan};
+use super::{RULES, Source, is_test_file, read_baseline, scan, test_attribute_end};
 
 /// The counts of `text` at `path`, in `RULES`' order, as the scan counts a
 /// file that is all test code when `test_file` is set.
@@ -190,4 +190,26 @@ fn the_baseline_is_up_to_date() {
     let baseline = read_baseline(&manifest_dir.join("baseline.toml")).unwrap();
     let current = scan(&manifest_dir.join("../..")).unwrap();
     assert!(current == baseline, "the counts differ from tools/ratchet/baseline.toml: run `mise run ratchet`");
+}
+
+/// A `cfg` gates test code when every build it allows is a test build,
+/// whatever order its predicates come in.
+#[test]
+fn a_cfg_gates_tests_when_it_needs_test() {
+    let cases = [
+        ("#[cfg(test)]", true),
+        ("#[cfg(test)] mod tests {", true),
+        ("#[cfg(all(test, unix))]", true),
+        ("#[cfg(all(unix, test))]", true),
+        ("#[cfg(all(not(target_family = \"wasm\"), test))]", true),
+        ("#[cfg(any(test, feature = \"bench\"))]", false),
+        ("#[cfg(all(any(test, feature = \"bench\"), unix))]", false),
+        ("#[cfg(not(test))]", false),
+        ("#[cfg(all(unix, not(test)))]", false),
+        ("#[cfg(tests)]", false),
+    ];
+    for (line, test_only) in cases {
+        assert_eq!(test_only, test_attribute_end(line).is_some(), "{line}");
+    }
+    assert_eq!(Some("#[cfg(test)] ".len()), test_attribute_end("#[cfg(test)] mod tests {"));
 }
