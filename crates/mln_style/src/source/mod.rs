@@ -334,7 +334,7 @@ mod tests {
     use tracing::Level;
 
     use super::*;
-    use crate::tests::util::FixtureLog;
+    use crate::tests::util::LogCapture;
 
     struct Plain;
 
@@ -359,7 +359,7 @@ mod tests {
             (Some(6), Some(6), false),
         ];
         for (max_overscale_factor, prefetch_zoom_delta, warns) in cases {
-            let log = FixtureLog::new();
+            let log = LogCapture::new();
             let common = SourceCommon { prefetch_zoom_delta, max_overscale_factor, ..SourceCommon::default() };
             let _ = Source::new("source", SourceData::<Plain>::new(())).with_common(common);
             let warning = format!(
