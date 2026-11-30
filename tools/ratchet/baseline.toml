@@ -35,32 +35,14 @@
 "crates/mln_wire/src/host_bytes.rs" = 3
 
 [clock]
-"crates/mln_builtins/src/bench.rs" = 1
-"crates/mln_c/src/android.rs" = 3
-"crates/mln_c/src/custom_source/provider.rs" = 2
-"crates/mln_c/src/delivery.rs" = 1
-"crates/mln_c/src/logging.rs" = 3
-"crates/mln_c/src/map.rs" = 1
-"crates/mln_c/src/render_session.rs" = 10
-"crates/mln_c/src/render_session/pacing_tests.rs" = 5
-"crates/mln_c/src/render_target.rs" = 4
-"crates/mln_c/src/runtime.rs" = 1
-"crates/mln_c/src/url_rules.rs" = 1
-"crates/mln_c/src/wgl_tests.rs" = 1
-"crates/mln_d3d12/src/tests/gpu_test.rs" = 2
+"crates/mln_d3d12/src/tests/gpu_test.rs" = 1
 "crates/mln_engine/src/camera/transform_test.rs" = 7
 "crates/mln_engine/src/map/tests/map_events.rs" = 3
 "crates/mln_engine/src/storage/tests/network.rs" = 1
 "crates/mln_engine/src/tests/mod.rs" = 1
-"crates/mln_mtl/src/gpu/tests.rs" = 1
-"crates/mln_style/src/tests/lat_lng_property.rs" = 1
-"crates/mln_style/src/tests/m1_render_test_styles.rs" = 2
-"crates/mln_style/src/tests/properties.rs" = 1
-"crates/mln_vulkan/src/tests/borrowed_target_test.rs" = 2
-"crates/mln_webgpu/src/tests/gpu_failure_test.rs" = 4
-"examples/desktop/src/network.rs" = 2
-"examples/desktop/src/pacing.rs" = 4
-"examples/desktop/tests/liberty_style_test.rs" = 3
+"crates/mln_style/src/tests/util.rs" = 1
+"crates/mln_webgpu/src/tests/gpu_failure_test.rs" = 1
+"examples/desktop/src/pacing.rs" = 1
 
 [port]
 "crates/mln_builtins/src/layers/background/pattern_atlas.rs" = 1

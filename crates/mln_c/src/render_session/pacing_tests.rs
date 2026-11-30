@@ -155,15 +155,12 @@ fn set_frame_pacing_checks_its_session() {
 /// The platforms with a display to follow from any thread.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos", target_env = "ohos"))]
 mod display {
-    use std::time::{Duration, Instant};
-
     use super::*;
     use crate::generated::types::mln_completion_result;
     use crate::map::mln_map_set_style_json;
     use crate::map::tests::view;
+    use crate::render_session::tests::{frame_wakes, wait_for_frame_wake};
     use crate::runtime::tests::channel_completion;
-
-    const TIMEOUT: Duration = Duration::from_secs(30);
 
     unsafe extern "C" fn send_update_generation(user_data: *mut c_void, result: *const mln_completion_result) {
         // SAFETY: the sender that `channel_completion` boxed, and the library's
@@ -185,7 +182,7 @@ mod display {
         // releases after its call.
         let status = unsafe { mln_map_set_style_json(map, view(&style), &raw const completion, NO_DIAGNOSTIC) };
         assert_eq!(status, MLN_STATUS_OK);
-        let (status, generation) = receiver.recv_timeout(TIMEOUT).unwrap();
+        let (status, generation) = receiver.recv().unwrap();
         assert_eq!(status, MLN_STATUS_OK);
         generation
     }
@@ -193,16 +190,15 @@ mod display {
     /// Waits for a frame that the pacing demanded and that shows the map update
     /// `generation`, skipping the frames before it.
     fn wait_for_paced_frame(session: mln_render_session, generation: u64) {
-        let deadline = Instant::now() + TIMEOUT;
         loop {
+            let seen = frame_wakes();
             for result in drain(session) {
                 assert_eq!(result.token, 0, "only the pacing demands frames");
                 if result.disposition == MLN_RENDER_RESULT_RENDERED && result.map_update_generation >= generation {
                     return;
                 }
             }
-            assert!(Instant::now() < deadline, "no paced frame showed update {generation}");
-            std::thread::sleep(Duration::from_millis(5));
+            wait_for_frame_wake(seen);
         }
     }
 
@@ -225,7 +221,6 @@ mod display {
             drain(session);
             paint(map, "green");
             barrier(session);
-            std::thread::sleep(Duration::from_millis(100));
             assert!(drain(session).is_empty());
             end(runtime, map, session);
         }
