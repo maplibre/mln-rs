@@ -13,21 +13,30 @@
 //!   file that names the `Borrow` or `BorrowMut` trait and never `RefCell` counts
 //!   none: its calls are the trait's.
 //!
-//! Two more in the workspace's test code (`#[cfg(test)]` items, the files of
-//! their modules, and the files under a package's `tests/`), outside `patches/`
-//! and this tool, whose tests name the patterns:
+//! One in the workspace's test code (`#[cfg(test)]` items, the files of their
+//! modules, and the files under a package's `tests/`):
 //!
-//! - `clock`: `Instant::now`, `SystemTime::now`, `thread::sleep` (or a `sleep`
-//!   imported from `std::thread`), `recv_timeout`, `wait_timeout` and
-//!   `park_timeout`. A test that reads the wall clock or waits out a timeout
-//!   passes or fails with its machine's speed; read time from a held clock and
-//!   wait on events instead.
-//! - `port`: lines that trace a test to the C++ suite it was ported from, such
+//! - `clock`: calls that read the wall clock or wait out a timeout:
+//!   `Instant::now`, `SystemTime::now`, `thread::sleep`, `recv_timeout`,
+//!   `wait_timeout` and `park_timeout`, and their kin in the crates the
+//!   workspace can depend on, such as `tokio::time::sleep`, smol's `Timer`,
+//!   libc's `nanosleep` and `parking_lot`'s timed waits, also under the names a
+//!   `use` gives them (`use std::thread::sleep as nap;`, then `nap(`). A test
+//!   that reads the wall clock or waits out a timeout passes or fails with its
+//!   machine's speed; read time from a held clock and wait on events instead.
+//!
+//! And one in all of the workspace's Rust code but `vendor/`'s libraries,
+//! which credit the third-party code they keep:
+//!
+//! - `port`: lines that trace code to the C++ suite it was ported from, such
 //!   as a `// gtest:` marker, a `.cpp` or `.hpp` file, `Port-only`, or a
 //!   mention of `C++`, `gtest` or `gtests` (also as part of a name, such as
 //!   `gtest_sky`) or `mbgl`, and once more for a test file whose path names
-//!   `gtest` or `gtests`. A test answers to mln-rs's contracts, and its name
+//!   `gtest` or `gtests`. Code answers to mln-rs's contracts, and a test's name
 //!   says which.
+//!
+//! `patches/` and this tool, whose tests name the patterns, count neither
+//! `clock` nor `port`.
 //!
 //! `tools/ratchet/baseline.toml` records the counts. A file absent from it allows
 //! none, and a count above its baseline fails. A count below its baseline also
@@ -35,6 +44,7 @@
 //! never raises a count or adds a file: a change that needs more raises the count
 //! by hand, where the review sees it. When a file moves, rename its key by hand.
 
+mod clock;
 #[cfg(test)]
 mod tests;
 
@@ -62,7 +72,7 @@ const RULES: [Rule; 4] = [
     Rule { name: "panic", advice: "Return errors instead of panicking in library code." },
     Rule { name: "borrow", advice: "Give state one owner instead of borrowing it from a RefCell." },
     Rule { name: "clock", advice: "Read time from a held clock and wait on events in tests." },
-    Rule { name: "port", advice: "Name a test for the behavior it checks, not for the C++ test it came from." },
+    Rule { name: "port", advice: "Describe code in mln-rs's terms, and name a test for the behavior it checks." },
 ];
 
 /// Each rule's count per file, for the files whose count isn't zero.
@@ -78,13 +88,8 @@ static BORROW_TRAIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bBorrow(?:
 static REF_CELL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bRefCell\b").unwrap());
 static TEST_DIRECTORY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:(?:crates|vendor|examples|tools)/[^/]+/)?tests/").unwrap());
-static UNSCANNED_TESTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:patches|tools/ratchet)/").unwrap());
-static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(?:Instant::now|SystemTime::now|thread::sleep|recv_timeout|wait_timeout\w*|park_timeout)\b").unwrap()
-});
-static SLEEP_IMPORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bthread::(?:sleep\b|\{[^}]*\bsleep\b)").unwrap());
-static SLEEP_CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[^\w.:])sleep\s*\(").unwrap());
-static SLEEP_DEFINITION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bfn\s+sleep\b").unwrap());
+static UNSCANNED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:patches|tools/ratchet)/").unwrap());
+static THIRD_PARTY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^vendor/").unwrap());
 static PORT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"C\+\+|(?:\b|_)gtests?(?:\b|_)|\bmbgl\b|\bPort-only\b|\w\.[ch]pp\b").unwrap());
 static PORTED_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[/_])gtests?(?:[_./]|$)").unwrap());
@@ -218,10 +223,11 @@ impl<'a> Source<'a> {
     }
 
     /// The counts, in `RULES`' order: the library rules' over its code outside
-    /// tests, and the test rules' over its tests.
+    /// tests, the clock's over its tests, and the port's over all of it.
     fn counts(&self) -> [usize; RULES.len()] {
         let [panic, borrow] = if LIBRARY_SOURCE.is_match(self.path) { self.library_counts() } else { [0, 0] };
-        let [clock, port] = if UNSCANNED_TESTS.is_match(self.path) { [0, 0] } else { self.test_counts() };
+        let [clock, port] =
+            if UNSCANNED.is_match(self.path) { [0, 0] } else { [self.clock_count(), self.port_count()] };
         [panic, borrow, clock, port]
     }
 
@@ -235,28 +241,20 @@ impl<'a> Source<'a> {
         [panic, borrow]
     }
 
-    fn test_counts(&self) -> [usize; 2] {
-        let lines: Vec<&str> =
-            self.lines.iter().zip(&self.tests).filter(|(_, test)| **test).map(|(line, _)| *line).collect();
-        let code: Vec<&str> = lines.iter().map(|line| code_part(line)).collect();
-        let imports_sleep = code.iter().any(|line| SLEEP_IMPORT.is_match(line));
-        let clock = code
-            .iter()
-            // An import names a clock without reading it.
-            .filter(|line| !line.trim_start().starts_with("use "))
-            .map(|line| {
-                let sleeps = if imports_sleep && !SLEEP_DEFINITION.is_match(line) {
-                    SLEEP_CALL.find_iter(line).count()
-                } else {
-                    0
-                };
-                CLOCK.find_iter(line).count() + sleeps
-            })
-            .sum();
+    fn clock_count(&self) -> usize {
+        let code: Vec<&str> =
+            self.lines.iter().zip(&self.tests).filter(|(_, test)| **test).map(|(line, _)| code_part(line)).collect();
+        clock::count(&code)
+    }
+
+    /// The lines that trace code to the C++ suite, but in a library that
+    /// keeps third-party code, and once more for a test file named for it.
+    fn port_count(&self) -> usize {
+        let third_party = THIRD_PARTY.is_match(self.path);
+        let lines = self.lines.iter().zip(&self.tests).filter(|(_, test)| **test || !third_party);
         let whole_file = !self.tests.contains(&false);
         let ported_name = whole_file && PORTED_PATH.is_match(self.path);
-        let port = lines.iter().filter(|line| PORT.is_match(line)).count() + usize::from(ported_name);
-        [clock, port]
+        lines.filter(|(line, _)| PORT.is_match(line)).count() + usize::from(ported_name)
     }
 
     /// Path prefixes of the files of the `#[cfg(test)] mod name;` modules.
@@ -370,7 +368,7 @@ fn read_baseline(path: &Path) -> Result<Counts, String> {
 
 fn write_baseline(path: &Path, baseline: &Counts) -> Result<(), String> {
     let mut text = String::from(
-        "# Library panic sites and RefCell borrows, and tests' wall-clock reads and\n\
+        "# Library panic sites and RefCell borrows, tests' wall-clock reads, and\n\
          # traces of the C++ port, per file (tools/ratchet).\n\
          # Counts only fall: `mise run ratchet --update` lowers them. Raise one by hand\n\
          # in the change that needs it.\n",
