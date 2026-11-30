@@ -49,7 +49,8 @@ mod pacing;
 // Maps whose scale factor changes.
 mod pixel_ratio;
 mod placement;
-// Rendered and source queries through filters, global state and zoom.
+// Rendered and source queries through filters, global state and zoom, and
+// in the style's projection.
 mod queries;
 // Maps that load one style after another.
 mod recycle_map;

@@ -1,11 +1,13 @@
 //! The features that queries find: rendered features at a point, and a
-//! source's features, through filters, global state and zoom.
+//! source's features, through filters, global state and zoom, in the
+//! style's projection.
 
 use std::sync::Arc;
 
+use approx::assert_abs_diff_eq;
 use mln_engine::camera::CameraOptions;
 use mln_engine::geo::ScreenCoordinate;
-use mln_engine::storage::Response;
+use mln_engine::storage::{Resource, Response};
 use mln_engine::tile::feature::Feature;
 use mln_runtime::{RenderedQueryOptions, SourceQueryOptions};
 use mln_style::bitmap::PremultipliedImage;
@@ -260,4 +262,41 @@ fn a_source_query_reads_the_source_layers_it_names() {
     assert_eq!(query(&["labels"], None), [(2, "labels".to_owned())]);
     assert_eq!(query(&["points", "labels"], None), [(1, "points".to_owned()), (2, "labels".to_owned())]);
     assert_eq!(query(&["points", "labels"], Some(r#"["==", ["id"], 1]"#)), [(1, "points".to_owned())]);
+}
+
+/// A source query gives a vector tile's features the locations of the
+/// style's projection. The identity's tile 1/1/0 spans lng 0..90 and lat
+/// 0..90, so the point at its center is at 45° E, 45° N, where Web Mercator
+/// would put it at 90° E, 66.5° N.
+#[test]
+fn a_source_query_locates_features_in_the_styles_projection() {
+    let map = StillMap::still();
+    serve(&map.runtime, |resource: &Resource| {
+        let mut response = Response::new();
+        if resource.url == "http://example.com/1/1/0.pbf" {
+            response.data = Some(Arc::new(TWO_LAYER_TILE.to_vec()));
+        } else {
+            response.no_content = true;
+        }
+        response
+    });
+    map.load_json(
+        r#"{
+          "version": 8,
+          "center": [45, 45],
+          "zoom": 1,
+          "projection": {"type": "identity"},
+          "sources": { "tiles": { "type": "vector", "tiles": ["http://example.com/{z}/{x}/{y}.pbf"], "maxzoom": 1 } },
+          "layers": [{ "id": "dots", "type": "circle", "source": "tiles", "source-layer": "points" }]
+        }"#,
+    );
+    map.render();
+
+    let features = map.query_source("tiles", SourceQueryOptions::new(Some(vec!["points".to_owned()]), None));
+    assert_eq!(1, features.len(), "{features:?}");
+    let Some(geo_types::Geometry::Point(point)) = features[0].geometry else {
+        panic!("a point: {:?}", features[0]);
+    };
+    assert_abs_diff_eq!(point.x(), 45.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(point.y(), 45.0, epsilon = 1e-9);
 }

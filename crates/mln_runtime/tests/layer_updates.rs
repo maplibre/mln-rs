@@ -31,8 +31,8 @@ fn a_layer_updated_to_depend_on_the_zoom_follows_it() {
 }
 
 /// A still map over the streets fixtures, around them: their water as a
-/// fill and above it as a wide line, on a background.
-fn streets_map() -> StillMap {
+/// fill and as a wide line, in `order`, on a background.
+fn streets_map(order: [&str; 2]) -> StillMap {
     let map = StillMap::new(StillOptions {
         runtime_options: RuntimeOptions {
             asset_path: Some(fixtures_root().join("test/fixtures/api/assets")),
@@ -40,14 +40,18 @@ fn streets_map() -> StillMap {
         },
         ..StillOptions::default()
     });
-    let water =
-        |id: &str, paint| json!({"id": id, "type": id, "source": "mapbox", "source-layer": "water", "paint": paint});
+    let water = |id: &str| {
+        let paint = match id {
+            "fill" => json!({"fill-color": "blue"}),
+            _ => json!({"line-color": "red", "line-width": 12}),
+        };
+        json!({"id": id, "type": id, "source": "mapbox", "source-layer": "water", "paint": paint})
+    };
     let style = json!({
         "version": 8,
         "sources": {"mapbox": {"type": "vector", "tiles": ["asset://streets/{z}-{x}-{y}.vector.pbf"]}},
         "layers": [{"id": "background", "type": "background", "paint": {"background-color": "white"}},
-            water("fill", json!({"fill-color": "blue"})),
-            water("line", json!({"line-color": "red", "line-width": 12}))],
+            water(order[0]), water(order[1])],
     });
     map.load_json(&style.to_string());
     map.jump(CameraOptions { center: Some(ll(37.8, -122.5)), zoom: Some(10.0), ..Default::default() });
@@ -65,10 +69,11 @@ fn parses_since(map: &StillMap, from: usize) -> usize {
         .count()
 }
 
-/// A moved layer draws in its new place without laying its tiles out again.
+/// A moved layer draws in its new place without laying its tiles out again,
+/// as a style with the layers in that order draws them.
 #[test]
 fn a_moved_layer_draws_in_its_new_place_without_a_relayout() {
-    let map = streets_map();
+    let map = streets_map(["fill", "line"]);
     let before = map.render();
     assert!(parses_since(&map, 0) > 0);
 
@@ -77,6 +82,10 @@ fn a_moved_layer_draws_in_its_new_place_without_a_relayout() {
     let moved = map.render();
     assert_eq!(0, parses_since(&map, from), "moving a layer laid its tiles out again");
     assert!(before != moved, "the moved layer draws where it did");
+    assert!(
+        streets_map(["line", "fill"]).render() == moved,
+        "the moved layer draws otherwise than a layer in its place"
+    );
 }
 
 /// A dashed line whose dash array steps at a zoom between two draws of the
