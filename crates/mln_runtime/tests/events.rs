@@ -141,7 +141,7 @@ fn a_style_that_fails_to_parse_fails_its_load_and_keeps_the_style() {
     wait(map.set_style_json(layer));
     let error = wait_err(map.set_style_json("{"));
     assert_eq!(ErrorKind::InvalidArgument, error.kind);
-    assert!(log.wait_for(|event| matches!(event.kind, RuntimeEventKind::Map(MapEvent::LoadingFailed(_)))).is_some());
+    log.wait_for(|event| matches!(event.kind, RuntimeEventKind::Map(MapEvent::LoadingFailed(_))));
     assert!(wait(map.style_layer_json("bg")).is_some());
     assert_eq!(layer, wait(map.loaded_style_json()));
     assert_eq!(ErrorKind::InvalidArgument, map.set_style_json("").unwrap_err().kind);

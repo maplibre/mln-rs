@@ -94,8 +94,7 @@ fn a_sourceless_style_loaded_after_the_camera_renders() {
     );
 
     map.settle();
-    let finished = map.events.wait_for(|event| matches!(event.kind, RuntimeEventKind::Map(MapEvent::LoadingFinished)));
-    assert!(finished.is_some(), "the map never finished loading");
+    map.events.wait_for(|event| matches!(event.kind, RuntimeEventKind::Map(MapEvent::LoadingFinished)));
     assert_eq!(center_pixel(&map.image()), [0, 255, 0, 255]);
 }
 

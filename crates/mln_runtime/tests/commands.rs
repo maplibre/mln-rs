@@ -250,7 +250,8 @@ fn a_disposed_runtime_shuts_down_after_its_last_map() {
 
 #[test]
 fn a_runtime_whose_handles_all_drop_shuts_down() {
-    let runtime = runtime();
+    // Not the tests' runtime, whose drop waits for its maps.
+    let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
     let dropped = Arc::new(AtomicBool::new(false));
     wait(runtime.set_resource_provider(DropFlag(Arc::clone(&dropped))));
     let map = map(&runtime);

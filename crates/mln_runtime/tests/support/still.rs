@@ -19,7 +19,7 @@ use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 use parking_lot::Mutex;
 
-use super::{COMPLETION_TIMEOUT, EventLog, TestRuntime, result_of, wait};
+use super::{Count, EventLog, TestRuntime, result_of, until, wait};
 
 // MARK: - Fixtures
 
@@ -261,7 +261,10 @@ pub(crate) struct StillMap {
     pub(crate) events: EventLog,
     pub(crate) runtime: TestRuntime,
     next_token: std::cell::Cell<u64>,
-    frames: Arc<(Mutex<Vec<FrameResult>>, parking_lot::Condvar)>,
+    /// The calls of the session's frame wake.
+    frame_wakes: Count,
+    /// The results drained that no frame took yet.
+    results: std::cell::RefCell<Vec<FrameResult>>,
 }
 
 impl StillMap {
@@ -296,20 +299,20 @@ impl StillMap {
         map_options.map.map_mode = options.mode;
         let (map, created) = runtime.create_map(map_options).expect("a map");
         result_of(created).expect("the map");
-        let frames: Arc<(Mutex<Vec<FrameResult>>, parking_lot::Condvar)> = Arc::default();
-        let attach = AttachOptions {
-            frame_wake: Some(Arc::new({
-                let frames = Arc::clone(&frames);
-                move || {
-                    frames.1.notify_all();
-                }
-            })),
-            ..AttachOptions::default()
-        };
+        let frame_wakes = Count::default();
+        let attach = AttachOptions { frame_wake: Some(frame_wakes.wake()), ..AttachOptions::default() };
         let target = RenderTarget::Offscreen { size: options.size, device: test_device() };
         let (session, attached) = map.attach(target, attach).expect("a render session");
         result_of(attached).expect("the session attaches");
-        StillMap { session, map, events, runtime, next_token: std::cell::Cell::new(1), frames }
+        StillMap {
+            session,
+            map,
+            events,
+            runtime,
+            next_token: std::cell::Cell::new(1),
+            frame_wakes,
+            results: std::cell::RefCell::default(),
+        }
     }
 
     /// Loads the style from JSON text, and waits until it has parsed.
@@ -357,18 +360,13 @@ impl StillMap {
         let token = self.next_token.get();
         self.next_token.set(token + 1);
         self.session.demand_frame(FrameDemand::new(mode, token)).expect("a frame demand");
-        let deadline = std::time::Instant::now() + COMPLETION_TIMEOUT;
-        let (results, woken) = &*self.frames;
-        let mut results = results.lock();
-        loop {
+        let mut results = self.results.borrow_mut();
+        until(&self.frame_wakes, || {
             results.extend(self.session.drain_frame_results().expect("the frame results"));
-            if let Some(index) = results.iter().position(|result| result.token == Some(token)) {
-                return results.remove(index);
-            }
-            let now = std::time::Instant::now();
-            assert!(now < deadline, "the frame didn't finish within {COMPLETION_TIMEOUT:?}");
-            woken.wait_for(&mut results, (deadline - now).min(std::time::Duration::from_millis(50)));
-        }
+            results.iter().any(|result| result.token == Some(token))
+        });
+        let index = results.iter().position(|result| result.token == Some(token)).unwrap();
+        results.remove(index)
     }
 
     /// A frame of a continuous map, drawn even if nothing changed.
@@ -437,9 +435,8 @@ impl StillMap {
     }
 }
 
-/// Waits for the next value from `receiver`, or fails the test after
-/// [`COMPLETION_TIMEOUT`].
+/// Waits for the next value from `receiver`.
 #[track_caller]
 pub(crate) fn recv<T>(receiver: &mpsc::Receiver<T>) -> T {
-    receiver.recv_timeout(COMPLETION_TIMEOUT).expect("a value within the timeout")
+    receiver.recv().expect("a sender sends")
 }
