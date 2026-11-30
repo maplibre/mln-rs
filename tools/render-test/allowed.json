@@ -19,6 +19,10 @@
     "allowed": 0.001,
     "reason": "The edges of the labels pitched with the map, which mln-rs's copy of the test allowed before the style spec's suite."
   },
+  "runtime/debug/padding/ease-to-right-distort": {
+    "allowed": 0.0004,
+    "reason": "The antialiased edges of the pitched lines, which D3D12 in CI draws a fraction of a pixel from the expected image's."
+  },
   "runtime/projection/globe/zoom-transition": {
     "allowed": 0.00075,
     "reason": "The globe's edge during the transition to Mercator, which mln-rs's copy of the test allowed before the style spec's suite."
