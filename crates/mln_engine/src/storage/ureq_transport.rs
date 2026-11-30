@@ -205,9 +205,6 @@ fn connect_interruptible<A: Connector>(
 
 thread_local! {
     /// The interrupt of the transfer this worker thread runs.
-    // Clippy misreads the const initializer in the expansion that
-    // OpenHarmony's thread locals take.
-    #[cfg_attr(target_env = "ohos", expect(clippy::missing_const_for_thread_local))]
     static TRANSFER: RefCell<Option<Arc<Interrupt>>> = const { RefCell::new(None) };
 }
 
