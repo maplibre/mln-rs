@@ -15,7 +15,7 @@ use mln_runtime::{
 };
 use mln_style::size::Size;
 
-use crate::support::{Count, result_of, runtime, until, wait};
+use crate::support::{Count, runtime, until, wait};
 
 const SIZE: Size = Size { width: 64, height: 64 };
 
@@ -805,19 +805,25 @@ fn each_still_image_ends_its_own_demand() {
     // fails the image on the runtime's thread, then tells the session. The
     // test syncs with the runtime's thread before each service, and stops
     // servicing once the image has failed, so that the session hears of the
-    // failure only after the map waits for the second image already.
-    let first = map.request_still_image().unwrap();
-    loop {
+    // failure only after the map waits for the second image already. The
+    // failure needs no service, so it wakes the loop itself.
+    let (sender, failed) = std::sync::mpsc::channel();
+    let wakes = driven.wakes.clone();
+    map.request_still_image().unwrap().on_complete(move |result| {
+        let _ = sender.send(result);
+        wakes.add();
+    });
+    let first = loop {
         let seen = driven.wakes.get();
         // A read behind the task that fails the image completes after it.
         wait(map.camera());
-        if first.is_complete() {
-            break;
+        if let Ok(result) = failed.try_recv() {
+            break result;
         }
         driven.service().unwrap();
         driven.wakes.wait_for(seen + 1);
-    }
-    assert_eq!(ErrorKind::Failed, result_of(first).unwrap_err().kind);
+    };
+    assert_eq!(ErrorKind::Failed, first.unwrap_err().kind);
     let second = map.request_still_image().unwrap();
     // A read behind the request: the map waits for the second image.
     wait(map.camera());
