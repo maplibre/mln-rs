@@ -191,11 +191,13 @@ fn a_demand_answers_what_the_session_had_to_draw() {
     session.set_frame_pacer(Some(display.pacer())).unwrap();
     paint(&map, "red");
     display.wait_until_scheduled();
-    // The host's demand answers the redraw, so the refresh demands nothing.
     session.demand_frame(FrameDemand::new(DemandMode::IfChanged, 5)).unwrap();
-    assert!(display.refresh());
     wait(session.barrier());
     assert_eq!(tokens(&drain(&session)), [Some(5)]);
+    // The host's demand answered the redraw, so the refresh demands nothing.
+    assert!(display.refresh());
+    wait(session.barrier());
+    assert_eq!(tokens(&drain(&session)), []);
 }
 
 #[test]
