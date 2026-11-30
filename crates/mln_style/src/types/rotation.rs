@@ -60,7 +60,9 @@ mod tests {
 
     #[test]
     fn interpolates_the_short_way() {
-        let r = Rotation::new(350.0).interpolate(&Rotation::new(10.0), 0.5);
-        assert_eq!(r.angle(), 0.0);
+        for (from, to) in [(350.0, 10.0), (10.0, 350.0), (42.0, -42.0)] {
+            let r = Rotation::new(from).interpolate(&Rotation::new(to), 0.5);
+            assert_eq!(r.angle(), 0.0, "{from} to {to}");
+        }
     }
 }

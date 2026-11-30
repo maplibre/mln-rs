@@ -171,18 +171,6 @@ impl StubGeometryTileFeature {
         }
     }
 
-    pub(crate) fn with_geometry(
-        type_: crate::geometry::FeatureType,
-        geometry: crate::feature::GeometryCollection,
-    ) -> Self {
-        StubGeometryTileFeature {
-            properties: crate::feature::PropertyMap::default(),
-            id: crate::feature::Identifier::Null,
-            type_,
-            geometry,
-        }
-    }
-
     /// A feature with an id, a type and properties, and no geometry.
     pub(crate) fn with_id_type(
         id: crate::feature::Identifier,

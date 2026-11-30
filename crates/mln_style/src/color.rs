@@ -508,8 +508,6 @@ impl std::ops::Mul<f32> for Color {
 
 #[cfg(test)]
 mod tests {
-    // Ports (a subset of) test/util/color.test.cpp — extend when porting the
-    // full file.
     use approx::assert_abs_diff_eq;
 
     use super::*;
@@ -568,5 +566,42 @@ mod tests {
         }
         assert_eq!(serialized(&Color::parse("rgba(255, 0, 0, 0.5)").unwrap()), [255.0, 0.0, 0.0, 0.5]);
         assert_eq!(serialized(&Color::parse("rgba(1, 2, 3, 0.678)").unwrap())[3], f64::from(0.678f32));
+    }
+
+    /// `actual` is the premultiplied color `r, g, b, a`, within 1e-5.
+    #[track_caller]
+    fn assert_color(actual: Color, [r, g, b, a]: [f32; 4]) {
+        assert_abs_diff_eq!(&[r, g, b, a][..], &[actual.r, actual.g, actual.b, actual.a][..], epsilon = 1e-5);
+    }
+
+    /// A transparent color keeps its straight channels: they blend, and
+    /// they cross the wire to a worker with the color.
+    #[test]
+    fn a_transparent_color_keeps_its_channels() {
+        let red = Color::parse("rgba(255,0,0,0)").unwrap();
+        assert_color(Color::interpolate(&red, &Color::blue(), 0.5, ColorSpace::Rgb), [0.25, 0.0, 0.25, 0.5]);
+        let transparent = Color::interpolate(&red, &Color::parse("rgba(0,0,255,0)").unwrap(), 0.5, ColorSpace::Rgb);
+        assert_eq!(transparent.to_array(), [127.5, 0.0, 127.5, 0.0]);
+        let crossed: Color = mln_wire::from_slice(&mln_wire::to_vec(&red).unwrap()).unwrap();
+        assert_eq!(crossed, red);
+    }
+
+    /// A color outside sRGB clips channel by channel, and interpolation reads
+    /// it unclipped, lightness below 0 included.
+    #[test]
+    fn interpolation_reads_a_color_outside_srgb_unclipped() {
+        let green = Color::parse("color(display-p3 0 1 0)").unwrap();
+        assert_color(green, [0.0, 1.0, 0.0, 1.0]);
+        // Halfway to white from (-0.511_605, 1.018_266, -0.310_675), not from (0, 1, 0).
+        assert_color(
+            Color::interpolate(&green, &Color::white(), 0.5, ColorSpace::Rgb),
+            [0.244_197_5, 1.0, 0.344_662_7, 1.0],
+        );
+        // Halfway from darker than black to as light a gray is black.
+        let darker_than_black = Color::parse("color(display-p3 -0.1 -0.1 -0.1)").unwrap();
+        let dark_gray = Color::parse("color(display-p3 0.1 0.1 0.1)").unwrap();
+        for space in [ColorSpace::Hcl, ColorSpace::Lab] {
+            assert_color(Color::interpolate(&darker_than_black, &dark_gray, 0.5, space), [0.0, 0.0, 0.0, 1.0]);
+        }
     }
 }
