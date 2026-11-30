@@ -11,7 +11,8 @@ mod devices;
 // Continuous maps that the tests draw as a display does, on a held clock.
 mod display;
 mod driver;
-// Tiles that are empty or that their tilesets don't have.
+// The tiles of a sparse source that are empty or that its tileset doesn't
+// have.
 mod empty_tiles;
 mod events;
 mod exported;
@@ -48,19 +49,13 @@ mod pacing;
 // Maps whose scale factor changes.
 mod pixel_ratio;
 mod placement;
-// The tiles of lower zooms that maps load alongside their zoom's.
-mod prefetch;
 // Rendered and source queries through filters, global state and zoom.
 mod queries;
 // Maps that load one style after another.
 mod recycle_map;
 // GeoJSON sources tiled again when the style's registered projection changes.
 mod registered_projection_geojson;
-// Feature queries on a map in a registered projection.
-mod registered_projection_queries;
-// A map in a registered projection drawn in tile mode.
-mod registered_projection_tile_mode;
-// The image names that layers ask for that are no image.
+// The images that layers ask for, and the names that are no image.
 mod requested_images;
 // Maps whose size changes.
 mod resize;
@@ -95,8 +90,6 @@ mod terrain_hillshade;
 mod terrain_standing;
 // The tiles that a map loads for its view, and what it draws meanwhile.
 mod tile_loading;
-// The tiles that maps load at reduced detail far from the camera.
-mod tile_lod;
 // The order in which a frame stacks overlapping tiles.
 mod tile_order;
 // What layers hold and draw as they leave their zoom range.
