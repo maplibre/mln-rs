@@ -415,6 +415,12 @@ impl Buffer {
         if map_aligned { &self.map_triangles } else { &self.triangles }
     }
 
+    /// Whether the buffer has icons that turn with the map and icons that
+    /// don't, which draw segment by segment in the features' order.
+    pub(crate) fn mixes_alignments(&self) -> bool {
+        !self.triangles.segments.is_empty() && !self.map_triangles.segments.is_empty()
+    }
+
     /// Whether the buffer draws any triangles.
     pub(crate) fn has_triangles(&self) -> bool {
         !self.triangles.segments.is_empty() || !self.map_triangles.segments.is_empty()
@@ -620,15 +626,25 @@ impl SymbolBucket {
         state.sorted_angle = angle;
 
         // The current approach to sorting doesn't sort across text and icon
-        // segments, nor across the icons of both alignments, which draw
-        // apart, so don't try. Sorting within segments separately seemed not
-        // to be worth the complexity.
+        // segments so don't try. Sorting within segments separately seemed
+        // not to be worth the complexity. Icons of both alignments draw in
+        // segments that keep the features' order, which sorting would have
+        // to regroup, so they keep it.
         let buffers = [&state.text, &state.icon, &state.sdf_icon];
-        if buffers.iter().any(|buffer| buffer.triangles.segments.len() + buffer.map_triangles.segments.len() > 1) {
+        if buffers.iter().any(|buffer| {
+            !buffer.mixes_alignments()
+                && (buffer.triangles.segments.len() > 1 || buffer.map_triangles.segments.len() > 1)
+        }) {
             return false;
         }
+        let sorts_icons = !state.icon.mixes_alignments();
+        let sorts_sdf_icons = !state.sdf_icon.mixes_alignments();
 
-        for buffer in [&mut state.text, &mut state.icon, &mut state.sdf_icon] {
+        state.text.triangles.indexes.clear();
+        for buffer in [sorts_icons.then_some(&mut state.icon), sorts_sdf_icons.then_some(&mut state.sdf_icon)]
+            .into_iter()
+            .flatten()
+        {
             buffer.triangles.indexes.clear();
             buffer.map_triangles.indexes.clear();
         }
@@ -646,7 +662,8 @@ impl SymbolBucket {
                     add_placed_symbol(&mut state.text.triangles.indexes, &state.text.placed_symbols[run]);
                 }
             }
-            if let Some(icon) = &symbol.icon {
+            if let Some(icon) = symbol.icon.as_ref().filter(|icon| if icon.sdf { sorts_sdf_icons } else { sorts_icons })
+            {
                 let buffer = if icon.sdf { &mut state.sdf_icon } else { &mut state.icon };
                 for (run, _) in icon.runs() {
                     let triangles =

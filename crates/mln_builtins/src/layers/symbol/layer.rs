@@ -794,8 +794,7 @@ impl Layer for RenderSymbolLayer {
                 // Icons of both alignments draw each segment of either apart,
                 // in the order of their vertices, which is the order of the
                 // features.
-                let mixed = !buffer.triangles.segments.is_empty() && !buffer.map_triangles.segments.is_empty();
-                if sort_segments || mixed {
+                if sort_segments || buffer.mixes_alignments() {
                     // Features need to be rendered in a specific order, so we
                     // add each segment individually
                     let mut segments: Vec<(bool, usize, &SegmentBase)> = [false, true]
