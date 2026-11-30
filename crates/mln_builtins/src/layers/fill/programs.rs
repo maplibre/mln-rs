@@ -1,7 +1,7 @@
 //! The fills' programs.
 
 use mln_engine::draw::POS;
-use mln_gfx::gfx_types::AttributeDataType::{Float2, Float4, Short2, UShort4};
+use mln_gfx::gfx_types::AttributeDataType::{Float2, Float4, Short2, Short4, UShort4};
 use mln_gfx::shaders::program::{
     Attribute, Program, ProgramBuffer, Projection, Property, Stages, Variants, VertexWord,
 };
@@ -54,6 +54,15 @@ const FILL_OUTLINE_POS: Attribute = Attribute::new("outline_pos", Short2);
 
 const FILL_OUTLINE_END: Attribute = Attribute::new("outline_end", Short2);
 
+/// How a vertex moves with the corner distance (`FillArcVertex`).
+const FILL_ARC: Attribute = Attribute::new("arc", Short4);
+
+/// How an outline instance's vertex and its segment's end move with the
+/// corner distance.
+const FILL_OUTLINE_POS_ARC: Attribute = Attribute::new("outline_pos_arc", Short4);
+
+const FILL_OUTLINE_END_ARC: Attribute = Attribute::new("outline_end_arc", Short4);
+
 const FILL_PROPERTIES: &[Property] = &[Property::new("color"), Property::new("opacity")];
 
 const FILL_OUTLINE_PROPERTIES: &[Property] = &[Property::new("opacity"), Property::new("outline_color")];
@@ -71,7 +80,7 @@ pub static FILL: Program = Program {
     buffers: FILL_BUFFERS,
     paint_params: None,
     projection: Projection::PerDraw,
-    attributes: &[POS, FILL_COLOR, FILL_OPACITY],
+    attributes: &[POS, FILL_COLOR, FILL_OPACITY, FILL_ARC],
     instance_attributes: &[],
     textures: &[],
     properties: FILL_PROPERTIES,
@@ -83,7 +92,7 @@ pub static FILL_OUTLINE: Program = Program {
     buffers: FILL_OUTLINE_BUFFERS,
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
-    attributes: &[POS, FILL_OUTLINE_COLOR, FILL_OPACITY],
+    attributes: &[POS, FILL_OUTLINE_COLOR, FILL_OPACITY, FILL_ARC],
     instance_attributes: &[],
     textures: &[],
     properties: FILL_OUTLINE_PROPERTIES,
@@ -97,7 +106,15 @@ pub static FILL_PATTERN: Program = Program {
     buffers: FILL_PATTERN_BUFFERS,
     paint_params: None,
     projection: Projection::PerDraw,
-    attributes: &[POS, FILL_COLOR, FILL_PATTERN_FROM, FILL_PATTERN_TO, FILL_PATTERN_PIXEL_RATIO, FILL_OPACITY],
+    attributes: &[
+        POS,
+        FILL_COLOR,
+        FILL_PATTERN_FROM,
+        FILL_PATTERN_TO,
+        FILL_PATTERN_PIXEL_RATIO,
+        FILL_OPACITY,
+        FILL_ARC,
+    ],
     instance_attributes: &[],
     textures: &[IMAGE],
     properties: FILL_PATTERN_PROPERTIES,
@@ -113,7 +130,15 @@ pub static FILL_OUTLINE_PATTERN: Program = Program {
     buffers: FILL_PATTERN_BUFFERS,
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
-    attributes: &[POS, FILL_COLOR, FILL_PATTERN_FROM, FILL_PATTERN_TO, FILL_PATTERN_PIXEL_RATIO, FILL_OPACITY],
+    attributes: &[
+        POS,
+        FILL_COLOR,
+        FILL_PATTERN_FROM,
+        FILL_PATTERN_TO,
+        FILL_PATTERN_PIXEL_RATIO,
+        FILL_OPACITY,
+        FILL_ARC,
+    ],
     instance_attributes: &[],
     textures: &[IMAGE],
     properties: FILL_PATTERN_PROPERTIES,
@@ -130,7 +155,14 @@ pub static FILL_OUTLINE_INSTANCED: Program = Program {
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
     attributes: &[POS],
-    instance_attributes: &[FILL_OUTLINE_COLOR, FILL_OPACITY, FILL_OUTLINE_POS, FILL_OUTLINE_END],
+    instance_attributes: &[
+        FILL_OUTLINE_COLOR,
+        FILL_OPACITY,
+        FILL_OUTLINE_POS,
+        FILL_OUTLINE_END,
+        FILL_OUTLINE_POS_ARC,
+        FILL_OUTLINE_END_ARC,
+    ],
     textures: &[],
     properties: FILL_OUTLINE_PROPERTIES,
     sources: Sources::NONE
@@ -179,6 +211,8 @@ pub static FILL_OUTLINE_PATTERN_INSTANCED: Program = Program {
         FILL_OPACITY,
         FILL_OUTLINE_POS,
         FILL_OUTLINE_END,
+        FILL_OUTLINE_POS_ARC,
+        FILL_OUTLINE_END_ARC,
     ],
     textures: &[IMAGE],
     properties: FILL_PATTERN_PROPERTIES,

@@ -4,6 +4,19 @@ use mln_gfx::shaders::source::MslSource;
 
 use crate::layers::pattern::msl::pattern_pos;
 
+/// `round_corner`, where a vertex of a fill with rounded corners is.
+macro_rules! round_corner {
+    () => {
+        r"
+// Where the vertex at `pos` is with the corners rounded `distance` tile units
+// from them: `arc` is how it moves with the distance (`FillArcVertex`).
+float2 round_corner(float2 pos, float4 arc, float distance) {
+    return pos + arc.xy / 16384.0 * clamp(distance, arc.w, arc.z);
+}
+"
+    };
+}
+
 /// `outline_corner`, the corner of an instanced fill outline's quad.
 macro_rules! outline_corner {
     () => {
@@ -71,6 +84,7 @@ pub(crate) const FILL_OUTLINE_PATTERN_INSTANCED: MslSource = MslSource {
     fragment_main_function: r"fragmentMain",
     source: concat!(
         pattern_pos!(),
+        round_corner!(),
         r"
 
 struct FragmentStage {
@@ -134,8 +148,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     const float2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     const float2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
-    const float2 start = float2(vertx.outline_pos);
-    const float2 end = float2(vertx.outline_end);
+    const float2 start = round_corner(float2(vertx.outline_pos), float4(vertx.outline_pos_arc), drawable.corner_distance);
+    const float2 end = round_corner(float2(vertx.outline_end), float4(vertx.outline_end_arc), drawable.corner_distance);
     const OutlineCorner corner = outline_corner(projectTile(start, start, projectionVector[uboIndex]),
                                                 projectTile(end, end, projectionVector[uboIndex]),
                                                 vertx.pos, paintParams.world_size);
@@ -285,13 +299,14 @@ pub(crate) const FILL_OUTLINE_INSTANCED: MslSource = MslSource {
 
 ",
         outline_stages!(),
+        round_corner!(),
         r"
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
 
     device const FillOutlineDrawableUBO& drawable = drawableVector[uboIndex];
 
-    const float2 start = float2(vertx.outline_pos);
-    const float2 end = float2(vertx.outline_end);
+    const float2 start = round_corner(float2(vertx.outline_pos), float4(vertx.outline_pos_arc), drawable.corner_distance);
+    const float2 end = round_corner(float2(vertx.outline_end), float4(vertx.outline_end_arc), drawable.corner_distance);
     const OutlineCorner corner = outline_corner(projectTile(start, start, projectionVector[uboIndex]),
                                                 projectTile(end, end, projectionVector[uboIndex]),
                                                 vertx.pos, paintParams.world_size);
@@ -366,6 +381,7 @@ pub(crate) const FILL_PATTERN: MslSource = MslSource {
     fragment_main_function: r"fragmentMain",
     source: concat!(
         pattern_pos!(),
+        round_corner!(),
         r"
 
 struct FragmentStage {
@@ -422,7 +438,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     const float2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     const float2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
-    const float2 postion = float2(vertx.pos);
+    const float2 postion = round_corner(float2(vertx.pos), float4(vertx.arc), drawable.corner_distance);
 
     return {
         .position       = projectTile(postion, postion, projectionVector[uboIndex]),
@@ -507,7 +523,9 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 pub(crate) const FILL: MslSource = MslSource {
     vertex_main_function: r"vertexMain",
     fragment_main_function: r"fragmentMain",
-    source: r"
+    source: concat!(
+        round_corner!(),
+        r"
 
 struct FragmentStage {
     float4 position [[position, invariant]];
@@ -524,8 +542,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     device const FillDrawableUBO& drawable = drawableVector[uboIndex];
 
+    const float2 pos = round_corner(float2(vertx.pos), float4(vertx.arc), drawable.corner_distance);
     return {
-        .position = projectTile(float2(vertx.pos), float2(vertx.pos), projectionVector[uboIndex]),
+        .position = projectTile(pos, pos, projectionVector[uboIndex]),
 #if !defined(HAS_UNIFORM_u_color)
         .color    = half4(unpack_mix_color(vertx.color, drawable.color_t)),
 #endif
@@ -550,6 +569,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 
     return half4(color * opacity);
 }
-",
+"
+    ),
     fast_math: true,
 };

@@ -123,3 +123,29 @@ fn a_constant_text_color_relayouts_while_a_section_overrides_it() {
     let plain = green_symbol(r#""a""#);
     assert!(!relayouts(plain, &[("text-color", r##""#ff0000""##)]));
 }
+
+#[test]
+fn fill_rounded_corners_relayout_only_when_they_turn_on_or_off() {
+    let name = "fill-rounded-corner-distance";
+    let zoom_function = r#"["interpolate", ["linear"], ["zoom"], 10, 0, 16, 20]"#;
+    let rounded = |json: &str| {
+        let mut layer = new_layer("fill", "l", "s");
+        let value = parse_json(json);
+        assert!(layer.set_property(name, &Convertible::from(&value), None).is_none());
+        layer
+    };
+    // (from, to, whether the change lays the tiles out again)
+    let cases = [
+        (None, "0", false),
+        (None, "5", true),
+        (None, zoom_function, true),
+        (Some("5"), "10", false),
+        (Some("5"), zoom_function, false),
+        (Some("5"), "0", true),
+        (Some(zoom_function), "0", true),
+    ];
+    for (from, to, expected) in cases {
+        let layer = from.map_or_else(|| new_layer("fill", "l", "s"), rounded);
+        assert_eq!(relayouts(layer, &[(name, to)]), expected, "{from:?} -> {to}");
+    }
+}
