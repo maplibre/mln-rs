@@ -2,9 +2,10 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "On the globe the rounded corners' arcs bend with the sphere, 800 km along each edge.",
+      "description": "On the globe the rounded corners' arcs bend with the sphere, 800 km along each edge. The 0.15% allowance covers the backends' rounding along the fill's antialiased edges.",
       "width": 256,
-      "height": 256
+      "height": 256,
+      "allowed": 0.0015
     }
   },
   "center": [

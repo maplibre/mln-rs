@@ -2,9 +2,10 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "The outline follows the rounded corners' arcs.",
+      "description": "The outline follows the rounded corners' arcs. The 0.08% allowance covers the backends' rounding along the antialiased outline.",
       "width": 256,
-      "height": 256
+      "height": 256,
+      "allowed": 0.0008
     }
   },
   "center": [

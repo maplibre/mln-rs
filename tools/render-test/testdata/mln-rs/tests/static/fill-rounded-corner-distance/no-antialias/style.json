@@ -2,9 +2,10 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "Without antialiasing the rounded corners' arcs are the fill's own edge.",
+      "description": "Without antialiasing the rounded corners' arcs are the fill's own edge. The 0.35% allowance covers the backends' rasterization of the straight edges that run along pixel centers.",
       "width": 256,
-      "height": 256
+      "height": 256,
+      "allowed": 0.0035
     }
   },
   "center": [

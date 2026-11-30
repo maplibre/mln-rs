@@ -2,9 +2,10 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "A translucent fill with rounded corners covers each pixel once: its arcs' triangles don't overlap the rest.",
+      "description": "A translucent fill with rounded corners covers each pixel once: its arcs' triangles don't overlap the rest. The 0.15% allowance covers the backends' rounding along the fill's antialiased edges.",
       "width": 256,
-      "height": 256
+      "height": 256,
+      "allowed": 0.0015
     }
   },
   "center": [
