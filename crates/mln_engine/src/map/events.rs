@@ -36,9 +36,11 @@ pub enum CameraChangeSource {
 }
 
 /// The parts of the camera that a gesture, or its momentum, moves, as
-/// [`GestureOptions`](crate::gestures::GestureOptions) names them. A zoom, a
-/// rotation or a tilt about an anchor also moves the center to keep the anchor
-/// in place, but reports only its own part.
+/// [`GestureOptions`](crate::gestures::GestureOptions) names them. A part
+/// that a limit holds, such as the zoom at its maximum, still reports that
+/// the gesture moves it. A zoom, a rotation or a tilt about an anchor also
+/// moves the center to keep the anchor in place, but reports only its own
+/// part.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct CameraParts {
     /// The center moves with the map's content, as a drag does.

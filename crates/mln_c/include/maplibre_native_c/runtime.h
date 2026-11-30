@@ -275,8 +275,10 @@ typedef enum mln_camera_change_source : uint32_t {
 /**
  * A part of the camera that a gesture moves, as mln_gesture_options names it.
  *
- * A zoom, a rotation, or a tilt about a screen point also moves the center to
- * keep the point in place, but reports only its own part.
+ * A part that a limit holds, such as the zoom at its maximum, still reports
+ * that the gesture moves it. A zoom, a rotation, or a tilt about a screen
+ * point also moves the center to keep the point in place, but reports only its
+ * own part.
  */
 typedef enum MLN_BINDING(
   "kind=bitmask"

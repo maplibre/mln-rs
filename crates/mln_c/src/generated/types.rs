@@ -353,8 +353,10 @@ pub const MLN_CAMERA_CHANGE_PART_BEARING: mln_camera_change_part_flag = 4;
 pub const MLN_CAMERA_CHANGE_PART_PITCH: mln_camera_change_part_flag = 8;
 /** A part of the camera that a gesture moves, as mln_gesture_options names it.
 
- A zoom, a rotation, or a tilt about a screen point also moves the center to
- keep the point in place, but reports only its own part.*/
+ A part that a limit holds, such as the zoom at its maximum, still reports
+ that the gesture moves it. A zoom, a rotation, or a tilt about a screen
+ point also moves the center to keep the point in place, but reports only its
+ own part.*/
 pub type mln_camera_change_part_flag = u32;
 /// A set of mln_camera_change_part_flag bits.
 pub type mln_camera_change_part_flags = u32;
