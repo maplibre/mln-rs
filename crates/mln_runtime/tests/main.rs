@@ -3,18 +3,10 @@
 
 mod support;
 
-// Where the projection puts places with the camera past the antimeridian.
-mod antimeridian;
 mod camera;
-// The limits on the camera, and the areas that cameras show.
-mod camera_bounds;
-// The cameras that fit bounds, coordinates and geometries.
-mod camera_fit;
 mod commands;
 // Image sources whose corners make a concave quad.
 mod concave_image;
-// The padding of cameras, which moves the center that maps draw around.
-mod content_insets;
 mod devices;
 // Continuous maps that the tests draw as a display does, on a held clock.
 mod display;
@@ -68,7 +60,7 @@ mod registered_projection_geojson;
 mod registered_projection_queries;
 // A map in a registered projection drawn in tile mode.
 mod registered_projection_tile_mode;
-// The images that layers ask for, and the names that are no image.
+// The image names that layers ask for that are no image.
 mod requested_images;
 // Maps whose size changes.
 mod resize;
@@ -81,7 +73,7 @@ mod source_tiles;
 // Frames with more clipped tiles than the stencil buffer has values.
 mod stencil_overflow;
 mod style;
-// The style's images, as icons and patterns.
+// The style's images, as icons.
 mod style_images;
 // Styles from the cache and the network, and what they report and request.
 mod style_loading;

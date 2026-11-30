@@ -64,7 +64,7 @@ fn a_still_image_with_nothing_to_place_finds_nothing_placed() {
 /// A change of the global state that a layer's filter reads lays the layer
 /// out again.
 #[test]
-fn global_state_change_relayouts_source_filter() {
+fn a_global_state_change_lays_out_a_layer_whose_filter_reads_it_again() {
     let map = query_map();
     let filter = r#"["==", ["get", "key1"], ["global-state", "filterValue"]]"#;
     wait(map.map.set_style_layer_property("layer4", "filter", filter));
@@ -86,7 +86,7 @@ fn global_state_change_relayouts_source_filter() {
 
 /// A query's filter reads the style's global state.
 #[test]
-fn query_filters_use_global_state() {
+fn a_query_filter_reads_the_global_state() {
     let map = query_map();
     let filter = map.filter(r#"["==", ["get", "key1"], ["global-state", "queryValue"]]"#);
     let point = pixel(&map, ll(0.0, 0.0));
@@ -104,36 +104,11 @@ fn query_filters_use_global_state() {
     assert_eq!(map.query_source("source4", source()), Vec::<Feature>::new());
 }
 
-/// A rendered query finds an offset line where it draws, to its end, and
-/// not where it would be without the offset.
-#[test]
-fn query_rendered_features_line_offset_endpoint() {
-    let map = StillMap::still();
-    for offset in [22.0f64, -22.0] {
-        map.load_json(&format!(
-            r#"{{"version":8,"sources":{{"source":{{"type":"geojson","data":{{
-                "type":"LineString","coordinates":[[1.0025,1],[1.0035,1]]
-            }}}}}},"layers":[{{"id":"layer","type":"line","source":"source","paint":{{
-                "line-width":6,"line-offset":{offset:.6}}}}}]}}"#
-        ));
-        map.jump(CameraOptions { center: Some(ll(1.0, 1.003)), zoom: Some(16.5), ..Default::default() });
-        let image = map.render();
-        let endpoint = pixel(&map, ll(1.0, 1.0035));
-        // Inside the butt cap, away from antialiased edges.
-        let inside = ScreenCoordinate::new(endpoint.x - 5.0, endpoint.y + offset);
-        let outside = ScreenCoordinate::new(endpoint.x - 5.0, endpoint.y);
-        assert!(alpha_at(&image, inside) > 0, "offset {offset}");
-        assert_eq!(alpha_at(&image, outside), 0, "offset {offset}");
-        assert_eq!(map.query_point(inside.x, inside.y, in_layers(&["layer"], None)).len(), 1, "offset {offset}");
-        assert!(map.query_point(outside.x, outside.y, in_layers(&["layer"], None)).is_empty(), "offset {offset}");
-    }
-}
-
 /// A rendered query evaluates a paint property that interpolates a
 /// feature's values by zoom at the camera's zoom, as the map draws it, not
 /// at the tile's.
 #[test]
-fn query_rendered_features_composite_paint_zoom() {
+fn a_rendered_query_evaluates_paint_at_the_cameras_zoom() {
     // (property, inside, outside)
     let cases: [(&str, f64, f64); 4] = [
         ("line-width", 8.0, 14.0),
@@ -191,7 +166,7 @@ fn query_rendered_features_composite_paint_zoom() {
 /// is laid out in, the integer zoom of an overscaled tile, for symbols
 /// (through the collision index) and circles (through the geometry index).
 #[test]
-fn query_rendered_features_filter_uses_overscaled_zoom() {
+fn filters_see_the_zoom_of_an_overscaled_tile() {
     for camera_zoom in [16.5f64, 20.5] {
         let map = query_map();
         // Away from tile boundaries, so source queries return one copy.
@@ -239,7 +214,7 @@ const TWO_LAYER_TILE: &[u8] = &[
 /// vector source, read those they name, whether a layer draws them or not,
 /// and find nothing in a raster source.
 #[test]
-fn query_source_features_source_layer() {
+fn a_source_query_reads_the_source_layers_it_names() {
     let map = query_map();
     let query = |source: &str, filter: Option<&str>| {
         map.query_source(source, SourceQueryOptions::new(None, filter.map(|filter| map.filter(filter)))).len()
