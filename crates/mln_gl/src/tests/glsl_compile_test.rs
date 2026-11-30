@@ -234,10 +234,11 @@ fn every_program_links_and_matches_its_tables(backend: &mut RendererBackend) {
                 assert!(!locations.is_empty(), "{what}: no vertex attributes");
             }
             // A variant that doesn't stand on terrain doesn't read the
-            // ground's depth, whatever slot its program keeps for it.
+            // ground's depth, whatever slot its program keeps for it, nor
+            // does one read a texture outside the texture's variants.
             let textures = program.textures.iter().enumerate();
             for (slot, texture) in textures.filter(|(_, texture)| !(flat && texture.name == "ground_depth")) {
-                if !texture.is_unused() {
+                if !texture.is_unused() && key.includes(texture.variants) {
                     assert!(compiled.textures.contains(&slot), "{what}: no sampler u_{}", texture.name);
                 }
             }

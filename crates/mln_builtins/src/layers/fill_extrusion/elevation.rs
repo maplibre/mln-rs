@@ -27,7 +27,7 @@ use mln_style::bitmap::PremultipliedImage;
 use mln_style::collections::VecMap;
 use mln_style::color::Color;
 use mln_style::crs::WorldMapping;
-use mln_style::expression::{Dependency, EvaluationContext, GlobalStateMap, Value, feature_property_keys};
+use mln_style::expression::{Dependency, EvaluationContext, Value, feature_property_keys};
 use mln_style::feature::GeometryTileFeature;
 use mln_style::layers::FillExtrusion;
 use mln_style::property::evaluated::Evaluated;
@@ -254,7 +254,7 @@ fn change(at: &impl Fn(f32) -> Color, here: &Color, next: &Color) -> u8 {
 
 /// The highest that an extrusion of `feature` in `layer` stands in a tile at
 /// `zoom`, which draws from it up to the next zoom, in meters, with the
-/// global state `global_state`: of its value as laid out, and of the value
+/// tile's `inputs`: of its value as laid out, and of the value
 /// it has at any zoom in between, which a height that reads only the zoom
 /// has at the frame's. That value is highest at either zoom or at a stop of
 /// its zoom curve between them.
@@ -262,11 +262,9 @@ fn top(
     layer: &EvaluatedLayer<FillExtrusion>,
     feature: &dyn GeometryTileFeature,
     zoom: f32,
-    global_state: Option<&GlobalStateMap>,
+    inputs: &EvaluationContext<'_>,
 ) -> f32 {
-    let context = |zoom: f32| {
-        EvaluationContext::with_zoom_feature(f64::from(zoom), Some(feature)).with_global_state(global_state)
-    };
+    let context = |zoom: f32| EvaluationContext { zoom: Some(f64::from(zoom)), feature: Some(feature), ..*inputs };
     let laid_out = |zoom: f32| layer.paint.fill_extrusion_height.evaluate(&context(zoom));
     let ends = laid_out(zoom).max(laid_out(zoom + 1.0));
     match &layer.style.paint.fill_extrusion_height.value {
@@ -429,7 +427,7 @@ pub(crate) fn add_elevation_colors<'a>(
     for (id, binders) in binders {
         let FillExtrusionColorBinder::Elevation(colors) = &mut binders.fill_extrusion_color else { continue };
         let Some(layer) = layers.get(id) else { continue };
-        let top = top(layer, feature, colors.zoom, global_state);
+        let top = top(layer, feature, colors.zoom, &inputs);
         colors.add_feature(&mut binders.interleaved_vertex_buffer, vertices.clone(), feature, top, &inputs);
     }
 }
