@@ -339,13 +339,14 @@ impl CoverContext<'_, '_, '_> {
         true
     }
 
-    /// The nearest tile above `id` that the update renders, with its fade,
-    /// if it has one.
+    /// The nearest tile above `id` that the update renders, past those that
+    /// fade out, with its fade, if it has one.
     fn rendered_above(&self, id: &UnwrappedTileID) -> Option<(OverscaledTileID, TileFade)> {
         let entry = (0..id.canonical.z)
             .rev()
             .map(|z| UnwrappedTileID::with_wrap(id.wrap, id.canonical.scaled_to(z)))
-            .find_map(|above| self.source.rendered.get(&above))?;
+            .filter_map(|above| self.source.rendered.get(&above))
+            .find(|entry| entry.fade.is_none_or(|fade| fade.fade_in))?;
         Some((entry.key, entry.fade?))
     }
 }
