@@ -5,23 +5,20 @@ use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, GeometryCoordinate, GeometryCoordinates};
 use mln_style::tile_id::CanonicalTileID;
 
+use super::FillBuffers;
 use crate::layers::fill::bucket::FillLayoutVertex;
-use crate::layers::fill::mesh::FillBuffers;
 use crate::layers::segments::{Indexed, MAX_SEGMENT_VERTICES, SegmentBase};
 use crate::layers::subdivision::{
     SubdividedPolygon, TILE_BORDER_STRIP_WIDTH, add_tile_border_strips, subdivide_polygon,
 };
 use crate::layers::tessellator::Tessellator;
+use crate::layers::test_support::square;
 
 /// `EXTENT` as a tile coordinate.
 const EXTENT_I16: i16 = EXTENT as i16;
 
 fn p(x: i16, y: i16) -> GeometryCoordinate {
     Point::new(x, y)
-}
-
-fn square(x0: i16, y0: i16, x1: i16, y1: i16) -> GeometryCollection {
-    GeometryCollection::from(vec![vec![p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1), p(x0, y0)]])
 }
 
 type Triangle = [i16; 6];
@@ -132,11 +129,8 @@ fn any_line_outside_tile_x(lines: &[Line]) -> bool {
     lines.iter().any(|line| [line[0], line[2]].iter().any(|&x| x < 0 || i32::from(x) > EXTENT))
 }
 
-// The C++ test checks the outline triangles, which the port doesn't build:
-// here the outline is its lines.
-// gtest: FillGenerator.GlobeZoomZeroOutlineStaysInsideTheTile
 #[test]
-fn globe_zoom_zero_outline_stays_inside_the_tile() {
+fn the_zoom_zero_globe_outline_stays_inside_the_tile() {
     let wide = square(-2000, 1000, EXTENT_I16 + 2000, 2000);
     for zoom in [0u8, 1] {
         let buffers = generate(&wide, &CanonicalTileID::new(zoom, 0, 0), 8);
@@ -151,11 +145,10 @@ fn globe_zoom_zero_outline_stays_inside_the_tile() {
 // MLT tiles carry triangles made for the flat tile: the globe subdivides the
 // polygon instead, outline included, exactly as it does a polygon without
 // them, while Mercator keeps the tile's own triangles.
-// gtest: FillGenerator.GlobeSubdividesPretessellatedPolygons
 #[test]
-fn globe_subdivides_pretessellated_polygons() {
+fn the_globe_subdivides_pretessellated_polygons() {
     const TRIANGLES: [u32; 6] = [0, 1, 2, 0, 2, 3];
-    // The C++ lambda `generate`: what each buffer gets.
+    // How many vertices, triangle indexes and outline indexes the fill gets.
     let counts = |geometry: &GeometryCollection, granularity: u32| {
         let buffers = generate(geometry, &CanonicalTileID::new(1, 0, 0), granularity);
         (buffers.fill_vertices.len(), buffers.fill_indexes.len(), buffers.basic_line_indexes.len())
@@ -168,13 +161,12 @@ fn globe_subdivides_pretessellated_polygons() {
     assert_eq!(TRIANGLES.len(), indices);
 }
 
-// gtest: FillGenerator.GlobeSubdividedPolygonBeyondTheIndexLimitKeepsItsGranularity
 #[test]
-fn globe_subdivided_polygon_beyond_the_index_limit_keeps_its_granularity() {
+fn a_subdivided_polygon_beyond_the_index_limit_keeps_its_granularity() {
     // A comb of 400 teeth hanging from a thin bar: 800 vertical edges each
     // crossing 127 cell rows need more vertices than a 16-bit index space
-    // holds, so the fill spreads them over several segments, as GL JS does,
-    // rather than coarsening them.
+    // holds, so the fill spreads them over several segments rather than
+    // coarsening them.
     const TEETH: i16 = 400;
     const STEP: i16 = EXTENT_I16 / (TEETH * 2);
     const BAR: i16 = EXTENT_I16 - STEP;
