@@ -37,7 +37,7 @@
 [clock]
 "crates/mln_d3d12/src/tests/gpu_test.rs" = 1
 "crates/mln_engine/src/camera/transform/tests/commands.rs" = 7
-"crates/mln_engine/src/map/tests/map_events.rs" = 3
+"crates/mln_engine/src/map/tests/map_events.rs" = 2
 "crates/mln_engine/src/storage/tests/network.rs" = 1
 "crates/mln_engine/src/tests/mod.rs" = 1
 "crates/mln_style/src/tests/util.rs" = 1
@@ -70,16 +70,6 @@
 "crates/mln_builtins/src/sources/geojson/tile/tests/mod.rs" = 2
 "crates/mln_builtins/src/tests.rs" = 3
 "crates/mln_c/src/custom_source/provider.rs" = 7
-"crates/mln_engine/src/image/image.rs" = 8
-"crates/mln_engine/src/image/png_writer.rs" = 3
-"crates/mln_engine/src/image/premultiply.rs" = 2
-"crates/mln_engine/src/image/sprite/tests/mod.rs" = 2
-"crates/mln_engine/src/image/sprite/tests/sprite_parser.rs" = 18
-"crates/mln_engine/src/map/tests/registered_projection.rs" = 1
-"crates/mln_engine/src/map/tests/registered_projection_camera.rs" = 1
-"crates/mln_engine/src/map/tests/style_loader.rs" = 12
-"crates/mln_engine/src/map/tests/style_sources.rs" = 7
-"crates/mln_engine/src/source/source_state.rs" = 1
 "crates/mln_engine/src/tests/fixture_log.rs" = 1
 "crates/mln_engine/src/tests/geojson_crs_test.rs" = 7
 "crates/mln_engine/src/tests/geojson_tile_test.rs" = 4
@@ -98,17 +88,6 @@
 "crates/mln_engine/src/tests/tile/tile_coordinate.rs" = 3
 "crates/mln_engine/src/tests/tile_cover_test.rs" = 61
 "crates/mln_engine/src/tests/vector_tile_test.rs" = 3
-"crates/mln_engine/src/text/bidi.rs" = 8
-"crates/mln_engine/src/text/glyph_pbf.rs" = 1
-"crates/mln_engine/src/text/shaping.rs" = 1
-"crates/mln_engine/src/text/shaping_test.rs" = 37
-"crates/mln_engine/src/text/tagged_string.rs" = 1
-"crates/mln_engine/src/tile/dem_data.rs" = 4
-"crates/mln_engine/src/tile/geometry_tile_data.rs" = 3
-"crates/mln_engine/src/tile/malformed_tile_test.rs" = 2
-"crates/mln_engine/src/tile/tile_id_test.rs" = 4
-"crates/mln_engine/src/tile/vector_tile_test.rs" = 2
-"crates/mln_engine/src/tile_store/update_tile_masks.rs" = 4
 "crates/mln_gl/tests/log_test.rs" = 1
 "crates/mln_runtime/tests/camera_fit.rs" = 1
 "crates/mln_runtime/tests/content_insets.rs" = 3
