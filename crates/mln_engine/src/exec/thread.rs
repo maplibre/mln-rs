@@ -41,6 +41,9 @@ pub fn spawn<T: Send + 'static>(
 
 thread_local! {
     /// Whether [`spawn`] started this thread.
+    // Clippy misreads the const initializer in the expansion that
+    // OpenHarmony's thread locals take.
+    #[cfg_attr(target_env = "ohos", expect(clippy::missing_const_for_thread_local))]
     static LIBRARY: Cell<bool> = const { Cell::new(false) };
 }
 

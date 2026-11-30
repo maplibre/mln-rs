@@ -63,16 +63,16 @@ impl<S: Subscriber> Layer<S> for Catcher {
 }
 
 /// Captures the calling thread's log records while it lives.
-pub(crate) struct FixtureLog {
+pub(crate) struct LogCapture {
     records: Records,
     _guard: DefaultGuard,
 }
 
-impl FixtureLog {
+impl LogCapture {
     pub(crate) fn new() -> Self {
         let records = Records::default();
         let subscriber = tracing_subscriber::registry().with(Catcher(Arc::clone(&records)));
-        FixtureLog { records, _guard: tracing::subscriber::set_default(subscriber) }
+        LogCapture { records, _guard: tracing::subscriber::set_default(subscriber) }
     }
 
     /// Counts the matching records, and marks them checked.
