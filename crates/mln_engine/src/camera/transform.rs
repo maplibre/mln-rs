@@ -857,9 +857,4 @@ fn nanos_from_secs(seconds: f64) -> Option<Duration> {
 }
 
 #[cfg(test)]
-#[path = "transform_test.rs"]
-mod transform_test;
-
-#[cfg(test)]
-#[path = "transform_crs_test.rs"]
-mod transform_crs_test;
+mod tests;

@@ -416,13 +416,6 @@ impl View {
         f64::max(0.0, self.zoom()) as u8
     }
 
-    /// The zoom's fractional part.
-    #[must_use]
-    #[cfg(test)]
-    pub(crate) fn zoom_fraction(&self) -> f64 {
-        self.zoom() - f64::from(self.integer_zoom())
-    }
-
     /// 2 to the power of the zoom.
     #[must_use]
     pub(crate) fn scale(&self) -> f64 {

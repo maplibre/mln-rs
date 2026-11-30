@@ -142,10 +142,14 @@ mod tests {
 
     #[test]
     fn samples_at_one_time_coalesce_and_earlier_ones_restart() {
-        let t = tracker(&[(0.0, 0.0), (8.0, 1.0), (8.0, 2.0), (16.0, 4.0)]);
-        assert_eq!(t.samples, [(0.0, 0.0), (8.0, 2.0), (16.0, 4.0)]);
-        let t = tracker(&[(0.0, 0.0), (8.0, 1.0), (4.0, 2.0)]);
-        assert_eq!(t.samples, [(4.0, 2.0)]);
+        // The later value at 8 ms counts: 2 px in 8 ms, not 1.
+        assert_abs_diff_eq!(tracker(&[(0.0, 0.0), (8.0, 1.0), (8.0, 2.0)]).velocity(8.0), 250.0, epsilon = 1e-6);
+        // A sample before the newest one starts over: alone, it has no
+        // velocity, and the next one moves from it, 2 px in 8 ms.
+        let mut t = tracker(&[(0.0, 0.0), (8.0, 1.0), (4.0, 2.0)]);
+        assert_eq!(t.velocity(4.0), 0.0);
+        t.add(12.0, 4.0);
+        assert_abs_diff_eq!(t.velocity(12.0), 250.0, epsilon = 1e-6);
     }
 
     #[test]

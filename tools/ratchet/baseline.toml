@@ -36,7 +36,7 @@
 
 [clock]
 "crates/mln_d3d12/src/tests/gpu_test.rs" = 1
-"crates/mln_engine/src/camera/transform_test.rs" = 7
+"crates/mln_engine/src/camera/transform/tests/commands.rs" = 7
 "crates/mln_engine/src/map/tests/map_events.rs" = 3
 "crates/mln_engine/src/storage/tests/network.rs" = 1
 "crates/mln_engine/src/tests/mod.rs" = 1
@@ -70,13 +70,6 @@
 "crates/mln_builtins/src/sources/geojson/tile/tests/mod.rs" = 2
 "crates/mln_builtins/src/tests.rs" = 3
 "crates/mln_c/src/custom_source/provider.rs" = 7
-"crates/mln_engine/src/camera/camera_pose_test.rs" = 10
-"crates/mln_engine/src/camera/transform_crs_test.rs" = 13
-"crates/mln_engine/src/camera/transform_test.rs" = 127
-"crates/mln_engine/src/geo/bounding_volumes_test.rs" = 9
-"crates/mln_engine/src/geo/projection_test.rs" = 6
-"crates/mln_engine/src/geo/world_test.rs" = 8
-"crates/mln_engine/src/gestures/recognizer_test.rs" = 5
 "crates/mln_engine/src/image/image.rs" = 8
 "crates/mln_engine/src/image/png_writer.rs" = 3
 "crates/mln_engine/src/image/premultiply.rs" = 2

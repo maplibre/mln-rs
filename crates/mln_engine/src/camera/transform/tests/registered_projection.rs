@@ -1,4 +1,5 @@
-//! A transform in a registered projection.
+//! A transform in a registered projection: where it places the center, the
+//! tiles it covers, and its free camera.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,21 +11,13 @@ use mln_style::range::Range;
 use mln_style::size::Size;
 use parking_lot::Mutex;
 
-use super::Transform;
+use super::super::Transform;
+use super::{ll, sc, unwrapped_center as center};
 use crate::camera::{AnimationOptions, CameraLimits, CameraOptions, ConstrainMode, ViewProjection};
-use crate::geo::ScreenCoordinate;
 use crate::render::terrain::ElevationRanges;
 use crate::tests::crs::{self, identity, mapping};
 use crate::tile::OverscaledTileID;
 use crate::tile_store::tile_cover::{TileCoverParameters, mercator_covering_tiles, tile_cover};
-
-fn ll(lat: f64, lng: f64) -> LatLng {
-    LatLng::new(lat, lng).unwrap()
-}
-
-fn sc(x: f64, y: f64) -> ScreenCoordinate {
-    ScreenCoordinate::new(x, y)
-}
 
 /// A transform of `width` by `height` pixels in `world`.
 fn transform_in(world: WorldMapping, width: u32, height: u32) -> Transform {
@@ -38,10 +31,6 @@ fn camera(lat: f64, lng: f64, zoom: f64) -> CameraOptions {
     CameraOptions { center: Some(ll(lat, lng)), zoom: Some(zoom), ..CameraOptions::default() }
 }
 
-fn center(transform: &Transform) -> LatLng {
-    transform.view().center(WrapMode::Unwrapped)
-}
-
 fn cover(transform: &Transform, z: u8) -> Vec<OverscaledTileID> {
     tile_cover(&TileCoverParameters::new(transform.view().clone()), z, Range::new(0, 22), None)
 }
@@ -51,56 +40,42 @@ fn bounded(transform: &mut Transform, bounds: LatLngBounds) {
     transform.set_limits(limits).unwrap();
 }
 
-// gtest: TransformInTheIdentityProjection.PlacesTheCenterInItsSquare
+/// The identity places the center in its square, where tile 1/1/0 spans
+/// lng 0..90 and lat 0..90 and fills the view at zoom 1.
 #[test]
 fn the_identity_places_the_center_in_its_square() {
     let mut transform = transform_in(identity(), 512, 512);
-    // Tile 1/1/0 of the identity spans lng 0..90 and lat 0..90, and fills
-    // the view.
     transform.jump_to(&camera(45.0, 45.0, 1.0));
 
     assert_eq!(ll(45.0, 45.0), center(&transform));
     let pixel = transform.lat_lng_to_screen_coordinate(&ll(45.0, 45.0));
     assert_abs_diff_eq!(256.0, pixel.x, epsilon = 1e-6);
     assert_abs_diff_eq!(256.0, pixel.y, epsilon = 1e-6);
-    let top_left = transform.screen_coordinate_to_lat_lng(&sc(0.0, 0.0), WrapMode::Unwrapped).unwrap();
-    assert_abs_diff_eq!(90.0, top_left.latitude(), epsilon = 1e-6);
-    assert_abs_diff_eq!(0.0, top_left.longitude(), epsilon = 1e-6);
-    let bottom_right = transform.screen_coordinate_to_lat_lng(&sc(512.0, 512.0), WrapMode::Unwrapped).unwrap();
-    assert_abs_diff_eq!(0.0, bottom_right.latitude(), epsilon = 1e-6);
-    assert_abs_diff_eq!(90.0, bottom_right.longitude(), epsilon = 1e-6);
+    for (point, (latitude, longitude)) in [(sc(0.0, 0.0), (90.0, 0.0)), (sc(512.0, 512.0), (0.0, 90.0))] {
+        let location = transform.screen_coordinate_to_lat_lng(&point, WrapMode::Unwrapped).unwrap();
+        assert_abs_diff_eq!(latitude, location.latitude(), epsilon = 1e-6);
+        assert_abs_diff_eq!(longitude, location.longitude(), epsilon = 1e-6);
+    }
+    assert_eq!(vec![OverscaledTileID::from_zxy(1, 1, 0)], cover(&transform, 1));
 }
 
-// gtest: TransformInTheIdentityProjection.StopsTheCenterAtTheEdgeOfItsSquare
+/// The identity keeps the center inside its square, past Mercator's
+/// latitude limit too, and leaves the zoom where Mercator would zoom in to
+/// fill the view.
 #[test]
-fn the_identity_stops_the_center_at_the_edge_of_its_square() {
-    let mut transform = transform_in(identity(), 512, 512);
-    transform.jump_to(&camera(0.0, 120.0, 2.0));
-
-    assert_eq!(ll(0.0, 90.0), center(&transform));
+fn the_identity_keeps_the_center_in_its_square_and_the_zoom_as_asked() {
+    for (size, requested, expected) in [
+        (512, (0.0, 120.0, 2.0), (0.0, 90.0, 2.0)),
+        (512, (88.0, 10.0, 4.0), (88.0, 10.0, 4.0)),
+        (1024, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
+    ] {
+        let mut transform = transform_in(identity(), size, size);
+        transform.jump_to(&camera(requested.0, requested.1, requested.2));
+        assert_eq!(ll(expected.0, expected.1), center(&transform), "{requested:?}");
+        assert_eq!(expected.2, transform.view().zoom(), "{requested:?}");
+    }
 }
 
-// gtest: TransformInTheIdentityProjection.LeavesTheZoomToTheMinimumZoom
-#[test]
-fn the_identity_leaves_the_zoom_to_the_minimum_zoom() {
-    let mut transform = transform_in(identity(), 1024, 1024);
-    transform.jump_to(&camera(0.0, 0.0, 0.0));
-
-    // The square is half the height of the view; Mercator would zoom in until
-    // it filled it.
-    assert_eq!(0.0, transform.view().zoom());
-}
-
-// gtest: TransformInTheIdentityProjection.KeepsALatitudePastTheMercatorLimit
-#[test]
-fn the_identity_keeps_a_latitude_past_the_mercator_limit() {
-    let mut transform = transform_in(identity(), 512, 512);
-    transform.jump_to(&camera(88.0, 10.0, 4.0));
-
-    assert_eq!(ll(88.0, 10.0), center(&transform));
-}
-
-// gtest: TransformInTheIdentityProjection.KeepsTheCenterAcrossAProjectionChange
 #[test]
 fn the_center_stays_across_a_projection_change() {
     let mut transform = transform_in(WorldMapping::default(), 512, 512);
@@ -115,7 +90,6 @@ fn the_center_stays_across_a_projection_change() {
     assert_abs_diff_eq!(40.0, center(&transform).longitude(), epsilon = 1e-9);
 }
 
-// gtest: TransformInTheIdentityProjection.KeepsTheCenterInsideMaxBounds
 #[test]
 fn the_identity_keeps_the_center_inside_max_bounds() {
     let mut transform = transform_in(identity(), 512, 512);
@@ -179,22 +153,6 @@ fn a_converter_that_isnt_unwind_safe_places_the_center() {
     assert!(*batches.lock() > 0);
 }
 
-// gtest: TransformInTheIdentityProjection.RoundTripsTheFreeCamera
-#[test]
-fn the_identity_round_trips_the_free_camera() {
-    let mut transform = transform_in(identity(), 512, 512);
-    transform.jump_to(&CameraOptions { pitch: Some(40.0), bearing: Some(25.0), ..camera(20.0, -30.0, 5.0) });
-
-    let free_camera = transform.view().free_camera_options();
-    let mut round_trip = transform_in(identity(), 512, 512);
-    round_trip.set_free_camera_options(&free_camera);
-
-    assert_abs_diff_eq!(20.0, center(&round_trip).latitude(), epsilon = 1e-9);
-    assert_abs_diff_eq!(-30.0, center(&round_trip).longitude(), epsilon = 1e-9);
-    assert_abs_diff_eq!(5.0, round_trip.view().zoom(), epsilon = 1e-9);
-}
-
-// gtest: TransformInTheIdentityProjection.CoversItsSquareWithoutWorldCopies
 #[test]
 fn the_identity_covers_its_square_without_world_copies() {
     let mut transform = transform_in(identity(), 1024, 1024);
@@ -205,18 +163,7 @@ fn the_identity_covers_its_square_without_world_copies() {
     assert_eq!(vec![OverscaledTileID::from_zxy(0, 0, 0)], cover(&transform, 0));
 }
 
-// gtest: TransformInTheIdentityProjection.CoversTheTileThatFillsTheView
-#[test]
-fn the_identity_covers_the_tile_that_fills_the_view() {
-    let mut transform = transform_in(identity(), 512, 512);
-    transform.jump_to(&camera(45.0, 45.0, 1.0));
-
-    assert_eq!(vec![OverscaledTileID::from_zxy(1, 1, 0)], cover(&transform, 1));
-}
-
-// The cover over terrain, GL JS's `coveringTiles`, sorts its tiles by their
-// distance from the center.
-// https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/geo/projection/covering_tiles.ts#L284-L396
+// The cover over terrain sorts its tiles by their distance from the center.
 #[test]
 fn the_cover_over_terrain_is_nearest_first_to_a_center_without_a_location_of_its_own() {
     let mut transform = transform_in(mapping(crs::disc("test:disc")), 512, 512);
@@ -234,7 +181,6 @@ fn the_cover_over_terrain_is_nearest_first_to_a_center_without_a_location_of_its
     assert_eq!(OverscaledTileID::from_zxy(3, 1, 1), cover[3]);
 }
 
-// gtest: TransformInARegisteredProjection.FliesPastTheAntimeridianWithoutWrapping
 #[test]
 fn a_flight_goes_past_the_antimeridian_without_wrapping() {
     let wide = crs::crs("test:wide", |position| position, |position| position, [-360.0, 360.0], 720.0);
@@ -252,7 +198,6 @@ fn a_flight_goes_past_the_antimeridian_without_wrapping() {
     assert_abs_diff_eq!(200.0, center(&transform).longitude(), epsilon = 1e-9);
 }
 
-// gtest: TransformInARegisteredProjection.KeepsACenterInsideTheMaxBoundsOfAPolarCap
 #[test]
 fn a_center_inside_the_max_bounds_of_a_polar_cap_stays() {
     let mut transform = transform_in(mapping(crs::north_polar_stereographic("test:polar-cap")), 512, 512);
@@ -265,7 +210,6 @@ fn a_center_inside_the_max_bounds_of_a_polar_cap_stays() {
     assert_abs_diff_eq!(45.0, center(&transform).longitude(), epsilon = 1e-6);
 }
 
-// gtest: TransformInARegisteredProjection.CoversTheSameTilesWhenTheCenterCrossesTheAntimeridian
 #[test]
 fn the_cover_stays_as_the_center_crosses_the_antimeridian() {
     let mut transform = transform_in(mapping(crs::polar_stereographic("test:polar-antimeridian")), 512, 512);
@@ -283,7 +227,6 @@ fn the_cover_stays_as_the_center_crosses_the_antimeridian() {
     assert_eq!(east, cover_at(72.0, -179.9));
 }
 
-// gtest: TransformInARegisteredProjection.KeepsTheViewInsideThePolarCapInScreenMode
 #[test]
 fn the_view_stays_inside_a_polar_cap_in_screen_mode() {
     let mut transform = transform_in(mapping(crs::north_polar_stereographic("test:polar-screen")), 512, 512);
@@ -321,15 +264,10 @@ fn location_at(transform: &Transform, position: glam::DVec3) -> (LatLng, f64) {
 }
 
 // A free camera's position on a map in a registered projection is in the
-// projection's world square, where GL JS keeps Web Mercator units. A camera
-// placed at a lat/lng and an altitude there stands where GL JS places one by
-// them: the numbers are GL JS's for its test polar stereographic projection
-// on a 256 by 256 map, from its own
-// `calculateCameraOptionsFromCameraLngLatAltRotation` and the camera
-// position its camera math reads.
-// https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/util/test/util.ts#L565-L583
-// https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/ui/camera.ts#L896-L906
-// https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/camera/mercator_camera_math.ts#L559-L571
+// projection's world square, its height in the projection's meters per world
+// unit: a camera placed at a lat/lng and an altitude there sets the center,
+// zoom and angles that put it there, and each view's camera converts back to
+// the view.
 #[test]
 fn a_free_camera_in_a_registered_projection_is_in_its_world_square() {
     let mut transform = transform_in(mapping(crs::polar_stereographic("test:polar")), 256, 256);
@@ -389,10 +327,7 @@ fn a_free_camera_in_a_registered_projection_is_in_its_world_square() {
     }
 }
 
-// GL JS's "puts the camera above the center when unpitched"
-// (`src/camera/mercator_camera_math.test.ts`): the free camera's position
-// stands for the center's location.
-// https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/camera/mercator_camera_math.test.ts#L1485-L1493
+// An unpitched free camera stands over the center's location.
 #[test]
 fn the_identity_puts_an_unpitched_free_camera_above_the_center() {
     let mut transform = transform_in(identity(), 512, 512);
