@@ -626,9 +626,11 @@ fn assert_incompatible(style: &mut Style, edit: Edit) {
 }
 
 #[test]
-fn a_replaced_layer_needs_a_source_it_can_draw() {
+fn an_added_or_replaced_layer_needs_a_source_it_can_draw() {
     let mut style = stub_style();
     style.load_json(DOTS_STYLE);
+    assert_incompatible(&mut style, Edit::AddLayer { layer: new_layer("circle", "more", "dem"), before: None });
+    edit(&mut style, Edit::AddLayer { layer: new_layer("hillshade", "more", "dem"), before: None });
     assert_incompatible(&mut style, Edit::SetLayer(new_layer("circle", "dots", "dem")));
     edit(&mut style, Edit::SetLayer(new_layer("hillshade", "dots", "dem")));
 }

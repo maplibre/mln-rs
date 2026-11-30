@@ -118,6 +118,20 @@ fn tiles_have_the_features_of_the_expected_tiles() {
     }
 }
 
+/// Construction cuts the tiles down to `index_max_zoom`, stopping at a tile
+/// of at most `index_max_points` points: those of us-states-tiles.json.
+#[test]
+fn construction_cuts_the_tiles_within_the_index_limits() {
+    let options = Options { max_zoom: 14, index_max_zoom: 7, index_max_points: 200, ..Options::default() };
+    let index = TileIndex::new(&read("us-states.json"), options);
+    let mut cut: Vec<_> = index.tiles.read().keys().map(|id| format!("z{}-{}-{}", id.z, id.x, id.y)).collect();
+    cut.sort();
+    let expected: Json = serde_json::from_str(&load_file("us-states-tiles.json")).unwrap();
+    let mut expected: Vec<_> = expected.as_object().unwrap().keys().cloned().collect();
+    expected.sort();
+    assert_eq!(expected, cut);
+}
+
 #[test]
 fn a_tile_drilled_down_from_any_tile_the_index_holds_is_the_same() {
     let geojson = read("us-states.json");
