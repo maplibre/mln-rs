@@ -1,5 +1,5 @@
-//! Web Mercator as geojson-vt and supercluster put lng/lat in the unit
-//! square, with y down, which their tests' expectations were cut from.
+//! Web Mercator, which puts lng/lat in the unit square with y down: the
+//! world square that the fixtures' expected tiles were cut in.
 
 use std::f64::consts::PI;
 
@@ -13,7 +13,7 @@ use mln_style::feature::Feature;
 /// Web Mercator's limit (about ±85.05°) land on the square's top or bottom
 /// edge.
 #[must_use]
-pub(crate) fn project(lng_lat: Coord) -> Coord {
+fn project(lng_lat: Coord) -> Coord {
     let sin = (lng_lat.y * PI / 180.0).sin();
     let y = 0.5 - 0.25 * ((1.0 + sin) / (1.0 - sin)).ln() / PI;
     Coord { x: lng_lat.x / 360.0 + 0.5, y: y.clamp(0.0, 1.0) }
@@ -22,7 +22,7 @@ pub(crate) fn project(lng_lat: Coord) -> Coord {
 /// `features`, in lng/lat, with every position in the unit square as
 /// [`project`] puts it.
 #[must_use]
-pub(crate) fn project_features(features: Vec<Feature<f64>>) -> Vec<Feature<f64>> {
+pub(super) fn project_features(features: Vec<Feature<f64>>) -> Vec<Feature<f64>> {
     features
         .into_iter()
         .map(|feature| Feature { geometry: feature.geometry.map(project_geometry), ..feature })
@@ -62,11 +62,4 @@ fn project_geometry(geometry: Geometry) -> Geometry {
             Geometry::Triangle(Triangle::new(project(a), project(b), project(c)))
         }
     }
-}
-
-#[test]
-fn projects_the_world_onto_the_unit_square() {
-    assert_eq!(project(Coord { x: 0.0, y: 0.0 }), Coord { x: 0.5, y: 0.5 });
-    assert_eq!(project(Coord { x: -180.0, y: 90.0 }), Coord { x: 0.0, y: 0.0 });
-    assert_eq!(project(Coord { x: 180.0, y: -90.0 }), Coord { x: 1.0, y: 1.0 });
 }

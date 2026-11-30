@@ -45,10 +45,6 @@
 "examples/desktop/src/pacing.rs" = 1
 
 [port]
-"crates/mln_builtins/src/sources/geojson/crs_test.rs" = 6
-"crates/mln_builtins/src/sources/geojson/tile/tests/fixtures.rs" = 2
-"crates/mln_builtins/src/sources/geojson/tile/tests/mod.rs" = 2
-"crates/mln_builtins/src/tests.rs" = 3
 "crates/mln_c/src/custom_source/provider.rs" = 7
 "crates/mln_gl/tests/log_test.rs" = 1
 "crates/mln_runtime/tests/camera_fit.rs" = 1
