@@ -11,12 +11,10 @@ use std::sync::Arc;
 
 use geo_types::{Geometry, Point};
 use mln_style::bitmap::PremultipliedImage;
-use mln_style::conversion::{Convertible, Error as ConversionError};
 use mln_style::feature::{Feature, PropertyMap};
 use mln_style::hash::HashSet;
 use mln_style::image::StyleImage;
-use mln_style::layer::{SourceKind, convert_layer};
-use mln_style::property::evaluation::PropertyEvaluationParameters;
+use mln_style::layer::SourceKind;
 use mln_style::size::Size;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
@@ -32,7 +30,7 @@ use crate::map::MapMode;
 use crate::render::events::RendererEvent;
 use crate::storage::FileSource;
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
-use crate::tests::{OneTile, png, style, tile_store};
+use crate::tests::{OneTile, layer, png, style, tile_store};
 use crate::tile::{OverscaledTileID, TileData};
 use crate::tile_store::contents::Contents;
 use crate::tile_store::inbox::{Inbox, InboxSender, TileEvent};
@@ -113,18 +111,6 @@ pub(super) fn image(id: &str) -> Arc<StyleImage> {
         )
         .expect("image"),
     )
-}
-
-/// A layer from its style JSON on source `s`, evaluated at zoom 0 as the
-/// `RenderOrchestrator` evaluates it.
-pub(super) fn layer(mut json: serde_json::Value) -> Arc<dyn ErasedEvaluatedLayer> {
-    json["source"] = json!("s");
-    let mut error = ConversionError::default();
-    let layer = convert_layer(crate::tests::registry().style(), &Convertible::from(&json), &mut error)
-        .unwrap_or_else(|| panic!("{}", error.message));
-    let mut render_layer = crate::tests::render_layer(layer.style());
-    render_layer.evaluate(&PropertyEvaluationParameters::new(0.0));
-    Arc::clone(&render_layer.base().evaluated_properties)
 }
 
 /// Icons of `icon-image`, at size `size`.

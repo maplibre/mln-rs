@@ -16,7 +16,8 @@ use mln_style::tileset::{PartialTileset, Tileset};
 use parking_lot::Mutex;
 use serde_json::json;
 
-use super::tile_jobs_test::{Manual, icons, layer, points};
+use super::layer;
+use super::tile_jobs_test::{Manual, icons, points};
 use crate::exec::pool::TaskGroup;
 use crate::layer::layer_drawing::ChangedBuckets;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
