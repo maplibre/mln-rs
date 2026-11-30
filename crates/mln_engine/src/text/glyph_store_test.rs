@@ -308,23 +308,28 @@ impl Fixture {
         self.glyphs().glyph(font_stack, gid(c))
     }
 
-    /// The glyph events the store reported, in order.
-    fn glyph_events(&self) -> Vec<(&'static str, GlyphRange)> {
+    /// The glyph events the store reported, in order, with their font
+    /// stacks and ranges.
+    fn glyph_events(&self) -> Vec<(&'static str, FontStack, GlyphRange)> {
         let events = self.store.events.borrow();
         events
             .iter()
             .filter_map(|event| match event {
-                RendererEvent::GlyphsRequested { range, .. } => Some(("requested", *range)),
-                RendererEvent::GlyphsLoaded { range, .. } => Some(("loaded", *range)),
-                RendererEvent::GlyphsError { range, .. } => Some(("error", *range)),
+                RendererEvent::GlyphsRequested { font_stack, range } => Some(("requested", font_stack.clone(), *range)),
+                RendererEvent::GlyphsLoaded { font_stack, range } => Some(("loaded", font_stack.clone(), *range)),
+                RendererEvent::GlyphsError { font_stack, range, .. } => Some(("error", font_stack.clone(), *range)),
                 _ => None,
             })
             .collect()
     }
 
-    /// The ranges of the glyph events named `name`.
-    fn ranges(&self, name: &str) -> Vec<GlyphRange> {
-        self.glyph_events().into_iter().filter(|(event, _)| *event == name).map(|(_, range)| range).collect()
+    /// The font stacks and ranges of the glyph events named `name`.
+    fn ranges(&self, name: &str) -> Vec<(FontStack, GlyphRange)> {
+        self.glyph_events()
+            .into_iter()
+            .filter(|(event, ..)| *event == name)
+            .map(|(_, font_stack, range)| (font_stack, range))
+            .collect()
     }
 
     fn requests(&self) -> usize {
@@ -432,7 +437,7 @@ fn a_glyph_pbf_answers_with_the_glyphs_it_has() {
             assert_eq!(answer.glyphs[&font_stack_hash(&test_stack())].len(), chars.len(), "{pbf}");
             assert!(present.iter().all(|c| glyph(&answer, *c).is_some()), "{pbf}");
             assert!(missing.iter().all(|c| glyph(&answer, *c).is_none()), "{pbf}");
-            assert_eq!(fixture.ranges("loaded"), [pbf_range()], "{pbf}");
+            assert_eq!(fixture.ranges("loaded"), [(test_stack(), pbf_range())], "{pbf}");
             assert_eq!(fixture.errors(), Vec::<String>::new(), "{pbf}");
         }
     }
@@ -453,7 +458,7 @@ fn a_range_that_fails_to_load_answers_its_glyphs_as_missing() {
         let answer = fixture.answered(dependencies(&['a', 'å']));
 
         assert!(glyph(&answer, 'a').is_none() && glyph(&answer, 'å').is_none());
-        assert_eq!(fixture.ranges("error"), [pbf_range()], "corrupt: {corrupt}");
+        assert_eq!(fixture.ranges("error"), [(test_stack(), pbf_range())], "corrupt: {corrupt}");
         let errors = fixture.errors();
         assert_eq!(errors.len(), 1, "corrupt: {corrupt}");
         assert!(corrupt || errors[0] == "Failed by the test case", "{errors:?}");
@@ -777,7 +782,7 @@ fn a_font_face_whose_file_fails_is_answered_without_its_shaping() {
     assert_eq!(face_codes(&answer), Vec::<u16>::new());
     let range = glyph_range(GlyphID::with_type(0, FONT_FACE));
     assert_eq!(answer.failed, VecSet::from([(test_stack(), range)]));
-    assert_eq!(fixture.ranges("error"), [range]);
+    assert_eq!(fixture.ranges("error"), [(test_stack(), range)]);
 }
 
 /// A face that holds its font file, as an app's fallback faces can, loads it
@@ -1057,7 +1062,7 @@ fn a_glyph_waits_for_its_device_font_then_draws_from_it() {
     assert_eq!(glyph.id, gid('a'));
     assert_eq!(glyph.metrics, stub_glyph(gid('a')).metrics);
     let range = glyph_range(GlyphID::with_type(0, device_type("font")));
-    assert_eq!(fixture.glyph_events(), [("requested", range), ("loaded", range)]);
+    assert_eq!(fixture.glyph_events(), [("requested", test_stack(), range), ("loaded", test_stack(), range)]);
 }
 
 #[test]
@@ -1099,7 +1104,7 @@ fn without_a_file_source_only_faces_that_hold_their_files_load() {
 
     fixture.request(dependencies(&['a']));
     assert!(!fixture.has_answer());
-    assert!(!fixture.ranges("requested").contains(&pbf_range()));
+    assert!(fixture.ranges("requested").iter().all(|(_, range)| *range != pbf_range()));
 }
 
 /// A later wait requests a fallback face's file that failed to load again,
@@ -1165,7 +1170,7 @@ fn a_cjk_glyph_without_a_device_font_comes_from_the_pbf() {
     fixture.respond(serve(GLYPHS));
     fixture.glyphs().set_url(GLYPHS);
     fixture.answered(dependencies(&['中']));
-    assert_eq!(fixture.ranges("requested"), [glyph_range(gid('中'))]);
+    assert_eq!(fixture.ranges("requested"), [(test_stack(), glyph_range(gid('中')))]);
 }
 
 #[test]
@@ -1179,7 +1184,7 @@ fn a_device_face_that_fails_to_load_draws_nothing() {
     let answer = fixture.answered(dependencies);
     assert!(glyph(&answer, 'a').is_none());
     assert_eq!(shaped(&answer, GlyphIDType::SYSTEM, &['b']), []);
-    assert_eq!(fixture.ranges("loaded"), [glyph_range(GlyphID::with_type(0, device_type("font")))]);
+    assert_eq!(fixture.ranges("loaded"), [(test_stack(), glyph_range(GlyphID::with_type(0, device_type("font"))))]);
 }
 
 /// The device's fonts chosen for a font stack evicted since don't change

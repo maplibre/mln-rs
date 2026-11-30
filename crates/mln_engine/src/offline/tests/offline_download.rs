@@ -1144,11 +1144,13 @@ fn a_style_without_tiles_or_unreadable_leaves_what_loaded() {
         let status = download_until_inactive(&test, region.id, &world_at_zoom(0.0), Some(Rc::clone(&errors)));
         let reasons: Vec<Reason> = errors.borrow().iter().map(|error| error.reason).collect();
         assert_eq!(expected, reasons, "{case}");
-        assert_eq!(
-            (resources, 0, precise),
-            (status.completed_resource_count, status.required_tile_count, status.required_resource_count_is_precise),
-            "{case}"
+        let counts = (
+            status.required_resource_count,
+            status.completed_resource_count,
+            status.required_tile_count,
+            status.required_resource_count_is_precise,
         );
+        assert_eq!((resources, resources, 0, precise), counts, "{case}");
 
         let stored = stored_status(&test, region.id);
         assert_eq!(stored_complete, stored.complete(), "{case}");

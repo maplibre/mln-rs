@@ -1,4 +1,5 @@
-// The HTTP client against a local HTTP server (httpmock).
+// The HTTP client against a local HTTP server (httpmock), and over a
+// transport of the test's that holds its transfers.
 
 use std::sync::Arc;
 
@@ -8,7 +9,7 @@ use parking_lot::Mutex;
 use super::answer;
 use crate::storage::chrono::{Timestamp, now, rfc1123};
 use crate::storage::file_source::FileSourceExt as _;
-use crate::storage::http_file_source::{HTTPFileSource, same_origin};
+use crate::storage::http_file_source::{HTTPFileSource, HttpTransport, Transfer, TransferRequest, same_origin};
 use crate::storage::http_header_transform::HttpHeaderTransform;
 use crate::storage::resource::{Kind, LoadingMethod, Resource, TileFormat};
 use crate::storage::response::{Reason, Response};
@@ -50,7 +51,7 @@ fn a_status_becomes_data_no_content_or_an_error() {
         let res = answer(&http_file_source(), &Resource::new(kind, server.url("/test")));
         let outcome = match (&res.error, &res.data) {
             (Some(error), None) => Outcome::Error(error.reason, &error.message),
-            (None, Some(data)) => Outcome::Data(std::str::from_utf8(data).unwrap()),
+            (None, Some(data)) if !res.no_content => Outcome::Data(std::str::from_utf8(data).unwrap()),
             (None, None) if res.no_content => Outcome::NoContent { tile_not_found: res.tile_not_found },
             _ => panic!("{status}: {res:?}"),
         };
@@ -65,24 +66,45 @@ fn a_status_becomes_data_no_content_or_an_error() {
     }
 }
 
-/// A request dropped as it starts is never answered; the source goes on
-/// answering others.
+/// Keeps the transfers it starts, for the test to finish.
+#[derive(Default)]
+struct Held(Mutex<Vec<TransferRequest>>);
+
+impl HttpTransport for Held {
+    fn start(&self, request: TransferRequest) {
+        self.0.lock().push(request);
+    }
+}
+
+/// A request dropped while its transfer is in flight is never answered;
+/// the source goes on answering others.
 #[test]
 fn a_dropped_request_is_not_answered() {
-    let server = MockServer::start();
-    server.mock(|when, then| {
-        when.method("GET").path("/test");
-        then.status(200).body("Hello World!");
-    });
-    let fs = http_file_source();
+    let held = Arc::new(Held::default());
+    let fs = HTTPFileSource::with_transport(Arc::<Held>::clone(&held));
+    let resource = Resource::new(Kind::Unknown, "http://example.invalid/test".to_owned());
     let (answered, answers) = std::sync::mpsc::channel();
-    drop(fs.request(&Resource::new(Kind::Unknown, server.url("/test")), move |res| {
-        let _ = answered.send(res);
-    }));
+    let dropped = fs.request(&resource, {
+        let answered = answered.clone();
+        move |res| {
+            let _ = answered.send(("dropped", res));
+        }
+    });
+    let _kept = fs.request(&resource, move |res| {
+        let _ = answered.send(("kept", res));
+    });
+    drop(dropped);
 
-    let res = answer(&fs, &Resource::new(Kind::Unknown, server.url("/test")));
-    assert_eq!((None, b"Hello World!".as_slice()), (res.error.clone(), data(&res)));
-    assert!(answers.try_recv().is_err());
+    // `finish` sends to the callback on this thread, so every answer is in
+    // once the transfers have finished.
+    let transfers = std::mem::take(&mut *held.0.lock());
+    assert_eq!(2, transfers.len());
+    for transfer in transfers {
+        let body = Ok(b"Hello World!".to_vec());
+        transfer.finish(Ok(Transfer { status: 200, headers: Vec::new(), body, stale: false }));
+    }
+    let answers: Vec<_> = answers.try_iter().map(|(request, res)| (request, res.data)).collect();
+    assert_eq!(vec![("kept", Some(Arc::new(b"Hello World!".to_vec())))], answers);
 }
 
 #[test]

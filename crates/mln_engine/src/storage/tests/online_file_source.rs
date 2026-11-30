@@ -359,7 +359,7 @@ fn offline_a_request_fails_at_once_and_loads_once_back_online() {
 }
 
 /// A 429 reports when to retry, from `Retry-After` or `x-rate-limit-reset`,
-/// if it says.
+/// if it says, and no time if it doesn't.
 #[test]
 fn a_rate_limit_reports_when_to_retry() {
     type Case = (&'static str, fn() -> Reply, bool);
@@ -383,7 +383,10 @@ fn a_rate_limit_reports_when_to_retry() {
         let answers = answers.lock();
         let error = answers[0].error.as_ref().expect("error");
         assert_eq!(Reason::RateLimit, error.reason, "{case}");
-        assert_eq!(retry_after, error.retry_after.is_some_and(|at| requested_at < at), "{case}");
+        match error.retry_after {
+            Some(at) => assert!(retry_after && requested_at < at, "{case}"),
+            None => assert!(!retry_after, "{case}"),
+        }
     }
 }
 
