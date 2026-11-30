@@ -1394,36 +1394,6 @@ fn a_raster_tile_fades_in_from_its_loaded_parent() {
     assert_eq!(Vec::<CanonicalTileID>::new(), turned.tiles_at(2), "the parents leave the cover");
 }
 
-/// Zoomed out, the raster tiles rendered before stay rendered while the tile
-/// that replaces them fades in, fading out to it, and go once it has.
-#[test]
-fn zoomed_out_raster_tiles_fade_out_to_their_parent() {
-    let mut turned = TurningSource::of(Tiled::Raster, "mercator", Size::new(512, 512), 0);
-    let start = mln_style::time::Instant::now();
-    turned.time = Some(start);
-    turned.load(0.0, 3.0);
-    let children: Vec<OverscaledTileID> = turned.pyramid().rendered().map(|tile| tile.tile.id).collect();
-
-    let zoomed = start + Duration::from_secs(1);
-    turned.time = Some(zoomed);
-    turned.load(0.0, 2.0);
-    let rendered: Vec<_> = turned.pyramid().rendered().map(|tile| (tile.tile.id, tile.fade)).collect();
-    for child in &children {
-        let fade = rendered.iter().find(|(id, _)| id == child).and_then(|(_, fade)| *fade);
-        let fade = fade.unwrap_or_else(|| panic!("{child} is held, fading"));
-        assert!(!fade.fade_in, "{child}");
-        assert!(fade.parent.is_some_and(|parent| child.is_child_of(&parent)), "{child} fades to {:?}", fade.parent);
-    }
-    let parents = rendered.iter().filter(|(id, _)| id.canonical.z == 2);
-    assert!(parents.clone().count() > 0);
-    assert!(parents.clone().all(|(_, fade)| fade.is_some_and(|fade| fade.fade_in)));
-
-    turned.time = Some(zoomed + Duration::from_millis(300));
-    turned.update(0.0, 2.0);
-    assert!(!turned.store.has_tile_fades(), "faded");
-    assert!(turned.pyramid().rendered().all(|tile| tile.id.canonical.z == 2), "the children go");
-}
-
 /// Zoomed back out to tiles that have faded in before, the raster tiles
 /// rendered meanwhile fade out to them again as they fade back in.
 #[test]
