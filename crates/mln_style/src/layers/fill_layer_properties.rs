@@ -24,7 +24,6 @@ crate::properties!(
         fill_opacity: data_driven f32 = 1.0_f32,
         fill_outline_color: data_driven Color = Color::default(),
         fill_pattern: cross_faded_data_driven Image = Image::default(),
-        fill_rounded_corner_distance: constant f32 = 0.0_f32,
         fill_translate: constant [f32; 2] = [0.0_f32, 0.0_f32],
         fill_translate_anchor: constant TranslateAnchorType = TranslateAnchorType::Map,
     }
@@ -41,12 +40,11 @@ pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
         PropertyInfo::paint("fill-opacity").data_driven(),
         PropertyInfo::paint("fill-outline-color").data_driven(),
         PropertyInfo::paint("fill-pattern").data_driven().cross_faded(),
-        PropertyInfo::paint("fill-rounded-corner-distance"),
         PropertyInfo::paint("fill-translate"),
         PropertyInfo::paint("fill-translate-anchor"),
         PropertyInfo::layout("fill-sort-key").data_driven(),
     ],
-    &[0, 1, 2, 3, 4, 5, 6, 7, 10, 8, 9],
+    &[0, 1, 2, 3, 4, 5, 6, 9, 7, 8],
 );
 
 /// Calls `visitor` with the field of the property in `slot`.
@@ -59,10 +57,9 @@ pub(crate) fn visit<V: PropertyVisitor<LayerStyle<Fill>>>(slot: usize, visitor: 
         4 => visitor.paint(|s| &s.paint.fill_opacity, |s| &mut s.paint.fill_opacity),
         5 => visitor.paint(|s| &s.paint.fill_outline_color, |s| &mut s.paint.fill_outline_color),
         6 => visitor.paint(|s| &s.paint.fill_pattern, |s| &mut s.paint.fill_pattern),
-        7 => visitor.paint(|s| &s.paint.fill_rounded_corner_distance, |s| &mut s.paint.fill_rounded_corner_distance),
-        8 => visitor.paint(|s| &s.paint.fill_translate, |s| &mut s.paint.fill_translate),
-        9 => visitor.paint(|s| &s.paint.fill_translate_anchor, |s| &mut s.paint.fill_translate_anchor),
-        10 => visitor.layout(|s| &s.layout.fill_sort_key, |s| &mut s.layout.fill_sort_key),
+        7 => visitor.paint(|s| &s.paint.fill_translate, |s| &mut s.paint.fill_translate),
+        8 => visitor.paint(|s| &s.paint.fill_translate_anchor, |s| &mut s.paint.fill_translate_anchor),
+        9 => visitor.layout(|s| &s.layout.fill_sort_key, |s| &mut s.layout.fill_sort_key),
         _ => return None,
     })
 }
