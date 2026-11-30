@@ -78,6 +78,37 @@ fn counts_a_clock_by_the_name_its_import_gives_it() {
     }
 }
 
+/// A `#[cfg(test)]` item ends at its own closing brace, whatever braces and
+/// semicolons its comments and literals hold: the test code inside it counts
+/// as tests, and the library code after it as the library's.
+#[test]
+fn a_test_item_ends_at_its_brace_outside_comments_and_literals() {
+    let cases = [
+        r#""};\n""#,
+        r#""{""#,
+        r#""\"}""#,
+        r#"b"};""#,
+        "\"first\n}\n;last\"",
+        r##"r#"}"; {"#"##,
+        r#"r"\" == "}""#,
+        "'}'",
+        "'{'",
+        r"'\''.to_string() + &'}'.to_string()",
+        "PhantomData::<&'static str> as '{'",
+        "/* }; */ 0",
+        "/* /* } */ }; */ 0",
+        "/* {\n} */ 0",
+    ];
+    for literal in cases {
+        let text = format!(
+            "#[cfg(test)]\nmod tests {{\n    fn literal() {{\n        let text = {literal};\n    }}\n\n    \
+             fn after() {{\n        let start = Instant::now();\n    }}\n}}\n\nfn library() {{\n    \
+             let value = parse().unwrap();\n}}\n"
+        );
+        assert_eq!(counts("crates/a/src/lib.rs", &text, false)[..3], [1, 0, 1], "{literal}");
+    }
+}
+
 #[test]
 fn counts_each_line_that_traces_a_test_to_the_cpp_suite() {
     let cases = [

@@ -303,12 +303,14 @@ fn code_part(line: &str) -> &str {
     line
 }
 
-/// Index past the item at `start`, by counting braces from its first line.
+/// Index past the item at `start`, by counting braces from its first line
+/// outside comments and literals.
 fn block_end(lines: &[&str], start: usize) -> usize {
     let mut depth = 0;
     let mut opened = false;
+    let mut within = Within::Code;
     for (index, line) in lines.iter().enumerate().skip(start) {
-        let line = code_part(line);
+        let line = &code_outside_literals(line, &mut within);
         if depth == 0 && line.split_once(';').is_some_and(|(before, _)| !before.contains('{')) {
             return index + 1;
         }
@@ -319,6 +321,86 @@ fn block_end(lines: &[&str], start: usize) -> usize {
         }
     }
     lines.len()
+}
+
+/// Where a line of code begins: in code, or inside a string, raw string (with
+/// its `#`s) or block comment (at its nesting depth) that an earlier line
+/// opened.
+#[derive(Clone, Copy)]
+enum Within {
+    Code,
+    String,
+    RawString(usize),
+    Comment(usize),
+}
+
+/// The code of `line`, which begins `within` and leaves it where the next line
+/// begins: without its comments and the contents of its string and character
+/// literals, whose braces and semicolons don't end an item.
+fn code_outside_literals(line: &str, within: &mut Within) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let at = |index: usize| chars.get(index).copied();
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut code = String::new();
+    let mut index = 0;
+    while let Some(c) = at(index) {
+        match *within {
+            Within::String => match c {
+                '\\' => index += 1,
+                '"' => *within = Within::Code,
+                _ => {}
+            },
+            Within::RawString(hashes) => {
+                if c == '"' && (1..=hashes).all(|offset| at(index + offset) == Some('#')) {
+                    index += hashes;
+                    *within = Within::Code;
+                }
+            }
+            Within::Comment(depth) => match (c, at(index + 1)) {
+                ('*', Some('/')) => {
+                    index += 1;
+                    *within = if depth == 1 { Within::Code } else { Within::Comment(depth - 1) };
+                }
+                ('/', Some('*')) => {
+                    index += 1;
+                    *within = Within::Comment(depth + 1);
+                }
+                _ => {}
+            },
+            Within::Code => match (c, at(index + 1)) {
+                ('/', Some('/')) => break,
+                ('/', Some('*')) => {
+                    index += 1;
+                    *within = Within::Comment(1);
+                }
+                ('"', _) => *within = Within::String,
+                // A raw string, after any `b` or `c` of its prefix.
+                ('r', _)
+                    if index.checked_sub(1).and_then(at).is_none_or(|before| {
+                        !is_ident(before)
+                            || matches!(before, 'b' | 'c')
+                                && index.checked_sub(2).and_then(at).is_none_or(|c| !is_ident(c))
+                    }) =>
+                {
+                    let hashes = chars[index + 1..].iter().take_while(|&&c| c == '#').count();
+                    if at(index + 1 + hashes) == Some('"') {
+                        index += 1 + hashes;
+                        *within = Within::RawString(hashes);
+                    } else {
+                        code.push(c);
+                    }
+                }
+                // A character literal, which a lifetime's `'` doesn't close.
+                ('\'', Some('\\')) => {
+                    index = (index + 3..chars.len()).find(|&end| chars[end] == '\'').unwrap_or(chars.len());
+                }
+                ('\'', _) if at(index + 2) == Some('\'') => index += 2,
+                _ => code.push(c),
+            },
+        }
+        index += 1;
+    }
+    code
 }
 
 /// Whether each line is in a `#[cfg(test)]` item.
