@@ -89,6 +89,10 @@ fn a_replacement_completes_after_the_call_to_the_provider_it_replaces() {
     // replaced, nothing may still be calling it. The call returns once the
     // replacement is on its way.
     let cleared = runtime.clear_resource_provider().unwrap();
+    // While the call stays in the provider, the replacement neither drops it
+    // nor completes.
+    assert!(!cleared.is_complete());
+    assert!(!dropped.load(Ordering::SeqCst));
     drop(open);
     result_of(cleared).unwrap();
     assert!(dropped.load(Ordering::SeqCst));

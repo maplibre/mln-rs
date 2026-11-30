@@ -47,6 +47,10 @@ impl Display {
 
     /// `map`, a continuous map of `runtime`, drawn into `target`, with the
     /// runtime's events from now on recorded.
+    #[cfg_attr(
+        not(all(feature = "webgpu", not(target_family = "wasm"))),
+        expect(dead_code, reason = "only the WebGPU tests draw a map they made")
+    )]
     pub(crate) fn of(runtime: TestRuntime, map: Map, target: RenderTarget) -> Display {
         Display::held(StillMap::of(runtime, map, target))
     }
