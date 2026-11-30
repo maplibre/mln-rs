@@ -504,7 +504,7 @@ fn a_fling_releases_the_deltas_under_way_at_its_speed() {
     rig.settle();
     assert_abs_diff_eq!(rig.project(ground).x - 480.0, glide(1000.0), epsilon = 0.01);
     // One gesture, then its glide.
-    let seen = std::mem::take(&mut rig.input.camera.sources);
+    let seen: Vec<_> = std::mem::take(&mut rig.input.camera.changes).into_iter().map(|change| change.source).collect();
     assert!(seen[..seen.len() - 1].iter().all(|&s| s == Gesture), "{seen:?}");
     assert_eq!(seen.last(), Some(&Momentum));
 
@@ -1244,12 +1244,11 @@ fn gestures_report_the_parts_of_the_camera_they_move() {
     assert_eq!(take(&mut rig), CameraParts { zoom: true, ..CameraParts::default() });
 
     // A platform pinch zooms and turns about its center, and glides on.
-    rig.pinch(1.0, 0.0, PinchPhase::Begin);
     for _ in 0..10 {
         rig.now += 16.0;
-        rig.pinch(2f64.powf(0.05), -2.0, PinchPhase::Update);
+        rig.pinch(2f64.powf(0.05), -2.0);
     }
-    rig.pinch(1.0, 0.0, PinchPhase::End);
+    rig.delta_end(None);
     rig.settle();
     assert_eq!(take(&mut rig), CameraParts { zoom: true, bearing: true, ..CameraParts::default() });
 
