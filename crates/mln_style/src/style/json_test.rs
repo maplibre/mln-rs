@@ -1,6 +1,5 @@
-//! The style's JSON-text entry points, with the cases of maplibre-native-ffi's
-//! style ABI tests (`tests/native/abi/style`), which reach them through the C
-//! layer.
+//! The style's JSON-text entry points, which a map's API calls: what they read
+//! back, and the error kind and message of each input they refuse.
 
 use std::sync::Arc;
 

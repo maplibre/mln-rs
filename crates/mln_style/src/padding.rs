@@ -72,4 +72,29 @@ mod tests {
         assert_eq!(Padding::from_values(&[1.0, 2.0]), Ok(Padding::new(1.0, 2.0, 1.0, 2.0)));
         assert!(Padding::from_values(&[]).is_err());
     }
+
+    /// A number pads every side; an array of one to four numbers pads the
+    /// sides in CSS's order.
+    #[test]
+    fn style_json_converts_in_css_order() {
+        use crate::conversion::{Converter, Convertible, Error};
+
+        let convert = |json: &str| {
+            let mut error = Error::default();
+            let value: serde_json::Value = serde_json::from_str(json).unwrap();
+            <Padding as Converter>::convert(&Convertible::from(&value), &mut error).ok_or(error.message)
+        };
+        for (json, expected) in [
+            ("3", Padding::new(3.0, 3.0, 3.0, 3.0)),
+            ("[3.5, 4.5]", Padding::new(3.5, 4.5, 3.5, 4.5)),
+            ("[2, 3, 1]", Padding::new(2.0, 3.0, 1.0, 3.0)),
+            ("[-2.5, -3.5, -1.0, -0.5]", Padding::new(-2.5, -3.5, -1.0, -0.5)),
+        ] {
+            assert_eq!(Ok(expected), convert(json), "{json}");
+        }
+        let error = "value must be a number or an array of numbers (between 1 and 4 elements)";
+        for json in ["null", "false", "[]", "[1, 2, 3, 4, 5]", "[true, false]", "[null]", r#"{"foo": 1}"#] {
+            assert_eq!(Err(error.to_owned()), convert(json), "{json}");
+        }
+    }
 }

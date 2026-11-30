@@ -1,9 +1,8 @@
-// What changes of a layer lay its tiles out again: the rule of
-// `layer_type::layout_difference`, per layer type.
+//! What changes of a layer lay its tiles out again, per layer type.
 
-use super::util::{new_layer, parse_json};
 use crate::conversion::Convertible;
 use crate::layer::Layer;
+use crate::tests::util::{new_layer, parse_json};
 
 /// Whether setting each `(name, json)` of `changes` on a copy of `layer`
 /// lays its tiles out again.

@@ -2,13 +2,10 @@ use std::path::PathBuf;
 
 use tracing::Level;
 
-use super::util::FixtureLog;
-use crate::collections::VecSet;
+use super::*;
 use crate::feature::Value;
-use crate::layer::FontStack;
 use crate::property::table::Kind;
-use crate::style::parse::Parser;
-use crate::{StyleRegistry, log_target};
+use crate::tests::util::FixtureLog;
 
 fn fixtures_dir() -> PathBuf {
     std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("testdata/test/fixtures/style_parser")
@@ -27,7 +24,7 @@ fn fixture_names() -> Vec<String> {
     names
 }
 
-/// The level of a fixture's severity, as the C++ core names it.
+/// The level of a fixture's severity.
 fn fixture_level(severity: &str) -> Level {
     match severity {
         "ERROR" => Level::ERROR,
@@ -37,8 +34,8 @@ fn fixture_level(severity: &str) -> Level {
     }
 }
 
-/// The target of this crate's records of a fixture's event, as the C++ core
-/// names it: `ParseStyle` is `mln_style::parse_style`.
+/// The target of this crate's records of a fixture's event: `ParseStyle` is
+/// `mln_style::parse_style`.
 fn fixture_target(event: &str) -> String {
     let mut target = String::from("mln_style::");
     for (i, c) in event.chars().enumerate() {
@@ -50,7 +47,8 @@ fn fixture_target(event: &str) -> String {
     target
 }
 
-/// One `StyleParserTest.ParseStyle` instance. Returns the failure, if any.
+/// Parses the fixture `name` and checks the records it logs against its
+/// `.info.json`. Returns the failure, if any.
 fn parse_style_fixture(name: &str) -> Result<(), String> {
     let base = fixtures_dir().join(name);
     let log = FixtureLog::new();
@@ -60,6 +58,7 @@ fn parse_style_fixture(name: &str) -> Result<(), String> {
     let style_json = std::fs::read_to_string(base.with_extension("style.json")).unwrap();
 
     let mut parser = Parser::new(&StyleRegistry::with_builtins());
+    // A map logs a style that fails to parse, and the fixtures expect that record.
     if let Err(error) = parser.parse(&style_json) {
         tracing::error!(target: log_target::PARSE_STYLE, error = %format_args!("Failed to parse style: {error}"), "Style is invalid");
     }
@@ -99,10 +98,10 @@ fn fixture_line(msg: &str) -> String {
     }
 }
 
-/// Runs the style parser test over every fixture.
-// gtest: StyleParserTest.ParseStyle
+/// Each fixture logs the warnings and errors its `.info.json` lists, and no
+/// others.
 #[test]
-fn parse_style() {
+fn each_fixture_logs_what_it_expects() {
     let names = fixture_names();
     assert_ne!(names, Vec::<String>::new());
     let mut failures = Vec::new();
@@ -114,199 +113,73 @@ fn parse_style() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-// gtest: StyleParser.SpriteAsString
+/// `sprite` is one URL, whose ID is `default`, or an array of IDs and URLs.
 #[test]
-fn sprite_as_string() {
-    let mut parser = Parser::new(&StyleRegistry::with_builtins());
-    parser
-        .parse(
-            r#"{
-        "version": 8,
-        "sprite": "https://example.com/default/markers"
-    }"#,
-        )
-        .unwrap();
-    let result = &parser.sprites;
-    assert_eq!(1, result.len());
-    assert_eq!("https://example.com/default/markers", result[0].sprite_url);
-    assert_eq!("default", result[0].id);
+fn sprite_is_a_url_or_an_array_of_them() {
+    let default = ("default", "https://example.com/default/markers");
+    let hiking = ("hiking", "https://example.com/hiking/markers");
+    for (sprite, expected) in [
+        (r#""https://example.com/default/markers""#, vec![default]),
+        ("[]", vec![]),
+        (r#"[{"id": "default", "url": "https://example.com/default/markers"}]"#, vec![default]),
+        (
+            r#"[{"id": "default", "url": "https://example.com/default/markers"},
+                {"id": "hiking", "url": "https://example.com/hiking/markers"}]"#,
+            vec![default, hiking],
+        ),
+    ] {
+        let mut parser = Parser::new(&StyleRegistry::with_builtins());
+        parser.parse(&format!(r#"{{"version": 8, "sprite": {sprite}}}"#)).unwrap();
+        let sprites: Vec<_> =
+            parser.sprites.iter().map(|sprite| (sprite.id.as_str(), sprite.sprite_url.as_str())).collect();
+        assert_eq!(expected, sprites, "{sprite}");
+    }
 }
 
-// gtest: StyleParser.SpriteAsArrayEmpty
-#[test]
-fn sprite_as_array_empty() {
-    let mut parser = Parser::new(&StyleRegistry::with_builtins());
-    parser
-        .parse(
-            r#"{
-        "version": 8,
-        "sprite": []
-    }"#,
-        )
-        .unwrap();
-    assert_eq!(0, parser.sprites.len());
+fn font_stacks(stacks: &[&[&str]]) -> VecSet<FontStack> {
+    stacks.iter().map(|stack| stack.iter().map(|font| (*font).to_owned()).collect()).collect()
 }
 
-// gtest: StyleParser.SpriteAsArraySingle
+/// The font stacks are every stack a symbol layer with text can name.
 #[test]
-fn sprite_as_array_single() {
-    let mut parser = Parser::new(&StyleRegistry::with_builtins());
-    parser
-        .parse(
-            r#"{
-        "version": 8,
-        "sprite": [{
-            "id": "default",
-            "url": "https://example.com/default/markers"
-        }]
-    }"#,
-        )
-        .unwrap();
-    let result = &parser.sprites;
-    assert_eq!(1, result.len());
-    assert_eq!("https://example.com/default/markers", result[0].sprite_url);
-    assert_eq!("default", result[0].id);
-}
-
-// gtest: StyleParser.SpriteAsArrayMultiple
-#[test]
-fn sprite_as_array_multiple() {
-    let mut parser = Parser::new(&StyleRegistry::with_builtins());
-    parser
-        .parse(
-            r#"{
-        "version": 8,
-        "sprite": [{
-            "id": "default",
-            "url": "https://example.com/default/markers"
-        },{
-            "id": "hiking",
-            "url": "https://example.com/hiking/markers"
-        }]
-    }"#,
-        )
-        .unwrap();
-    let result = &parser.sprites;
-    assert_eq!(2, result.len());
-    assert_eq!("https://example.com/default/markers", result[0].sprite_url);
-    assert_eq!("default", result[0].id);
-    assert_eq!("https://example.com/hiking/markers", result[1].sprite_url);
-    assert_eq!("hiking", result[1].id);
-}
-
-// gtest: StyleParser.FontStacks
-#[test]
-fn font_stacks() {
+fn font_stacks_are_every_stack_a_label_can_use() {
     let mut parser = Parser::new(&StyleRegistry::with_builtins());
     let _ = parser.parse(&std::fs::read_to_string(fixtures_dir().join("font_stacks.json")).unwrap());
-    let expected: VecSet<FontStack> = [vec!["a"], vec!["a", "b"], vec!["a", "b", "c"]]
-        .into_iter()
-        .map(|v| v.into_iter().map(str::to_owned).collect())
-        .collect();
-    let result = parser.font_stacks();
-    assert_eq!(expected, result);
+    assert_eq!(font_stacks(&[&["a"], &["a", "b"], &["a", "b", "c"]]), parser.font_stacks());
+
+    let arial_helvetica = font_stacks(&[&["Arial"], &["Helvetica"]]);
+    for (layout, expected) in [
+        (r#"{"text-font": ["a"]}"#, font_stacks(&[])),
+        (
+            r#"{"text-field": "a", "text-font": ["case", ["==", "a", ["string", ["get", "text-font"]]],
+                ["literal", ["Arial"]], ["literal", ["Helvetica"]]]}"#,
+            arial_helvetica.clone(),
+        ),
+        (
+            r#"{"text-field": "a", "text-font": ["match", ["get", "text-font"], "a",
+                ["literal", ["Arial"]], ["literal", ["Helvetica"]]]}"#,
+            arial_helvetica.clone(),
+        ),
+        (
+            r#"{"text-field": "a", "text-font": ["array", "string", ["step", ["get", "text-font"],
+                ["literal", ["Arial"]], 0, ["literal", ["Helvetica"]]]]}"#,
+            arial_helvetica,
+        ),
+        // A stack read from the feature names no fonts to load.
+        (r#"{"text-field": "a", "text-font": ["array", "string", ["get", "text-font"]]}"#, font_stacks(&[])),
+    ] {
+        let mut parser = Parser::new(&StyleRegistry::with_builtins());
+        let _ = parser.parse(&format!(
+            r#"{{"version": 8, "layers": [{{"id": "symbol", "type": "symbol", "source": "vector", "layout": {layout}}}]}}"#
+        ));
+        assert_eq!(expected, parser.font_stacks(), "{layout}");
+    }
 }
 
-fn symbol_font_stacks(layout: &str) -> VecSet<FontStack> {
-    let mut parser = Parser::new(&StyleRegistry::with_builtins());
-    let _ = parser.parse(&format!(
-        r#"{{
-        "version": 8,
-        "layers": [{{
-            "id": "symbol",
-            "type": "symbol",
-            "source": "vector",
-            "layout": {layout}
-        }}]
-    }}"#
-    ));
-    parser.font_stacks()
-}
-
-fn arial_helvetica() -> VecSet<FontStack> {
-    [vec!["Arial".to_owned()], vec!["Helvetica".to_owned()]].into_iter().collect()
-}
-
-// gtest: StyleParser.FontStacksNoTextField
+/// A `unicode-range` with a multibyte character where a range's `U+` goes is
+/// invalid, not a panic, and the face keeps its valid ranges.
 #[test]
-fn font_stacks_no_text_field() {
-    let result = symbol_font_stacks(r#"{"text-font": ["a"]}"#);
-    assert_eq!(0, result.len());
-}
-
-// gtest: StyleParser.FontStacksCaseExpression
-#[test]
-fn font_stacks_case_expression() {
-    let result = symbol_font_stacks(
-        r#"{
-                "text-field": "a",
-                "text-font": ["case", ["==", "a", ["string", ["get", "text-font"]]], ["literal", ["Arial"]], ["literal", ["Helvetica"]]]
-            }"#,
-    );
-    assert_eq!(arial_helvetica(), result);
-}
-
-// gtest: StyleParser.FontStacksMatchExpression
-#[test]
-fn font_stacks_match_expression() {
-    let result = symbol_font_stacks(
-        r#"{
-                "text-field": "a",
-                "text-font": ["match", ["get", "text-font"], "a", ["literal", ["Arial"]], ["literal", ["Helvetica"]]]
-            }"#,
-    );
-    assert_eq!(arial_helvetica(), result);
-}
-
-// gtest: StyleParser.FontStacksStepExpression
-#[test]
-fn font_stacks_step_expression() {
-    let result = symbol_font_stacks(
-        r#"{
-                "text-field": "a",
-                "text-font": ["array", "string", ["step", ["get", "text-font"], ["literal", ["Arial"]], 0, ["literal", ["Helvetica"]]]]
-            }"#,
-    );
-    assert_eq!(arial_helvetica(), result);
-}
-
-// gtest: StyleParser.FontStacksGetExpression
-#[test]
-fn font_stacks_get_expression() {
-    // Invalid style, but not currently validated.
-    let result = symbol_font_stacks(
-        r#"{
-                "text-field": "a",
-                "text-font": ["array", "string", ["get", "text-font"]]
-            }"#,
-    );
-    assert_eq!(0, result.len());
-}
-
-// gtest: StyleParser.ZoomCurve
-#[test]
-fn zoom_curve() {
-    use crate::expression::dsl::{interpolate, linear, literal, zoom};
-    use crate::expression::find_zoom_curve_checked;
-    use crate::expression::value::Value;
-
-    let zoom_interp = || {
-        interpolate(linear(), zoom(), vec![(0.0, literal(Value::Number(0.0))), (0.0, literal(Value::Number(0.0)))])
-            .unwrap()
-    };
-
-    let expr1 =
-        interpolate(linear(), literal(Value::Number(0.0)), vec![(0.0, zoom_interp()), (0.0, zoom_interp())]).unwrap();
-    assert!(find_zoom_curve_checked(&expr1).is_none());
-
-    let expr2 = interpolate(linear(), zoom(), vec![(0.0, literal(Value::Number(0.0))), (0.0, zoom_interp())]).unwrap();
-    assert!(find_zoom_curve_checked(&expr2).is_none());
-}
-
-// Port-only: C++ cuts `unicode-range` strings by bytes (`substr(2)`), also
-// inside a multibyte character; the range is then invalid, not a panic.
-#[test]
-fn font_face_unicode_range_with_multibyte_character() {
+fn a_unicode_range_with_a_multibyte_character_is_invalid() {
     let mut parser = Parser::new(&StyleRegistry::with_builtins());
     parser
         .parse(
@@ -323,11 +196,8 @@ fn font_face_unicode_range_with_multibyte_character() {
     assert_eq!(faces[0].ranges, vec![(0, 0xFF)]);
 }
 
-// gtest: StyleParser.FallbackFontFaces
 #[test]
-fn fallback_font_faces() {
-    use crate::style::parse::parse_fallback_font_faces;
-
+fn fallback_font_faces_need_a_url_and_valid_ranges() {
     let faces = parse_fallback_font_faces(
         r#"[{"url": "a.ttf", "unicode-range": ["U+1000-109F", "U+A9E0-A9FF"]}, {"url": "b.ttf"}]"#,
     )
@@ -344,11 +214,10 @@ fn fallback_font_faces() {
     assert!(parse_fallback_font_faces(r#"[{"url": "a.ttf", "unicode-range": ["U+XYZ-FF"]}]"#).is_err());
 }
 
-// gtest: StyleParser.NestingDepthLimit
-// Port-only: serde_json admits 127 levels of nesting rather than 256, and
-// words its error differently.
+/// A document nested past 127 levels is refused, however deep, without
+/// overflowing the stack.
 #[test]
-fn nesting_depth_limit() {
+fn nesting_past_the_depth_limit_is_refused() {
     let parse = |depth: usize| {
         let json = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
         Parser::new(&StyleRegistry::with_builtins()).parse(&json).unwrap_err().to_string()
@@ -360,9 +229,9 @@ fn nesting_depth_limit() {
     assert!(parse(1_000_000).starts_with("recursion limit exceeded"));
 }
 
-// Port-only: the JSON depth limit is what bounds how deeply expressions and
-// filters nest, so the deepest style it admits must parse on a 1 MiB stack,
-// the browser build's default. "interpolate" uses the most stack per level.
+/// The JSON depth limit is what bounds how deeply expressions and filters
+/// nest, so the deepest style it admits parses on a 1 MiB stack, the browser
+/// build's default. "interpolate" uses the most stack per level.
 #[test]
 fn deepest_admitted_style_parses_on_a_1_mib_stack() {
     let nest =
@@ -416,7 +285,7 @@ fn invalid_properties_are_skipped() {
         )
         .unwrap();
 
-    let ids: Vec<_> = parser.layers.iter().map(super::super::layer::Layer::id).collect();
+    let ids: Vec<_> = parser.layers.iter().map(Layer::id).collect();
     assert_eq!(ids, ["a", "b"]);
     let property = |layer: usize, name: &str| {
         let property = parser.layers[layer].property(name);

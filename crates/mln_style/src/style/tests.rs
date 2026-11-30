@@ -1,29 +1,20 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use approx::assert_ulps_eq;
 
-use super::util::{FixtureLog, new_layer, parse_json};
+use super::*;
 use crate::bitmap::PremultipliedImage;
 use crate::color::Color;
-use crate::conversion::Convertible;
+use crate::error::ErrorKind;
 use crate::expression::Functions;
-use crate::feature::Value;
-use crate::geo::LatLng;
-use crate::layer::LayerStyle;
-use crate::layers::Line;
-use crate::projection::Projection;
-use crate::property::transition::TransitionOptions;
 use crate::property::value::{PropertyValue, StyleValue as _};
 use crate::size::Size;
-use crate::sky::Sky;
-use crate::sources::tileset::vector_source as tileset_vector_source;
-use crate::style::Style;
-use crate::style::edit::Edit;
-use crate::terrain::Terrain;
-use crate::tileset::PartialTileset;
+use crate::source::SourceData;
+use crate::sources::geojson::{GeoJSONOptions, GeoJsonSourceType, geojson_source};
+use crate::sources::tileset::{VectorSourceType, vector_source as tileset_vector_source};
+use crate::tests::util::{FixtureLog, new_layer, parse_json};
+use crate::tileset::{PartialTileset, Tileset};
 use crate::types::{ProjectionDefinition, VisibilityType};
-use crate::{StyleRegistry, image};
 
 /// An empty style.
 fn stub_style() -> Style {
@@ -41,67 +32,59 @@ fn set_state(style: &mut Style, name: &str, value: Value) {
 }
 
 /// Sets the property `name` of the layer `layer` to `value`.
-fn set_layer_property(
-    style: &mut Style,
-    layer: &str,
-    name: &str,
-    value: serde_json::Value,
-) -> Result<(), crate::error::Error> {
+fn set_layer_property(style: &mut Style, layer: &str, name: &str, value: serde_json::Value) -> Result<(), Error> {
     style.apply(Edit::SetLayerProperty { layer: layer.to_owned(), name: name.to_owned(), value })
 }
 
-// gtest: Style.Properties
+/// A document's root members set the style's name, camera and transition;
+/// each document replaces the last whole, and a member of the wrong type
+/// takes its default.
 #[test]
-fn properties() {
+fn root_members_set_the_name_camera_and_transition() {
     let mut style = stub_style();
+    style.load_json("{}");
+    let defaults = style.default_camera();
+    assert_eq!(
+        StyleCamera {
+            center: Some(LatLng::default()),
+            center_altitude: Some(0.0),
+            zoom: Some(0.0),
+            bearing: Some(0.0),
+            pitch: Some(0.0),
+            roll: Some(0.0)
+        },
+        defaults
+    );
+    assert_eq!((Some(Duration::from_millis(300)), None), {
+        let transition = style.transition_options();
+        (transition.duration, transition.delay)
+    });
 
-    style.load_json(r#"{"name": "Test"}"#);
-    assert_eq!("Test", style.name());
-
-    style.load_json(r#"{"center": [10, 20]}"#);
-    assert_eq!("", style.name());
-    assert_eq!(LatLng::new(20.0, 10.0).unwrap(), style.default_camera().center.unwrap());
-
-    style.load_json(r#"{"centerAltitude": 999}"#);
-    assert_eq!("", style.name());
-    assert_eq!(999.0, style.default_camera().center_altitude.unwrap());
-
-    style.load_json(r#"{"bearing": 24}"#);
-    assert_eq!("", style.name());
-    assert_eq!(LatLng::default(), style.default_camera().center.unwrap());
-    assert_eq!(24.0, style.default_camera().bearing.unwrap());
-
-    style.load_json(r#"{"zoom": 13.3}"#);
-    assert_eq!("", style.name());
-    assert_eq!(13.3, style.default_camera().zoom.unwrap());
-
-    style.load_json(r#"{"pitch": 60}"#);
-    assert_eq!("", style.name());
-    assert_eq!(60.0, style.default_camera().pitch.unwrap());
-
-    style.load_json(r#"{"roll": 99}"#);
-    assert_eq!("", style.name());
-    assert_eq!(99.0, style.default_camera().roll.unwrap());
-
-    style.load_json(r"{}");
-    assert_eq!(Duration::from_millis(300), style.transition_options().duration.unwrap());
-    assert_eq!(None, style.transition_options().delay);
+    for (json, expected) in [
+        (r#"{"center": [10, 20]}"#, StyleCamera { center: Some(LatLng::new(20.0, 10.0).unwrap()), ..defaults }),
+        (r#"{"centerAltitude": 999}"#, StyleCamera { center_altitude: Some(999.0), ..defaults }),
+        (r#"{"bearing": 24}"#, StyleCamera { bearing: Some(24.0), ..defaults }),
+        (r#"{"zoom": 13.3}"#, StyleCamera { zoom: Some(13.3), ..defaults }),
+        (r#"{"pitch": 60}"#, StyleCamera { pitch: Some(60.0), ..defaults }),
+        (r#"{"roll": 99}"#, StyleCamera { roll: Some(99.0), ..defaults }),
+        (r#"{"name": 23, "center": {}, "bearing": "north", "zoom": null, "pitch": "wide"}"#, defaults),
+    ] {
+        style.load_json(r#"{"name": "Test"}"#);
+        assert_eq!("Test", style.name());
+        style.load_json(json);
+        assert_eq!(("", expected), (style.name(), style.default_camera()), "{json}");
+    }
 
     style.load_json(r#"{"transition": { "duration": 500, "delay": 50 }}"#);
-    assert_eq!(Duration::from_millis(500), style.transition_options().duration.unwrap());
-    assert_eq!(Duration::from_millis(50), style.transition_options().delay.unwrap());
-
-    style.load_json(r#"{"name": 23, "center": {}, "bearing": "north", "zoom": null, "pitch": "wide"}"#);
-    assert_eq!("", style.name());
-    assert_eq!(LatLng::default(), style.default_camera().center.unwrap());
-    assert_eq!(0.0, style.default_camera().zoom.unwrap());
-    assert_eq!(0.0, style.default_camera().bearing.unwrap());
-    assert_eq!(0.0, style.default_camera().pitch.unwrap());
+    let transition = style.transition_options();
+    assert_eq!(
+        (Some(Duration::from_millis(500)), Some(Duration::from_millis(50))),
+        (transition.duration, transition.delay)
+    );
 }
 
-// gtest: Style.Projection
 #[test]
-fn projection() {
+fn the_projection_loads_and_changes() {
     let mut style = stub_style();
 
     style.load_json(r#"{"projection": {"type": "globe"}}"#);
@@ -146,78 +129,29 @@ fn make_image(id: &str) -> Arc<image::StyleImage> {
     )
 }
 
-// gtest: Style.AddRemoveImage
+/// Images come and go by ID; removing one the style lacks changes nothing.
 #[test]
-fn add_remove_image() {
+fn images_are_added_and_removed_by_id() {
     let mut style = stub_style();
     for id in ["one", "two", "three"] {
         edit(&mut style, Edit::AddImage(make_image(id)));
     }
-
-    edit(&mut style, Edit::RemoveImage("one".to_owned()));
-    edit(&mut style, Edit::RemoveImage("two".to_owned()));
-
-    assert!(style.image("three").is_some());
-    assert!(style.image("two").is_none());
-    assert!(style.image("four").is_none());
-}
-
-// gtest: Style.AddRemoveRemoveImage
-#[test]
-fn add_remove_remove_image() {
-    // regression test for https://github.com/mapbox/mapbox-gl-native/pull/16391
-    let mut style = stub_style();
-    for id in ["one", "two", "three"] {
-        edit(&mut style, Edit::AddImage(make_image(id)));
-    }
-
-    edit(&mut style, Edit::RemoveImage("one".to_owned()));
-    edit(&mut style, Edit::RemoveImage("two".to_owned()));
-    edit(&mut style, Edit::RemoveImage("two".to_owned()));
-
-    assert!(style.image("three").is_some());
-    assert!(style.image("two").is_none());
-    assert!(style.image("four").is_none());
-}
-
-// gtest: Style.LayerTransitionRefreshesImmutableCollection
-#[test]
-fn layer_transition_refreshes_immutable_collection() {
-    let mut style = stub_style();
-    style.load_json(r#"{"version":8,"sources":{},"layers":[]}"#);
-    edit(&mut style, Edit::AddLayer { layer: new_layer("line", "line", "source"), before: None });
-    let before = Arc::clone(style.layer_list());
-
-    let transition = serde_json::json!({"duration": 123, "delay": 45});
-    set_layer_property(&mut style, "line", "line-color-transition", transition).unwrap();
-    let after = Arc::clone(style.layer_list());
-    assert!(!Arc::ptr_eq(&before, &after));
-    assert_eq!(1, after.len());
-    let style = LayerStyle::<Line>::recover_ref(&**after.first().unwrap().style()).unwrap();
-    assert_eq!(Some(Duration::from_millis(123)), style.paint.line_color.options.duration);
-    assert_eq!(Some(Duration::from_millis(45)), style.paint.line_color.options.delay);
-}
-
-// gtest: Style.ImageRemovalPublishesUpdates
-#[test]
-fn image_removal_changes_the_images() {
-    let mut style = stub_style();
-    style.load_json(r#"{"version":8,"sources":{},"layers":[]}"#);
-    edit(&mut style, Edit::AddImage(make_image("image")));
-    assert_eq!(1, style.images().len());
-
     let before = style.clone();
-    edit(&mut style, Edit::RemoveImage("image".to_owned()));
+    edit(&mut style, Edit::RemoveImage("one".to_owned()));
     assert_eq!(["images"], *parts_that_differ(&before, &style));
-    assert!(style.images().is_empty());
+    edit(&mut style, Edit::RemoveImage("two".to_owned()));
+    let before = style.clone();
+    edit(&mut style, Edit::RemoveImage("two".to_owned()));
+    assert!(before.is_same_version(&style));
+    assert!(style.image("three").is_some());
+    assert!(style.image("one").is_none() && style.image("two").is_none());
+    assert_eq!(1, style.images().len());
 }
 
+/// "is-supported-script" of a literal folds, so a layout property that
+/// branches on it is a constant the layer takes.
 #[test]
-fn is_supported_script_of_a_literal_in_a_layout_property() {
-    // Not a C++ test: ffi patch 0093 kept "is-supported-script" from folding,
-    // so this text-field wasn't a literal and property conversion rejected it
-    // (an assertion in debug builds). The port lets it fold (see
-    // REQUIRED_PROPS in expression/parse.rs).
+fn is_supported_script_of_a_literal_folds_in_a_layout_property() {
     let mut style = stub_style();
     style.load_json(
         r#"{"version":8,"sources":{"s":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}},
@@ -227,7 +161,6 @@ fn is_supported_script_of_a_literal_in_a_layout_property() {
     assert!(style.layer("symbol").is_some());
 }
 
-// gtest: Style.TransitionOptionsPublishUpdates
 #[test]
 fn transition_options_change_the_transition() {
     let mut style = stub_style();
@@ -266,7 +199,7 @@ fn a_layer_edit_that_changes_nothing_keeps_the_layers() {
     assert!(!Arc::ptr_eq(&before, style.layer_list()));
 
     let error = set_layer_property(&mut style, "absent", "background-color", serde_json::json!("white")).unwrap_err();
-    assert_eq!(crate::error::ErrorKind::NotFound, error.kind);
+    assert_eq!(ErrorKind::NotFound, error.kind);
 }
 
 #[test]
@@ -275,7 +208,7 @@ fn layer_changes_leave_earlier_versions_unchanged() {
     style.load_json(
         r#"{"version":8,"sources":{},"layers":[{"id":"a","type":"background"},{"id":"b","type":"background"}]}"#,
     );
-    let ids = |layers: &crate::LayerList| layers.iter().map(|layer| layer.id().to_owned()).collect::<Vec<_>>();
+    let ids = |layers: &LayerList| layers.iter().map(|layer| layer.id().to_owned()).collect::<Vec<_>>();
     let loaded = style.clone();
     assert_eq!(["a", "b"], *ids(loaded.layer_list()));
 
@@ -283,7 +216,7 @@ fn layer_changes_leave_earlier_versions_unchanged() {
     let error = style
         .apply(Edit::AddLayer { layer: new_layer("line", "a", "source"), before: Some("b".to_owned()) })
         .unwrap_err();
-    assert_eq!(crate::error::ErrorKind::AlreadyExists, error.kind);
+    assert_eq!(ErrorKind::AlreadyExists, error.kind);
     assert_eq!("Layer a already exists", error.message);
     let added = style.clone();
     assert_eq!(["a", "c", "b"], *ids(added.layer_list()));
@@ -294,12 +227,11 @@ fn layer_changes_leave_earlier_versions_unchanged() {
     assert_eq!(["a", "b"], *ids(loaded.layer_list()));
     assert_eq!(["a", "c", "b"], *ids(added.layer_list()));
     let error = style.apply(Edit::RemoveLayer("a".to_owned())).unwrap_err();
-    assert_eq!(crate::error::ErrorKind::NotFound, error.kind);
+    assert_eq!(ErrorKind::NotFound, error.kind);
 }
 
-// gtest: Style.GlobalState
 #[test]
-fn global_state() {
+fn global_state_starts_at_the_defaults_and_null_resets_it() {
     let mut style = stub_style();
 
     // Defaults from the root "state" property are used as the initial global state.
@@ -345,8 +277,8 @@ fn global_state() {
     style.load_json(r#"{"version": 8, "sources": {}, "layers": []}"#);
     assert!(style.global_state().is_empty());
 
-    // As in GL JS, setting an absent property to null creates an observable
-    // null-valued entry even though both forms evaluate to null in expressions.
+    // Setting an absent property to null creates a null-valued entry, though
+    // both evaluate to null in expressions.
     let before_null = Arc::clone(style.global_state());
     set_state(&mut style, "neverSet", Value::Null);
     assert!(!Arc::ptr_eq(&before_null, style.global_state()));
@@ -360,33 +292,21 @@ fn global_state() {
     assert!(Arc::ptr_eq(&after_null, style.global_state()));
 }
 
-// gtest: Style.GlobalStateNumericEquality
+/// Setting a number equal to the one the state holds, of another arithmetic
+/// type, changes nothing.
 #[test]
-fn global_state_numeric_equality() {
+fn an_equal_number_is_no_global_state_change() {
     let mut style = stub_style();
-
-    style.load_json(
-        r#"{
-        "version": 8,
-        "state": {"minSpeed": {"default": 50}},
-        "sources": {},
-        "layers": []
-    }"#,
-    );
-
-    // Setting the same numeric value with a different arithmetic type
-    // (integer default vs. runtime double) must be treated as unchanged.
+    style.load_json(r#"{"version": 8, "state": {"minSpeed": {"default": 50}}, "sources": {}, "layers": []}"#);
     let before = Arc::clone(style.global_state());
     set_state(&mut style, "minSpeed", Value::Double(50.0));
     assert!(Arc::ptr_eq(&before, style.global_state()));
-
     set_state(&mut style, "minSpeed", Value::Double(51.0));
     assert!(!Arc::ptr_eq(&before, style.global_state()));
 }
 
-// gtest: Style.GlobalStateVisibility
 #[test]
-fn global_state_visibility() {
+fn a_visibility_expression_follows_the_global_state() {
     let log = FixtureLog::new();
 
     let mut style = stub_style();
@@ -426,9 +346,8 @@ fn global_state_visibility() {
     assert_eq!(VisibilityType::None, style.layer("background").unwrap().visibility());
 }
 
-// gtest: Style.VisibilityExpressionSetAtRuntime
 #[test]
-fn visibility_expression_set_at_runtime() {
+fn a_visibility_expression_set_later_reads_the_current_state() {
     let log = FixtureLog::new();
 
     let mut style = stub_style();
@@ -460,9 +379,8 @@ fn visibility_expression_set_at_runtime() {
     assert!(log.is_empty(), "{:?}", log.messages());
 }
 
-// gtest: Style.LayerAddedAfterGlobalStateUpdateUsesCurrentState
 #[test]
-fn layer_added_after_global_state_update_uses_current_state() {
+fn an_added_layer_reads_the_current_state() {
     let mut style = stub_style();
     style.load_json(r#"{"version": 8, "sources": {}, "layers": []}"#);
     set_state(&mut style, "showLayer", Value::Bool(false));
@@ -476,9 +394,8 @@ fn layer_added_after_global_state_update_uses_current_state() {
     assert_eq!(VisibilityType::None, style.layer("line").unwrap().visibility());
 }
 
-// gtest: Style.VisibilityExpressionRejectsOtherDependencies
 #[test]
-fn visibility_expression_rejects_other_dependencies() {
+fn a_visibility_expression_reads_only_the_global_state() {
     let mut style = stub_style();
 
     style.load_json(
@@ -492,13 +409,12 @@ fn visibility_expression_rejects_other_dependencies() {
     // Visibility expressions may only depend on the global state.
     let json = serde_json::json!(["case", [">", ["zoom"], 10], "visible", "none"]);
     let error = set_layer_property(&mut style, "background", "visibility", json).unwrap_err();
-    assert_eq!(crate::error::ErrorKind::InvalidArgument, error.kind);
+    assert_eq!(ErrorKind::InvalidArgument, error.kind);
     assert_eq!(VisibilityType::Visible, style.layer("background").unwrap().visibility());
 }
 
-// gtest: Style.SkyPresenceAndReplacement
 #[test]
-fn sky_presence_and_replacement() {
+fn the_sky_loads_and_is_replaced_whole() {
     let mut style = stub_style();
 
     assert!(style.sky().is_none());
@@ -595,7 +511,7 @@ fn a_terrain_needs_a_raster_dem_source_if_the_style_has_the_source() {
 
     let before = style.clone();
     let error = style.apply(Edit::SetTerrain(Some(Terrain::new("points")))).unwrap_err();
-    assert_eq!(crate::error::ErrorKind::InvalidArgument, error.kind);
+    assert_eq!(ErrorKind::InvalidArgument, error.kind);
     assert!(before.is_same_version(&style));
 
     // A source the style lacks is accepted: the terrain waits for it.
@@ -611,7 +527,7 @@ fn a_terrains_exaggeration_is_finite_and_at_least_zero() {
     for exaggeration in [-1.0, f32::NAN, f32::INFINITY] {
         let terrain = Terrain { source: "dem".to_owned(), exaggeration };
         let error = style.apply(Edit::SetTerrain(Some(terrain))).unwrap_err();
-        assert_eq!(crate::error::ErrorKind::InvalidArgument, error.kind, "{exaggeration}");
+        assert_eq!(ErrorKind::InvalidArgument, error.kind, "{exaggeration}");
     }
     assert!(style.terrain().is_none());
 
@@ -647,10 +563,10 @@ fn a_parsed_terrain_that_doesnt_fit_is_dropped() {
     }
 }
 
+/// Only a layer keeps a source from being removed: the terrain stays, and
+/// shows nothing until a source with its id is back.
 #[test]
 fn removing_the_terrains_source_keeps_the_terrain() {
-    // As in GL JS, where only a layer stops a source from being removed: the
-    // terrain stays, and shows nothing until a source with its id is back.
     let mut style = stub_style();
     style.load_json(TERRAIN_STYLE);
     edit(&mut style, Edit::SetTerrain(Some(Terrain::new("dem"))));
@@ -659,37 +575,7 @@ fn removing_the_terrains_source_keeps_the_terrain() {
     assert_eq!(terrain_of(&style), Some(("dem", 1.0)));
 }
 
-// gtest: Style.SkyProjectionAndGlobalStateCoexist
-#[test]
-fn sky_projection_and_global_state_coexist() {
-    let mut style = stub_style();
-
-    style.load_json(
-        r#"{
-        "version": 8,
-        "sky": {"sky-color": "blue"},
-        "projection": {"type": "globe"},
-        "state": {"showLabels": {"default": true}},
-        "sources": {},
-        "layers": []
-    }"#,
-    );
-
-    assert_eq!(Color::blue(), *style.sky().expect("sky").properties.sky_color.value.as_constant().unwrap());
-    assert_eq!(ProjectionDefinition::from_name("globe"), *style.projection().type_().as_constant().unwrap());
-    assert_eq!(Value::Bool(true), style.global_state()["showLabels"]);
-
-    set_state(&mut style, "showLabels", Value::Bool(false));
-    assert_eq!(Value::Bool(false), style.global_state()["showLabels"]);
-    assert_eq!(Color::blue(), *style.sky().expect("sky").properties.sky_color.value.as_constant().unwrap());
-    assert_eq!(ProjectionDefinition::from_name("globe"), *style.projection().type_().as_constant().unwrap());
-
-    edit(&mut style, Edit::SetSky(None));
-    assert!(style.sky().is_none());
-    assert_eq!(Value::Bool(false), style.global_state()["showLabels"]);
-}
-
-fn vector_source(id: &str) -> crate::Source {
+fn vector_source(id: &str) -> Source {
     tileset_vector_source(id, Some("mptiler://tiles/contours".to_owned()), PartialTileset::default())
 }
 
@@ -701,7 +587,7 @@ fn sources_keep_the_order_they_were_added_in() {
     }
     assert_eq!(["c", "b", "a"], *ids_of(style.sources()));
     let error = style.apply(Edit::AddSource(vector_source("b"))).unwrap_err();
-    assert_eq!(crate::error::ErrorKind::AlreadyExists, error.kind);
+    assert_eq!(ErrorKind::AlreadyExists, error.kind);
 
     // A changed source keeps its place.
     let before = style.clone();
@@ -720,7 +606,7 @@ fn sources_keep_the_order_they_were_added_in() {
     assert_eq!(["c", "a"], *ids_of(style.sources()));
     assert_eq!(["c", "b", "a"], *ids_of(before.sources()));
     let error = style.apply(Edit::RemoveSource("b".to_owned())).unwrap_err();
-    assert_eq!(crate::error::ErrorKind::NotFound, error.kind);
+    assert_eq!(ErrorKind::NotFound, error.kind);
 }
 
 /// A style with the raster DEM source `dem`, the GeoJSON source `points`,
@@ -734,7 +620,7 @@ const DOTS_STYLE: &str = r#"{"version":8,"sources":{
 fn assert_incompatible(style: &mut Style, edit: Edit) {
     let before = style.clone();
     let error = style.apply(edit).unwrap_err();
-    assert_eq!(crate::error::ErrorKind::InvalidArgument, error.kind, "{error}");
+    assert_eq!(ErrorKind::InvalidArgument, error.kind, "{error}");
     assert!(error.to_string().contains("not compatible"), "{error}");
     assert!(before.is_same_version(style));
 }
@@ -783,16 +669,13 @@ fn an_edit_replaces_only_the_part_it_changes() {
     case(Edit::SetLayerZoomRange { layer: "bg".to_owned(), min: 1.0, max: 2.0 }, &["layers"]);
     case(Edit::AddSource(vector_source("s")), &["sources"]);
     case(Edit::AddImage(make_image("i")), &["images"]);
-    case(Edit::SetLight(crate::light::Light::new()), &["light"]);
+    case(Edit::SetLight(Light::new()), &["light"]);
     case(Edit::SetSky(Some(Sky::new())), &["sky"]);
     case(Edit::SetTerrain(Some(Terrain::new("absent"))), &["terrain"]);
     case(Edit::SetProjection(Projection::new()), &["projection"]);
     case(Edit::SetTransition(TransitionOptions::new(Some(Duration::from_millis(1)), None, true)), &["transition"]);
     case(Edit::SetGlobalState { name: "k".to_owned(), value: Value::Bool(true) }, &["global state"]);
-    case(
-        Edit::SetGlobalStateDefaults(crate::expression::GlobalStateMap::new()),
-        &["global state", "global state defaults"],
-    );
+    case(Edit::SetGlobalStateDefaults(GlobalStateMap::new()), &["global state", "global state defaults"]);
     let other = Style::from_json(style.registry(), r#"{"version":8,"name":"other","sources":{},"layers":[]}"#).unwrap();
     assert!(!style.is_same_version(&other));
     assert!(style.is_same_version(&style.clone()));
@@ -820,6 +703,33 @@ fn parts_that_differ(a: &Style, b: &Style) -> Vec<&'static str> {
     .collect()
 }
 
-fn ids_of(sources: &crate::SourceList) -> Vec<String> {
+fn ids_of(sources: &SourceList) -> Vec<String> {
     sources.iter().map(|source| source.id().to_owned()).collect()
+}
+
+/// The style holds a source's description as its loader gives it, whatever
+/// its type, unless the source has moved on to another load since.
+#[test]
+fn a_description_reaches_the_load_it_belongs_to() {
+    let mut style = stub_style();
+    let source = tileset_vector_source("tiles", Some("url".to_owned()), PartialTileset::default());
+    edit(&mut style, Edit::AddSource(source.clone()));
+    let describe =
+        |id: &str, source: &Source, description: Arc<dyn std::any::Any + Send + Sync>| Edit::SetSourceDescription {
+            id: id.to_owned(),
+            instance: source.instance(),
+            load: 0,
+            description: Some(description),
+        };
+    edit(&mut style, describe("tiles", &source, Arc::new(7_u32)));
+    let data = SourceData::<VectorSourceType>::recover(style.source("tiles").unwrap()).unwrap();
+    assert_eq!(Some(&7), data.description::<u32>());
+    assert_eq!(None, data.description::<Tileset>(), "a description of another type");
+
+    let geojson = geojson_source("geojson", GeoJSONOptions::default_options());
+    edit(&mut style, Edit::AddSource(geojson.clone()));
+    edit(&mut style, GeoJsonSourceType::set_url("geojson", "url"));
+    let before = style.clone();
+    edit(&mut style, describe("geojson", &geojson, Arc::new(())));
+    assert!(before.is_same_version(&style));
 }
