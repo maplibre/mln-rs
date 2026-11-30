@@ -94,7 +94,11 @@ fn main(in: VertexInput) -> VertexOutput {
     let display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     let display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
+#ifdef HAS_UNIFORM_u_arc
+    let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
+#else
     let pos = round_corner(vec2<f32>(f32(in.pos.x), f32(in.pos.y)), in.arc, drawable.corner_distance);
+#endif
     let clip = projectTileWithPoles(pos, pos, projectionVector[globalIndex.value]);
     let invW = 1.0 / clip.w;
     let ndcXY = clip.xy * invW;
@@ -246,7 +250,11 @@ fn main(in: VertexInput) -> VertexOutput {
 
     // Transform position using the matrix
     let drawable = drawableVector[globalIndex.value];
+#ifdef HAS_UNIFORM_u_arc
+    let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
+#else
     let pos = round_corner(vec2<f32>(f32(in.pos.x), f32(in.pos.y)), in.arc, drawable.corner_distance);
+#endif
     let clip = projectTileWithPoles(pos, pos, projectionVector[globalIndex.value]);
     let invW = 1.0 / clip.w;
     let ndcXY = clip.xy * invW;
@@ -366,7 +374,11 @@ fn main(in: VertexInput) -> VertexOutput {
     let display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     let display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
+#ifdef HAS_UNIFORM_u_arc
+    let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
+#else
     let pos = round_corner(vec2<f32>(f32(in.pos.x), f32(in.pos.y)), in.arc, drawable.corner_distance);
+#endif
     let clip = projectTileWithPoles(pos, pos, projectionVector[globalIndex.value]);
     out.position = clip;
     out.v_pos_a = get_pattern_pos(
@@ -506,7 +518,11 @@ fn main(in: VertexInput) -> VertexOutput {
 
     // Transform position using the matrix
     let drawable = drawableVector[globalIndex.value];
+#ifdef HAS_UNIFORM_u_arc
+    let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
+#else
     let pos = round_corner(vec2<f32>(f32(in.pos.x), f32(in.pos.y)), in.arc, drawable.corner_distance);
+#endif
     let clip = projectTileWithPoles(pos, pos, projectionVector[globalIndex.value]);
     out.position = clip;
 
@@ -651,8 +667,16 @@ fn main(in: VertexInput) -> VertexOutput {
 
     let drawable = drawableVector[globalIndex.value];
     let projection = projectionVector[globalIndex.value];
+#ifdef HAS_UNIFORM_u_outline_pos_arc
+    let start = vec2<f32>(in.outline_pos);
+#else
     let start = round_corner(vec2<f32>(in.outline_pos), in.outline_pos_arc, drawable.corner_distance);
+#endif
+#ifdef HAS_UNIFORM_u_outline_end_arc
+    let end = vec2<f32>(in.outline_end);
+#else
     let end = round_corner(vec2<f32>(in.outline_end), in.outline_end_arc, drawable.corner_distance);
+#endif
     let corner = outline_corner(projectTileWithPoles(start, start, projection),
                                 projectTileWithPoles(end, end, projection), in.pos);
     out.position = corner.position;
@@ -787,8 +811,16 @@ fn main(in: VertexInput) -> VertexOutput {
     let display_size_a = (pattern_from.zw - pattern_from.xy) / pixel_ratio_a;
     let display_size_b = (pattern_to.zw - pattern_to.xy) / pixel_ratio_b;
 
+#ifdef HAS_UNIFORM_u_outline_pos_arc
+    let start = vec2<f32>(in.outline_pos);
+#else
     let start = round_corner(vec2<f32>(in.outline_pos), in.outline_pos_arc, drawable.corner_distance);
+#endif
+#ifdef HAS_UNIFORM_u_outline_end_arc
+    let end = vec2<f32>(in.outline_end);
+#else
     let end = round_corner(vec2<f32>(in.outline_end), in.outline_end_arc, drawable.corner_distance);
+#endif
     let corner = outline_corner(projectTileWithPoles(start, start, projection),
                                 projectTileWithPoles(end, end, projection), in.pos);
     let pos = mix(start, end, corner.t);

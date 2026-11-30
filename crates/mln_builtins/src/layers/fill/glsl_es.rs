@@ -90,7 +90,11 @@ highp vec4 pattern_to = u_pattern_to;
     float fromScale = u_from_scale;
     float toScale = u_to_scale;
 
+#ifdef HAS_UNIFORM_u_arc
+    highp vec2 rounded_pos = a_pos;
+#else
     highp vec2 rounded_pos = round_corner(a_pos, a_arc, u_corner_distance);
+#endif
     gl_Position = projectTile(rounded_pos, rounded_pos);
 
     vec2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
@@ -198,7 +202,11 @@ outline_color = unpack_mix_color(a_outline_color, u_outline_color_t);
 opacity = unpack_mix_vec2(a_opacity, u_opacity_t);
 #endif
 
+#ifdef HAS_UNIFORM_u_arc
+    highp vec2 rounded_pos = a_pos;
+#else
     highp vec2 rounded_pos = round_corner(a_pos, a_arc, u_corner_distance);
+#endif
     gl_Position = projectTile(rounded_pos, rounded_pos);
     v_pos = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world_size;
 }
@@ -306,8 +314,16 @@ opacity = unpack_mix_vec2(a_opacity, u_opacity_t);
 #endif
 
     highp float t;
+#ifdef HAS_UNIFORM_u_outline_pos_arc
+    highp vec2 start = a_outline_pos;
+#else
     highp vec2 start = round_corner(a_outline_pos, a_outline_pos_arc, u_corner_distance);
+#endif
+#ifdef HAS_UNIFORM_u_outline_end_arc
+    highp vec2 end = a_outline_end;
+#else
     highp vec2 end = round_corner(a_outline_end, a_outline_end_arc, u_corner_distance);
+#endif
     gl_Position = outline_corner(projectTile(start, start), projectTile(end, end), a_pos, v_pos, t);
 }
 "
@@ -372,8 +388,16 @@ highp vec4 pattern_to = u_pattern_to;
     vec2 display_size_b = (pattern_to.zw - pattern_to.xy) / pixel_ratio_b;
 
     highp float t;
+#ifdef HAS_UNIFORM_u_outline_pos_arc
+    highp vec2 start = a_outline_pos;
+#else
     highp vec2 start = round_corner(a_outline_pos, a_outline_pos_arc, u_corner_distance);
+#endif
+#ifdef HAS_UNIFORM_u_outline_end_arc
+    highp vec2 end = a_outline_end;
+#else
     highp vec2 end = round_corner(a_outline_end, a_outline_end_arc, u_corner_distance);
+#endif
     gl_Position = outline_corner(projectTile(start, start), projectTile(end, end), a_pos, v_pos, t);
     vec2 pos = mix(start, end, t);
 
@@ -446,7 +470,11 @@ highp vec4 pattern_to = u_pattern_to;
 
     vec2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     vec2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
+#ifdef HAS_UNIFORM_u_arc
+    highp vec2 rounded_pos = a_pos;
+#else
     highp vec2 rounded_pos = round_corner(a_pos, a_arc, u_corner_distance);
+#endif
     gl_Position = projectTile(rounded_pos, rounded_pos);
 
     v_pos_a = get_pattern_pos(u_pixel_coord_upper, u_pixel_coord_lower, fromScale * display_size_a, tileZoomRatio, rounded_pos);
@@ -540,7 +568,11 @@ color = unpack_mix_color(a_color, u_color_t);
 opacity = unpack_mix_vec2(a_opacity, u_opacity_t);
 #endif
 
+#ifdef HAS_UNIFORM_u_arc
+    highp vec2 rounded_pos = a_pos;
+#else
     highp vec2 rounded_pos = round_corner(a_pos, a_arc, u_corner_distance);
+#endif
     gl_Position = projectTile(rounded_pos, rounded_pos);
 }
 "

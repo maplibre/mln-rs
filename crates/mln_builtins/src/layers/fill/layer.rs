@@ -262,7 +262,14 @@ impl TileBuilder<'_> {
         let buffer = &binders.interleaved_vertex_buffer;
         let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
         let paint_attributes = binders.paint(evaluated, paint.as_ref());
-        let uniforms = paint_attributes.uniforms;
+        let mut uniforms = paint_attributes.uniforms;
+        if !bucket.rounds_corners {
+            // The variant that reads the arcs "from their uniforms" binds
+            // none, and leaves the vertices where they are.
+            for arcs in ["arc", "outline_pos_arc", "outline_end_arc"] {
+                uniforms.insert(arcs);
+            }
+        }
 
         let fill_vertex_count = bucket.vertices.len();
         let arcs = bucket.rounds_corners.then(|| bucket_vertices(geometry, &bucket.arcs)).flatten();

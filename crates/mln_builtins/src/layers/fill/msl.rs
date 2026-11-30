@@ -148,8 +148,16 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     const float2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     const float2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
+#if defined(HAS_UNIFORM_u_outline_pos_arc)
+    const float2 start = float2(vertx.outline_pos);
+#else
     const float2 start = round_corner(float2(vertx.outline_pos), float4(vertx.outline_pos_arc), drawable.corner_distance);
+#endif
+#if defined(HAS_UNIFORM_u_outline_end_arc)
+    const float2 end = float2(vertx.outline_end);
+#else
     const float2 end = round_corner(float2(vertx.outline_end), float4(vertx.outline_end_arc), drawable.corner_distance);
+#endif
     const OutlineCorner corner = outline_corner(projectTile(start, start, projectionVector[uboIndex]),
                                                 projectTile(end, end, projectionVector[uboIndex]),
                                                 vertx.pos, paintParams.world_size);
@@ -305,8 +313,16 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     device const FillOutlineDrawableUBO& drawable = drawableVector[uboIndex];
 
+#if defined(HAS_UNIFORM_u_outline_pos_arc)
+    const float2 start = float2(vertx.outline_pos);
+#else
     const float2 start = round_corner(float2(vertx.outline_pos), float4(vertx.outline_pos_arc), drawable.corner_distance);
+#endif
+#if defined(HAS_UNIFORM_u_outline_end_arc)
+    const float2 end = float2(vertx.outline_end);
+#else
     const float2 end = round_corner(float2(vertx.outline_end), float4(vertx.outline_end_arc), drawable.corner_distance);
+#endif
     const OutlineCorner corner = outline_corner(projectTile(start, start, projectionVector[uboIndex]),
                                                 projectTile(end, end, projectionVector[uboIndex]),
                                                 vertx.pos, paintParams.world_size);
@@ -438,7 +454,11 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     const float2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     const float2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
+#if defined(HAS_UNIFORM_u_arc)
+    const float2 postion = float2(vertx.pos);
+#else
     const float2 postion = round_corner(float2(vertx.pos), float4(vertx.arc), drawable.corner_distance);
+#endif
 
     return {
         .position       = projectTile(postion, postion, projectionVector[uboIndex]),
@@ -542,7 +562,11 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     device const FillDrawableUBO& drawable = drawableVector[uboIndex];
 
+#if defined(HAS_UNIFORM_u_arc)
+    const float2 pos = float2(vertx.pos);
+#else
     const float2 pos = round_corner(float2(vertx.pos), float4(vertx.arc), drawable.corner_distance);
+#endif
     return {
         .position = projectTile(pos, pos, projectionVector[uboIndex]),
 #if !defined(HAS_UNIFORM_u_color)

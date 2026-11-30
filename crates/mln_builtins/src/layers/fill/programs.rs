@@ -63,9 +63,22 @@ const FILL_OUTLINE_POS_ARC: Attribute = Attribute::new("outline_pos_arc", Short4
 
 const FILL_OUTLINE_END_ARC: Attribute = Attribute::new("outline_end_arc", Short4);
 
-const FILL_PROPERTIES: &[Property] = &[Property::new("color"), Property::new("opacity")];
+// The arcs are properties of the programs that read them, so that a bucket
+// whose fills don't round draws a variant that reads them "from their
+// uniforms": it declares and binds no arcs, and its vertices stay put.
+const FILL_PROPERTIES: &[Property] = &[Property::new("color"), Property::new("opacity"), Property::new("arc")];
 
-const FILL_OUTLINE_PROPERTIES: &[Property] = &[Property::new("opacity"), Property::new("outline_color")];
+const FILL_OUTLINE_PROPERTIES: &[Property] =
+    &[Property::new("opacity"), Property::new("outline_color"), Property::new("arc")];
+
+const FILL_OUTLINE_PULLED_PROPERTIES: &[Property] = &[Property::new("opacity"), Property::new("outline_color")];
+
+const FILL_OUTLINE_INSTANCED_PROPERTIES: &[Property] = &[
+    Property::new("opacity"),
+    Property::new("outline_color"),
+    Property::new("outline_pos_arc"),
+    Property::new("outline_end_arc"),
+];
 
 const FILL_PATTERN_PROPERTIES: &[Property] = &[
     Property::new("color"),
@@ -73,6 +86,17 @@ const FILL_PATTERN_PROPERTIES: &[Property] = &[
     Property::new("pattern_from"),
     Property::new("pattern_to"),
     Property::new("pattern_pixel_ratio"),
+    Property::new("arc"),
+];
+
+const FILL_OUTLINE_PATTERN_INSTANCED_PROPERTIES: &[Property] = &[
+    Property::new("color"),
+    Property::new("opacity"),
+    Property::new("pattern_from"),
+    Property::new("pattern_to"),
+    Property::new("pattern_pixel_ratio"),
+    Property::new("outline_pos_arc"),
+    Property::new("outline_end_arc"),
 ];
 
 pub static FILL: Program = Program {
@@ -164,7 +188,7 @@ pub static FILL_OUTLINE_INSTANCED: Program = Program {
         FILL_OUTLINE_END_ARC,
     ],
     textures: &[],
-    properties: FILL_OUTLINE_PROPERTIES,
+    properties: FILL_OUTLINE_INSTANCED_PROPERTIES,
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_OUTLINE_INSTANCED)
         .msl(&msl::FILL_OUTLINE_INSTANCED)
@@ -189,7 +213,7 @@ pub static FILL_OUTLINE_PULLED: Program = Program {
     attributes: &[],
     instance_attributes: &[],
     textures: &[],
-    properties: FILL_OUTLINE_PROPERTIES,
+    properties: FILL_OUTLINE_PULLED_PROPERTIES,
     // No GL ES, whose vertex stages read no storage buffers.
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_OUTLINE_PULLED)
@@ -215,7 +239,7 @@ pub static FILL_OUTLINE_PATTERN_INSTANCED: Program = Program {
         FILL_OUTLINE_END_ARC,
     ],
     textures: &[IMAGE],
-    properties: FILL_PATTERN_PROPERTIES,
+    properties: FILL_OUTLINE_PATTERN_INSTANCED_PROPERTIES,
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_OUTLINE_PATTERN_INSTANCED)
         .msl(&msl::FILL_OUTLINE_PATTERN_INSTANCED)
