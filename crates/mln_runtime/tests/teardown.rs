@@ -2,21 +2,21 @@
 // to end, and a drop on one of the library's threads doesn't wait there.
 
 use std::cell::RefCell;
-use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 
 use httpmock::MockServer;
 use mln_runtime::{AttachOptions, Map, RenderSession, RenderTarget, ResourceRequest, Runtime, RuntimeOptions};
 use mln_style::size::Size;
-use parking_lot::{Condvar, Mutex};
+use parking_lot::Mutex;
 
-use crate::support::{EMPTY_STYLE, map, wait};
+use crate::support::{Count, EMPTY_STYLE, map, wait};
 
 /// The calling thread's name, and a flag that it sets once it has ended.
 #[derive(Clone)]
 struct Ended {
     thread: String,
-    flag: Arc<(Mutex<bool>, Condvar)>,
+    /// Counts one once the thread has ended.
+    flag: Count,
 }
 
 impl Ended {
@@ -26,9 +26,7 @@ impl Ended {
         struct SetOnDrop(Ended);
         impl Drop for SetOnDrop {
             fn drop(&mut self) {
-                let (ended, changed) = &*self.0.flag;
-                *ended.lock() = true;
-                changed.notify_all();
+                self.0.flag.add();
             }
         }
         thread_local! {
@@ -37,18 +35,17 @@ impl Ended {
         ENDED.with(|ended| {
             let mut ended = ended.borrow_mut();
             let thread = std::thread::current().name().unwrap_or("unnamed").to_owned();
-            ended.get_or_insert_with(|| SetOnDrop(Ended { thread, flag: Arc::default() })).0.clone()
+            ended.get_or_insert_with(|| SetOnDrop(Ended { thread, flag: Count::default() })).0.clone()
         })
     }
 
     fn has(&self) -> bool {
-        *self.flag.0.lock()
+        self.flag.get() > 0
     }
 
     /// Waits until the thread has ended.
     fn wait(&self) {
-        let (ended, changed) = &*self.flag;
-        changed.wait_while(&mut ended.lock(), |ended| !*ended);
+        self.flag.wait_for(1);
     }
 }
 

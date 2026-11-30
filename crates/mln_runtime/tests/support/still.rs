@@ -7,13 +7,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
 use mln_engine::camera::{CameraOptions, CameraUpdate, CameraUpdateMode};
-use mln_engine::map::MapMode;
+use mln_engine::map::{MapEvent, MapMode, RenderFrameStatus};
 use mln_engine::storage::{Kind, Resource, Response};
 use mln_engine::tile::feature::Feature;
 use mln_runtime::{
     AttachOptions, BackendType, DemandMode, Device, DeviceOptions, Error, FrameDemand, FrameResult, GlApi, Map,
     MapOptions, RenderSession, RenderTarget, RenderedQueryGeometry, RenderedQueryOptions, ResourceRequest, Runtime,
-    RuntimeOptions, SourceQueryOptions,
+    RuntimeEventKind, RuntimeOptions, SourceQueryOptions,
 };
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
@@ -260,11 +260,28 @@ pub(crate) struct StillMap {
     pub(crate) map: Map,
     pub(crate) events: EventLog,
     pub(crate) runtime: TestRuntime,
+    /// The calls of the session's redraw wake.
+    pub(crate) redraws: Count,
+    /// Grows after each call of the session's redraw wake and each batch of
+    /// the runtime's events.
+    pub(crate) signals: Count,
     next_token: std::cell::Cell<u64>,
     /// The calls of the session's frame wake.
     frame_wakes: Count,
     /// The results drained that no frame took yet.
     results: std::cell::RefCell<Vec<FrameResult>>,
+}
+
+/// Sets the runtime's event handler to one that records the events, and
+/// adds to the returned count after each batch.
+fn record_events(runtime: &Runtime) -> (EventLog, Count) {
+    let (events, signals) = (EventLog::default(), Count::default());
+    let (recorder, signal) = (events.clone(), signals.clone());
+    wait(runtime.set_event_handler(move |batch| {
+        recorder.push(batch);
+        signal.add();
+    }));
+    (events, signals)
 }
 
 impl StillMap {
@@ -292,16 +309,32 @@ impl StillMap {
     /// A map as [`new`](Self::new) makes, on `runtime`, which may serve its
     /// resources already.
     pub(crate) fn on(runtime: TestRuntime, options: StillOptions) -> StillMap {
-        let events = EventLog::install(&runtime);
+        let (events, signals) = record_events(&runtime);
         let mut map_options = options.map;
         map_options.map.size = options.size;
         map_options.map.pixel_ratio = options.pixel_ratio;
         map_options.map.map_mode = options.mode;
         let (map, created) = runtime.create_map(map_options).expect("a map");
         result_of(created).expect("the map");
-        let frame_wakes = Count::default();
-        let attach = AttachOptions { frame_wake: Some(frame_wakes.wake()), ..AttachOptions::default() };
         let target = RenderTarget::Offscreen { size: options.size, device: test_device() };
+        StillMap::attached(runtime, map, target, events, signals)
+    }
+
+    /// `map`, a map of `runtime`, drawn into `target`, with the runtime's
+    /// events from now on recorded.
+    pub(crate) fn of(runtime: TestRuntime, map: Map, target: RenderTarget) -> StillMap {
+        let (events, signals) = record_events(&runtime);
+        StillMap::attached(runtime, map, target, events, signals)
+    }
+
+    fn attached(runtime: TestRuntime, map: Map, target: RenderTarget, events: EventLog, signals: Count) -> StillMap {
+        let (frame_wakes, redraws) = (Count::default(), Count::default());
+        let attach = AttachOptions {
+            frame_wake: Some(frame_wakes.wake()),
+            // The redraw count grows before the signal that wakes a wait.
+            redraw_wake: Some(signals.wake_after(Some(redraws.wake()))),
+            ..AttachOptions::default()
+        };
         let (session, attached) = map.attach(target, attach).expect("a render session");
         result_of(attached).expect("the session attaches");
         StillMap {
@@ -309,6 +342,8 @@ impl StillMap {
             map,
             events,
             runtime,
+            redraws,
+            signals,
             next_token: std::cell::Cell::new(1),
             frame_wakes,
             results: std::cell::RefCell::default(),
@@ -367,6 +402,23 @@ impl StillMap {
         });
         let index = results.iter().position(|result| result.token == Some(token)).unwrap();
         results.remove(index)
+    }
+
+    /// The status that the map reported for the frame of `result`, which
+    /// rendered, once it reached the map's events: the renderer counts the
+    /// session's frames as the session does.
+    #[track_caller]
+    pub(crate) fn frame_status(&self, result: &FrameResult) -> RenderFrameStatus {
+        let drawn = result.frame_generation;
+        assert!(drawn > 0, "the frame didn't render");
+        let event = self.events.wait_for(|event| {
+            matches!(&event.kind, RuntimeEventKind::Map(MapEvent::RenderFrameFinished(status))
+                if u64::try_from(status.rendering_stats.num_frames) == Ok(drawn))
+        });
+        let RuntimeEventKind::Map(MapEvent::RenderFrameFinished(status)) = event.kind else {
+            unreachable!("the event is the frame's status");
+        };
+        status
     }
 
     /// A frame of a continuous map, drawn even if nothing changed.

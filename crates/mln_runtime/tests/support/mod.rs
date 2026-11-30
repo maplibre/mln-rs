@@ -286,6 +286,30 @@ impl Session {
         });
         results.into_iter().find(|result| result.token == Some(token)).unwrap()
     }
+
+    /// Demands frames until `done` takes the result of one: a frame drawn
+    /// even if nothing changed first, for a map whose last frame may have
+    /// shown everything already, then one for each update of the map.
+    #[track_caller]
+    pub(crate) fn frames_until<T>(&self, mut done: impl FnMut(FrameResult) -> Option<T>) -> T {
+        let mut mode = DemandMode::Force;
+        loop {
+            if let Some(value) = done(self.frame(mode, 0)) {
+                return value;
+            }
+            mode = DemandMode::WaitForUpdate;
+        }
+    }
+
+    /// Draws frames, as [`frames_until`](Self::frames_until) does, until one
+    /// shows everything loaded with nothing left to animate. Returns that
+    /// frame's result.
+    #[track_caller]
+    pub(crate) fn settle(&self) -> FrameResult {
+        self.frames_until(|result| {
+            (result.mode == mln_engine::RenderMode::Full && !result.needs_repaint).then_some(result)
+        })
+    }
 }
 
 /// The warnings logged so far in the test's process, from any thread, each

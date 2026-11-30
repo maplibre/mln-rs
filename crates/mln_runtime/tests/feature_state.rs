@@ -5,14 +5,13 @@
 
 use mln_engine::geo::ScreenCoordinate;
 use mln_runtime::{
-    DemandMode, ErrorKind, FeatureState, FeatureStateSelector, FrameDisposition, Map, RenderSession, RenderTarget,
-    RenderedQueryGeometry, RenderedQueryOptions,
+    AttachOptions, DemandMode, ErrorKind, FeatureState, FeatureStateSelector, FrameDisposition, Map, RenderSession,
+    RenderTarget, RenderedQueryGeometry, RenderedQueryOptions,
 };
 use mln_style::feature::{Identifier, Value};
 use mln_style::size::Size;
 
-use crate::display::Wakes;
-use crate::support::{EMPTY_STYLE, map, runtime, wait, wait_err};
+use crate::support::{EMPTY_STYLE, Session, map, runtime, wait, wait_err};
 
 const SIZE: Size = Size { width: 64, height: 64 };
 const RED: [u8; 4] = [255, 0, 0, 255];
@@ -30,47 +29,19 @@ fn selected() -> FeatureState {
     state(&[("selected", Value::Bool(true))])
 }
 
-/// An offscreen session of `SIZE`, attached, and its wakes.
-struct Session {
-    session: RenderSession,
-    wakes: Wakes,
-}
-
-impl std::ops::Deref for Session {
-    type Target = RenderSession;
-
-    fn deref(&self) -> &RenderSession {
-        &self.session
-    }
-}
-
+/// An offscreen session of `SIZE`, attached.
 fn attach(map: &Map) -> Session {
     let target = RenderTarget::Offscreen { size: SIZE, device: None };
-    let wakes = Wakes::default();
-    let (session, attached) = map.attach(target, wakes.options()).unwrap();
+    let (session, attached) = Session::attach(map, target, AttachOptions::default()).unwrap();
     attached.wait().unwrap();
-    Session { session, wakes }
+    session
 }
 
 /// Renders one frame, whether or not the map changed.
 fn render(session: &Session) -> mln_runtime::FrameResult {
-    let result = session.wakes.frame(session, DemandMode::Force);
+    let result = session.frame(DemandMode::Force, 0);
     assert_eq!(FrameDisposition::Rendered, result.disposition);
     result
-}
-
-/// Renders until a frame shows every source loaded, each frame after one
-/// that showed them loading once the map has something new to draw.
-fn render_loaded(session: &Session) {
-    loop {
-        let frame = render(session);
-        if frame.mode == mln_engine::RenderMode::Full && !frame.needs_repaint {
-            return;
-        }
-        if !frame.needs_repaint {
-            session.wakes.redraw();
-        }
-    }
 }
 
 /// The premultiplied RGBA of the center pixel of the session's last frame.
@@ -96,7 +67,7 @@ fn a_frame_shows_and_queries_the_state_of_the_update_it_renders() {
     // Set before the source first renders.
     wait(map.set_feature_state(&point(1), selected()));
     let session = attach(&map);
-    render_loaded(&session);
+    session.settle();
     assert_eq!(RED, center_pixel(&session));
     assert_eq!(vec![FeatureState::new()], center_states(&session));
 
@@ -124,7 +95,7 @@ fn a_frame_shows_and_queries_the_state_of_the_update_it_renders() {
     wait(map.set_feature_state(&point(2), selected()));
     render(&session);
     wait(session.clear_data());
-    render_loaded(&session);
+    session.settle();
     assert_eq!(GREEN, center_pixel(&session));
 }
 
@@ -135,7 +106,7 @@ fn a_kept_source_loses_the_state_of_a_removed_one() {
     wait(map.set_style_json(POINTS_STYLE));
     wait(map.set_feature_state(&point(2), selected()));
     let session = attach(&map);
-    render_loaded(&session);
+    session.settle();
     assert_eq!(GREEN, center_pixel(&session));
 
     // No frame renders between the removal and the new source, so the
@@ -145,7 +116,7 @@ fn a_kept_source_loses_the_state_of_a_removed_one() {
     wait(map.remove_style_source("points"));
     wait(map.add_style_source_json("points", style["sources"]["points"].to_string()));
     wait(map.add_style_layer_json(style["layers"][0].to_string(), None));
-    render_loaded(&session);
+    session.settle();
     assert_eq!(RED, center_pixel(&session));
 
     // So does a style load.
@@ -153,7 +124,7 @@ fn a_kept_source_loses_the_state_of_a_removed_one() {
     render(&session);
     assert_eq!(GREEN, center_pixel(&session));
     wait(map.set_style_json(POINTS_STYLE));
-    render_loaded(&session);
+    session.settle();
     assert_eq!(RED, center_pixel(&session));
 }
 

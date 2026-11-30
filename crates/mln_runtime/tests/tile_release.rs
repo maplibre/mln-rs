@@ -4,10 +4,10 @@
 use std::sync::Arc;
 
 use mln_engine::camera::{CameraOptions, CameraUpdate, CameraUpdateMode};
-use mln_engine::map::{MapEvent, MapMode, RenderFrameStatus};
+use mln_engine::map::MapMode;
 use mln_engine::storage::{Kind, Response};
 use mln_gfx::rendering_stats::RenderingStats;
-use mln_runtime::{FrameResult, MapOptions, RuntimeEventKind, TileOptions};
+use mln_runtime::{MapOptions, TileOptions};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::size::Size;
@@ -15,23 +15,6 @@ use mln_style::tile_id::CanonicalTileID;
 
 use crate::support::still::{StillMap, StillOptions, center_pixel, file_response, ll, not_found, read_bytes, serve};
 use crate::support::wait;
-
-/// The report of the frame that `result` finished, once it reached the
-/// map's events: the renderer counts the session's frames as the session
-/// does.
-#[track_caller]
-fn frame_status(map: &StillMap, result: &FrameResult) -> RenderFrameStatus {
-    let drawn = result.frame_generation;
-    assert!(drawn > 0, "the frame didn't render");
-    let event = map.events.wait_for(|event| {
-        matches!(&event.kind, RuntimeEventKind::Map(MapEvent::RenderFrameFinished(status))
-            if u64::try_from(status.rendering_stats.num_frames) == Ok(drawn))
-    });
-    let RuntimeEventKind::Map(MapEvent::RenderFrameFinished(status)) = event.kind else {
-        unreachable!("the event is the frame's status");
-    };
-    status
-}
 
 const CIRCLE_STYLE: &str = r#"{"version":8,"sources":{"points":{"type":"geojson","data":{
     "type":"Point","coordinates":[0,0]}}},"layers":[{"id":"circle","type":"circle","source":"points"}]}"#;
@@ -43,12 +26,12 @@ fn rendering_stats_count_the_draws_of_each_frame() {
     let map = StillMap::new(StillOptions { mode: MapMode::Continuous, ..StillOptions::default() });
     map.load_json(CIRCLE_STYLE);
     map.settle();
-    let first = frame_status(&map, &map.frame()).rendering_stats;
+    let first = map.frame_status(&map.frame()).rendering_stats;
     assert!(first.num_frames > 0);
     assert!(first.num_draw_calls > 0);
     assert!(first.total_draw_calls >= first.num_draw_calls);
 
-    let second = frame_status(&map, &map.frame()).rendering_stats;
+    let second = map.frame_status(&map.frame()).rendering_stats;
     assert_eq!(first.num_frames + 1, second.num_frames);
     assert!(second.num_draw_calls > 0);
     assert_eq!(first.total_draw_calls + second.num_draw_calls, second.total_draw_calls);
@@ -56,7 +39,7 @@ fn rendering_stats_count_the_draws_of_each_frame() {
     let hidden = wait(map.map.set_style_layer_property("circle", "visibility", r#""none""#));
     let frame = map.frame();
     assert!(frame.map_update_generation >= hidden.render_update_generation);
-    let empty = frame_status(&map, &frame).rendering_stats;
+    let empty = map.frame_status(&frame).rendering_stats;
     assert_eq!(second.num_frames + 1, empty.num_frames);
     assert_eq!(0, empty.num_draw_calls);
     assert_eq!(second.total_draw_calls, empty.total_draw_calls);
@@ -239,7 +222,7 @@ fn releases_tiles_outside_zoom_range(source: &str, layer: &str, keeper: &str) {
         let camera = CameraOptions { center: Some(center), zoom: Some(zoom), ..Default::default() };
         wait(map.map.update_camera(CameraUpdate { mode: CameraUpdateMode::Jump, camera, ..CameraUpdate::default() }));
         let settled = map.settle();
-        (map.image(), frame_status(&map, &settled).rendering_stats)
+        (map.image(), map.frame_status(&settled).rendering_stats)
     };
     let leave_zoom_range = |center: LatLng| {
         // The layer leaves its zoom range while the keeper still draws the
