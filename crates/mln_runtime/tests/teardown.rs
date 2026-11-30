@@ -3,21 +3,20 @@
 
 use std::cell::RefCell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 
 use httpmock::MockServer;
 use mln_runtime::{AttachOptions, Map, RenderSession, RenderTarget, ResourceRequest, Runtime, RuntimeOptions};
 use mln_style::size::Size;
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 
-use crate::support::{EMPTY_STYLE, TIMEOUT, eventually, map, wait};
+use crate::support::{EMPTY_STYLE, map, wait};
 
 /// The calling thread's name, and a flag that it sets once it has ended.
 #[derive(Clone)]
 struct Ended {
     thread: String,
-    flag: Arc<AtomicBool>,
+    flag: Arc<(Mutex<bool>, Condvar)>,
 }
 
 impl Ended {
@@ -27,7 +26,9 @@ impl Ended {
         struct SetOnDrop(Ended);
         impl Drop for SetOnDrop {
             fn drop(&mut self) {
-                self.0.flag.store(true, Ordering::SeqCst);
+                let (ended, changed) = &*self.0.flag;
+                *ended.lock() = true;
+                changed.notify_all();
             }
         }
         thread_local! {
@@ -41,7 +42,13 @@ impl Ended {
     }
 
     fn has(&self) -> bool {
-        self.flag.load(Ordering::SeqCst)
+        *self.flag.0.lock()
+    }
+
+    /// Waits until the thread has ended.
+    fn wait(&self) {
+        let (ended, changed) = &*self.flag;
+        changed.wait_while(&mut ended.lock(), |ended| !*ended);
     }
 }
 
@@ -61,7 +68,7 @@ fn attach(map: &Map) -> RenderSession {
 fn session_thread(session: &RenderSession) -> Ended {
     let (ended, here) = channel();
     session.send_then(RenderSession::barrier, move |_| ended.send(Ended::here()).unwrap()).unwrap();
-    here.recv_timeout(TIMEOUT).unwrap()
+    here.recv().unwrap()
 }
 
 #[test]
@@ -82,7 +89,7 @@ fn dropping_a_runtime_waits_for_its_threads() {
     }));
     let map = map(&runtime);
     wait(map.set_style_url(format!("{}/style.json", server.base_url())));
-    let threads = [runtime_thread(&map), network_thread.recv_timeout(TIMEOUT).unwrap()];
+    let threads = [runtime_thread(&map), network_thread.recv().unwrap()];
     drop(map);
     drop(runtime);
     for ended in threads {
@@ -116,9 +123,9 @@ fn dropping_a_runtime_waits_for_its_network_thread_that_a_request_holds() {
     }));
     let map = map(&runtime);
     wait(map.set_style_url(format!("{}/style.json", server.base_url())));
-    let network = network_thread.recv_timeout(TIMEOUT).unwrap();
+    let network = network_thread.recv().unwrap();
     let _load = map.set_style_url("custom://held").unwrap();
-    let request = requests.recv_timeout(TIMEOUT).unwrap();
+    let request = requests.recv().unwrap();
     drop(map);
     drop(runtime);
     assert!(network.has(), "the runtime's {} thread runs", network.thread);
@@ -144,13 +151,13 @@ fn a_runtime_dropped_on_its_own_thread_ends() {
     // The runtime's thread waits until this thread has let go of the map,
     // then drops the map's last handle, and the runtime's with it.
     let (open, gate) = channel::<()>();
-    let parked = map.with_core(move |_| gate.recv_timeout(TIMEOUT).unwrap()).unwrap();
+    let parked = map.with_core(move |_| gate.recv().unwrap()).unwrap();
     let last = map.clone();
     let dropped = map.with_core(move |_| drop(last)).unwrap();
     drop(map);
     open.send(()).unwrap();
     drop((parked, dropped));
-    assert!(eventually(|| ended.has()), "the runtime's thread runs");
+    ended.wait();
 }
 
 #[test]
@@ -162,22 +169,25 @@ fn a_session_dropped_in_its_own_callback_ends() {
     // The session's thread waits in a callback until this thread has let go
     // of the session, then drops its last handle in the next one.
     let (open, gate) = channel::<()>();
-    session.send_then(RenderSession::barrier, move |_| gate.recv_timeout(TIMEOUT).unwrap()).unwrap();
+    session.send_then(RenderSession::barrier, move |_| gate.recv().unwrap()).unwrap();
     let last = session.clone();
     session.send_then(RenderSession::barrier, move |_| drop(last)).unwrap();
     drop(session);
     open.send(()).unwrap();
-    assert!(eventually(|| ended.has()), "the session's thread runs");
+    ended.wait();
 }
 
 #[test]
 fn dropping_a_released_runtime_doesnt_wait_for_its_thread() {
     /// Waits as it drops, on the runtime's thread, for this thread to go on
-    /// past the drop of the runtime.
-    struct WaitsForHost(Mutex<std::sync::mpsc::Receiver<()>>, Sender<bool>);
+    /// past the drop of the runtime, then says so. A drop of the runtime that
+    /// waited for its thread would wait for ever.
+    struct WaitsForHost(Mutex<std::sync::mpsc::Receiver<()>>, Sender<()>);
     impl Drop for WaitsForHost {
         fn drop(&mut self) {
-            let _ = self.1.send(self.0.get_mut().recv_timeout(TIMEOUT).is_ok());
+            if self.0.get_mut().recv().is_ok() {
+                let _ = self.1.send(());
+            }
         }
     }
     let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
@@ -190,6 +200,6 @@ fn dropping_a_released_runtime_doesnt_wait_for_its_thread() {
     let released = runtime.release().unwrap();
     drop(runtime);
     go_on.send(()).unwrap();
-    assert!(saw_host.recv_timeout(TIMEOUT).unwrap(), "the drop waited for the runtime's thread");
+    saw_host.recv().expect("the runtime's thread saw this one go on");
     released.wait().unwrap();
 }

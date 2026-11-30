@@ -5,13 +5,14 @@
 
 use mln_engine::geo::ScreenCoordinate;
 use mln_runtime::{
-    AttachOptions, DemandMode, ErrorKind, FeatureState, FeatureStateSelector, FrameDemand, FrameDisposition, Map,
-    RenderSession, RenderTarget, RenderedQueryGeometry, RenderedQueryOptions,
+    DemandMode, ErrorKind, FeatureState, FeatureStateSelector, FrameDisposition, Map, RenderSession, RenderTarget,
+    RenderedQueryGeometry, RenderedQueryOptions,
 };
 use mln_style::feature::{Identifier, Value};
 use mln_style::size::Size;
 
-use crate::support::{EMPTY_STYLE, eventually, map, runtime, wait, wait_err};
+use crate::display::Wakes;
+use crate::support::{EMPTY_STYLE, map, runtime, wait, wait_err};
 
 const SIZE: Size = Size { width: 64, height: 64 };
 const RED: [u8; 4] = [255, 0, 0, 255];
@@ -29,33 +30,47 @@ fn selected() -> FeatureState {
     state(&[("selected", Value::Bool(true))])
 }
 
-/// An offscreen session of `SIZE` that has attached.
-fn attach(map: &Map) -> RenderSession {
+/// An offscreen session of `SIZE`, attached, and its wakes.
+struct Session {
+    session: RenderSession,
+    wakes: Wakes,
+}
+
+impl std::ops::Deref for Session {
+    type Target = RenderSession;
+
+    fn deref(&self) -> &RenderSession {
+        &self.session
+    }
+}
+
+fn attach(map: &Map) -> Session {
     let target = RenderTarget::Offscreen { size: SIZE, device: None };
-    let (session, attached) = map.attach(target, AttachOptions::default()).unwrap();
+    let wakes = Wakes::default();
+    let (session, attached) = map.attach(target, wakes.options()).unwrap();
     attached.wait().unwrap();
-    session
+    Session { session, wakes }
 }
 
 /// Renders one frame, whether or not the map changed.
-fn render(session: &RenderSession) -> mln_runtime::FrameResult {
-    session.demand_frame(FrameDemand::new(DemandMode::Force, 0)).unwrap();
-    let mut results = Vec::new();
-    assert!(eventually(|| {
-        results.extend(session.drain_frame_results().unwrap());
-        !results.is_empty()
-    }));
-    assert_eq!(FrameDisposition::Rendered, results[0].disposition);
-    results.swap_remove(0)
+fn render(session: &Session) -> mln_runtime::FrameResult {
+    let result = session.wakes.frame(session, DemandMode::Force);
+    assert_eq!(FrameDisposition::Rendered, result.disposition);
+    result
 }
 
-/// Renders until a frame shows every source loaded.
-fn render_loaded(session: &RenderSession) {
-    let loaded = eventually(|| {
+/// Renders until a frame shows every source loaded, each frame after one
+/// that showed them loading once the map has something new to draw.
+fn render_loaded(session: &Session) {
+    loop {
         let frame = render(session);
-        frame.mode == mln_engine::RenderMode::Full && !frame.needs_repaint
-    });
-    assert!(loaded, "the map never loaded");
+        if frame.mode == mln_engine::RenderMode::Full && !frame.needs_repaint {
+            return;
+        }
+        if !frame.needs_repaint {
+            session.wakes.redraw();
+        }
+    }
 }
 
 /// The premultiplied RGBA of the center pixel of the session's last frame.

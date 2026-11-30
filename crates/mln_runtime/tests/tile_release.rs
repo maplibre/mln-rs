@@ -14,26 +14,23 @@ use mln_style::size::Size;
 use mln_style::tile_id::CanonicalTileID;
 
 use crate::support::still::{StillMap, StillOptions, center_pixel, file_response, ll, not_found, read_bytes, serve};
-use crate::support::{eventually, wait};
+use crate::support::wait;
 
 /// The report of the frame that `result` finished, once it reached the
-/// map's events.
+/// map's events: the renderer counts the session's frames as the session
+/// does.
 #[track_caller]
 fn frame_status(map: &StillMap, result: &FrameResult) -> RenderFrameStatus {
-    let reports = || -> Vec<RenderFrameStatus> {
-        map.events
-            .events()
-            .into_iter()
-            .filter_map(|event| match event.kind {
-                RuntimeEventKind::Map(MapEvent::RenderFrameFinished(status)) => Some(status),
-                _ => None,
-            })
-            .collect()
-    };
-    let drawn = usize::try_from(result.frame_generation).expect("a frame count");
+    let drawn = result.frame_generation;
     assert!(drawn > 0, "the frame didn't render");
-    assert!(eventually(|| reports().len() >= drawn), "the frame's report never reached the map");
-    reports().swap_remove(drawn - 1)
+    let event = map.events.wait_for(|event| {
+        matches!(&event.kind, RuntimeEventKind::Map(MapEvent::RenderFrameFinished(status))
+            if u64::try_from(status.rendering_stats.num_frames) == Ok(drawn))
+    });
+    let RuntimeEventKind::Map(MapEvent::RenderFrameFinished(status)) = event.kind else {
+        unreachable!("the event is the frame's status");
+    };
+    status
 }
 
 const CIRCLE_STYLE: &str = r#"{"version":8,"sources":{"points":{"type":"geojson","data":{

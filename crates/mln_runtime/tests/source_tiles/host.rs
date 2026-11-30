@@ -4,7 +4,6 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
 
 use mln_engine::RenderMode;
 use mln_engine::camera::{CameraOptions, CameraUpdate};
@@ -13,37 +12,27 @@ use mln_engine::source::TileOperation;
 use mln_engine::storage::{Resource, Response};
 use mln_engine::tile::OverscaledTileID;
 use mln_runtime::{
-    Applied, AttachOptions, Completion, DemandMode, Error, EventMask, FrameDemand, FrameDisposition, FrameResult, Map,
-    MapOptions, RenderSession, RenderTarget, ResourceRequest, Runtime, RuntimeEventKind, RuntimeOptions,
-    SourceQueryOptions, TileOptions,
+    Applied, Completion, DemandMode, Error, EventMask, FrameDisposition, FrameResult, Map, MapOptions, RenderSession,
+    RenderTarget, ResourceRequest, Runtime, RuntimeEventKind, RuntimeOptions, SourceQueryOptions, TileOptions,
 };
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
 use parking_lot::{Condvar, Mutex};
 
+use crate::display::Wakes;
 use crate::support::still::test_device;
 use crate::support::{result_of, wait};
 
 const SIZE: Size = Size { width: 64, height: 64 };
 
-/// How long a wait for something the test expects may take before the test
-/// fails as hung.
-const DEADLINE: Duration = Duration::from_secs(30);
-
 /// Waits on `changed` until `ready` gives a value for what `state` holds.
-pub(crate) fn wait_until<S, T>(
-    state: &Mutex<S>,
-    changed: &Condvar,
-    what: &str,
-    mut ready: impl FnMut(&mut S) -> Option<T>,
-) -> T {
-    let deadline = Instant::now() + DEADLINE;
+fn wait_until<S, T>(state: &Mutex<S>, changed: &Condvar, mut ready: impl FnMut(&mut S) -> Option<T>) -> T {
     let mut state = state.lock();
     loop {
         if let Some(value) = ready(&mut state) {
             return value;
         }
-        assert!(!changed.wait_until(&mut state, deadline).timed_out(), "waited in vain for {what}");
+        changed.wait(&mut state);
     }
 }
 
@@ -106,7 +95,7 @@ impl Network {
 
     /// Waits until the map has requested `url` `count` times.
     pub(crate) fn wait_for(&self, url: &str, count: usize) {
-        wait_until(&self.seen, &self.changed, &format!("request {count} of {url}"), |(seen, _)| {
+        wait_until(&self.seen, &self.changed, |(seen, _)| {
             (seen.iter().filter(|seen| seen.resource.url == url).count() >= count).then_some(())
         });
     }
@@ -114,7 +103,7 @@ impl Network {
     /// Answers the oldest held request for `url` with `response`, once the
     /// map has made one. Returns what it asked for.
     pub(crate) fn answer(&self, url: &str, response: Response) -> Resource {
-        let (resource, request) = wait_until(&self.seen, &self.changed, &format!("a request of {url}"), |(seen, _)| {
+        let (resource, request) = wait_until(&self.seen, &self.changed, |(seen, _)| {
             let seen = seen.iter_mut().find(|seen| seen.resource.url == url && seen.request.is_some())?;
             Some((seen.resource.clone(), seen.request.take()?))
         });
@@ -139,8 +128,7 @@ pub(crate) struct Host {
     events: Arc<Events>,
     /// How many of the events the test has read.
     read: Mutex<usize>,
-    /// Whether frame results wait.
-    frames: Arc<(Mutex<bool>, Condvar)>,
+    wakes: Wakes,
     /// The map update that shows the test's last command.
     update: AtomicU64,
 }
@@ -169,16 +157,10 @@ impl Host {
         result_of(created).unwrap();
         let update = AtomicU64::new(wait(map.set_style_json(style)).render_update_generation);
         let target = RenderTarget::Offscreen { size: SIZE, device: test_device() };
-        let frames: Arc<(Mutex<bool>, Condvar)> = Arc::default();
-        let woken = Arc::clone(&frames);
-        let frame_wake = Arc::new(move || {
-            *woken.0.lock() = true;
-            woken.1.notify_all();
-        });
-        let (session, attached) =
-            map.attach(target, AttachOptions { frame_wake: Some(frame_wake), ..Default::default() }).unwrap();
+        let wakes = Wakes::default();
+        let (session, attached) = map.attach(target, wakes.options()).unwrap();
         result_of(attached).unwrap();
-        Host { map, session, network, runtime, events, read: Mutex::new(0), frames, update }
+        Host { map, session, network, runtime, events, read: Mutex::new(0), wakes, update }
     }
 
     /// Waits for a command to the map, whose change the next frame shows.
@@ -190,10 +172,7 @@ impl Host {
     /// once the map has reported every event up to the frame's end.
     pub(crate) fn frame(&self) -> FrameResult {
         let frame = loop {
-            self.session.demand_frame(FrameDemand::new(DemandMode::Force, 0)).unwrap();
-            let frame = wait_until(&self.frames.0, &self.frames.1, "a frame", |woken| {
-                std::mem::take(woken).then(|| self.session.drain_frame_results().unwrap().pop()).flatten()
-            });
+            let frame = self.wakes.frame(&self.session, DemandMode::Force);
             assert_eq!(FrameDisposition::Rendered, frame.disposition);
             // A frame can come before the update of a command that returned.
             if frame.map_update_generation >= self.update.load(Ordering::SeqCst) {
@@ -201,7 +180,7 @@ impl Host {
             }
         };
         // Only the test's demands render, and each reports its end last.
-        wait_until(&self.events.events, &self.events.changed, "the frame's end", |events| {
+        wait_until(&self.events.events, &self.events.changed, |events| {
             let ends = events.iter().filter(|event| matches!(event, MapEvent::RenderFrameFinished(_))).count();
             (ends as u64 >= frame.frame_generation).then_some(())
         });
@@ -209,14 +188,17 @@ impl Host {
     }
 
     /// Renders a continuous map until a frame shows everything it needs
-    /// loaded.
+    /// loaded. After a frame that showed it loading, the next waits for the
+    /// map's next update.
     pub(crate) fn settle(&self) {
-        let deadline = Instant::now() + DEADLINE;
-        while {
+        loop {
             let frame = self.frame();
-            frame.mode != RenderMode::Full || frame.needs_repaint
-        } {
-            assert!(Instant::now() < deadline, "the map never loaded");
+            if frame.mode == RenderMode::Full && !frame.needs_repaint {
+                return;
+            }
+            if !frame.needs_repaint {
+                self.wakes.redraw();
+            }
         }
     }
 
@@ -245,9 +227,10 @@ impl Host {
         actions
     }
 
-    /// Waits until the map's style has the data of its source `id`.
+    /// Waits until the map's style has the data of its source `id`. The map
+    /// reports no event when the data of a source of its style arrives, so
+    /// this asks the map until it has it.
     pub(crate) fn wait_for_data(&self, id: &str) {
-        let deadline = Instant::now() + DEADLINE;
         loop {
             let source_id = id.to_owned();
             let described = wait(self.map.with_core(move |map| {
@@ -256,7 +239,6 @@ impl Host {
             if described {
                 return;
             }
-            assert!(Instant::now() < deadline, "waited in vain for the data of source {id}");
             std::thread::yield_now();
         }
     }

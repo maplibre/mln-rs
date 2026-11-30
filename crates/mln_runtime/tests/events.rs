@@ -3,12 +3,13 @@
 // event_generations.c) where it tests the same rules.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use httpmock::MockServer;
 use mln_engine::RendererEvent;
 use mln_engine::map::MapEvent;
-use mln_runtime::{ErrorKind, EventMask, EventSource, EventType, MapOptions, RuntimeEvent, RuntimeEventKind};
+use mln_runtime::{
+    ErrorKind, EventMask, EventSource, EventType, MapOptions, ResourceRequest, RuntimeEvent, RuntimeEventKind,
+};
 use parking_lot::Mutex;
 
 use crate::support::{EMPTY_STYLE, EventLog, map, map_options, runtime, wait, wait_err};
@@ -32,7 +33,7 @@ fn a_command_sends_its_events_before_it_completes() {
         done.lock().push("completed".to_owned());
         tx.send(result).unwrap();
     });
-    rx.recv_timeout(crate::support::TIMEOUT).unwrap().unwrap();
+    rx.recv().unwrap().unwrap();
     let order = order.lock();
     let position = |name: &str| order.iter().position(|entry| entry == name);
     assert!(position("MapLoadingStarted") < position("MapStyleLoaded"), "{order:?}");
@@ -175,21 +176,23 @@ fn a_style_url_loads_and_names_the_style() {
 
 #[test]
 fn a_new_style_load_cancels_the_one_in_progress() {
-    let server = MockServer::start();
-    server.mock(|when, then| {
-        when.method("GET").path("/slow.json");
-        then.status(200).delay(Duration::from_millis(300)).body(EMPTY_STYLE);
-    });
     let runtime = runtime();
+    // The provider holds every request, so a style from a URL loads until
+    // something cancels it.
+    let (held, requests) = std::sync::mpsc::channel();
+    wait(runtime.set_resource_provider(move |request: ResourceRequest| {
+        let _ = held.send(request);
+    }));
     let map = map(&runtime);
-    let slow = map.set_style_url(server.url("/slow.json")).unwrap();
+    let slow = map.set_style_url("custom://held.json").unwrap();
     let fast = map.set_style_json(EMPTY_STYLE).unwrap();
     assert_eq!(ErrorKind::Cancelled, slow.wait().unwrap_err().kind);
     fast.wait().unwrap();
 
-    let pending = map.set_style_url(server.url("/slow.json")).unwrap();
+    let pending = map.set_style_url("custom://held.json").unwrap();
     wait(map.release());
     assert_eq!(ErrorKind::Cancelled, pending.wait().unwrap_err().kind);
+    drop(requests);
 }
 
 #[test]
