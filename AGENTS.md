@@ -85,10 +85,11 @@ A test:
   those are the contract;
 - reads time from a held clock and waits on events, never on the wall clock or a
   sleep: nextest ends a test that hangs (tools/ratchet counts the wall-clock
-  reads left in tests);
+  reads and sleeps left in tests);
 - folds cases that differ only in their inputs into one table;
 - answers to mln-rs's contracts, not to the shape of another renderer's suite:
-  no mocks copied from another codebase, and no names or markers from its tests.
+  no mocks copied from another codebase, and no names or markers from its tests
+  (tools/ratchet counts the traces left).
 
 ## Other targets
 
