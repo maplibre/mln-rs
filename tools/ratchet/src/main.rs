@@ -240,10 +240,19 @@ impl<'a> Source<'a> {
         [panic, borrow]
     }
 
+    /// The clock reads in test code, outside its comments and literals.
     fn clock_count(&self) -> usize {
-        let code: Vec<&str> =
-            self.lines.iter().zip(&self.tests).filter(|(_, test)| **test).map(|(line, _)| code_part(line)).collect();
-        clock::count(&code)
+        let mut within = Within::Code;
+        let code: Vec<String> = self
+            .lines
+            .iter()
+            .zip(&self.tests)
+            .filter_map(|(line, test)| {
+                let code = code_outside_literals(line, &mut within);
+                test.then_some(code)
+            })
+            .collect();
+        clock::count(&code.iter().map(String::as_str).collect::<Vec<_>>())
     }
 
     /// The lines that trace code to the C++ suite, but in a library that

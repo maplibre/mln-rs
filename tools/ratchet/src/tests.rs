@@ -19,6 +19,7 @@ fn counts(path: &str, text: &str, test_file: bool) -> [usize; RULES.len()] {
 fn counts_wall_clock_reads_and_waits_in_tests() {
     let cases = [
         ("let start = Instant::now();", 1),
+        ("assert_eq!(\"start.elapsed()\", name); /* thread::sleep(delay) */", 0),
         ("let now = std::time::SystemTime::now();", 1),
         ("let since = SystemTime::UNIX_EPOCH.elapsed();", 1),
         ("assert!(start.elapsed() < LIMIT); let waited = sent.elapsed().as_secs_f64();", 2),
