@@ -84,11 +84,22 @@ fn subdivide_mesh(
             sources[i as usize] = sources[i as usize].min(source as u32);
         }
     }
+    // A vertex that splitting adds takes a source with an area where it
+    // lies in one: a triangle whose corners lie on a line has no weights
+    // for it.
+    let flat: Vec<bool> = triangles
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|i| subdivider.position(i));
+            (b - a).perp_dot(c - a) == 0.0
+        })
+        .collect();
     let (mut triangles, split_sources) = subdivider.split_triangles(&triangles);
     sources.resize(subdivider.vertices.len(), u32::MAX);
     for (triangle, source) in triangles.iter().zip(split_sources) {
         for &i in triangle {
-            if sources[i as usize] == u32::MAX {
+            let current = sources[i as usize];
+            if current == u32::MAX || (flat[current as usize] && !flat[source as usize]) {
                 sources[i as usize] = source;
             }
         }

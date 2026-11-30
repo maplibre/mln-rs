@@ -405,15 +405,20 @@ fn a_subdivided_rounded_polygon_covers_what_it_does_whole_at_every_distance() {
                 ring(&[(500, 500), (7500, 500), (7500, 4000), (4000, 4000), (4000, 7500), (500, 7500)]),
                 ring(&[(1500, 1500), (1500, 3000), (3000, 3000), (3000, 1500)]),
             ],
-            Some([0.0, 100.0, 400.0, 1000.0, 2000.0]),
+            Some(&[0.0, 100.0, 400.0, 1000.0, 2000.0][..]),
         ),
         // Corners whose arcs are a few units long, which round to fewer
         // places than they have vertices, across a cell's border: too
         // small for the area subdivision covers to hold to its rounding.
         ("short", vec![ring(&[(1018, 1018), (1032, 1018), (1032, 1032), (1018, 1032)])], None),
+        // Corners some of whose triangles round to lines at whole units,
+        // which share vertices with triangles that keep an area: those
+        // vertices still move with their corners. Away from 0, the flat
+        // triangles that subdivision drops leave sub-unit gaps.
+        ("thin", vec![ring(&[(1012, 1012), (1064, 1012), (1064, 1064), (1012, 1064)])], Some(&[0.0][..])),
     ];
     for (name, polygon, area_cuts) in cases {
-        check_subdivided(name, &polygon, area_cuts.as_ref().map(<[f64; 5]>::as_slice));
+        check_subdivided(name, &polygon, area_cuts);
     }
 }
 

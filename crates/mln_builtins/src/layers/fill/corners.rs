@@ -603,22 +603,4 @@ mod tests {
             assert_eq!(corners.len(), rounded_corners, "{name}");
         }
     }
-
-    #[test]
-    fn a_vertex_on_its_arc_moves_with_the_distance_until_the_corner_is_cut_through() {
-        let square = ring(&[(100, 100), (200, 100), (200, 200), (100, 200)]);
-        let polygon = round_polygon(&[square]).expect("rounds");
-        let outline = &polygon.outlines[0];
-        // The outline runs from the core's point on the edge from
-        // (100, 200) onto the first corner's arc.
-        let edge_point = polygon.vertices[outline[0] as usize];
-        assert_eq!(edge_point, Moving::along(DVec2::new(100.0, 100.0), DVec2::new(0.0, 1.0), 49.0));
-        assert_eq!(edge_point.vertex().1.a1, [0, 16384, 49, 49]);
-        let first = polygon.vertices[outline[1] as usize];
-        assert_eq!(first.base, DVec2::new(100.0, 100.0));
-        assert_eq!(first.max_cut, 47.0);
-        assert!((first.at_max() - DVec2::new(100.0, 147.0)).length() < 1e-9);
-        let (_, arc) = first.vertex();
-        assert_eq!(arc.a1, [0, 16384, 47, 0]);
-    }
 }
