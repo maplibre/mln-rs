@@ -352,6 +352,13 @@ jobs:
             mise run ci:test --backend-only --no-coverage "$BACKEND"
           fi
 
+      - name: Dump macOS GL Metal error logs
+        if: ${{ failure() && runner.os == 'macOS' && matrix.backend == 'gl' }}
+        run: |
+          /usr/bin/log show --last 5m --predicate 'process == "render-test" AND (messageType == 16 OR messageType == 17)' --style compact | head -n 80
+          echo "--- MTLCommandBuffer / ANGLE ---"
+          /usr/bin/log show --last 5m --predicate 'eventMessage CONTAINS "MTLCommandBuffer" OR eventMessage CONTAINS "ANGLE"' --style compact | head -n 80
+
       - name: Test the C ABI
         if: >-
           ${{ !cancelled() && (runner.os == 'Linux' || (runner.os == 'macOS' &&
