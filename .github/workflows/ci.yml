@@ -180,6 +180,9 @@ jobs:
         env:
           BACKEND: ${{ matrix.backend }}
           COVERAGE: ${{ matrix.coverage }}
+          # Cap macOS VM render-test workers so cold Metal/MoltenVK/wgpu
+          # shader and device init does not stall past the 60 s per-test limit.
+          MLN_RENDER_TEST_JOBS: ${{ runner.os == 'macOS' && '3' || '0' }}
         run: |
           if [[ "$COVERAGE" == true ]]; then
             mise run ci:test "$BACKEND"
@@ -345,6 +348,9 @@ jobs:
         env:
           BACKEND: ${{ matrix.backend }}
           COVERAGE: ${{ matrix.coverage }}
+          # Cap macOS VM render-test workers so cold Metal/MoltenVK/wgpu
+          # shader and device init does not stall past the 60 s per-test limit.
+          MLN_RENDER_TEST_JOBS: ${{ runner.os == 'macOS' && '3' || '0' }}
         run: |
           if [[ "$COVERAGE" == true ]]; then
             mise run ci:test --backend-only "$BACKEND"
