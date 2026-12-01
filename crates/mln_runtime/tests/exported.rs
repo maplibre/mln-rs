@@ -315,7 +315,10 @@ fn a_resize_that_makes_no_images_fails_the_session() {
 /// A wrap of the host's device offers sync files, D3D12 fences and exports
 /// only through the extensions that the host lists, since Vulkan can't say
 /// which it enabled.
-#[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+#[cfg(all(
+    feature = "vulkan",
+    not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+))]
 #[test]
 fn a_wrapped_device_exports_through_the_extensions_that_the_host_lists() {
     let Some(Device::Vulkan(library)) = device_of(BackendType::Vulkan) else { return };
@@ -481,6 +484,7 @@ mod linux {
             return;
         }
         let raw = library.raw();
+        #[expect(clippy::redundant_clone, reason = "the library outlives the session")]
         let session =
             attach(&map, ring(&[ExportKind::OpaqueFd]), Some(Device::Vulkan(library.clone())), SyncKinds::NONE)
                 .unwrap();
@@ -752,7 +756,8 @@ mod win32 {
         // SAFETY: the frame's live NT handle, which the session keeps, and
         // D3D11 calls of the host's live device.
         unsafe {
-            let texture: ID3D11Texture2D = device.OpenSharedResource1(HANDLE(handle as usize as *mut _)).unwrap();
+            let texture: ID3D11Texture2D =
+                device.OpenSharedResource1(HANDLE(std::ptr::with_exposed_provenance_mut(handle as usize))).unwrap();
             let mut description = D3D11_TEXTURE2D_DESC::default();
             texture.GetDesc(&raw mut description);
             assert_eq!((size.width, size.height), (description.Width, description.Height));
@@ -877,7 +882,12 @@ mod win32 {
             // host's live device.
             unsafe {
                 let mut frames: Option<ID3D11Fence> = None;
-                device.OpenSharedFence(HANDLE(sync.handle as usize as *mut _), &raw mut frames).unwrap();
+                device
+                    .OpenSharedFence(
+                        HANDLE(std::ptr::with_exposed_provenance_mut(sync.handle as usize)),
+                        &raw mut frames,
+                    )
+                    .unwrap();
                 context.Wait(&frames.unwrap(), sync.value).unwrap();
             }
             assert_eq!(BGRA_RED, texture_pixel(&device, &context, &frame));

@@ -120,7 +120,7 @@ fn a_device_names_its_gpu_by_index() {
 /// sync object of its own, of [`SyncingHost::KIND`], and takes the
 /// session's of the same kind.
 #[cfg(any(
-    all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))),
+    all(feature = "vulkan", not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))),
     all(feature = "d3d12", windows),
     all(feature = "metal", target_vendor = "apple", target_arch = "aarch64"),
 ))]
@@ -149,7 +149,7 @@ trait SyncingHost {
 /// The caller holds `device` past the end, so that `host` destroys its
 /// objects before the device goes.
 #[cfg(any(
-    all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))),
+    all(feature = "vulkan", not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))),
     all(feature = "d3d12", windows),
     all(feature = "metal", target_vendor = "apple", target_arch = "aarch64"),
 ))]
@@ -184,7 +184,10 @@ fn a_new_ring_or_a_release_hands_over_the_sync_after_its_frames<H: SyncingHost>(
     wait(session.detach());
 }
 
-#[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+#[cfg(all(
+    feature = "vulkan",
+    not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+))]
 mod vulkan {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -594,6 +597,7 @@ mod vulkan {
         let timeline = host.timeline();
         let runtime = runtime();
         let map = map_of(&runtime, "#ff0000");
+        #[expect(clippy::redundant_clone, reason = "the device outlives the session")]
         let target = RenderTarget::Borrowed { size: SIZE, ring: Host::ring(&images), device: device.clone() };
         let session = attach(&map, target, SyncKinds::of(&[SyncKind::CpuComplete]));
         assert_eq!(FrameDisposition::Rendered, render(&session));
@@ -614,6 +618,7 @@ mod vulkan {
         let timeline = host.timeline();
         let runtime = runtime();
         let map = map_of(&runtime, "#ff0000");
+        #[expect(clippy::redundant_clone, reason = "the device outlives the session")]
         let target = RenderTarget::Borrowed { size: SIZE, ring: Host::ring(&images), device: device.clone() };
         let session = attach(&map, target, SyncKinds::of(&[SyncKind::VulkanTimelineSemaphore]));
 
@@ -684,6 +689,7 @@ mod vulkan {
         let images = [host.image()];
         let runtime = runtime();
         let map = map_of(&runtime, "#ff0000");
+        #[expect(clippy::redundant_clone, reason = "the device outlives the session")]
         let target = RenderTarget::Borrowed { size: SIZE, ring: Host::ring(&images), device: device.clone() };
         let session = attach(&map, target, SyncKinds::of(&[SyncKind::QueueOrder]));
         for _ in 0..3 {
@@ -927,7 +933,11 @@ mod d3d12_ring {
         fn open(&self, handle: u64) -> ID3D12Fence {
             let mut fence: Option<ID3D12Fence> = None;
             // SAFETY: the session's live handle, which the call doesn't take.
-            unsafe { self.device.OpenSharedHandle(HANDLE(handle as usize as *mut _), &raw mut fence) }.unwrap();
+            unsafe {
+                self.device
+                    .OpenSharedHandle(HANDLE(std::ptr::with_exposed_provenance_mut(handle as usize)), &raw mut fence)
+            }
+            .unwrap();
             fence.unwrap()
         }
     }
@@ -1306,7 +1316,8 @@ fn no_frame_is_acquired_while_a_release_of_the_ring_is_on_its_way() {
     let blocked = parking_lot::Mutex::new(blocked);
     let (entered, held) = mpsc::channel();
     let frame_wake: mln_runtime::Wake = Arc::new(move || {
-        if let Ok(unblock) = blocked.lock().try_recv() {
+        let unblock = blocked.lock().try_recv();
+        if let Ok(unblock) = unblock {
             let _ = entered.send(());
             let _ = unblock.recv();
         }
@@ -1452,7 +1463,7 @@ mod gl {
             // SAFETY: the context is current, and EGL gives its functions.
             let gl = unsafe {
                 glow::Context::from_loader_function(|name| {
-                    egl.get_proc_address(name).map_or(std::ptr::null(), |function| function as *const _)
+                    egl.get_proc_address(name).map_or(std::ptr::null(), |function| function as *const std::ffi::c_void)
                 })
             };
             egl.make_current(display, None, None, None).ok()?;
@@ -1568,7 +1579,9 @@ mod gl {
             host.current();
             // SAFETY: the host's context is current; a name that is no
             // longer a fence's is no error.
-            let fence = unsafe { host.gl.is_sync(glow::NativeFence(sync.handle as usize as *mut _)) };
+            let fence = unsafe {
+                host.gl.is_sync(glow::NativeFence(std::ptr::with_exposed_provenance_mut(sync.handle as usize)))
+            };
             host.done();
             fence
         };
@@ -1625,7 +1638,13 @@ mod gl {
             host.current();
             // SAFETY: the session's fence, in the host's share group, which
             // stays valid until the frame goes back.
-            unsafe { host.gl.wait_sync(glow::NativeFence(sync.handle as usize as *mut _), 0, glow::TIMEOUT_IGNORED) };
+            unsafe {
+                host.gl.wait_sync(
+                    glow::NativeFence(std::ptr::with_exposed_provenance_mut(sync.handle as usize)),
+                    0,
+                    glow::TIMEOUT_IGNORED,
+                );
+            }
             host.done();
             assert_eq!(expected, host.read(Some(textures[frame.slot()])));
             frame.release(ConsumerSync::of(GpuSync::of(SyncKind::CpuComplete))).unwrap();

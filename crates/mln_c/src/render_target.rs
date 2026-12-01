@@ -23,10 +23,10 @@ use crate::generated::types::{
     MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE,
     MLN_RENDER_TARGET_KIND_VULKAN_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_VULKAN_SURFACE,
     MLN_RENDER_TARGET_KIND_WAYLAND_SURFACE, MLN_RENDER_TARGET_KIND_WEB_CANVAS,
-    MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_WIN32_WINDOW,
-    MLN_RENDER_TARGET_KIND_XLIB_WINDOW, mln_completion, mln_diagnostic, mln_gpu_device, mln_gpu_sync,
-    mln_logical_extent, mln_logical_size, mln_map, mln_open_gl_context_provider_flags, mln_render_session,
-    mln_render_session_attach_options, mln_render_target, mln_status,
+    MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES,
+    MLN_RENDER_TARGET_KIND_WIN32_WINDOW, MLN_RENDER_TARGET_KIND_XLIB_WINDOW, mln_completion, mln_diagnostic,
+    mln_gpu_device, mln_gpu_sync, mln_logical_extent, mln_logical_size, mln_map, mln_open_gl_context_provider_flags,
+    mln_render_session, mln_render_session_attach_options, mln_render_target, mln_status,
 };
 use crate::{abi, acquired_frame, gpu_device, handles, map, render_session};
 
@@ -66,10 +66,10 @@ enum Target {
         size: Size,
         surface: Surface,
     },
-    /// A ring of the host's textures. The browser build takes none.
+    /// A ring of the host's textures. The browser WebGPU build takes none yet.
     #[cfg_attr(
-        target_family = "wasm",
-        expect(dead_code, reason = "the browser build takes no ring of the host's textures")
+        all(target_family = "wasm", not(feature = "gl")),
+        expect(dead_code, reason = "the browser WebGPU build takes no ring of the host's textures")
     )]
     Borrowed {
         size: Size,
@@ -108,7 +108,7 @@ enum WindowSurface {
     #[cfg(target_env = "ohos")]
     Ohos(NonNull<c_void>),
     /// A `CAMetalLayer`, which the surface retains.
-    #[cfg(target_vendor = "apple")]
+    #[cfg(backend_metal)]
     MetalLayer(NonNull<c_void>),
 }
 
@@ -134,7 +134,7 @@ impl WindowSurface {
             // SAFETY: the caller's contract; the surface keeps its own
             // reference from here on.
             WindowSurface::Ohos(window) => unsafe { OhosWindow::reference(window) }.map(Surface::window),
-            #[cfg(target_vendor = "apple")]
+            #[cfg(backend_metal)]
             // SAFETY: as above.
             WindowSurface::MetalLayer(layer) => Ok(Surface::metal_layer(unsafe { mln_mtl::Layer::from_raw(layer) })),
         }
@@ -145,14 +145,18 @@ impl WindowSurface {
 /// out: until then, textures that a stale handle's call would never use may
 /// be no textures at all.
 #[cfg_attr(
-    target_family = "wasm",
-    expect(dead_code, reason = "the browser build takes no ring of the host's textures")
+    all(target_family = "wasm", not(feature = "gl")),
+    expect(dead_code, reason = "the browser WebGPU build takes no ring of the host's textures")
 )]
 enum PendingRing {
-    /// A ring of Vulkan images or OpenGL textures, which are handles rather
-    /// than objects.
+    /// A ring of Vulkan images or OpenGL/WebGL2 textures, which are handles
+    /// rather than native refcounted objects.
     #[cfg_attr(
-        all(not(target_family = "wasm"), not(any(backend_vulkan, backend_gl))),
+        all(
+            not(any(backend_vulkan, backend_gl)),
+            not(all(target_family = "wasm", feature = "gl")),
+            not(all(target_family = "wasm", not(feature = "gl")))
+        ),
         expect(
             dead_code,
             reason = "builds without Vulkan or OpenGL take only Metal textures or D3D12 resources, which the ring \
@@ -161,7 +165,7 @@ enum PendingRing {
     )]
     Ready(BorrowedRing),
     /// Metal textures, which the ring retains.
-    #[cfg(target_vendor = "apple")]
+    #[cfg(backend_metal)]
     Metal { textures: Vec<NonNull<c_void>>, depth: Vec<NonNull<c_void>>, physical: mln_gfx::Size },
     /// D3D12 resources, which the ring references, and their states.
     #[cfg(backend_d3d12)]
@@ -184,7 +188,7 @@ impl PendingRing {
     unsafe fn into_ring(self) -> BorrowedRing {
         match self {
             PendingRing::Ready(ring) => ring,
-            #[cfg(target_vendor = "apple")]
+            #[cfg(backend_metal)]
             // SAFETY: the caller's contract; the ring keeps its own
             // references from here on.
             PendingRing::Metal { textures, depth, physical } => {
@@ -597,6 +601,9 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
             MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES => {
                 (target.data.open_gl_borrowed_textures.logical_size, "mln_open_gl_borrowed_textures_target")
             }
+            MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES => {
+                (target.data.web_gl_borrowed_textures.logical_size, "mln_web_gl_borrowed_textures_target")
+            }
             MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES => {
                 (target.data.web_gpu_borrowed_textures.logical_size, "mln_web_gpu_borrowed_textures_target")
             }
@@ -742,7 +749,7 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                 if textures.iter().chain(depth).any(|texture| texture.texture.is_null()) {
                     return Err(Error::invalid_argument(format!("{name} textures must not be null")));
                 }
-                #[cfg(target_vendor = "apple")]
+                #[cfg(backend_metal)]
                 {
                     // The loop above turned down null textures.
                     let pointers = |textures: &[crate::generated::types::mln_metal_borrowed_texture]| {
@@ -755,7 +762,7 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     };
                     Target::Borrowed { size, ring }
                 }
-                #[cfg(not(target_vendor = "apple"))]
+                #[cfg(not(backend_metal))]
                 Target::Unsupported("Metal textures are not supported by this build")
             }
             MLN_RENDER_TARGET_KIND_VULKAN_BORROWED_TEXTURES => {
@@ -790,6 +797,62 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                 }
                 #[cfg(not(backend_gl))]
                 Target::Unsupported("OpenGL textures of the host's are not supported by this build")
+            }
+            MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES => {
+                let ring = target.data.web_gl_borrowed_textures;
+                let textures = ring_textures(
+                    ring.textures,
+                    ring.texture_count,
+                    ring.physical_width,
+                    ring.physical_height,
+                    name,
+                    |t| t.texture,
+                )?;
+                let depth = depth_textures(ring.depth_textures, ring.depth_texture_count, textures, name)?;
+                if textures.iter().chain(depth).any(|texture| texture.texture == 0) {
+                    return Err(Error::invalid_argument(format!("{name} textures must not be 0")));
+                }
+                for (index, texture) in depth.iter().enumerate() {
+                    if depth[..index].iter().any(|earlier| earlier.texture == texture.texture) {
+                        return Err(Error::invalid_argument(format!("{name} must name distinct depth textures")));
+                    }
+                }
+                #[cfg(all(target_family = "wasm", feature = "gl"))]
+                {
+                    use wasm_bindgen::JsCast as _;
+                    let resolve = |entries: &[crate::generated::types::mln_web_gl_borrowed_texture], field: &str| {
+                        entries
+                            .iter()
+                            .map(|entry| {
+                                let value = crate::web::required(entry.texture, field)?;
+                                let texture = value.dyn_into::<web_sys::WebGlTexture>().map_err(|_| {
+                                    Error::invalid_argument(format!("{field} must name a WebGLTexture"))
+                                })?;
+                                Ok(mln_gl::WebTexture::new(texture))
+                            })
+                            .collect::<Result<Vec<_>, Error>>()
+                    };
+                    let color = resolve(textures, &field("textures"))?;
+                    for (index, texture) in color.iter().enumerate() {
+                        if color[..index].iter().any(|earlier| earlier == texture) {
+                            return Err(Error::invalid_argument(format!("{name} must name distinct textures")));
+                        }
+                    }
+                    let depth_textures = resolve(depth, &field("depth_textures"))?;
+                    for (index, texture) in depth_textures.iter().enumerate() {
+                        if depth_textures[..index].iter().any(|earlier| earlier == texture) {
+                            return Err(Error::invalid_argument(format!("{name} must name distinct depth textures")));
+                        }
+                    }
+                    let textures = mln_gl::BorrowedTextures {
+                        textures: color,
+                        size: mln_gfx::Size::new(ring.physical_width, ring.physical_height),
+                        depth_textures,
+                    };
+                    Target::Borrowed { size, ring: PendingRing::Ready(BorrowedRing::gl(textures)) }
+                }
+                #[cfg(not(all(target_family = "wasm", feature = "gl")))]
+                Target::Unsupported("WebGL2 textures of the host's are not supported by this build")
             }
             MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES => {
                 let ring = target.data.web_gpu_borrowed_textures;
@@ -959,14 +1022,14 @@ unsafe fn exported_ring(
 
 /// A `CAMetalLayer`'s target, on the platforms that have one.
 fn metal_layer(size: Size, layer: NonNull<c_void>) -> Target {
-    #[cfg(target_vendor = "apple")]
+    #[cfg(backend_metal)]
     {
         Target::Surface { size, kind: SurfaceType::MetalLayer, surface: WindowSurface::MetalLayer(layer) }
     }
-    #[cfg(not(target_vendor = "apple"))]
+    #[cfg(not(backend_metal))]
     {
         let _ = (size, layer);
-        Target::Unsupported("this platform has no Metal layers")
+        Target::Unsupported("this build has no Metal layers")
     }
 }
 
@@ -1261,9 +1324,9 @@ mod tests {
             let data = mln_render_target_data { metal_layer: mln_metal_layer_target { logical_size, layer } };
             target(MLN_RENDER_TARGET_KIND_METAL_LAYER, data)
         };
-        #[cfg(target_vendor = "apple")]
+        #[cfg(backend_metal)]
         assert!(matches!(read(&metal(fake), None), Ok(Target::Surface { kind: SurfaceType::MetalLayer, .. })));
-        #[cfg(not(target_vendor = "apple"))]
+        #[cfg(not(backend_metal))]
         assert!(matches!(read(&metal(fake), None), Ok(Target::Unsupported(_))));
         assert_eq!(read(&metal(core::ptr::null_mut()), None).err(), Some(MLN_STATUS_INVALID_ARGUMENT));
 
@@ -1280,9 +1343,9 @@ mod tests {
         };
         let data = mln_render_target_data { metal_borrowed_textures: ring };
         let ring = target(MLN_RENDER_TARGET_KIND_METAL_BORROWED_TEXTURES, data);
-        #[cfg(target_vendor = "apple")]
+        #[cfg(backend_metal)]
         assert!(matches!(read(&ring, None), Ok(Target::Borrowed { .. })));
-        #[cfg(not(target_vendor = "apple"))]
+        #[cfg(not(backend_metal))]
         assert!(matches!(read(&ring, None), Ok(Target::Unsupported(_))));
 
         // OpenHarmony takes only its own windows: see the OpenHarmony test.

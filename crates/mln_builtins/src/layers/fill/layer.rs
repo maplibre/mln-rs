@@ -16,16 +16,19 @@ use mln_gfx::shaders::program::Program;
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMode};
 use mln_style::color::Color;
 use mln_style::constants::TILE_SIZE_D;
+use mln_style::expression::Dependency;
 use mln_style::layers::Fill;
 use mln_style::layers::fill_layer_properties::FillPaintProperties;
 use mln_style::types::{AlignmentType, TranslateAnchorType};
 
 use crate::layers::atlas_binding::AtlasBinding;
 use crate::layers::fill::bucket::{FillBinders, FillLayoutVertex};
+use crate::layers::fill::corners::FillArcVertex;
 use crate::layers::fill::programs;
 use crate::layers::fill::ubo::{
     FillDrawableUBO, FillEvaluatedPropsUBO, FillOutlineDrawableUBO, FillPatternDrawableUBO, FillPatternTilePropsUBO,
 };
+use crate::layers::fill_extrusion::bucket::tile_units_per_meter;
 use crate::layers::pattern_layout::{FillLayoutSpec, PatternLayout};
 use crate::layers::quads::{positions, pulled_quads_ranges};
 use crate::layers::segments::SegmentBase;
@@ -51,7 +54,8 @@ const IMAGE_SLOT: usize = programs::FILL_PATTERN.texture_slot("image");
 /// draws the quads without instances, four vertices a segment without
 /// attributes: the shader reads the segment's ends and paint values from the
 /// buffers the instances would, by the vertex's index. A layer with a
-/// pattern draws instances there too.
+/// pattern, and a bucket whose fills round their corners, draw instances
+/// there too.
 const LINE_WIDTH: f32 = 2.0;
 
 /// Whether the layer draws the outlines as quads, which read the buckets'
@@ -73,11 +77,12 @@ enum Outlines {
 }
 
 impl Outlines {
-    /// How the outlines of a layer draw on `res`'s device.
-    fn of(res: &Resources<'_>, pattern: bool) -> Outlines {
+    /// How the outlines of a layer draw on `res`'s device, with a `pattern`
+    /// or not, of a bucket whose fills round their corners or not.
+    fn of(res: &Resources<'_>, pattern: bool, rounds_corners: bool) -> Outlines {
         if !draws_outline_quads(res.caps()) {
             Outlines::Lines
-        } else if res.caps().binds_vertex_buffers && !pattern {
+        } else if res.caps().binds_vertex_buffers && !pattern && !rounds_corners {
             Outlines::Pulled
         } else {
             Outlines::Instanced
@@ -90,7 +95,10 @@ impl Outlines {
 /// (`FillOutlineDrawableUBO::paint_layout`).
 pub(crate) fn outline_paint_layout(paint: Option<&VertexBinding>) -> u32 {
     let (color, opacity) = ("outline_color", "opacity");
-    let attribute = |name: &str| paint.and_then(|paint| paint.attribute(name));
+    let attribute = |name: &str| {
+        let paint = paint?;
+        paint.attribute(name)
+    };
     let words = |bytes: u32| (bytes / 4) & 0xff;
     let offset = |name: &str| attribute(name).map_or(0, |attribute| words(attribute.offset));
     let reads = [color, opacity].into_iter().any(|name| attribute(name).is_some());
@@ -104,6 +112,13 @@ const OUTLINE_POS: &[VertexAttribute] =
     &[VertexAttribute { name: "outline_pos", format: AttributeDataType::Short2, offset: 0 }];
 const OUTLINE_END: &[VertexAttribute] =
     &[VertexAttribute { name: "outline_end", format: AttributeDataType::Short2, offset: 0 }];
+
+/// The attributes of how an instanced outline's ends move with the corner
+/// distance, which read the bucket's arcs.
+const OUTLINE_POS_ARC: &[VertexAttribute] =
+    &[VertexAttribute { name: "outline_pos_arc", format: AttributeDataType::Short4, offset: 0 }];
+const OUTLINE_END_ARC: &[VertexAttribute] =
+    &[VertexAttribute { name: "outline_end_arc", format: AttributeDataType::Short4, offset: 0 }];
 
 /// The pass the layer's draws draw in.
 const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;
@@ -251,12 +266,21 @@ impl TileBuilder<'_> {
         let buffer = &binders.interleaved_vertex_buffer;
         let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
         let paint_attributes = binders.paint(evaluated, paint.as_ref());
-        let uniforms = paint_attributes.uniforms;
+        let mut uniforms = paint_attributes.uniforms;
+        if !bucket.rounds_corners {
+            // The variant that reads the arcs "from their uniforms" binds
+            // none, and leaves the vertices where they are.
+            for arcs in ["arc", "outline_pos_arc", "outline_end_arc"] {
+                uniforms.insert(arcs);
+            }
+        }
 
         let fill_vertex_count = bucket.vertices.len();
+        let arcs = bucket.rounds_corners.then(|| bucket_vertices(geometry, &bucket.arcs)).flatten();
         let vertices: Vec<VertexBinding> = bucket_vertices(geometry, &bucket.vertices)
             .map(|vertices| VertexBinding::of::<FillLayoutVertex>(&vertices))
             .into_iter()
+            .chain(arcs.as_ref().map(VertexBinding::of::<FillArcVertex>))
             .chain(paint_attributes.vertices.clone())
             .collect();
 
@@ -345,6 +369,16 @@ impl TileBuilder<'_> {
                         instances.push(VertexBinding::new(&ends, stride, attributes));
                     }
                 }
+                if bucket.rounds_corners {
+                    let stride = size_of::<FillArcVertex>() as u32;
+                    for (attributes, arcs) in
+                        [(OUTLINE_POS_ARC, &bucket.arcs), (OUTLINE_END_ARC, &bucket.outline_end_arcs)]
+                    {
+                        if let Some(arcs) = bucket_vertices(geometry, arcs) {
+                            instances.push(VertexBinding::new(&arcs, stride, attributes));
+                        }
+                    }
+                }
                 let quad_geometry = FillGeometry {
                     vertices: vec![quad.vertices.clone()],
                     vertex_count: quad.vertex_count,
@@ -427,6 +461,10 @@ impl RenderFillLayer {
         let evaluated = &layer.paint;
         let zoom = frame.view.zoom() as f32;
         let tile_id = tile.draw_id().to_unwrapped();
+        // The tile's units are of its own latitude's meters. An expression
+        // can evaluate below the property's minimum of 0.
+        let corner_distance = (f64::from(evaluated.fill_rounded_corner_distance.uniform().max(0.0))
+            * tile_units_per_meter(&tile_id.canonical)) as f32;
 
         let projection = tile_projection(
             &tile_id,
@@ -447,14 +485,14 @@ impl RenderFillLayer {
                     outline_color_t: binders.fill_outline_color.interpolation_factor(zoom),
                     opacity_t: binders.fill_opacity.interpolation_factor(zoom),
                     paint_layout: draw.paint_layout.unwrap_or(0),
-                    pad2: 0.0,
+                    corner_distance,
                 })
             } else {
                 FillBlocks::Fill(FillDrawableUBO {
                     matrix,
                     color_t: binders.fill_color.interpolation_factor(zoom),
                     opacity_t: binders.fill_opacity.interpolation_factor(zoom),
-                    pad1: 0.0,
+                    corner_distance,
                     pad2: 0.0,
                 })
             };
@@ -482,7 +520,7 @@ impl RenderFillLayer {
             pattern_to_t: binders.fill_pattern.interpolation_factor(zoom).0,
             opacity_t: binders.fill_opacity.interpolation_factor(zoom),
             color_t: binders.fill_color.interpolation_factor(zoom),
-            pad1: 0.0,
+            corner_distance,
             pad2: 0.0,
             pad3: 0.0,
         };
@@ -563,9 +601,17 @@ impl Layer for RenderFillLayer {
         } else {
             Evaluation::NONE
         };
-        let drapes_by_bearing = *evaluated.fill_translate_anchor.uniform() == TranslateAnchorType::Viewport
+        let drapes_by_bearing = shows
+            && *evaluated.fill_translate_anchor.uniform() == TranslateAnchorType::Viewport
             && *evaluated.fill_translate.uniform() != [0.0, 0.0];
-        Evaluation { drapes_by_bearing, ..evaluation }
+        let drapes_by_zoom = shows
+            && (!cx.values.unevaluated.fill_pattern.is_undefined()
+                || *evaluated.fill_translate.uniform() != [0.0, 0.0]
+                || (evaluated.fill_color.dependencies()
+                    | evaluated.fill_outline_color.dependencies()
+                    | evaluated.fill_opacity.dependencies())
+                .intersects(Dependency::ZOOM));
+        Evaluation { drapes_by_bearing, drapes_by_zoom, ..evaluation }
     }
 
     /// The draws of a tile's fill and outline, if its bucket has any to
@@ -580,7 +626,7 @@ impl Layer for RenderFillLayer {
         let render_data = tile.data_for_pass(RENDER_PASS)?;
         let binders = render_data.bucket.paint_property_binders.get(&cx.base.style.base().id)?;
         let pattern = !cx.values.unevaluated.fill_pattern.is_undefined();
-        let outlines = Outlines::of(&cx.res, pattern);
+        let outlines = Outlines::of(&cx.res, pattern, render_data.bucket.rounds_corners);
         // The outlines draw as lines, or as quads on a device that draws no
         // `LINE_WIDTH` lines and rasterizes on the GPU.
         let (fill_program, outline_program) = match (pattern, outlines) {

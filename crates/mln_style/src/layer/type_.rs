@@ -108,7 +108,7 @@ pub trait PaintSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send 
 pub struct NoProperties;
 
 impl Wire for NoProperties {
-    fn write(&self, _w: &mut Writer) {}
+    fn write(&self, _w: &mut Writer<'_>) {}
 
     fn read(_r: &mut Reader<'_>) -> Option<Self> {
         Some(NoProperties)
@@ -189,6 +189,20 @@ pub trait StyleLayerType: Sized + Send + Sync + 'static {
     /// `overridable` paint properties.
     fn has_section_overrides(_style: &LayerStyle<Self>) -> bool {
         false
+    }
+
+    /// Whether going from `a` to `b` changes a paint property that the
+    /// type's buckets are laid out with, besides the data-driven values
+    /// that the property table says they are.
+    fn paint_lays_out(_a: &LayerStyle<Self>, _b: &LayerStyle<Self>) -> bool {
+        false
+    }
+
+    /// The global-state keys of the paint properties that the type's buckets
+    /// are laid out with, as [`paint_lays_out`](Self::paint_lays_out) counts
+    /// them: a change of one of their values lays the layer out again.
+    fn paint_layout_global_state_refs(_style: &LayerStyle<Self>) -> Option<&VecSet<String>> {
+        None
     }
 
     /// The layout property that raises the layer's content above the
@@ -385,7 +399,7 @@ pub trait ErasedLayerStyle: Any + Send + Sync {
     fn copy_without_paint(&self, id: &str) -> Arc<dyn ErasedLayerStyle>;
 
     /// Writes the value for its type's [`ErasedStyleLayerType::read_style`].
-    fn write(&self, w: &mut Writer);
+    fn write(&self, w: &mut Writer<'_>);
 }
 
 impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
@@ -402,12 +416,17 @@ impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
     }
 
     fn layout_dependencies(&self) -> Dependency {
-        self.layout.dependencies() | self.base.filter_dependencies()
+        let paint =
+            if T::paint_layout_global_state_refs(self).is_some() { Dependency::GLOBAL_STATE } else { Dependency::NONE };
+        self.layout.dependencies() | self.base.filter_dependencies() | paint
     }
 
     fn collect_layout_global_state_refs(&self, refs: &mut VecSet<String>) {
         self.layout.collect_global_state_refs(refs);
         self.base.collect_filter_global_state_refs(refs);
+        if let Some(paint) = T::paint_layout_global_state_refs(self) {
+            refs.extend(paint.iter().cloned());
+        }
     }
 
     fn populate_font_stack(&self, out: &mut VecSet<FontStack>) {
@@ -437,7 +456,7 @@ impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
         Arc::new(copy)
     }
 
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         Wire::write(self, w);
     }
 }
@@ -446,7 +465,8 @@ fn layout_difference<T: StyleLayerType>(a: &LayerStyle<T>, b: &LayerStyle<T>) ->
     T::INFO.source == SourceKind::Geometry
         && (a.base.filter != b.base.filter
             || a.base.visibility != b.base.visibility
-            || table::layout_properties_differ(a, b, T::has_section_overrides(a)))
+            || table::layout_properties_differ(a, b, T::has_section_overrides(a))
+            || T::paint_lays_out(a, b))
 }
 
 /// A layer type, whichever it is.

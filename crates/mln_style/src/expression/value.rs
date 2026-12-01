@@ -52,7 +52,7 @@ mod no_collator {
 
     use crate::expression::locale::collator::Collator;
 
-    pub(super) fn write(_: &Collator, w: &mut mln_wire::Writer) {
+    pub(super) fn write(_: &Collator, w: &mut mln_wire::Writer<'_>) {
         w.fail("a collator value doesn't cross".to_owned());
     }
 
@@ -618,7 +618,8 @@ impl<T: ValueConverter, const N: usize> ValueConverter for [T; N] {
                     return None;
                 }
                 let items: Option<Vec<T>> = v.iter().map(T::from_expression_value).collect();
-                items.and_then(|items| items.try_into().ok())
+                let items = items?;
+                items.try_into().ok()
             }
             _ => None,
         }

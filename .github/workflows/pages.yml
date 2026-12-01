@@ -28,6 +28,7 @@ env:
 
 jobs:
   build:
+    name: build
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 30
     permissions:
@@ -39,7 +40,7 @@ jobs:
 
       # No Rust cache: a cache entry that another job saved could end up in
       # the published page.
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           rust-cache: "false"
 
@@ -51,6 +52,7 @@ jobs:
           path: examples/web/dist
 
   deploy:
+    name: deploy
     needs: build
     runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 15

@@ -585,8 +585,7 @@ impl VulkanGpu {
 
         let properties = shared.properties();
         let limits = &properties.limits;
-        let line_widths = (shared.enabled_features().wide_lines == vk::TRUE)
-            .then(|| (limits.line_width_range[0], limits.line_width_range[1]));
+        let line_widths = (shared.enabled_features().wide_lines == vk::TRUE).then(|| limits.line_width_range.into());
         let caps = Caps {
             buffer_offset_alignment: limits
                 .min_uniform_buffer_offset_alignment
@@ -2368,7 +2367,7 @@ impl Gpu for VulkanGpu {
         Ok(())
     }
 
-    fn create_sampler(&mut self, state: &SamplerState) -> Result<SamplerId, GpuError> {
+    fn create_sampler(&mut self, state: SamplerState) -> Result<SamplerId, GpuError> {
         let filter = match state.filter {
             TextureFilterType::Linear => vk::Filter::LINEAR,
             TextureFilterType::Nearest => vk::Filter::NEAREST,

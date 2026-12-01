@@ -283,6 +283,12 @@ pub struct BuildCx<'a, T: StyleLayerType> {
 }
 
 impl<'a, T: StyleLayerType> BuildCx<'a, T> {
+    /// The layers of the group, its leader first.
+    #[must_use]
+    pub fn layers(&self) -> &'a [Arc<EvaluatedLayer<T>>] {
+        self.layers
+    }
+
     /// The group's layers by id, the first of each id kept.
     #[must_use]
     pub fn layers_by_id(&self) -> VecMap<String, Arc<EvaluatedLayer<T>>> {
@@ -312,6 +318,12 @@ impl<'a, T: StyleLayerType> BuildCx<'a, T> {
     #[must_use]
     pub(crate) fn zoom(&self) -> f32 {
         f32::from(self.parameters.tile_id.overscaled_z)
+    }
+
+    /// The style's global state, which `global-state` expressions read.
+    #[must_use]
+    pub fn global_state(&self) -> Option<&'a Arc<GlobalStateMap>> {
+        self.parameters.global_state.as_ref()
     }
 
     /// How the map renders.

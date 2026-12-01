@@ -1,10 +1,7 @@
 //! Momentum: the glides that carry a gesture on, how they decay, settle
 //! and give way, and the plans they follow.
 
-use std::time::Duration;
-
 use approx::assert_abs_diff_eq;
-use mln_style::geo::WrapMode;
 
 use super::*;
 use crate::camera::MomentumSnap;
@@ -72,6 +69,40 @@ fn momentum_pans_its_distance_on_screen() {
     assert_abs_diff_eq!(point.x, 500.0 + distance * 1200.0 / 1300.0, epsilon = 1e-6);
     assert_abs_diff_eq!(point.y, 500.0 - distance * 500.0 / 1300.0, epsilon = 1e-6);
     assert!(!transform.in_transition());
+}
+
+#[test]
+fn momentum_pan_at_extreme_pitch_caps_vertical_speed() {
+    let glide_world_px = |velocity: ScreenCoordinate| {
+        let mut transform = sized(800, 600);
+        limit(&mut transform, |limits| limits.max_pitch = 85.0_f64.to_radians()).unwrap();
+        transform.jump_to(&CameraOptions {
+            center: Some(ll(30.0, 20.0)),
+            zoom: Some(12.0),
+            pitch: Some(85.0),
+            ..Default::default()
+        });
+        let before =
+            transform.view().world().project(&transform.view().center(WrapMode::Unwrapped), transform.view().scale());
+        let momentum = panning(velocity, MomentumDecay::DEFAULT);
+        let start = start_clock(&mut transform);
+        transform.start_momentum(&momentum, &AnimationOptions::default());
+        transform.update_transitions(Some(start + Duration::from_secs(3)));
+        assert!(!transform.in_transition());
+        let after =
+            transform.view().world().project(&transform.view().center(WrapMode::Unwrapped), transform.view().scale());
+        (after.x - before.x, after.y - before.y)
+    };
+
+    let rate = friction_rate(Duration::from_millis(140));
+    let screen_distance = (1000.0 - 1.0) / rate;
+    let (vdx, vdy) = glide_world_px(sc(0.0, -1000.0));
+    assert_abs_diff_eq!(vdx, 0.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(vdy, screen_distance * 3.0, epsilon = 1e-2);
+
+    let (hdx, hdy) = glide_world_px(sc(1000.0, 0.0));
+    assert_abs_diff_eq!(-hdx, screen_distance, epsilon = 1e-2);
+    assert_abs_diff_eq!(hdy, 0.0, epsilon = 1e-6);
 }
 
 // Momentum pans the globe as a drag around the view center does, and its

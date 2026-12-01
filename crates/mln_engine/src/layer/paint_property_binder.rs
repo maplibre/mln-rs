@@ -547,6 +547,7 @@ impl CrossFadedPaintPropertyBinder<Image> {
 
     /// The zoom interpolation factors, always (0, 0) for pattern binders.
     #[must_use]
+    #[expect(clippy::unused_self, reason = "the call of every binder, which the others' factors read")]
     pub fn interpolation_factor(&self, _current_zoom: f32) -> (f32, f32) {
         (0.0, 0.0)
     }
@@ -811,7 +812,7 @@ impl<P> LayerBinders<P> {
     }
 
     /// Each layer's id and binders, to change.
-    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (&str, &mut P)> {
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&str, &mut P)> {
         self.layers.iter_mut().map(|(id, binders)| (id.as_str(), binders))
     }
 }

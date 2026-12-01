@@ -96,7 +96,7 @@ fn assert_watertight(r: &SubdividedPolygon, clipped_at_zoom_zero: bool) {
 
     // A T-junction is a boundary edge with a vertex strictly inside it.
     for (edge, _) in edges.iter().filter(|(_, count)| **count == 1) {
-        let [a, b] = [edge.0, edge.1].map(|i| r.vertices[i as usize]).map(|v| (f64::from(v.x), f64::from(v.y)));
+        let [a, b] = <[_; 2]>::from(*edge).map(|i| r.vertices[i as usize]).map(|v| (f64::from(v.x), f64::from(v.y)));
         for (v, vertex) in r.vertices.iter().enumerate() {
             if v == edge.0 as usize || v == edge.1 as usize {
                 continue;
@@ -201,7 +201,7 @@ fn border_strips_go_only_where_the_fill_ends_on_a_border_with_a_neighbor() {
         (CanonicalTileID::new(1, 0, 0), full.clone(), [false, true, true, true]),
         (CanonicalTileID::new(1, 1, 1), full.clone(), [true, false, true, true]),
         // The zoom 0 tile's sides are the poles and the antimeridian.
-        (CanonicalTileID::new(0, 0, 0), full.clone(), [false; 4]),
+        (CanonicalTileID::new(0, 0, 0), full, [false; 4]),
     ] {
         let mut result = subdivide(&polygon, tile, 4);
         add_tile_border_strips(&mut result, &tile, TILE_BORDER_STRIP_WIDTH);

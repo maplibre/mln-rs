@@ -57,7 +57,7 @@ use std::sync::Arc;
 pub(crate) use cover::{ElevationRanges, TerrainCover};
 #[cfg(test)]
 pub(crate) use cover::{REMEMBERED_RANGES, TerrainTile};
-pub(crate) use drapes::Drapes;
+pub(crate) use drapes::{DrapeRepaint, Drapes};
 pub use elevation::{TerrainElevation, TileGround};
 pub(crate) use fog::terrain_fog;
 pub use ground::{FrameGround, GroundHeights, StandingDraw, height_binding, point_center};
@@ -405,6 +405,11 @@ impl RenderTerrain {
     ) {
         let cover = self.cover.as_ref().zip(self.dems.as_ref());
         self.draws.update(gpu, parameters, cover, (self.surface, fog), (&self.drapes, stacks), (depth_first, ground));
+    }
+
+    /// Follow-up repaint needed for any deferred drapes from the last frame.
+    pub(crate) fn drape_repaint(&self) -> DrapeRepaint {
+        self.drapes.repaint()
     }
 
     /// Makes the drapes that show the buckets in `changed`, which changed,

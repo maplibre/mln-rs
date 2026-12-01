@@ -308,7 +308,7 @@ impl Layer for RenderHillshadeLayer {
         } else {
             Evaluation::NONE
         };
-        Evaluation { drapes_by_bearing: lit_by_bearing(evaluated), ..evaluation }
+        Evaluation { drapes_by_bearing: lit_by_bearing(evaluated), drapes_by_zoom: false, ..evaluation }
     }
 
     /// The draw that shades the slopes of a tile's DEM, with the DEM's
@@ -557,7 +557,6 @@ impl RenderHillshadeLayer {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
 
     use approx::assert_abs_diff_eq;
     use mln_style::crs::Crs;

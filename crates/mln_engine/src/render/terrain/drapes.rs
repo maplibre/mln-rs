@@ -44,13 +44,16 @@
 //! [`TerrainOptions::drape_memory_limit`]: crate::map::TerrainOptions::drape_memory_limit
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, TargetFormats, TextureFormat};
 use mln_gfx::shaders::layer_ubo::GlobalPaintParamsUBO;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{Rgba, Size};
+use mln_style::expression::GlobalStateMap;
 use mln_style::layer::ErasedLayerStyle;
+use mln_style::time::Instant;
 use smallvec::SmallVec;
 
 use super::TerrainCover;
@@ -75,6 +78,86 @@ const COLOR: TextureFormat = TextureFormat::Rgba8Unorm;
 const DEPTH_STENCIL: TextureFormat = TextureFormat::Depth24PlusStencil8;
 /// The most samples the terrain takes of a drape along a pixel's footprint.
 const MAX_ANISOTROPY: u8 = 16;
+/// How far the map's zoom may drift from a drape's last drawn zoom while
+/// actively zooming before the drape redraws; once zoom stops changing, a
+/// follow-up frame refines any deferred drapes to the exact zoom.
+const ZOOM_DRAPE_STEP: f64 = 0.5;
+/// How long zoom may remain unchanged during ongoing camera motion before
+/// zoom-deferred drapes treat zoom as settled and refine. Keeps input gaps
+/// (e.g. a display refreshing faster than input events arrive) from flushing
+/// all deferred drapes mid-motion while still refining when motion pauses.
+const ZOOM_SETTLE_DELAY: Duration = Duration::from_millis(100);
+/// Maximum number of staggerable drapes (already-textured stale drapes during
+/// motion/refinement, and brand-new child drapes backed by a retired ancestor
+/// stand-in) to render in one frame, nearest-tile-first.
+const MAX_DRAPES_PER_FRAME: usize = 2;
+
+/// Follow-up repaint requested by deferred drapes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DrapeRepaint {
+    #[default]
+    None,
+    /// Staggered drapes are queued behind the per-frame budget and should
+    /// continue draining on the very next frame.
+    Immediate,
+    /// Zoom-deferred drapes are waiting for zoom to settle before refining.
+    At(Instant),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct CameraStamp {
+    zoom: f64,
+    angle: f64,
+    pitch: f64,
+    center: [f64; 2],
+}
+
+impl CameraStamp {
+    fn of(view: &View) -> Self {
+        let center = view.center(mln_style::geo::WrapMode::Unwrapped);
+        CameraStamp {
+            zoom: view.zoom(),
+            angle: view.angle(),
+            pitch: view.pitch(),
+            center: [center.latitude(), center.longitude()],
+        }
+    }
+}
+
+const IDENTITY_DRAPE_COORDS: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
+
+/// UV transform `[scale, offset_x, offset_y, 0.0]` mapping `child`'s `[0, 1]`
+/// tile UVs into `parent`'s drape texture when `child` is a strict descendant
+/// of `parent` (in the same world copy on Mercator, or any copy on the globe).
+fn ancestor_drape_coords(child: OverscaledTileID, parent: OverscaledTileID, globe: bool) -> Option<[f32; 4]> {
+    if (!globe && child.wrap != parent.wrap) || child.canonical.z <= parent.canonical.z {
+        return None;
+    }
+    if !child.canonical.is_child_of(&parent.canonical) {
+        return None;
+    }
+    let dz = child.canonical.z - parent.canonical.z;
+    let factor = 1u32.checked_shl(u32::from(dz))?;
+    let scale = 1.0 / factor as f32;
+    let offset_x = (child.canonical.x - (parent.canonical.x << dz)) as f32 * scale;
+    let offset_y = (child.canonical.y - (parent.canonical.y << dz)) as f32 * scale;
+    Some([scale, offset_x, offset_y, 0.0])
+}
+
+/// Squared distance in normalized world coordinates from `center` to `tile`'s
+/// center, putting mixed-LOD zooms and wrapped copies in a common coordinate
+/// space so the redraw budget always prefers nearer tiles.
+fn tile_distance_sq(tile: OverscaledTileID, center: (f64, f64), globe: bool) -> f64 {
+    let tiles = f64::from(1u32 << tile.canonical.z);
+    let tx = f64::from(tile.wrap) + (f64::from(tile.canonical.x) + 0.5) / tiles;
+    let ty = (f64::from(tile.canonical.y) + 0.5) / tiles;
+    let mut dx = tx - center.0;
+    if globe {
+        dx = (dx + 0.5).rem_euclid(1.0) - 0.5;
+    }
+    let dy = ty - center.1;
+    dx * dx + dy * dy
+}
 
 /// The most texels a side of the drapes of terrain tiles of `tile_size`
 /// pixels, on a device whose textures have at most `max_texture_size`
@@ -135,17 +218,19 @@ struct DrapeLayer {
     draws: Draws,
 }
 
-/// What a draped layer draws a drape with: its values, which it evaluates
-/// again for a new style too.
+/// What a draped layer draws a drape with: its style, evaluated values, and
+/// passes.
 struct LayerKey {
+    style: Arc<dyn ErasedLayerStyle>,
     evaluated: Arc<dyn ErasedEvaluatedLayer>,
+    passes: RenderPass,
     /// The number of the layer's tiles among the key's.
     tiles: usize,
 }
 
 /// What a drape's layers draw it from, but for its side: their values,
-/// what they draw of their tiles, the global paint values their draws read,
-/// which hold the map's zoom, and the map's bearing if a layer draws by it.
+/// what they draw of their tiles, the global paint values their draws read
+/// if a layer draws by zoom, and the map's bearing if a layer draws by it.
 /// A drape drawn from the same at the same side would get the same texels.
 ///
 /// The images of the style, and the feature state of the tiles' buckets,
@@ -157,20 +242,49 @@ struct DrapeKey {
     layers: Vec<LayerKey>,
     /// The layers' tiles, each layer's after the one before's.
     tiles: Vec<TileStamp>,
-    /// The global paint values of the drape's draws, without its side.
-    paint: GlobalPaintParamsUBO,
+    /// The style's global state when keyed, so a state edit while zooming
+    /// never defers.
+    global_state: Option<Arc<GlobalStateMap>>,
+    /// The global paint values of the drape's draws, without its side, or
+    /// `None` when no layer in the stack draws by zoom.
+    paint: Option<GlobalPaintParamsUBO>,
+    /// The map zoom when keyed; ignored by [`same`](Self::same), used by
+    /// [`same_except_zoom`](Self::same_except_zoom) to bound zoom drift while
+    /// actively zooming.
+    zoom: f64,
     /// The map's bearing, which a layer draws by, or `None`.
     bearing: Option<f64>,
+    /// Whether the terrain surface shades this stack's drapes (slopes rather
+    /// than shaded colors).
+    lit: bool,
+    /// Whether any layer in this stack had an active paint transition when
+    /// keyed.
+    has_transition: bool,
 }
 
 impl DrapeKey {
+    fn same_global_state(&self, drawn: &DrapeKey) -> bool {
+        match (&self.global_state, &drawn.global_state) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     /// Whether a drape drawn from `drawn` holds what this key would draw:
-    /// the same layers' values, from the same tiles, with the same global
-    /// paint values, and at the same bearing if a layer draws by it.
+    /// the same layers' values, from the same tiles, with the same lighting
+    /// mode, the same global paint values if a layer draws by zoom, and at
+    /// the same bearing if a layer draws by it.
     fn same(&self, drawn: &DrapeKey) -> bool {
-        self.tiles == drawn.tiles
+        let same_paint = match (&self.paint, &drawn.paint) {
+            (Some(a), Some(b)) => bytemuck::bytes_of(a) == bytemuck::bytes_of(b),
+            (None, None) => true,
+            _ => false,
+        };
+        self.lit == drawn.lit
+            && self.tiles == drawn.tiles
             && self.bearing == drawn.bearing
-            && bytemuck::bytes_of(&self.paint) == bytemuck::bytes_of(&drawn.paint)
+            && same_paint
             && self.layers.len() == drawn.layers.len()
             && self
                 .layers
@@ -179,10 +293,61 @@ impl DrapeKey {
                 .all(|(layer, drawn)| Arc::ptr_eq(&layer.evaluated, &drawn.evaluated) && layer.tiles == drawn.tiles)
     }
 
+    /// Whether `drawn` has the same stack structure (lighting mode, bearing,
+    /// global state, layer styles, render passes, non-zoom paint parameters,
+    /// and no transitions on either key).
+    fn can_stand_in(&self, drawn: &DrapeKey) -> bool {
+        let same_non_zoom_paint = match (&self.paint, &drawn.paint) {
+            (Some(a), Some(b)) => {
+                a.aspect_ratio.to_bits() == b.aspect_ratio.to_bits()
+                    && a.pixel_ratio.to_bits() == b.pixel_ratio.to_bits()
+                    && a.camera_to_center_distance.to_bits() == b.camera_to_center_distance.to_bits()
+                    && a.symbol_fade_change.to_bits() == b.symbol_fade_change.to_bits()
+                    && a.shows_horizon == b.shows_horizon
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        self.lit == drawn.lit
+            && !self.has_transition
+            && !drawn.has_transition
+            && self.bearing == drawn.bearing
+            && self.same_global_state(drawn)
+            && same_non_zoom_paint
+            && self.layers.len() == drawn.layers.len()
+            && self
+                .layers
+                .iter()
+                .zip(&drawn.layers)
+                .all(|(layer, drawn)| Arc::ptr_eq(&layer.style, &drawn.style) && layer.passes == drawn.passes)
+    }
+
+    /// Whether a drape drawn from `drawn` differs only by a zoom change within
+    /// [`ZOOM_DRAPE_STEP`].
+    fn same_except_zoom(&self, drawn: &DrapeKey) -> bool {
+        (self.zoom - drawn.zoom).abs() < ZOOM_DRAPE_STEP
+            && self.tiles == drawn.tiles
+            && self.can_stand_in(drawn)
+            && self.layers.iter().zip(&drawn.layers).all(|(layer, drawn)| layer.tiles == drawn.tiles)
+    }
+
     /// Whether a bucket in `changed` is among the key's.
     fn holds(&self, changed: &ChangedBuckets) -> bool {
         self.tiles.iter().any(|tile| tile.bucket.is_some_and(|bucket| changed.contains(bucket)))
     }
+}
+
+/// A drape texture from a recently retired ancestor tile, kept only while
+/// active child drapes sample it as a stand-in while rendering their own.
+struct RetiredStack {
+    texture: Texture,
+    side: u32,
+    drawn: DrapeKey,
+}
+
+struct RetiredDrape {
+    tile: OverscaledTileID,
+    stacks: Vec<Option<RetiredStack>>,
 }
 
 /// The drape of a terrain tile for one stack of draped layers.
@@ -191,6 +356,9 @@ struct StackDrape {
     /// The texture, and its side in texels, while the stack's layers draw
     /// something in the tile.
     texture: Option<(Texture, u32)>,
+    /// An ancestor's texture, UV transform, and tile id used as a temporary
+    /// stand-in while this brand-new drape waits for its turn to render.
+    stand_in: Option<(Texture, [f32; 4], OverscaledTileID)>,
     /// What the drape keeps of the stack's layers, in drawing order.
     layers: Vec<DrapeLayer>,
     /// What it kept of the layers in the last frame that this frame's
@@ -204,6 +372,14 @@ struct StackDrape {
     drawn: Option<DrapeKey>,
     /// What the frame's layers would draw it from.
     key: DrapeKey,
+    /// Whether any layer in this stack draws by the map's zoom in this frame.
+    by_zoom: bool,
+    /// Whether this drape deferred a redraw because zoom is within
+    /// [`ZOOM_DRAPE_STEP`].
+    zoom_deferred: bool,
+    /// Whether this drape deferred a redraw due to the per-frame budget
+    /// (stale redraw or brand-new drape using a parent stand-in).
+    budget_deferred: bool,
     /// Whether the frame's layers update its draws, and it draws again
     /// if they draw something.
     updated: bool,
@@ -245,6 +421,18 @@ pub(crate) struct Drapes {
     byte_cap: u64,
     /// What the drapes draw with, for each side that a drape's texture has.
     targets: Vec<Targets>,
+    /// Recently dropped ancestor drapes retained only while active child
+    /// drapes sample them as temporary stand-ins.
+    retired: Vec<RetiredDrape>,
+    /// Camera state of the previous frame and motion tracking, to detect
+    /// continuous camera/zoom movement even when driven by `jump_to`.
+    last_camera: Option<CameraStamp>,
+    was_camera_moving: bool,
+    camera_changing: bool,
+    zoom_changing: bool,
+    last_zoom_moved_at: Option<Instant>,
+    /// Follow-up repaint needed for any deferred drapes from the last frame.
+    repaint: DrapeRepaint,
 }
 
 impl Drapes {
@@ -269,6 +457,10 @@ impl Drapes {
         self.largest = drape_size(cover.tile_size, max_texture_size);
         self.globe = view.is_globe();
         self.byte_cap = byte_cap;
+        let prev_stacks = self.stacks();
+        if prev_stacks != stacks {
+            self.retired.clear();
+        }
         let mut kept = std::mem::take(&mut self.drapes);
         self.drapes.reserve(cover.tiles.len());
         let flat = view.mercator();
@@ -285,14 +477,50 @@ impl Drapes {
             for drape in &mut drape.stacks {
                 drape.key.layers.clear();
                 drape.key.tiles.clear();
+                drape.key.global_state = None;
+                drape.key.paint = None;
                 drape.key.bearing = None;
+                drape.key.lit = false;
+                drape.key.has_transition = false;
+                drape.by_zoom = false;
+                drape.zoom_deferred = false;
+                drape.budget_deferred = false;
+                drape.stand_in = None;
             }
             self.drapes.push(drape);
+        }
+        // Keep dropped tiles' textured drapes in `retired` as candidate
+        // ancestor stand-ins for any newly entered child tiles this frame.
+        if prev_stacks == stacks {
+            for dropped in kept {
+                let mut retired_stacks: Vec<Option<RetiredStack>> = Vec::with_capacity(dropped.stacks.len());
+                let mut any = false;
+                for stack in dropped.stacks {
+                    if let (Some((texture, side)), Some(drawn)) = (stack.texture, stack.drawn) {
+                        retired_stacks.push(Some(RetiredStack { texture, side, drawn }));
+                        any = true;
+                    } else {
+                        retired_stacks.push(None);
+                    }
+                }
+                if any {
+                    if let Some(existing) = self.retired.iter_mut().find(|r| r.tile == dropped.tile) {
+                        existing.stacks = retired_stacks;
+                    } else {
+                        self.retired.push(RetiredDrape { tile: dropped.tile, stacks: retired_stacks });
+                    }
+                }
+            }
         }
         self.tiles.clear();
         self.tiles.extend(self.drapes.iter().map(|drape| drape.tile));
         self.tiles.sort();
         self.tiles.dedup();
+    }
+
+    /// Follow-up repaint needed for any deferred drapes from the last frame.
+    pub(crate) fn repaint(&self) -> DrapeRepaint {
+        self.repaint
     }
 
     /// How many stacks the drapes of each tile are of.
@@ -313,9 +541,11 @@ impl Drapes {
     ) {
         let base = layer.base();
         let by_bearing = !lit && base.evaluation.drapes_by_bearing;
+        let by_zoom = !lit && base.evaluation.drapes_by_zoom;
+        let transitioning = layer.has_transition();
         let found = source.zip(layer.found());
         for drape in &mut self.drapes {
-            let Some(StackDrape { key, .. }) = drape.stacks.get_mut(stack) else {
+            let Some(StackDrape { key, by_zoom: stack_by_zoom, .. }) = drape.stacks.get_mut(stack) else {
                 continue;
             };
             let start = key.tiles.len();
@@ -326,8 +556,15 @@ impl Drapes {
             if by_bearing {
                 key.bearing = Some(drape.transform.view.angle());
             }
-            key.layers
-                .push(LayerKey { evaluated: Arc::clone(&base.evaluated_properties), tiles: key.tiles.len() - start });
+            key.lit = lit;
+            key.has_transition |= transitioning;
+            *stack_by_zoom |= by_zoom;
+            key.layers.push(LayerKey {
+                style: Arc::clone(&base.style),
+                evaluated: Arc::clone(&base.evaluated_properties),
+                passes: base.passes,
+                tiles: key.tiles.len() - start,
+            });
         }
     }
 
@@ -342,32 +579,200 @@ impl Drapes {
     /// changed, which may draw something. A drape updates where its key
     /// differs from the one it was drawn from, or it has a texture of another
     /// side than its tile's.
-    pub(crate) fn choose(&mut self, parameters: &mut PaintParameters<'_>) {
-        let mut held = Vec::with_capacity(self.drapes.len());
-        for Drape { tile, transform, stacks, .. } in &mut self.drapes {
-            let (clip_masks, composite) = (&mut ClipMasks::default(), &mut LayerComposite::default());
-            let drape = parameters.drape(transform, clip_masks, composite, Size::new(0, 0), tile.to_unwrapped());
-            let paint = drape.global_paint_params();
+    pub(crate) fn choose(
+        &mut self,
+        parameters: &mut PaintParameters<'_>,
+        global_state: &Arc<GlobalStateMap>,
+        time_point: Option<Instant>,
+        allow_defer: bool,
+    ) {
+        let camera = CameraStamp::of(parameters.view);
+        let zoom = camera.zoom;
+        let zoom_moved = self.last_camera.is_some_and(|prev| prev.zoom != zoom);
+        let camera_moved = self.last_camera.is_some_and(|prev| prev != camera);
+        if zoom_moved {
+            self.last_zoom_moved_at = time_point;
+        }
+        // Keep zoom-deferred drapes deferred across brief gaps between input
+        // updates (< ZOOM_SETTLE_DELAY), unless `camera_moving` just dropped
+        // from true to false (gesture/animation ended — refine immediately).
+        let motion_ended = self.was_camera_moving && !parameters.camera_moving;
+        let within_settle = !motion_ended
+            && self.zoom_changing
+            && time_point
+                .zip(self.last_zoom_moved_at)
+                .is_some_and(|(now, last)| now.saturating_duration_since(last) < ZOOM_SETTLE_DELAY);
+        let active_zoom =
+            !motion_ended && if zoom_moved { parameters.camera_moving || self.zoom_changing } else { within_settle };
+        if !active_zoom {
+            self.last_zoom_moved_at = None;
+        }
+        let zooming = allow_defer && active_zoom;
+        let stagger = allow_defer
+            && (parameters.camera_moving
+                || self.camera_changing
+                || self.zoom_changing
+                || self.repaint != DrapeRepaint::None);
+        self.was_camera_moving = parameters.camera_moving;
+        self.zoom_changing = (zoom_moved && !motion_ended) || within_settle;
+        self.camera_changing = camera_moved;
+        self.last_camera = Some(camera);
+        self.repaint = DrapeRepaint::None;
+
+        // Rank tiles nearest-to-view-center in normalized world coordinates so
+        // the per-frame budget favors nearer tiles even on mixed-LOD or wrapped
+        // covers, while leaving `self.drapes` in `cover.tiles` order.
+        let center = parameters.view.center_world();
+        let center = (center.x, center.y);
+        let globe = self.globe;
+        let mut order: SmallVec<[usize; 16]> = (0..self.drapes.len()).collect();
+        order.sort_by(|&a, &b| {
+            tile_distance_sq(self.drapes[a].tile, center, globe).total_cmp(&tile_distance_sq(
+                self.drapes[b].tile,
+                center,
+                globe,
+            ))
+        });
+
+        let mut budget = MAX_DRAPES_PER_FRAME;
+        let retired = &self.retired;
+        let mut held = vec![0usize; self.drapes.len()];
+        let mut live_held = vec![0usize; self.drapes.len()];
+        for &tile_idx in &order {
+            let Drape { tile, transform, stacks, .. } = &mut self.drapes[tile_idx];
+            let paint = stacks.iter().any(|drape| drape.by_zoom).then(|| {
+                let (clip_masks, composite) = (&mut ClipMasks::default(), &mut LayerComposite::default());
+                let drape = parameters.drape(transform, clip_masks, composite, Size::new(0, 0), tile.to_unwrapped());
+                drape.global_paint_params()
+            });
             let mut tile_held = 0;
-            for drape in stacks.iter_mut() {
-                drape.key.paint = paint;
-                let kept = drape.drawn.as_ref().is_some_and(|drawn| drape.key.same(drawn));
+            let mut tile_live_held = 0;
+            for (stack_idx, drape) in stacks.iter_mut().enumerate() {
+                drape.key.global_state = Some(Arc::clone(global_state));
+                drape.key.paint = if drape.by_zoom { paint } else { None };
+                drape.key.zoom = zoom;
+                let exact = drape.drawn.as_ref().is_some_and(|drawn| drape.key.same(drawn));
+                let zoom_defer =
+                    !exact && zooming && drape.drawn.as_ref().is_some_and(|drawn| drape.key.same_except_zoom(drawn));
+                let budget_defer = if exact || zoom_defer {
+                    false
+                } else if allow_defer && drape.texture.is_none() && drape.drawn.is_none() {
+                    // Brand-new drape with a compatible retired ancestor:
+                    // render progressively while sampling the ancestor sub-rect.
+                    let best_ancestor = retired
+                        .iter()
+                        .filter_map(|ancestor| {
+                            let coords = ancestor_drape_coords(*tile, ancestor.tile, globe)?;
+                            let stack = ancestor.stacks.get(stack_idx)?.as_ref()?;
+                            drape.key.can_stand_in(&stack.drawn).then_some((
+                                ancestor.tile,
+                                stack.texture.clone(),
+                                coords,
+                            ))
+                        })
+                        .max_by_key(|(ancestor_tile, _, _)| ancestor_tile.canonical.z);
+                    if let Some((ancestor_tile, texture, coords)) = best_ancestor {
+                        if budget > 0 {
+                            budget -= 1;
+                            false
+                        } else {
+                            drape.stand_in = Some((texture, coords, ancestor_tile));
+                            true
+                        }
+                    } else {
+                        false
+                    }
+                } else if stagger
+                    && drape.texture.is_some()
+                    && drape.drawn.as_ref().is_some_and(|drawn| drape.key.can_stand_in(drawn))
+                {
+                    if budget > 0 {
+                        budget -= 1;
+                        false
+                    } else {
+                        true
+                    }
+                } else {
+                    false
+                };
+                drape.zoom_deferred = zoom_defer;
+                drape.budget_deferred = budget_defer;
+                let kept = exact || zoom_defer || budget_defer;
                 drape.updated = !kept;
-                tile_held += usize::from(!kept || drape.texture.is_some());
+                let live = !kept || drape.texture.is_some();
+                tile_live_held += usize::from(live);
+                // Count waiting stand-in children in `tile_held` too so
+                // `cap_sizes` stays stable as they drain instead of shrinking
+                // active drapes on later frames.
+                tile_held += usize::from(live || drape.stand_in.is_some());
             }
-            held.push(tile_held);
+            held[tile_idx] = tile_held;
+            live_held[tile_idx] = tile_live_held;
         }
         let mut sizes = vec![self.largest; self.drapes.len()];
         cap_sizes(&mut sizes, &held, self.byte_cap);
+        // Prune retired stacks not referenced by any stand-in, and drop all
+        // stand-ins only if the textures and attachments that actually coexist
+        // this frame (`live_held` + `retired_bytes`) would exceed `byte_cap`.
+        // `held` already counts waiting children, so `sizes` remains unchanged.
+        let mut retired_bytes = 0u64;
+        for ancestor in &mut self.retired {
+            for (stack_idx, slot) in ancestor.stacks.iter_mut().enumerate() {
+                let referenced = self.drapes.iter().any(|drape| {
+                    drape
+                        .stacks
+                        .get(stack_idx)
+                        .is_some_and(|stack| stack.stand_in.as_ref().is_some_and(|(_, _, tile)| *tile == ancestor.tile))
+                });
+                if !referenced {
+                    *slot = None;
+                } else if let Some(stack) = slot {
+                    retired_bytes = retired_bytes.saturating_add(texture_bytes(stack.side));
+                }
+            }
+        }
+        if self.byte_cap < u64::MAX
+            && retired_bytes > 0
+            && held_bytes(&sizes, &live_held).saturating_add(retired_bytes) > self.byte_cap
+        {
+            for drape in &mut self.drapes {
+                for stack in &mut drape.stacks {
+                    if stack.stand_in.take().is_some() {
+                        stack.budget_deferred = false;
+                        stack.updated = true;
+                    }
+                }
+            }
+            self.retired.clear();
+        } else {
+            self.retired.retain(|ancestor| ancestor.stacks.iter().any(Option::is_some));
+        }
+        let mut any_budget_deferred = false;
+        let mut any_zoom_deferred = false;
         for (drape, size) in self.drapes.iter_mut().zip(sizes) {
             drape.size = size;
             for drape in &mut drape.stacks {
                 drape.updated |= drape.texture.as_ref().is_some_and(|&(_, side)| side != size);
                 if drape.updated {
+                    drape.zoom_deferred = false;
+                    drape.budget_deferred = false;
+                    drape.stand_in = None;
                     drape.previous = std::mem::take(&mut drape.layers);
                 }
+                any_budget_deferred |= drape.budget_deferred;
+                any_zoom_deferred |= drape.zoom_deferred;
             }
         }
+        self.repaint = if any_budget_deferred {
+            DrapeRepaint::Immediate
+        } else if any_zoom_deferred {
+            match time_point {
+                Some(now) => DrapeRepaint::At(self.last_zoom_moved_at.unwrap_or(now) + ZOOM_SETTLE_DELAY),
+                None => DrapeRepaint::Immediate,
+            }
+        } else {
+            DrapeRepaint::None
+        };
     }
 
     /// Makes the draws of `layer`, a layer of `stack` that drapes, in every
@@ -488,11 +893,43 @@ impl Drapes {
         self.drapes.iter().map(|drape| (drape.tile, drape.size)).collect()
     }
 
-    /// The texture of the drape of `stack` of the terrain tile `tile`:
-    /// `None` where the stack draws nothing in the tile.
-    pub(crate) fn texture(&self, stack: usize, tile: &OverscaledTileID) -> Option<&Texture> {
+    /// The tile, stack, and UV transform of each drape currently sampling a
+    /// retired ancestor stand-in texture, in the cover's order.
+    #[cfg(test)]
+    pub(crate) fn stand_ins(&self) -> Vec<(OverscaledTileID, usize, [f32; 4])> {
+        self.drapes
+            .iter()
+            .flat_map(|drape| {
+                let tile = drape.tile;
+                drape
+                    .stacks
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(stack, s)| s.stand_in.as_ref().map(|&(_, coords, _)| (tile, stack, coords)))
+            })
+            .collect()
+    }
+
+    /// How many retired ancestor tiles are currently held for stand-ins.
+    #[cfg(test)]
+    pub(crate) fn retired_count(&self) -> usize {
+        self.retired.len()
+    }
+
+    /// The texture and UV transform of the drape of `stack` of the terrain
+    /// tile `tile`: its own texture with identity UVs, or an ancestor stand-in
+    /// texture with sub-rect UVs while the tile's own drape renders; `None`
+    /// where the stack draws nothing in the tile.
+    pub(crate) fn texture(&self, stack: usize, tile: &OverscaledTileID) -> Option<(&Texture, [f32; 4])> {
         let drape = self.drapes.iter().find(|drape| drape.tile == *tile)?;
-        drape.stacks.get(stack)?.texture.as_ref().map(|(texture, _)| texture)
+        let stack = drape.stacks.get(stack)?;
+        if let Some((texture, _)) = &stack.texture {
+            Some((texture, IDENTITY_DRAPE_COORDS))
+        } else if let Some((texture, coords, _)) = &stack.stand_in {
+            Some((texture, *coords))
+        } else {
+            None
+        }
     }
 
     /// Makes the drapes that show the buckets in `changed`, which changed,
@@ -503,14 +940,25 @@ impl Drapes {
                 drape.drawn = None;
             }
         }
+        for retired in &mut self.retired {
+            for stack in &mut retired.stacks {
+                if stack.as_ref().is_some_and(|s| s.drawn.holds(changed)) {
+                    *stack = None;
+                }
+            }
+        }
     }
 
     /// Makes every drape draw again: what they show changed in a way that
     /// their keys don't tell, such as the style's images, or the frame that
     /// drew them failed.
     pub(crate) fn redraw(&mut self) {
+        self.repaint = DrapeRepaint::None;
+        self.last_zoom_moved_at = None;
+        self.retired.clear();
         for drape in self.drapes.iter_mut().flat_map(|drape| &mut drape.stacks) {
             drape.drawn = None;
+            drape.stand_in = None;
         }
     }
 
@@ -519,8 +967,17 @@ impl Drapes {
     /// and composites they draw with.
     pub(crate) fn count(&self, context: &mut Context) {
         let (mut drapes, mut bytes) = (0, 0);
-        let textures = self.drapes.iter().flat_map(|drape| &drape.stacks).filter_map(|drape| drape.texture.as_ref());
-        for (texture, _) in textures {
+        let active_textures = self
+            .drapes
+            .iter()
+            .flat_map(|drape| &drape.stacks)
+            .filter_map(|drape| drape.texture.as_ref().map(|(t, _)| t));
+        let retired_textures = self
+            .retired
+            .iter()
+            .flat_map(|retired| &retired.stacks)
+            .filter_map(|stack| stack.as_ref().map(|s| &s.texture));
+        for texture in active_textures.chain(retired_textures) {
             if let Some(texture) = context.texture(texture).filter(|texture| texture.gpu_texture().is_some()) {
                 drapes += 1;
                 bytes += texture.bytes();
@@ -820,5 +1277,44 @@ mod tests {
             cap_sizes(&mut sizes, &[2; 3], cap);
             assert_eq!(expected, sizes, "cap {cap}");
         }
+    }
+
+    #[test]
+    fn ancestor_drape_coords_maps_child_subrect() {
+        let tile = |z, x, y, wrap| OverscaledTileID::new(z, wrap, CanonicalTileID::new(z, x, y));
+        let cases = [
+            // Direct children of (2, 1, 1):
+            (tile(3, 2, 2, 0), tile(2, 1, 1, 0), false, Some([0.5, 0.0, 0.0, 0.0])),
+            (tile(3, 3, 2, 0), tile(2, 1, 1, 0), false, Some([0.5, 0.5, 0.0, 0.0])),
+            (tile(3, 2, 3, 0), tile(2, 1, 1, 0), false, Some([0.5, 0.0, 0.5, 0.0])),
+            (tile(3, 3, 3, 0), tile(2, 1, 1, 0), false, Some([0.5, 0.5, 0.5, 0.0])),
+            // Grandchild two zooms deeper:
+            (tile(4, 7, 5, 0), tile(2, 1, 1, 0), false, Some([0.25, 0.75, 0.25, 0.0])),
+            // Different world copy: rejected on Mercator, allowed on globe:
+            (tile(3, 3, 2, 1), tile(2, 1, 1, 0), false, None),
+            (tile(3, 3, 2, 1), tile(2, 1, 1, 0), true, Some([0.5, 0.5, 0.0, 0.0])),
+            // Same zoom or non-ancestor:
+            (tile(2, 1, 1, 0), tile(2, 1, 1, 0), false, None),
+            (tile(3, 0, 0, 0), tile(2, 1, 1, 0), false, None),
+        ];
+        for (child, parent, globe, expected) in cases {
+            assert_eq!(expected, ancestor_drape_coords(child, parent, globe), "{child:?} in {parent:?} globe={globe}");
+        }
+    }
+
+    #[test]
+    fn tile_distance_sq_ranks_mixed_lod_and_wrapped_tiles() {
+        let tile = |z, x, y, wrap| OverscaledTileID::new(z, wrap, CanonicalTileID::new(z, x, y));
+        // View centered in world copy 0 at (0.52, 0.52):
+        // a nearby z=14 tile beats a coarse z=12 tile farther away.
+        let near_z14 = tile(14, (0.52_f64 * 16384.0) as u32, (0.52_f64 * 16384.0) as u32, 0);
+        let far_z12 = tile(12, (0.60_f64 * 4096.0) as u32, (0.60_f64 * 4096.0) as u32, 0);
+        assert!(tile_distance_sq(near_z14, (0.52, 0.52), false) < tile_distance_sq(far_z12, (0.52, 0.52), false));
+
+        // On Mercator with center in world copy 1 (x = 1.1), a tile in copy 1
+        // beats the same canonical tile in copy 0.
+        let same_copy = tile(2, 0, 2, 1);
+        let other_copy = tile(2, 0, 2, 0);
+        assert!(tile_distance_sq(same_copy, (1.1, 0.6), false) < tile_distance_sq(other_copy, (1.1, 0.6), false));
     }
 }

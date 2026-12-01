@@ -34,6 +34,9 @@ impl Entry<'_> {
         if self.property.interpolated() {
             info.push_str(".interpolated()");
         }
+        if self.property.expression_parameter("elevation") {
+            info.push_str(".elevation()");
+        }
         info
     }
 }
@@ -128,7 +131,7 @@ pub(crate) fn emit(w: &mut Writer, owner: &str, entries: &[Entry<'_>], visit: &V
     w.line(&format!("{indent}        _ => return None,"));
     w.line(&format!("{indent}    }})"));
     w.line(&format!("{indent}}}"));
-    if let Visit::Impl = visit {
+    if matches!(visit, Visit::Impl) {
         w.line("}");
     }
 }

@@ -424,7 +424,7 @@ impl Layer {
         };
         let line = |range: Range<usize>, close: bool| -> Result<GeometryCoordinates, TileError> {
             let mut coords = Vec::with_capacity(range.len() + usize::from(close));
-            for i in range.clone() {
+            for i in range {
                 coords.push(vertex(i)?);
             }
             if close && let Some(&first) = coords.first() {
@@ -628,7 +628,6 @@ mod tests {
     use std::path::Path;
 
     use geometry::Point;
-    use mln_style::feature::Value;
     use mlt_core::encoder::{EncoderConfig, Network, Profile};
     use mlt_core::geo_types::Coord;
     use mlt_core::{LayerWriter, PropKind};

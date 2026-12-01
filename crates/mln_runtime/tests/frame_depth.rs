@@ -199,7 +199,10 @@ fn check_frame_depth(
     wait(session.detach());
 }
 
-#[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+#[cfg(all(
+    feature = "vulkan",
+    not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+))]
 #[expect(unsafe_code, reason = "the tests make the host's images and read back their depth through ash")]
 mod vulkan {
     use mln_runtime::{BackendType, BorrowedRing, ExportKind, ExportKinds, ExportedImage, ExportedRing, NativeTexture};
@@ -680,7 +683,7 @@ mod gl {
             // SAFETY: the context is current, and EGL gives its functions.
             let gl = unsafe {
                 glow::Context::from_loader_function(|name| {
-                    egl.get_proc_address(name).map_or(std::ptr::null(), |function| function as *const _)
+                    egl.get_proc_address(name).map_or(std::ptr::null(), |function| function as *const std::ffi::c_void)
                 })
             };
             egl.make_current(display, None, None, None).ok()?;

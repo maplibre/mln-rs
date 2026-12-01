@@ -496,7 +496,7 @@ impl FileSource for HTTPFileSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::chrono::{Timestamp, now};
+    use crate::storage::chrono::Timestamp;
 
     fn response(status: i64, headers: &[(&str, &str)], resource: &Resource) -> Response {
         let transfer = Transfer {
@@ -532,7 +532,7 @@ mod tests {
     }
 
     fn tile_of(format: TileFormat) -> Resource {
-        let scheme = mln_style::tileset::Scheme::XYZ;
+        let scheme = mln_style::tileset::Scheme::Xyz;
         Resource::tile(
             "https://example.com/{z}/{x}/{y}",
             1.0,

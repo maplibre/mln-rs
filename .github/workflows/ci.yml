@@ -9,11 +9,14 @@ on:
       - synchronize
       - reopened
   workflow_dispatch:
+    # tools/ci/plan.py reads the inputs from the event payload.
     inputs:
+      # jactionlint ignore=unused-workflow-input
       units:
         description: JSON array of coverage units to run (empty runs all)
         type: string
         default: ""
+      # jactionlint ignore=unused-workflow-input
       secrets:
         description: Allow repository secrets (e.g. preview deployments)
         type: boolean
@@ -43,10 +46,11 @@ jobs:
   # tools/ci/jobs.json. Pushes to main and manual runs without `inputs.units`
   # run every unit.
   plan:
+    name: plan
     runs-on: blacksmith-2vcpu-ubuntu-2604
     # The Rubberstamp action waits up to ten minutes before running every unit.
     timeout-minutes: 15
-    if: github.event.pull_request.state != 'closed'
+    if: ${{ github.event.pull_request.state != 'closed' }}
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
       secrets: ${{ steps.plan.outputs.secrets }}
@@ -57,7 +61,7 @@ jobs:
     steps:
       - name: Plan coverage
         id: rubberstamp
-        if: github.event_name == 'pull_request'
+        if: ${{ github.event_name == 'pull_request' }}
         uses: sargunv/rubberstamp/actions/plan@c8f1458d614fde78815ef07288cd7c12149da954 # main
 
       - name: Check out planner
@@ -82,7 +86,8 @@ jobs:
   # waiting for the plan. Warnings are errors (.config/mise/config.toml denies
   # them in CI).
   lint:
-    if: github.event.pull_request.state != 'closed'
+    name: lint
+    if: ${{ github.event.pull_request.state != 'closed' }}
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 30
     steps:
@@ -90,7 +95,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           save-toolchains: "true"
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
@@ -101,16 +106,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libclang-dev
 
+      # jactionlint's online checks ask GitHub about the pinned actions.
       - name: Lint
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JACTIONLINT_ONLINE: "1"
         run: mise run ci:lint
 
   # Each crates.io package built from its packaged sources with every test
   # target (RELEASING.md).
   package:
+    name: package
     needs: plan
     if:
-      github.event.pull_request.state != 'closed' &&
-      contains(fromJSON(needs.plan.outputs.jobs), 'package')
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'package') }}
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 30
     steps:
@@ -118,7 +128,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
 
@@ -134,8 +144,8 @@ jobs:
   test:
     needs: plan
     if:
-      github.event.pull_request.state != 'closed' &&
-      contains(fromJSON(needs.plan.outputs.jobs), 'test')
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'test') }}
     name: test (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -144,16 +154,16 @@ jobs:
     timeout-minutes: 60
     steps:
       # Blacksmith's checkout mirrors only on its Linux runners.
-      - if: runner.os == 'Linux'
+      - if: ${{ runner.os == 'Linux' }}
         uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           persist-credentials: false
-      - if: runner.os != 'Linux'
+      - if: ${{ runner.os != 'Linux' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           save-toolchains: ${{ matrix.save_toolchains }}
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
@@ -162,7 +172,7 @@ jobs:
           software-gpu: ${{ runner.os == 'Windows' && 'vulkan,wgl' || '' }}
 
       - name: Clippy
-        if: runner.os != 'Linux'
+        if: ${{ runner.os != 'Linux' }}
         run: mise run clippy
 
       - name: Test
@@ -204,7 +214,7 @@ jobs:
 
       # The render suites' reports and actual/diff images.
       - name: Upload the render test results
-        if: failure()
+        if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: render-tests-${{ matrix.os }}-${{ matrix.backend }}
@@ -265,15 +275,16 @@ jobs:
   # .config/nextest.toml) on the backends the test jobs don't run, with their
   # coverage where enabled: on Linux the Vulkan backend, under Vulkan's
   # validation layer, and the OpenGL backend (OpenGL ES 3.0 through EGL, on
-  # Mesa's llvmpipe); on macOS WebGPU (wgpu on Metal); on Windows WebGPU,
-  # Vulkan (Lavapipe with validation), and OpenGL (WGL on Mesa's llvmpipe). On
-  # Linux, then the C ABI suite against crates/mln_c (`mise run test:c-abi`,
+  # Mesa's llvmpipe); on macOS WebGPU (wgpu on Metal) and Vulkan (MoltenVK,
+  # under Vulkan's validation layer); on Windows WebGPU, Vulkan (Lavapipe with
+  # validation), and OpenGL (WGL on Mesa's llvmpipe). On Linux and macOS
+  # Vulkan, then the C ABI suite against crates/mln_c (`mise run test:c-abi`,
   # tools/c-abi-test) under its preset for the backend.
   backend:
     needs: plan
     if:
-      github.event.pull_request.state != 'closed' &&
-      contains(fromJSON(needs.plan.outputs.jobs), 'backend')
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'backend') }}
     name: backend (${{ matrix.os }}, ${{ matrix.backend }})
     strategy:
       fail-fast: false
@@ -281,16 +292,16 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - if: runner.os == 'Linux'
+      - if: ${{ runner.os == 'Linux' }}
         uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           persist-credentials: false
-      - if: runner.os != 'Linux'
+      - if: ${{ runner.os != 'Linux' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
           llvm-tools: ${{ matrix.coverage }}
@@ -301,17 +312,25 @@ jobs:
       # For the C ABI suite. Installed before lavapipe so apt does not
       # downgrade the pinned Vulkan loader or Mesa EGL packages.
       - name: Install system packages
-        if: runner.os == 'Linux'
+        if: ${{ runner.os == 'Linux' }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake libvulkan-dev libwayland-client0 libwayland-server0 libwayland-egl1 libegl-dev libgles-dev
+          sudo apt-get install -y --no-install-recommends libvulkan-dev libwayland-client0 libwayland-server0 libwayland-egl1 libegl-dev libgles-dev
 
       - name: Install lavapipe
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/lavapipe
+        if: ${{ runner.os == 'Linux' }}
+        uses: $/.github/actions/lavapipe
         with:
           validation-layer: ${{ matrix.backend == 'vulkan' }}
           egl: ${{ matrix.backend == 'gl' }}
+
+      - name: Install MoltenVK and Vulkan packages
+        if: ${{ runner.os == 'macOS' && matrix.backend == 'vulkan' }}
+        run: |
+          mise bootstrap packages apply
+          # Apple's paravirtualized Metal GPU in macOS VMs corrupts buffers
+          # suballocated through MoltenVK's placement MTLHeap path.
+          echo "MVK_CONFIG_USE_MTLHEAP=0" >> "$GITHUB_ENV"
 
       - name: Test
         env:
@@ -325,14 +344,16 @@ jobs:
           fi
 
       - name: Test the C ABI
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        if: >-
+          ${{ !cancelled() && (runner.os == 'Linux' || (runner.os == 'macOS' &&
+          matrix.backend == 'vulkan')) }}
         env:
           MLN_C_TEST_BACKEND:
             ${{ matrix.backend == 'gl' && 'opengl' || 'vulkan' }}
         run: mise run test:c-abi
 
       - name: Upload the render test results
-        if: failure()
+        if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: render-tests-${{ matrix.os }}-${{ matrix.backend }}
@@ -396,8 +417,8 @@ jobs:
   target:
     needs: plan
     if:
-      github.event.pull_request.state != 'closed' &&
-      contains(fromJSON(needs.plan.outputs.jobs), 'target')
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'target') }}
     name: target (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -405,16 +426,16 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
-      - if: runner.os == 'Linux'
+      - if: ${{ runner.os == 'Linux' }}
         uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           persist-credentials: false
-      - if: runner.os != 'Linux'
+      - if: ${{ runner.os != 'Linux' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           mise-env: ${{ matrix.mise_env }}
           device: ${{ matrix.device }}
@@ -423,7 +444,7 @@ jobs:
       # Named so an infra retry workflow can tell a device boot failure apart
       # from a build or test failure.
       - name: Boot ${{ matrix.device }}
-        if: matrix.device_command != ''
+        if: ${{ matrix.device_command != '' }}
         env:
           DEVICE_COMMAND: ${{ matrix.device_command }}
         run: mise exec -- bash -euo pipefail -c "$DEVICE_COMMAND"
@@ -438,11 +459,11 @@ jobs:
           "$TEST_TARGET" --backend "$BACKEND"
 
       - name: Check the iOS library's imports
-        if: matrix.target == 'ios'
+        if: ${{ matrix.target == 'ios' }}
         run: mise run check:ios-symbols
 
       - name: Upload device logs
-        if: failure() && matrix.device != ''
+        if: ${{ failure() && matrix.device != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: device-logs-${{ matrix.target }}-${{ github.run_attempt }}
@@ -451,7 +472,7 @@ jobs:
 
       # OpenHarmony's tests write their output on the emulator.
       - name: Pull the render test results from the emulator
-        if: failure() && matrix.target == 'ohos'
+        if: ${{ failure() && matrix.target == 'ohos' }}
         env:
           TEST_TARGET: ${{ matrix.test_target }}
         run: |
@@ -461,7 +482,7 @@ jobs:
             /data/local/tmp/mln-test-output/render_tests "target/$TEST_TARGET/tmp"
 
       - name: Upload the render test results
-        if: failure()
+        if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: render-tests-${{ matrix.target }}
@@ -477,8 +498,8 @@ jobs:
   prepare-device-tests:
     needs: plan
     if:
-      github.event.pull_request.state != 'closed' &&
-      contains(fromJSON(needs.plan.outputs.jobs), 'prepare-device-tests')
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'prepare-device-tests') }}
     name: prepare-${{ matrix.platform }}-device-tests
     strategy:
       fail-fast: false
@@ -486,16 +507,16 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     steps:
-      - if: runner.os == 'Linux'
+      - if: ${{ runner.os == 'Linux' }}
         uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           persist-credentials: false
-      - if: runner.os != 'Linux'
+      - if: ${{ runner.os != 'Linux' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           mise-env: ${{ matrix.mise_env }}
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
@@ -524,10 +545,11 @@ jobs:
   # packages. The Chromium is Playwright's build, pinned, and runs them all on
   # the SwiftShader it bundles.
   web:
+    name: web
     needs: plan
     if:
-      github.event.pull_request.state != 'closed' &&
-      contains(fromJSON(needs.plan.outputs.jobs), 'web')
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'web') }}
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 40
     steps:
@@ -540,7 +562,7 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ hashFiles('examples/web/pnpm-lock.yaml') }}
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           lavapipe: "true"
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
@@ -620,7 +642,7 @@ jobs:
       # Each view's style, the page's frame (expected.png) and the native
       # render and diff (results/).
       - name: Upload the frames and diffs
-        if: failure()
+        if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-check
@@ -631,8 +653,8 @@ jobs:
 
       - name: Upload the browser demo build
         if: >-
-          fromJSON(needs.plan.outputs.secrets) && (github.event_name ==
-          'pull_request' || github.ref == 'refs/heads/main')
+          ${{ fromJSON(needs.plan.outputs.secrets) && (github.event_name ==
+          'pull_request' || github.ref == 'refs/heads/main') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-dist
@@ -645,11 +667,12 @@ jobs:
   # requests). Runs in its own job without checking out PR code so the
   # Cloudflare credentials stay isolated in the `cloudflare-pages` environment.
   web-preview:
+    name: web-preview
     needs: [plan, web]
     if: >-
-      github.event.pull_request.state != 'closed' &&
+      ${{ github.event.pull_request.state != 'closed' &&
       fromJSON(needs.plan.outputs.secrets) && (github.event_name ==
-      'pull_request' || github.ref == 'refs/heads/main')
+      'pull_request' || github.ref == 'refs/heads/main') }}
     runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 10
     permissions: {}
@@ -698,7 +721,7 @@ jobs:
             > "$RUNNER_TEMP/preview.json"
 
       - name: Upload preview metadata for the PR comment
-        if: github.event_name == 'pull_request'
+        if: ${{ github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-report-preview
@@ -711,10 +734,11 @@ jobs:
   # Metric regressions are informational (reported in the PR comment); the job
   # only fails if the benchmark harness itself fails to build or crashes.
   bench:
+    name: bench
     needs: plan
     if:
-      github.event.pull_request.state != 'closed' &&
-      contains(fromJSON(needs.plan.outputs.jobs), 'bench')
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'bench') }}
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 60
     permissions:
@@ -726,7 +750,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           lavapipe: "true"
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
@@ -743,19 +767,21 @@ jobs:
         run: sudo sysctl -w kernel.perf_event_paranoid=1 2>/dev/null || true
 
       - name: Run benchmarks
-        if: github.event_name == 'workflow_dispatch'
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         run: >-
           cargo run -q --profile benchmark --config tools/bench/profile.toml -p
           mln-rs-bench -- run
 
       - name: Record main benchmark baseline
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if:
+          ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: >-
           cargo run -q --profile benchmark --config tools/bench/profile.toml -p
           mln-rs-bench -- baseline --out "$RUNNER_TEMP/bench-baseline.json"
 
       - name: Upload main benchmark baseline
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if:
+          ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-bench-baseline
@@ -764,7 +790,7 @@ jobs:
           if-no-files-found: error
 
       - name: Download main benchmark baseline
-        if: github.event_name == 'pull_request'
+        if: ${{ github.event_name == 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -774,7 +800,7 @@ jobs:
             --base-sha "$BASE_SHA" || true
 
       - name: Compare benchmarks against base
-        if: github.event_name == 'pull_request'
+        if: ${{ github.event_name == 'pull_request' }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -791,7 +817,7 @@ jobs:
           fi
 
       - name: Upload benchmark report for the PR comment
-        if: github.event_name == 'pull_request'
+        if: ${{ github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-report-bench
@@ -805,7 +831,8 @@ jobs:
   # commit may credit; on main, the pushed commits, whose messages the merge
   # dialog may have changed. `ci-passed` checks auto-merge's saved message.
   commits:
-    if: github.event.pull_request.state != 'closed'
+    name: commits
+    if: ${{ github.event.pull_request.state != 'closed' }}
     runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 5
     steps:
@@ -817,7 +844,7 @@ jobs:
           persist-credentials: false
 
       - name: Check the pull request's author
-        if: github.event_name == 'pull_request'
+        if: ${{ github.event_name == 'pull_request' }}
         env:
           LOGIN: ${{ github.event.pull_request.user.login }}
           ID: ${{ github.event.pull_request.user.id }}
@@ -846,6 +873,7 @@ jobs:
   # required check, so `plan` must succeed and every other job must succeed or
   # be skipped.
   ci-passed:
+    name: ci-passed
     needs:
       [
         plan,
@@ -860,7 +888,7 @@ jobs:
         bench,
         commits,
       ]
-    if: always() && github.event.pull_request.state != 'closed'
+    if: ${{ always() && github.event.pull_request.state != 'closed' }}
     runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 5
     permissions:
@@ -873,7 +901,7 @@ jobs:
       # saved before commits it lists were rewritten is checked too. One
       # saved after this step reads it goes unchecked.
       - name: Check out the author check
-        if: github.event_name == 'pull_request'
+        if: ${{ github.event_name == 'pull_request' }}
         uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           persist-credentials: false
@@ -881,7 +909,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Check auto-merge's squash message
-        if: github.event_name == 'pull_request'
+        if: ${{ github.event_name == 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}

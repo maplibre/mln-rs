@@ -20,6 +20,7 @@ impl<'a> TileProjector<'a> {
     }
 
     #[must_use]
+    #[expect(clippy::large_types_passed_by_value, reason = "the projector keeps `data`")]
     pub fn with_data(view: &'a View, tile_id: &UnwrappedTileID, data: ProjectionData) -> Self {
         TileProjector { view, tile_id: *tile_id, data }
     }
@@ -54,6 +55,23 @@ impl<'a> TileProjector<'a> {
     #[must_use]
     pub fn map_aligned_scale_at(&self, tile_anchor: &Point<f64>) -> f64 {
         self.view.projection().map_aligned_scale_at(self.view, tile_anchor, &self.tile_id)
+    }
+
+    /// Whether a point at `signed_distance_from_camera` lies past Mercator's
+    /// far clip plane when the horizon is visible.
+    #[must_use]
+    pub fn is_past_mercator_horizon(&self, signed_distance_from_camera: f64) -> bool {
+        !self.view.is_globe() && self.view.shows_horizon() && signed_distance_from_camera > self.view.far_z()
+    }
+
+    /// Whether `projected` is behind the camera or past the horizon: behind
+    /// the planet on the globe, or past `far_z` on Mercator when the horizon
+    /// is visible.
+    #[must_use]
+    pub fn is_behind_camera_or_horizon(&self, projected: &ProjectedTilePoint) -> bool {
+        projected.occluded
+            || projected.signed_distance_from_camera <= 0.0
+            || self.is_past_mercator_horizon(projected.signed_distance_from_camera)
     }
 
     #[must_use]

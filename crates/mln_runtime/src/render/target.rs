@@ -130,11 +130,14 @@ pub struct BorrowedRing {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum RingKind {
-    #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+    #[cfg(all(
+        feature = "vulkan",
+        not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+    ))]
     Vulkan(mln_vulkan::BorrowedImages),
     #[cfg(all(feature = "metal", target_vendor = "apple"))]
     Metal(mln_mtl::BorrowedTextures),
-    #[cfg(all(feature = "gl", not(target_family = "wasm")))]
+    #[cfg(feature = "gl")]
     Gl(mln_gl::BorrowedTextures),
     #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
     WebGpu(mln_webgpu::BorrowedTextures),
@@ -181,7 +184,10 @@ impl FrameTexture {
 /// `texture`, which `device` drew into, with the device.
 fn native_kind(texture: NativeTexture, device: &Device) -> Option<FrameTextureKind> {
     match (texture, device) {
-        #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+        #[cfg(all(
+            feature = "vulkan",
+            not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+        ))]
         (NativeTexture::Vulkan { image, view, format, layout }, Device::Vulkan(device)) => {
             use mln_vulkan::ash::vk::Handle as _;
             Some(FrameTextureKind::Vulkan { image, view, device: device.raw().device.as_raw(), format, layout })
@@ -213,6 +219,10 @@ pub enum FrameTextureKind {
     Metal { texture: u64, device: u64, pixel_format: u64 },
     /// An OpenGL texture name, of a texture target.
     OpenGl { texture: u32, target: u32 },
+    /// A WebGL2 `WebGLTexture`, of a texture target, with an optional depth
+    /// and stencil texture.
+    #[cfg(all(feature = "gl", target_family = "wasm"))]
+    WebGl { texture: mln_gl::WebTexture, target: u32, depth: Option<mln_gl::WebTexture> },
     /// A WebGPU texture: the host's at the frame's slot of its ring.
     WebGpu,
     /// An `ID3D12Resource*` of an `ID3D12Device*`, in a `DXGI_FORMAT`, left
@@ -224,7 +234,10 @@ pub enum FrameTextureKind {
 
 impl BorrowedRing {
     /// A ring of the host's Vulkan images.
-    #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+    #[cfg(all(
+        feature = "vulkan",
+        not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+    ))]
     #[must_use]
     pub fn vulkan(images: mln_vulkan::BorrowedImages) -> BorrowedRing {
         BorrowedRing { kind: RingKind::Vulkan(images) }
@@ -237,9 +250,9 @@ impl BorrowedRing {
         BorrowedRing { kind: RingKind::Metal(textures) }
     }
 
-    /// A ring of the host's OpenGL textures, in the share group of a device
-    /// that wraps the host's context.
-    #[cfg(all(feature = "gl", not(target_family = "wasm")))]
+    /// A ring of the host's OpenGL or WebGL2 textures, on a device that wraps
+    /// the host's context.
+    #[cfg(feature = "gl")]
     #[must_use]
     pub fn gl(textures: mln_gl::BorrowedTextures) -> BorrowedRing {
         BorrowedRing { kind: RingKind::Gl(textures) }
@@ -265,17 +278,20 @@ impl BorrowedRing {
     #[must_use]
     pub fn backend(&self) -> BackendType {
         match self.kind {
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             RingKind::Vulkan(_) => BackendType::Vulkan,
             #[cfg(all(feature = "metal", target_vendor = "apple"))]
             RingKind::Metal(_) => BackendType::Metal,
-            #[cfg(all(feature = "gl", not(target_family = "wasm")))]
+            #[cfg(feature = "gl")]
             RingKind::Gl(_) => BackendType::OpenGL,
             #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
             RingKind::WebGpu(_) => BackendType::WebGPU,
             #[cfg(all(feature = "d3d12", windows))]
             RingKind::D3d12(_) => BackendType::D3D12,
-            // The browser build renders into no ring.
+            // The browser WebGPU build renders into no ring yet.
             _ => BackendType::WebGPU,
         }
     }
@@ -284,11 +300,14 @@ impl BorrowedRing {
     #[must_use]
     pub fn depth(&self) -> usize {
         match &self.kind {
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             RingKind::Vulkan(images) => images.images.len(),
             #[cfg(all(feature = "metal", target_vendor = "apple"))]
             RingKind::Metal(textures) => textures.textures.len(),
-            #[cfg(all(feature = "gl", not(target_family = "wasm")))]
+            #[cfg(feature = "gl")]
             RingKind::Gl(textures) => textures.textures.len(),
             #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
             RingKind::WebGpu(textures) => textures.textures.len(),
@@ -302,11 +321,14 @@ impl BorrowedRing {
     #[must_use]
     pub fn physical_size(&self) -> mln_gfx::Size {
         match &self.kind {
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             RingKind::Vulkan(images) => images.size,
             #[cfg(all(feature = "metal", target_vendor = "apple"))]
             RingKind::Metal(textures) => textures.size,
-            #[cfg(all(feature = "gl", not(target_family = "wasm")))]
+            #[cfg(feature = "gl")]
             RingKind::Gl(textures) => textures.size,
             #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
             RingKind::WebGpu(textures) => textures.size,
@@ -324,7 +346,7 @@ impl BorrowedRing {
     pub fn takes_depth_on(&self, device: &Device) -> bool {
         // Irrefutable in a build with OpenGL alone, and refutable in one
         // with other backends.
-        #[cfg(all(feature = "gl", not(target_family = "wasm")))]
+        #[cfg(feature = "gl")]
         if let RingKind::Gl(_) = self.kind {
             return true;
         }
@@ -337,9 +359,13 @@ impl BorrowedRing {
     #[must_use]
     pub fn depth_stencil_format(&self) -> Option<DepthStencilFormat> {
         match &self.kind {
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             RingKind::Vulkan(images) => {
-                images.depth.as_ref().and_then(|depth| mln_vulkan::device::depth_stencil_format(depth.format))
+                let depth = images.depth.as_ref()?;
+                mln_vulkan::device::depth_stencil_format(depth.format)
             }
             #[cfg(all(feature = "metal", target_vendor = "apple"))]
             RingKind::Metal(textures) => (textures.depth_pixel_format()
@@ -347,7 +373,8 @@ impl BorrowedRing {
             .then_some(DepthStencilFormat::Depth32FloatStencil8),
             #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
             RingKind::WebGpu(textures) => {
-                textures.depth_textures.first().and_then(|texture| mln_webgpu::depth_stencil_format(texture.format()))
+                let texture = textures.depth_textures.first()?;
+                mln_webgpu::depth_stencil_format(texture.format())
             }
             #[cfg(all(feature = "d3d12", windows))]
             RingKind::D3d12(textures) => textures.depth_format().and_then(mln_d3d12::depth_stencil_format),
@@ -359,11 +386,14 @@ impl BorrowedRing {
     #[must_use]
     pub fn has_depth(&self) -> bool {
         match &self.kind {
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             RingKind::Vulkan(images) => images.depth.is_some(),
             #[cfg(all(feature = "metal", target_vendor = "apple"))]
             RingKind::Metal(textures) => !textures.depth_textures.is_empty(),
-            #[cfg(all(feature = "gl", not(target_family = "wasm")))]
+            #[cfg(feature = "gl")]
             RingKind::Gl(textures) => !textures.depth_textures.is_empty(),
             #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
             RingKind::WebGpu(textures) => !textures.depth_textures.is_empty(),
@@ -374,10 +404,16 @@ impl BorrowedRing {
     }
 
     /// Whether the texture at `slot` is the one at `other`'s `other_slot`.
-    #[cfg_attr(target_family = "wasm", expect(unused_variables, reason = "the browser build borrows no ring"))]
+    #[cfg_attr(
+        all(target_family = "wasm", not(feature = "gl")),
+        expect(unused_variables, reason = "the browser WebGPU build borrows no ring")
+    )]
     pub(crate) fn same_texture(&self, slot: usize, other: &BorrowedRing, other_slot: usize) -> bool {
         match (&self.kind, &other.kind) {
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             (RingKind::Vulkan(images), RingKind::Vulkan(others)) => images
                 .images
                 .get(slot)
@@ -389,7 +425,7 @@ impl BorrowedRing {
                     std::ptr::eq(objc2::rc::Retained::as_ptr(texture), objc2::rc::Retained::as_ptr(other))
                 })
             }
-            #[cfg(all(feature = "gl", not(target_family = "wasm")))]
+            #[cfg(feature = "gl")]
             (RingKind::Gl(textures), RingKind::Gl(others)) => {
                 textures.textures.get(slot).is_some_and(|texture| others.textures.get(other_slot) == Some(texture))
             }
@@ -406,11 +442,17 @@ impl BorrowedRing {
     }
 
     /// The texture at `slot`, which sessions on `device` render into.
-    #[cfg_attr(target_family = "wasm", expect(unused_variables, reason = "the browser build borrows no ring"))]
+    #[cfg_attr(
+        all(target_family = "wasm", not(feature = "gl")),
+        expect(unused_variables, reason = "the browser WebGPU build borrows no ring")
+    )]
     #[must_use]
     pub fn texture(&self, slot: usize, device: &Device) -> Option<FrameTexture> {
         match (&self.kind, device) {
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             (RingKind::Vulkan(images), Device::Vulkan(device)) => {
                 use mln_vulkan::ash::vk::Handle as _;
                 let depth = images.depth.as_ref().and_then(|depth| {
@@ -470,6 +512,20 @@ impl BorrowedRing {
                     export: None,
                 }),
             }),
+            #[cfg(all(feature = "gl", target_family = "wasm"))]
+            // GL_TEXTURE_2D.
+            (RingKind::Gl(textures), Device::WebGl(Some(_))) => {
+                textures.textures.get(slot).map(|texture| FrameTexture {
+                    size: textures.size,
+                    kind: FrameTextureKind::WebGl {
+                        texture: texture.clone(),
+                        target: 0x0DE1,
+                        depth: textures.depth_textures.get(slot).cloned(),
+                    },
+                    native: None,
+                    depth: None,
+                })
+            }
             #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
             (RingKind::WebGpu(textures), Device::WebGpu(_)) => textures.textures.get(slot).map(|_| FrameTexture {
                 size: textures.size,
@@ -527,7 +583,10 @@ pub enum SurfaceOverlay {
     WebGpu(mln_webgpu::Overlay),
     #[cfg(all(feature = "metal", target_vendor = "apple"))]
     Metal(mln_mtl::surface_target::Overlay),
-    #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+    #[cfg(all(
+        feature = "vulkan",
+        not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+    ))]
     Vulkan(Box<dyn mln_vulkan::Overlay>),
     #[cfg(all(feature = "d3d12", windows))]
     D3d12(Box<dyn mln_d3d12::Overlay>),
@@ -542,7 +601,10 @@ pub(crate) enum SurfaceKind {
     #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
     Wgpu(wgpu::Surface<'static>),
     /// The host's `VkSurfaceKHR`, of the instance of the session's device.
-    #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+    #[cfg(all(
+        feature = "vulkan",
+        not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+    ))]
     Vulkan(mln_vulkan::HostSurface),
     /// The host's `EGLSurface`, of the display of the session's device.
     #[cfg(all(feature = "gl", not(target_family = "wasm")))]
@@ -666,7 +728,10 @@ impl Surface {
 
     /// The host's `VkSurfaceKHR`, which a session on the Vulkan device
     /// whose instance made it presents to. The surface stays the host's.
-    #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+    #[cfg(all(
+        feature = "vulkan",
+        not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+    ))]
     #[must_use]
     pub fn vulkan(surface: mln_vulkan::HostSurface) -> Surface {
         Surface::of(SurfaceKind::Vulkan(surface))
@@ -704,7 +769,10 @@ impl Surface {
     #[must_use]
     pub fn host_backend(&self) -> Option<BackendType> {
         match self.kind {
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             SurfaceKind::Vulkan(_) => Some(BackendType::Vulkan),
             #[cfg(all(feature = "gl", not(target_family = "wasm")))]
             SurfaceKind::Gl(_) => Some(BackendType::OpenGL),
@@ -776,7 +844,10 @@ impl Surface {
             SurfaceKind::MetalLayer(_) => true,
             #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
             SurfaceKind::Wgpu(_) => false,
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             SurfaceKind::Vulkan(_) => false,
             #[cfg(all(feature = "gl", not(target_family = "wasm")))]
             SurfaceKind::Gl(_) => false,
@@ -875,7 +946,10 @@ pub enum Device {
     #[cfg(all(feature = "metal", target_vendor = "apple"))]
     Metal(mln_mtl::Device),
     /// A Vulkan GPU.
-    #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+    #[cfg(all(
+        feature = "vulkan",
+        not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+    ))]
     Vulkan(mln_vulkan::Device),
     /// A D3D12 device and its direct queue.
     #[cfg(all(feature = "d3d12", windows))]
@@ -885,9 +959,10 @@ pub enum Device {
     #[cfg(all(feature = "gl", not(target_family = "wasm")))]
     Gl(mln_gl::Device),
     /// In the browser, WebGL2: each session renders with the context of its
-    /// canvas, which it makes unless the host made one ([`Device::web_gl`]).
+    /// canvas, or with the host's wrapped `WebGL2RenderingContext`
+    /// ([`Device::web_gl`]).
     #[cfg(all(feature = "gl", target_family = "wasm"))]
-    WebGl,
+    WebGl(Option<mln_gl::WebGlDevice>),
 }
 
 /// How to create a [`Device`].
@@ -973,7 +1048,10 @@ impl SurfaceType {
                 cfg!(all(feature = "metal", target_vendor = "apple")) && self == SurfaceType::MetalLayer
             }
             BackendType::Vulkan => {
-                cfg!(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm")))) && windowing
+                cfg!(all(
+                    feature = "vulkan",
+                    not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+                )) && windowing
             }
             // EGL presents to these windows, and on Windows WGL to Win32
             // windows.
@@ -999,7 +1077,10 @@ impl SurfaceType {
     }
 
     /// The Vulkan instance extension that makes the surfaces of this type.
-    #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+    #[cfg(all(
+        feature = "vulkan",
+        not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+    ))]
     fn vulkan_extension(self) -> Option<&'static std::ffi::CStr> {
         use mln_vulkan::ash::khr;
         match self {
@@ -1047,7 +1128,10 @@ fn missing(error: &Error) -> bool {
 /// device's hold on the host's queue lock. [`DeviceLease::revoke`] ends it.
 #[derive(Debug, Default)]
 pub(crate) struct DeviceLease {
-    #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+    #[cfg(all(
+        feature = "vulkan",
+        not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+    ))]
     queue: Option<mln_vulkan::QueueLease>,
 }
 
@@ -1055,11 +1139,17 @@ impl DeviceLease {
     /// Ends the hold: the leased device calls the host's queue lock no more,
     /// and lets go of it.
     #[cfg_attr(
-        not(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm")))),
+        not(all(
+            feature = "vulkan",
+            not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+        )),
         expect(clippy::unused_self, reason = "only a Vulkan device holds the host's queue lock")
     )]
     pub(crate) fn revoke(&self) {
-        #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+        #[cfg(all(
+            feature = "vulkan",
+            not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+        ))]
         if let Some(queue) = &self.queue {
             queue.revoke();
         }
@@ -1073,7 +1163,10 @@ impl Device {
     /// that keeps its graphics objects.
     pub(crate) fn lease(self) -> (Device, DeviceLease) {
         match self {
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             Device::Vulkan(device) => {
                 let (device, queue) = device.lease();
                 (Device::Vulkan(device), DeviceLease { queue: Some(queue) })
@@ -1103,14 +1196,17 @@ impl Device {
             Device::WebGpu(_) => true,
             #[cfg(all(feature = "metal", target_vendor = "apple"))]
             Device::Metal(_) => false,
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             Device::Vulkan(_) => false,
             #[cfg(all(feature = "d3d12", windows))]
             Device::D3d12(_) => false,
             #[cfg(all(feature = "gl", not(target_family = "wasm")))]
             Device::Gl(_) => true,
             #[cfg(all(feature = "gl", target_family = "wasm"))]
-            Device::WebGl => true,
+            Device::WebGl(_) => true,
         }
     }
 
@@ -1170,7 +1266,10 @@ impl Device {
             BackendType::WebGPU => mln_webgpu::Device::new(index(adapter)?).map(Device::WebGpu).map_err(gfx_error),
             #[cfg(all(feature = "metal", target_vendor = "apple"))]
             BackendType::Metal => mln_mtl::Device::new(index(adapter)?).map(Device::Metal).map_err(gfx_error),
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             BackendType::Vulkan => match adapter {
                 Some(Adapter::Uuid(uuid)) => mln_vulkan::Device::with_adapter_id(mln_vulkan::AdapterId::Uuid(uuid)),
                 Some(Adapter::Luid(luid)) => mln_vulkan::Device::with_adapter_id(mln_vulkan::AdapterId::Luid(luid)),
@@ -1204,7 +1303,7 @@ impl Device {
                 mln_gl::Device::with_options(options).map(Device::Gl).map_err(gfx_error)
             }
             #[cfg(all(feature = "gl", target_family = "wasm"))]
-            BackendType::OpenGL if adapter.is_none() => Ok(Device::WebGl),
+            BackendType::OpenGL if adapter.is_none() => Ok(Device::WebGl(None)),
             _ => {
                 let _ = (index, adapter, gl_api, gl_single_context);
                 Err(Error::unsupported(format!("this build has no {backend:?} backend")))
@@ -1221,7 +1320,10 @@ impl Device {
     /// device lacks a feature for.
     pub fn borrowed_sync_kinds(&self, ring: &BorrowedRing) -> Result<(SyncKinds, SyncKinds), Error> {
         match (self, &ring.kind) {
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             (Device::Vulkan(device), RingKind::Vulkan(images)) => {
                 images.check(device).map_err(gfx_error)?;
                 Ok(device.sync_kinds())
@@ -1237,6 +1339,13 @@ impl Device {
                     return Err(Error::unsupported(
                         "an OpenGL ring renders on a device in the share group of the host's context",
                     ));
+                }
+                Ok(mln_gl::BorrowedTextures::sync_kinds())
+            }
+            #[cfg(all(feature = "gl", target_family = "wasm"))]
+            (Device::WebGl(device), RingKind::Gl(_)) => {
+                if device.is_none() {
+                    return Err(Error::unsupported("a WebGL ring renders on a device that wraps your WebGL2 context"));
                 }
                 Ok(mln_gl::BorrowedTextures::sync_kinds())
             }
@@ -1263,7 +1372,10 @@ impl Device {
     #[must_use]
     pub fn depth_stencil_formats(&self) -> DepthStencilFormats {
         match *self {
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             Device::Vulkan(ref device) => device.depth_stencil_formats(),
             #[cfg(all(feature = "d3d12", windows))]
             Device::D3d12(_) => mln_d3d12::BorrowedTextures::depth_stencil_formats(),
@@ -1271,6 +1383,8 @@ impl Device {
             Device::Metal(_) => mln_mtl::BorrowedTextures::depth_stencil_formats(),
             #[cfg(all(feature = "gl", not(target_family = "wasm")))]
             Device::Gl(_) => mln_gl::BorrowedTextures::depth_stencil_formats(),
+            #[cfg(all(feature = "gl", target_family = "wasm"))]
+            Device::WebGl(Some(_)) => mln_gl::BorrowedTextures::depth_stencil_formats(),
             #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
             Device::WebGpu(ref device) => mln_webgpu::BorrowedTextures::depth_stencil_formats(device.device()),
             #[cfg(target_family = "wasm")]
@@ -1286,7 +1400,10 @@ impl Device {
     #[must_use]
     pub fn depth_export_kinds(&self) -> ExportKinds {
         match self {
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             Device::Vulkan(device) => device.depth_export_kinds(),
             _ => ExportKinds::NONE,
         }
@@ -1297,7 +1414,10 @@ impl Device {
     #[must_use]
     pub fn export_kinds(&self) -> ExportKinds {
         match self {
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             Device::Vulkan(device) => device.export_kinds(),
             #[cfg(all(feature = "metal", target_vendor = "apple"))]
             Device::Metal(device) => mln_mtl::exported_target::export_kinds(device),
@@ -1317,7 +1437,10 @@ impl Device {
     /// device exports none of the ring's kinds.
     pub fn export_plan(&self, ring: &ExportedRing) -> Result<(ExportKind, SyncKinds, SyncKinds), Error> {
         match self {
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             Device::Vulkan(device) => {
                 let kind = mln_vulkan::exported_target::plan(device, ring).map_err(gfx_error)?;
                 let (producer, consumer) = mln_vulkan::exported_target::sync_kinds(device);
@@ -1357,7 +1480,10 @@ impl Device {
             return (SyncKinds::NONE, SyncKinds::NONE);
         }
         match self {
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             Device::Vulkan(device) => mln_vulkan::exported_target::sync_kinds(device),
             #[cfg(all(feature = "metal", target_vendor = "apple"))]
             Device::Metal(device) => mln_mtl::exported_target::sync_kinds(device),
@@ -1403,7 +1529,10 @@ impl Device {
     #[must_use]
     pub fn presents_to_host_surfaces(&self) -> bool {
         match self {
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             Device::Vulkan(device) => device.presents(),
             #[cfg(all(feature = "gl", not(target_family = "wasm")))]
             Device::Gl(device) => device.is_host(),
@@ -1420,7 +1549,10 @@ impl Device {
             return false;
         }
         match self {
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             Device::Vulkan(device) => surface.vulkan_extension().is_some_and(|name| device.presents_through(name)),
             _ => true,
         }
@@ -1430,7 +1562,9 @@ impl Device {
     /// D3D12 on Windows, as it renders frames faster on the GPUs measured.
     #[cfg(not(target_family = "wasm"))]
     fn native_order() -> &'static [BackendType] {
-        if cfg!(target_vendor = "apple") {
+        if cfg!(target_os = "macos") {
+            &[BackendType::Metal, BackendType::Vulkan, BackendType::WebGPU]
+        } else if cfg!(target_vendor = "apple") {
             &[BackendType::Metal, BackendType::WebGPU]
         } else if cfg!(windows) {
             &[BackendType::Vulkan, BackendType::D3D12, BackendType::OpenGL, BackendType::WebGPU]
@@ -1461,32 +1595,39 @@ impl Device {
             Device::WebGpu(_) => BackendType::WebGPU,
             #[cfg(all(feature = "metal", target_vendor = "apple"))]
             Device::Metal(_) => BackendType::Metal,
-            #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+            #[cfg(all(
+                feature = "vulkan",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             Device::Vulkan(_) => BackendType::Vulkan,
             #[cfg(all(feature = "d3d12", windows))]
             Device::D3d12(_) => BackendType::D3D12,
             #[cfg(all(feature = "gl", not(target_family = "wasm")))]
             Device::Gl(_) => BackendType::OpenGL,
             #[cfg(all(feature = "gl", target_family = "wasm"))]
-            Device::WebGl => BackendType::OpenGL,
+            Device::WebGl(_) => BackendType::OpenGL,
         }
     }
 
+    /// Whether this device wraps a host `WebGL2RenderingContext`.
+    #[cfg(all(feature = "gl", target_family = "wasm"))]
+    #[must_use]
+    pub fn is_wrapped_web_gl(&self) -> bool {
+        matches!(self, Device::WebGl(Some(_)))
+    }
+
     /// In the browser, a WebGL device for the host's
-    /// `WebGL2RenderingContext`. Its sessions take turns in the context when
-    /// they present to the context's own canvas, which hands them the
-    /// context it has: give them that canvas
-    /// ([`Surface::web_canvas`]). A session on another canvas renders with
-    /// that canvas's context.
+    /// `WebGL2RenderingContext`. Its sessions render into borrowed
+    /// `WebGLTexture` rings in that context, or present to the context's own
+    /// canvas ([`Surface::web_canvas`]).
     ///
     /// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) when
     /// `context` isn't a `WebGL2RenderingContext`.
     #[cfg(all(feature = "gl", target_family = "wasm"))]
     pub fn web_gl(context: &wasm_bindgen::JsValue) -> Result<Device, Error> {
-        if !wasm_bindgen::JsCast::is_instance_of::<web_sys::WebGl2RenderingContext>(context) {
-            return Err(Error::invalid_argument("a WebGL device wraps a WebGL2RenderingContext"));
-        }
-        Ok(Device::WebGl)
+        let context = wasm_bindgen::JsCast::dyn_ref::<web_sys::WebGl2RenderingContext>(context)
+            .ok_or_else(|| Error::invalid_argument("a WebGL device wraps a WebGL2RenderingContext"))?;
+        Ok(Device::WebGl(Some(mln_gl::WebGlDevice::new(context.clone()))))
     }
 
     /// In the browser, the library's device on the browser's WebGPU, which
