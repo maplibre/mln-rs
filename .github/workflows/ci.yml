@@ -326,7 +326,11 @@ jobs:
 
       - name: Install MoltenVK and Vulkan packages
         if: ${{ runner.os == 'macOS' && matrix.backend == 'vulkan' }}
-        run: mise bootstrap packages apply
+        run: |
+          mise bootstrap packages apply
+          # Apple's paravirtualized Metal GPU in macOS VMs corrupts buffers
+          # suballocated through MoltenVK's placement MTLHeap path.
+          echo "MVK_CONFIG_USE_MTLHEAP=0" >> "$GITHUB_ENV"
 
       - name: Test
         env:
