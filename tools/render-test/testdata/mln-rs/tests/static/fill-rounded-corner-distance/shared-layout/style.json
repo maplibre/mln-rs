@@ -2,9 +2,10 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "A fill that rounds its corners lays out apart from one with the same layout that doesn't, whichever comes first: only the second, shifted, rounds.",
+      "description": "A fill that rounds its corners lays out apart from one with the same layout that doesn't, whichever comes first: only the second, shifted, rounds. The 0.45% allowance covers the backends' rasterization of the straight edges that run along pixel centers.",
       "width": 256,
-      "height": 256
+      "height": 256,
+      "allowed": 0.0045
     }
   },
   "center": [
