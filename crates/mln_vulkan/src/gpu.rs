@@ -2368,7 +2368,7 @@ impl Gpu for VulkanGpu {
         Ok(())
     }
 
-    fn create_sampler(&mut self, state: &SamplerState) -> Result<SamplerId, GpuError> {
+    fn create_sampler(&mut self, state: SamplerState) -> Result<SamplerId, GpuError> {
         let filter = match state.filter {
             TextureFilterType::Linear => vk::Filter::LINEAR,
             TextureFilterType::Nearest => vk::Filter::NEAREST,
