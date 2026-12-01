@@ -19,10 +19,12 @@ impl StyleLayerType for Fill {
         fill_layer_properties::visit(slot, visitor)
     }
 
-    /// Tiles whose fills round their corners hold more geometry, so turning
-    /// `fill-rounded-corner-distance` on or off lays them out again.
-    fn paint_lays_out(a: &LayerStyle<Self>, b: &LayerStyle<Self>) -> bool {
-        rounds_corners(a) != rounds_corners(b)
+    /// Fills round their corners only in tiles laid out to, so turning
+    /// `fill-rounded-corner-distance` on lays them out again. Turning it off
+    /// doesn't: rounded tiles draw sharp corners at 0, and a transition
+    /// down to 0 moves along their arcs.
+    fn paint_lays_out(before: &LayerStyle<Self>, after: &LayerStyle<Self>) -> bool {
+        !rounds_corners(before) && rounds_corners(after)
     }
 
     fn layer_blend(paint: &FillPaintProperties::PossiblyEvaluated) -> LayerBlendType {
