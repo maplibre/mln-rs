@@ -147,8 +147,6 @@ struct Buffer {
 }
 
 /// What a texture is to GL.
-#[cfg_attr(not(target_family = "wasm"), derive(Clone, Copy, PartialEq, Eq))]
-#[cfg_attr(target_family = "wasm", derive(Clone))]
 enum Object {
     /// A texture, which the backend deletes with its texture if it made it
     /// (`owned`).
@@ -165,10 +163,6 @@ enum Object {
 impl Object {
     /// The GL texture, unless it is a framebuffer's attachment or a host WebGL
     /// texture outside `glow`'s table.
-    #[cfg_attr(
-        not(target_family = "wasm"),
-        expect(clippy::trivially_copy_pass_by_ref, reason = "Object holds a non-Copy WebGlTexture on wasm")
-    )]
     fn name(&self) -> Option<TextureID> {
         match *self {
             Object::Texture { name, .. } => Some(name),
@@ -179,10 +173,6 @@ impl Object {
     }
 
     /// The GL texture that the backend made, which it deletes.
-    #[cfg_attr(
-        not(target_family = "wasm"),
-        expect(clippy::trivially_copy_pass_by_ref, reason = "Object holds a non-Copy WebGlTexture on wasm")
-    )]
     fn owned(&self) -> Option<TextureID> {
         match *self {
             Object::Texture { name, owned: true } => Some(name),
