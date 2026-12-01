@@ -4091,7 +4091,8 @@ pub struct mln_gesture_input {
     pub type_: mln_gesture_input_type,
     pub data: mln_gesture_input_data,
 }
-/// A pointer pressed and lifted without moving the map, before a long press.
+/** A pointer pressed and lifted without moving the map, before a long press.
+ Reported immediately on lift, including for each tap of a double tap.*/
 pub const MLN_GESTURE_EVENT_TAP: mln_gesture_event_type = 1;
 /// The second tap of a double tap.
 pub const MLN_GESTURE_EVENT_DOUBLE_TAP: mln_gesture_event_type = 2;
@@ -4106,6 +4107,10 @@ pub const MLN_GESTURE_EVENT_NOTCH: mln_gesture_event_type = 4;
  makes no tap. The recognizer reports it from mln_gesture_recognizer_tick()
  while the pointer is down, or on its lift without a tick in time.*/
 pub const MLN_GESTURE_EVENT_LONG_PRESS: mln_gesture_event_type = 5;
+/** A tap confirmed not to be the first tap of a double tap or double-tap
+ drag, once metrics.double_tap_interval_ms elapses (or immediately on lift
+ when that interval is zero, or when a later press cannot pair with it).*/
+pub const MLN_GESTURE_EVENT_SINGLE_TAP: mln_gesture_event_type = 6;
 /// The kind of an mln_gesture_event.
 pub type mln_gesture_event_type = u32;
 /// A tap, at `position`, by the pointer `id`.
@@ -4140,6 +4145,7 @@ pub union mln_gesture_event_data {
     pub two_finger_tap: mln_gesture_tap,
     pub notch: mln_gesture_notch_event,
     pub long_press: mln_gesture_tap,
+    pub single_tap: mln_gesture_tap,
 }
 /** What a gesture means beyond moving the camera. Double taps and two-finger
  taps also zoom, as the options say.*/

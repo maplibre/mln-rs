@@ -163,8 +163,14 @@ pub struct Fling {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GestureEvent {
     /// The pointer `id` pressed and lifted without moving the map, before a
-    /// long press.
+    /// long press. Emitted immediately on lift, including for each tap of a
+    /// double tap.
     Tap { id: u32, position: ScreenCoordinate },
+    /// A [`Tap`](Self::Tap) confirmed not to be the first tap of a double tap
+    /// or double-tap drag, once `metrics.double_tap_interval` elapses (or
+    /// immediately on lift when that interval is zero, or when a later press
+    /// cannot pair with it).
+    SingleTap { id: u32, position: ScreenCoordinate },
     /// The pointer `id` stayed pressed and still for the long-press timeout;
     /// its lift makes no tap.
     LongPress { id: u32, position: ScreenCoordinate },

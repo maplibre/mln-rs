@@ -143,6 +143,20 @@ fn a_result_says_when_the_recognizer_next_needs_a_tick() {
     // SAFETY: a long press event carries its `long_press` member.
     let long_press = unsafe { event.data.long_press };
     assert_eq!((long_press.id, long_press.position.x, long_press.position.y), (2, 30.0, 16.0));
+    handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 2, 30.0, 16.0), result.next_tick_ms + 10.0);
+
+    // A tap reports TAP on lift and confirms SINGLE_TAP when the double-tap window elapses.
+    let time = result.next_tick_ms + 100.0;
+    handle(recognizer, &down(3, 24.0, 20.0, MLN_GESTURE_DRAG_PAN, 0), time);
+    let (_, up_result) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 3, 24.0, 20.0), time + 50.0);
+    assert_eq!(up_result.event_count, 1);
+    assert_eq!(up_result.events[0].type_, MLN_GESTURE_EVENT_TAP);
+    let confirm = tick(recognizer, time + 550.0);
+    assert_eq!(confirm.event_count, 1);
+    assert_eq!(confirm.events[0].type_, MLN_GESTURE_EVENT_SINGLE_TAP);
+    // SAFETY: a single tap event carries its `single_tap` member.
+    let single_tap = unsafe { confirm.events[0].data.single_tap };
+    assert_eq!((single_tap.id, single_tap.position.x, single_tap.position.y), (3, 24.0, 20.0));
 
     mln_gesture_recognizer_release(recognizer);
     release_map(map);

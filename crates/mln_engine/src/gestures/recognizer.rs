@@ -477,6 +477,19 @@ enum Finish {
 ///
 /// Hosts feed it [`Input`]s with their timestamps, in milliseconds on any
 /// clock that only goes forward, and call [`tick`](Self::tick) when it asks.
+/// A completed tap waiting either to pair with a second tap or to confirm as
+/// a [`GestureEvent::SingleTap`].
+#[derive(Clone, Copy, Debug)]
+struct PendingTap {
+    id: u32,
+    position: V2,
+    at: f64,
+    kind: PointerKind,
+    /// Host time at which this tap confirms as a [`GestureEvent::SingleTap`];
+    /// `None` once a candidate second press has cancelled confirmation.
+    confirm_at: Option<f64>,
+}
+
 /// Every move goes through the `GestureCamera`.
 #[derive(Debug)]
 pub struct GestureRecognizer<C> {
@@ -495,8 +508,8 @@ pub struct GestureRecognizer<C> {
     /// The end of the glide that this gesture's press stopped, whose speed
     /// its release carries (`carry_caught_glide`) if the press cancelled it.
     caught_glide: Option<PendingEnd>,
-    /// The last tap, for double taps: where and when.
-    last_tap: Option<(V2, f64, PointerKind)>,
+    /// The last tap, for double-tap pairing and single-tap confirmation.
+    last_tap: Option<PendingTap>,
     /// The modes that held keys select.
     modes: Modes,
     deltas: Option<DeltaGesture>,
@@ -602,8 +615,8 @@ impl<C: GestureCamera> GestureRecognizer<C> {
 
     /// When the recognizer next needs [`tick`](Self::tick): every display
     /// frame while a delta eases or a gesture, its glide and its snap may
-    /// reach a notch; at a time for a pending long press or the end of idle
-    /// deltas; or `None`.
+    /// reach a notch; at a time for a pending long press, a pending single-tap
+    /// confirmation, or the end of idle deltas; or `None`.
     #[must_use]
     pub fn next_tick(&self) -> Option<NextTick> {
         let easing = self.deltas.is_some_and(|deltas| deltas.eases.iter().any(Option::is_some));
@@ -616,8 +629,9 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             [pointer] if self.awaits_long_press() => Some(pointer.down_at + self.long_press_ms()),
             _ => None,
         };
+        let single_tap = self.last_tap.and_then(|tap| tap.confirm_at);
         let idle = self.deltas.map(|deltas| deltas.idle_until);
-        long_press.into_iter().chain(idle).min_by(f64::total_cmp).map(NextTick::At)
+        long_press.into_iter().chain(single_tap).chain(idle).min_by(f64::total_cmp).map(NextTick::At)
     }
 
     /// Whether a press held still may yet become a long press.
@@ -651,11 +665,13 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         self.camera.update_camera(&CameraUpdate { phase, ..*update });
     }
 
-    /// Times long presses, steps the eases of discrete deltas, ends deltas
-    /// once they idle, and samples the camera for notches, at `now` on the
-    /// inputs' clock. Call it when [`next_tick`](Self::next_tick) says, which
-    /// it also returns; a call at any other time does no harm.
+    /// Times long presses and single-tap confirmations, steps the eases of
+    /// discrete deltas, ends deltas once they idle, and samples the camera for
+    /// notches, at `now` on the inputs' clock. Call it when
+    /// [`next_tick`](Self::next_tick) says, which it also returns; a call at
+    /// any other time does no harm.
     pub fn tick(&mut self, now: f64) -> Option<NextTick> {
+        self.confirm_single_tap(now);
         self.long_press(now);
         self.delta_frame(now);
         if let Some(watch) = &mut self.notch_watch {
@@ -667,6 +683,17 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             }
         }
         self.next_tick()
+    }
+
+    /// Reports a pending tap as a [`GestureEvent::SingleTap`] once its
+    /// double-tap window has elapsed.
+    fn confirm_single_tap(&mut self, now: f64) {
+        if let Some(tap) = self.last_tap
+            && tap.confirm_at.is_some_and(|at| now >= at)
+        {
+            self.last_tap = None;
+            self.events.push(GestureEvent::SingleTap { id: tap.id, position: tap.position.into() });
+        }
     }
 
     /// Reports a press held still for the long-press time, once.
@@ -881,12 +908,23 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         // A press takes over from deltas, and stops their easing.
         self.deltas = None;
         self.begin();
+        self.confirm_single_tap(now);
         match (self.mode, self.pointers.len()) {
             (Mode::Idle, 1) => {
+                let follows = self.follows_tap(kind, position, now);
+                if follows {
+                    if let Some(tap) = &mut self.last_tap {
+                        tap.confirm_at = None;
+                    }
+                } else if let Some(tap) = self.last_tap.take()
+                    && tap.confirm_at.is_some()
+                {
+                    self.events.push(GestureEvent::SingleTap { id: tap.id, position: tap.position.into() });
+                }
                 let can_tap_drag = self.options.gestures.tap_drag.enabled
                     && self.options.axes.zoom.enabled
                     && pointer.flags.allow_tap_drag
-                    && self.follows_tap(kind, position, now);
+                    && follows;
                 self.mode = if can_tap_drag {
                     Mode::TapDrag { origin: position, moved: false, long_pressed: false }
                 } else {
@@ -906,6 +944,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                 && (!matches!(self.mode, Mode::Rotate { .. } | Mode::BoxZoom { .. })
                     || (self.pointers[0].flags.allow_pinch && self.pointers[1].flags.allow_pinch)) =>
             {
+                self.last_tap = None;
                 let [a, b] = [self.pointers[0].position, self.pointers[1].position];
                 let vector = b - a;
                 let can_transform = self.pointers[0].flags.allow_pinch && self.pointers[1].flags.allow_pinch;
@@ -946,6 +985,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                 let pointer = self.pointers[index];
                 let down = pointer.down;
                 if position.distance(down) > slop {
+                    self.last_tap = None;
                     let box_zoom_allowed = self.options.gestures.box_zoom.enabled && self.options.axes.zoom.enabled;
                     self.mode = match pointer.drag_action {
                         DragAction::None => Mode::NoDrag { staged_release: false },
@@ -1291,7 +1331,14 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             self.events.push(GestureEvent::DoubleTap { id, position: position.into() });
             self.double_tap_zoom(pointer, position, now);
         } else {
-            self.last_tap = Some((position, now, pointer.kind));
+            let interval = self.double_tap_interval_ms();
+            if interval == 0.0 {
+                self.last_tap = None;
+                self.events.push(GestureEvent::SingleTap { id, position: position.into() });
+            } else {
+                self.last_tap =
+                    Some(PendingTap { id, position, at: now, kind: pointer.kind, confirm_at: Some(now + interval) });
+            }
         }
     }
 
@@ -1322,6 +1369,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                 self.mode = Mode::Idle;
                 self.caught_glide = None;
                 self.deltas = None;
+                self.last_tap = None;
                 self.cancel_phase();
             }
             Finish::Stop => {
@@ -1353,10 +1401,10 @@ impl<C: GestureCamera> GestureRecognizer<C> {
 
     /// Whether a press of `kind` at `position` is the second of a double tap.
     fn follows_tap(&self, kind: PointerKind, position: V2, now: f64) -> bool {
-        self.last_tap.is_some_and(|(at, time, k)| {
-            k == kind
-                && now - time < self.double_tap_interval_ms()
-                && at.distance(position) < self.options.metrics.double_tap_slop
+        self.last_tap.is_some_and(|tap| {
+            tap.kind == kind
+                && now - tap.at < self.double_tap_interval_ms()
+                && tap.position.distance(position) < self.options.metrics.double_tap_slop
         })
     }
 

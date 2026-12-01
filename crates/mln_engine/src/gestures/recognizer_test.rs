@@ -392,6 +392,8 @@ fn a_press_held_still_is_a_long_press_and_no_tap() {
     // Without frames, a press held that long reports its long press as it
     // lifts, and still no tap.
     rig.now += 1000.0;
+    rig.input.tick(rig.now);
+    rig.input.take_events();
     rig.down(1, PointerKind::Touch, 200.0, 200.0);
     rig.now += 600.0;
     rig.up(1, 200.0, 200.0);
@@ -1955,6 +1957,8 @@ fn drag_action_none_never_drags_and_cancels_tap_past_slop() {
 
     // Dragging past slop neither moves the map nor emits a tap.
     rig.now += 1000.0;
+    rig.input.tick(rig.now);
+    rig.input.take_events();
     rig.down_action(1, PointerKind::Mouse, 200.0, 200.0, DragAction::None, PointerFlags::default());
     rig.send(Input::Modes(BOX));
     rig.now += 16.0;
@@ -2126,6 +2130,8 @@ fn zero_step_and_box_durations_apply_immediately_and_metrics_control_slop_and_ti
 
     // Long press fires at the custom 250 ms timeout.
     rig.now += 1000.0;
+    rig.input.tick(rig.now);
+    rig.input.take_events();
     rig.down(1, PointerKind::Touch, 200.0, 200.0);
     assert_eq!(rig.input.next_tick(), Some(NextTick::At(rig.now + 250.0)));
     rig.now += 250.0;
@@ -2407,4 +2413,78 @@ fn double_tap_timing_is_consistent_when_quick_zoom_or_zoom_axis_is_disabled() {
             "tap_drag={tap_drag_enabled}, zoom={zoom_enabled}, events={events:?}"
         );
     }
+}
+
+#[test]
+fn single_tap_confirms_after_interval_or_cancels_on_double_tap_and_tap_drag() {
+    let mut options = GestureOptions::default();
+    options.metrics.double_tap_interval = Duration::from_millis(300);
+    options.axes.bearing.notches.clear();
+    let mut rig = Rig::with(&options);
+    let pos = p(200.0, 200.0);
+
+    // Lone tap emits Tap immediately, asks for a tick at +300 ms, and confirms SingleTap then.
+    rig.down(1, PointerKind::Touch, pos.x, pos.y);
+    rig.up(1, pos.x, pos.y);
+    assert_eq!(rig.input.take_events(), [GestureEvent::Tap { id: 1, position: pos }]);
+    assert_eq!(rig.input.next_tick(), Some(NextTick::At(rig.now + 300.0)));
+    rig.now += 299.0;
+    assert_eq!(rig.input.tick(rig.now), Some(NextTick::At(rig.now + 1.0)));
+    assert_eq!(rig.input.take_events(), []);
+    rig.now += 1.0;
+    assert_eq!(rig.input.tick(rig.now), None);
+    assert_eq!(rig.input.take_events(), [GestureEvent::SingleTap { id: 1, position: pos }]);
+
+    // Double tap suppresses SingleTap for the first tap.
+    rig.now += 500.0;
+    rig.down(1, PointerKind::Touch, pos.x, pos.y);
+    rig.up(1, pos.x, pos.y);
+    rig.input.take_events();
+    rig.now += 150.0;
+    rig.down(1, PointerKind::Touch, pos.x, pos.y);
+    rig.up(1, pos.x, pos.y);
+    assert_eq!(
+        rig.input.take_events(),
+        [GestureEvent::Tap { id: 1, position: pos }, GestureEvent::DoubleTap { id: 1, position: pos }]
+    );
+    rig.now += 500.0;
+    rig.input.tick(rig.now);
+    assert_eq!(rig.input.take_events(), []);
+
+    // Tap-drag suppresses SingleTap for the first tap.
+    rig.now += 500.0;
+    rig.down(1, PointerKind::Touch, pos.x, pos.y);
+    rig.up(1, pos.x, pos.y);
+    rig.input.take_events();
+    rig.now += 150.0;
+    rig.down(1, PointerKind::Touch, pos.x, pos.y);
+    rig.now += 16.0;
+    rig.to(1, pos.x, pos.y + 64.0);
+    rig.up(1, pos.x, pos.y + 64.0);
+    rig.now += 500.0;
+    rig.input.tick(rig.now);
+    assert_eq!(rig.input.take_events(), []);
+
+    // A far-away second press confirms the earlier tap immediately instead of dropping it.
+    rig.now += 500.0;
+    rig.down(1, PointerKind::Touch, pos.x, pos.y);
+    rig.up(1, pos.x, pos.y);
+    rig.input.take_events();
+    rig.now += 100.0;
+    rig.down(2, PointerKind::Touch, 500.0, 500.0);
+    assert_eq!(rig.input.take_events(), [GestureEvent::SingleTap { id: 1, position: pos }]);
+    rig.up(2, 500.0, 500.0);
+
+    // Zero double_tap_interval confirms SingleTap immediately on lift with no pending tick.
+    let mut zero_interval = GestureOptions::default();
+    zero_interval.metrics.double_tap_interval = Duration::ZERO;
+    zero_interval.axes.bearing.notches.clear();
+    let mut rig = Rig::with(&zero_interval);
+    rig.down(1, PointerKind::Touch, pos.x, pos.y);
+    rig.up(1, pos.x, pos.y);
+    assert_eq!(
+        rig.input.take_events(),
+        [GestureEvent::Tap { id: 1, position: pos }, GestureEvent::SingleTap { id: 1, position: pos }]
+    );
+    assert_eq!(rig.input.next_tick(), None);
 }

@@ -740,7 +740,9 @@ typedef struct mln_gesture_input {
 
 /** The kind of an mln_gesture_event. */
 typedef enum mln_gesture_event_type : uint32_t {
-  /** A pointer pressed and lifted without moving the map, before a long press.
+  /**
+   * A pointer pressed and lifted without moving the map, before a long press.
+   * Reported immediately on lift, including for each tap of a double tap.
    */
   MLN_GESTURE_EVENT_TAP = 1,
   /** The second tap of a double tap. */
@@ -760,6 +762,12 @@ typedef enum mln_gesture_event_type : uint32_t {
    * while the pointer is down, or on its lift without a tick in time.
    */
   MLN_GESTURE_EVENT_LONG_PRESS = 5,
+  /**
+   * A tap confirmed not to be the first tap of a double tap or double-tap
+   * drag, once metrics.double_tap_interval_ms elapses (or immediately on lift
+   * when that interval is zero, or when a later press cannot pair with it).
+   */
+  MLN_GESTURE_EVENT_SINGLE_TAP = 6,
 } mln_gesture_event_type;
 
 /** A tap, at `position`, by the pointer `id`. */
@@ -795,6 +803,8 @@ typedef union mln_gesture_event_data {
   mln_gesture_notch_event notch MLN_BINDING("variant=MLN_GESTURE_EVENT_NOTCH");
   mln_gesture_tap long_press
     MLN_BINDING("variant=MLN_GESTURE_EVENT_LONG_PRESS");
+  mln_gesture_tap single_tap
+    MLN_BINDING("variant=MLN_GESTURE_EVENT_SINGLE_TAP");
 } mln_gesture_event_data;
 
 /**
