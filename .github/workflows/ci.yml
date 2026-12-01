@@ -339,12 +339,7 @@ jobs:
 
       - name: Install ANGLE
         if: ${{ runner.os == 'macOS' && matrix.backend == 'gl' }}
-        run: |
-          mise deps install angle
-          # Concurrent render-test workers starting on a cold Metal shader cache
-          # contend on macOS's libCoreFSCache flock and can stall shader
-          # compilation past the per-test timeout.
-          echo "MTL_SHADER_CACHE_DISABLE=1" >> "$GITHUB_ENV"
+        run: mise deps install angle
 
       - name: Test
         env:
