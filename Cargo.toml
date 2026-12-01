@@ -486,6 +486,7 @@ clone_on_ref_ptr = "warn"
 iter_with_drain = "warn"
 redundant_clone = "warn"
 redundant_test_prefix = "warn"
+significant_drop_in_scrutinee = "warn"
 str_to_string = "warn"
 # `#[expect(lint, reason = "…")]` instead of `#[allow(lint)]`: the reason
 # says why the code needs it, and the attribute fails once the lint stops
