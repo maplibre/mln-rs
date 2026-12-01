@@ -151,7 +151,7 @@ fn a_result_says_when_the_recognizer_next_needs_a_tick() {
     let (_, up_result) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 3, 24.0, 20.0), time + 50.0);
     assert_eq!(up_result.event_count, 1);
     assert_eq!(up_result.events[0].type_, MLN_GESTURE_EVENT_TAP);
-    let confirm = tick(recognizer, time + 550.0);
+    let confirm = tick(recognizer, time + 350.0);
     assert_eq!(confirm.event_count, 1);
     assert_eq!(confirm.events[0].type_, MLN_GESTURE_EVENT_SINGLE_TAP);
     // SAFETY: a single tap event carries its `single_tap` member.

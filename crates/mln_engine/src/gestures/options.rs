@@ -296,10 +296,10 @@ pub struct GestureMetrics {
 impl Default for GestureMetrics {
     fn default() -> Self {
         GestureMetrics {
-            touch_slop: 3.0,
+            touch_slop: 8.0,
             pointer_slop: 3.0,
-            double_tap_slop: 30.0,
-            double_tap_interval: Duration::from_millis(500),
+            double_tap_slop: 40.0,
+            double_tap_interval: Duration::from_millis(300),
             long_press: Duration::from_millis(500),
             pinch_zoom_threshold: 0.1,
             pinch_rotate_threshold: 25.0,

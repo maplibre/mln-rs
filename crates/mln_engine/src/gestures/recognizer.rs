@@ -1180,7 +1180,10 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         if !pan_on {
             pinch.panning = false;
         } else if !pinch.panning
-            && (mid - (self.pointers[0].down + self.pointers[1].down) / 2.0).length() > self.slop(PointerKind::Touch)
+            && (pinch.zooming
+                || pinch.rotating
+                || (mid - (self.pointers[0].down + self.pointers[1].down) / 2.0).length()
+                    > self.slop(PointerKind::Touch))
         {
             pinch.panning = true;
         }

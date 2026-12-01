@@ -3912,9 +3912,9 @@ pub struct mln_gesture_metrics {
  level around the focal point; a double-tap drag zooms in 1/128 level per
  logical pixel down around the camera center. Discrete deltas ease over
  200 ms (at most 1 level per step) and idle after 200 ms. Default metrics are
- 3 px touch slop, 3 px pointer slop, 30 px double-tap slop, 500 ms double-tap
- interval and long press, 0.1 level pinch zoom threshold, 25 px pinch rotate
- threshold, and 2 px pinch pitch slop.*/
+ 8 px touch slop, 3 px pointer slop, 40 px double-tap slop, 300 ms double-tap
+ interval, 500 ms long press, 0.1 level pinch zoom threshold, 25 px pinch
+ rotate threshold, and 2 px pinch pitch slop.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_options {

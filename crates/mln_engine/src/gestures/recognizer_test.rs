@@ -2403,7 +2403,7 @@ fn double_tap_timing_is_consistent_when_quick_zoom_or_zoom_axis_is_disabled() {
         rig.up(1, 200.0, 200.0);
         rig.input.take_events();
 
-        rig.now += 450.0;
+        rig.now += 250.0;
         rig.down(1, PointerKind::Touch, 200.0, 200.0);
         rig.now += 100.0;
         rig.up(1, 200.0, 200.0);
