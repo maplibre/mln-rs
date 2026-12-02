@@ -45,15 +45,14 @@ const BUILTIN_LAYER_NAMES: [&str; 10] = [
 const BUILTIN_SOURCE_NAMES: [&str; 5] = ["vector", "raster", "raster-dem", "geojson", "image"];
 
 /// The default registry used when `mln_runtime_options.registry` is
-/// `MLN_HANDLE_NULL`: built-ins, the custom source types, the `custom` layer
-/// type, and the `org.maplibre.location-puck` layer type.
+/// `MLN_HANDLE_NULL`: built-ins, the custom source types, and the `custom`
+/// layer type.
 pub(crate) fn registry() -> Arc<Registry> {
     static REGISTRY: LazyLock<Arc<Registry>> = LazyLock::new(|| {
         let mut builder = RegistryBuilder::new();
-        // Into an empty builder, the built-ins and the other types, whose
+        // Into an empty builder, the built-ins and the C API's types, whose
         // names differ, register.
         let registered = register_builtins(&mut builder)
-            .and_then(|()| mln_location_puck::register(&mut builder))
             .and_then(|()| builder.add_source_type::<CustomGeometrySourceType>())
             .and_then(|()| builder.add_source_type::<CustomVectorSourceType>())
             .and_then(|()| builder.add_layer_type::<CustomLayer>());
@@ -243,20 +242,16 @@ mod tests {
         // SAFETY: live builder handle.
         assert_eq!(unsafe { mln_registry_builder_register_builtins(builder, NO_DIAG) }, MLN_STATUS_ALREADY_EXISTS);
 
-        // Built-ins include style-spec + custom types, but omit location-puck.
+        // Built-ins include style-spec and custom types.
         with_builder(builder, |inner| {
             assert!(inner.has_layer_type("fill"));
             assert!(inner.has_layer_type("custom"));
             assert!(inner.has_source_type("vector"));
             assert!(inner.has_source_type("custom-geometry"));
             assert!(inner.has_source_type("custom-vector"));
-            assert!(!inner.has_layer_type("org.maplibre.location-puck"));
             Ok(())
         })
         .unwrap();
-
-        // Default registry still includes org.maplibre.location-puck.
-        assert!(registry().style().layer_type("org.maplibre.location-puck").is_some());
 
         // Build with null out_registry fails and leaves builder intact.
         // SAFETY: intentionally passing null out pointer for validation test.

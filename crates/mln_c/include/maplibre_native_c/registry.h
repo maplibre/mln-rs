@@ -41,9 +41,6 @@ MLN_API void mln_registry_builder_release(
  * expression functions, and projections, plus the C API's `custom` layer and
  * `custom-geometry` / `custom-vector` source types.
  *
- * Does not register `org.maplibre.location-puck` so callers can register their
- * own implementation.
- *
  * Returns:
  * - MLN_STATUS_INVALID_STATE if the builder has already been built.
  * - MLN_STATUS_ALREADY_EXISTS if built-ins were already registered or collide
