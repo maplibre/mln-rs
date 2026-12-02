@@ -26,32 +26,30 @@ use mln_style::types::Rotation;
 
 use crate::abi::{Fields, read_sized};
 use crate::error::Error;
-use crate::generated::abi::{KNOWN_PLUGIN_LAYER_FLAGS, KNOWN_PLUGIN_PROPERTY_FLAGS};
+use crate::generated::abi::KNOWN_PLUGIN_PROPERTY_FLAGS;
 use crate::generated::types::{
-    MLN_PLUGIN_HIT_AT_DISTANCE, MLN_PLUGIN_HIT_IN_PLACE, MLN_PLUGIN_LAYER_FLAG_CROSSFADES,
-    MLN_PLUGIN_LAYER_FLAG_FADES_TILES, MLN_PLUGIN_LAYER_FLAG_FROM_JSON, MLN_PLUGIN_LAYER_FLAG_NO_ROUTES,
-    MLN_PLUGIN_LAYER_FLAG_PICKS_TILES, MLN_PLUGIN_LAYER_FLAG_RESTYLE_KEEPS_TILES, MLN_PLUGIN_LAYER_FLAG_VOLUME,
-    MLN_PLUGIN_LEND_AT_BEFORE_PASSES, MLN_PLUGIN_LEND_AT_PASS, MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN,
-    MLN_PLUGIN_PROPERTY_FLAG_PAINT_LAYS_OUT, MLN_PLUGIN_PROPERTY_SCOPE_LAYOUT, MLN_PLUGIN_PROPERTY_SCOPE_PAINT,
-    MLN_PLUGIN_PROPERTY_TYPE_BOOL, MLN_PLUGIN_PROPERTY_TYPE_COLOR, MLN_PLUGIN_PROPERTY_TYPE_ENUM,
-    MLN_PLUGIN_PROPERTY_TYPE_FLOAT, MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG, MLN_PLUGIN_PROPERTY_TYPE_ROTATION,
-    MLN_PLUGIN_PROPERTY_TYPE_STRING, MLN_PLUGIN_PROPERTY_TYPE_VEC2, MLN_PLUGIN_RENDER_PASS_OPAQUE,
-    MLN_PLUGIN_RENDER_PASS_TRANSLUCENT, MLN_PLUGIN_TERRAIN_DRAPES, MLN_PLUGIN_TERRAIN_FLAT, MLN_PLUGIN_TERRAIN_STANDS,
-    MLN_PLUGIN_TERRAIN_STANDS_HIDING_BEHIND_GROUND, MLN_PLUGIN_TILE_ORDER_BY_ID, MLN_PLUGIN_TILE_ORDER_BY_Y,
-    MLN_STATUS_OK, mln_diagnostic, mln_plugin_after_gpu, mln_plugin_bucket, mln_plugin_bucket_builder,
-    mln_plugin_build_cx, mln_plugin_color, mln_plugin_draws, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer,
-    mln_plugin_evaluation_result, mln_plugin_frame_query_cx, mln_plugin_hit_cx, mln_plugin_layer_destroy_tile_state_fn,
-    mln_plugin_layer_type_desc, mln_plugin_layer_vtable, mln_plugin_lend_encoder_data, mln_plugin_lend_frame,
-    mln_plugin_lend_parameters, mln_plugin_lend_pass_data, mln_plugin_prepare_cx, mln_plugin_terrain_mode,
-    mln_plugin_tile_cx, mln_plugin_tile_order, mln_plugin_update_cx, mln_registry_builder, mln_render_backend,
-    mln_status,
+    MLN_PLUGIN_HIT_AT_DISTANCE, MLN_PLUGIN_HIT_IN_PLACE, MLN_PLUGIN_LEND_AT_BEFORE_PASSES, MLN_PLUGIN_LEND_AT_PASS,
+    MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN, MLN_PLUGIN_PROPERTY_FLAG_PAINT_LAYS_OUT, MLN_PLUGIN_PROPERTY_SCOPE_LAYOUT,
+    MLN_PLUGIN_PROPERTY_SCOPE_PAINT, MLN_PLUGIN_PROPERTY_TYPE_BOOL, MLN_PLUGIN_PROPERTY_TYPE_COLOR,
+    MLN_PLUGIN_PROPERTY_TYPE_ENUM, MLN_PLUGIN_PROPERTY_TYPE_FLOAT, MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG,
+    MLN_PLUGIN_PROPERTY_TYPE_ROTATION, MLN_PLUGIN_PROPERTY_TYPE_STRING, MLN_PLUGIN_PROPERTY_TYPE_VEC2,
+    MLN_PLUGIN_RENDER_PASS_OPAQUE, MLN_PLUGIN_RENDER_PASS_TRANSLUCENT, MLN_PLUGIN_TERRAIN_DRAPES,
+    MLN_PLUGIN_TERRAIN_FLAT, MLN_PLUGIN_TERRAIN_STANDS, MLN_PLUGIN_TERRAIN_STANDS_HIDING_BEHIND_GROUND,
+    MLN_PLUGIN_TILE_ORDER_BY_ID, MLN_PLUGIN_TILE_ORDER_BY_Y, MLN_STATUS_OK, mln_diagnostic, mln_plugin_after_gpu,
+    mln_plugin_color, mln_plugin_draws, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer,
+    mln_plugin_evaluation_result, mln_plugin_frame_query_cx, mln_plugin_hit_cx,
+    mln_plugin_layer_destroy_tile_resources_fn, mln_plugin_layer_type_desc, mln_plugin_layer_vtable,
+    mln_plugin_lend_encoder_data, mln_plugin_lend_frame, mln_plugin_lend_parameters, mln_plugin_lend_pass_data,
+    mln_plugin_prepare_cx, mln_plugin_terrain_mode, mln_plugin_tile_build_cx, mln_plugin_tile_cx,
+    mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder, mln_plugin_tile_order, mln_plugin_update_cx,
+    mln_registry_builder, mln_render_backend, mln_status,
 };
 use crate::plugin_layer::context::{
     CBucket, CBucketBuilder, CBuildCx, CEvaluateCx, CEvaluatedLayer, CPrepareCx, CTileCx, CUpdateCx,
 };
 use crate::plugin_layer::query::{CFrameQueryCx, CHitCx};
 use crate::plugin_layer::resources::{CAfterGpu, CDraws};
-use crate::plugin_layer::{to_color, to_source_kind};
+use crate::plugin_layer::{to_color, to_layer_input};
 use crate::{buffer, geo, log_target, projection, registry, render_session};
 
 // ---------------------------------------------------------------------------
@@ -61,7 +59,7 @@ use crate::{buffer, geo, log_target, projection, registry, render_session};
 pub(crate) struct CTileState {
     pub(crate) ptr: *mut c_void,
     type_user_data: *mut c_void,
-    destroy: mln_plugin_layer_destroy_tile_state_fn,
+    destroy: mln_plugin_layer_destroy_tile_resources_fn,
 }
 
 impl Drop for CTileState {
@@ -149,24 +147,24 @@ impl DynamicLayerHandler for CLayerHandler {
     }
 
     fn build_bucket(&self, cx: &mut DynamicBuildCx<'_>) -> Result<Option<DynamicBucket>, StyleError> {
-        let Some(build_fn) = self.vtable.build_bucket else {
+        let Some(build_fn) = self.vtable.build_tile_geometry else {
             return Ok(None);
         };
-        let c_cx = CBuildCx::new(cx)?;
+        let mut c_cx = CBuildCx::new(cx)?;
         let mut c_builder = CBucketBuilder::new();
         // SAFETY: `c_cx` and `c_builder` live across the synchronous call.
         let status = unsafe {
             build_fn(
                 self.user_data,
-                (&raw const c_cx).cast_mut().cast::<mln_plugin_build_cx>(),
-                (&raw mut c_builder).cast::<mln_plugin_bucket_builder>(),
+                (&raw mut c_cx).cast::<mln_plugin_tile_build_cx>(),
+                (&raw mut c_builder).cast::<mln_plugin_tile_geometry_builder>(),
             )
         };
         // Drop `c_cx` (releasing borrow of `cx`) before taking binders.
         drop(c_cx);
         if status != MLN_STATUS_OK {
             return Err(StyleError::failed(format!(
-                "plugin layer '{}' build_bucket failed with status {status}",
+                "plugin layer '{}' build_tile_geometry failed with status {status}",
                 self.name
             )));
         }
@@ -187,7 +185,7 @@ impl DynamicLayerHandler for CLayerHandler {
         unsafe {
             radius_fn(
                 self.user_data,
-                (&raw const c_bucket).cast::<mln_plugin_bucket>(),
+                (&raw const c_bucket).cast::<mln_plugin_tile_geometry>(),
                 (&raw const c_eval).cast::<mln_plugin_evaluated_layer>(),
             )
         }
@@ -252,25 +250,13 @@ impl DynamicLayerInstance for CLayerInstance {
         };
     }
 
-    fn keeps(&self, values: &DynamicLayerValues, tile_state: &dyn Any) -> bool {
-        let Some(keeps_fn) = self.vtable.keeps_tile else {
-            return true;
-        };
-        let ptr = tile_state.downcast_ref::<CTileState>().map_or(core::ptr::null_mut(), |s| s.ptr);
-        let c_eval = CEvaluatedLayer { inner: &values.evaluated };
-        // SAFETY: `c_eval` lives across the synchronous call.
-        unsafe {
-            keeps_fn(self.type_user_data, self.instance, (&raw const c_eval).cast::<mln_plugin_evaluated_layer>(), ptr)
-        }
-    }
-
     fn tile(
         &mut self,
         cx: &mut DynamicTileCx<'_, '_>,
         tile: &DynamicFrameTile<'_>,
         previous: Option<Box<dyn Any>>,
     ) -> Option<Box<dyn Any>> {
-        let create_fn = self.vtable.create_tile?;
+        let create_fn = self.vtable.create_tile_resources?;
         let prev_state: Option<CTileState> = previous.and_then(|b| b.downcast::<CTileState>().ok()).map(|b| *b);
         let prev_ptr = prev_state.as_ref().map_or(core::ptr::null_mut(), |s| s.ptr);
         let c_cx = CTileCx::new(cx, tile);
@@ -286,19 +272,19 @@ impl DynamicLayerInstance for CLayerInstance {
             )
         };
         if status != MLN_STATUS_OK || out_ptr.is_null() {
-            // `prev_state` drops here and calls `destroy_tile_state` if non-null.
+            // `prev_state` drops here and calls `destroy_tile_resources` if non-null.
             return None;
         }
         if !prev_ptr.is_null() && out_ptr == prev_ptr {
-            // Caller reused the previous state pointer; transfer ownership back without destroying.
+            // Caller reused the previous resources pointer; transfer ownership back without destroying.
             return prev_state.map(|s| -> Box<dyn Any> { Box::new(s) });
         }
-        // Destroy any un-reused previous state before returning the new one.
+        // Destroy any un-reused previous resources before returning the new one.
         drop(prev_state);
         Some(Box::new(CTileState {
             ptr: out_ptr,
             type_user_data: self.type_user_data,
-            destroy: self.vtable.destroy_tile_state,
+            destroy: self.vtable.destroy_tile_resources,
         }))
     }
 
@@ -587,15 +573,10 @@ struct ValidatedProperty {
 struct ValidatedLayerType {
     name: String,
     source_kind: SourceKind,
-    from_json: bool,
+    picks_tiles: bool,
     tile_order: TileOrder,
     terrain: OnTerrain,
     volume: bool,
-    routes: bool,
-    picks_tiles: bool,
-    restyle_keeps_tiles: bool,
-    crossfades: bool,
-    fades_tiles: bool,
     properties: Vec<ValidatedProperty>,
     vtable: mln_plugin_layer_vtable,
     user_data: *mut c_void,
@@ -630,10 +611,9 @@ unsafe fn validate_layer_type(desc_ptr: *const mln_plugin_layer_type_desc) -> Re
     if name.is_empty() {
         return Err(Error::invalid_argument("layer.name must not be empty"));
     }
-    let source_kind = to_source_kind(desc.source_kind)?;
+    let (source_kind, picks_tiles) = to_layer_input(desc.input)?;
     let tile_order = to_tile_order(desc.tile_order)?;
     let terrain = to_terrain_mode(desc.terrain_mode)?;
-    let flags = Fields::new(desc.flags, KNOWN_PLUGIN_LAYER_FLAGS, "layer.flags")?;
 
     // SAFETY: caller's contract.
     let vtable = unsafe { read_sized(desc.vtable) }?;
@@ -700,59 +680,73 @@ unsafe fn validate_layer_type(desc_ptr: *const mln_plugin_layer_type_desc) -> Re
 
         let default = match p.type_ {
             MLN_PLUGIN_PROPERTY_TYPE_FLOAT => {
-                if !p.default_value.float_value.is_finite() {
+                // SAFETY: `p.type_` selects `float_value`.
+                let v = unsafe { p.default_value.float_value };
+                if !v.is_finite() {
                     return Err(Error::invalid_argument(format!("property '{p_name}' default float must be finite")));
                 }
-                ValidatedDefault::Float(p.default_value.float_value)
+                ValidatedDefault::Float(v)
             }
-            MLN_PLUGIN_PROPERTY_TYPE_BOOL => ValidatedDefault::Bool(p.default_value.bool_value),
-            MLN_PLUGIN_PROPERTY_TYPE_COLOR => ValidatedDefault::Color(to_color(p.default_value.color_value)),
+            MLN_PLUGIN_PROPERTY_TYPE_BOOL => {
+                // SAFETY: `p.type_` selects `bool_value`.
+                ValidatedDefault::Bool(unsafe { p.default_value.bool_value })
+            }
+            MLN_PLUGIN_PROPERTY_TYPE_COLOR => {
+                // SAFETY: `p.type_` selects `color_value`.
+                ValidatedDefault::Color(to_color(unsafe { p.default_value.color_value }))
+            }
             MLN_PLUGIN_PROPERTY_TYPE_VEC2 => {
-                let v = p.default_value.vec2_value;
+                // SAFETY: `p.type_` selects `vec2_value`.
+                let v = unsafe { p.default_value.vec2_value };
                 if !v.x.is_finite() || !v.y.is_finite() {
                     return Err(Error::invalid_argument(format!("property '{p_name}' default vec2 must be finite")));
                 }
                 ValidatedDefault::Vec2([v.x, v.y])
             }
-            MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG => ValidatedDefault::LatLng(geo::lat_lng(p.default_value.lat_lng_value)?),
+            MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG => {
+                // SAFETY: `p.type_` selects `lat_lng_value`.
+                ValidatedDefault::LatLng(geo::lat_lng(unsafe { p.default_value.lat_lng_value })?)
+            }
             MLN_PLUGIN_PROPERTY_TYPE_ROTATION => {
-                if !p.default_value.rotation_degrees.is_finite() {
+                // SAFETY: `p.type_` selects `rotation_degrees`.
+                let degrees = unsafe { p.default_value.rotation_degrees };
+                if !degrees.is_finite() {
                     return Err(Error::invalid_argument(format!(
                         "property '{p_name}' default rotation_degrees must be finite"
                     )));
                 }
-                ValidatedDefault::Rotation(Rotation::new(f64::from(p.default_value.rotation_degrees)))
+                ValidatedDefault::Rotation(Rotation::new(f64::from(degrees)))
             }
             MLN_PLUGIN_PROPERTY_TYPE_STRING => {
-                // SAFETY: caller's contract.
+                // SAFETY: `p.type_` selects `string_value` and caller's contract.
                 let s = unsafe { buffer::text(p.default_value.string_value, "property.default_value.string_value") }?;
                 ValidatedDefault::String(s.to_owned())
             }
             MLN_PLUGIN_PROPERTY_TYPE_ENUM => {
-                let count = p.default_value.enum_variant_count;
+                // SAFETY: `p.type_` selects `enum_value`.
+                let e = unsafe { p.default_value.enum_value };
+                let count = e.variant_count;
                 if count == 0 {
                     return Err(Error::invalid_argument(format!(
                         "enum property '{p_name}' must declare at least one variant"
                     )));
                 }
-                if p.default_value.enum_variants.is_null() {
-                    return Err(Error::invalid_argument(format!(
-                        "enum property '{p_name}' enum_variants must not be null"
-                    )));
+                if e.variants.is_null() {
+                    return Err(Error::invalid_argument(format!("enum property '{p_name}' variants must not be null")));
                 }
-                if (p.default_value.enum_default_index as usize) >= count {
+                if (e.default_index as usize) >= count {
                     return Err(Error::invalid_argument(format!(
                         "enum property '{p_name}' default index {} is out of range for {count} variants",
-                        p.default_value.enum_default_index
+                        e.default_index
                     )));
                 }
                 // SAFETY: non-null and caller's contract.
-                let raw_variants = unsafe { core::slice::from_raw_parts(p.default_value.enum_variants, count) };
+                let raw_variants = unsafe { core::slice::from_raw_parts(e.variants, count) };
                 let mut variants = Vec::with_capacity(count);
                 let mut seen_variants = HashSet::default();
                 for &v in raw_variants {
                     // SAFETY: caller's contract.
-                    let vs = unsafe { buffer::text(v, "property.default_value.enum_variants") }?;
+                    let vs = unsafe { buffer::text(v, "property.default_value.enum_value.variants") }?;
                     if !seen_variants.insert(vs.to_owned()) {
                         return Err(Error::invalid_argument(format!(
                             "enum property '{p_name}' has duplicate variant '{vs}'"
@@ -760,7 +754,7 @@ unsafe fn validate_layer_type(desc_ptr: *const mln_plugin_layer_type_desc) -> Re
                     }
                     variants.push(vs.to_owned());
                 }
-                ValidatedDefault::Enum { variants, default: p.default_value.enum_default_index }
+                ValidatedDefault::Enum { variants, default: e.default_index }
             }
             other => {
                 return Err(Error::invalid_argument(format!("unknown mln_plugin_property_type {other}")));
@@ -823,15 +817,10 @@ unsafe fn validate_layer_type(desc_ptr: *const mln_plugin_layer_type_desc) -> Re
     Ok(ValidatedLayerType {
         name: name.to_owned(),
         source_kind,
-        from_json: flags.has(MLN_PLUGIN_LAYER_FLAG_FROM_JSON),
+        picks_tiles,
         tile_order,
         terrain,
-        volume: flags.has(MLN_PLUGIN_LAYER_FLAG_VOLUME),
-        routes: !flags.has(MLN_PLUGIN_LAYER_FLAG_NO_ROUTES),
-        picks_tiles: flags.has(MLN_PLUGIN_LAYER_FLAG_PICKS_TILES),
-        restyle_keeps_tiles: flags.has(MLN_PLUGIN_LAYER_FLAG_RESTYLE_KEEPS_TILES),
-        crossfades: flags.has(MLN_PLUGIN_LAYER_FLAG_CROSSFADES),
-        fades_tiles: flags.has(MLN_PLUGIN_LAYER_FLAG_FADES_TILES),
+        volume: desc.is_volume,
         properties,
         vtable,
         user_data: desc.user_data,
@@ -873,7 +862,7 @@ fn leak_layer_type(validated: ValidatedLayerType) -> Result<&'static DynamicLaye
         .collect();
 
     let style_type = DynamicStyleLayerType::leak(DynamicLayerDesc {
-        info: LayerTypeInfo { name, source: validated.source_kind, from_json: validated.from_json },
+        info: LayerTypeInfo { name, source: validated.source_kind, from_json: true },
         properties,
     })
     .map_err(|e| Error::invalid_argument(e.to_string()))?;
@@ -883,11 +872,11 @@ fn leak_layer_type(validated: ValidatedLayerType) -> Result<&'static DynamicLaye
         tile_order: validated.tile_order,
         terrain: validated.terrain,
         volume: validated.volume,
-        routes: validated.routes,
+        routes: !validated.volume,
         picks_tiles: validated.picks_tiles,
-        restyle_keeps_tiles: validated.restyle_keeps_tiles,
-        crossfades: validated.crossfades,
-        fades_tiles: validated.fades_tiles,
+        restyle_keeps_tiles: false,
+        crossfades: false,
+        fades_tiles: false,
     };
 
     let handler = Arc::new(CLayerHandler { name, vtable: validated.vtable, user_data: validated.user_data });

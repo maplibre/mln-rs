@@ -15,11 +15,12 @@ use mln_style::types::TranslateAnchorType;
 use crate::error::Error;
 use crate::generated::types::{
     MLN_MAP_MODE_CONTINUOUS, MLN_MAP_MODE_STATIC, MLN_MAP_MODE_TILE, MLN_PLUGIN_ALIGNMENT_MAP,
-    MLN_PLUGIN_ALIGNMENT_VIEWPORT, MLN_PLUGIN_LAYER_SOURCE_KIND_GEOMETRY, MLN_PLUGIN_LAYER_SOURCE_KIND_NONE,
-    MLN_PLUGIN_LAYER_SOURCE_KIND_RASTER, MLN_PLUGIN_LAYER_SOURCE_KIND_RASTER_DEM, MLN_PLUGIN_PROJECTION_VARIANT_GLOBE,
+    MLN_PLUGIN_ALIGNMENT_VIEWPORT, MLN_PLUGIN_LAYER_INPUT_FRAME, MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES,
+    MLN_PLUGIN_LAYER_INPUT_RASTER_DEM_TILES, MLN_PLUGIN_LAYER_INPUT_RASTER_TILES,
+    MLN_PLUGIN_LAYER_INPUT_VIEWPORT_TILES, MLN_PLUGIN_PROJECTION_VARIANT_GLOBE,
     MLN_PLUGIN_PROJECTION_VARIANT_GLOBE_STANDING, MLN_PLUGIN_PROJECTION_VARIANT_MERCATOR,
     MLN_PLUGIN_PROJECTION_VARIANT_MERCATOR_STANDING, MLN_STATUS_OK, mln_map_mode, mln_plugin_alignment,
-    mln_plugin_color, mln_plugin_layer_source_kind, mln_plugin_projection_variant, mln_status, mln_tile_id,
+    mln_plugin_color, mln_plugin_layer_input, mln_plugin_projection_variant, mln_status, mln_tile_id,
 };
 
 pub(crate) mod context;
@@ -117,13 +118,14 @@ pub(crate) fn to_color(color: mln_plugin_color) -> Color {
     Color::rgba(color.r, color.g, color.b, color.a)
 }
 
-pub(crate) fn to_source_kind(kind: mln_plugin_layer_source_kind) -> Result<SourceKind, Error> {
-    match kind {
-        MLN_PLUGIN_LAYER_SOURCE_KIND_NONE => Ok(SourceKind::None),
-        MLN_PLUGIN_LAYER_SOURCE_KIND_GEOMETRY => Ok(SourceKind::Geometry),
-        MLN_PLUGIN_LAYER_SOURCE_KIND_RASTER => Ok(SourceKind::Raster),
-        MLN_PLUGIN_LAYER_SOURCE_KIND_RASTER_DEM => Ok(SourceKind::RasterDem),
-        _ => Err(Error::invalid_argument(format!("unknown mln_plugin_layer_source_kind {kind}"))),
+pub(crate) fn to_layer_input(input: mln_plugin_layer_input) -> Result<(SourceKind, bool), Error> {
+    match input {
+        MLN_PLUGIN_LAYER_INPUT_FRAME => Ok((SourceKind::None, false)),
+        MLN_PLUGIN_LAYER_INPUT_VIEWPORT_TILES => Ok((SourceKind::None, true)),
+        MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES => Ok((SourceKind::Geometry, false)),
+        MLN_PLUGIN_LAYER_INPUT_RASTER_TILES => Ok((SourceKind::Raster, false)),
+        MLN_PLUGIN_LAYER_INPUT_RASTER_DEM_TILES => Ok((SourceKind::RasterDem, false)),
+        _ => Err(Error::invalid_argument(format!("unknown mln_plugin_layer_input {input}"))),
     }
 }
 

@@ -298,9 +298,9 @@ const _: () = assert!(core::mem::offset_of!(mln_plugin_tile_fetch_info, size) ==
 unsafe impl crate::abi::Versioned for mln_plugin_tile_fetch_info {
     const NAME: &'static str = "mln_plugin_tile_fetch_info";
 }
-const _: () = assert!(core::mem::offset_of!(mln_plugin_tile_times, size) == 0);
-unsafe impl crate::abi::Versioned for mln_plugin_tile_times {
-    const NAME: &'static str = "mln_plugin_tile_times";
+const _: () = assert!(core::mem::offset_of!(mln_plugin_tile_response, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_tile_response {
+    const NAME: &'static str = "mln_plugin_tile_response";
 }
 const _: () = assert!(core::mem::offset_of!(mln_plugin_tile_transform, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_tile_transform {
@@ -552,25 +552,22 @@ pub const KNOWN_OFFLINE_REGION_EXPIRY_FIELDS: mln_offline_region_expiry_fields =
     | MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL;
 pub const KNOWN_OPEN_GL_CONTEXT_PROVIDER_FLAGS: mln_open_gl_context_provider_flags = MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL
     | MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL | MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL;
-pub const KNOWN_PLUGIN_BUCKET_CHANGE_FLAGS: mln_plugin_bucket_change_flags = MLN_PLUGIN_BUCKET_CHANGE_PAINT
-    | MLN_PLUGIN_BUCKET_CHANGE_OPACITY | MLN_PLUGIN_BUCKET_CHANGE_DYNAMIC
-    | MLN_PLUGIN_BUCKET_CHANGE_SORT;
-pub const KNOWN_PLUGIN_LAYER_FLAGS: mln_plugin_layer_flags = MLN_PLUGIN_LAYER_FLAG_FROM_JSON
-    | MLN_PLUGIN_LAYER_FLAG_VOLUME | MLN_PLUGIN_LAYER_FLAG_NO_ROUTES
-    | MLN_PLUGIN_LAYER_FLAG_PICKS_TILES | MLN_PLUGIN_LAYER_FLAG_RESTYLE_KEEPS_TILES
-    | MLN_PLUGIN_LAYER_FLAG_CROSSFADES | MLN_PLUGIN_LAYER_FLAG_FADES_TILES;
+pub const KNOWN_PLUGIN_GEOMETRY_SOURCE_OPTION_FIELDS: mln_plugin_geometry_source_option_fields = MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER
+    | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE
+    | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP;
 pub const KNOWN_PLUGIN_PROPERTY_FLAGS: mln_plugin_property_flags = MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN
     | MLN_PLUGIN_PROPERTY_FLAG_PAINT_LAYS_OUT;
+pub const KNOWN_PLUGIN_RASTER_DEM_SOURCE_OPTION_FIELDS: mln_plugin_raster_dem_source_option_fields = MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING;
 pub const KNOWN_PLUGIN_RENDER_PASS_FLAGS: mln_plugin_render_pass_flags = MLN_PLUGIN_RENDER_PASS_OPAQUE
     | MLN_PLUGIN_RENDER_PASS_TRANSLUCENT;
 pub const KNOWN_PLUGIN_SOURCE_TYPE_OPTION_FIELDS: mln_plugin_source_type_option_fields = MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM
     | MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM | MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE
     | MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME | MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS
     | MLN_PLUGIN_SOURCE_TYPE_OPTION_ATTRIBUTION
-    | MLN_PLUGIN_SOURCE_TYPE_OPTION_DEM_ENCODING
-    | MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL
-    | MLN_PLUGIN_SOURCE_TYPE_OPTION_BUFFER | MLN_PLUGIN_SOURCE_TYPE_OPTION_TOLERANCE
-    | MLN_PLUGIN_SOURCE_TYPE_OPTION_CLIP | MLN_PLUGIN_SOURCE_TYPE_OPTION_WRAP;
+    | MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL;
+pub const KNOWN_PLUGIN_TILE_CHANGE_FLAGS: mln_plugin_tile_change_flags = MLN_PLUGIN_TILE_CHANGE_PAINT
+    | MLN_PLUGIN_TILE_CHANGE_OPACITY | MLN_PLUGIN_TILE_CHANGE_DYNAMIC
+    | MLN_PLUGIN_TILE_CHANGE_SORT;
 pub const KNOWN_PLUGIN_TILE_TIMES_FIELDS: mln_plugin_tile_times_fields = MLN_PLUGIN_TILE_TIMES_MODIFIED
     | MLN_PLUGIN_TILE_TIMES_EXPIRES;
 pub const KNOWN_PROJECTION_MODE_OPTION_FIELDS: mln_projection_mode_option_fields = MLN_PROJECTION_MODE_OPTION_AXONOMETRIC

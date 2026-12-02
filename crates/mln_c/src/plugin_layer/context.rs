@@ -21,26 +21,32 @@ use mln_engine::tile_store::TileLodMode;
 use mln_engine::tile_store::tile_cover::{TileCoverParameters, tile_cover};
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
+use mln_style::PropertyEvaluationParameters;
+use mln_style::crs::WorldMapping;
 use mln_style::error::{Error as StyleError, ErrorKind};
+use mln_style::expression::{EvaluationContext, ValueConverter};
 use mln_style::feature::{GeometryCollection, GeometryTileFeature};
 use mln_style::geometry::{FeatureType, Point};
-use mln_style::layer::dynamic::{DynamicDefault, DynamicEvaluated};
+use mln_style::layer::dynamic::{DynamicDefault, DynamicEvaluated, DynamicPropertyValue};
+use mln_style::property::evaluated::Evaluated;
+use mln_style::property::value::PropertyValue;
 use mln_style::range::Range;
+use mln_style::tile_id::CanonicalTileID;
 use mln_style::time::Instant;
 
 use crate::abi::{read_sized, write_sized};
 use crate::error::Error;
 use crate::generated::types::{
-    MLN_PLUGIN_BUCKET_CHANGE_DYNAMIC, MLN_PLUGIN_BUCKET_CHANGE_OPACITY, MLN_PLUGIN_BUCKET_CHANGE_PAINT,
-    MLN_PLUGIN_BUCKET_CHANGE_SORT, MLN_PLUGIN_FEATURE_TYPE_LINE_STRING, MLN_PLUGIN_FEATURE_TYPE_POINT,
-    MLN_PLUGIN_FEATURE_TYPE_POLYGON, MLN_PLUGIN_FEATURE_TYPE_UNKNOWN, MLN_PLUGIN_PROJECTION_VARIANT_MERCATOR,
-    MLN_PLUGIN_RENDER_PASS_OPAQUE, MLN_PLUGIN_RENDER_PASS_TRANSLUCENT, mln_buffer_view, mln_lat_lng, mln_map_mode,
-    mln_plugin_alignment, mln_plugin_bucket, mln_plugin_bucket_builder, mln_plugin_bucket_change_flags,
-    mln_plugin_build_cx, mln_plugin_color, mln_plugin_draw_range, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer,
+    MLN_PLUGIN_FEATURE_TYPE_LINE_STRING, MLN_PLUGIN_FEATURE_TYPE_POINT, MLN_PLUGIN_FEATURE_TYPE_POLYGON,
+    MLN_PLUGIN_FEATURE_TYPE_UNKNOWN, MLN_PLUGIN_PROJECTION_VARIANT_MERCATOR, MLN_PLUGIN_RENDER_PASS_OPAQUE,
+    MLN_PLUGIN_RENDER_PASS_TRANSLUCENT, MLN_PLUGIN_TILE_CHANGE_DYNAMIC, MLN_PLUGIN_TILE_CHANGE_OPACITY,
+    MLN_PLUGIN_TILE_CHANGE_PAINT, MLN_PLUGIN_TILE_CHANGE_SORT, mln_buffer_view, mln_lat_lng, mln_map_mode,
+    mln_plugin_alignment, mln_plugin_color, mln_plugin_draw_range, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer,
     mln_plugin_feature_type, mln_plugin_frame, mln_plugin_frame_info, mln_plugin_index_buffer,
     mln_plugin_paint_attributes, mln_plugin_point_i16, mln_plugin_prepare_cx, mln_plugin_projected_point,
     mln_plugin_projection_ubo, mln_plugin_projection_variant, mln_plugin_raster_tile_info, mln_plugin_render_pass_flag,
-    mln_plugin_render_pass_flags, mln_plugin_resources, mln_plugin_texture, mln_plugin_tile, mln_plugin_tile_cx,
+    mln_plugin_render_pass_flags, mln_plugin_resources, mln_plugin_texture, mln_plugin_tile, mln_plugin_tile_build_cx,
+    mln_plugin_tile_change_flags, mln_plugin_tile_cx, mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder,
     mln_plugin_tile_transform, mln_plugin_update_cx, mln_plugin_vec2, mln_plugin_vertex_buffer, mln_plugin_view,
     mln_plugin_view_info, mln_status, mln_tile_id,
 };
@@ -208,6 +214,10 @@ struct LoadedFeature<'a> {
 
 pub(crate) struct CBuildCx<'a> {
     tile: OverscaledTileID,
+    canonical: CanonicalTileID,
+    world: &'a WorldMapping,
+    zoom: f64,
+    params: PropertyEvaluationParameters,
     mode: MapMode,
     pixel_ratio: f32,
     first_load: bool,
@@ -217,13 +227,19 @@ pub(crate) struct CBuildCx<'a> {
     /// Raw `SharedReadWrite` pointer derived once from `&mut DynamicBuildCx`.
     raw_cx: *mut DynamicBuildCx<'a>,
     /// Interior-mutable active feature slot so `load_feature` does not create
-    /// `&mut CBuildCx` and invalidate cached `build_cx_layer` pointers.
+    /// `&mut CBuildCx` and invalidate cached `tile_build_cx_layer` pointers.
     current: UnsafeCell<Option<LoadedFeature<'a>>>,
+    /// Scratch buffer for string layout evaluations.
+    layout_text: UnsafeCell<String>,
 }
 
 impl<'a> CBuildCx<'a> {
     pub(crate) fn new(cx: &mut DynamicBuildCx<'a>) -> Result<Self, StyleError> {
         let tile = cx.tile();
+        let canonical = *cx.canonical();
+        let world = cx.world();
+        let zoom = cx.zoom();
+        let params = cx.parameters();
         let mode = cx.mode();
         let pixel_ratio = cx.pixel_ratio();
         let first_load = cx.first_load();
@@ -233,6 +249,10 @@ impl<'a> CBuildCx<'a> {
         let raw_cx = core::ptr::from_mut(cx);
         Ok(Self {
             tile,
+            canonical,
+            world,
+            zoom,
+            params,
             mode,
             pixel_ratio,
             first_load,
@@ -241,6 +261,7 @@ impl<'a> CBuildCx<'a> {
             layers,
             raw_cx,
             current: UnsafeCell::new(None),
+            layout_text: UnsafeCell::new(String::new()),
         })
     }
 }
@@ -1025,13 +1046,13 @@ pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_tile(
     })
 }
 
-/// `mln_plugin_prepare_cx_tile_state()`.
+/// `mln_plugin_prepare_cx_tile_resources()`.
 ///
 /// # Safety
 ///
 /// `cx` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_tile_state(
+pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_tile_resources(
     cx: *const mln_plugin_prepare_cx,
     tile_id: mln_tile_id,
 ) -> *mut c_void {
@@ -1059,7 +1080,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_tile_state(
 pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_take_tile_changes(
     cx: *mut mln_plugin_prepare_cx,
     tile_id: mln_tile_id,
-) -> mln_plugin_bucket_change_flags {
+) -> mln_plugin_tile_change_flags {
     value_call(0, || {
         // SAFETY: caller's contract.
         let Some(cx) = (unsafe { cx.cast::<CPrepareCx<'_, '_, '_>>().as_ref() }) else {
@@ -1072,16 +1093,16 @@ pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_take_tile_changes(
         let changes = unsafe { (*cx.raw_cx).take_tile_changes(&id) };
         let mut flags = 0;
         if changes.paint {
-            flags |= MLN_PLUGIN_BUCKET_CHANGE_PAINT;
+            flags |= MLN_PLUGIN_TILE_CHANGE_PAINT;
         }
         if changes.opacity {
-            flags |= MLN_PLUGIN_BUCKET_CHANGE_OPACITY;
+            flags |= MLN_PLUGIN_TILE_CHANGE_OPACITY;
         }
         if changes.dynamic {
-            flags |= MLN_PLUGIN_BUCKET_CHANGE_DYNAMIC;
+            flags |= MLN_PLUGIN_TILE_CHANGE_DYNAMIC;
         }
         if changes.sort {
-            flags |= MLN_PLUGIN_BUCKET_CHANGE_SORT;
+            flags |= MLN_PLUGIN_TILE_CHANGE_SORT;
         }
         flags
     })
@@ -1243,13 +1264,15 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_has_data_for_pass(
     })
 }
 
-/// `mln_plugin_tile_bucket()`.
+/// `mln_plugin_tile_geometry_data()`.
 ///
 /// # Safety
 ///
 /// `tile` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_tile_bucket(tile: *const mln_plugin_tile) -> *const mln_plugin_bucket {
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_data(
+    tile: *const mln_plugin_tile,
+) -> *const mln_plugin_tile_geometry {
     value_call(core::ptr::null(), || {
         // SAFETY: caller's contract.
         let Some(tile) = (unsafe { tile.cast::<CTile<'_>>().as_ref() }) else {
@@ -1259,13 +1282,13 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_bucket(tile: *const mln_plugin_t
     })
 }
 
-/// `mln_plugin_tile_bucket_vertices()`.
+/// `mln_plugin_tile_geometry_vertices()`.
 ///
 /// # Safety
 ///
 /// `tile` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_tile_bucket_vertices(
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_vertices(
     tile: *const mln_plugin_tile,
     stream_index: usize,
 ) -> *mut mln_plugin_vertex_buffer {
@@ -1287,13 +1310,13 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_bucket_vertices(
     })
 }
 
-/// `mln_plugin_tile_bucket_indexes()`.
+/// `mln_plugin_tile_geometry_indexes()`.
 ///
 /// # Safety
 ///
 /// `tile` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_tile_bucket_indexes(
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_indexes(
     tile: *const mln_plugin_tile,
     stream_index: usize,
 ) -> *mut mln_plugin_index_buffer {
@@ -1404,101 +1427,105 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_pixels_to_tile_units(
     })
 }
 
-/// `mln_plugin_bucket_vertex_stream_count()`.
+/// `mln_plugin_tile_geometry_vertex_stream_count()`.
 ///
 /// # Safety
 ///
-/// `bucket` is null or a valid borrowed pointer.
+/// `geometry` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_bucket_vertex_stream_count(bucket: *const mln_plugin_bucket) -> usize {
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_vertex_stream_count(
+    geometry: *const mln_plugin_tile_geometry,
+) -> usize {
     value_call(0, || {
         // SAFETY: caller's contract.
-        unsafe { bucket.cast::<CBucket<'_>>().as_ref() }.map_or(0, |b| b.inner.vertices.len())
+        unsafe { geometry.cast::<CBucket<'_>>().as_ref() }.map_or(0, |b| b.inner.vertices.len())
     })
 }
 
-/// `mln_plugin_bucket_vertex_count()`.
+/// `mln_plugin_tile_geometry_vertex_count()`.
 ///
 /// # Safety
 ///
-/// `bucket` is null or a valid borrowed pointer.
+/// `geometry` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_bucket_vertex_count(
-    bucket: *const mln_plugin_bucket,
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_vertex_count(
+    geometry: *const mln_plugin_tile_geometry,
     stream_index: usize,
 ) -> usize {
     value_call(0, || {
         // SAFETY: caller's contract.
-        unsafe { bucket.cast::<CBucket<'_>>().as_ref() }
+        unsafe { geometry.cast::<CBucket<'_>>().as_ref() }
             .and_then(|b| b.inner.vertices.get(stream_index))
             .map_or(0, |s| s.vertex_count)
     })
 }
 
-/// `mln_plugin_bucket_vertex_stride()`.
+/// `mln_plugin_tile_geometry_vertex_stride()`.
 ///
 /// # Safety
 ///
-/// `bucket` is null or a valid borrowed pointer.
+/// `geometry` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_bucket_vertex_stride(
-    bucket: *const mln_plugin_bucket,
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_vertex_stride(
+    geometry: *const mln_plugin_tile_geometry,
     stream_index: usize,
 ) -> u32 {
     value_call(0, || {
         // SAFETY: caller's contract.
-        unsafe { bucket.cast::<CBucket<'_>>().as_ref() }
+        unsafe { geometry.cast::<CBucket<'_>>().as_ref() }
             .and_then(|b| b.inner.vertices.get(stream_index))
             .map_or(0, |s| s.stride)
     })
 }
 
-/// `mln_plugin_bucket_index_stream_count()`.
+/// `mln_plugin_tile_geometry_index_stream_count()`.
 ///
 /// # Safety
 ///
-/// `bucket` is null or a valid borrowed pointer.
+/// `geometry` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_bucket_index_stream_count(bucket: *const mln_plugin_bucket) -> usize {
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_index_stream_count(
+    geometry: *const mln_plugin_tile_geometry,
+) -> usize {
     value_call(0, || {
         // SAFETY: caller's contract.
-        unsafe { bucket.cast::<CBucket<'_>>().as_ref() }.map_or(0, |b| b.inner.indexes.len())
+        unsafe { geometry.cast::<CBucket<'_>>().as_ref() }.map_or(0, |b| b.inner.indexes.len())
     })
 }
 
-/// `mln_plugin_bucket_index_count()`.
+/// `mln_plugin_tile_geometry_index_count()`.
 ///
 /// # Safety
 ///
-/// `bucket` is null or a valid borrowed pointer.
+/// `geometry` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_bucket_index_count(
-    bucket: *const mln_plugin_bucket,
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_index_count(
+    geometry: *const mln_plugin_tile_geometry,
     stream_index: usize,
 ) -> usize {
     value_call(0, || {
         // SAFETY: caller's contract.
-        unsafe { bucket.cast::<CBucket<'_>>().as_ref() }
+        unsafe { geometry.cast::<CBucket<'_>>().as_ref() }
             .and_then(|b| b.inner.indexes.get(stream_index))
             .map_or(0, GeometryVec::len)
     })
 }
 
-/// `mln_plugin_bucket_draw_ranges()`.
+/// `mln_plugin_tile_geometry_draw_ranges()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_bucket_draw_ranges(
-    bucket: *const mln_plugin_bucket,
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_draw_ranges(
+    geometry: *const mln_plugin_tile_geometry,
     out_ranges: *mut *const mln_plugin_draw_range,
     out_count: *mut usize,
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let bucket = unsafe { bucket.cast::<CBucket<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("bucket must not be null"))?;
+        let bucket = unsafe { geometry.cast::<CBucket<'_>>().as_ref() }
+            .ok_or_else(|| Error::invalid_argument("geometry must not be null"))?;
         if out_ranges.is_null() || out_count.is_null() {
             return Err(Error::invalid_argument("out_ranges and out_count must not be null"));
         }
@@ -1512,20 +1539,20 @@ pub(crate) unsafe extern "C" fn mln_plugin_bucket_draw_ranges(
     })
 }
 
-/// `mln_plugin_bucket_metadata()`.
+/// `mln_plugin_tile_geometry_metadata()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_bucket_metadata(
-    bucket: *const mln_plugin_bucket,
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_metadata(
+    geometry: *const mln_plugin_tile_geometry,
     out_bytes: *mut mln_buffer_view,
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let bucket = unsafe { bucket.cast::<CBucket<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("bucket must not be null"))?;
+        let bucket = unsafe { geometry.cast::<CBucket<'_>>().as_ref() }
+            .ok_or_else(|| Error::invalid_argument("geometry must not be null"))?;
         if out_bytes.is_null() {
             return Err(Error::invalid_argument("out_bytes must not be null"));
         }
@@ -1541,34 +1568,36 @@ pub(crate) unsafe extern "C" fn mln_plugin_bucket_metadata(
     })
 }
 
-/// `mln_plugin_bucket_max_elevation()`.
+/// `mln_plugin_tile_geometry_max_elevation()`.
 ///
 /// # Safety
 ///
-/// `bucket` is null or a valid borrowed pointer.
+/// `geometry` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_bucket_max_elevation(bucket: *const mln_plugin_bucket) -> f32 {
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_max_elevation(
+    geometry: *const mln_plugin_tile_geometry,
+) -> f32 {
     value_call(0.0, || {
         // SAFETY: caller's contract.
-        unsafe { bucket.cast::<CBucket<'_>>().as_ref() }.map_or(0.0, |b| b.inner.max_elevation)
+        unsafe { geometry.cast::<CBucket<'_>>().as_ref() }.map_or(0.0, |b| b.inner.max_elevation)
     })
 }
 
-/// `mln_plugin_bucket_binder_interpolation_factor()`.
+/// `mln_plugin_tile_geometry_binder_interpolation_factor()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_bucket_binder_interpolation_factor(
-    bucket: *const mln_plugin_bucket,
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_binder_interpolation_factor(
+    geometry: *const mln_plugin_tile_geometry,
     layer_id: mln_buffer_view,
     paint_slot: u32,
     zoom: f32,
 ) -> f32 {
     value_call(0.0, || {
         // SAFETY: caller's contract.
-        let Some(bucket) = (unsafe { bucket.cast::<CBucket<'_>>().as_ref() }) else {
+        let Some(bucket) = (unsafe { geometry.cast::<CBucket<'_>>().as_ref() }) else {
             return 0.0;
         };
         // SAFETY: caller's contract.
@@ -1582,14 +1611,14 @@ pub(crate) unsafe extern "C" fn mln_plugin_bucket_binder_interpolation_factor(
     })
 }
 
-/// `mln_plugin_bucket_binder_statistics_max_f32()`.
+/// `mln_plugin_tile_geometry_binder_statistics_max_f32()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_bucket_binder_statistics_max_f32(
-    bucket: *const mln_plugin_bucket,
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_binder_statistics_max_f32(
+    geometry: *const mln_plugin_tile_geometry,
     layer_id: mln_buffer_view,
     paint_slot: u32,
     out_has_value: *mut bool,
@@ -1597,8 +1626,8 @@ pub(crate) unsafe extern "C" fn mln_plugin_bucket_binder_statistics_max_f32(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let bucket = unsafe { bucket.cast::<CBucket<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("bucket must not be null"))?;
+        let bucket = unsafe { geometry.cast::<CBucket<'_>>().as_ref() }
+            .ok_or_else(|| Error::invalid_argument("geometry must not be null"))?;
         if out_has_value.is_null() || out_max.is_null() {
             return Err(Error::invalid_argument("out_has_value and out_max must not be null"));
         }
@@ -1626,17 +1655,66 @@ pub(crate) unsafe extern "C" fn mln_plugin_bucket_binder_statistics_max_f32(
 }
 
 // ---------------------------------------------------------------------------
-// Tile-worker build_cx & bucket_builder
+// Tile-worker tile_build_cx & tile_geometry_builder
 // ---------------------------------------------------------------------------
 
-/// `mln_plugin_build_cx_tile_id()`.
+fn eval_layout_value<T>(
+    cx: &CBuildCx<'_>,
+    layer_index: usize,
+    layout_slot: u32,
+    for_current_feature: bool,
+    extract: impl for<'a> FnOnce(&'a DynamicPropertyValue, &'a DynamicDefault) -> Option<(&'a PropertyValue<T>, T)>,
+) -> Result<T, Error>
+where
+    T: Clone + Default + std::fmt::Debug + ValueConverter + 'static,
+{
+    let layer = cx
+        .layers
+        .get(layer_index)
+        .ok_or_else(|| Error::new(ErrorKind::NotFound, format!("layer_index {layer_index} out of range")))?;
+    let slot = layout_slot as usize;
+    let style = &layer.inner.style;
+    let prop = style
+        .layout
+        .get(slot)
+        .ok_or_else(|| Error::invalid_argument(format!("layout slot {layout_slot} out of range")))?;
+    let desc = style
+        .dynamic_type()
+        .layout_property(slot)
+        .ok_or_else(|| Error::invalid_argument(format!("layout slot {layout_slot} out of range")))?;
+    let (pv, default) = extract(prop, &desc.default)
+        .ok_or_else(|| Error::invalid_argument(format!("layout slot {layout_slot} has mismatched property type")))?;
+    let evaluated = Evaluated::plain(pv, &cx.params, default);
+    if let Some(val) = evaluated.constant() {
+        return Ok(val);
+    }
+    if for_current_feature {
+        // SAFETY: no mutable borrow of `cx.current` is active during this call.
+        let loaded = unsafe { &*cx.current.get() }.as_ref().ok_or_else(|| {
+            Error::invalid_state("no feature loaded; call mln_plugin_tile_build_cx_load_feature first")
+        })?;
+        let ctx = EvaluationContext::with_zoom_feature(cx.zoom, Some(&loaded.feature))
+            .with_global_state(cx.params.global_state.as_deref())
+            .with_canonical_tile_id(Some(&cx.canonical))
+            .with_world(Some(cx.world));
+        Ok(evaluated.evaluate(&ctx))
+    } else {
+        let ctx = EvaluationContext::new(cx.zoom)
+            .with_global_state(cx.params.global_state.as_deref())
+            .with_canonical_tile_id(Some(&cx.canonical))
+            .with_world(Some(cx.world));
+        Ok(evaluated.evaluate(&ctx))
+    }
+}
+
+/// `mln_plugin_tile_build_cx_tile_id()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_build_cx_tile_id(
-    cx: *const mln_plugin_build_cx,
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_tile_id(
+    cx: *const mln_plugin_tile_build_cx,
     out_tile_id: *mut mln_tile_id,
 ) -> mln_status {
     status_call(|| {
@@ -1652,13 +1730,26 @@ pub(crate) unsafe extern "C" fn mln_plugin_build_cx_tile_id(
     })
 }
 
-/// `mln_plugin_build_cx_mode()`.
+/// `mln_plugin_tile_build_cx_zoom()`.
 ///
 /// # Safety
 ///
 /// `cx` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_build_cx_mode(cx: *const mln_plugin_build_cx) -> mln_map_mode {
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_zoom(cx: *const mln_plugin_tile_build_cx) -> f64 {
+    value_call(0.0, || {
+        // SAFETY: caller's contract.
+        unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }.map_or(0.0, |cx| cx.zoom)
+    })
+}
+
+/// `mln_plugin_tile_build_cx_mode()`.
+///
+/// # Safety
+///
+/// `cx` is null or a valid borrowed pointer.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_mode(cx: *const mln_plugin_tile_build_cx) -> mln_map_mode {
     value_call(crate::generated::types::MLN_MAP_MODE_CONTINUOUS, || {
         // SAFETY: caller's contract.
         let Some(cx) = (unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }) else {
@@ -1668,53 +1759,53 @@ pub(crate) unsafe extern "C" fn mln_plugin_build_cx_mode(cx: *const mln_plugin_b
     })
 }
 
-/// `mln_plugin_build_cx_pixel_ratio()`.
+/// `mln_plugin_tile_build_cx_pixel_ratio()`.
 ///
 /// # Safety
 ///
 /// `cx` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_build_cx_pixel_ratio(cx: *const mln_plugin_build_cx) -> f32 {
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_pixel_ratio(cx: *const mln_plugin_tile_build_cx) -> f32 {
     value_call(1.0, || {
         // SAFETY: caller's contract.
         unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }.map_or(1.0, |cx| cx.pixel_ratio)
     })
 }
 
-/// `mln_plugin_build_cx_first_load()`.
+/// `mln_plugin_tile_build_cx_first_load()`.
 ///
 /// # Safety
 ///
 /// `cx` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_build_cx_first_load(cx: *const mln_plugin_build_cx) -> bool {
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_first_load(cx: *const mln_plugin_tile_build_cx) -> bool {
     value_call(false, || {
         // SAFETY: caller's contract.
         unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }.is_some_and(|cx| cx.first_load)
     })
 }
 
-/// `mln_plugin_build_cx_layer_count()`.
+/// `mln_plugin_tile_build_cx_layer_count()`.
 ///
 /// # Safety
 ///
 /// `cx` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_build_cx_layer_count(cx: *const mln_plugin_build_cx) -> usize {
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_layer_count(cx: *const mln_plugin_tile_build_cx) -> usize {
     value_call(0, || {
         // SAFETY: caller's contract.
         unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }.map_or(0, |cx| cx.layers.len())
     })
 }
 
-/// `mln_plugin_build_cx_layer()`.
+/// `mln_plugin_tile_build_cx_layer()`.
 ///
 /// # Safety
 ///
 /// `cx` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_build_cx_layer(
-    cx: *const mln_plugin_build_cx,
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_layer(
+    cx: *const mln_plugin_tile_build_cx,
     index: usize,
 ) -> *const mln_plugin_evaluated_layer {
     value_call(core::ptr::null(), || {
@@ -1726,27 +1817,302 @@ pub(crate) unsafe extern "C" fn mln_plugin_build_cx_layer(
     })
 }
 
-/// `mln_plugin_build_cx_feature_count()`.
+/// `mln_plugin_tile_build_cx_eval_layout_f32()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_f32(
+    cx: *const mln_plugin_tile_build_cx,
+    layer_index: usize,
+    layout_slot: u32,
+    for_current_feature: bool,
+    out_value: *mut f32,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
+            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
+        if out_value.is_null() {
+            return Err(Error::invalid_argument("out_value must not be null"));
+        }
+        let val =
+            eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
+                (DynamicPropertyValue::Float(pv), DynamicDefault::Float(d)) => Some((pv, *d)),
+                _ => None,
+            })?;
+        // SAFETY: non-null and caller's contract.
+        unsafe { out_value.write(val) };
+        Ok(())
+    })
+}
+
+/// `mln_plugin_tile_build_cx_eval_layout_bool()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_bool(
+    cx: *const mln_plugin_tile_build_cx,
+    layer_index: usize,
+    layout_slot: u32,
+    for_current_feature: bool,
+    out_value: *mut bool,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
+            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
+        if out_value.is_null() {
+            return Err(Error::invalid_argument("out_value must not be null"));
+        }
+        let val =
+            eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
+                (DynamicPropertyValue::Bool(pv), DynamicDefault::Bool(d)) => Some((pv, *d)),
+                _ => None,
+            })?;
+        // SAFETY: non-null and caller's contract.
+        unsafe { out_value.write(val) };
+        Ok(())
+    })
+}
+
+/// `mln_plugin_tile_build_cx_eval_layout_color()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_color(
+    cx: *const mln_plugin_tile_build_cx,
+    layer_index: usize,
+    layout_slot: u32,
+    for_current_feature: bool,
+    out_value: *mut mln_plugin_color,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
+            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
+        if out_value.is_null() {
+            return Err(Error::invalid_argument("out_value must not be null"));
+        }
+        let val =
+            eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
+                (DynamicPropertyValue::Color(pv), DynamicDefault::Color(d)) => Some((pv, *d)),
+                _ => None,
+            })?;
+        // SAFETY: non-null and caller's contract.
+        unsafe { out_value.write(from_color(val)) };
+        Ok(())
+    })
+}
+
+/// `mln_plugin_tile_build_cx_eval_layout_vec2()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_vec2(
+    cx: *const mln_plugin_tile_build_cx,
+    layer_index: usize,
+    layout_slot: u32,
+    for_current_feature: bool,
+    out_value: *mut mln_plugin_vec2,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
+            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
+        if out_value.is_null() {
+            return Err(Error::invalid_argument("out_value must not be null"));
+        }
+        let val =
+            eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
+                (DynamicPropertyValue::Vec2(pv), DynamicDefault::Vec2(d)) => Some((pv, *d)),
+                _ => None,
+            })?;
+        // SAFETY: non-null and caller's contract.
+        unsafe { out_value.write(mln_plugin_vec2 { x: val[0], y: val[1] }) };
+        Ok(())
+    })
+}
+
+/// `mln_plugin_tile_build_cx_eval_layout_lat_lng()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_lat_lng(
+    cx: *const mln_plugin_tile_build_cx,
+    layer_index: usize,
+    layout_slot: u32,
+    for_current_feature: bool,
+    out_value: *mut mln_lat_lng,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
+            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
+        if out_value.is_null() {
+            return Err(Error::invalid_argument("out_value must not be null"));
+        }
+        let val =
+            eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
+                (DynamicPropertyValue::LatLng(pv), DynamicDefault::LatLng(d)) => Some((pv, *d)),
+                _ => None,
+            })?;
+        // SAFETY: non-null and caller's contract.
+        unsafe { out_value.write(geo::from_lat_lng(val)) };
+        Ok(())
+    })
+}
+
+/// `mln_plugin_tile_build_cx_eval_layout_rotation()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_rotation(
+    cx: *const mln_plugin_tile_build_cx,
+    layer_index: usize,
+    layout_slot: u32,
+    for_current_feature: bool,
+    out_degrees: *mut f32,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
+            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
+        if out_degrees.is_null() {
+            return Err(Error::invalid_argument("out_degrees must not be null"));
+        }
+        let val =
+            eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
+                (DynamicPropertyValue::Rotation(pv), DynamicDefault::Rotation(d)) => Some((pv, *d)),
+                _ => None,
+            })?;
+        // SAFETY: non-null and caller's contract.
+        unsafe { out_degrees.write(val.angle() as f32) };
+        Ok(())
+    })
+}
+
+/// `mln_plugin_tile_build_cx_eval_layout_string()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_string(
+    cx: *mut mln_plugin_tile_build_cx,
+    layer_index: usize,
+    layout_slot: u32,
+    for_current_feature: bool,
+    out_value: *mut mln_buffer_view,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
+            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
+        if out_value.is_null() {
+            return Err(Error::invalid_argument("out_value must not be null"));
+        }
+        let val =
+            eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
+                (DynamicPropertyValue::String(pv), DynamicDefault::String(d)) => Some((pv, (*d).to_owned())),
+                _ => None,
+            })?;
+        // SAFETY: `build_tile_geometry` is synchronous on one tile worker thread,
+        // and previous string/enum layout views are documented as invalidated here.
+        let scratch = unsafe { &mut *cx.layout_text.get() };
+        *scratch = val;
+        // SAFETY: non-null and caller's contract.
+        unsafe {
+            out_value.write(mln_buffer_view {
+                data: if scratch.is_empty() { core::ptr::null() } else { scratch.as_ptr().cast() },
+                size: scratch.len(),
+            });
+        }
+        Ok(())
+    })
+}
+
+/// `mln_plugin_tile_build_cx_eval_layout_enum()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_enum(
+    cx: *const mln_plugin_tile_build_cx,
+    layer_index: usize,
+    layout_slot: u32,
+    for_current_feature: bool,
+    out_index: *mut u32,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
+            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
+        if out_index.is_null() {
+            return Err(Error::invalid_argument("out_index must not be null"));
+        }
+        let layer = cx
+            .layers
+            .get(layer_index)
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, format!("layer_index {layer_index} out of range")))?;
+        let slot = layout_slot as usize;
+        let desc = layer
+            .inner
+            .style
+            .dynamic_type()
+            .layout_property(slot)
+            .ok_or_else(|| Error::invalid_argument(format!("layout slot {layout_slot} out of range")))?;
+        let DynamicDefault::Enum { variants, default } = desc.default else {
+            return Err(Error::invalid_argument(format!("layout slot {layout_slot} is not an enum property")));
+        };
+        let val =
+            eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
+                (DynamicPropertyValue::Enum(pv), DynamicDefault::Enum { variants, default }) => {
+                    let s = variants.get(*default as usize).copied().unwrap_or_default();
+                    Some((pv, s.to_owned()))
+                }
+                _ => None,
+            })?;
+        let idx = variants.iter().position(|v| *v == val.as_str()).map_or(default, |i| i as u32);
+        // SAFETY: non-null and caller's contract.
+        unsafe { out_index.write(idx) };
+        Ok(())
+    })
+}
+
+/// `mln_plugin_tile_build_cx_feature_count()`.
 ///
 /// # Safety
 ///
 /// `cx` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_build_cx_feature_count(cx: *const mln_plugin_build_cx) -> usize {
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_feature_count(cx: *const mln_plugin_tile_build_cx) -> usize {
     value_call(0, || {
         // SAFETY: caller's contract.
         unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }.map_or(0, |cx| cx.selected_features.len())
     })
 }
 
-/// `mln_plugin_build_cx_load_feature()`.
+/// `mln_plugin_tile_build_cx_load_feature()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_build_cx_load_feature(
-    cx: *mut mln_plugin_build_cx,
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_load_feature(
+    cx: *mut mln_plugin_tile_build_cx,
     selected_index: usize,
     out_feature_index: *mut usize,
     out_type: *mut mln_plugin_feature_type,
@@ -1781,7 +2147,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_build_cx_load_feature(
             .map(|ring| ring.iter().map(|p| mln_plugin_point_i16 { x: p.x, y: p.y }).collect())
             .collect();
         let ring_count = rings.len();
-        // SAFETY: `build_bucket` is synchronous on one tile worker thread, and
+        // SAFETY: `build_tile_geometry` is synchronous on one tile worker thread, and
         // ring pointers from previous loads are documented as invalidated here.
         unsafe { *cx.current.get() = Some(LoadedFeature { feature_index, feature, geometry, rings }) };
         // SAFETY: non-null and caller's contract.
@@ -1794,14 +2160,14 @@ pub(crate) unsafe extern "C" fn mln_plugin_build_cx_load_feature(
     })
 }
 
-/// `mln_plugin_build_cx_feature_ring()`.
+/// `mln_plugin_tile_build_cx_feature_ring()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_build_cx_feature_ring(
-    cx: *const mln_plugin_build_cx,
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_feature_ring(
+    cx: *const mln_plugin_tile_build_cx,
     ring_index: usize,
     out_points: *mut *const mln_plugin_point_i16,
     out_point_count: *mut usize,
@@ -1814,9 +2180,9 @@ pub(crate) unsafe extern "C" fn mln_plugin_build_cx_feature_ring(
             return Err(Error::invalid_argument("out_points and out_point_count must not be null"));
         }
         // SAFETY: no mutable borrow of `cx.current` is active during this call.
-        let loaded = unsafe { &*cx.current.get() }
-            .as_ref()
-            .ok_or_else(|| Error::invalid_state("no feature loaded; call mln_plugin_build_cx_load_feature first"))?;
+        let loaded = unsafe { &*cx.current.get() }.as_ref().ok_or_else(|| {
+            Error::invalid_state("no feature loaded; call mln_plugin_tile_build_cx_load_feature first")
+        })?;
         let ring =
             loaded.rings.get(ring_index).ok_or_else(|| Error::new(ErrorKind::NotFound, "ring_index out of range"))?;
         // SAFETY: non-null and caller's contract.
@@ -1828,14 +2194,14 @@ pub(crate) unsafe extern "C" fn mln_plugin_build_cx_feature_ring(
     })
 }
 
-/// `mln_plugin_build_cx_populate_binders()`.
+/// `mln_plugin_tile_build_cx_populate_binders()`.
 ///
 /// # Safety
 ///
 /// `cx` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_build_cx_populate_binders(
-    cx: *mut mln_plugin_build_cx,
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_populate_binders(
+    cx: *mut mln_plugin_tile_build_cx,
     vertex_count: usize,
 ) -> mln_status {
     status_call(|| {
@@ -1843,44 +2209,46 @@ pub(crate) unsafe extern "C" fn mln_plugin_build_cx_populate_binders(
         let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
             .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
         // SAFETY: no mutable borrow of `cx.current` is active; `cx.raw_cx` is disjoint from `cx.current`.
-        let loaded = unsafe { &*cx.current.get() }
-            .as_ref()
-            .ok_or_else(|| Error::invalid_state("no feature loaded; call mln_plugin_build_cx_load_feature first"))?;
-        // SAFETY: `cx.raw_cx` lives for the enclosing synchronous `build_bucket` call.
+        let loaded = unsafe { &*cx.current.get() }.as_ref().ok_or_else(|| {
+            Error::invalid_state("no feature loaded; call mln_plugin_tile_build_cx_load_feature first")
+        })?;
+        // SAFETY: `cx.raw_cx` lives for the enclosing synchronous `build_tile_geometry` call.
         unsafe { (*cx.raw_cx).populate_binders(loaded.feature_index, &loaded.feature, vertex_count) };
         Ok(())
     })
 }
 
-/// `mln_plugin_build_cx_index_current_feature()`.
+/// `mln_plugin_tile_build_cx_index_current_feature()`.
 ///
 /// # Safety
 ///
 /// `cx` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_build_cx_index_current_feature(cx: *mut mln_plugin_build_cx) -> mln_status {
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_index_current_feature(
+    cx: *mut mln_plugin_tile_build_cx,
+) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
         let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
             .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
         // SAFETY: no mutable borrow of `cx.current` is active; `cx.raw_cx` is disjoint from `cx.current`.
-        let loaded = unsafe { &*cx.current.get() }
-            .as_ref()
-            .ok_or_else(|| Error::invalid_state("no feature loaded; call mln_plugin_build_cx_load_feature first"))?;
-        // SAFETY: `cx.raw_cx` lives for the enclosing synchronous `build_bucket` call.
+        let loaded = unsafe { &*cx.current.get() }.as_ref().ok_or_else(|| {
+            Error::invalid_state("no feature loaded; call mln_plugin_tile_build_cx_load_feature first")
+        })?;
+        // SAFETY: `cx.raw_cx` lives for the enclosing synchronous `build_tile_geometry` call.
         unsafe { (*cx.raw_cx).index_feature(loaded.feature_index, &loaded.geometry) };
         Ok(())
     })
 }
 
-/// `mln_plugin_bucket_builder_add_vertices()`.
+/// `mln_plugin_tile_geometry_builder_add_vertices()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_bucket_builder_add_vertices(
-    builder: *mut mln_plugin_bucket_builder,
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_builder_add_vertices(
+    builder: *mut mln_plugin_tile_geometry_builder,
     bytes: mln_buffer_view,
     vertex_count: usize,
     stride: u32,
@@ -1913,14 +2281,14 @@ pub(crate) unsafe extern "C" fn mln_plugin_bucket_builder_add_vertices(
     })
 }
 
-/// `mln_plugin_bucket_builder_add_indexes()`.
+/// `mln_plugin_tile_geometry_builder_add_indexes()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_bucket_builder_add_indexes(
-    builder: *mut mln_plugin_bucket_builder,
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_builder_add_indexes(
+    builder: *mut mln_plugin_tile_geometry_builder,
     indexes: *const u16,
     index_count: usize,
     out_stream_index: *mut usize,
@@ -1943,14 +2311,14 @@ pub(crate) unsafe extern "C" fn mln_plugin_bucket_builder_add_indexes(
     })
 }
 
-/// `mln_plugin_bucket_builder_add_draw_range()`.
+/// `mln_plugin_tile_geometry_builder_add_draw_range()`.
 ///
 /// # Safety
 ///
 /// `builder` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_bucket_builder_add_draw_range(
-    builder: *mut mln_plugin_bucket_builder,
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_builder_add_draw_range(
+    builder: *mut mln_plugin_tile_geometry_builder,
     range: mln_plugin_draw_range,
 ) -> mln_status {
     status_call(|| {
@@ -1968,14 +2336,14 @@ pub(crate) unsafe extern "C" fn mln_plugin_bucket_builder_add_draw_range(
     })
 }
 
-/// `mln_plugin_bucket_builder_set_metadata()`.
+/// `mln_plugin_tile_geometry_builder_set_metadata()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_bucket_builder_set_metadata(
-    builder: *mut mln_plugin_bucket_builder,
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_builder_set_metadata(
+    builder: *mut mln_plugin_tile_geometry_builder,
     bytes: mln_buffer_view,
 ) -> mln_status {
     status_call(|| {
@@ -1989,14 +2357,14 @@ pub(crate) unsafe extern "C" fn mln_plugin_bucket_builder_set_metadata(
     })
 }
 
-/// `mln_plugin_bucket_builder_set_max_elevation()`.
+/// `mln_plugin_tile_geometry_builder_set_max_elevation()`.
 ///
 /// # Safety
 ///
 /// `builder` is null or a valid borrowed pointer.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_bucket_builder_set_max_elevation(
-    builder: *mut mln_plugin_bucket_builder,
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_builder_set_max_elevation(
+    builder: *mut mln_plugin_tile_geometry_builder,
     max_elevation: f32,
 ) -> mln_status {
     status_call(|| {

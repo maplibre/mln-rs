@@ -39,21 +39,26 @@ use crate::buffer::{self, LentText};
 use crate::callback::{Registration, UserData};
 use crate::completion::{self, PendingCompletion};
 use crate::error::Error;
-use crate::generated::abi::{KNOWN_PLUGIN_SOURCE_TYPE_OPTION_FIELDS, KNOWN_PLUGIN_TILE_TIMES_FIELDS};
+use crate::generated::abi::{
+    KNOWN_PLUGIN_GEOMETRY_SOURCE_OPTION_FIELDS, KNOWN_PLUGIN_RASTER_DEM_SOURCE_OPTION_FIELDS,
+    KNOWN_PLUGIN_SOURCE_TYPE_OPTION_FIELDS, KNOWN_PLUGIN_TILE_TIMES_FIELDS,
+};
 use crate::generated::types::{
-    MLN_PLUGIN_SOURCE_KIND_GEOMETRY, MLN_PLUGIN_SOURCE_KIND_RASTER, MLN_PLUGIN_SOURCE_KIND_RASTER_DEM,
-    MLN_PLUGIN_SOURCE_TYPE_OPTION_ATTRIBUTION, MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS,
-    MLN_PLUGIN_SOURCE_TYPE_OPTION_BUFFER, MLN_PLUGIN_SOURCE_TYPE_OPTION_CLIP,
-    MLN_PLUGIN_SOURCE_TYPE_OPTION_DEM_ENCODING, MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL,
-    MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM, MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM,
-    MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME, MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE,
-    MLN_PLUGIN_SOURCE_TYPE_OPTION_TOLERANCE, MLN_PLUGIN_SOURCE_TYPE_OPTION_WRAP, MLN_PLUGIN_TILE_NECESSITY_OPTIONAL,
-    MLN_PLUGIN_TILE_NECESSITY_REQUIRED, MLN_PLUGIN_TILE_SCHEME_TMS, MLN_PLUGIN_TILE_SCHEME_XYZ,
+    MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER, MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP,
+    MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE, MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP,
+    MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING, MLN_PLUGIN_SOURCE_KIND_GEOMETRY, MLN_PLUGIN_SOURCE_KIND_RASTER,
+    MLN_PLUGIN_SOURCE_KIND_RASTER_DEM, MLN_PLUGIN_SOURCE_TYPE_OPTION_ATTRIBUTION, MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS,
+    MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL, MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM,
+    MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM, MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME,
+    MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE, MLN_PLUGIN_TILE_NECESSITY_OPTIONAL, MLN_PLUGIN_TILE_NECESSITY_REQUIRED,
+    MLN_PLUGIN_TILE_RESPONSE_EMPTY, MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE, MLN_PLUGIN_TILE_RESPONSE_ERROR,
+    MLN_PLUGIN_TILE_RESPONSE_GEOJSON, MLN_PLUGIN_TILE_RESPONSE_MISSING, MLN_PLUGIN_TILE_RESPONSE_MLT,
+    MLN_PLUGIN_TILE_RESPONSE_MVT, MLN_PLUGIN_TILE_SCHEME_TMS, MLN_PLUGIN_TILE_SCHEME_XYZ,
     MLN_PLUGIN_TILE_TIMES_EXPIRES, MLN_PLUGIN_TILE_TIMES_MODIFIED, MLN_STATUS_OK, MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX,
     MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM, mln_buffer_view, mln_canonical_tile_id, mln_completion, mln_diagnostic,
     mln_lat_lng_bounds, mln_map, mln_plugin_source_handler, mln_plugin_source_kind, mln_plugin_source_type_options,
-    mln_plugin_tile_cancel_info, mln_plugin_tile_fetch_info, mln_plugin_tile_necessity, mln_plugin_tile_times,
-    mln_registry_builder, mln_status, mln_tile_request,
+    mln_plugin_tile_cancel_info, mln_plugin_tile_fetch_info, mln_plugin_tile_necessity, mln_plugin_tile_response,
+    mln_plugin_tile_times, mln_registry_builder, mln_status, mln_tile_request,
 };
 use crate::handles::{HandleKind, HandleTable};
 use crate::{log_target, map, registry, style};
@@ -432,12 +437,7 @@ fn take_pending_request(request: mln_tile_request) -> Result<PendingTileRequest,
 /// # Safety
 ///
 /// `times` is null or points to a readable sized `mln_plugin_tile_times`.
-unsafe fn read_tile_times(times: *const mln_plugin_tile_times) -> Result<TileTimes, Error> {
-    if times.is_null() {
-        return Ok(TileTimes::default());
-    }
-    // SAFETY: caller's contract.
-    let times = unsafe { read_sized(times) }?;
+fn read_tile_times(times: mln_plugin_tile_times) -> Result<TileTimes, Error> {
     let fields = Fields::new(times.fields, KNOWN_PLUGIN_TILE_TIMES_FIELDS, "mln_plugin_tile_times.fields")?;
     Ok(TileTimes {
         modified: fields
@@ -1365,7 +1365,7 @@ unsafe fn validate_options(
     if name.is_empty() {
         return Err(Error::invalid_argument("options.name must not be empty"));
     }
-    let layer_kind = to_plugin_source_kind(options.layer_kind)?;
+    let layer_kind = to_plugin_source_kind(options.kind)?;
 
     let min_zoom = match fields.get(MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM, options.min_zoom) {
         Some(z) => style::whole_zoom(z, 32, "min_zoom")?,
@@ -1405,30 +1405,55 @@ unsafe fn validate_options(
         None => None,
     };
 
-    let dem_encoding = match fields.get(MLN_PLUGIN_SOURCE_TYPE_OPTION_DEM_ENCODING, options.dem_encoding) {
-        None | Some(MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX) => RasterEncoding::Mapbox,
-        Some(MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM) => RasterEncoding::Terrarium,
-        Some(other) => return Err(Error::invalid_argument(format!("unknown mln_style_raster_dem_encoding {other}"))),
-    };
-
     let fetches_optional =
         fields.get(MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL, options.fetches_optional).unwrap_or(false);
 
-    let explicit_buffer = fields.has(MLN_PLUGIN_SOURCE_TYPE_OPTION_BUFFER);
-    let buffer_u32 =
-        fields.get(MLN_PLUGIN_SOURCE_TYPE_OPTION_BUFFER, options.buffer).unwrap_or(u32::from(defaults.buffer));
-    let buffer = if layer_kind == SourceKind::Geometry || explicit_buffer {
-        validate_buffer(buffer_u32, tile_size)?
-    } else {
-        defaults.buffer
-    };
+    let mut dem_encoding = RasterEncoding::Mapbox;
+    let mut explicit_buffer = false;
+    let mut buffer = defaults.buffer;
+    let mut tolerance = defaults.tolerance;
+    let mut clip = defaults.clip;
+    let mut wrap = defaults.wrap;
 
-    let tolerance = match fields.get(MLN_PLUGIN_SOURCE_TYPE_OPTION_TOLERANCE, options.tolerance) {
-        Some(t) => style::tolerance(t)?,
-        None => defaults.tolerance,
-    };
-    let clip = fields.get(MLN_PLUGIN_SOURCE_TYPE_OPTION_CLIP, options.clip).unwrap_or(defaults.clip);
-    let wrap = fields.get(MLN_PLUGIN_SOURCE_TYPE_OPTION_WRAP, options.wrap).unwrap_or(defaults.wrap);
+    match layer_kind {
+        SourceKind::Geometry => {
+            // SAFETY: `options.kind` is `MLN_PLUGIN_SOURCE_KIND_GEOMETRY`.
+            let geo = unsafe { options.kind_options.geometry };
+            let geo_fields = Fields::new(
+                geo.fields,
+                KNOWN_PLUGIN_GEOMETRY_SOURCE_OPTION_FIELDS,
+                "mln_plugin_geometry_source_options.fields",
+            )?;
+            explicit_buffer = geo_fields.has(MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER);
+            let buffer_u32 = geo_fields
+                .get(MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER, geo.buffer)
+                .unwrap_or(u32::from(defaults.buffer));
+            buffer = validate_buffer(buffer_u32, tile_size)?;
+            tolerance = match geo_fields.get(MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE, geo.tolerance) {
+                Some(t) => style::tolerance(t)?,
+                None => defaults.tolerance,
+            };
+            clip = geo_fields.get(MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP, geo.clip).unwrap_or(defaults.clip);
+            wrap = geo_fields.get(MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP, geo.wrap).unwrap_or(defaults.wrap);
+        }
+        SourceKind::RasterDem => {
+            // SAFETY: `options.kind` is `MLN_PLUGIN_SOURCE_KIND_RASTER_DEM`.
+            let dem = unsafe { options.kind_options.raster_dem };
+            let dem_fields = Fields::new(
+                dem.fields,
+                KNOWN_PLUGIN_RASTER_DEM_SOURCE_OPTION_FIELDS,
+                "mln_plugin_raster_dem_source_options.fields",
+            )?;
+            dem_encoding = match dem_fields.get(MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING, dem.encoding) {
+                None | Some(MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX) => RasterEncoding::Mapbox,
+                Some(MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM) => RasterEncoding::Terrarium,
+                Some(other) => {
+                    return Err(Error::invalid_argument(format!("unknown mln_style_raster_dem_encoding {other}")));
+                }
+            };
+        }
+        SourceKind::Raster | SourceKind::None => {}
+    }
 
     Ok((
         name.to_owned(),
@@ -1522,227 +1547,134 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_register_source_type(
 // Async tile request answers (`consumes=always`)
 // ---------------------------------------------------------------------------
 
-/// `mln_tile_request_deliver_geojson()`.
+/// `mln_tile_request_deliver()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_tile_request_deliver_geojson(
+pub(crate) unsafe extern "C" fn mln_tile_request_deliver(
     request: mln_tile_request,
-    json: mln_buffer_view,
-    times: *const mln_plugin_tile_times,
+    response: *const mln_plugin_tile_response,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     let status = export!(out_diagnostic, {
         // SAFETY: caller's contract.
-        let times = unsafe { read_tile_times(times) }?;
-        // SAFETY: caller's contract.
-        let json = unsafe { buffer::text(json, "json") }?;
-        let mut pending = take_pending_request(request)?;
-        if pending.layer_kind != SourceKind::Geometry {
-            return Err(Error::invalid_argument("tile request belongs to a non-geometry source"));
-        }
-        let geojson = parse_tile_geojson(json)?;
-        pending.mark_answered();
-        if let Some(provider) = pending.provider.upgrade() {
-            let tile_id = pending.tile_id;
-            let request_id = pending.request_id;
-            let tile_options = Arc::clone(&pending.tile_options);
-            let world = pending.world.clone();
-            provider.deliver_answer_with(tile_id, request_id, move || {
-                let features = Arc::new(tile_features(geojson, &tile_id, &tile_options, &world));
-                CachedTileAnswer::Features(features, times)
-            });
-        }
-        Ok(())
-    });
-    if status != MLN_STATUS_OK {
-        let _ = release_request(request);
-    }
-    status
-}
-
-/// `mln_tile_request_deliver_mvt()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_tile_request_deliver_mvt(
-    request: mln_tile_request,
-    bytes: mln_buffer_view,
-    times: *const mln_plugin_tile_times,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    let status = export!(out_diagnostic, {
-        // SAFETY: caller's contract.
-        let times = unsafe { read_tile_times(times) }?;
-        // SAFETY: caller's contract.
-        let slice = unsafe { buffer::bytes(bytes, "bytes") }?;
-        let mut pending = take_pending_request(request)?;
-        if pending.layer_kind != SourceKind::Geometry {
-            return Err(Error::invalid_argument("tile request belongs to a non-geometry source"));
-        }
-        let data = (!slice.is_empty()).then(|| Arc::new(slice.to_vec()));
-        pending.mark_answered();
-        if let Some(provider) = pending.provider.upgrade() {
-            provider.deliver_answer(pending.tile_id, pending.request_id, CachedTileAnswer::Mvt(data, times));
-        }
-        Ok(())
-    });
-    if status != MLN_STATUS_OK {
-        let _ = release_request(request);
-    }
-    status
-}
-
-/// `mln_tile_request_deliver_mlt()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_tile_request_deliver_mlt(
-    request: mln_tile_request,
-    bytes: mln_buffer_view,
-    times: *const mln_plugin_tile_times,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    let status = export!(out_diagnostic, {
-        // SAFETY: caller's contract.
-        let times = unsafe { read_tile_times(times) }?;
-        // SAFETY: caller's contract.
-        let slice = unsafe { buffer::bytes(bytes, "bytes") }?;
-        let mut pending = take_pending_request(request)?;
-        if pending.layer_kind != SourceKind::Geometry {
-            return Err(Error::invalid_argument("tile request belongs to a non-geometry source"));
-        }
-        let data = (!slice.is_empty()).then(|| Arc::new(slice.to_vec()));
-        pending.mark_answered();
-        if let Some(provider) = pending.provider.upgrade() {
-            provider.deliver_answer(pending.tile_id, pending.request_id, CachedTileAnswer::Mlt(data, times));
-        }
-        Ok(())
-    });
-    if status != MLN_STATUS_OK {
-        let _ = release_request(request);
-    }
-    status
-}
-
-/// `mln_tile_request_deliver_encoded_image()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_tile_request_deliver_encoded_image(
-    request: mln_tile_request,
-    bytes: mln_buffer_view,
-    times: *const mln_plugin_tile_times,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    let status = export!(out_diagnostic, {
-        // SAFETY: caller's contract.
-        let times = unsafe { read_tile_times(times) }?;
-        // SAFETY: caller's contract.
-        let slice = unsafe { buffer::bytes(bytes, "bytes") }?;
-        let mut pending = take_pending_request(request)?;
-        if slice.is_empty() {
-            return Err(Error::invalid_argument("image bytes must not be empty"));
-        }
-        let answer = match pending.layer_kind {
-            SourceKind::Raster => CachedTileAnswer::Raster(Arc::new(slice.to_vec()), times),
-            SourceKind::RasterDem => CachedTileAnswer::Dem(Arc::new(slice.to_vec()), times),
-            SourceKind::Geometry | SourceKind::None => {
-                return Err(Error::invalid_argument("tile request belongs to a non-raster source"));
+        let response = unsafe { read_sized(response) }?;
+        match response.kind {
+            MLN_PLUGIN_TILE_RESPONSE_GEOJSON => {
+                // SAFETY: `response.kind` selects `geojson`.
+                let payload = unsafe { response.data.geojson };
+                let times = read_tile_times(payload.times)?;
+                // SAFETY: caller's contract.
+                let json = unsafe { buffer::text(payload.json, "response.data.geojson.json") }?;
+                let mut pending = take_pending_request(request)?;
+                if pending.layer_kind != SourceKind::Geometry {
+                    return Err(Error::invalid_argument("tile request belongs to a non-geometry source"));
+                }
+                let geojson = parse_tile_geojson(json)?;
+                pending.mark_answered();
+                if let Some(provider) = pending.provider.upgrade() {
+                    let tile_id = pending.tile_id;
+                    let request_id = pending.request_id;
+                    let tile_options = Arc::clone(&pending.tile_options);
+                    let world = pending.world.clone();
+                    provider.deliver_answer_with(tile_id, request_id, move || {
+                        let features = Arc::new(tile_features(geojson, &tile_id, &tile_options, &world));
+                        CachedTileAnswer::Features(features, times)
+                    });
+                }
+                Ok(())
             }
-        };
-        pending.mark_answered();
-        if let Some(provider) = pending.provider.upgrade() {
-            provider.deliver_answer(pending.tile_id, pending.request_id, answer);
+            MLN_PLUGIN_TILE_RESPONSE_MVT => {
+                // SAFETY: `response.kind` selects `mvt`.
+                let payload = unsafe { response.data.mvt };
+                let times = read_tile_times(payload.times)?;
+                // SAFETY: caller's contract.
+                let slice = unsafe { buffer::bytes(payload.bytes, "response.data.mvt.bytes") }?;
+                let mut pending = take_pending_request(request)?;
+                if pending.layer_kind != SourceKind::Geometry {
+                    return Err(Error::invalid_argument("tile request belongs to a non-geometry source"));
+                }
+                let data = (!slice.is_empty()).then(|| Arc::new(slice.to_vec()));
+                pending.mark_answered();
+                if let Some(provider) = pending.provider.upgrade() {
+                    provider.deliver_answer(pending.tile_id, pending.request_id, CachedTileAnswer::Mvt(data, times));
+                }
+                Ok(())
+            }
+            MLN_PLUGIN_TILE_RESPONSE_MLT => {
+                // SAFETY: `response.kind` selects `mlt`.
+                let payload = unsafe { response.data.mlt };
+                let times = read_tile_times(payload.times)?;
+                // SAFETY: caller's contract.
+                let slice = unsafe { buffer::bytes(payload.bytes, "response.data.mlt.bytes") }?;
+                let mut pending = take_pending_request(request)?;
+                if pending.layer_kind != SourceKind::Geometry {
+                    return Err(Error::invalid_argument("tile request belongs to a non-geometry source"));
+                }
+                let data = (!slice.is_empty()).then(|| Arc::new(slice.to_vec()));
+                pending.mark_answered();
+                if let Some(provider) = pending.provider.upgrade() {
+                    provider.deliver_answer(pending.tile_id, pending.request_id, CachedTileAnswer::Mlt(data, times));
+                }
+                Ok(())
+            }
+            MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE => {
+                // SAFETY: `response.kind` selects `encoded_image`.
+                let payload = unsafe { response.data.encoded_image };
+                let times = read_tile_times(payload.times)?;
+                // SAFETY: caller's contract.
+                let slice = unsafe { buffer::bytes(payload.bytes, "response.data.encoded_image.bytes") }?;
+                let mut pending = take_pending_request(request)?;
+                if slice.is_empty() {
+                    return Err(Error::invalid_argument("image bytes must not be empty"));
+                }
+                let answer = match pending.layer_kind {
+                    SourceKind::Raster => CachedTileAnswer::Raster(Arc::new(slice.to_vec()), times),
+                    SourceKind::RasterDem => CachedTileAnswer::Dem(Arc::new(slice.to_vec()), times),
+                    SourceKind::Geometry | SourceKind::None => {
+                        return Err(Error::invalid_argument("tile request belongs to a non-raster source"));
+                    }
+                };
+                pending.mark_answered();
+                if let Some(provider) = pending.provider.upgrade() {
+                    provider.deliver_answer(pending.tile_id, pending.request_id, answer);
+                }
+                Ok(())
+            }
+            MLN_PLUGIN_TILE_RESPONSE_EMPTY => {
+                // SAFETY: `response.kind` selects `empty`.
+                let times = read_tile_times(unsafe { response.data.empty })?;
+                let mut pending = take_pending_request(request)?;
+                pending.mark_answered();
+                if let Some(provider) = pending.provider.upgrade() {
+                    provider.deliver_answer(pending.tile_id, pending.request_id, CachedTileAnswer::Empty(times));
+                }
+                Ok(())
+            }
+            MLN_PLUGIN_TILE_RESPONSE_MISSING => {
+                let mut pending = take_pending_request(request)?;
+                pending.mark_answered();
+                if let Some(provider) = pending.provider.upgrade() {
+                    provider.deliver_answer(pending.tile_id, pending.request_id, CachedTileAnswer::Missing);
+                }
+                Ok(())
+            }
+            MLN_PLUGIN_TILE_RESPONSE_ERROR => {
+                // SAFETY: `response.kind` selects `error`.
+                let err = unsafe { response.data.error };
+                // SAFETY: caller's contract.
+                let msg = unsafe { buffer::text(err.message, "response.data.error.message") }?.to_owned();
+                let mut pending = take_pending_request(request)?;
+                pending.mark_answered();
+                if let Some(provider) = pending.provider.upgrade() {
+                    provider.set_tile_error(pending.tile_id, pending.request_id, StyleError::failed(msg), err.retrying);
+                }
+                Ok(())
+            }
+            other => Err(Error::invalid_argument(format!("unknown mln_plugin_tile_response_kind {other}"))),
         }
-        Ok(())
-    });
-    if status != MLN_STATUS_OK {
-        let _ = release_request(request);
-    }
-    status
-}
-
-/// `mln_tile_request_deliver_empty()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_tile_request_deliver_empty(
-    request: mln_tile_request,
-    times: *const mln_plugin_tile_times,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    let status = export!(out_diagnostic, {
-        // SAFETY: caller's contract.
-        let times = unsafe { read_tile_times(times) }?;
-        let mut pending = take_pending_request(request)?;
-        pending.mark_answered();
-        if let Some(provider) = pending.provider.upgrade() {
-            provider.deliver_answer(pending.tile_id, pending.request_id, CachedTileAnswer::Empty(times));
-        }
-        Ok(())
-    });
-    if status != MLN_STATUS_OK {
-        let _ = release_request(request);
-    }
-    status
-}
-
-/// `mln_tile_request_deliver_missing()`.
-///
-/// # Safety
-///
-/// `out_diagnostic` is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_tile_request_deliver_missing(
-    request: mln_tile_request,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    let status = export!(out_diagnostic, {
-        let mut pending = take_pending_request(request)?;
-        pending.mark_answered();
-        if let Some(provider) = pending.provider.upgrade() {
-            provider.deliver_answer(pending.tile_id, pending.request_id, CachedTileAnswer::Missing);
-        }
-        Ok(())
-    });
-    if status != MLN_STATUS_OK {
-        let _ = release_request(request);
-    }
-    status
-}
-
-/// `mln_tile_request_fail()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_tile_request_fail(
-    request: mln_tile_request,
-    message: mln_buffer_view,
-    retrying: bool,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    let status = export!(out_diagnostic, {
-        // SAFETY: caller's contract.
-        let msg = unsafe { buffer::text(message, "message") }?.to_owned();
-        let mut pending = take_pending_request(request)?;
-        pending.mark_answered();
-        if let Some(provider) = pending.provider.upgrade() {
-            provider.set_tile_error(pending.tile_id, pending.request_id, StyleError::failed(msg), retrying);
-        }
-        Ok(())
     });
     if status != MLN_STATUS_OK {
         let _ = release_request(request);

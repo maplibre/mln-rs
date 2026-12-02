@@ -204,53 +204,35 @@ unsafe extern "C" fn mln_plugin_layer_update_fn(
         ],
     );
 }
-/// `mln_plugin_layer_keeps_tile_fn`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_plugin_layer_keeps_tile_fn(
-    type_user_data: *mut ::core::ffi::c_void,
-    instance: *mut ::core::ffi::c_void,
-    evaluated: *const mln_plugin_evaluated_layer,
-    tile_state: *mut ::core::ffi::c_void,
-) -> bool {
-    dispatch(
-            "mln_plugin_layer_keeps_tile_fn",
-            &[
-                JsValue::from(type_user_data as usize),
-                JsValue::from(instance as usize),
-                JsValue::from(evaluated as usize),
-                JsValue::from(tile_state as usize),
-            ],
-        )
-        .is_truthy()
-}
-/// `mln_plugin_layer_create_tile_fn`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_plugin_layer_create_tile_fn(
+/// `mln_plugin_layer_create_tile_resources_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_create_tile_resources_fn(
     type_user_data: *mut ::core::ffi::c_void,
     instance: *mut ::core::ffi::c_void,
     cx: *mut mln_plugin_tile_cx,
-    previous_tile_state: *mut ::core::ffi::c_void,
-    out_tile_state: *mut *mut ::core::ffi::c_void,
+    previous_tile_resources: *mut ::core::ffi::c_void,
+    out_tile_resources: *mut *mut ::core::ffi::c_void,
 ) -> mln_status {
     dispatch(
-            "mln_plugin_layer_create_tile_fn",
+            "mln_plugin_layer_create_tile_resources_fn",
             &[
                 JsValue::from(type_user_data as usize),
                 JsValue::from(instance as usize),
                 JsValue::from(cx as usize),
-                JsValue::from(previous_tile_state as usize),
-                JsValue::from(out_tile_state as usize),
+                JsValue::from(previous_tile_resources as usize),
+                JsValue::from(out_tile_resources as usize),
             ],
         )
         .as_f64()
         .unwrap_or(0.0) as mln_status
 }
-/// `mln_plugin_layer_destroy_tile_state_fn`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_plugin_layer_destroy_tile_state_fn(
+/// `mln_plugin_layer_destroy_tile_resources_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_destroy_tile_resources_fn(
     type_user_data: *mut ::core::ffi::c_void,
-    tile_state: *mut ::core::ffi::c_void,
+    tile_resources: *mut ::core::ffi::c_void,
 ) {
     let _ = dispatch(
-        "mln_plugin_layer_destroy_tile_state_fn",
-        &[JsValue::from(type_user_data as usize), JsValue::from(tile_state as usize)],
+        "mln_plugin_layer_destroy_tile_resources_fn",
+        &[JsValue::from(type_user_data as usize), JsValue::from(tile_resources as usize)],
     );
 }
 /// `mln_plugin_layer_prepare_fn`, forwarded to the host's dispatcher.
@@ -270,18 +252,18 @@ unsafe extern "C" fn mln_plugin_layer_prepare_fn(
         ],
     );
 }
-/// `mln_plugin_layer_build_bucket_fn`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_plugin_layer_build_bucket_fn(
+/// `mln_plugin_layer_build_tile_geometry_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_build_tile_geometry_fn(
     type_user_data: *mut ::core::ffi::c_void,
-    cx: *mut mln_plugin_build_cx,
-    out_bucket: *mut mln_plugin_bucket_builder,
+    cx: *mut mln_plugin_tile_build_cx,
+    out_geometry: *mut mln_plugin_tile_geometry_builder,
 ) -> mln_status {
     dispatch(
-            "mln_plugin_layer_build_bucket_fn",
+            "mln_plugin_layer_build_tile_geometry_fn",
             &[
                 JsValue::from(type_user_data as usize),
                 JsValue::from(cx as usize),
-                JsValue::from(out_bucket as usize),
+                JsValue::from(out_geometry as usize),
             ],
         )
         .as_f64()
@@ -290,14 +272,14 @@ unsafe extern "C" fn mln_plugin_layer_build_bucket_fn(
 /// `mln_plugin_layer_query_radius_fn`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_plugin_layer_query_radius_fn(
     type_user_data: *mut ::core::ffi::c_void,
-    bucket: *const mln_plugin_bucket,
+    geometry: *const mln_plugin_tile_geometry,
     evaluated: *const mln_plugin_evaluated_layer,
 ) -> f32 {
     dispatch(
             "mln_plugin_layer_query_radius_fn",
             &[
                 JsValue::from(type_user_data as usize),
-                JsValue::from(bucket as usize),
+                JsValue::from(geometry as usize),
                 JsValue::from(evaluated as usize),
             ],
         )
@@ -430,20 +412,17 @@ pub(crate) fn pointer(name: &str) -> Option<usize> {
         "mln_plugin_layer_update_fn" => {
             Some(mln_plugin_layer_update_fn as *const () as usize)
         }
-        "mln_plugin_layer_keeps_tile_fn" => {
-            Some(mln_plugin_layer_keeps_tile_fn as *const () as usize)
+        "mln_plugin_layer_create_tile_resources_fn" => {
+            Some(mln_plugin_layer_create_tile_resources_fn as *const () as usize)
         }
-        "mln_plugin_layer_create_tile_fn" => {
-            Some(mln_plugin_layer_create_tile_fn as *const () as usize)
-        }
-        "mln_plugin_layer_destroy_tile_state_fn" => {
-            Some(mln_plugin_layer_destroy_tile_state_fn as *const () as usize)
+        "mln_plugin_layer_destroy_tile_resources_fn" => {
+            Some(mln_plugin_layer_destroy_tile_resources_fn as *const () as usize)
         }
         "mln_plugin_layer_prepare_fn" => {
             Some(mln_plugin_layer_prepare_fn as *const () as usize)
         }
-        "mln_plugin_layer_build_bucket_fn" => {
-            Some(mln_plugin_layer_build_bucket_fn as *const () as usize)
+        "mln_plugin_layer_build_tile_geometry_fn" => {
+            Some(mln_plugin_layer_build_tile_geometry_fn as *const () as usize)
         }
         "mln_plugin_layer_query_radius_fn" => {
             Some(mln_plugin_layer_query_radius_fn as *const () as usize)

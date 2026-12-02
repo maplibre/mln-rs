@@ -62,13 +62,88 @@ typedef uint32_t mln_plugin_tile_times_fields;
 
 /** Cache timestamps for a delivered plugin source tile. */
 typedef struct mln_plugin_tile_times {
-  uint32_t size;
   mln_plugin_tile_times_fields fields;
   int64_t modified_unix_ms
     MLN_BINDING("mask=fields;bit=MLN_PLUGIN_TILE_TIMES_MODIFIED");
   int64_t expires_unix_ms
     MLN_BINDING("mask=fields;bit=MLN_PLUGIN_TILE_TIMES_EXPIRES");
 } mln_plugin_tile_times;
+
+/** The fields that mln_plugin_geometry_source_options sets. */
+typedef enum MLN_BINDING(
+  "kind=bitmask"
+) mln_plugin_geometry_source_option_field : uint32_t {
+  MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER = 1U << 0U,
+  MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE = 1U << 1U,
+  MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP = 1U << 2U,
+  MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP = 1U << 3U,
+} mln_plugin_geometry_source_option_field;
+
+/** A set of mln_plugin_geometry_source_option_field bits. */
+typedef uint32_t mln_plugin_geometry_source_option_fields;
+
+/**
+ * Default GeoJSON tiling options for a MLN_PLUGIN_SOURCE_KIND_GEOMETRY plugin
+ * source.
+ */
+typedef struct mln_plugin_geometry_source_options {
+  mln_plugin_geometry_source_option_fields fields;
+  /**
+   * Default GeoJSON tile buffer width in pixels (default 128).
+   * `buffer` * 8192 / `tile_size` must be at most 65535.
+   */
+  uint32_t buffer
+    MLN_BINDING("mask=fields;bit=MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER");
+  /**
+   * Default GeoJSON simplification tolerance in pixels (default 0.375).
+   */
+  double tolerance
+    MLN_BINDING("mask=fields;bit=MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE");
+  /**
+   * Default whether to cut GeoJSON geometry at the outer edge of a tile's
+   * margin (default false).
+   */
+  bool clip
+    MLN_BINDING("mask=fields;bit=MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP");
+  /**
+   * Default whether to wrap GeoJSON geometry across the antimeridian
+   * (default false).
+   */
+  bool wrap
+    MLN_BINDING("mask=fields;bit=MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP");
+} mln_plugin_geometry_source_options;
+
+/** The fields that mln_plugin_raster_dem_source_options sets. */
+typedef enum MLN_BINDING(
+  "kind=bitmask"
+) mln_plugin_raster_dem_source_option_field : uint32_t {
+  MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING = 1U << 0U,
+} mln_plugin_raster_dem_source_option_field;
+
+/** A set of mln_plugin_raster_dem_source_option_field bits. */
+typedef uint32_t mln_plugin_raster_dem_source_option_fields;
+
+/**
+ * Default elevation options for a MLN_PLUGIN_SOURCE_KIND_RASTER_DEM plugin
+ * source.
+ */
+typedef struct mln_plugin_raster_dem_source_options {
+  mln_plugin_raster_dem_source_option_fields fields;
+  /**
+   * Default elevation pixel encoding
+   * (default MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX).
+   */
+  mln_style_raster_dem_encoding encoding
+    MLN_BINDING("mask=fields;bit=MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING");
+} mln_plugin_raster_dem_source_options;
+
+/** Kind-specific defaults for a plugin source type, tagged by `kind`. */
+typedef union mln_plugin_source_kind_options {
+  mln_plugin_geometry_source_options geometry
+    MLN_BINDING("variant=MLN_PLUGIN_SOURCE_KIND_GEOMETRY");
+  mln_plugin_raster_dem_source_options raster_dem
+    MLN_BINDING("variant=MLN_PLUGIN_SOURCE_KIND_RASTER_DEM");
+} mln_plugin_source_kind_options;
 
 /** The fields that mln_plugin_source_type_options sets. */
 typedef enum MLN_BINDING(
@@ -80,12 +155,7 @@ typedef enum MLN_BINDING(
   MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME = 1U << 3U,
   MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS = 1U << 4U,
   MLN_PLUGIN_SOURCE_TYPE_OPTION_ATTRIBUTION = 1U << 5U,
-  MLN_PLUGIN_SOURCE_TYPE_OPTION_DEM_ENCODING = 1U << 6U,
-  MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL = 1U << 7U,
-  MLN_PLUGIN_SOURCE_TYPE_OPTION_BUFFER = 1U << 8U,
-  MLN_PLUGIN_SOURCE_TYPE_OPTION_TOLERANCE = 1U << 9U,
-  MLN_PLUGIN_SOURCE_TYPE_OPTION_CLIP = 1U << 10U,
-  MLN_PLUGIN_SOURCE_TYPE_OPTION_WRAP = 1U << 11U,
+  MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL = 1U << 6U,
 } mln_plugin_source_type_option_field;
 
 /** A set of mln_plugin_source_type_option_field bits. */
@@ -96,10 +166,10 @@ typedef uint32_t mln_plugin_source_type_option_fields;
  * mln_registry_builder_register_source_type().
  *
  * When style JSON creates a source of this type, standard members (`minzoom`,
- * `maxzoom`, `tileSize`, `scheme`, `bounds`, `attribution`, `encoding`,
- * `buffer`, `tolerance`, `clip`, and `wrap`) override these defaults for that
- * source instance, and the raw JSON object is preserved and passed to
- * `fetch_tile` and `cancel_tile`.
+ * `maxzoom`, `tileSize`, `scheme`, `bounds`, `attribution`, and kind-specific
+ * members such as `encoding`, `buffer`, `tolerance`, `clip`, and `wrap`)
+ * override these defaults for that source instance, and the raw JSON object is
+ * preserved and passed to `fetch_tile` and `cancel_tile`.
  */
 typedef struct mln_plugin_source_type_options {
   uint32_t size;
@@ -107,7 +177,10 @@ typedef struct mln_plugin_source_type_options {
   /** Style JSON `"type"` name for this source type. Must not be empty. */
   mln_buffer_view name MLN_BINDING("required=true");
   /** Kind of tiles this source supplies (GEOMETRY, RASTER, or RASTER_DEM). */
-  mln_plugin_source_kind layer_kind MLN_BINDING("required=true");
+  mln_plugin_source_kind kind MLN_BINDING("required=true");
+  /** Kind-specific default options, tagged by `kind`. */
+  mln_plugin_source_kind_options kind_options
+    MLN_BINDING("tag=kind;empty_variant=MLN_PLUGIN_SOURCE_KIND_RASTER");
   /** Default minimum zoom level (whole number in [0, 32]; default 0). */
   double min_zoom
     MLN_BINDING("mask=fields;bit=MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM");
@@ -130,39 +203,12 @@ typedef struct mln_plugin_source_type_options {
   mln_buffer_view attribution
     MLN_BINDING("mask=fields;bit=MLN_PLUGIN_SOURCE_TYPE_OPTION_ATTRIBUTION");
   /**
-   * Default elevation pixel encoding for RASTER_DEM sources
-   * (default MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX).
-   */
-  mln_style_raster_dem_encoding dem_encoding
-    MLN_BINDING("mask=fields;bit=MLN_PLUGIN_SOURCE_TYPE_OPTION_DEM_ENCODING");
-  /**
    * Whether the source also fetches optional (prefetch/fallback) tiles.
    * Defaults to false (only required tiles are fetched).
    */
   bool fetches_optional MLN_BINDING(
     "mask=fields;bit=MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL"
   );
-  /**
-   * Default GeoJSON tile buffer width in pixels (default 128).
-   * `buffer` * 8192 / `tile_size` must be at most 65535.
-   */
-  uint32_t buffer
-    MLN_BINDING("mask=fields;bit=MLN_PLUGIN_SOURCE_TYPE_OPTION_BUFFER");
-  /**
-   * Default GeoJSON simplification tolerance in pixels (default 0.375).
-   */
-  double tolerance
-    MLN_BINDING("mask=fields;bit=MLN_PLUGIN_SOURCE_TYPE_OPTION_TOLERANCE");
-  /**
-   * Default whether to cut GeoJSON geometry at the outer edge of a tile's
-   * margin (default false).
-   */
-  bool clip MLN_BINDING("mask=fields;bit=MLN_PLUGIN_SOURCE_TYPE_OPTION_CLIP");
-  /**
-   * Default whether to wrap GeoJSON geometry across the antimeridian
-   * (default false).
-   */
-  bool wrap MLN_BINDING("mask=fields;bit=MLN_PLUGIN_SOURCE_TYPE_OPTION_WRAP");
 } mln_plugin_source_type_options;
 
 /** Details of a tile fetch requested from a plugin source. */
@@ -192,9 +238,9 @@ typedef struct mln_plugin_tile_cancel_info {
 /**
  * Asks a plugin source to load a tile.
  *
- * Answer `request` now or later from any thread with one of the
- * `mln_tile_request_*` functions. Releasing `request` without an answer fails
- * the tile load.
+ * Answer `request` now or later from any thread with
+ * mln_tile_request_deliver(). Releasing `request` without an answer fails the
+ * tile load.
  *
  * Lifetimes:
  * `info` and the views it holds stay valid until the callback returns. The
@@ -259,121 +305,85 @@ MLN_API mln_status mln_registry_builder_register_source_type(
   const mln_plugin_source_handler* handler, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
+/** Kind of answer passed to mln_tile_request_deliver(). */
+typedef enum mln_plugin_tile_response_kind : uint32_t {
+  /** UTF-8 GeoJSON payload for a geometry source. */
+  MLN_PLUGIN_TILE_RESPONSE_GEOJSON = 1,
+  /** Mapbox Vector Tile bytes for a geometry source; empty delivers an empty
+     tile. */
+  MLN_PLUGIN_TILE_RESPONSE_MVT = 2,
+  /** MapLibre Tile bytes for a geometry source; empty delivers an empty tile.
+   */
+  MLN_PLUGIN_TILE_RESPONSE_MLT = 3,
+  /** Encoded image bytes (PNG, JPEG, or WebP) for a raster or raster-dem
+     source. */
+  MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE = 4,
+  /** Valid empty tile for any source kind. */
+  MLN_PLUGIN_TILE_RESPONSE_EMPTY = 5,
+  /** No tile at this ID; allows the map to fall back to ancestor tiles. */
+  MLN_PLUGIN_TILE_RESPONSE_MISSING = 6,
+  /** Tile load failure with message and retry flag. */
+  MLN_PLUGIN_TILE_RESPONSE_ERROR = 7,
+} mln_plugin_tile_response_kind;
+
+/** UTF-8 GeoJSON payload with optional cache timestamps. */
+typedef struct mln_plugin_tile_json {
+  mln_buffer_view json MLN_BINDING("encoding=json");
+  mln_plugin_tile_times times;
+} mln_plugin_tile_json;
+
+/** Binary tile payload with optional cache timestamps. */
+typedef struct mln_plugin_tile_bytes {
+  mln_buffer_view bytes MLN_BINDING("encoding=bytes");
+  mln_plugin_tile_times times;
+} mln_plugin_tile_bytes;
+
+/** Tile failure payload. */
+typedef struct mln_plugin_tile_error {
+  mln_buffer_view message;
+  /** When true, marks the tile eligible for retry (e.g. before a still frame).
+   */
+  bool retrying;
+} mln_plugin_tile_error;
+
+/** Payload for mln_plugin_tile_response, tagged by `kind`. */
+typedef union mln_plugin_tile_response_data {
+  mln_plugin_tile_json geojson
+    MLN_BINDING("variant=MLN_PLUGIN_TILE_RESPONSE_GEOJSON");
+  mln_plugin_tile_bytes mvt MLN_BINDING("variant=MLN_PLUGIN_TILE_RESPONSE_MVT");
+  mln_plugin_tile_bytes mlt MLN_BINDING("variant=MLN_PLUGIN_TILE_RESPONSE_MLT");
+  mln_plugin_tile_bytes encoded_image
+    MLN_BINDING("variant=MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE");
+  mln_plugin_tile_times empty
+    MLN_BINDING("variant=MLN_PLUGIN_TILE_RESPONSE_EMPTY");
+  mln_plugin_tile_error error
+    MLN_BINDING("variant=MLN_PLUGIN_TILE_RESPONSE_ERROR");
+} mln_plugin_tile_response_data;
+
+/** Answer to a plugin source tile request, passed to
+ * mln_tile_request_deliver(). */
+typedef struct mln_plugin_tile_response {
+  uint32_t size;
+  mln_plugin_tile_response_kind kind MLN_BINDING("required=true");
+  mln_plugin_tile_response_data data
+    MLN_BINDING("tag=kind;empty_variant=MLN_PLUGIN_TILE_RESPONSE_MISSING");
+} mln_plugin_tile_response;
+
 /**
- * Answers a geometry tile request with UTF-8 GeoJSON.
- *
- * `json` may be a GeoJSON FeatureCollection, Feature, or Geometry, and is cut
- * into tile coordinates in the map's active world projection using the
- * source's GeoJSON tiling options.
+ * Answers a plugin source tile request from any thread.
  *
  * Returns:
- * - MLN_STATUS_INVALID_ARGUMENT when `request` belongs to a non-geometry
- *   source, `json` is not valid GeoJSON, or `times` is malformed.
+ * - MLN_STATUS_INVALID_ARGUMENT when `response` is null or malformed, when its
+ *   payload kind does not match the source's `kind` (for example,
+ * GeoJSON/MVT/MLT for a raster source or encoded image bytes for a geometry
+ * source), when GeoJSON fails to parse, or when encoded image bytes are empty.
  *
  * Lifetimes:
  * The call ends `request` whatever it returns.
  */
 MLN_BINDING("consumes=always")
-MLN_API mln_status mln_tile_request_deliver_geojson(
-  mln_tile_request request, mln_buffer_view json MLN_BINDING("encoding=json"),
-  const mln_plugin_tile_times* times MLN_BINDING("nullable=true"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Answers a geometry tile request with Mapbox Vector Tile bytes.
- *
- * Empty `bytes` delivers an empty tile.
- *
- * Returns:
- * - MLN_STATUS_INVALID_ARGUMENT when `request` belongs to a non-geometry
- *   source or `times` is malformed.
- *
- * Lifetimes:
- * The call ends `request` whatever it returns.
- */
-MLN_BINDING("consumes=always")
-MLN_API mln_status mln_tile_request_deliver_mvt(
-  mln_tile_request request, mln_buffer_view bytes MLN_BINDING("encoding=bytes"),
-  const mln_plugin_tile_times* times MLN_BINDING("nullable=true"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Answers a geometry tile request with MapLibre Tile bytes.
- *
- * Empty `bytes` delivers an empty tile. FastPFOR decoding follows the map's
- * `fast_pfor_enabled` option.
- *
- * Returns:
- * - MLN_STATUS_INVALID_ARGUMENT when `request` belongs to a non-geometry
- *   source or `times` is malformed.
- *
- * Lifetimes:
- * The call ends `request` whatever it returns.
- */
-MLN_BINDING("consumes=always")
-MLN_API mln_status mln_tile_request_deliver_mlt(
-  mln_tile_request request, mln_buffer_view bytes MLN_BINDING("encoding=bytes"),
-  const mln_plugin_tile_times* times MLN_BINDING("nullable=true"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Answers a raster or raster-dem tile request with encoded image bytes
- * (PNG, JPEG, or WebP).
- *
- * Returns:
- * - MLN_STATUS_INVALID_ARGUMENT when `request` belongs to a geometry source,
- *   `bytes` is empty, or `times` is malformed.
- *
- * Lifetimes:
- * The call ends `request` whatever it returns.
- */
-MLN_BINDING("consumes=always")
-MLN_API mln_status mln_tile_request_deliver_encoded_image(
-  mln_tile_request request, mln_buffer_view bytes MLN_BINDING("encoding=bytes"),
-  const mln_plugin_tile_times* times MLN_BINDING("nullable=true"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Answers a tile request of any source kind with an empty tile.
- *
- * Lifetimes:
- * The call ends `request` whatever it returns.
- */
-MLN_BINDING("consumes=always")
-MLN_API mln_status mln_tile_request_deliver_empty(
-  mln_tile_request request,
-  const mln_plugin_tile_times* times MLN_BINDING("nullable=true"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Answers a tile request of any source kind as missing (the source has no data
- * at this tile ID, allowing the map to fall back to ancestor tiles).
- *
- * Lifetimes:
- * The call ends `request` whatever it returns.
- */
-MLN_BINDING("consumes=always")
-MLN_API mln_status mln_tile_request_deliver_missing(
-  mln_tile_request request, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Fails a tile request with `message`.
- *
- * When `retrying` is true, the map marks the tile eligible for retry (for
- * example before a still frame).
- *
- * Lifetimes:
- * The call ends `request` whatever it returns.
- */
-MLN_BINDING("consumes=always")
-MLN_API mln_status mln_tile_request_fail(
-  mln_tile_request request, mln_buffer_view message, bool retrying,
+MLN_API mln_status mln_tile_request_deliver(
+  mln_tile_request request, const mln_plugin_tile_response* response,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 

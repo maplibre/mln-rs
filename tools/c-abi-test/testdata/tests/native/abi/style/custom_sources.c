@@ -102,15 +102,17 @@ static const mln_lat_lng_bounds northeast_region = {{10.0, 10.0}, {20.0, 20.0}};
 static const size_t northeast_tile = 1;
 
 static mln_status deliver_geojson_point(mln_tile_request request) {
-  return mln_tile_request_deliver_geojson(
-    request,
-    MLN_BUFFER_LITERAL(
-      "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\","
-      "\"geometry\":{\"type\":\"Point\",\"coordinates\":[0,0]},"
-      "\"properties\":{\"kind\":\"delivered\"}}]}"
-    ),
-    NULL, NULL
-  );
+  const mln_plugin_tile_response response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
+    .data.geojson =
+      {.json = MLN_BUFFER_LITERAL(
+         "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\","
+         "\"geometry\":{\"type\":\"Point\",\"coordinates\":[0,0]},"
+         "\"properties\":{\"kind\":\"delivered\"}}]}"
+       )},
+  };
+  return mln_tile_request_deliver(request, &response, NULL);
 }
 
 // One MVT tile holding layer "points" with one point feature, id 1, at the
@@ -123,11 +125,14 @@ static const uint8_t mvt_point_tile[] = {
 };
 
 static mln_status deliver_mvt_point(mln_tile_request request) {
-  return mln_tile_request_deliver_mvt(
-    request,
-    (mln_buffer_view){.data = mvt_point_tile, .size = sizeof(mvt_point_tile)},
-    NULL, NULL
-  );
+  const mln_plugin_tile_response response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_MVT,
+    .data.mvt = {.bytes = {
+                   .data = mvt_point_tile, .size = sizeof(mvt_point_tile)
+                 }},
+  };
+  return mln_tile_request_deliver(request, &response, NULL);
 }
 
 typedef struct delivery_kind {
@@ -191,7 +196,7 @@ static mln_runtime create_runtime_with_source_type(
   const mln_plugin_source_type_options options = {
     .size = sizeof(mln_plugin_source_type_options),
     .name = mln_buffer_view_from_cstr(type_name),
-    .layer_kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
   };
   const mln_plugin_source_handler handler = {
     .size = sizeof(mln_plugin_source_handler),
@@ -244,7 +249,7 @@ static void source_type_registration_releases_user_data_once(void) {
   mln_plugin_source_type_options options = {
     .size = sizeof(mln_plugin_source_type_options),
     .name = MLN_BUFFER_LITERAL("test.lifecycle"),
-    .layer_kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
   };
   mln_plugin_source_handler handler = {
     .size = sizeof(mln_plugin_source_handler),
@@ -558,9 +563,12 @@ static void answer_with_source_id(
     "\"properties\":{\"source\":\"%.*s\"}}]}",
     (int)info->source_id.size, (const char*)info->source_id.data
   );
-  (void)mln_tile_request_deliver_geojson(
-    request, mln_buffer_view_from_cstr(data), NULL, NULL
-  );
+  const mln_plugin_tile_response response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
+    .data.geojson = {.json = mln_buffer_view_from_cstr(data)},
+  };
+  (void)mln_tile_request_deliver(request, &response, NULL);
 }
 
 typedef struct shared_target {
@@ -594,7 +602,7 @@ static void sources_that_share_a_callback_answer_their_own_tiles(void) {
   const mln_plugin_source_type_options options = {
     .size = sizeof(mln_plugin_source_type_options),
     .name = MLN_BUFFER_LITERAL("test.shared-source"),
-    .layer_kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
   };
   const mln_plugin_source_handler handler = {
     .size = sizeof(mln_plugin_source_handler),
@@ -682,11 +690,14 @@ static void fail_and_recover_tile(const delivery_kind* kind) {
   const mln_tile_request req1 =
     atomic_exchange(&probe.root_request, MLN_HANDLE_NULL);
   TEST_ASSERT_NOT_EQUAL_UINT64_MESSAGE(MLN_HANDLE_NULL, req1, kind->name);
+  const mln_plugin_tile_response err_response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_ERROR,
+    .data.error =
+      {.message = MLN_BUFFER_LITERAL("provider failed"), .retrying = false},
+  };
   MLN_TEST_OK_MESSAGE(
-    mln_tile_request_fail(
-      req1, MLN_BUFFER_LITERAL("provider failed"), false, NULL
-    ),
-    kind->name
+    mln_tile_request_deliver(req1, &err_response, NULL), kind->name
   );
   TEST_ASSERT_TRUE_MESSAGE(
     mln_test_style_render_until(
@@ -840,22 +851,25 @@ static mln_plugin_source_type_options every_source_option(const char* name) {
     .size = sizeof(mln_plugin_source_type_options),
     .fields = MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM |
               MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM |
-              MLN_PLUGIN_SOURCE_TYPE_OPTION_TOLERANCE |
               MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE |
-              MLN_PLUGIN_SOURCE_TYPE_OPTION_BUFFER |
-              MLN_PLUGIN_SOURCE_TYPE_OPTION_CLIP |
-              MLN_PLUGIN_SOURCE_TYPE_OPTION_WRAP |
               MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME,
     .name = mln_buffer_view_from_cstr(name),
-    .layer_kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind_options.geometry =
+      {
+        .fields = MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER |
+                  MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE |
+                  MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP |
+                  MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP,
+        .buffer = 64,
+        .tolerance = 0.5,
+        .clip = true,
+        .wrap = true,
+      },
     .min_zoom = 1.0,
     .max_zoom = 12.0,
     .tile_size = 256,
     .scheme = MLN_PLUGIN_TILE_SCHEME_XYZ,
-    .buffer = 64,
-    .tolerance = 0.5,
-    .clip = true,
-    .wrap = true,
   };
   return options;
 }
@@ -868,7 +882,7 @@ static void inverted_zoom(mln_plugin_source_type_options* options) {
   options->max_zoom = 4.0;
 }
 static void negative_tolerance(mln_plugin_source_type_options* options) {
-  options->tolerance = -1.0;
+  options->kind_options.geometry.tolerance = -1.0;
 }
 static void empty_tiles(mln_plugin_source_type_options* options) {
   options->tile_size = 0;
@@ -880,7 +894,7 @@ static void oversized_tiles(mln_plugin_source_type_options* options) {
   options->tile_size = 16384;
 }
 static void oversized_buffer(mln_plugin_source_type_options* options) {
-  options->buffer = 70000;
+  options->kind_options.geometry.buffer = 70000;
 }
 
 static const struct {
@@ -934,13 +948,13 @@ static void plugin_sources_take_and_validate_every_option(void) {
     snprintf(name, sizeof(name), "test.accepted-%zu", index);
     options = every_source_option(name);
     options.tile_size = source_buffer_limits[index].tile_size;
-    options.buffer = source_buffer_limits[index].buffer;
+    options.kind_options.geometry.buffer = source_buffer_limits[index].buffer;
     MLN_TEST_OK(mln_registry_builder_register_source_type(
       builder, &options, &handler, NULL
     ));
 
     // One pixel more is too wide.
-    options.buffer += 1;
+    options.kind_options.geometry.buffer += 1;
     snprintf(name, sizeof(name), "test.too-wide-%zu", index);
     options.name = mln_buffer_view_from_cstr(name);
     char fragment[64];
@@ -986,21 +1000,26 @@ static void plugin_sources_take_and_validate_every_option(void) {
 }
 
 static mln_status deliver_geometry_feature(mln_tile_request request) {
-  return mln_tile_request_deliver_geojson(
-    request,
-    MLN_BUFFER_LITERAL(
-      "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Point\","
-      "\"coordinates\":[0,0]},\"properties\":{}}"
-    ),
-    NULL, NULL
-  );
+  const mln_plugin_tile_response response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
+    .data.geojson =
+      {.json = MLN_BUFFER_LITERAL(
+         "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Point\","
+         "\"coordinates\":[0,0]},\"properties\":{}}"
+       )},
+  };
+  return mln_tile_request_deliver(request, &response, NULL);
 }
 
 static mln_status deliver_bare_geometry(mln_tile_request request) {
-  return mln_tile_request_deliver_geojson(
-    request, MLN_BUFFER_LITERAL("{\"type\":\"Point\",\"coordinates\":[0,0]}"),
-    NULL, NULL
-  );
+  const mln_plugin_tile_response response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
+    .data.geojson =
+      {.json = MLN_BUFFER_LITERAL("{\"type\":\"Point\",\"coordinates\":[0,0]}")},
+  };
+  return mln_tile_request_deliver(request, &response, NULL);
 }
 
 static void a_geometry_tile_takes_one_feature_or_a_bare_geometry(void) {
@@ -1042,15 +1061,17 @@ static void answer_with_a_box(
 ) {
   (void)user_data;
   (void)info;
-  (void)mln_tile_request_deliver_geojson(
-    request,
-    MLN_BUFFER_LITERAL(
-      "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\","
-      "\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[0,20],[20,20],"
-      "[20,40],[0,40],[0,20]]]},\"properties\":{}}]}"
-    ),
-    NULL, NULL
-  );
+  const mln_plugin_tile_response response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
+    .data.geojson =
+      {.json = MLN_BUFFER_LITERAL(
+         "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\","
+         "\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[0,20],[20,20],"
+         "[20,40],[0,40],[0,20]]]},\"properties\":{}}]}"
+       )},
+  };
+  (void)mln_tile_request_deliver(request, &response, NULL);
 }
 
 typedef struct point_target {
@@ -1079,10 +1100,13 @@ static void a_geometry_tile_is_cut_in_the_maps_registered_projection(void) {
   MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
   const mln_plugin_source_type_options options = {
     .size = sizeof(mln_plugin_source_type_options),
-    .fields = MLN_PLUGIN_SOURCE_TYPE_OPTION_CLIP,
     .name = MLN_BUFFER_LITERAL("test.clipped-box"),
-    .layer_kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
-    .clip = true,
+    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind_options.geometry =
+      {
+        .fields = MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP,
+        .clip = true,
+      },
   };
   const mln_plugin_source_handler handler = {
     .size = sizeof(mln_plugin_source_handler),

@@ -312,7 +312,7 @@ mod tests {
         let mut opts: crate::generated::types::mln_plugin_source_type_options = unsafe { core::mem::zeroed() };
         opts.size = size_of::<crate::generated::types::mln_plugin_source_type_options>() as u32;
         opts.name = mln_buffer_view { data: b"vector".as_ptr().cast(), size: 6 };
-        opts.layer_kind = crate::generated::types::MLN_PLUGIN_SOURCE_KIND_GEOMETRY;
+        opts.kind = crate::generated::types::MLN_PLUGIN_SOURCE_KIND_GEOMETRY;
         // SAFETY: plain-old-data C struct.
         let mut handler: crate::generated::types::mln_plugin_source_handler = unsafe { core::mem::zeroed() };
         handler.size = size_of::<crate::generated::types::mln_plugin_source_handler>() as u32;

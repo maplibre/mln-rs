@@ -105,10 +105,12 @@ static void deliver_recorded_tile(
 ) {
   const mlt_tile* tile = user_data;
   (void)info;
-  (void)mln_tile_request_deliver_mlt(
-    request, (mln_buffer_view){.data = tile->bytes, .size = tile->byte_count},
-    NULL, NULL
-  );
+  const mln_plugin_tile_response response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_MLT,
+    .data.mlt = {.bytes = {.data = tile->bytes, .size = tile->byte_count}},
+  };
+  (void)mln_tile_request_deliver(request, &response, NULL);
 }
 
 static void add_plugin_source(mlt_map* map) {
@@ -143,7 +145,7 @@ static void render_recorded_tile(
       .size = sizeof(mln_plugin_source_type_options),
       .fields = MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM,
       .name = MLN_BUFFER_LITERAL("test.mlt-source"),
-      .layer_kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+      .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
       .max_zoom = 0.0,
     };
     const mln_plugin_source_handler handler = {

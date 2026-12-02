@@ -55,7 +55,8 @@ typedef struct mln_plugin_evaluate_cx mln_plugin_evaluate_cx
 /** Context for a layer's update callback, borrowed for the callback. */
 typedef struct mln_plugin_update_cx mln_plugin_update_cx
   MLN_BINDING("native_only=true");
-/** Context for a layer's create_tile callback, borrowed for the callback. */
+/** Context for a layer's create_tile_resources callback, borrowed for the call.
+ */
 typedef struct mln_plugin_tile_cx mln_plugin_tile_cx
   MLN_BINDING("native_only=true");
 /** Context for a layer's prepare callback, borrowed for the callback. */
@@ -63,14 +64,14 @@ typedef struct mln_plugin_prepare_cx mln_plugin_prepare_cx
   MLN_BINDING("native_only=true");
 /** A frame tile seen by a plugin layer, borrowed for the callback. */
 typedef struct mln_plugin_tile mln_plugin_tile MLN_BINDING("native_only=true");
-/** A tile bucket produced by build_bucket, borrowed for the callback. */
-typedef struct mln_plugin_bucket mln_plugin_bucket
+/** Tile geometry produced by build_tile_geometry, borrowed for the callback. */
+typedef struct mln_plugin_tile_geometry mln_plugin_tile_geometry
   MLN_BINDING("native_only=true");
-/** Context for a tile-worker build_bucket callback, borrowed for the call. */
-typedef struct mln_plugin_build_cx mln_plugin_build_cx
+/** Context for a tile-worker build_tile_geometry callback, borrowed. */
+typedef struct mln_plugin_tile_build_cx mln_plugin_tile_build_cx
   MLN_BINDING("native_only=true");
-/** Builder for constructing a dynamic tile bucket during build_bucket. */
-typedef struct mln_plugin_bucket_builder mln_plugin_bucket_builder
+/** Builder for constructing tile geometry during build_tile_geometry. */
+typedef struct mln_plugin_tile_geometry_builder mln_plugin_tile_geometry_builder
   MLN_BINDING("native_only=true");
 /** Renderer-thread GPU resource allocator, borrowed for the callback. */
 typedef struct mln_plugin_resources mln_plugin_resources
@@ -216,15 +217,20 @@ typedef struct mln_plugin_projection_ubo {
   float anchor_angles[4];
 } mln_plugin_projection_ubo MLN_BINDING("native_only=true");
 
-/** What kind of source tiles a plugin layer uses. */
-typedef enum MLN_BINDING(
-  "native_only=true"
-) mln_plugin_layer_source_kind : uint32_t {
-  MLN_PLUGIN_LAYER_SOURCE_KIND_NONE = 0,
-  MLN_PLUGIN_LAYER_SOURCE_KIND_GEOMETRY = 1,
-  MLN_PLUGIN_LAYER_SOURCE_KIND_RASTER = 2,
-  MLN_PLUGIN_LAYER_SOURCE_KIND_RASTER_DEM = 3,
-} mln_plugin_layer_source_kind;
+/** How a plugin layer consumes tiles or draws per frame. */
+typedef enum MLN_BINDING("native_only=true") mln_plugin_layer_input : uint32_t {
+  /** Draws once per frame without tiles (e.g. location puck, raw-GPU layer). */
+  MLN_PLUGIN_LAYER_INPUT_FRAME = 0,
+  /** Draws over viewport cover tiles without a style source (e.g. background).
+   */
+  MLN_PLUGIN_LAYER_INPUT_VIEWPORT_TILES = 1,
+  /** Draws tiled vector or GeoJSON geometry from a style source. */
+  MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES = 2,
+  /** Draws raster image tiles from a style source. */
+  MLN_PLUGIN_LAYER_INPUT_RASTER_TILES = 3,
+  /** Draws raster DEM elevation tiles from a style source. */
+  MLN_PLUGIN_LAYER_INPUT_RASTER_DEM_TILES = 4,
+} mln_plugin_layer_input;
 
 /** Render passes a layer or tile draws in. */
 typedef enum MLN_BINDING(
@@ -247,18 +253,18 @@ typedef enum MLN_BINDING(
   MLN_PLUGIN_PROJECTION_VARIANT_GLOBE_STANDING = 3,
 } mln_plugin_projection_variant;
 
-/** What changed in a tile's bucket data since the previous frame. */
+/** What changed in a tile's geometry data since the previous frame. */
 typedef enum MLN_BINDING(
   "native_only=true;kind=bitmask"
-) mln_plugin_bucket_change_flag : uint32_t {
-  MLN_PLUGIN_BUCKET_CHANGE_PAINT = 1U << 0U,
-  MLN_PLUGIN_BUCKET_CHANGE_OPACITY = 1U << 1U,
-  MLN_PLUGIN_BUCKET_CHANGE_DYNAMIC = 1U << 2U,
-  MLN_PLUGIN_BUCKET_CHANGE_SORT = 1U << 3U,
-} mln_plugin_bucket_change_flag;
+) mln_plugin_tile_change_flag : uint32_t {
+  MLN_PLUGIN_TILE_CHANGE_PAINT = 1U << 0U,
+  MLN_PLUGIN_TILE_CHANGE_OPACITY = 1U << 1U,
+  MLN_PLUGIN_TILE_CHANGE_DYNAMIC = 1U << 2U,
+  MLN_PLUGIN_TILE_CHANGE_SORT = 1U << 3U,
+} mln_plugin_tile_change_flag;
 
-/** A set of mln_plugin_bucket_change_flag bits. */
-typedef uint32_t mln_plugin_bucket_change_flags MLN_BINDING("native_only=true");
+/** A set of mln_plugin_tile_change_flag bits. */
+typedef uint32_t mln_plugin_tile_change_flags MLN_BINDING("native_only=true");
 
 /** Translate anchor or pitch alignment frame of reference. */
 typedef enum MLN_BINDING("native_only=true") mln_plugin_alignment : uint32_t {
@@ -634,18 +640,29 @@ typedef enum MLN_BINDING(
 /** A set of mln_plugin_property_flag bits. */
 typedef uint32_t mln_plugin_property_flags MLN_BINDING("native_only=true");
 
-/** Default value storage for a dynamic property; read by `type`. */
-typedef struct mln_plugin_property_default {
-  float float_value;
-  bool bool_value;
-  mln_plugin_color color_value;
-  mln_plugin_vec2 vec2_value;
-  mln_lat_lng lat_lng_value;
-  float rotation_degrees;
-  mln_buffer_view string_value;
-  const mln_buffer_view* enum_variants MLN_BINDING("length=enum_variant_count");
-  size_t enum_variant_count;
-  uint32_t enum_default_index;
+/** Default variants and index for an enum style property. */
+typedef struct mln_plugin_enum_default {
+  const mln_buffer_view* variants MLN_BINDING("length=variant_count");
+  size_t variant_count;
+  uint32_t default_index;
+} mln_plugin_enum_default MLN_BINDING("native_only=true");
+
+/** Default value for a dynamic property, tagged by `type`. */
+typedef union mln_plugin_property_default {
+  float float_value MLN_BINDING("variant=MLN_PLUGIN_PROPERTY_TYPE_FLOAT");
+  bool bool_value MLN_BINDING("variant=MLN_PLUGIN_PROPERTY_TYPE_BOOL");
+  mln_plugin_color color_value
+    MLN_BINDING("variant=MLN_PLUGIN_PROPERTY_TYPE_COLOR");
+  mln_plugin_vec2 vec2_value
+    MLN_BINDING("variant=MLN_PLUGIN_PROPERTY_TYPE_VEC2");
+  mln_lat_lng lat_lng_value
+    MLN_BINDING("variant=MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG");
+  float rotation_degrees
+    MLN_BINDING("variant=MLN_PLUGIN_PROPERTY_TYPE_ROTATION");
+  mln_buffer_view string_value
+    MLN_BINDING("variant=MLN_PLUGIN_PROPERTY_TYPE_STRING");
+  mln_plugin_enum_default enum_value
+    MLN_BINDING("variant=MLN_PLUGIN_PROPERTY_TYPE_ENUM");
 } mln_plugin_property_default MLN_BINDING("native_only=true");
 
 /** Description of one style property on a plugin layer type. */
@@ -660,7 +677,7 @@ typedef struct mln_plugin_property_desc {
    * only on data-driven FLOAT or COLOR paint properties.
    */
   mln_buffer_view attribute_name;
-  mln_plugin_property_default default_value;
+  mln_plugin_property_default default_value MLN_BINDING("tag=type");
 } mln_plugin_property_desc MLN_BINDING("native_only=true");
 
 /** Order in which tiles are passed to a layer's prepare callback. */
@@ -678,29 +695,6 @@ typedef enum MLN_BINDING(
   MLN_PLUGIN_TERRAIN_STANDS_HIDING_BEHIND_GROUND = 2,
   MLN_PLUGIN_TERRAIN_DRAPES = 3,
 } mln_plugin_terrain_mode;
-
-/** Behavior flags for a plugin layer type. */
-typedef enum MLN_BINDING(
-  "native_only=true;kind=bitmask"
-) mln_plugin_layer_flag : uint32_t {
-  /** Allow styles parsed from JSON to instantiate this layer type. */
-  MLN_PLUGIN_LAYER_FLAG_FROM_JSON = 1U << 0U,
-  /** Layer draws 3D volume geometry. */
-  MLN_PLUGIN_LAYER_FLAG_VOLUME = 1U << 1U,
-  /** Layer does not participate in shared-target routing. */
-  MLN_PLUGIN_LAYER_FLAG_NO_ROUTES = 1U << 2U,
-  /** Layer selects its own frame tiles via update(). */
-  MLN_PLUGIN_LAYER_FLAG_PICKS_TILES = 1U << 3U,
-  /** Restyling keeps existing tile state values. */
-  MLN_PLUGIN_LAYER_FLAG_RESTYLE_KEEPS_TILES = 1U << 4U,
-  /** Compute crossfade parameters during evaluation. */
-  MLN_PLUGIN_LAYER_FLAG_CROSSFADES = 1U << 5U,
-  /** Fade tiles in using tile_fade_ns(). */
-  MLN_PLUGIN_LAYER_FLAG_FADES_TILES = 1U << 6U,
-} mln_plugin_layer_flag;
-
-/** A set of mln_plugin_layer_flag bits. */
-typedef uint32_t mln_plugin_layer_flags MLN_BINDING("native_only=true");
 
 /** Result written by a layer's evaluate callback. */
 typedef struct mln_plugin_evaluation_result {
@@ -736,44 +730,40 @@ typedef void (*mln_plugin_layer_evaluate_fn)(
   mln_plugin_evaluation_result* out_eval
 );
 
-/** Returns the tile fade duration in nanoseconds when FADES_TILES is set. */
+/** Returns the tile fade-in duration in nanoseconds (0 for no fade). */
 MLN_BINDING("native_only=true;synchronous=true")
 typedef uint64_t (*mln_plugin_layer_tile_fade_ns_fn)(
   void* type_user_data, const mln_plugin_evaluated_layer* evaluated
 );
 
-/** Updates layer-wide state for the frame's tile list. */
+/** Updates layer-wide state or picks viewport cover tiles for the frame. */
 MLN_BINDING("native_only=true;synchronous=true")
 typedef void (*mln_plugin_layer_update_fn)(
   void* type_user_data, void* instance, mln_plugin_update_cx* cx
 );
 
-/** Reports whether an existing tile state can be kept across restyling. */
-MLN_BINDING("native_only=true;synchronous=true")
-typedef bool (*mln_plugin_layer_keeps_tile_fn)(
-  void* type_user_data, void* instance,
-  const mln_plugin_evaluated_layer* evaluated, void* tile_state
-);
-
 /**
- * Creates per-tile renderer state (such as meshes) on the renderer thread.
+ * Creates or updates per-tile GPU resources (such as meshes) on the renderer
+ * thread.
  *
  * Lifetimes:
- * `previous_tile_state` is null or the tile's previous state pointer. To reuse
- * `previous_tile_state`, write `*out_tile_state = previous_tile_state`. If
- * `*out_tile_state` differs (or is null), the engine calls
- * `destroy_tile_state` on `previous_tile_state` automatically.
+ * `previous_tile_resources` is null or the tile's previous resources pointer.
+ * To keep `previous_tile_resources` unchanged (for example across a restyle
+ * that does not affect the tile's GPU buffers), write
+ * `*out_tile_resources = previous_tile_resources`. If `*out_tile_resources`
+ * differs (or is null), the engine calls `destroy_tile_resources` on
+ * `previous_tile_resources` automatically.
  */
 MLN_BINDING("native_only=true;synchronous=true")
-typedef mln_status (*mln_plugin_layer_create_tile_fn)(
+typedef mln_status (*mln_plugin_layer_create_tile_resources_fn)(
   void* type_user_data, void* instance, mln_plugin_tile_cx* cx,
-  void* previous_tile_state, void** out_tile_state
+  void* previous_tile_resources, void** out_tile_resources
 );
 
-/** Destroys a per-tile state pointer returned by create_tile. */
+/** Destroys a per-tile resources pointer returned by create_tile_resources. */
 MLN_BINDING("native_only=true;synchronous=true")
-typedef void (*mln_plugin_layer_destroy_tile_state_fn)(
-  void* type_user_data, void* tile_state
+typedef void (*mln_plugin_layer_destroy_tile_resources_fn)(
+  void* type_user_data, void* tile_resources
 );
 
 /** Pushes the frame's draws for the layer on the renderer thread. */
@@ -784,25 +774,25 @@ typedef void (*mln_plugin_layer_prepare_fn)(
 );
 
 /**
- * Builds a geometry bucket on a tile worker thread.
+ * Builds CPU tile geometry on a tile worker thread.
  *
  * Returning MLN_STATUS_OK without adding any vertex streams produces an empty
- * bucket (no geometry).
+ * tile geometry (no geometry).
  *
  * Threads:
  * Runs on a tile worker thread (concurrently with other tiles and the renderer
  * thread).
  */
 MLN_BINDING("native_only=true;synchronous=true")
-typedef mln_status (*mln_plugin_layer_build_bucket_fn)(
-  void* type_user_data, mln_plugin_build_cx* cx,
-  mln_plugin_bucket_builder* out_bucket
+typedef mln_status (*mln_plugin_layer_build_tile_geometry_fn)(
+  void* type_user_data, mln_plugin_tile_build_cx* cx,
+  mln_plugin_tile_geometry_builder* out_geometry
 );
 
 /** Returns the rendered-feature query padding radius in logical pixels. */
 MLN_BINDING("native_only=true;synchronous=true")
 typedef float (*mln_plugin_layer_query_radius_fn)(
-  void* type_user_data, const mln_plugin_bucket* bucket,
+  void* type_user_data, const mln_plugin_tile_geometry* geometry,
   const mln_plugin_evaluated_layer* evaluated
 );
 
@@ -1192,12 +1182,13 @@ typedef struct mln_plugin_layer_vtable {
   mln_plugin_layer_evaluate_fn evaluate;
   mln_plugin_layer_tile_fade_ns_fn tile_fade_ns MLN_BINDING("nullable=true");
   mln_plugin_layer_update_fn update MLN_BINDING("nullable=true");
-  mln_plugin_layer_keeps_tile_fn keeps_tile MLN_BINDING("nullable=true");
-  mln_plugin_layer_create_tile_fn create_tile MLN_BINDING("nullable=true");
-  mln_plugin_layer_destroy_tile_state_fn destroy_tile_state
+  mln_plugin_layer_create_tile_resources_fn create_tile_resources
+    MLN_BINDING("nullable=true");
+  mln_plugin_layer_destroy_tile_resources_fn destroy_tile_resources
     MLN_BINDING("nullable=true");
   mln_plugin_layer_prepare_fn prepare;
-  mln_plugin_layer_build_bucket_fn build_bucket MLN_BINDING("nullable=true");
+  mln_plugin_layer_build_tile_geometry_fn build_tile_geometry
+    MLN_BINDING("nullable=true");
   mln_plugin_layer_query_radius_fn query_radius MLN_BINDING("nullable=true");
   mln_plugin_layer_hit_fn hit MLN_BINDING("nullable=true");
   mln_plugin_layer_hit_frame_fn hit_frame MLN_BINDING("nullable=true");
@@ -1216,10 +1207,11 @@ typedef struct mln_plugin_layer_vtable {
 typedef struct mln_plugin_layer_type_desc {
   uint32_t size;
   mln_buffer_view name;
-  mln_plugin_layer_source_kind source_kind;
+  mln_plugin_layer_input input;
   mln_plugin_tile_order tile_order;
   mln_plugin_terrain_mode terrain_mode;
-  mln_plugin_layer_flags flags;
+  /** Whether the layer draws 3D volume geometry writing 3D depth. */
+  bool is_volume;
   const mln_plugin_property_desc* properties
     MLN_BINDING("length=property_count");
   size_t property_count;
@@ -1392,31 +1384,31 @@ MLN_API mln_status mln_plugin_update_cx_pick_tiles(
   const mln_tile_id* tiles MLN_BINDING("length=tile_count"), size_t tile_count
 ) MLN_NOEXCEPT;
 
-/** Returns the evaluated layer values inside create_tile(). */
+/** Returns the evaluated layer values inside create_tile_resources(). */
 MLN_BINDING("native_only=true")
 MLN_API const mln_plugin_evaluated_layer* mln_plugin_tile_cx_evaluated(
   const mln_plugin_tile_cx* cx
 ) MLN_NOEXCEPT;
 
-/** Returns the GPU resource allocator inside create_tile(). */
+/** Returns the GPU resource allocator inside create_tile_resources(). */
 MLN_BINDING("native_only=true")
 MLN_API mln_plugin_resources* mln_plugin_tile_cx_resources(
   mln_plugin_tile_cx* cx
 ) MLN_NOEXCEPT;
 
-/** Returns the current projection variant inside create_tile(). */
+/** Returns the current projection variant inside create_tile_resources(). */
 MLN_BINDING("native_only=true")
 MLN_API mln_plugin_projection_variant mln_plugin_tile_cx_projection_variant(
   const mln_plugin_tile_cx* cx
 ) MLN_NOEXCEPT;
 
-/** Returns the current frame inside create_tile(). */
+/** Returns the current frame inside create_tile_resources(). */
 MLN_BINDING("native_only=true")
 MLN_API const mln_plugin_frame* mln_plugin_tile_cx_frame(
   const mln_plugin_tile_cx* cx
 ) MLN_NOEXCEPT;
 
-/** Returns the tile being created inside create_tile(). */
+/** Returns the tile being created inside create_tile_resources(). */
 MLN_BINDING("native_only=true")
 MLN_API const mln_plugin_tile* mln_plugin_tile_cx_tile(
   const mln_plugin_tile_cx* cx
@@ -1457,15 +1449,15 @@ MLN_API const mln_plugin_tile* mln_plugin_prepare_cx_tile(
   const mln_plugin_prepare_cx* cx, size_t index
 ) MLN_NOEXCEPT;
 
-/** Returns the plugin's per-tile state pointer for `tile_id`, or null. */
+/** Returns the plugin's per-tile resources pointer for `tile_id`, or null. */
 MLN_BINDING("native_only=true")
-MLN_API void* mln_plugin_prepare_cx_tile_state(
+MLN_API void* mln_plugin_prepare_cx_tile_resources(
   const mln_plugin_prepare_cx* cx, mln_tile_id tile_id
 ) MLN_NOEXCEPT;
 
-/** Takes and clears pending bucket change flags for `tile_id`. */
+/** Takes and clears pending tile change flags for `tile_id`. */
 MLN_BINDING("native_only=true")
-MLN_API mln_plugin_bucket_change_flags mln_plugin_prepare_cx_take_tile_changes(
+MLN_API mln_plugin_tile_change_flags mln_plugin_prepare_cx_take_tile_changes(
   mln_plugin_prepare_cx* cx, mln_tile_id tile_id
 ) MLN_NOEXCEPT;
 
@@ -1495,7 +1487,7 @@ MLN_API mln_plugin_texture* mln_plugin_prepare_cx_read_shared_target(
 ) MLN_NOEXCEPT;
 
 /* -------------------------------------------------------------------------
- * Frame tile & bucket accessors
+ * Frame tile & tile geometry accessors
  * ------------------------------------------------------------------------- */
 
 /** Raster tile image metadata, borrowed for the callback. */
@@ -1533,42 +1525,45 @@ MLN_API bool mln_plugin_tile_has_data_for_pass(
   const mln_plugin_tile* tile, mln_plugin_render_pass_flag pass
 ) MLN_NOEXCEPT;
 
-/** Returns the tile's dynamic geometry bucket, or null for non-geometry tiles.
+/**
+ * Returns the tile's worker-built geometry, or null for non-geometry tiles.
  */
 MLN_BINDING("native_only=true")
-MLN_API const mln_plugin_bucket* mln_plugin_tile_bucket(
+MLN_API const mln_plugin_tile_geometry* mln_plugin_tile_geometry_data(
   const mln_plugin_tile* tile
 ) MLN_NOEXCEPT;
 
 /**
- * Obtains a vertex buffer handle for stream `stream_index` of `tile`'s bucket.
+ * Obtains a vertex buffer handle for stream `stream_index` of `tile`'s
+ * geometry.
  *
  * Returns null if the stream does not exist or has not been uploaded. When
  * non-null, release with mln_plugin_vertex_buffer_release() on the renderer
  * thread.
  */
 MLN_BINDING("native_only=true")
-MLN_API mln_plugin_vertex_buffer* mln_plugin_tile_bucket_vertices(
+MLN_API mln_plugin_vertex_buffer* mln_plugin_tile_geometry_vertices(
   const mln_plugin_tile* tile, size_t stream_index
 ) MLN_NOEXCEPT;
 
 /**
- * Obtains an index buffer handle for stream `stream_index` of `tile`'s bucket.
+ * Obtains an index buffer handle for stream `stream_index` of `tile`'s
+ * geometry.
  *
  * Returns null if the stream does not exist or has not been uploaded. When
  * non-null, release with mln_plugin_index_buffer_release() on the renderer
  * thread.
  */
 MLN_BINDING("native_only=true")
-MLN_API mln_plugin_index_buffer* mln_plugin_tile_bucket_indexes(
+MLN_API mln_plugin_index_buffer* mln_plugin_tile_geometry_indexes(
   const mln_plugin_tile* tile, size_t stream_index
 ) MLN_NOEXCEPT;
 
 /**
- * Resolves data-driven paint attributes for `evaluated` from `tile`'s bucket
- * binders.
+ * Resolves data-driven paint attributes for `evaluated` from `tile`'s
+ * geometry binders.
  *
- * Returns null if `tile` has no geometry bucket or no binders for `evaluated`.
+ * Returns null if `tile` has no geometry or no binders for `evaluated`.
  * When non-null, release with mln_plugin_paint_attributes_release() on the
  * renderer thread.
  */
@@ -1596,133 +1591,219 @@ MLN_API float mln_plugin_tile_pixels_to_tile_units(
   mln_tile_id tile_id, float pixels, float zoom
 ) MLN_NOEXCEPT;
 
-/** Returns the number of vertex streams in `bucket`. */
+/** Returns the number of vertex streams in `geometry`. */
 MLN_BINDING("native_only=true")
-MLN_API size_t mln_plugin_bucket_vertex_stream_count(
-  const mln_plugin_bucket* bucket
+MLN_API size_t mln_plugin_tile_geometry_vertex_stream_count(
+  const mln_plugin_tile_geometry* geometry
 ) MLN_NOEXCEPT;
 
-/** Returns the vertex count of vertex stream `stream_index` in `bucket`. */
+/** Returns the vertex count of vertex stream `stream_index` in `geometry`. */
 MLN_BINDING("native_only=true")
-MLN_API size_t mln_plugin_bucket_vertex_count(
-  const mln_plugin_bucket* bucket, size_t stream_index
+MLN_API size_t mln_plugin_tile_geometry_vertex_count(
+  const mln_plugin_tile_geometry* geometry, size_t stream_index
 ) MLN_NOEXCEPT;
 
-/** Returns the byte stride of vertex stream `stream_index` in `bucket`. */
+/** Returns the byte stride of vertex stream `stream_index` in `geometry`. */
 MLN_BINDING("native_only=true")
-MLN_API uint32_t mln_plugin_bucket_vertex_stride(
-  const mln_plugin_bucket* bucket, size_t stream_index
+MLN_API uint32_t mln_plugin_tile_geometry_vertex_stride(
+  const mln_plugin_tile_geometry* geometry, size_t stream_index
 ) MLN_NOEXCEPT;
 
-/** Returns the number of index streams in `bucket`. */
+/** Returns the number of index streams in `geometry`. */
 MLN_BINDING("native_only=true")
-MLN_API size_t mln_plugin_bucket_index_stream_count(
-  const mln_plugin_bucket* bucket
+MLN_API size_t mln_plugin_tile_geometry_index_stream_count(
+  const mln_plugin_tile_geometry* geometry
 ) MLN_NOEXCEPT;
 
-/** Returns the index count of index stream `stream_index` in `bucket`. */
+/** Returns the index count of index stream `stream_index` in `geometry`. */
 MLN_BINDING("native_only=true")
-MLN_API size_t mln_plugin_bucket_index_count(
-  const mln_plugin_bucket* bucket, size_t stream_index
+MLN_API size_t mln_plugin_tile_geometry_index_count(
+  const mln_plugin_tile_geometry* geometry, size_t stream_index
 ) MLN_NOEXCEPT;
 
-/** Reads borrowed draw ranges stored in `bucket`. */
+/** Reads borrowed draw ranges stored in `geometry`. */
 MLN_BINDING("native_only=true")
-MLN_API mln_status mln_plugin_bucket_draw_ranges(
-  const mln_plugin_bucket* bucket,
+MLN_API mln_status mln_plugin_tile_geometry_draw_ranges(
+  const mln_plugin_tile_geometry* geometry,
   const mln_plugin_draw_range** out_ranges MLN_BINDING("direction=out"),
   size_t* out_count MLN_BINDING("direction=out")
 ) MLN_NOEXCEPT;
 
-/** Reads the borrowed opaque metadata bytes stored in `bucket`. */
+/** Reads the borrowed opaque metadata bytes stored in `geometry`. */
 MLN_BINDING("native_only=true")
-MLN_API mln_status mln_plugin_bucket_metadata(
-  const mln_plugin_bucket* bucket,
+MLN_API mln_status mln_plugin_tile_geometry_metadata(
+  const mln_plugin_tile_geometry* geometry,
   mln_buffer_view* out_bytes MLN_BINDING("direction=out")
 ) MLN_NOEXCEPT;
 
-/** Returns the max elevation stored on `bucket`. */
+/** Returns the max elevation stored on `geometry`. */
 MLN_BINDING("native_only=true")
-MLN_API float mln_plugin_bucket_max_elevation(
-  const mln_plugin_bucket* bucket
+MLN_API float mln_plugin_tile_geometry_max_elevation(
+  const mln_plugin_tile_geometry* geometry
 ) MLN_NOEXCEPT;
 
 /**
  * Returns the zoom interpolation factor for `paint_slot` of `layer_id` in
- * `bucket` at `zoom` (0.0 if constant or not present).
+ * `geometry` at `zoom` (0.0 if constant or not present).
  */
 MLN_BINDING("native_only=true")
-MLN_API float mln_plugin_bucket_binder_interpolation_factor(
-  const mln_plugin_bucket* bucket, mln_buffer_view layer_id,
+MLN_API float mln_plugin_tile_geometry_binder_interpolation_factor(
+  const mln_plugin_tile_geometry* geometry, mln_buffer_view layer_id,
   uint32_t paint_slot, float zoom
 ) MLN_NOEXCEPT;
 
 /**
  * Reads the maximum observed float value for `paint_slot` of `layer_id` in
- * `bucket`.
+ * `geometry`.
  */
 MLN_BINDING("native_only=true")
-MLN_API mln_status mln_plugin_bucket_binder_statistics_max_f32(
-  const mln_plugin_bucket* bucket, mln_buffer_view layer_id,
+MLN_API mln_status mln_plugin_tile_geometry_binder_statistics_max_f32(
+  const mln_plugin_tile_geometry* geometry, mln_buffer_view layer_id,
   uint32_t paint_slot, bool* out_has_value MLN_BINDING("direction=out"),
   float* out_max MLN_BINDING("direction=out")
 ) MLN_NOEXCEPT;
 
 /* -------------------------------------------------------------------------
- * Tile-worker bucket builder & build_cx accessors
+ * Tile-worker geometry builder & tile_build_cx accessors
  * ------------------------------------------------------------------------- */
 
 /** Reads the overscaled tile ID being laid out in `cx`. */
 MLN_BINDING("native_only=true")
-MLN_API mln_status mln_plugin_build_cx_tile_id(
-  const mln_plugin_build_cx* cx,
+MLN_API mln_status mln_plugin_tile_build_cx_tile_id(
+  const mln_plugin_tile_build_cx* cx,
   mln_tile_id* out_tile_id MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/** Returns the tile's zoom level during layout. */
+MLN_BINDING("native_only=true")
+MLN_API double mln_plugin_tile_build_cx_zoom(
+  const mln_plugin_tile_build_cx* cx
 ) MLN_NOEXCEPT;
 
 /** Returns the map mode during layout. */
 MLN_BINDING("native_only=true")
 MLN_API mln_map_mode
-mln_plugin_build_cx_mode(const mln_plugin_build_cx* cx) MLN_NOEXCEPT;
+mln_plugin_tile_build_cx_mode(const mln_plugin_tile_build_cx* cx) MLN_NOEXCEPT;
 
 /** Returns the device pixel ratio during layout. */
 MLN_BINDING("native_only=true")
-MLN_API float mln_plugin_build_cx_pixel_ratio(
-  const mln_plugin_build_cx* cx
+MLN_API float mln_plugin_tile_build_cx_pixel_ratio(
+  const mln_plugin_tile_build_cx* cx
 ) MLN_NOEXCEPT;
 
 /** Returns whether this is the tile's first layout pass. */
 MLN_BINDING("native_only=true")
-MLN_API bool mln_plugin_build_cx_first_load(
-  const mln_plugin_build_cx* cx
+MLN_API bool mln_plugin_tile_build_cx_first_load(
+  const mln_plugin_tile_build_cx* cx
 ) MLN_NOEXCEPT;
 
-/** Returns the number of evaluated layers sharing this bucket layout. */
+/** Returns the number of evaluated layers sharing this tile geometry layout. */
 MLN_BINDING("native_only=true")
-MLN_API size_t
-mln_plugin_build_cx_layer_count(const mln_plugin_build_cx* cx) MLN_NOEXCEPT;
+MLN_API size_t mln_plugin_tile_build_cx_layer_count(
+  const mln_plugin_tile_build_cx* cx
+) MLN_NOEXCEPT;
 
 /** Returns evaluated layer `index` sharing this layout, or null. */
 MLN_BINDING("native_only=true")
-MLN_API const mln_plugin_evaluated_layer* mln_plugin_build_cx_layer(
-  const mln_plugin_build_cx* cx, size_t index
+MLN_API const mln_plugin_evaluated_layer* mln_plugin_tile_build_cx_layer(
+  const mln_plugin_tile_build_cx* cx, size_t index
+) MLN_NOEXCEPT;
+
+/**
+ * Evaluates float layout property `layout_slot` of layer `layer_index` against
+ * the tile's zoom, global state, and (when `for_current_feature` is true) the
+ * currently loaded feature.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_tile_build_cx_eval_layout_f32(
+  const mln_plugin_tile_build_cx* cx, size_t layer_index, uint32_t layout_slot,
+  bool for_current_feature, float* out_value MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/** Evaluates bool layout property `layout_slot` of layer `layer_index`. */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_tile_build_cx_eval_layout_bool(
+  const mln_plugin_tile_build_cx* cx, size_t layer_index, uint32_t layout_slot,
+  bool for_current_feature, bool* out_value MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/** Evaluates color layout property `layout_slot` of layer `layer_index`. */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_tile_build_cx_eval_layout_color(
+  const mln_plugin_tile_build_cx* cx, size_t layer_index, uint32_t layout_slot,
+  bool for_current_feature,
+  mln_plugin_color* out_value MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/** Evaluates vec2 layout property `layout_slot` of layer `layer_index`. */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_tile_build_cx_eval_layout_vec2(
+  const mln_plugin_tile_build_cx* cx, size_t layer_index, uint32_t layout_slot,
+  bool for_current_feature,
+  mln_plugin_vec2* out_value MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/** Evaluates lat/lng layout property `layout_slot` of layer `layer_index`. */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_tile_build_cx_eval_layout_lat_lng(
+  const mln_plugin_tile_build_cx* cx, size_t layer_index, uint32_t layout_slot,
+  bool for_current_feature, mln_lat_lng* out_value MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/**
+ * Evaluates rotation layout property `layout_slot` of layer `layer_index` in
+ * degrees.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_tile_build_cx_eval_layout_rotation(
+  const mln_plugin_tile_build_cx* cx, size_t layer_index, uint32_t layout_slot,
+  bool for_current_feature, float* out_degrees MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/**
+ * Evaluates string layout property `layout_slot` of layer `layer_index`.
+ *
+ * Lifetimes:
+ * The returned view stays valid until the next string/enum layout evaluation
+ * call on `cx` or until build_tile_geometry returns.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_tile_build_cx_eval_layout_string(
+  mln_plugin_tile_build_cx* cx, size_t layer_index, uint32_t layout_slot,
+  bool for_current_feature,
+  mln_buffer_view* out_value MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/**
+ * Evaluates enum layout property `layout_slot` of layer `layer_index`,
+ * returning its 0-based variant index (falling back to the property's default
+ * index if an expression evaluates to an unknown variant name).
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_tile_build_cx_eval_layout_enum(
+  const mln_plugin_tile_build_cx* cx, size_t layer_index, uint32_t layout_slot,
+  bool for_current_feature, uint32_t* out_index MLN_BINDING("direction=out")
 ) MLN_NOEXCEPT;
 
 /** Returns the number of filter-selected features in the source layer. */
 MLN_BINDING("native_only=true")
-MLN_API size_t
-mln_plugin_build_cx_feature_count(const mln_plugin_build_cx* cx) MLN_NOEXCEPT;
+MLN_API size_t mln_plugin_tile_build_cx_feature_count(
+  const mln_plugin_tile_build_cx* cx
+) MLN_NOEXCEPT;
 
 /**
  * Decodes selected feature `selected_index` (0..feature_count-1) into `cx`
- * as the active feature for ring reading, binder population, and indexing.
+ * as the active feature for ring reading, layout evaluation, binder
+ * population, and indexing.
  *
  * Lifetimes:
  * Geometry ring pointers returned for this feature stay valid until the next
- * mln_plugin_build_cx_load_feature() call or until build_bucket returns.
+ * mln_plugin_tile_build_cx_load_feature() call or until build_tile_geometry
+ * returns.
  */
 MLN_BINDING("native_only=true")
-MLN_API mln_status mln_plugin_build_cx_load_feature(
-  mln_plugin_build_cx* cx, size_t selected_index,
+MLN_API mln_status mln_plugin_tile_build_cx_load_feature(
+  mln_plugin_tile_build_cx* cx, size_t selected_index,
   size_t* out_feature_index MLN_BINDING("direction=out"),
   mln_plugin_feature_type* out_type MLN_BINDING("direction=out"),
   size_t* out_ring_count MLN_BINDING("direction=out")
@@ -1731,8 +1812,8 @@ MLN_API mln_status mln_plugin_build_cx_load_feature(
 /** Reads borrowed points of ring `ring_index` of the currently loaded feature.
  */
 MLN_BINDING("native_only=true")
-MLN_API mln_status mln_plugin_build_cx_feature_ring(
-  const mln_plugin_build_cx* cx, size_t ring_index,
+MLN_API mln_status mln_plugin_tile_build_cx_feature_ring(
+  const mln_plugin_tile_build_cx* cx, size_t ring_index,
   const mln_plugin_point_i16** out_points MLN_BINDING("direction=out"),
   size_t* out_point_count MLN_BINDING("direction=out")
 ) MLN_NOEXCEPT;
@@ -1742,47 +1823,48 @@ MLN_API mln_status mln_plugin_build_cx_feature_ring(
  * up to `vertex_count`.
  */
 MLN_BINDING("native_only=true")
-MLN_API mln_status mln_plugin_build_cx_populate_binders(
-  mln_plugin_build_cx* cx, size_t vertex_count
+MLN_API mln_status mln_plugin_tile_build_cx_populate_binders(
+  mln_plugin_tile_build_cx* cx, size_t vertex_count
 ) MLN_NOEXCEPT;
 
 /** Inserts the currently loaded feature's geometry into the feature index. */
 MLN_BINDING("native_only=true")
-MLN_API mln_status
-mln_plugin_build_cx_index_current_feature(mln_plugin_build_cx* cx) MLN_NOEXCEPT;
+MLN_API mln_status mln_plugin_tile_build_cx_index_current_feature(
+  mln_plugin_tile_build_cx* cx
+) MLN_NOEXCEPT;
 
 /** Appends a raw vertex stream to `builder` and writes its stream index. */
 MLN_BINDING("native_only=true")
-MLN_API mln_status mln_plugin_bucket_builder_add_vertices(
-  mln_plugin_bucket_builder* builder, mln_buffer_view bytes,
+MLN_API mln_status mln_plugin_tile_geometry_builder_add_vertices(
+  mln_plugin_tile_geometry_builder* builder, mln_buffer_view bytes,
   size_t vertex_count, uint32_t stride,
   size_t* out_stream_index MLN_BINDING("direction=out;nullable=true")
 ) MLN_NOEXCEPT;
 
 /** Appends a 16-bit index stream to `builder` and writes its stream index. */
 MLN_BINDING("native_only=true")
-MLN_API mln_status mln_plugin_bucket_builder_add_indexes(
-  mln_plugin_bucket_builder* builder,
+MLN_API mln_status mln_plugin_tile_geometry_builder_add_indexes(
+  mln_plugin_tile_geometry_builder* builder,
   const uint16_t* indexes MLN_BINDING("length=index_count"), size_t index_count,
   size_t* out_stream_index MLN_BINDING("direction=out;nullable=true")
 ) MLN_NOEXCEPT;
 
 /** Appends a draw range to `builder`. */
 MLN_BINDING("native_only=true")
-MLN_API mln_status mln_plugin_bucket_builder_add_draw_range(
-  mln_plugin_bucket_builder* builder, mln_plugin_draw_range range
+MLN_API mln_status mln_plugin_tile_geometry_builder_add_draw_range(
+  mln_plugin_tile_geometry_builder* builder, mln_plugin_draw_range range
 ) MLN_NOEXCEPT;
 
 /** Copies opaque plugin metadata bytes onto `builder`. */
 MLN_BINDING("native_only=true")
-MLN_API mln_status mln_plugin_bucket_builder_set_metadata(
-  mln_plugin_bucket_builder* builder, mln_buffer_view bytes
+MLN_API mln_status mln_plugin_tile_geometry_builder_set_metadata(
+  mln_plugin_tile_geometry_builder* builder, mln_buffer_view bytes
 ) MLN_NOEXCEPT;
 
-/** Sets the bucket's maximum elevation in meters. */
+/** Sets the tile geometry's maximum elevation in meters. */
 MLN_BINDING("native_only=true")
-MLN_API mln_status mln_plugin_bucket_builder_set_max_elevation(
-  mln_plugin_bucket_builder* builder, float max_elevation
+MLN_API mln_status mln_plugin_tile_geometry_builder_set_max_elevation(
+  mln_plugin_tile_geometry_builder* builder, float max_elevation
 ) MLN_NOEXCEPT;
 
 /* -------------------------------------------------------------------------

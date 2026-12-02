@@ -151,8 +151,8 @@ static mln_runtime create_runtime_with_hosts(
     const mln_plugin_layer_type_desc desc = {
       .size = sizeof(mln_plugin_layer_type_desc),
       .name = MLN_BUFFER_LITERAL("test.lend-a"),
-      .source_kind = MLN_PLUGIN_LAYER_SOURCE_KIND_NONE,
-      .flags = MLN_PLUGIN_LAYER_FLAG_FROM_JSON,
+      .input = MLN_PLUGIN_LAYER_INPUT_FRAME,
+      .is_volume = false,
       .tile_order = MLN_PLUGIN_TILE_ORDER_BY_ID,
       .terrain_mode = MLN_PLUGIN_TERRAIN_FLAT,
       .vtable = &recording_vtable,
@@ -164,8 +164,8 @@ static mln_runtime create_runtime_with_hosts(
     const mln_plugin_layer_type_desc desc = {
       .size = sizeof(mln_plugin_layer_type_desc),
       .name = MLN_BUFFER_LITERAL("test.lend-b"),
-      .source_kind = MLN_PLUGIN_LAYER_SOURCE_KIND_NONE,
-      .flags = MLN_PLUGIN_LAYER_FLAG_FROM_JSON,
+      .input = MLN_PLUGIN_LAYER_INPUT_FRAME,
+      .is_volume = false,
       .tile_order = MLN_PLUGIN_TILE_ORDER_BY_ID,
       .terrain_mode = MLN_PLUGIN_TERRAIN_FLAT,
       .vtable = &recording_vtable,
@@ -292,8 +292,8 @@ static void a_rejected_registration_validates_descriptor(void) {
   mln_plugin_layer_type_desc desc = {
     .size = 0,
     .name = MLN_BUFFER_LITERAL("test.bad"),
-    .source_kind = MLN_PLUGIN_LAYER_SOURCE_KIND_NONE,
-    .flags = MLN_PLUGIN_LAYER_FLAG_FROM_JSON,
+    .input = MLN_PLUGIN_LAYER_INPUT_FRAME,
+    .is_volume = false,
     .vtable = &recording_vtable,
   };
   TEST_ASSERT_EQUAL_INT(

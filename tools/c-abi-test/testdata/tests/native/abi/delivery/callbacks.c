@@ -131,7 +131,7 @@ static void a_plugin_source_runs_its_fetches_and_cancels_then_its_release(
   const mln_plugin_source_type_options refused_options = {
     .size = sizeof(mln_plugin_source_type_options),
     .name = MLN_BUFFER_LITERAL("test.refused-queued"),
-    .layer_kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
   };
   const mln_plugin_source_handler refused_handler = {
     .size = sizeof(mln_plugin_source_handler),
@@ -144,7 +144,7 @@ static void a_plugin_source_runs_its_fetches_and_cancels_then_its_release(
   const mln_plugin_source_type_options source_options = {
     .size = sizeof(mln_plugin_source_type_options),
     .name = MLN_BUFFER_LITERAL("test.queued-source"),
-    .layer_kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
   };
   const mln_plugin_source_handler handler = {
     .size = sizeof(mln_plugin_source_handler),

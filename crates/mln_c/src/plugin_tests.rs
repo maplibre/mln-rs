@@ -13,60 +13,67 @@ use crate::generated::types::{
     MLN_PLUGIN_BLOCK_MEMBER_VEC2, MLN_PLUGIN_BLOCK_MEMBER_VEC4, MLN_PLUGIN_BLOCK_MEMBER_VEC4_ARRAY,
     MLN_PLUGIN_BUFFER_KIND_DRAW_UNIFORM, MLN_PLUGIN_BUFFER_KIND_STORAGE, MLN_PLUGIN_BUFFER_KIND_UNIFORM,
     MLN_PLUGIN_BUFFER_KIND_VERTICES_FLOAT, MLN_PLUGIN_COLOR_MODE_UNBLENDED, MLN_PLUGIN_DEPTH_MODE_OFF,
-    MLN_PLUGIN_DRAW_MODE_TRIANGLES, MLN_PLUGIN_GLSL_PRECISION_HIGH, MLN_PLUGIN_GPU_END_COMPLETED,
-    MLN_PLUGIN_GPU_END_CONTEXT_LOST, MLN_PLUGIN_HIT_IN_PLACE, MLN_PLUGIN_LAYER_FLAG_FROM_JSON,
-    MLN_PLUGIN_LAYER_SOURCE_KIND_GEOMETRY, MLN_PLUGIN_LAYER_SOURCE_KIND_NONE, MLN_PLUGIN_LEND_AT_BEFORE_PASSES,
-    MLN_PLUGIN_LEND_AT_PASS, MLN_PLUGIN_PROJECTION_MODE_NONE, MLN_PLUGIN_PROJECTION_MODE_PER_DRAW,
-    MLN_PLUGIN_PROJECTION_VARIANT_MERCATOR, MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN, MLN_PLUGIN_PROPERTY_SCOPE_LAYOUT,
-    MLN_PLUGIN_PROPERTY_SCOPE_PAINT, MLN_PLUGIN_PROPERTY_TYPE_BOOL, MLN_PLUGIN_PROPERTY_TYPE_COLOR,
-    MLN_PLUGIN_PROPERTY_TYPE_ENUM, MLN_PLUGIN_PROPERTY_TYPE_FLOAT, MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG,
-    MLN_PLUGIN_PROPERTY_TYPE_ROTATION, MLN_PLUGIN_PROPERTY_TYPE_STRING, MLN_PLUGIN_PROPERTY_TYPE_VEC2,
-    MLN_PLUGIN_RENDER_PASS_OPAQUE, MLN_PLUGIN_RENDER_PASS_TRANSLUCENT, MLN_PLUGIN_SHADER_STAGES_BOTH,
-    MLN_PLUGIN_SHADER_STAGES_FRAGMENT, MLN_PLUGIN_SHADER_STAGES_VERTEX, MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
-    MLN_PLUGIN_SOURCE_KIND_RASTER, MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS, MLN_PLUGIN_SOURCE_TYPE_OPTION_BUFFER,
-    MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM, MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM,
-    MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME, MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE,
-    MLN_PLUGIN_SOURCE_TYPE_OPTION_TOLERANCE, MLN_PLUGIN_TERRAIN_FLAT, MLN_PLUGIN_TEXTURE_READ_FILTERED,
-    MLN_PLUGIN_TILE_ORDER_BY_ID, MLN_PLUGIN_TILE_TIMES_EXPIRES, MLN_PLUGIN_TILE_TIMES_MODIFIED,
-    MLN_PLUGIN_VARIANTS_ALL, MLN_RENDER_RESULT_RENDERED, MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
-    MLN_STATUS_ALREADY_EXISTS, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_NOT_FOUND,
-    MLN_STATUS_OK, mln_buffer_view, mln_canonical_tile_id, mln_completion_result, mln_delivery_queue_options,
-    mln_diagnostic, mln_lat_lng, mln_lat_lng_bounds, mln_map, mln_plugin_after_gpu, mln_plugin_attribute_desc,
-    mln_plugin_block_desc, mln_plugin_block_member, mln_plugin_bucket, mln_plugin_bucket_builder,
-    mln_plugin_buffer_desc, mln_plugin_build_cx, mln_plugin_color, mln_plugin_color_mode, mln_plugin_cull_face_mode,
-    mln_plugin_draw_options, mln_plugin_draw_range, mln_plugin_draws, mln_plugin_evaluate_cx,
+    MLN_PLUGIN_DRAW_MODE_TRIANGLES, MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER,
+    MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE, MLN_PLUGIN_GLSL_PRECISION_HIGH, MLN_PLUGIN_GPU_END_COMPLETED,
+    MLN_PLUGIN_GPU_END_CONTEXT_LOST, MLN_PLUGIN_HIT_IN_PLACE, MLN_PLUGIN_LAYER_INPUT_FRAME,
+    MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES, MLN_PLUGIN_LEND_AT_BEFORE_PASSES, MLN_PLUGIN_LEND_AT_PASS,
+    MLN_PLUGIN_PROJECTION_MODE_NONE, MLN_PLUGIN_PROJECTION_MODE_PER_DRAW, MLN_PLUGIN_PROJECTION_VARIANT_MERCATOR,
+    MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN, MLN_PLUGIN_PROPERTY_SCOPE_LAYOUT, MLN_PLUGIN_PROPERTY_SCOPE_PAINT,
+    MLN_PLUGIN_PROPERTY_TYPE_BOOL, MLN_PLUGIN_PROPERTY_TYPE_COLOR, MLN_PLUGIN_PROPERTY_TYPE_ENUM,
+    MLN_PLUGIN_PROPERTY_TYPE_FLOAT, MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG, MLN_PLUGIN_PROPERTY_TYPE_ROTATION,
+    MLN_PLUGIN_PROPERTY_TYPE_STRING, MLN_PLUGIN_PROPERTY_TYPE_VEC2, MLN_PLUGIN_RENDER_PASS_OPAQUE,
+    MLN_PLUGIN_RENDER_PASS_TRANSLUCENT, MLN_PLUGIN_SHADER_STAGES_BOTH, MLN_PLUGIN_SHADER_STAGES_FRAGMENT,
+    MLN_PLUGIN_SHADER_STAGES_VERTEX, MLN_PLUGIN_SOURCE_KIND_GEOMETRY, MLN_PLUGIN_SOURCE_KIND_RASTER,
+    MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS, MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM,
+    MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM, MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME,
+    MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE, MLN_PLUGIN_TERRAIN_FLAT, MLN_PLUGIN_TEXTURE_READ_FILTERED,
+    MLN_PLUGIN_TILE_ORDER_BY_ID, MLN_PLUGIN_TILE_RESPONSE_EMPTY, MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE,
+    MLN_PLUGIN_TILE_RESPONSE_ERROR, MLN_PLUGIN_TILE_RESPONSE_GEOJSON, MLN_PLUGIN_TILE_RESPONSE_MISSING,
+    MLN_PLUGIN_TILE_RESPONSE_MLT, MLN_PLUGIN_TILE_RESPONSE_MVT, MLN_PLUGIN_TILE_TIMES_EXPIRES,
+    MLN_PLUGIN_TILE_TIMES_MODIFIED, MLN_PLUGIN_VARIANTS_ALL, MLN_RENDER_RESULT_RENDERED,
+    MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT, MLN_STATUS_ALREADY_EXISTS, MLN_STATUS_INVALID_ARGUMENT,
+    MLN_STATUS_INVALID_STATE, MLN_STATUS_NOT_FOUND, MLN_STATUS_OK, mln_buffer_view, mln_canonical_tile_id,
+    mln_completion_result, mln_delivery_queue_options, mln_diagnostic, mln_lat_lng, mln_lat_lng_bounds, mln_map,
+    mln_plugin_after_gpu, mln_plugin_attribute_desc, mln_plugin_block_desc, mln_plugin_block_member,
+    mln_plugin_buffer_desc, mln_plugin_color, mln_plugin_color_mode, mln_plugin_cull_face_mode,
+    mln_plugin_draw_options, mln_plugin_draw_range, mln_plugin_draws, mln_plugin_enum_default, mln_plugin_evaluate_cx,
     mln_plugin_evaluated_layer, mln_plugin_evaluation_result, mln_plugin_frame_query_cx,
-    mln_plugin_glsl_es_attribute_precision, mln_plugin_glsl_es_member_precision, mln_plugin_glsl_es_source,
-    mln_plugin_glsl_source, mln_plugin_gpu_end, mln_plugin_gpu_end_handler, mln_plugin_hit, mln_plugin_hit_cx,
-    mln_plugin_hit_info, mln_plugin_index_buffer, mln_plugin_layer_type_desc, mln_plugin_layer_vtable,
-    mln_plugin_lend_parameters, mln_plugin_mesh, mln_plugin_mesh_desc, mln_plugin_msl_source,
+    mln_plugin_geometry_source_options, mln_plugin_glsl_es_attribute_precision, mln_plugin_glsl_es_member_precision,
+    mln_plugin_glsl_es_source, mln_plugin_glsl_source, mln_plugin_gpu_end, mln_plugin_gpu_end_handler, mln_plugin_hit,
+    mln_plugin_hit_cx, mln_plugin_hit_info, mln_plugin_index_buffer, mln_plugin_layer_type_desc,
+    mln_plugin_layer_vtable, mln_plugin_lend_parameters, mln_plugin_mesh, mln_plugin_mesh_desc, mln_plugin_msl_source,
     mln_plugin_paint_attributes, mln_plugin_prepare_cx, mln_plugin_program, mln_plugin_program_desc,
     mln_plugin_projection_ubo, mln_plugin_property_default, mln_plugin_property_desc, mln_plugin_source_handler,
-    mln_plugin_source_type_options, mln_plugin_texture_desc, mln_plugin_tile_cancel_info, mln_plugin_tile_cx,
-    mln_plugin_tile_fetch_info, mln_plugin_tile_times, mln_plugin_vec2, mln_plugin_vertex_attribute,
-    mln_plugin_vertex_binding, mln_plugin_vertex_buffer, mln_plugin_wgsl_source, mln_registry, mln_registry_builder,
-    mln_render_abandon_result, mln_render_session, mln_rendered_feature, mln_rendered_feature_query_options,
-    mln_rendered_query_geometry, mln_rendered_query_geometry_data, mln_runtime, mln_runtime_options, mln_screen_point,
-    mln_status, mln_tile_id, mln_tile_request,
+    mln_plugin_source_kind_options, mln_plugin_source_type_options, mln_plugin_texture_desc, mln_plugin_tile_build_cx,
+    mln_plugin_tile_bytes, mln_plugin_tile_cancel_info, mln_plugin_tile_cx, mln_plugin_tile_error,
+    mln_plugin_tile_fetch_info, mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder, mln_plugin_tile_json,
+    mln_plugin_tile_response, mln_plugin_tile_response_data, mln_plugin_tile_times, mln_plugin_vec2,
+    mln_plugin_vertex_attribute, mln_plugin_vertex_binding, mln_plugin_vertex_buffer, mln_plugin_wgsl_source,
+    mln_registry, mln_registry_builder, mln_render_abandon_result, mln_render_session, mln_rendered_feature,
+    mln_rendered_feature_query_options, mln_rendered_query_geometry, mln_rendered_query_geometry_data, mln_runtime,
+    mln_runtime_options, mln_screen_point, mln_status, mln_tile_id, mln_tile_request,
 };
 use crate::handles;
 use crate::map::mln_map_set_style_json;
 use crate::map::tests::{create_map, options as map_options, release_map};
 use crate::plugin_layer::context::{
-    mln_plugin_bucket_builder_add_draw_range, mln_plugin_bucket_builder_add_indexes,
-    mln_plugin_bucket_builder_add_vertices, mln_plugin_bucket_builder_set_metadata, mln_plugin_bucket_draw_ranges,
-    mln_plugin_bucket_metadata, mln_plugin_bucket_vertex_count, mln_plugin_build_cx_feature_count,
-    mln_plugin_build_cx_feature_ring, mln_plugin_build_cx_index_current_feature, mln_plugin_build_cx_load_feature,
-    mln_plugin_build_cx_populate_binders, mln_plugin_evaluate_cx_evaluated, mln_plugin_evaluate_cx_time_point_ns,
-    mln_plugin_evaluated_layer_paint_bool, mln_plugin_evaluated_layer_paint_color,
-    mln_plugin_evaluated_layer_paint_enum, mln_plugin_evaluated_layer_paint_f32,
-    mln_plugin_evaluated_layer_paint_lat_lng, mln_plugin_evaluated_layer_paint_rotation,
-    mln_plugin_evaluated_layer_paint_string, mln_plugin_evaluated_layer_paint_vec2, mln_plugin_frame_tile_projection,
-    mln_plugin_prepare_cx_evaluated, mln_plugin_prepare_cx_frame, mln_plugin_prepare_cx_projection_variant,
-    mln_plugin_prepare_cx_resources, mln_plugin_prepare_cx_tile, mln_plugin_prepare_cx_tile_count,
-    mln_plugin_prepare_cx_tile_state, mln_plugin_tile_bucket, mln_plugin_tile_bucket_indexes,
-    mln_plugin_tile_bucket_vertices, mln_plugin_tile_cx_evaluated, mln_plugin_tile_cx_projection_variant,
-    mln_plugin_tile_cx_resources, mln_plugin_tile_cx_tile, mln_plugin_tile_id, mln_plugin_tile_paint_attributes,
+    mln_plugin_evaluate_cx_evaluated, mln_plugin_evaluate_cx_time_point_ns, mln_plugin_evaluated_layer_paint_bool,
+    mln_plugin_evaluated_layer_paint_color, mln_plugin_evaluated_layer_paint_enum,
+    mln_plugin_evaluated_layer_paint_f32, mln_plugin_evaluated_layer_paint_lat_lng,
+    mln_plugin_evaluated_layer_paint_rotation, mln_plugin_evaluated_layer_paint_string,
+    mln_plugin_evaluated_layer_paint_vec2, mln_plugin_frame_tile_projection, mln_plugin_prepare_cx_evaluated,
+    mln_plugin_prepare_cx_frame, mln_plugin_prepare_cx_projection_variant, mln_plugin_prepare_cx_resources,
+    mln_plugin_prepare_cx_tile, mln_plugin_prepare_cx_tile_count, mln_plugin_prepare_cx_tile_resources,
+    mln_plugin_tile_build_cx_eval_layout_enum, mln_plugin_tile_build_cx_eval_layout_f32,
+    mln_plugin_tile_build_cx_eval_layout_string, mln_plugin_tile_build_cx_feature_count,
+    mln_plugin_tile_build_cx_feature_ring, mln_plugin_tile_build_cx_index_current_feature,
+    mln_plugin_tile_build_cx_load_feature, mln_plugin_tile_build_cx_populate_binders, mln_plugin_tile_build_cx_zoom,
+    mln_plugin_tile_cx_evaluated, mln_plugin_tile_cx_projection_variant, mln_plugin_tile_cx_resources,
+    mln_plugin_tile_cx_tile, mln_plugin_tile_geometry_builder_add_draw_range,
+    mln_plugin_tile_geometry_builder_add_indexes, mln_plugin_tile_geometry_builder_add_vertices,
+    mln_plugin_tile_geometry_builder_set_metadata, mln_plugin_tile_geometry_data, mln_plugin_tile_geometry_draw_ranges,
+    mln_plugin_tile_geometry_indexes, mln_plugin_tile_geometry_metadata, mln_plugin_tile_geometry_vertex_count,
+    mln_plugin_tile_geometry_vertices, mln_plugin_tile_id, mln_plugin_tile_paint_attributes,
 };
 use crate::plugin_layer::layer::mln_registry_builder_register_layer_type;
 use crate::plugin_layer::program::{
@@ -86,9 +93,7 @@ use crate::plugin_layer::resources::{
 };
 use crate::plugin_source::{
     mln_map_clear_source_tiles, mln_map_invalidate_source_region, mln_map_invalidate_source_tile,
-    mln_registry_builder_register_source_type, mln_tile_request_deliver_empty, mln_tile_request_deliver_encoded_image,
-    mln_tile_request_deliver_geojson, mln_tile_request_deliver_missing, mln_tile_request_deliver_mlt,
-    mln_tile_request_deliver_mvt, mln_tile_request_fail, mln_tile_request_release,
+    mln_registry_builder_register_source_type, mln_tile_request_deliver, mln_tile_request_release,
 };
 use crate::query::mln_render_session_query_rendered_features;
 use crate::registry::{
@@ -121,6 +126,69 @@ fn bytes_view<T>(slice: &[T]) -> mln_buffer_view {
 fn zeroed<T>() -> T {
     // SAFETY: all plugin C descriptor structs are plain-old-data.
     unsafe { core::mem::zeroed() }
+}
+
+unsafe fn deliver_response(request: mln_tile_request, response: mln_plugin_tile_response) -> mln_status {
+    // SAFETY: caller upholds handle validity.
+    unsafe { mln_tile_request_deliver(request, &raw const response, NO_DIAG) }
+}
+
+fn tile_response_geojson(json: &str, times: mln_plugin_tile_times) -> mln_plugin_tile_response {
+    mln_plugin_tile_response {
+        size: size_of::<mln_plugin_tile_response>() as u32,
+        kind: MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
+        data: mln_plugin_tile_response_data { geojson: mln_plugin_tile_json { json: bv(json), times } },
+    }
+}
+
+fn tile_response_mvt(bytes: &[u8], times: mln_plugin_tile_times) -> mln_plugin_tile_response {
+    mln_plugin_tile_response {
+        size: size_of::<mln_plugin_tile_response>() as u32,
+        kind: MLN_PLUGIN_TILE_RESPONSE_MVT,
+        data: mln_plugin_tile_response_data { mvt: mln_plugin_tile_bytes { bytes: bytes_view(bytes), times } },
+    }
+}
+
+fn tile_response_mlt(bytes: &[u8], times: mln_plugin_tile_times) -> mln_plugin_tile_response {
+    mln_plugin_tile_response {
+        size: size_of::<mln_plugin_tile_response>() as u32,
+        kind: MLN_PLUGIN_TILE_RESPONSE_MLT,
+        data: mln_plugin_tile_response_data { mlt: mln_plugin_tile_bytes { bytes: bytes_view(bytes), times } },
+    }
+}
+
+fn tile_response_encoded_image(bytes: &[u8], times: mln_plugin_tile_times) -> mln_plugin_tile_response {
+    mln_plugin_tile_response {
+        size: size_of::<mln_plugin_tile_response>() as u32,
+        kind: MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE,
+        data: mln_plugin_tile_response_data {
+            encoded_image: mln_plugin_tile_bytes { bytes: bytes_view(bytes), times },
+        },
+    }
+}
+
+fn tile_response_empty(times: mln_plugin_tile_times) -> mln_plugin_tile_response {
+    mln_plugin_tile_response {
+        size: size_of::<mln_plugin_tile_response>() as u32,
+        kind: MLN_PLUGIN_TILE_RESPONSE_EMPTY,
+        data: mln_plugin_tile_response_data { empty: times },
+    }
+}
+
+fn tile_response_missing() -> mln_plugin_tile_response {
+    mln_plugin_tile_response {
+        size: size_of::<mln_plugin_tile_response>() as u32,
+        kind: MLN_PLUGIN_TILE_RESPONSE_MISSING,
+        data: zeroed(),
+    }
+}
+
+fn tile_response_error(message: &str, retrying: bool) -> mln_plugin_tile_response {
+    mln_plugin_tile_response {
+        size: size_of::<mln_plugin_tile_response>() as u32,
+        kind: MLN_PLUGIN_TILE_RESPONSE_ERROR,
+        data: mln_plugin_tile_response_data { error: mln_plugin_tile_error { message: bv(message), retrying } },
+    }
 }
 
 fn unblended_color_mode() -> mln_plugin_color_mode {
@@ -529,8 +597,8 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
         let valid_layer = mln_plugin_layer_type_desc {
             size: size_of::<mln_plugin_layer_type_desc>() as u32,
             name: bv("test.valid-layer"),
-            source_kind: MLN_PLUGIN_LAYER_SOURCE_KIND_NONE,
-            flags: MLN_PLUGIN_LAYER_FLAG_FROM_JSON,
+            input: MLN_PLUGIN_LAYER_INPUT_FRAME,
+            is_volume: false,
             tile_order: MLN_PLUGIN_TILE_ORDER_BY_ID,
             terrain_mode: MLN_PLUGIN_TERRAIN_FLAT,
             properties: core::ptr::null(),
@@ -562,7 +630,7 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
             type_: MLN_PLUGIN_PROPERTY_TYPE_FLOAT,
             flags: 0,
             attribute_name: bv("a_alpha"),
-            default_value: mln_plugin_property_default { float_value: 1.0, ..zeroed() },
+            default_value: mln_plugin_property_default { float_value: 1.0 },
         };
         let bad_prop_layer =
             mln_plugin_layer_type_desc { properties: &raw const bad_attr_prop, property_count: 1, ..valid_layer };
@@ -594,10 +662,11 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
             flags: 0,
             attribute_name: bv(""),
             default_value: mln_plugin_property_default {
-                enum_variants: variants.as_ptr(),
-                enum_variant_count: variants.len(),
-                enum_default_index: 2,
-                ..zeroed()
+                enum_value: mln_plugin_enum_default {
+                    variants: variants.as_ptr(),
+                    variant_count: variants.len(),
+                    default_index: 2,
+                },
             },
         };
         let bad_enum_layer =
@@ -616,7 +685,7 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
                 type_: MLN_PLUGIN_PROPERTY_TYPE_FLOAT,
                 flags: 0,
                 attribute_name: bv(""),
-                default_value: mln_plugin_property_default { float_value: 1.0, ..zeroed() },
+                default_value: mln_plugin_property_default { float_value: 1.0 },
             },
             mln_plugin_property_desc {
                 size: size_of::<mln_plugin_property_desc>() as u32,
@@ -625,7 +694,7 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
                 type_: MLN_PLUGIN_PROPERTY_TYPE_FLOAT,
                 flags: 0,
                 attribute_name: bv(""),
-                default_value: mln_plugin_property_default { float_value: 0.0, ..zeroed() },
+                default_value: mln_plugin_property_default { float_value: 0.0 },
             },
         ];
         let colliding_layer = mln_plugin_layer_type_desc {
@@ -657,7 +726,7 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
         let valid_src = mln_plugin_source_type_options {
             size: size_of::<mln_plugin_source_type_options>() as u32,
             name: bv("test.valid-source"),
-            layer_kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+            kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
             ..zeroed()
         };
 
@@ -674,7 +743,7 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
             mln_registry_builder_register_source_type(builder, &raw const valid_src, &raw const no_fetch, NO_DIAG),
             MLN_STATUS_INVALID_ARGUMENT
         );
-        let bad_kind = mln_plugin_source_type_options { layer_kind: 0, ..valid_src };
+        let bad_kind = mln_plugin_source_type_options { kind: 0, ..valid_src };
         assert_eq!(
             mln_registry_builder_register_source_type(builder, &raw const bad_kind, &raw const valid_handler, NO_DIAG),
             MLN_STATUS_INVALID_ARGUMENT
@@ -750,8 +819,16 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
             ),
             MLN_STATUS_INVALID_ARGUMENT
         );
-        let bad_buffer =
-            mln_plugin_source_type_options { fields: MLN_PLUGIN_SOURCE_TYPE_OPTION_BUFFER, buffer: 10000, ..valid_src };
+        let bad_buffer = mln_plugin_source_type_options {
+            kind_options: mln_plugin_source_kind_options {
+                geometry: mln_plugin_geometry_source_options {
+                    fields: MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER,
+                    buffer: 10000,
+                    ..zeroed()
+                },
+            },
+            ..valid_src
+        };
         assert_eq!(
             mln_registry_builder_register_source_type(
                 builder,
@@ -762,8 +839,13 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
             MLN_STATUS_INVALID_ARGUMENT
         );
         let bad_tolerance = mln_plugin_source_type_options {
-            fields: MLN_PLUGIN_SOURCE_TYPE_OPTION_TOLERANCE,
-            tolerance: -1.0,
+            kind_options: mln_plugin_source_kind_options {
+                geometry: mln_plugin_geometry_source_options {
+                    fields: MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE,
+                    tolerance: -1.0,
+                    ..zeroed()
+                },
+            },
             ..valid_src
         };
         assert_eq!(
@@ -1162,7 +1244,7 @@ fn no_source_plugin_layer_renders_evaluates_properties_and_handles_frame_query()
             type_: MLN_PLUGIN_PROPERTY_TYPE_FLOAT,
             flags: 0,
             attribute_name: bv(""),
-            default_value: mln_plugin_property_default { float_value: 1.0, ..zeroed() },
+            default_value: mln_plugin_property_default { float_value: 1.0 },
         },
         mln_plugin_property_desc {
             size: size_of::<mln_plugin_property_desc>() as u32,
@@ -1171,7 +1253,7 @@ fn no_source_plugin_layer_renders_evaluates_properties_and_handles_frame_query()
             type_: MLN_PLUGIN_PROPERTY_TYPE_BOOL,
             flags: 0,
             attribute_name: bv(""),
-            default_value: mln_plugin_property_default { bool_value: false, ..zeroed() },
+            default_value: mln_plugin_property_default { bool_value: false },
         },
         mln_plugin_property_desc {
             size: size_of::<mln_plugin_property_desc>() as u32,
@@ -1182,7 +1264,6 @@ fn no_source_plugin_layer_renders_evaluates_properties_and_handles_frame_query()
             attribute_name: bv(""),
             default_value: mln_plugin_property_default {
                 color_value: mln_plugin_color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 },
-                ..zeroed()
             },
         },
         mln_plugin_property_desc {
@@ -1192,7 +1273,7 @@ fn no_source_plugin_layer_renders_evaluates_properties_and_handles_frame_query()
             type_: MLN_PLUGIN_PROPERTY_TYPE_VEC2,
             flags: 0,
             attribute_name: bv(""),
-            default_value: mln_plugin_property_default { vec2_value: mln_plugin_vec2 { x: 0.0, y: 0.0 }, ..zeroed() },
+            default_value: mln_plugin_property_default { vec2_value: mln_plugin_vec2 { x: 0.0, y: 0.0 } },
         },
         mln_plugin_property_desc {
             size: size_of::<mln_plugin_property_desc>() as u32,
@@ -1201,10 +1282,7 @@ fn no_source_plugin_layer_renders_evaluates_properties_and_handles_frame_query()
             type_: MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG,
             flags: 0,
             attribute_name: bv(""),
-            default_value: mln_plugin_property_default {
-                lat_lng_value: mln_lat_lng { latitude: 0.0, longitude: 0.0 },
-                ..zeroed()
-            },
+            default_value: mln_plugin_property_default { lat_lng_value: mln_lat_lng { latitude: 0.0, longitude: 0.0 } },
         },
         mln_plugin_property_desc {
             size: size_of::<mln_plugin_property_desc>() as u32,
@@ -1213,7 +1291,7 @@ fn no_source_plugin_layer_renders_evaluates_properties_and_handles_frame_query()
             type_: MLN_PLUGIN_PROPERTY_TYPE_ROTATION,
             flags: 0,
             attribute_name: bv(""),
-            default_value: mln_plugin_property_default { rotation_degrees: 0.0, ..zeroed() },
+            default_value: mln_plugin_property_default { rotation_degrees: 0.0 },
         },
         mln_plugin_property_desc {
             size: size_of::<mln_plugin_property_desc>() as u32,
@@ -1222,7 +1300,7 @@ fn no_source_plugin_layer_renders_evaluates_properties_and_handles_frame_query()
             type_: MLN_PLUGIN_PROPERTY_TYPE_STRING,
             flags: 0,
             attribute_name: bv(""),
-            default_value: mln_plugin_property_default { string_value: bv("default"), ..zeroed() },
+            default_value: mln_plugin_property_default { string_value: bv("default") },
         },
         mln_plugin_property_desc {
             size: size_of::<mln_plugin_property_desc>() as u32,
@@ -1232,10 +1310,11 @@ fn no_source_plugin_layer_renders_evaluates_properties_and_handles_frame_query()
             flags: 0,
             attribute_name: bv(""),
             default_value: mln_plugin_property_default {
-                enum_variants: enum_variants.as_ptr(),
-                enum_variant_count: enum_variants.len(),
-                enum_default_index: 0,
-                ..zeroed()
+                enum_value: mln_plugin_enum_default {
+                    variants: enum_variants.as_ptr(),
+                    variant_count: enum_variants.len(),
+                    default_index: 0,
+                },
             },
         },
     ];
@@ -1252,8 +1331,8 @@ fn no_source_plugin_layer_renders_evaluates_properties_and_handles_frame_query()
     let layer_desc = mln_plugin_layer_type_desc {
         size: size_of::<mln_plugin_layer_type_desc>() as u32,
         name: bv("test.solid-overlay"),
-        source_kind: MLN_PLUGIN_LAYER_SOURCE_KIND_NONE,
-        flags: MLN_PLUGIN_LAYER_FLAG_FROM_JSON,
+        input: MLN_PLUGIN_LAYER_INPUT_FRAME,
+        is_volume: false,
         tile_order: MLN_PLUGIN_TILE_ORDER_BY_ID,
         terrain_mode: MLN_PLUGIN_TERRAIN_FLAT,
         properties: props.as_ptr(),
@@ -1328,14 +1407,15 @@ fn no_source_plugin_layer_renders_evaluates_properties_and_handles_frame_query()
 
 struct GeomLayerType {
     program: mln_plugin_program,
-    built_buckets: AtomicUsize,
+    built_tile_geometries: AtomicUsize,
+    layout_eval_ok: AtomicBool,
     created_tiles: AtomicUsize,
     destroyed_tiles: AtomicUsize,
     destroyed_instances: AtomicUsize,
     hit_calls: AtomicUsize,
 }
 
-struct GeomTileState {
+struct GeomTileResources {
     mesh: *mut mln_plugin_mesh,
     vb: *mut mln_plugin_vertex_buffer,
     ib: *mut mln_plugin_index_buffer,
@@ -1511,15 +1591,16 @@ unsafe extern "C" fn geom_evaluate(
     }
 }
 
-unsafe extern "C" fn geom_build_bucket(
+unsafe extern "C" fn geom_build_tile_geometry(
     ud: *mut c_void,
-    cx: *mut mln_plugin_build_cx,
-    builder: *mut mln_plugin_bucket_builder,
+    cx: *mut mln_plugin_tile_build_cx,
+    builder: *mut mln_plugin_tile_geometry_builder,
 ) -> mln_status {
     // SAFETY: host-provided context and builder valid for this call.
     unsafe {
         let ty = &*ud.cast::<GeomLayerType>();
-        let feature_count = mln_plugin_build_cx_feature_count(cx);
+        let feature_count = mln_plugin_tile_build_cx_feature_count(cx);
+        let zoom = mln_plugin_tile_build_cx_zoom(cx);
         let mut verts: Vec<[i16; 2]> = Vec::new();
         let mut indices: Vec<u16> = Vec::new();
 
@@ -1528,20 +1609,42 @@ unsafe extern "C" fn geom_build_bucket(
             let mut geom_type = 0u32;
             let mut ring_count = 0usize;
             assert_eq!(
-                mln_plugin_build_cx_load_feature(cx, idx, &raw mut feat_idx, &raw mut geom_type, &raw mut ring_count),
+                mln_plugin_tile_build_cx_load_feature(
+                    cx,
+                    idx,
+                    &raw mut feat_idx,
+                    &raw mut geom_type,
+                    &raw mut ring_count
+                ),
                 MLN_STATUS_OK
             );
+            // Verify layout property evaluation (global-state, per-feature string, enum).
+            let mut scale = 0.0f32;
+            let mut label = mln_buffer_view { data: core::ptr::null(), size: 0 };
+            let mut mode = 0u32;
+            assert_eq!(mln_plugin_tile_build_cx_eval_layout_f32(cx, 0, 0, false, &raw mut scale), MLN_STATUS_OK);
+            assert_eq!(mln_plugin_tile_build_cx_eval_layout_string(cx, 0, 1, true, &raw mut label), MLN_STATUS_OK);
+            assert_eq!(mln_plugin_tile_build_cx_eval_layout_enum(cx, 0, 2, false, &raw mut mode), MLN_STATUS_OK);
+            let label_str =
+                core::str::from_utf8(core::slice::from_raw_parts(label.data.cast::<u8>(), label.size)).unwrap_or("");
+            if zoom >= 0.0 && (scale - 3.5).abs() < 1e-4 && label_str == "from-plugin-source" && mode == 1 {
+                ty.layout_eval_ok.store(true, Ordering::SeqCst);
+            }
+
             if ring_count > 0 {
                 let mut pts = core::ptr::null();
                 let mut pt_count = 0usize;
-                assert_eq!(mln_plugin_build_cx_feature_ring(cx, 0, &raw mut pts, &raw mut pt_count), MLN_STATUS_OK);
+                assert_eq!(
+                    mln_plugin_tile_build_cx_feature_ring(cx, 0, &raw mut pts, &raw mut pt_count),
+                    MLN_STATUS_OK
+                );
                 if pt_count > 0 {
                     // Emit a quad covering the entire tile [0, 8192]^2 for each tile feature.
                     let base = verts.len() as u16;
                     verts.extend_from_slice(&[[0, 0], [8192, 0], [8192, 8192], [0, 8192]]);
                     indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-                    assert_eq!(mln_plugin_build_cx_populate_binders(cx, 4), MLN_STATUS_OK);
-                    assert_eq!(mln_plugin_build_cx_index_current_feature(cx), MLN_STATUS_OK);
+                    assert_eq!(mln_plugin_tile_build_cx_populate_binders(cx, 4), MLN_STATUS_OK);
+                    assert_eq!(mln_plugin_tile_build_cx_index_current_feature(cx), MLN_STATUS_OK);
                 }
             }
         }
@@ -1550,15 +1653,26 @@ unsafe extern "C" fn geom_build_bucket(
             let mut v_stream = 0usize;
             let mut i_stream = 0usize;
             assert_eq!(
-                mln_plugin_bucket_builder_add_vertices(builder, bytes_view(&verts), verts.len(), 4, &raw mut v_stream),
+                mln_plugin_tile_geometry_builder_add_vertices(
+                    builder,
+                    bytes_view(&verts),
+                    verts.len(),
+                    4,
+                    &raw mut v_stream
+                ),
                 MLN_STATUS_OK
             );
             assert_eq!(
-                mln_plugin_bucket_builder_add_indexes(builder, indices.as_ptr(), indices.len(), &raw mut i_stream),
+                mln_plugin_tile_geometry_builder_add_indexes(
+                    builder,
+                    indices.as_ptr(),
+                    indices.len(),
+                    &raw mut i_stream
+                ),
                 MLN_STATUS_OK
             );
             assert_eq!(
-                mln_plugin_bucket_builder_add_draw_range(
+                mln_plugin_tile_geometry_builder_add_draw_range(
                     builder,
                     mln_plugin_draw_range {
                         first_index: 0,
@@ -1571,42 +1685,45 @@ unsafe extern "C" fn geom_build_bucket(
                 MLN_STATUS_OK
             );
             let meta: [u8; 4] = (feature_count as u32).to_le_bytes();
-            assert_eq!(mln_plugin_bucket_builder_set_metadata(builder, bytes_view(&meta)), MLN_STATUS_OK);
-            ty.built_buckets.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(mln_plugin_tile_geometry_builder_set_metadata(builder, bytes_view(&meta)), MLN_STATUS_OK);
+            ty.built_tile_geometries.fetch_add(1, Ordering::SeqCst);
         }
         MLN_STATUS_OK
     }
 }
 
-unsafe extern "C" fn geom_create_tile(
+unsafe extern "C" fn geom_create_tile_resources(
     ud: *mut c_void,
     _inst: *mut c_void,
     cx: *mut mln_plugin_tile_cx,
     _previous: *mut c_void,
-    out_state: *mut *mut c_void,
+    out_resources: *mut *mut c_void,
 ) -> mln_status {
     // SAFETY: host-provided context valid for this call.
     unsafe {
         let ty = &*ud.cast::<GeomLayerType>();
         let tile = mln_plugin_tile_cx_tile(cx);
-        let bucket = mln_plugin_tile_bucket(tile);
+        let geom = mln_plugin_tile_geometry_data(tile);
         let res = mln_plugin_tile_cx_resources(cx);
         let proj_variant = mln_plugin_tile_cx_projection_variant(cx);
 
         let mut meta = mln_buffer_view { data: core::ptr::null(), size: 0 };
-        assert_eq!(mln_plugin_bucket_metadata(bucket, &raw mut meta), MLN_STATUS_OK);
+        assert_eq!(mln_plugin_tile_geometry_metadata(geom, &raw mut meta), MLN_STATUS_OK);
         assert_eq!(meta.size, 4);
 
-        let v_count = mln_plugin_bucket_vertex_count(bucket, 0);
+        let v_count = mln_plugin_tile_geometry_vertex_count(geom, 0);
         let mut ranges_ptr = core::ptr::null();
         let mut range_count = 0usize;
-        assert_eq!(mln_plugin_bucket_draw_ranges(bucket, &raw mut ranges_ptr, &raw mut range_count), MLN_STATUS_OK);
+        assert_eq!(
+            mln_plugin_tile_geometry_draw_ranges(geom, &raw mut ranges_ptr, &raw mut range_count),
+            MLN_STATUS_OK
+        );
         assert_eq!(range_count, 1);
 
         let eval = mln_plugin_tile_cx_evaluated(cx);
-        let vb = mln_plugin_tile_bucket_vertices(tile, 0);
+        let vb = mln_plugin_tile_geometry_vertices(tile, 0);
         assert!(!vb.is_null());
-        let ib = mln_plugin_tile_bucket_indexes(tile, 0);
+        let ib = mln_plugin_tile_geometry_indexes(tile, 0);
         assert!(!ib.is_null());
         let paint = mln_plugin_tile_paint_attributes(tile, res, eval);
         assert!(!paint.is_null());
@@ -1644,22 +1761,22 @@ unsafe extern "C" fn geom_create_tile(
         };
         assert_eq!(mln_plugin_resources_create_mesh(res, &raw const mesh_desc, &raw mut mesh), MLN_STATUS_OK);
 
-        let state = Box::new(GeomTileState { mesh, vb, ib, paint });
-        out_state.write(Box::into_raw(state).cast());
+        let tile_res = Box::new(GeomTileResources { mesh, vb, ib, paint });
+        out_resources.write(Box::into_raw(tile_res).cast());
         ty.created_tiles.fetch_add(1, Ordering::SeqCst);
         MLN_STATUS_OK
     }
 }
 
-unsafe extern "C" fn geom_destroy_tile_state(ud: *mut c_void, state: *mut c_void) {
-    // SAFETY: `ud` is `&GeomLayerType`, `state` is owned `Box<GeomTileState>`.
+unsafe extern "C" fn geom_destroy_tile_resources(ud: *mut c_void, resources: *mut c_void) {
+    // SAFETY: `ud` is `&GeomLayerType`, `resources` is owned `Box<GeomTileResources>`.
     unsafe {
         let ty = &*ud.cast::<GeomLayerType>();
-        let state = Box::from_raw(state.cast::<GeomTileState>());
-        mln_plugin_mesh_release(state.mesh);
-        mln_plugin_vertex_buffer_release(state.vb);
-        mln_plugin_index_buffer_release(state.ib);
-        mln_plugin_paint_attributes_release(state.paint);
+        let tile_res = Box::from_raw(resources.cast::<GeomTileResources>());
+        mln_plugin_mesh_release(tile_res.mesh);
+        mln_plugin_vertex_buffer_release(tile_res.vb);
+        mln_plugin_index_buffer_release(tile_res.ib);
+        mln_plugin_paint_attributes_release(tile_res.paint);
         ty.destroyed_tiles.fetch_add(1, Ordering::SeqCst);
     }
 }
@@ -1710,11 +1827,11 @@ unsafe extern "C" fn geom_prepare(
             let tile = mln_plugin_prepare_cx_tile(cx, i);
             let mut tile_id = zeroed::<mln_tile_id>();
             assert_eq!(mln_plugin_tile_id(tile, &raw mut tile_id), MLN_STATUS_OK);
-            let state_ptr = mln_plugin_prepare_cx_tile_state(cx, tile_id);
-            if state_ptr.is_null() {
+            let tile_res_ptr = mln_plugin_prepare_cx_tile_resources(cx, tile_id);
+            if tile_res_ptr.is_null() {
                 continue;
             }
-            let state = &*state_ptr.cast::<GeomTileState>();
+            let tile_res = &*tile_res_ptr.cast::<GeomTileResources>();
 
             let mut tile_proj = zeroed::<mln_plugin_projection_ubo>();
             assert_eq!(
@@ -1726,7 +1843,7 @@ unsafe extern "C" fn geom_prepare(
             assert_eq!(
                 mln_plugin_draw_group_push_at(
                     group,
-                    state.mesh,
+                    tile_res.mesh,
                     tile_id,
                     &raw const tile_proj,
                     &raw const draw_opts,
@@ -1741,7 +1858,7 @@ unsafe extern "C" fn geom_prepare(
 
 unsafe extern "C" fn geom_query_radius(
     _ud: *mut c_void,
-    _bucket: *const mln_plugin_bucket,
+    _geom: *const mln_plugin_tile_geometry,
     _layer: *const mln_plugin_evaluated_layer,
 ) -> f32 {
     4.0
@@ -1801,7 +1918,7 @@ unsafe extern "C" fn test_source_fetch(
         }
         std::thread::spawn(move || {
             let geojson = r#"{"type":"FeatureCollection","features":[{"type":"Feature","id":42,"geometry":{"type":"Polygon","coordinates":[[[-180,-85],[180,-85],[180,85],[-180,85],[-180,-85]]]},"properties":{"label":"from-plugin-source"}}]}"#;
-            let _ = mln_tile_request_deliver_geojson(request, bv(geojson), core::ptr::null(), NO_DIAG);
+            let _ = deliver_response(request, tile_response_geojson(geojson, zeroed()));
         });
     }
 }
@@ -1825,7 +1942,8 @@ fn geometry_plugin_layer_and_plugin_source_render_and_query_end_to_end() {
     let program = create_geom_layer_program();
     let layer_type_state: &'static GeomLayerType = Box::leak(Box::new(GeomLayerType {
         program,
-        built_buckets: AtomicUsize::new(0),
+        built_tile_geometries: AtomicUsize::new(0),
+        layout_eval_ok: AtomicBool::new(false),
         created_tiles: AtomicUsize::new(0),
         destroyed_tiles: AtomicUsize::new(0),
         destroyed_instances: AtomicUsize::new(0),
@@ -1838,26 +1956,61 @@ fn geometry_plugin_layer_and_plugin_source_render_and_query_end_to_end() {
         saw_color_tag: AtomicBool::new(false),
     }));
 
-    let color_prop = mln_plugin_property_desc {
-        size: size_of::<mln_plugin_property_desc>() as u32,
-        name: bv("geom-color"),
-        scope: MLN_PLUGIN_PROPERTY_SCOPE_PAINT,
-        type_: MLN_PLUGIN_PROPERTY_TYPE_COLOR,
-        flags: MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN,
-        attribute_name: bv("color"),
-        default_value: mln_plugin_property_default {
-            color_value: mln_plugin_color { r: 0.0, g: 0.0, b: 1.0, a: 1.0 },
-            ..zeroed()
+    let mode_variants = [bv("off"), bv("on")];
+    let props = [
+        mln_plugin_property_desc {
+            size: size_of::<mln_plugin_property_desc>() as u32,
+            name: bv("geom-color"),
+            scope: MLN_PLUGIN_PROPERTY_SCOPE_PAINT,
+            type_: MLN_PLUGIN_PROPERTY_TYPE_COLOR,
+            flags: MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN,
+            attribute_name: bv("color"),
+            default_value: mln_plugin_property_default {
+                color_value: mln_plugin_color { r: 0.0, g: 0.0, b: 1.0, a: 1.0 },
+            },
         },
-    };
+        mln_plugin_property_desc {
+            size: size_of::<mln_plugin_property_desc>() as u32,
+            name: bv("geom-scale"),
+            scope: MLN_PLUGIN_PROPERTY_SCOPE_LAYOUT,
+            type_: MLN_PLUGIN_PROPERTY_TYPE_FLOAT,
+            flags: 0,
+            attribute_name: bv(""),
+            default_value: mln_plugin_property_default { float_value: 1.0 },
+        },
+        mln_plugin_property_desc {
+            size: size_of::<mln_plugin_property_desc>() as u32,
+            name: bv("geom-label"),
+            scope: MLN_PLUGIN_PROPERTY_SCOPE_LAYOUT,
+            type_: MLN_PLUGIN_PROPERTY_TYPE_STRING,
+            flags: MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN,
+            attribute_name: bv(""),
+            default_value: mln_plugin_property_default { string_value: bv("none") },
+        },
+        mln_plugin_property_desc {
+            size: size_of::<mln_plugin_property_desc>() as u32,
+            name: bv("geom-mode"),
+            scope: MLN_PLUGIN_PROPERTY_SCOPE_LAYOUT,
+            type_: MLN_PLUGIN_PROPERTY_TYPE_ENUM,
+            flags: 0,
+            attribute_name: bv(""),
+            default_value: mln_plugin_property_default {
+                enum_value: mln_plugin_enum_default {
+                    variants: mode_variants.as_ptr(),
+                    variant_count: mode_variants.len(),
+                    default_index: 0,
+                },
+            },
+        },
+    ];
     let layer_vtable = mln_plugin_layer_vtable {
         size: size_of::<mln_plugin_layer_vtable>() as u32,
         create_instance: Some(geom_create_instance),
         destroy_instance: Some(geom_destroy_instance),
         evaluate: Some(geom_evaluate),
-        build_bucket: Some(geom_build_bucket),
-        create_tile: Some(geom_create_tile),
-        destroy_tile_state: Some(geom_destroy_tile_state),
+        build_tile_geometry: Some(geom_build_tile_geometry),
+        create_tile_resources: Some(geom_create_tile_resources),
+        destroy_tile_resources: Some(geom_destroy_tile_resources),
         prepare: Some(geom_prepare),
         query_radius: Some(geom_query_radius),
         hit: Some(geom_hit),
@@ -1866,12 +2019,12 @@ fn geometry_plugin_layer_and_plugin_source_render_and_query_end_to_end() {
     let layer_desc = mln_plugin_layer_type_desc {
         size: size_of::<mln_plugin_layer_type_desc>() as u32,
         name: bv("test.geom-layer"),
-        source_kind: MLN_PLUGIN_LAYER_SOURCE_KIND_GEOMETRY,
-        flags: MLN_PLUGIN_LAYER_FLAG_FROM_JSON,
+        input: MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES,
+        is_volume: false,
         tile_order: MLN_PLUGIN_TILE_ORDER_BY_ID,
         terrain_mode: MLN_PLUGIN_TERRAIN_FLAT,
-        properties: &raw const color_prop,
-        property_count: 1,
+        properties: props.as_ptr(),
+        property_count: props.len(),
         vtable: &raw const layer_vtable,
         user_data: core::ptr::from_ref(layer_type_state).cast_mut().cast(),
     };
@@ -1879,7 +2032,7 @@ fn geometry_plugin_layer_and_plugin_source_render_and_query_end_to_end() {
         size: size_of::<mln_plugin_source_type_options>() as u32,
         fields: MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM | MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE,
         name: bv("test.plugin-source"),
-        layer_kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+        kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
         max_zoom: 4.0,
         tile_size: 512,
         ..zeroed()
@@ -1935,6 +2088,9 @@ fn geometry_plugin_layer_and_plugin_source_render_and_query_end_to_end() {
     // Valid style combining our async plugin source + geometry plugin layer.
     let good_style = r#"{
         "version": 8,
+        "state": {
+            "scale": { "default": 3.5 }
+        },
         "sources": {
             "ps": {
                 "type": "test.plugin-source",
@@ -1946,6 +2102,11 @@ fn geometry_plugin_layer_and_plugin_source_render_and_query_end_to_end() {
                 "id": "geom",
                 "type": "test.geom-layer",
                 "source": "ps",
+                "layout": {
+                    "geom-scale": ["global-state", "scale"],
+                    "geom-label": ["get", "label"],
+                    "geom-mode": "on"
+                },
                 "paint": {
                     "geom-color": "rgb(0, 0, 255)"
                 }
@@ -1972,7 +2133,11 @@ fn geometry_plugin_layer_and_plugin_source_render_and_query_end_to_end() {
         }
     }
 
-    assert!(layer_type_state.built_buckets.load(Ordering::SeqCst) >= 1);
+    assert!(layer_type_state.built_tile_geometries.load(Ordering::SeqCst) >= 1);
+    assert!(
+        layer_type_state.layout_eval_ok.load(Ordering::SeqCst),
+        "layout property evaluation (global-state, feature get, enum) should succeed in build_tile_geometry"
+    );
     assert!(layer_type_state.created_tiles.load(Ordering::SeqCst) >= 1);
     assert!(source_state.fetches.load(Ordering::SeqCst) >= 1);
     assert!(source_state.saw_color_tag.load(Ordering::SeqCst));
@@ -2043,8 +2208,8 @@ fn failed_create_instance_falls_back_without_panicking() {
     let layer_desc = mln_plugin_layer_type_desc {
         size: size_of::<mln_plugin_layer_type_desc>() as u32,
         name: bv("test.failing-layer"),
-        source_kind: MLN_PLUGIN_LAYER_SOURCE_KIND_GEOMETRY,
-        flags: MLN_PLUGIN_LAYER_FLAG_FROM_JSON,
+        input: MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES,
+        is_volume: false,
         tile_order: MLN_PLUGIN_TILE_ORDER_BY_ID,
         terrain_mode: MLN_PLUGIN_TERRAIN_FLAT,
         properties: core::ptr::null(),
@@ -2055,7 +2220,7 @@ fn failed_create_instance_falls_back_without_panicking() {
     let source_options = mln_plugin_source_type_options {
         size: size_of::<mln_plugin_source_type_options>() as u32,
         name: bv("test.noop-source"),
-        layer_kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+        kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
         ..zeroed()
     };
     let source_handler = mln_plugin_source_handler {
@@ -2277,8 +2442,8 @@ fn plugin_layer_lend_and_after_gpu_lifecycle() {
     let desc = mln_plugin_layer_type_desc {
         size: size_of::<mln_plugin_layer_type_desc>() as u32,
         name: bv("test.lend-layer"),
-        source_kind: MLN_PLUGIN_LAYER_SOURCE_KIND_NONE,
-        flags: MLN_PLUGIN_LAYER_FLAG_FROM_JSON,
+        input: MLN_PLUGIN_LAYER_INPUT_FRAME,
+        is_volume: false,
         tile_order: MLN_PLUGIN_TILE_ORDER_BY_ID,
         terrain_mode: MLN_PLUGIN_TERRAIN_FLAT,
         properties: core::ptr::null(),
@@ -2416,7 +2581,7 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
         let opts = mln_plugin_source_type_options {
             size: size_of::<mln_plugin_source_type_options>() as u32,
             name: bv("test.queued-source"),
-            layer_kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+            kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
             ..zeroed()
         };
         let handler = mln_plugin_source_handler {
@@ -2465,13 +2630,13 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
         }
     }
 
-    // 1. Answer first request with fail, then invalidate tile to trigger refetch.
+    // 1. Answer first request with error, then invalidate tile to trigger refetch.
     let (tile_id, req1) = state.pending.lock().remove(0);
     // SAFETY: live request handle.
-    assert_eq!(unsafe { mln_tile_request_fail(req1, bv("temporary"), false, NO_DIAG) }, MLN_STATUS_OK);
+    assert_eq!(unsafe { deliver_response(req1, tile_response_error("temporary", false)) }, MLN_STATUS_OK);
     // Consumes=always: calling again returns INVALID_STATE.
     // SAFETY: consumed handle.
-    assert_eq!(unsafe { mln_tile_request_deliver_missing(req1, NO_DIAG) }, MLN_STATUS_INVALID_STATE);
+    assert_eq!(unsafe { deliver_response(req1, tile_response_missing()) }, MLN_STATUS_INVALID_STATE);
 
     let inv = Waiter::new();
     // SAFETY: local arguments.
@@ -2493,7 +2658,7 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
     // 2. Answer with empty, then invalidate region to trigger refetch.
     let (_, req2) = state.pending.lock().remove(0);
     // SAFETY: live request handle.
-    assert_eq!(unsafe { mln_tile_request_deliver_empty(req2, core::ptr::null(), NO_DIAG) }, MLN_STATUS_OK);
+    assert_eq!(unsafe { deliver_response(req2, tile_response_empty(zeroed())) }, MLN_STATUS_OK);
 
     let region = mln_lat_lng_bounds {
         southwest: mln_lat_lng { latitude: -10.0, longitude: -10.0 },
@@ -2519,16 +2684,12 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
     // 3. Answer with MVT point tile + tile times; verify circle renders green.
     let (_, req3) = state.pending.lock().remove(0);
     let times = mln_plugin_tile_times {
-        size: size_of::<mln_plugin_tile_times>() as u32,
         fields: MLN_PLUGIN_TILE_TIMES_MODIFIED | MLN_PLUGIN_TILE_TIMES_EXPIRES,
         modified_unix_ms: 1_700_000_000_000,
         expires_unix_ms: 1_800_000_000_000,
     };
     // SAFETY: live request handle and static MVT bytes.
-    assert_eq!(
-        unsafe { mln_tile_request_deliver_mvt(req3, bytes_view(MVT_POINT_TILE), &raw const times, NO_DIAG) },
-        MLN_STATUS_OK
-    );
+    assert_eq!(unsafe { deliver_response(req3, tile_response_mvt(MVT_POINT_TILE, times)) }, MLN_STATUS_OK);
 
     let mut pixel = read_pixel(session);
     while pixel != (MLN_STATUS_OK, Some((32, 32, [0, 255, 0, 255]))) {
@@ -2540,7 +2701,7 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
         }
     }
 
-    // 4. Clear source tiles -> refetches again; exercise deliver_mlt with empty bytes.
+    // 4. Clear source tiles -> refetches again; exercise MLT delivery with empty bytes.
     let cleared = Waiter::new();
     // SAFETY: local arguments.
     let status = unsafe { mln_map_clear_source_tiles(map, bv("qs"), &raw const cleared.descriptor, NO_DIAG) };
@@ -2558,7 +2719,7 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
     }
     let (_, req4) = state.pending.lock().remove(0);
     // SAFETY: live request handle.
-    assert_eq!(unsafe { mln_tile_request_deliver_mlt(req4, bv(""), core::ptr::null(), NO_DIAG) }, MLN_STATUS_OK);
+    assert_eq!(unsafe { deliver_response(req4, tile_response_mlt(b"", zeroed())) }, MLN_STATUS_OK);
 
     // Tear down everything and dispatch the queue to observe `release_user_data`.
     for (_, leftover) in state.pending.lock().drain(..) {
@@ -2606,7 +2767,7 @@ unsafe extern "C" fn raster_source_fetch(
     // SAFETY: `ud` is `&RasterSourceState`.
     unsafe {
         (*ud.cast::<RasterSourceState>()).fetches.fetch_add(1, Ordering::SeqCst);
-        let _ = mln_tile_request_deliver_encoded_image(request, bytes_view(GREEN_PNG_1X1), core::ptr::null(), NO_DIAG);
+        let _ = deliver_response(request, tile_response_encoded_image(GREEN_PNG_1X1, zeroed()));
     }
 }
 
@@ -2631,7 +2792,7 @@ fn plugin_source_raster_delivers_encoded_image() {
             size: size_of::<mln_plugin_source_type_options>() as u32,
             fields: MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE,
             name: bv("test.raster-plugin"),
-            layer_kind: MLN_PLUGIN_SOURCE_KIND_RASTER,
+            kind: MLN_PLUGIN_SOURCE_KIND_RASTER,
             tile_size: 256,
             ..zeroed()
         };
@@ -2715,7 +2876,7 @@ unsafe extern "C" fn custom_json_fetch(
         let geojson = format!(
             r#"{{"type":"FeatureCollection","features":[{{"type":"Feature","geometry":{{"type":"Point","coordinates":[0,0]}},"properties":{{"color":"{color}"}}}}]}}"#
         );
-        let _ = mln_tile_request_deliver_geojson(request, bv(&geojson), core::ptr::null(), NO_DIAG);
+        let _ = deliver_response(request, tile_response_geojson(&geojson, zeroed()));
     }
 }
 
@@ -2729,7 +2890,7 @@ fn plugin_source_restyle_with_changed_custom_json_clears_tiles_and_updates_optio
         let opts = mln_plugin_source_type_options {
             size: size_of::<mln_plugin_source_type_options>() as u32,
             name: bv("test.custom-json-source"),
-            layer_kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+            kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
             ..zeroed()
         };
         let handler = mln_plugin_source_handler {

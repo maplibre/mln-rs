@@ -410,7 +410,7 @@ static void source_queries_read_the_named_source_layers(void) {
   const mln_plugin_source_type_options source_options = {
     .size = sizeof(mln_plugin_source_type_options),
     .name = MLN_BUFFER_LITERAL("test.query-vector"),
-    .layer_kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
   };
   const mln_plugin_source_handler handler = {
     .size = sizeof(mln_plugin_source_handler),
@@ -452,10 +452,14 @@ static void source_queries_read_the_named_source_layers(void) {
   const mln_tile_request req =
     atomic_exchange(&state.root_request, MLN_HANDLE_NULL);
   TEST_ASSERT_NOT_EQUAL_UINT64(MLN_HANDLE_NULL, req);
-  MLN_TEST_OK(mln_tile_request_deliver_mvt(
-    req, mln_test_buffer_view(two_layer_tile, sizeof(two_layer_tile)), NULL,
-    NULL
-  ));
+  const mln_plugin_tile_response tile_response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_MVT,
+    .data.mvt = {.bytes = mln_test_buffer_view(
+                   two_layer_tile, sizeof(two_layer_tile)
+                 )},
+  };
+  MLN_TEST_OK(mln_tile_request_deliver(req, &tile_response, NULL));
   source_count loaded = {.fixture = &fixture};
   TEST_ASSERT_TRUE(mln_test_style_render_until(
     &fixture, both_layers_loaded, &loaded, "both source layers"
