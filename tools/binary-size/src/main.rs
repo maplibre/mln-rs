@@ -134,27 +134,27 @@ fn read_input(path: &Path) -> Result<(String, Measurement), String> {
         let sizes = wasm::Sizes::parse(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         return Ok((fallback_title, Measurement::Wasm(sizes)));
     }
-    if bytes.starts_with(b"{") {
-        let header: SnapshotHeader = serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-        if header.format != SNAPSHOT_FORMAT {
-            return Err(format!("{}: unsupported snapshot format {}", path.display(), header.format));
-        }
-        return match header.kind.as_str() {
-            "wasm" => {
-                let (title, sizes) = wasm::Sizes::from_snapshot_json(&bytes, fallback_title)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
-                Ok((title, Measurement::Wasm(sizes)))
-            }
-            "native" => {
-                let (title, sizes) = native::Sizes::from_snapshot_json(&bytes, fallback_title)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
-                Ok((title, Measurement::Native(sizes)))
-            }
-            other => Err(format!("{}: unsupported snapshot kind {other:?}", path.display())),
-        };
+    if bytes.starts_with(b"\x7fELF") {
+        let sizes = native::Sizes::measure(path)?;
+        return Ok((fallback_title, Measurement::Native(sizes)));
     }
-    let sizes = native::Sizes::measure(path)?;
-    Ok((fallback_title, Measurement::Native(sizes)))
+    let header: SnapshotHeader = serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    if header.format != SNAPSHOT_FORMAT {
+        return Err(format!("{}: unsupported snapshot format {}", path.display(), header.format));
+    }
+    match header.kind.as_str() {
+        "wasm" => {
+            let (title, sizes) = wasm::Sizes::from_snapshot_json(&bytes, fallback_title)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok((title, Measurement::Wasm(sizes)))
+        }
+        "native" => {
+            let (title, sizes) = native::Sizes::from_snapshot_json(&bytes, fallback_title)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok((title, Measurement::Native(sizes)))
+        }
+        other => Err(format!("{}: unsupported snapshot kind {other:?}", path.display())),
+    }
 }
 
 impl Measurement {
