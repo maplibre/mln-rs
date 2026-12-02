@@ -29,6 +29,8 @@ INFRASTRUCTURE_PREFIXES = (
     "Run actions/checkout@",
     "Run actions/cache@",
     "Run ./.github/actions/setup-ci-deps",
+    "Run $/.github/actions/setup-ci-deps",
+    "Run $/.github/actions/checkout",
 )
 
 

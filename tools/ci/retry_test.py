@@ -42,6 +42,8 @@ class RetryTest(unittest.TestCase):
             "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
             "Run actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
             "Run ./.github/actions/setup-ci-deps",
+            "Run $/.github/actions/setup-ci-deps",
+            "Run $/.github/actions/checkout",
         ):
             with self.subTest(step=step):
                 self.assertTrue(infrastructure_step(step))
