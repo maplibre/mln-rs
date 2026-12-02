@@ -302,9 +302,9 @@ opaque_struct!(
     mln_plugin_tile_cx,
     mln_plugin_prepare_cx,
     mln_plugin_tile,
-    mln_plugin_bucket,
-    mln_plugin_build_cx,
-    mln_plugin_bucket_builder,
+    mln_plugin_tile_geometry,
+    mln_plugin_tile_build_cx,
+    mln_plugin_tile_geometry_builder,
     mln_plugin_resources,
     mln_plugin_frame,
     mln_plugin_view,
@@ -373,11 +373,12 @@ pub struct mln_plugin_projection_ubo {
     pub anchor_angles: [f32; 4],
 }
 
-pub type mln_plugin_layer_source_kind = u32;
-pub const MLN_PLUGIN_LAYER_SOURCE_KIND_NONE: mln_plugin_layer_source_kind = 0;
-pub const MLN_PLUGIN_LAYER_SOURCE_KIND_GEOMETRY: mln_plugin_layer_source_kind = 1;
-pub const MLN_PLUGIN_LAYER_SOURCE_KIND_RASTER: mln_plugin_layer_source_kind = 2;
-pub const MLN_PLUGIN_LAYER_SOURCE_KIND_RASTER_DEM: mln_plugin_layer_source_kind = 3;
+pub type mln_plugin_layer_input = u32;
+pub const MLN_PLUGIN_LAYER_INPUT_FRAME: mln_plugin_layer_input = 0;
+pub const MLN_PLUGIN_LAYER_INPUT_VIEWPORT_TILES: mln_plugin_layer_input = 1;
+pub const MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES: mln_plugin_layer_input = 2;
+pub const MLN_PLUGIN_LAYER_INPUT_RASTER_TILES: mln_plugin_layer_input = 3;
+pub const MLN_PLUGIN_LAYER_INPUT_RASTER_DEM_TILES: mln_plugin_layer_input = 4;
 
 pub type mln_plugin_render_pass_flag = u32;
 pub type mln_plugin_render_pass_flags = u32;
@@ -390,12 +391,12 @@ pub const MLN_PLUGIN_PROJECTION_VARIANT_GLOBE: mln_plugin_projection_variant = 1
 pub const MLN_PLUGIN_PROJECTION_VARIANT_MERCATOR_STANDING: mln_plugin_projection_variant = 2;
 pub const MLN_PLUGIN_PROJECTION_VARIANT_GLOBE_STANDING: mln_plugin_projection_variant = 3;
 
-pub type mln_plugin_bucket_change_flag = u32;
-pub type mln_plugin_bucket_change_flags = u32;
-pub const MLN_PLUGIN_BUCKET_CHANGE_PAINT: mln_plugin_bucket_change_flag = 1;
-pub const MLN_PLUGIN_BUCKET_CHANGE_OPACITY: mln_plugin_bucket_change_flag = 2;
-pub const MLN_PLUGIN_BUCKET_CHANGE_DYNAMIC: mln_plugin_bucket_change_flag = 4;
-pub const MLN_PLUGIN_BUCKET_CHANGE_SORT: mln_plugin_bucket_change_flag = 8;
+pub type mln_plugin_tile_change_flag = u32;
+pub type mln_plugin_tile_change_flags = u32;
+pub const MLN_PLUGIN_TILE_CHANGE_PAINT: mln_plugin_tile_change_flag = 1;
+pub const MLN_PLUGIN_TILE_CHANGE_OPACITY: mln_plugin_tile_change_flag = 2;
+pub const MLN_PLUGIN_TILE_CHANGE_DYNAMIC: mln_plugin_tile_change_flag = 4;
+pub const MLN_PLUGIN_TILE_CHANGE_SORT: mln_plugin_tile_change_flag = 8;
 
 pub type mln_plugin_alignment = u32;
 pub const MLN_PLUGIN_ALIGNMENT_MAP: mln_plugin_alignment = 0;
@@ -643,7 +644,15 @@ pub const MLN_PLUGIN_PROPERTY_FLAG_PAINT_LAYS_OUT: mln_plugin_property_flag = 2;
 
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_plugin_property_default {
+pub struct mln_plugin_enum_default {
+    pub variants: *const mln_buffer_view,
+    pub variant_count: usize,
+    pub default_index: u32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_plugin_property_default {
     pub float_value: f32,
     pub bool_value: bool,
     pub color_value: mln_plugin_color,
@@ -651,13 +660,11 @@ pub struct mln_plugin_property_default {
     pub lat_lng_value: mln_lat_lng,
     pub rotation_degrees: f32,
     pub string_value: mln_buffer_view,
-    pub enum_variants: *const mln_buffer_view,
-    pub enum_variant_count: usize,
-    pub enum_default_index: u32,
+    pub enum_value: mln_plugin_enum_default,
 }
 
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
+#[derive(Copy, Clone)]
 pub struct mln_plugin_property_desc {
     pub size: u32,
     pub name: mln_buffer_view,
@@ -677,16 +684,6 @@ pub const MLN_PLUGIN_TERRAIN_FLAT: mln_plugin_terrain_mode = 0;
 pub const MLN_PLUGIN_TERRAIN_STANDS: mln_plugin_terrain_mode = 1;
 pub const MLN_PLUGIN_TERRAIN_STANDS_HIDING_BEHIND_GROUND: mln_plugin_terrain_mode = 2;
 pub const MLN_PLUGIN_TERRAIN_DRAPES: mln_plugin_terrain_mode = 3;
-
-pub type mln_plugin_layer_flag = u32;
-pub type mln_plugin_layer_flags = u32;
-pub const MLN_PLUGIN_LAYER_FLAG_FROM_JSON: mln_plugin_layer_flag = 1;
-pub const MLN_PLUGIN_LAYER_FLAG_VOLUME: mln_plugin_layer_flag = 2;
-pub const MLN_PLUGIN_LAYER_FLAG_NO_ROUTES: mln_plugin_layer_flag = 4;
-pub const MLN_PLUGIN_LAYER_FLAG_PICKS_TILES: mln_plugin_layer_flag = 8;
-pub const MLN_PLUGIN_LAYER_FLAG_RESTYLE_KEEPS_TILES: mln_plugin_layer_flag = 16;
-pub const MLN_PLUGIN_LAYER_FLAG_CROSSFADES: mln_plugin_layer_flag = 32;
-pub const MLN_PLUGIN_LAYER_FLAG_FADES_TILES: mln_plugin_layer_flag = 64;
 
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -723,25 +720,17 @@ pub type mln_plugin_layer_tile_fade_ns_fn =
     Option<unsafe extern "C" fn(type_user_data: *mut c_void, evaluated: *const mln_plugin_evaluated_layer) -> u64>;
 pub type mln_plugin_layer_update_fn =
     Option<unsafe extern "C" fn(type_user_data: *mut c_void, instance: *mut c_void, cx: *mut mln_plugin_update_cx)>;
-pub type mln_plugin_layer_keeps_tile_fn = Option<
-    unsafe extern "C" fn(
-        type_user_data: *mut c_void,
-        instance: *mut c_void,
-        evaluated: *const mln_plugin_evaluated_layer,
-        tile_state: *mut c_void,
-    ) -> bool,
->;
-pub type mln_plugin_layer_create_tile_fn = Option<
+pub type mln_plugin_layer_create_tile_resources_fn = Option<
     unsafe extern "C" fn(
         type_user_data: *mut c_void,
         instance: *mut c_void,
         cx: *mut mln_plugin_tile_cx,
-        previous_tile_state: *mut c_void,
-        out_tile_state: *mut *mut c_void,
+        previous_tile_resources: *mut c_void,
+        out_tile_resources: *mut *mut c_void,
     ) -> mln_status,
 >;
-pub type mln_plugin_layer_destroy_tile_state_fn =
-    Option<unsafe extern "C" fn(type_user_data: *mut c_void, tile_state: *mut c_void)>;
+pub type mln_plugin_layer_destroy_tile_resources_fn =
+    Option<unsafe extern "C" fn(type_user_data: *mut c_void, tile_resources: *mut c_void)>;
 pub type mln_plugin_layer_prepare_fn = Option<
     unsafe extern "C" fn(
         type_user_data: *mut c_void,
@@ -750,17 +739,17 @@ pub type mln_plugin_layer_prepare_fn = Option<
         out_draws: *mut mln_plugin_draws,
     ),
 >;
-pub type mln_plugin_layer_build_bucket_fn = Option<
+pub type mln_plugin_layer_build_tile_geometry_fn = Option<
     unsafe extern "C" fn(
         type_user_data: *mut c_void,
-        cx: *mut mln_plugin_build_cx,
-        out_bucket: *mut mln_plugin_bucket_builder,
+        cx: *mut mln_plugin_tile_build_cx,
+        out_geometry: *mut mln_plugin_tile_geometry_builder,
     ) -> mln_status,
 >;
 pub type mln_plugin_layer_query_radius_fn = Option<
     unsafe extern "C" fn(
         type_user_data: *mut c_void,
-        bucket: *const mln_plugin_bucket,
+        geometry: *const mln_plugin_tile_geometry,
         evaluated: *const mln_plugin_evaluated_layer,
     ) -> f32,
 >;
@@ -949,11 +938,10 @@ pub struct mln_plugin_layer_vtable {
     pub evaluate: mln_plugin_layer_evaluate_fn,
     pub tile_fade_ns: mln_plugin_layer_tile_fade_ns_fn,
     pub update: mln_plugin_layer_update_fn,
-    pub keeps_tile: mln_plugin_layer_keeps_tile_fn,
-    pub create_tile: mln_plugin_layer_create_tile_fn,
-    pub destroy_tile_state: mln_plugin_layer_destroy_tile_state_fn,
+    pub create_tile_resources: mln_plugin_layer_create_tile_resources_fn,
+    pub destroy_tile_resources: mln_plugin_layer_destroy_tile_resources_fn,
     pub prepare: mln_plugin_layer_prepare_fn,
-    pub build_bucket: mln_plugin_layer_build_bucket_fn,
+    pub build_tile_geometry: mln_plugin_layer_build_tile_geometry_fn,
     pub query_radius: mln_plugin_layer_query_radius_fn,
     pub hit: mln_plugin_layer_hit_fn,
     pub hit_frame: mln_plugin_layer_hit_frame_fn,
@@ -965,10 +953,10 @@ pub struct mln_plugin_layer_vtable {
 pub struct mln_plugin_layer_type_desc {
     pub size: u32,
     pub name: mln_buffer_view,
-    pub source_kind: mln_plugin_layer_source_kind,
+    pub input: mln_plugin_layer_input,
     pub tile_order: mln_plugin_tile_order,
     pub terrain_mode: mln_plugin_terrain_mode,
-    pub flags: mln_plugin_layer_flags,
+    pub is_volume: bool,
     pub properties: *const mln_plugin_property_desc,
     pub property_count: usize,
     pub vtable: *const mln_plugin_layer_vtable,
@@ -1270,10 +1258,44 @@ pub const MLN_PLUGIN_TILE_TIMES_EXPIRES: mln_plugin_tile_times_field = 1 << 1;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_plugin_tile_times {
-    pub size: u32,
     pub fields: mln_plugin_tile_times_fields,
     pub modified_unix_ms: i64,
     pub expires_unix_ms: i64,
+}
+
+pub type mln_plugin_geometry_source_option_field = u32;
+pub type mln_plugin_geometry_source_option_fields = u32;
+pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER: mln_plugin_geometry_source_option_field = 1 << 0;
+pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE: mln_plugin_geometry_source_option_field = 1 << 1;
+pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP: mln_plugin_geometry_source_option_field = 1 << 2;
+pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP: mln_plugin_geometry_source_option_field = 1 << 3;
+
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_geometry_source_options {
+    pub fields: mln_plugin_geometry_source_option_fields,
+    pub buffer: u32,
+    pub tolerance: f64,
+    pub clip: bool,
+    pub wrap: bool,
+}
+
+pub type mln_plugin_raster_dem_source_option_field = u32;
+pub type mln_plugin_raster_dem_source_option_fields = u32;
+pub const MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING: mln_plugin_raster_dem_source_option_field = 1 << 0;
+
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_raster_dem_source_options {
+    pub fields: mln_plugin_raster_dem_source_option_fields,
+    pub encoding: mln_style_raster_dem_encoding,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_plugin_source_kind_options {
+    pub geometry: mln_plugin_geometry_source_options,
+    pub raster_dem: mln_plugin_raster_dem_source_options,
 }
 
 pub type mln_plugin_source_type_option_field = u32;
@@ -1284,32 +1306,23 @@ pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE: mln_plugin_source_type_option
 pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME: mln_plugin_source_type_option_field = 1 << 3;
 pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS: mln_plugin_source_type_option_field = 1 << 4;
 pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_ATTRIBUTION: mln_plugin_source_type_option_field = 1 << 5;
-pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_DEM_ENCODING: mln_plugin_source_type_option_field = 1 << 6;
-pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL: mln_plugin_source_type_option_field = 1 << 7;
-pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_BUFFER: mln_plugin_source_type_option_field = 1 << 8;
-pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_TOLERANCE: mln_plugin_source_type_option_field = 1 << 9;
-pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_CLIP: mln_plugin_source_type_option_field = 1 << 10;
-pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_WRAP: mln_plugin_source_type_option_field = 1 << 11;
+pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL: mln_plugin_source_type_option_field = 1 << 6;
 
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
+#[derive(Copy, Clone)]
 pub struct mln_plugin_source_type_options {
     pub size: u32,
     pub fields: mln_plugin_source_type_option_fields,
     pub name: mln_buffer_view,
-    pub layer_kind: mln_plugin_source_kind,
+    pub kind: mln_plugin_source_kind,
+    pub kind_options: mln_plugin_source_kind_options,
     pub min_zoom: f64,
     pub max_zoom: f64,
     pub tile_size: u32,
     pub scheme: mln_plugin_tile_scheme,
     pub bounds: mln_lat_lng_bounds,
     pub attribution: mln_buffer_view,
-    pub dem_encoding: mln_style_raster_dem_encoding,
     pub fetches_optional: bool,
-    pub buffer: u32,
-    pub tolerance: f64,
-    pub clip: bool,
-    pub wrap: bool,
 }
 
 #[repr(C)]
@@ -1347,6 +1360,55 @@ pub struct mln_plugin_source_handler {
     pub user_data: *mut c_void,
     pub release_user_data: mln_user_data_release,
     pub queue: mln_delivery_queue,
+}
+
+pub type mln_plugin_tile_response_kind = u32;
+pub const MLN_PLUGIN_TILE_RESPONSE_GEOJSON: mln_plugin_tile_response_kind = 1;
+pub const MLN_PLUGIN_TILE_RESPONSE_MVT: mln_plugin_tile_response_kind = 2;
+pub const MLN_PLUGIN_TILE_RESPONSE_MLT: mln_plugin_tile_response_kind = 3;
+pub const MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE: mln_plugin_tile_response_kind = 4;
+pub const MLN_PLUGIN_TILE_RESPONSE_EMPTY: mln_plugin_tile_response_kind = 5;
+pub const MLN_PLUGIN_TILE_RESPONSE_MISSING: mln_plugin_tile_response_kind = 6;
+pub const MLN_PLUGIN_TILE_RESPONSE_ERROR: mln_plugin_tile_response_kind = 7;
+
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_tile_json {
+    pub json: mln_buffer_view,
+    pub times: mln_plugin_tile_times,
+}
+
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_tile_bytes {
+    pub bytes: mln_buffer_view,
+    pub times: mln_plugin_tile_times,
+}
+
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_tile_error {
+    pub message: mln_buffer_view,
+    pub retrying: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_plugin_tile_response_data {
+    pub geojson: mln_plugin_tile_json,
+    pub mvt: mln_plugin_tile_bytes,
+    pub mlt: mln_plugin_tile_bytes,
+    pub encoded_image: mln_plugin_tile_bytes,
+    pub empty: mln_plugin_tile_times,
+    pub error: mln_plugin_tile_error,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_plugin_tile_response {
+    pub size: u32,
+    pub kind: mln_plugin_tile_response_kind,
+    pub data: mln_plugin_tile_response_data,
 }
 
 // ---------------------------------------------------------------------------
@@ -1490,11 +1552,11 @@ unsafe extern "C" {
     pub fn mln_plugin_prepare_cx_projection_variant(cx: *const mln_plugin_prepare_cx) -> mln_plugin_projection_variant;
     pub fn mln_plugin_prepare_cx_tile_count(cx: *const mln_plugin_prepare_cx) -> usize;
     pub fn mln_plugin_prepare_cx_tile(cx: *const mln_plugin_prepare_cx, index: usize) -> *const mln_plugin_tile;
-    pub fn mln_plugin_prepare_cx_tile_state(cx: *const mln_plugin_prepare_cx, tile_id: mln_tile_id) -> *mut c_void;
+    pub fn mln_plugin_prepare_cx_tile_resources(cx: *const mln_plugin_prepare_cx, tile_id: mln_tile_id) -> *mut c_void;
     pub fn mln_plugin_prepare_cx_take_tile_changes(
         cx: *mut mln_plugin_prepare_cx,
         tile_id: mln_tile_id,
-    ) -> mln_plugin_bucket_change_flags;
+    ) -> mln_plugin_tile_change_flags;
     pub fn mln_plugin_prepare_cx_picked_tile_count(cx: *const mln_plugin_prepare_cx) -> usize;
     pub fn mln_plugin_prepare_cx_picked_tile(
         cx: *const mln_plugin_prepare_cx,
@@ -1506,17 +1568,17 @@ unsafe extern "C" {
         name: mln_buffer_view,
     ) -> *mut mln_plugin_texture;
 
-    // plugin_layer.h: tile & bucket
+    // plugin_layer.h: tile & tile geometry
     pub fn mln_plugin_tile_id(tile: *const mln_plugin_tile, out_tile_id: *mut mln_tile_id) -> mln_status;
     pub fn mln_plugin_tile_draw_id(tile: *const mln_plugin_tile, out_tile_id: *mut mln_tile_id) -> mln_status;
     pub fn mln_plugin_tile_render_passes(tile: *const mln_plugin_tile) -> mln_plugin_render_pass_flags;
     pub fn mln_plugin_tile_has_data_for_pass(tile: *const mln_plugin_tile, pass: mln_plugin_render_pass_flag) -> bool;
-    pub fn mln_plugin_tile_bucket(tile: *const mln_plugin_tile) -> *const mln_plugin_bucket;
-    pub fn mln_plugin_tile_bucket_vertices(
+    pub fn mln_plugin_tile_geometry_data(tile: *const mln_plugin_tile) -> *const mln_plugin_tile_geometry;
+    pub fn mln_plugin_tile_geometry_vertices(
         tile: *const mln_plugin_tile,
         stream_index: usize,
     ) -> *mut mln_plugin_vertex_buffer;
-    pub fn mln_plugin_tile_bucket_indexes(
+    pub fn mln_plugin_tile_geometry_indexes(
         tile: *const mln_plugin_tile,
         stream_index: usize,
     ) -> *mut mln_plugin_index_buffer;
@@ -1530,79 +1592,156 @@ unsafe extern "C" {
         out_info: *mut mln_plugin_raster_tile_info,
     ) -> mln_status;
     pub fn mln_plugin_tile_pixels_to_tile_units(tile_id: mln_tile_id, pixel_value: f32, zoom: f32) -> f32;
-    pub fn mln_plugin_bucket_vertex_stream_count(bucket: *const mln_plugin_bucket) -> usize;
-    pub fn mln_plugin_bucket_vertex_count(bucket: *const mln_plugin_bucket, stream_index: usize) -> usize;
-    pub fn mln_plugin_bucket_vertex_stride(bucket: *const mln_plugin_bucket, stream_index: usize) -> u32;
-    pub fn mln_plugin_bucket_index_stream_count(bucket: *const mln_plugin_bucket) -> usize;
-    pub fn mln_plugin_bucket_index_count(bucket: *const mln_plugin_bucket, stream_index: usize) -> usize;
-    pub fn mln_plugin_bucket_draw_ranges(
-        bucket: *const mln_plugin_bucket,
+    pub fn mln_plugin_tile_geometry_vertex_stream_count(geometry: *const mln_plugin_tile_geometry) -> usize;
+    pub fn mln_plugin_tile_geometry_vertex_count(
+        geometry: *const mln_plugin_tile_geometry,
+        stream_index: usize,
+    ) -> usize;
+    pub fn mln_plugin_tile_geometry_vertex_stride(
+        geometry: *const mln_plugin_tile_geometry,
+        stream_index: usize,
+    ) -> u32;
+    pub fn mln_plugin_tile_geometry_index_stream_count(geometry: *const mln_plugin_tile_geometry) -> usize;
+    pub fn mln_plugin_tile_geometry_index_count(
+        geometry: *const mln_plugin_tile_geometry,
+        stream_index: usize,
+    ) -> usize;
+    pub fn mln_plugin_tile_geometry_draw_ranges(
+        geometry: *const mln_plugin_tile_geometry,
         out_ranges: *mut *const mln_plugin_draw_range,
         out_count: *mut usize,
     ) -> mln_status;
-    pub fn mln_plugin_bucket_metadata(bucket: *const mln_plugin_bucket, out_bytes: *mut mln_buffer_view) -> mln_status;
-    pub fn mln_plugin_bucket_max_elevation(bucket: *const mln_plugin_bucket) -> f32;
-    pub fn mln_plugin_bucket_binder_interpolation_factor(
-        bucket: *const mln_plugin_bucket,
+    pub fn mln_plugin_tile_geometry_metadata(
+        geometry: *const mln_plugin_tile_geometry,
+        out_bytes: *mut mln_buffer_view,
+    ) -> mln_status;
+    pub fn mln_plugin_tile_geometry_max_elevation(geometry: *const mln_plugin_tile_geometry) -> f32;
+    pub fn mln_plugin_tile_geometry_binder_interpolation_factor(
+        geometry: *const mln_plugin_tile_geometry,
         layer_id: mln_buffer_view,
         paint_slot: u32,
         zoom: f32,
     ) -> f32;
-    pub fn mln_plugin_bucket_binder_statistics_max_f32(
-        bucket: *const mln_plugin_bucket,
+    pub fn mln_plugin_tile_geometry_binder_statistics_max_f32(
+        geometry: *const mln_plugin_tile_geometry,
         layer_id: mln_buffer_view,
         paint_slot: u32,
         out_has_max: *mut bool,
         out_max: *mut f32,
     ) -> mln_status;
 
-    // plugin_layer.h: tile-worker build_cx & bucket_builder
-    pub fn mln_plugin_build_cx_tile_id(cx: *const mln_plugin_build_cx, out_tile_id: *mut mln_tile_id) -> mln_status;
-    pub fn mln_plugin_build_cx_mode(cx: *const mln_plugin_build_cx) -> mln_map_mode;
-    pub fn mln_plugin_build_cx_pixel_ratio(cx: *const mln_plugin_build_cx) -> f32;
-    pub fn mln_plugin_build_cx_first_load(cx: *const mln_plugin_build_cx) -> bool;
-    pub fn mln_plugin_build_cx_layer_count(cx: *const mln_plugin_build_cx) -> usize;
-    pub fn mln_plugin_build_cx_layer(cx: *const mln_plugin_build_cx, index: usize)
-    -> *const mln_plugin_evaluated_layer;
-    pub fn mln_plugin_build_cx_feature_count(cx: *const mln_plugin_build_cx) -> usize;
-    pub fn mln_plugin_build_cx_load_feature(
-        cx: *mut mln_plugin_build_cx,
+    // plugin_layer.h: tile-worker tile_build_cx & tile_geometry_builder
+    pub fn mln_plugin_tile_build_cx_tile_id(
+        cx: *const mln_plugin_tile_build_cx,
+        out_tile_id: *mut mln_tile_id,
+    ) -> mln_status;
+    pub fn mln_plugin_tile_build_cx_zoom(cx: *const mln_plugin_tile_build_cx) -> f64;
+    pub fn mln_plugin_tile_build_cx_mode(cx: *const mln_plugin_tile_build_cx) -> mln_map_mode;
+    pub fn mln_plugin_tile_build_cx_pixel_ratio(cx: *const mln_plugin_tile_build_cx) -> f32;
+    pub fn mln_plugin_tile_build_cx_first_load(cx: *const mln_plugin_tile_build_cx) -> bool;
+    pub fn mln_plugin_tile_build_cx_layer_count(cx: *const mln_plugin_tile_build_cx) -> usize;
+    pub fn mln_plugin_tile_build_cx_layer(
+        cx: *const mln_plugin_tile_build_cx,
+        index: usize,
+    ) -> *const mln_plugin_evaluated_layer;
+    pub fn mln_plugin_tile_build_cx_eval_layout_f32(
+        cx: *const mln_plugin_tile_build_cx,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+        out_value: *mut f32,
+    ) -> mln_status;
+    pub fn mln_plugin_tile_build_cx_eval_layout_bool(
+        cx: *const mln_plugin_tile_build_cx,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+        out_value: *mut bool,
+    ) -> mln_status;
+    pub fn mln_plugin_tile_build_cx_eval_layout_color(
+        cx: *const mln_plugin_tile_build_cx,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+        out_value: *mut mln_plugin_color,
+    ) -> mln_status;
+    pub fn mln_plugin_tile_build_cx_eval_layout_vec2(
+        cx: *const mln_plugin_tile_build_cx,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+        out_value: *mut mln_plugin_vec2,
+    ) -> mln_status;
+    pub fn mln_plugin_tile_build_cx_eval_layout_lat_lng(
+        cx: *const mln_plugin_tile_build_cx,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+        out_value: *mut mln_lat_lng,
+    ) -> mln_status;
+    pub fn mln_plugin_tile_build_cx_eval_layout_rotation(
+        cx: *const mln_plugin_tile_build_cx,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+        out_degrees: *mut f32,
+    ) -> mln_status;
+    pub fn mln_plugin_tile_build_cx_eval_layout_string(
+        cx: *mut mln_plugin_tile_build_cx,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+        out_value: *mut mln_buffer_view,
+    ) -> mln_status;
+    pub fn mln_plugin_tile_build_cx_eval_layout_enum(
+        cx: *const mln_plugin_tile_build_cx,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+        out_index: *mut u32,
+    ) -> mln_status;
+    pub fn mln_plugin_tile_build_cx_feature_count(cx: *const mln_plugin_tile_build_cx) -> usize;
+    pub fn mln_plugin_tile_build_cx_load_feature(
+        cx: *mut mln_plugin_tile_build_cx,
         selected_index: usize,
         out_feature_index: *mut usize,
         out_type: *mut mln_plugin_feature_type,
         out_ring_count: *mut usize,
     ) -> mln_status;
-    pub fn mln_plugin_build_cx_feature_ring(
-        cx: *const mln_plugin_build_cx,
+    pub fn mln_plugin_tile_build_cx_feature_ring(
+        cx: *const mln_plugin_tile_build_cx,
         ring_index: usize,
         out_points: *mut *const mln_plugin_point_i16,
         out_point_count: *mut usize,
     ) -> mln_status;
-    pub fn mln_plugin_build_cx_populate_binders(cx: *mut mln_plugin_build_cx, vertex_count: usize) -> mln_status;
-    pub fn mln_plugin_build_cx_index_current_feature(cx: *mut mln_plugin_build_cx) -> mln_status;
-    pub fn mln_plugin_bucket_builder_add_vertices(
-        builder: *mut mln_plugin_bucket_builder,
+    pub fn mln_plugin_tile_build_cx_populate_binders(
+        cx: *mut mln_plugin_tile_build_cx,
+        vertex_count: usize,
+    ) -> mln_status;
+    pub fn mln_plugin_tile_build_cx_index_current_feature(cx: *mut mln_plugin_tile_build_cx) -> mln_status;
+    pub fn mln_plugin_tile_geometry_builder_add_vertices(
+        builder: *mut mln_plugin_tile_geometry_builder,
         bytes: mln_buffer_view,
         vertex_count: usize,
         stride: u32,
         out_stream_index: *mut usize,
     ) -> mln_status;
-    pub fn mln_plugin_bucket_builder_add_indexes(
-        builder: *mut mln_plugin_bucket_builder,
+    pub fn mln_plugin_tile_geometry_builder_add_indexes(
+        builder: *mut mln_plugin_tile_geometry_builder,
         indexes: *const u16,
         index_count: usize,
         out_stream_index: *mut usize,
     ) -> mln_status;
-    pub fn mln_plugin_bucket_builder_add_draw_range(
-        builder: *mut mln_plugin_bucket_builder,
+    pub fn mln_plugin_tile_geometry_builder_add_draw_range(
+        builder: *mut mln_plugin_tile_geometry_builder,
         range: mln_plugin_draw_range,
     ) -> mln_status;
-    pub fn mln_plugin_bucket_builder_set_metadata(
-        builder: *mut mln_plugin_bucket_builder,
+    pub fn mln_plugin_tile_geometry_builder_set_metadata(
+        builder: *mut mln_plugin_tile_geometry_builder,
         bytes: mln_buffer_view,
     ) -> mln_status;
-    pub fn mln_plugin_bucket_builder_set_max_elevation(
-        builder: *mut mln_plugin_bucket_builder,
+    pub fn mln_plugin_tile_geometry_builder_set_max_elevation(
+        builder: *mut mln_plugin_tile_geometry_builder,
         max_elevation: f32,
     ) -> mln_status;
 
@@ -1920,43 +2059,9 @@ unsafe extern "C" {
         handler: *const mln_plugin_source_handler,
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
-    pub fn mln_tile_request_deliver_geojson(
+    pub fn mln_tile_request_deliver(
         request: mln_tile_request,
-        json: mln_buffer_view,
-        times: *const mln_plugin_tile_times,
-        out_diagnostic: *mut mln_diagnostic,
-    ) -> mln_status;
-    pub fn mln_tile_request_deliver_mvt(
-        request: mln_tile_request,
-        bytes: mln_buffer_view,
-        times: *const mln_plugin_tile_times,
-        out_diagnostic: *mut mln_diagnostic,
-    ) -> mln_status;
-    pub fn mln_tile_request_deliver_mlt(
-        request: mln_tile_request,
-        bytes: mln_buffer_view,
-        times: *const mln_plugin_tile_times,
-        out_diagnostic: *mut mln_diagnostic,
-    ) -> mln_status;
-    pub fn mln_tile_request_deliver_encoded_image(
-        request: mln_tile_request,
-        bytes: mln_buffer_view,
-        times: *const mln_plugin_tile_times,
-        out_diagnostic: *mut mln_diagnostic,
-    ) -> mln_status;
-    pub fn mln_tile_request_deliver_empty(
-        request: mln_tile_request,
-        times: *const mln_plugin_tile_times,
-        out_diagnostic: *mut mln_diagnostic,
-    ) -> mln_status;
-    pub fn mln_tile_request_deliver_missing(
-        request: mln_tile_request,
-        out_diagnostic: *mut mln_diagnostic,
-    ) -> mln_status;
-    pub fn mln_tile_request_fail(
-        request: mln_tile_request,
-        message: mln_buffer_view,
-        retrying: bool,
+        response: *const mln_plugin_tile_response,
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
     pub fn mln_tile_request_release(request: mln_tile_request);

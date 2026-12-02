@@ -12,13 +12,13 @@ use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use mln_plugin::{
-    Alignment, AttributeDesc, AttributeFormat, BlockDesc, BlockMember, BlockMemberType, Bucket, BucketBuilder,
-    BufferDesc, BufferKind, BuildCx, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange, Draws,
-    EvaluateCx, EvaluatedLayer, Evaluation, Frame, GlslEsSource, GlslSource, GroundHeights, Hit, HitCx, LayerDesc,
-    LayerFlags, LayerInstance, LayerPlugin, MapMode, Mesh, MeshDesc, MslSource, PointI16, PrepareCx, Program,
-    ProgramDesc, ProjectionMode, ProjectionUbo, PropertyDefault, PropertyDesc, RegistryBuilder, RenderPasses, Result,
-    ShaderStages, SourceKind, TerrainMode, TextureDesc, TextureRead, TileCx, TileId, TileOrder, TileTransform,
-    Variants, Vec2, VertexAttribute, VertexBinding, WgslSource,
+    Alignment, AttributeDesc, AttributeFormat, BlockDesc, BlockMember, BlockMemberType, BufferDesc, BufferKind, Color,
+    ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange, Draws, EvaluateCx, EvaluatedLayer, Evaluation, Frame,
+    GlslEsSource, GlslSource, GroundHeights, Hit, HitCx, LayerDesc, LayerInput, LayerInstance, LayerPlugin, MapMode,
+    Mesh, MeshDesc, MslSource, PointI16, PrepareCx, Program, ProgramDesc, ProjectionMode, ProjectionUbo,
+    PropertyDefault, PropertyDesc, RegistryBuilder, RenderPasses, Result, ShaderStages, TerrainMode, TextureDesc,
+    TextureRead, TileBuildCx, TileCx, TileGeometry, TileGeometryBuilder, TileId, TileOrder, TileTransform, Variants,
+    Vec2, VertexAttribute, VertexBinding, WgslSource,
 };
 
 // ---------------------------------------------------------------------------
@@ -264,7 +264,7 @@ struct NgonInstance {
     ground_depth_slot: u32,
 }
 
-struct NgonTileState {
+struct NgonTileResources {
     mesh: Mesh,
     ground_heights: GroundHeights,
 }
@@ -285,7 +285,7 @@ fn decode_centers(metadata: &[u8]) -> Vec<PointI16> {
 fn ngon_uniforms(
     evaluated: EvaluatedLayer<'_>,
     tile_id: TileId,
-    bucket: Bucket<'_>,
+    geometry: TileGeometry<'_>,
     frame: Frame<'_>,
 ) -> Result<(NgonDrawableUbo, ProjectionUbo)> {
     let view = frame.view();
@@ -303,15 +303,15 @@ fn ngon_uniforms(
     let draw = NgonDrawableUbo {
         matrix: projection.fallback_matrix,
         extrude_scale: if pitch_with_map { [pixels_to_tile_units; 2] } else { frame_info.pixels_to_gl_units },
-        radius_t: bucket.binder_interpolation_factor(layer_id, SLOT_RADIUS, zoom),
-        corners_t: bucket.binder_interpolation_factor(layer_id, SLOT_CORNERS, zoom),
-        rotate_t: bucket.binder_interpolation_factor(layer_id, SLOT_ROTATE, zoom),
-        color_t: bucket.binder_interpolation_factor(layer_id, SLOT_COLOR, zoom),
-        blur_t: bucket.binder_interpolation_factor(layer_id, SLOT_BLUR, zoom),
-        opacity_t: bucket.binder_interpolation_factor(layer_id, SLOT_OPACITY, zoom),
-        stroke_width_t: bucket.binder_interpolation_factor(layer_id, SLOT_STROKE_WIDTH, zoom),
-        stroke_color_t: bucket.binder_interpolation_factor(layer_id, SLOT_STROKE_COLOR, zoom),
-        stroke_opacity_t: bucket.binder_interpolation_factor(layer_id, SLOT_STROKE_OPACITY, zoom),
+        radius_t: geometry.binder_interpolation_factor(layer_id, SLOT_RADIUS, zoom),
+        corners_t: geometry.binder_interpolation_factor(layer_id, SLOT_CORNERS, zoom),
+        rotate_t: geometry.binder_interpolation_factor(layer_id, SLOT_ROTATE, zoom),
+        color_t: geometry.binder_interpolation_factor(layer_id, SLOT_COLOR, zoom),
+        blur_t: geometry.binder_interpolation_factor(layer_id, SLOT_BLUR, zoom),
+        opacity_t: geometry.binder_interpolation_factor(layer_id, SLOT_OPACITY, zoom),
+        stroke_width_t: geometry.binder_interpolation_factor(layer_id, SLOT_STROKE_WIDTH, zoom),
+        stroke_color_t: geometry.binder_interpolation_factor(layer_id, SLOT_STROKE_COLOR, zoom),
+        stroke_opacity_t: geometry.binder_interpolation_factor(layer_id, SLOT_STROKE_OPACITY, zoom),
         globe_extrude_scale: view.globe_extrude_scale(tile_id),
     };
     Ok((draw, projection))
@@ -346,10 +346,10 @@ impl LayerPlugin for NgonPlugin {
     fn desc(&self) -> LayerDesc<'_> {
         LayerDesc {
             name: "org.maplibre.ngon",
-            source_kind: SourceKind::Geometry,
+            input: LayerInput::GeometryTiles,
             tile_order: TileOrder::ById,
             terrain_mode: TerrainMode::StandsHidingBehindGround,
-            flags: LayerFlags::FROM_JSON,
+            is_volume: false,
             properties: NGON_PROPERTIES,
         }
     }
@@ -358,7 +358,7 @@ impl LayerPlugin for NgonPlugin {
         Ok(NgonInstance { program: Arc::clone(&self.program), ground_depth_slot: self.ground_depth_slot })
     }
 
-    fn build_bucket(&self, cx: &mut BuildCx<'_>, out: &mut BucketBuilder<'_>) -> Result<()> {
+    fn build_tile_geometry(&self, cx: &mut TileBuildCx<'_>, out: &mut TileGeometryBuilder<'_>) -> Result<()> {
         let all = cx.mode() == MapMode::Tile;
         let in_tile = |p: PointI16| (0..EXTENT).contains(&i32::from(p.x)) && (0..EXTENT).contains(&i32::from(p.y));
         let mut vertices: Vec<[i16; 2]> = Vec::new();
@@ -409,15 +409,15 @@ impl LayerPlugin for NgonPlugin {
         Ok(())
     }
 
-    fn query_radius(&self, bucket: Bucket<'_>, evaluated: EvaluatedLayer<'_>) -> f32 {
+    fn query_radius(&self, geometry: TileGeometry<'_>, evaluated: EvaluatedLayer<'_>) -> f32 {
         let layer_id = evaluated.id();
-        let radius = bucket
+        let radius = geometry
             .binder_statistics_max_f32(layer_id, SLOT_RADIUS)
             .or_else(|| {
                 evaluated.paint_is_constant(SLOT_RADIUS).then(|| evaluated.paint_f32(SLOT_RADIUS).ok()).flatten()
             })
             .unwrap_or(5.0);
-        let stroke = bucket
+        let stroke = geometry
             .binder_statistics_max_f32(layer_id, SLOT_STROKE_WIDTH)
             .or_else(|| {
                 evaluated
@@ -432,7 +432,7 @@ impl LayerPlugin for NgonPlugin {
 }
 
 impl LayerInstance for NgonInstance {
-    type TileState = NgonTileState;
+    type TileResources = NgonTileResources;
 
     fn evaluate(&mut self, cx: EvaluateCx<'_>) -> Evaluation {
         let evaluated = cx.evaluated();
@@ -449,27 +449,27 @@ impl LayerInstance for NgonInstance {
         }
     }
 
-    fn create_tile(
+    fn create_tile_resources(
         &mut self,
         cx: &mut TileCx<'_>,
-        _previous: Option<&mut Self::TileState>,
-    ) -> Result<Option<Self::TileState>> {
+        _previous: Option<&mut Self::TileResources>,
+    ) -> Result<Option<Self::TileResources>> {
         let tile = cx.tile();
         if !tile.has_data_for_pass(RenderPasses::TRANSLUCENT) {
             return Ok(None);
         }
-        let Some(bucket) = tile.bucket() else {
+        let Some(geometry) = tile.geometry() else {
             return Ok(None);
         };
-        let vertex_count = bucket.vertex_count(0);
-        let index_count = bucket.index_count(0);
+        let vertex_count = geometry.vertex_count(0);
+        let index_count = geometry.index_count(0);
         if vertex_count == 0 || index_count == 0 {
             return Ok(None);
         }
-        let Some(vertices) = tile.bucket_vertices(0) else {
+        let Some(vertices) = tile.geometry_vertices(0) else {
             return Ok(None);
         };
-        let Some(indexes) = tile.bucket_indexes(0) else {
+        let Some(indexes) = tile.geometry_indexes(0) else {
             return Ok(None);
         };
         let evaluated = cx.evaluated();
@@ -495,13 +495,13 @@ impl LayerInstance for NgonInstance {
             vertex_count,
             instance_bindings: &[],
             indexes: Some(&indexes),
-            ranges: bucket.draw_ranges(),
+            ranges: geometry.draw_ranges(),
             textures: &[],
         })?;
-        Ok(Some(NgonTileState { mesh, ground_heights: GroundHeights::new() }))
+        Ok(Some(NgonTileResources { mesh, ground_heights: GroundHeights::new() }))
     }
 
-    fn prepare(&mut self, cx: &mut PrepareCx<'_, Self::TileState>, draws: &mut Draws<'_>) {
+    fn prepare(&mut self, cx: &mut PrepareCx<'_, Self::TileResources>, draws: &mut Draws<'_>) {
         let evaluated = cx.evaluated();
         let frame = cx.frame();
         let ground_depth = frame.ground_depth_texture();
@@ -515,26 +515,26 @@ impl LayerInstance for NgonInstance {
             if !tile.has_data_for_pass(RenderPasses::TRANSLUCENT) {
                 continue;
             }
-            let Some(bucket) = tile.bucket() else {
+            let Some(geometry) = tile.geometry() else {
                 continue;
             };
             let tile_id = tile.id();
             let draw_id = tile.draw_id();
             let changes = cx.take_tile_changes(tile_id);
-            let (Some(state), mut res) = cx.tile_state_and_resources(tile_id) else {
+            let (Some(tile_res), mut res) = cx.tile_resources_and_allocator(tile_id) else {
                 continue;
             };
             if changes.paint()
                 && let Some(paint) = tile.paint_attributes(&mut res, evaluated)
             {
-                let _ = state.mesh.set_paint(&mut res, &paint);
+                let _ = tile_res.mesh.set_paint(&mut res, &paint);
             }
-            let centers = decode_centers(bucket.metadata());
-            let _ = state.ground_heights.apply(&state.mesh, &mut res, frame, draw_id, "ground_height", &centers);
-            let _ = state.mesh.set_texture(&mut res, self.ground_depth_slot, ground_depth.as_ref());
-            if let Ok((draw_ubo, projection)) = ngon_uniforms(evaluated, draw_id, bucket, frame) {
+            let centers = decode_centers(geometry.metadata());
+            let _ = tile_res.ground_heights.apply(&tile_res.mesh, &mut res, frame, draw_id, "ground_height", &centers);
+            let _ = tile_res.mesh.set_texture(&mut res, self.ground_depth_slot, ground_depth.as_ref());
+            if let Ok((draw_ubo, projection)) = ngon_uniforms(evaluated, draw_id, geometry, frame) {
                 let _ = main.push_at(
-                    &state.mesh,
+                    &tile_res.mesh,
                     tile_id,
                     &projection,
                     DrawOptions::default(),

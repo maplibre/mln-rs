@@ -9,9 +9,9 @@ use std::sync::{Arc, mpsc};
 
 use common::CMapHost;
 use mln_plugin::{
-    AfterGpu, Draws, EvaluateCx, EvaluatedLayer, Evaluation, GpuEnd, LayerDesc, LayerFlags, LayerInstance, LayerPlugin,
+    AfterGpu, Draws, EvaluateCx, EvaluatedLayer, Evaluation, GpuEnd, LayerDesc, LayerInput, LayerInstance, LayerPlugin,
     LendAt, LendEncoder, LendParameters, LendPass, LendStage, PrepareCx, RegistryBuilder, RenderBackend, RenderPasses,
-    Result, SourceKind, TerrainMode, TileOrder,
+    Result, TerrainMode, TileOrder,
 };
 
 #[derive(Debug)]
@@ -99,10 +99,10 @@ impl LayerPlugin for LendTestPlugin {
     fn desc(&self) -> LayerDesc<'_> {
         LayerDesc {
             name: "org.maplibre.test-lend-layer",
-            source_kind: SourceKind::None,
+            input: LayerInput::Frame,
             tile_order: TileOrder::ById,
             terrain_mode: TerrainMode::Flat,
-            flags: LayerFlags::FROM_JSON,
+            is_volume: false,
             properties: &[],
         }
     }
@@ -118,13 +118,13 @@ impl LayerPlugin for LendTestPlugin {
 }
 
 impl LayerInstance for LendTestInstance {
-    type TileState = ();
+    type TileResources = ();
 
     fn evaluate(&mut self, _cx: EvaluateCx<'_>) -> Evaluation {
         Evaluation::passes(RenderPasses::TRANSLUCENT)
     }
 
-    fn prepare(&mut self, _cx: &mut PrepareCx<'_, Self::TileState>, draws: &mut Draws<'_>) {
+    fn prepare(&mut self, _cx: &mut PrepareCx<'_, Self::TileResources>, draws: &mut Draws<'_>) {
         draws.lend(LendAt::BeforePasses).expect("draws.lend(BeforePasses)");
         draws.lend(LendAt::Pass).expect("draws.lend(Pass)");
     }

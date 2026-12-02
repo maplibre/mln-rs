@@ -19,11 +19,11 @@ pub mod types;
 
 pub use error::{Error, Result, Status};
 pub use layer::{
-    AfterGpu, AfterGpuRef, Bucket, BucketBuilder, BuildCx, Composite, DrawGroup, Draws, EvaluateCx, EvaluatedLayer,
-    Evaluation, Frame, FrameQueryCx, GroundHeights, Hit, HitCx, HitInfo, IndexBuffer, LayerBlend, LayerDesc,
-    LayerFlags, LayerInstance, LayerPlugin, LendEncoder, LendParameters, LendPass, LendStage, LoadedFeatureInfo, Mesh,
-    MeshDesc, PaintAttributes, PrepareCx, PropertyDefault, PropertyDesc, PropertyScope, RasterTileInfo, Resources,
-    Target, Texture, Tile, TileCx, UpdateCx, VertexAttribute, VertexBinding, VertexBuffer, View,
+    AfterGpu, AfterGpuRef, Composite, DrawGroup, Draws, EvaluateCx, EvaluatedLayer, Evaluation, Frame, FrameQueryCx,
+    GroundHeights, Hit, HitCx, HitInfo, IndexBuffer, LayerBlend, LayerDesc, LayerInstance, LayerPlugin, LendEncoder,
+    LendParameters, LendPass, LendStage, LoadedFeatureInfo, Mesh, MeshDesc, PaintAttributes, PrepareCx,
+    PropertyDefault, PropertyDesc, PropertyScope, RasterTileInfo, Resources, Target, Texture, Tile, TileBuildCx,
+    TileCx, TileGeometry, TileGeometryBuilder, UpdateCx, VertexAttribute, VertexBinding, VertexBuffer, View,
 };
 pub use program::{
     AttributeDesc, AttributeFormat, BlockDesc, BlockMember, BlockMemberType, BufferDesc, BufferKind,
@@ -32,14 +32,15 @@ pub use program::{
 };
 pub use registry::{Registry, RegistryBuilder};
 pub use source::{
-    SourcePlugin, SourceTypeOptions, TileCancelInfo, TileFetchInfo, TileRequest, clear_source_tiles,
-    clear_source_tiles_with_completion, invalidate_source_region, invalidate_source_region_with_completion,
-    invalidate_source_tile, invalidate_source_tile_with_completion,
+    GeometrySourceOptions, RasterDemSourceOptions, SourceKindOptions, SourcePlugin, SourceTypeOptions, TileCancelInfo,
+    TileFetchInfo, TileRequest, TileResponse, clear_source_tiles, clear_source_tiles_with_completion,
+    invalidate_source_region, invalidate_source_region_with_completion, invalidate_source_tile,
+    invalidate_source_tile_with_completion,
 };
 pub use types::{
-    Alignment, BucketChanges, CanonicalTileId, Color, ColorMode, CullFaceMode, CullFaceSide, CullFaceWinding,
-    DepthMode, DrawMode, DrawOptions, DrawRange, FeatureType, FrameInfo, GpuEnd, LatLng, LatLngBounds, LendAt, MapMode,
-    PluginSourceKind, PointI16, ProjectedPoint, ProjectionUbo, ProjectionVariant, RasterEncoding, RenderBackend,
-    RenderPasses, SamplerState, ScreenPoint, SourceKind, TerrainMode, TextureChannelType, TextureFilter, TextureFormat,
-    TextureWrap, TileId, TileNecessity, TileOrder, TileScheme, TileTimes, TileTransform, Vec2, ViewInfo,
+    Alignment, CanonicalTileId, Color, ColorMode, CullFaceMode, CullFaceSide, CullFaceWinding, DepthMode, DrawMode,
+    DrawOptions, DrawRange, FeatureType, FrameInfo, GpuEnd, LatLng, LatLngBounds, LayerInput, LendAt, MapMode,
+    PointI16, ProjectedPoint, ProjectionUbo, ProjectionVariant, RasterEncoding, RenderBackend, RenderPasses,
+    SamplerState, ScreenPoint, TerrainMode, TextureChannelType, TextureFilter, TextureFormat, TextureWrap, TileChanges,
+    TileId, TileNecessity, TileOrder, TileScheme, TileTimes, TileTransform, Vec2, ViewInfo,
 };

@@ -15,10 +15,10 @@ use bytemuck::{Pod, Zeroable};
 use mln_plugin::{
     Alignment, AttributeDesc, AttributeFormat, BlockDesc, BlockMember, BlockMemberType, BufferDesc, BufferKind, Color,
     ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange, Draws, EvaluateCx, EvaluatedLayer, Evaluation,
-    FrameQueryCx, GlslEsSource, GlslSource, LatLng, LayerDesc, LayerFlags, LayerInstance, LayerPlugin, Mesh, MeshDesc,
+    FrameQueryCx, GlslEsSource, GlslSource, LatLng, LayerDesc, LayerInput, LayerInstance, LayerPlugin, Mesh, MeshDesc,
     MslSource, PrepareCx, Program, ProgramDesc, ProjectionMode, ProjectionVariant, PropertyDefault, PropertyDesc,
-    RegistryBuilder, RenderPasses, Result, ScreenPoint, ShaderStages, SourceKind, TerrainMode, TextureDesc,
-    TextureRead, TileId, TileOrder, TileTransform, Variants, Vec2, VertexAttribute, VertexBinding, View, WgslSource,
+    RegistryBuilder, RenderPasses, Result, ScreenPoint, ShaderStages, TerrainMode, TextureDesc, TextureRead, TileId,
+    TileOrder, TileTransform, Variants, Vec2, VertexAttribute, VertexBinding, View, WgslSource,
 };
 
 // ---------------------------------------------------------------------------
@@ -508,10 +508,10 @@ impl LayerPlugin for LocationPuckPlugin {
     fn desc(&self) -> LayerDesc<'_> {
         LayerDesc {
             name: "org.maplibre.location-puck",
-            source_kind: SourceKind::None,
+            input: LayerInput::Frame,
             tile_order: TileOrder::ById,
             terrain_mode: TerrainMode::StandsHidingBehindGround,
-            flags: LayerFlags::FROM_JSON,
+            is_volume: false,
             properties: PUCK_PROPERTIES,
         }
     }
@@ -526,7 +526,7 @@ impl LayerPlugin for LocationPuckPlugin {
 }
 
 impl LayerInstance for LocationPuckInstance {
-    type TileState = ();
+    type TileResources = ();
 
     fn evaluate(&mut self, cx: EvaluateCx<'_>) -> Evaluation {
         if parts(cx.evaluated()).is_empty() {
@@ -536,7 +536,7 @@ impl LayerInstance for LocationPuckInstance {
         }
     }
 
-    fn prepare(&mut self, cx: &mut PrepareCx<'_, Self::TileState>, draws: &mut Draws<'_>) {
+    fn prepare(&mut self, cx: &mut PrepareCx<'_, Self::TileResources>, draws: &mut Draws<'_>) {
         let evaluated = cx.evaluated();
         let frame = cx.frame();
         let frame_info = frame.info();

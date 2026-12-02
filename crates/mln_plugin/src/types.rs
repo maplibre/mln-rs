@@ -299,42 +299,30 @@ impl From<sys::mln_plugin_draw_range> for DrawRange {
 /// Per-draw tile projection uniform block.
 pub type ProjectionUbo = sys::mln_plugin_projection_ubo;
 
-/// What kind of source tiles a plugin layer uses.
+/// What input data drives a plugin layer's per-frame preparation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SourceKind {
-    None,
-    Geometry,
-    Raster,
-    RasterDem,
+pub enum LayerInput {
+    /// No source tiles; `prepare` renders against the frame and camera view.
+    Frame,
+    /// No source tiles; `update` receives viewport tiles and picks tiles for `prepare`.
+    ViewportTiles,
+    /// Vector/GeoJSON geometry source tiles; tile workers run `build_tile_geometry`.
+    GeometryTiles,
+    /// Decoded RGBA raster source tiles.
+    RasterTiles,
+    /// Elevation DEM source tiles.
+    RasterDemTiles,
 }
 
-impl SourceKind {
+impl LayerInput {
     #[must_use]
-    pub const fn to_raw(self) -> sys::mln_plugin_layer_source_kind {
+    pub const fn to_raw(self) -> sys::mln_plugin_layer_input {
         match self {
-            Self::None => sys::MLN_PLUGIN_LAYER_SOURCE_KIND_NONE,
-            Self::Geometry => sys::MLN_PLUGIN_LAYER_SOURCE_KIND_GEOMETRY,
-            Self::Raster => sys::MLN_PLUGIN_LAYER_SOURCE_KIND_RASTER,
-            Self::RasterDem => sys::MLN_PLUGIN_LAYER_SOURCE_KIND_RASTER_DEM,
-        }
-    }
-}
-
-/// What kind of tiles a plugin source supplies.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PluginSourceKind {
-    Geometry,
-    Raster,
-    RasterDem,
-}
-
-impl PluginSourceKind {
-    #[must_use]
-    pub const fn to_raw(self) -> sys::mln_plugin_source_kind {
-        match self {
-            Self::Geometry => sys::MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
-            Self::Raster => sys::MLN_PLUGIN_SOURCE_KIND_RASTER,
-            Self::RasterDem => sys::MLN_PLUGIN_SOURCE_KIND_RASTER_DEM,
+            Self::Frame => sys::MLN_PLUGIN_LAYER_INPUT_FRAME,
+            Self::ViewportTiles => sys::MLN_PLUGIN_LAYER_INPUT_VIEWPORT_TILES,
+            Self::GeometryTiles => sys::MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES,
+            Self::RasterTiles => sys::MLN_PLUGIN_LAYER_INPUT_RASTER_TILES,
+            Self::RasterDemTiles => sys::MLN_PLUGIN_LAYER_INPUT_RASTER_DEM_TILES,
         }
     }
 }
@@ -528,34 +516,34 @@ impl RenderPasses {
     }
 }
 
-/// Tile bucket change bitmask reported by `PrepareCx::take_tile_changes`.
+/// Tile change bitmask reported by `PrepareCx::take_tile_changes`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct BucketChanges(pub sys::mln_plugin_bucket_change_flags);
+pub struct TileChanges(pub sys::mln_plugin_tile_change_flags);
 
-impl BucketChanges {
+impl TileChanges {
     #[must_use]
-    pub const fn from_bits(bits: sys::mln_plugin_bucket_change_flags) -> Self {
+    pub const fn from_bits(bits: sys::mln_plugin_tile_change_flags) -> Self {
         Self(bits)
     }
 
     #[must_use]
     pub const fn paint(self) -> bool {
-        (self.0 & sys::MLN_PLUGIN_BUCKET_CHANGE_PAINT) != 0
+        (self.0 & sys::MLN_PLUGIN_TILE_CHANGE_PAINT) != 0
     }
 
     #[must_use]
     pub const fn opacity(self) -> bool {
-        (self.0 & sys::MLN_PLUGIN_BUCKET_CHANGE_OPACITY) != 0
+        (self.0 & sys::MLN_PLUGIN_TILE_CHANGE_OPACITY) != 0
     }
 
     #[must_use]
     pub const fn dynamic(self) -> bool {
-        (self.0 & sys::MLN_PLUGIN_BUCKET_CHANGE_DYNAMIC) != 0
+        (self.0 & sys::MLN_PLUGIN_TILE_CHANGE_DYNAMIC) != 0
     }
 
     #[must_use]
     pub const fn sort(self) -> bool {
-        (self.0 & sys::MLN_PLUGIN_BUCKET_CHANGE_SORT) != 0
+        (self.0 & sys::MLN_PLUGIN_TILE_CHANGE_SORT) != 0
     }
 
     #[must_use]
@@ -1004,12 +992,7 @@ impl TileTimes {
             }
             None => 0,
         };
-        sys::mln_plugin_tile_times {
-            size: size_of::<sys::mln_plugin_tile_times>() as u32,
-            fields,
-            modified_unix_ms,
-            expires_unix_ms,
-        }
+        sys::mln_plugin_tile_times { fields, modified_unix_ms, expires_unix_ms }
     }
 }
 

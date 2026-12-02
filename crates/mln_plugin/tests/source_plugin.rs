@@ -10,8 +10,8 @@ use std::thread::{self, ThreadId};
 
 use common::{CDeliveryQueue, CMapHost};
 use mln_plugin::{
-    CanonicalTileId, LatLng, LatLngBounds, PluginSourceKind, RegistryBuilder, SourcePlugin, SourceTypeOptions, Status,
-    TileCancelInfo, TileFetchInfo, TileRequest, TileTimes,
+    CanonicalTileId, LatLng, LatLngBounds, RegistryBuilder, SourcePlugin, SourceTypeOptions, Status, TileCancelInfo,
+    TileFetchInfo, TileRequest, TileResponse, TileTimes,
 };
 
 const FULL_TILE_GEOJSON_TEMPLATE: &str = r#"{
@@ -89,7 +89,7 @@ struct DirectGeoJsonSource {
 
 impl SourcePlugin for DirectGeoJsonSource {
     fn options(&self) -> SourceTypeOptions<'_> {
-        SourceTypeOptions::new("org.maplibre.test-direct-geojson", PluginSourceKind::Geometry)
+        SourceTypeOptions::geometry("org.maplibre.test-direct-geojson")
             .min_zoom(0.0)
             .max_zoom(4.0)
             .tile_size(512)
@@ -103,7 +103,7 @@ impl SourcePlugin for DirectGeoJsonSource {
         }
         let json = full_tile_geojson("direct-v1", "#00ff00");
         let times = TileTimes { modified_unix_ms: Some(1_700_000_000_000), expires_unix_ms: None };
-        request.deliver_geojson(&json, Some(times)).expect("deliver_geojson");
+        request.deliver(TileResponse::GeoJson { json: &json, times }).expect("deliver geojson");
     }
 }
 
@@ -171,10 +171,7 @@ struct AsyncVersionedSource {
 
 impl SourcePlugin for AsyncVersionedSource {
     fn options(&self) -> SourceTypeOptions<'_> {
-        SourceTypeOptions::new("org.maplibre.test-async-versioned", PluginSourceKind::Geometry)
-            .min_zoom(0.0)
-            .max_zoom(2.0)
-            .tile_size(512)
+        SourceTypeOptions::geometry("org.maplibre.test-async-versioned").min_zoom(0.0).max_zoom(2.0).tile_size(512)
     }
 
     fn fetch_tile(&self, _info: TileFetchInfo<'_>, request: TileRequest) {
@@ -183,18 +180,18 @@ impl SourcePlugin for AsyncVersionedSource {
         thread::spawn(move || match version {
             1 => {
                 let json = full_tile_geojson("ver-1", "#00ff00");
-                request.deliver_geojson(&json, None).expect("deliver v1");
+                request.deliver(TileResponse::geojson(&json)).expect("deliver v1");
             }
             2 => {
                 let json = full_tile_geojson("ver-2", "#0000ff");
-                request.deliver_geojson(&json, None).expect("deliver v2");
+                request.deliver(TileResponse::geojson(&json)).expect("deliver v2");
             }
             3 => {
                 let json = full_tile_geojson("ver-3", "#ff0000");
-                request.deliver_geojson(&json, None).expect("deliver v3");
+                request.deliver(TileResponse::geojson(&json)).expect("deliver v3");
             }
             _ => {
-                request.deliver_empty(None).expect("deliver empty");
+                request.deliver(TileResponse::empty()).expect("deliver empty");
             }
         });
     }
@@ -287,10 +284,7 @@ impl Drop for QueuedSource {
 
 impl SourcePlugin for QueuedSource {
     fn options(&self) -> SourceTypeOptions<'_> {
-        SourceTypeOptions::new("org.maplibre.test-queued-source", PluginSourceKind::Geometry)
-            .min_zoom(0.0)
-            .max_zoom(2.0)
-            .tile_size(512)
+        SourceTypeOptions::geometry("org.maplibre.test-queued-source").min_zoom(0.0).max_zoom(2.0).tile_size(512)
     }
 
     fn delivery_queue(&self) -> Option<mln_plugin::sys::mln_delivery_queue> {
@@ -302,7 +296,7 @@ impl SourcePlugin for QueuedSource {
             self.fetches_on_queue_thread.fetch_add(1, Ordering::AcqRel);
         }
         let json = full_tile_geojson("queued-v1", "#00ff00");
-        request.deliver_geojson(&json, None).expect("queued deliver_geojson");
+        request.deliver(TileResponse::geojson(&json)).expect("queued deliver geojson");
     }
 
     fn cancel_tile(&self, _info: TileCancelInfo<'_>) {
@@ -399,17 +393,14 @@ struct OutcomeSource {
 
 impl SourcePlugin for OutcomeSource {
     fn options(&self) -> SourceTypeOptions<'_> {
-        SourceTypeOptions::new("org.maplibre.test-outcome-source", PluginSourceKind::Geometry)
-            .min_zoom(0.0)
-            .max_zoom(2.0)
-            .tile_size(512)
+        SourceTypeOptions::geometry("org.maplibre.test-outcome-source").min_zoom(0.0).max_zoom(2.0).tile_size(512)
     }
 
     fn fetch_tile(&self, _info: TileFetchInfo<'_>, request: TileRequest) {
         self.fetches.fetch_add(1, Ordering::AcqRel);
         match self.mode.load(Ordering::Acquire) {
-            0 => request.deliver_missing().expect("deliver_missing"),
-            1 => request.fail("synthetic failure", false).expect("fail"),
+            0 => request.deliver(TileResponse::Missing).expect("deliver missing"),
+            1 => request.deliver(TileResponse::error("synthetic failure", false)).expect("deliver error"),
             _ => drop(request),
         }
     }

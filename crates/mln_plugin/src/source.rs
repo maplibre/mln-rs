@@ -7,58 +7,178 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::error::{Result, check_diagnostic, new_diagnostic};
 use crate::sys;
-use crate::types::{
-    CanonicalTileId, LatLng, LatLngBounds, PluginSourceKind, RasterEncoding, TileNecessity, TileScheme, TileTimes,
-};
+use crate::types::{CanonicalTileId, LatLng, LatLngBounds, RasterEncoding, TileNecessity, TileScheme, TileTimes};
 
 // ---------------------------------------------------------------------------
 // Options & callback info
 // ---------------------------------------------------------------------------
 
-/// Configuration and defaults for registering a [`SourcePlugin`].
-///
-/// When style JSON creates a source of this type, standard members (`minzoom`,
-/// `maxzoom`, `tileSize`, `scheme`, `bounds`, `attribution`, `encoding`,
-/// `buffer`, `tolerance`, `clip`, and `wrap`) override these defaults for that
-/// source instance, while the raw JSON object is passed to
-/// [`SourcePlugin::fetch_tile`] and [`SourcePlugin::cancel_tile`].
-#[derive(Clone, Copy, Debug)]
-pub struct SourceTypeOptions<'a> {
-    pub name: &'a str,
-    pub layer_kind: PluginSourceKind,
-    pub min_zoom: Option<f64>,
-    pub max_zoom: Option<f64>,
-    pub tile_size: Option<u32>,
-    pub scheme: Option<TileScheme>,
-    pub bounds: Option<LatLngBounds>,
-    pub attribution: Option<&'a str>,
-    pub dem_encoding: Option<RasterEncoding>,
-    pub fetches_optional: Option<bool>,
+/// GeoJSON tiling defaults for a [`SourceKindOptions::Geometry`] plugin source.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GeometrySourceOptions {
     pub buffer: Option<u32>,
     pub tolerance: Option<f64>,
     pub clip: Option<bool>,
     pub wrap: Option<bool>,
 }
 
+impl GeometrySourceOptions {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { buffer: None, tolerance: None, clip: None, wrap: None }
+    }
+
+    #[must_use]
+    pub const fn buffer(mut self, buffer: u32) -> Self {
+        self.buffer = Some(buffer);
+        self
+    }
+
+    #[must_use]
+    pub const fn tolerance(mut self, tolerance: f64) -> Self {
+        self.tolerance = Some(tolerance);
+        self
+    }
+
+    #[must_use]
+    pub const fn clip(mut self, clip: bool) -> Self {
+        self.clip = Some(clip);
+        self
+    }
+
+    #[must_use]
+    pub const fn wrap(mut self, wrap: bool) -> Self {
+        self.wrap = Some(wrap);
+        self
+    }
+
+    #[must_use]
+    const fn to_raw(self) -> sys::mln_plugin_geometry_source_options {
+        let mut fields = 0u32;
+        let buffer = match self.buffer {
+            Some(v) => {
+                fields |= sys::MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER;
+                v
+            }
+            None => 128,
+        };
+        let tolerance = match self.tolerance {
+            Some(v) => {
+                fields |= sys::MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE;
+                v
+            }
+            None => 0.375,
+        };
+        let clip = match self.clip {
+            Some(v) => {
+                fields |= sys::MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP;
+                v
+            }
+            None => false,
+        };
+        let wrap = match self.wrap {
+            Some(v) => {
+                fields |= sys::MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP;
+                v
+            }
+            None => false,
+        };
+        sys::mln_plugin_geometry_source_options { fields, buffer, tolerance, clip, wrap }
+    }
+}
+
+/// Elevation defaults for a [`SourceKindOptions::RasterDem`] plugin source.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RasterDemSourceOptions {
+    pub encoding: Option<RasterEncoding>,
+}
+
+impl RasterDemSourceOptions {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { encoding: None }
+    }
+
+    #[must_use]
+    pub const fn encoding(mut self, encoding: RasterEncoding) -> Self {
+        self.encoding = Some(encoding);
+        self
+    }
+
+    #[must_use]
+    const fn to_raw(self) -> sys::mln_plugin_raster_dem_source_options {
+        let mut fields = 0u32;
+        let encoding = match self.encoding {
+            Some(v) => {
+                fields |= sys::MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING;
+                v.to_raw()
+            }
+            None => sys::MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX,
+        };
+        sys::mln_plugin_raster_dem_source_options { fields, encoding }
+    }
+}
+
+/// Kind of tiles a plugin source supplies together with its kind-specific defaults.
+#[derive(Clone, Copy, Debug)]
+pub enum SourceKindOptions {
+    Geometry(GeometrySourceOptions),
+    Raster,
+    RasterDem(RasterDemSourceOptions),
+}
+
+/// Configuration and defaults for registering a [`SourcePlugin`].
+///
+/// When style JSON creates a source of this type, standard members (`minzoom`,
+/// `maxzoom`, `tileSize`, `scheme`, `bounds`, `attribution`, and kind-specific
+/// members such as `encoding`, `buffer`, `tolerance`, `clip`, and `wrap`)
+/// override these defaults for that source instance, while the raw JSON object
+/// is passed to [`SourcePlugin::fetch_tile`] and [`SourcePlugin::cancel_tile`].
+#[derive(Clone, Copy, Debug)]
+pub struct SourceTypeOptions<'a> {
+    pub name: &'a str,
+    pub kind: SourceKindOptions,
+    pub min_zoom: Option<f64>,
+    pub max_zoom: Option<f64>,
+    pub tile_size: Option<u32>,
+    pub scheme: Option<TileScheme>,
+    pub bounds: Option<LatLngBounds>,
+    pub attribution: Option<&'a str>,
+    pub fetches_optional: Option<bool>,
+}
+
 impl<'a> SourceTypeOptions<'a> {
     #[must_use]
-    pub const fn new(name: &'a str, layer_kind: PluginSourceKind) -> Self {
+    pub const fn new(name: &'a str, kind: SourceKindOptions) -> Self {
         Self {
             name,
-            layer_kind,
+            kind,
             min_zoom: None,
             max_zoom: None,
             tile_size: None,
             scheme: None,
             bounds: None,
             attribution: None,
-            dem_encoding: None,
             fetches_optional: None,
-            buffer: None,
-            tolerance: None,
-            clip: None,
-            wrap: None,
         }
+    }
+
+    /// Creates options for a geometry (GeoJSON / MVT / MLT) plugin source with default tiling options.
+    #[must_use]
+    pub const fn geometry(name: &'a str) -> Self {
+        Self::new(name, SourceKindOptions::Geometry(GeometrySourceOptions::new()))
+    }
+
+    /// Creates options for a raster image plugin source.
+    #[must_use]
+    pub const fn raster(name: &'a str) -> Self {
+        Self::new(name, SourceKindOptions::Raster)
+    }
+
+    /// Creates options for a raster-DEM plugin source with default elevation options.
+    #[must_use]
+    pub const fn raster_dem(name: &'a str) -> Self {
+        Self::new(name, SourceKindOptions::RasterDem(RasterDemSourceOptions::new()))
     }
 
     #[must_use]
@@ -98,38 +218,8 @@ impl<'a> SourceTypeOptions<'a> {
     }
 
     #[must_use]
-    pub const fn dem_encoding(mut self, encoding: RasterEncoding) -> Self {
-        self.dem_encoding = Some(encoding);
-        self
-    }
-
-    #[must_use]
     pub const fn fetches_optional(mut self, fetches_optional: bool) -> Self {
         self.fetches_optional = Some(fetches_optional);
-        self
-    }
-
-    #[must_use]
-    pub const fn buffer(mut self, buffer: u32) -> Self {
-        self.buffer = Some(buffer);
-        self
-    }
-
-    #[must_use]
-    pub const fn tolerance(mut self, tolerance: f64) -> Self {
-        self.tolerance = Some(tolerance);
-        self
-    }
-
-    #[must_use]
-    pub const fn clip(mut self, clip: bool) -> Self {
-        self.clip = Some(clip);
-        self
-    }
-
-    #[must_use]
-    pub const fn wrap(mut self, wrap: bool) -> Self {
-        self.wrap = Some(wrap);
         self
     }
 
@@ -181,13 +271,6 @@ impl<'a> SourceTypeOptions<'a> {
             }
             None => sys::mln_buffer_view::empty(),
         };
-        let dem_encoding = match self.dem_encoding {
-            Some(v) => {
-                fields |= sys::MLN_PLUGIN_SOURCE_TYPE_OPTION_DEM_ENCODING;
-                v.to_raw()
-            }
-            None => sys::MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX,
-        };
         let fetches_optional = match self.fetches_optional {
             Some(v) => {
                 fields |= sys::MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL;
@@ -195,51 +278,149 @@ impl<'a> SourceTypeOptions<'a> {
             }
             None => false,
         };
-        let buffer = match self.buffer {
-            Some(v) => {
-                fields |= sys::MLN_PLUGIN_SOURCE_TYPE_OPTION_BUFFER;
-                v
+        let (kind, kind_options) = match self.kind {
+            SourceKindOptions::Geometry(geom) => {
+                (sys::MLN_PLUGIN_SOURCE_KIND_GEOMETRY, sys::mln_plugin_source_kind_options { geometry: geom.to_raw() })
             }
-            None => 128,
-        };
-        let tolerance = match self.tolerance {
-            Some(v) => {
-                fields |= sys::MLN_PLUGIN_SOURCE_TYPE_OPTION_TOLERANCE;
-                v
-            }
-            None => 0.375,
-        };
-        let clip = match self.clip {
-            Some(v) => {
-                fields |= sys::MLN_PLUGIN_SOURCE_TYPE_OPTION_CLIP;
-                v
-            }
-            None => false,
-        };
-        let wrap = match self.wrap {
-            Some(v) => {
-                fields |= sys::MLN_PLUGIN_SOURCE_TYPE_OPTION_WRAP;
-                v
-            }
-            None => false,
+            SourceKindOptions::Raster => (
+                sys::MLN_PLUGIN_SOURCE_KIND_RASTER,
+                // SAFETY: all-zero union is valid for the empty RASTER variant.
+                unsafe { core::mem::zeroed() },
+            ),
+            SourceKindOptions::RasterDem(dem) => (
+                sys::MLN_PLUGIN_SOURCE_KIND_RASTER_DEM,
+                sys::mln_plugin_source_kind_options { raster_dem: dem.to_raw() },
+            ),
         };
         sys::mln_plugin_source_type_options {
             size: size_of::<sys::mln_plugin_source_type_options>() as u32,
             fields,
             name: sys::mln_buffer_view::from_str(self.name),
-            layer_kind: self.layer_kind.to_raw(),
+            kind,
+            kind_options,
             min_zoom,
             max_zoom,
             tile_size,
             scheme,
             bounds,
             attribution,
-            dem_encoding,
             fetches_optional,
-            buffer,
-            tolerance,
-            clip,
-            wrap,
+        }
+    }
+}
+
+/// Answer passed to [`TileRequest::deliver`].
+#[derive(Clone, Copy, Debug)]
+pub enum TileResponse<'a> {
+    /// UTF-8 GeoJSON payload for a geometry source.
+    GeoJson { json: &'a str, times: TileTimes },
+    /// Mapbox Vector Tile bytes for a geometry source; empty delivers an empty tile.
+    Mvt { bytes: &'a [u8], times: TileTimes },
+    /// MapLibre Tile bytes for a geometry source; empty delivers an empty tile.
+    Mlt { bytes: &'a [u8], times: TileTimes },
+    /// Encoded image bytes (PNG, JPEG, or WebP) for a raster or raster-dem source.
+    EncodedImage { bytes: &'a [u8], times: TileTimes },
+    /// Valid empty tile for any source kind.
+    Empty { times: TileTimes },
+    /// No tile at this ID; allows the map to fall back to ancestor tiles.
+    Missing,
+    /// Tile load failure with message and retry flag.
+    Error { message: &'a str, retrying: bool },
+}
+
+impl<'a> TileResponse<'a> {
+    #[must_use]
+    pub const fn geojson(json: &'a str) -> Self {
+        Self::GeoJson { json, times: TileTimes { modified_unix_ms: None, expires_unix_ms: None } }
+    }
+
+    #[must_use]
+    pub const fn mvt(bytes: &'a [u8]) -> Self {
+        Self::Mvt { bytes, times: TileTimes { modified_unix_ms: None, expires_unix_ms: None } }
+    }
+
+    #[must_use]
+    pub const fn mlt(bytes: &'a [u8]) -> Self {
+        Self::Mlt { bytes, times: TileTimes { modified_unix_ms: None, expires_unix_ms: None } }
+    }
+
+    #[must_use]
+    pub const fn encoded_image(bytes: &'a [u8]) -> Self {
+        Self::EncodedImage { bytes, times: TileTimes { modified_unix_ms: None, expires_unix_ms: None } }
+    }
+
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self::Empty { times: TileTimes { modified_unix_ms: None, expires_unix_ms: None } }
+    }
+
+    #[must_use]
+    pub const fn error(message: &'a str, retrying: bool) -> Self {
+        Self::Error { message, retrying }
+    }
+
+    #[must_use]
+    fn to_raw(self) -> sys::mln_plugin_tile_response {
+        let size = size_of::<sys::mln_plugin_tile_response>() as u32;
+        match self {
+            Self::GeoJson { json, times } => sys::mln_plugin_tile_response {
+                size,
+                kind: sys::MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
+                data: sys::mln_plugin_tile_response_data {
+                    geojson: sys::mln_plugin_tile_json {
+                        json: sys::mln_buffer_view::from_str(json),
+                        times: times.to_raw(),
+                    },
+                },
+            },
+            Self::Mvt { bytes, times } => sys::mln_plugin_tile_response {
+                size,
+                kind: sys::MLN_PLUGIN_TILE_RESPONSE_MVT,
+                data: sys::mln_plugin_tile_response_data {
+                    mvt: sys::mln_plugin_tile_bytes {
+                        bytes: sys::mln_buffer_view::from_bytes(bytes),
+                        times: times.to_raw(),
+                    },
+                },
+            },
+            Self::Mlt { bytes, times } => sys::mln_plugin_tile_response {
+                size,
+                kind: sys::MLN_PLUGIN_TILE_RESPONSE_MLT,
+                data: sys::mln_plugin_tile_response_data {
+                    mlt: sys::mln_plugin_tile_bytes {
+                        bytes: sys::mln_buffer_view::from_bytes(bytes),
+                        times: times.to_raw(),
+                    },
+                },
+            },
+            Self::EncodedImage { bytes, times } => sys::mln_plugin_tile_response {
+                size,
+                kind: sys::MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE,
+                data: sys::mln_plugin_tile_response_data {
+                    encoded_image: sys::mln_plugin_tile_bytes {
+                        bytes: sys::mln_buffer_view::from_bytes(bytes),
+                        times: times.to_raw(),
+                    },
+                },
+            },
+            Self::Empty { times } => sys::mln_plugin_tile_response {
+                size,
+                kind: sys::MLN_PLUGIN_TILE_RESPONSE_EMPTY,
+                data: sys::mln_plugin_tile_response_data { empty: times.to_raw() },
+            },
+            Self::Missing => sys::mln_plugin_tile_response {
+                size,
+                kind: sys::MLN_PLUGIN_TILE_RESPONSE_MISSING,
+                // SAFETY: all-zero union is valid for the empty MISSING variant.
+                data: unsafe { core::mem::zeroed() },
+            },
+            Self::Error { message, retrying } => sys::mln_plugin_tile_response {
+                size,
+                kind: sys::MLN_PLUGIN_TILE_RESPONSE_ERROR,
+                data: sys::mln_plugin_tile_response_data {
+                    error: sys::mln_plugin_tile_error { message: sys::mln_buffer_view::from_str(message), retrying },
+                },
+            },
         }
     }
 }
@@ -296,91 +477,14 @@ impl TileRequest {
         core::mem::replace(&mut self.raw, sys::MLN_HANDLE_NULL)
     }
 
-    /// Answers a geometry tile request with UTF-8 GeoJSON.
-    pub fn deliver_geojson(mut self, json: &str, times: Option<TileTimes>) -> Result<()> {
+    /// Answers this tile request with `response`, unconditionally consuming the handle.
+    pub fn deliver(mut self, response: TileResponse<'_>) -> Result<()> {
         let raw = self.take_raw();
-        let raw_times = times.map(TileTimes::to_raw);
-        let times_ptr = raw_times.as_ref().map_or(core::ptr::null(), core::ptr::from_ref);
+        let raw_response = response.to_raw();
         let mut diag = new_diagnostic();
-        // SAFETY: `raw` is consumed unconditionally (`consumes=always`).
-        let status = unsafe {
-            sys::mln_tile_request_deliver_geojson(raw, sys::mln_buffer_view::from_str(json), times_ptr, &raw mut diag)
-        };
-        check_diagnostic(status, &diag)
-    }
-
-    /// Answers a geometry tile request with Mapbox Vector Tile bytes.
-    pub fn deliver_mvt(mut self, bytes: &[u8], times: Option<TileTimes>) -> Result<()> {
-        let raw = self.take_raw();
-        let raw_times = times.map(TileTimes::to_raw);
-        let times_ptr = raw_times.as_ref().map_or(core::ptr::null(), core::ptr::from_ref);
-        let mut diag = new_diagnostic();
-        // SAFETY: `raw` is consumed unconditionally (`consumes=always`).
-        let status = unsafe {
-            sys::mln_tile_request_deliver_mvt(raw, sys::mln_buffer_view::from_bytes(bytes), times_ptr, &raw mut diag)
-        };
-        check_diagnostic(status, &diag)
-    }
-
-    /// Answers a geometry tile request with MapLibre Tile bytes.
-    pub fn deliver_mlt(mut self, bytes: &[u8], times: Option<TileTimes>) -> Result<()> {
-        let raw = self.take_raw();
-        let raw_times = times.map(TileTimes::to_raw);
-        let times_ptr = raw_times.as_ref().map_or(core::ptr::null(), core::ptr::from_ref);
-        let mut diag = new_diagnostic();
-        // SAFETY: `raw` is consumed unconditionally (`consumes=always`).
-        let status = unsafe {
-            sys::mln_tile_request_deliver_mlt(raw, sys::mln_buffer_view::from_bytes(bytes), times_ptr, &raw mut diag)
-        };
-        check_diagnostic(status, &diag)
-    }
-
-    /// Answers a raster or raster-dem tile request with encoded image bytes (PNG, JPEG, or WebP).
-    pub fn deliver_encoded_image(mut self, bytes: &[u8], times: Option<TileTimes>) -> Result<()> {
-        let raw = self.take_raw();
-        let raw_times = times.map(TileTimes::to_raw);
-        let times_ptr = raw_times.as_ref().map_or(core::ptr::null(), core::ptr::from_ref);
-        let mut diag = new_diagnostic();
-        // SAFETY: `raw` is consumed unconditionally (`consumes=always`).
-        let status = unsafe {
-            sys::mln_tile_request_deliver_encoded_image(
-                raw,
-                sys::mln_buffer_view::from_bytes(bytes),
-                times_ptr,
-                &raw mut diag,
-            )
-        };
-        check_diagnostic(status, &diag)
-    }
-
-    /// Answers a tile request of any source kind with an empty tile.
-    pub fn deliver_empty(mut self, times: Option<TileTimes>) -> Result<()> {
-        let raw = self.take_raw();
-        let raw_times = times.map(TileTimes::to_raw);
-        let times_ptr = raw_times.as_ref().map_or(core::ptr::null(), core::ptr::from_ref);
-        let mut diag = new_diagnostic();
-        // SAFETY: `raw` is consumed unconditionally (`consumes=always`).
-        let status = unsafe { sys::mln_tile_request_deliver_empty(raw, times_ptr, &raw mut diag) };
-        check_diagnostic(status, &diag)
-    }
-
-    /// Answers a tile request as missing, allowing the map to fall back to ancestor tiles.
-    pub fn deliver_missing(mut self) -> Result<()> {
-        let raw = self.take_raw();
-        let mut diag = new_diagnostic();
-        // SAFETY: `raw` is consumed unconditionally (`consumes=always`).
-        let status = unsafe { sys::mln_tile_request_deliver_missing(raw, &raw mut diag) };
-        check_diagnostic(status, &diag)
-    }
-
-    /// Fails a tile request with `message`.
-    pub fn fail(mut self, message: &str, retrying: bool) -> Result<()> {
-        let raw = self.take_raw();
-        let mut diag = new_diagnostic();
-        // SAFETY: `raw` is consumed unconditionally (`consumes=always`).
-        let status = unsafe {
-            sys::mln_tile_request_fail(raw, sys::mln_buffer_view::from_str(message), retrying, &raw mut diag)
-        };
+        // SAFETY: `raw` is consumed unconditionally (`consumes=always`), and
+        // `raw_response` (borrowing from `response`) stays valid for the call.
+        let status = unsafe { sys::mln_tile_request_deliver(raw, &raw const raw_response, &raw mut diag) };
         check_diagnostic(status, &diag)
     }
 }

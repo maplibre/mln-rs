@@ -9,9 +9,9 @@ use crate::error::{Error, Result, Status, check_diagnostic, check_status, new_di
 use crate::program::{AttributeFormat, Program};
 use crate::sys;
 use crate::types::{
-    Alignment, BucketChanges, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange, FeatureType, FrameInfo,
-    GpuEnd, LatLng, LendAt, MapMode, PointI16, ProjectedPoint, ProjectionUbo, ProjectionVariant, RenderBackend,
-    RenderPasses, SamplerState, ScreenPoint, SourceKind, TerrainMode, TextureChannelType, TextureFormat, TileId,
+    Alignment, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange, FeatureType, FrameInfo, GpuEnd,
+    LatLng, LayerInput, LendAt, MapMode, PointI16, ProjectedPoint, ProjectionUbo, ProjectionVariant, RenderBackend,
+    RenderPasses, SamplerState, ScreenPoint, TerrainMode, TextureChannelType, TextureFormat, TileChanges, TileId,
     TileOrder, TileTransform, Vec2, ViewInfo,
 };
 
@@ -94,39 +94,14 @@ impl<'a> PropertyDesc<'a> {
     }
 }
 
-/// Behavioral flags for a custom layer type.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LayerFlags(u32);
-
-impl LayerFlags {
-    pub const EMPTY: Self = Self(0);
-    pub const FROM_JSON: Self = Self(sys::MLN_PLUGIN_LAYER_FLAG_FROM_JSON);
-    pub const VOLUME: Self = Self(sys::MLN_PLUGIN_LAYER_FLAG_VOLUME);
-    pub const NO_ROUTES: Self = Self(sys::MLN_PLUGIN_LAYER_FLAG_NO_ROUTES);
-    pub const PICKS_TILES: Self = Self(sys::MLN_PLUGIN_LAYER_FLAG_PICKS_TILES);
-    pub const RESTYLE_KEEPS_TILES: Self = Self(sys::MLN_PLUGIN_LAYER_FLAG_RESTYLE_KEEPS_TILES);
-    pub const CROSSFADES: Self = Self(sys::MLN_PLUGIN_LAYER_FLAG_CROSSFADES);
-    pub const FADES_TILES: Self = Self(sys::MLN_PLUGIN_LAYER_FLAG_FADES_TILES);
-
-    #[must_use]
-    pub const fn bits(self) -> u32 {
-        self.0
-    }
-
-    #[must_use]
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-}
-
 /// Static descriptor for a custom layer type returned by [`LayerPlugin::desc`].
 #[derive(Clone, Debug)]
 pub struct LayerDesc<'a> {
     pub name: &'a str,
-    pub source_kind: SourceKind,
+    pub input: LayerInput,
     pub tile_order: TileOrder,
     pub terrain_mode: TerrainMode,
-    pub flags: LayerFlags,
+    pub is_volume: bool,
     pub properties: &'a [PropertyDesc<'a>],
 }
 
@@ -729,7 +704,7 @@ impl<'a> UpdateCx<'a> {
     }
 }
 
-/// Borrowed context for [`LayerInstance::create_tile`].
+/// Borrowed context for [`LayerInstance::create_tile_resources`].
 pub struct TileCx<'a> {
     ptr: *mut sys::mln_plugin_tile_cx,
     _marker: PhantomData<&'a mut ()>,
@@ -815,30 +790,30 @@ impl<'a, T: 'static> PrepareCx<'a, T> {
         Resources::from_raw(unsafe { sys::mln_plugin_prepare_cx_resources(self.ptr) })
     }
 
-    /// Mutably borrows the tile state for `tile_id` together with [`Resources`].
+    /// Mutably borrows the tile resources for `tile_id` together with [`Resources`].
     ///
     /// Both borrows are tied to `&mut self` and point to disjoint host allocations.
     #[must_use]
-    pub fn tile_state_and_resources(&mut self, tile_id: TileId) -> (Option<&mut T>, Resources<'_>) {
-        // SAFETY: `tile_state` points to a `Box<T>` created by our own `create_tile`
+    pub fn tile_resources_and_allocator(&mut self, tile_id: TileId) -> (Option<&mut T>, Resources<'_>) {
+        // SAFETY: `tile_resources` points to a `Box<T>` created by our own `create_tile_resources`
         // trampoline, disjoint from `Resources`. Both borrows end when `&mut self` ends.
-        let state_ptr = unsafe { sys::mln_plugin_prepare_cx_tile_state(self.ptr, tile_id.into()) };
-        let res_ptr = unsafe { sys::mln_plugin_prepare_cx_resources(self.ptr) };
-        let state = if state_ptr.is_null() { None } else { Some(unsafe { &mut *state_ptr.cast::<T>() }) };
-        (state, Resources::from_raw(res_ptr))
+        let res_ptr = unsafe { sys::mln_plugin_prepare_cx_tile_resources(self.ptr, tile_id.into()) };
+        let alloc_ptr = unsafe { sys::mln_plugin_prepare_cx_resources(self.ptr) };
+        let tile_res = if res_ptr.is_null() { None } else { Some(unsafe { &mut *res_ptr.cast::<T>() }) };
+        (tile_res, Resources::from_raw(alloc_ptr))
     }
 
     #[must_use]
-    pub fn tile_state_mut(&mut self, tile_id: TileId) -> Option<&mut T> {
-        // SAFETY: `tile_state` points to a `Box<T>` created by our own `create_tile` trampoline.
-        let state_ptr = unsafe { sys::mln_plugin_prepare_cx_tile_state(self.ptr, tile_id.into()) };
-        if state_ptr.is_null() { None } else { Some(unsafe { &mut *state_ptr.cast::<T>() }) }
+    pub fn tile_resources_mut(&mut self, tile_id: TileId) -> Option<&mut T> {
+        // SAFETY: `tile_resources` points to a `Box<T>` created by our own `create_tile_resources` trampoline.
+        let res_ptr = unsafe { sys::mln_plugin_prepare_cx_tile_resources(self.ptr, tile_id.into()) };
+        if res_ptr.is_null() { None } else { Some(unsafe { &mut *res_ptr.cast::<T>() }) }
     }
 
     #[must_use]
-    pub fn take_tile_changes(&mut self, tile_id: TileId) -> BucketChanges {
+    pub fn take_tile_changes(&mut self, tile_id: TileId) -> TileChanges {
         // SAFETY: `self.ptr` is valid for `'a`.
-        BucketChanges::from_bits(unsafe { sys::mln_plugin_prepare_cx_take_tile_changes(self.ptr, tile_id.into()) })
+        TileChanges::from_bits(unsafe { sys::mln_plugin_prepare_cx_take_tile_changes(self.ptr, tile_id.into()) })
     }
 
     #[must_use]
@@ -873,7 +848,7 @@ pub struct RasterTileInfo<'a> {
     pub pixels: &'a [u8],
 }
 
-/// Borrowed tile handle valid during `update`, `create_tile`, and `prepare`.
+/// Borrowed tile handle valid during `update`, `create_tile_resources`, and `prepare`.
 #[derive(Clone, Copy)]
 pub struct Tile<'a> {
     ptr: *const sys::mln_plugin_tile,
@@ -914,23 +889,23 @@ impl<'a> Tile<'a> {
     }
 
     #[must_use]
-    pub fn bucket(&self) -> Option<Bucket<'a>> {
+    pub fn geometry(&self) -> Option<TileGeometry<'a>> {
         // SAFETY: `self.ptr` is valid for `'a`.
-        let ptr = unsafe { sys::mln_plugin_tile_bucket(self.ptr) };
-        if ptr.is_null() { None } else { Some(Bucket::from_raw(ptr)) }
+        let ptr = unsafe { sys::mln_plugin_tile_geometry_data(self.ptr) };
+        if ptr.is_null() { None } else { Some(TileGeometry::from_raw(ptr)) }
     }
 
     #[must_use]
-    pub fn bucket_vertices(&self, stream_index: usize) -> Option<VertexBuffer> {
+    pub fn geometry_vertices(&self, stream_index: usize) -> Option<VertexBuffer> {
         // SAFETY: `self.ptr` is valid for `'a`.
-        let ptr = unsafe { sys::mln_plugin_tile_bucket_vertices(self.ptr, stream_index) };
+        let ptr = unsafe { sys::mln_plugin_tile_geometry_vertices(self.ptr, stream_index) };
         if ptr.is_null() { None } else { Some(VertexBuffer { raw: ptr }) }
     }
 
     #[must_use]
-    pub fn bucket_indexes(&self, stream_index: usize) -> Option<IndexBuffer> {
+    pub fn geometry_indexes(&self, stream_index: usize) -> Option<IndexBuffer> {
         // SAFETY: `self.ptr` is valid for `'a`.
-        let ptr = unsafe { sys::mln_plugin_tile_bucket_indexes(self.ptr, stream_index) };
+        let ptr = unsafe { sys::mln_plugin_tile_geometry_indexes(self.ptr, stream_index) };
         if ptr.is_null() { None } else { Some(IndexBuffer { raw: ptr }) }
     }
 
@@ -965,46 +940,46 @@ impl<'a> Tile<'a> {
     }
 }
 
-/// Borrowed tile bucket handle.
+/// Borrowed worker-built tile geometry handle.
 #[derive(Clone, Copy)]
-pub struct Bucket<'a> {
-    ptr: *const sys::mln_plugin_bucket,
+pub struct TileGeometry<'a> {
+    ptr: *const sys::mln_plugin_tile_geometry,
     _marker: PhantomData<&'a ()>,
 }
 
-impl<'a> Bucket<'a> {
-    fn from_raw(ptr: *const sys::mln_plugin_bucket) -> Self {
+impl<'a> TileGeometry<'a> {
+    fn from_raw(ptr: *const sys::mln_plugin_tile_geometry) -> Self {
         Self { ptr, _marker: PhantomData }
     }
 
     #[must_use]
     pub fn vertex_stream_count(&self) -> usize {
         // SAFETY: `self.ptr` is valid for `'a`.
-        unsafe { sys::mln_plugin_bucket_vertex_stream_count(self.ptr) }
+        unsafe { sys::mln_plugin_tile_geometry_vertex_stream_count(self.ptr) }
     }
 
     #[must_use]
     pub fn vertex_count(&self, stream_index: usize) -> usize {
         // SAFETY: `self.ptr` is valid for `'a`.
-        unsafe { sys::mln_plugin_bucket_vertex_count(self.ptr, stream_index) }
+        unsafe { sys::mln_plugin_tile_geometry_vertex_count(self.ptr, stream_index) }
     }
 
     #[must_use]
     pub fn vertex_stride(&self, stream_index: usize) -> u32 {
         // SAFETY: `self.ptr` is valid for `'a`.
-        unsafe { sys::mln_plugin_bucket_vertex_stride(self.ptr, stream_index) }
+        unsafe { sys::mln_plugin_tile_geometry_vertex_stride(self.ptr, stream_index) }
     }
 
     #[must_use]
     pub fn index_stream_count(&self) -> usize {
         // SAFETY: `self.ptr` is valid for `'a`.
-        unsafe { sys::mln_plugin_bucket_index_stream_count(self.ptr) }
+        unsafe { sys::mln_plugin_tile_geometry_index_stream_count(self.ptr) }
     }
 
     #[must_use]
     pub fn index_count(&self, stream_index: usize) -> usize {
         // SAFETY: `self.ptr` is valid for `'a`.
-        unsafe { sys::mln_plugin_bucket_index_count(self.ptr, stream_index) }
+        unsafe { sys::mln_plugin_tile_geometry_index_count(self.ptr, stream_index) }
     }
 
     #[must_use]
@@ -1012,7 +987,7 @@ impl<'a> Bucket<'a> {
         let mut ptr: *const sys::mln_plugin_draw_range = core::ptr::null();
         let mut count = 0usize;
         // SAFETY: `self.ptr` is valid for `'a`; `DrawRange` is `#[repr(C)]` matching `mln_plugin_draw_range`.
-        let status = unsafe { sys::mln_plugin_bucket_draw_ranges(self.ptr, &raw mut ptr, &raw mut count) };
+        let status = unsafe { sys::mln_plugin_tile_geometry_draw_ranges(self.ptr, &raw mut ptr, &raw mut count) };
         if status != sys::MLN_STATUS_OK || ptr.is_null() || count == 0 {
             return &[];
         }
@@ -1023,7 +998,7 @@ impl<'a> Bucket<'a> {
     pub fn metadata(&self) -> &'a [u8] {
         let mut view = sys::mln_buffer_view::empty();
         // SAFETY: `self.ptr` is valid for `'a`.
-        let status = unsafe { sys::mln_plugin_bucket_metadata(self.ptr, &raw mut view) };
+        let status = unsafe { sys::mln_plugin_tile_geometry_metadata(self.ptr, &raw mut view) };
         if status != sys::MLN_STATUS_OK || view.data.is_null() || view.size == 0 {
             return &[];
         }
@@ -1033,14 +1008,14 @@ impl<'a> Bucket<'a> {
     #[must_use]
     pub fn max_elevation(&self) -> f32 {
         // SAFETY: `self.ptr` is valid for `'a`.
-        unsafe { sys::mln_plugin_bucket_max_elevation(self.ptr) }
+        unsafe { sys::mln_plugin_tile_geometry_max_elevation(self.ptr) }
     }
 
     #[must_use]
     pub fn binder_interpolation_factor(&self, layer_id: &str, paint_slot: u32, zoom: f32) -> f32 {
         // SAFETY: `self.ptr` is valid for `'a`.
         unsafe {
-            sys::mln_plugin_bucket_binder_interpolation_factor(
+            sys::mln_plugin_tile_geometry_binder_interpolation_factor(
                 self.ptr,
                 sys::mln_buffer_view::from_str(layer_id),
                 paint_slot,
@@ -1055,7 +1030,7 @@ impl<'a> Bucket<'a> {
         let mut max = 0.0f32;
         // SAFETY: `self.ptr` is valid for `'a`.
         let status = unsafe {
-            sys::mln_plugin_bucket_binder_statistics_max_f32(
+            sys::mln_plugin_tile_geometry_binder_statistics_max_f32(
                 self.ptr,
                 sys::mln_buffer_view::from_str(layer_id),
                 paint_slot,
@@ -1067,7 +1042,7 @@ impl<'a> Bucket<'a> {
     }
 }
 
-/// Information about the currently loaded feature inside [`BuildCx`].
+/// Information about the currently loaded feature inside [`TileBuildCx`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoadedFeatureInfo {
     pub feature_index: usize,
@@ -1075,67 +1050,220 @@ pub struct LoadedFeatureInfo {
     pub ring_count: usize,
 }
 
-/// Tile-worker layout context passed to [`LayerPlugin::build_bucket`].
-pub struct BuildCx<'a> {
-    ptr: *mut sys::mln_plugin_build_cx,
+/// Tile-worker layout context passed to [`LayerPlugin::build_tile_geometry`].
+pub struct TileBuildCx<'a> {
+    ptr: *mut sys::mln_plugin_tile_build_cx,
     _marker: PhantomData<&'a mut ()>,
 }
 
-impl<'a> BuildCx<'a> {
+impl<'a> TileBuildCx<'a> {
     #[must_use]
     pub fn tile_id(&self) -> TileId {
         let mut raw = sys::mln_tile_id { overscaled_z: 0, wrap: 0, canonical_z: 0, canonical_x: 0, canonical_y: 0 };
         // SAFETY: `self.ptr` is valid for `'a`.
-        let _ = unsafe { sys::mln_plugin_build_cx_tile_id(self.ptr, &raw mut raw) };
+        let _ = unsafe { sys::mln_plugin_tile_build_cx_tile_id(self.ptr, &raw mut raw) };
         raw.into()
+    }
+
+    /// Tile layout zoom level (`tile_id().overscaled_z as f64`).
+    #[must_use]
+    pub fn zoom(&self) -> f64 {
+        // SAFETY: `self.ptr` is valid for `'a`.
+        unsafe { sys::mln_plugin_tile_build_cx_zoom(self.ptr) }
     }
 
     #[must_use]
     pub fn mode(&self) -> MapMode {
         // SAFETY: `self.ptr` is valid for `'a`.
-        MapMode::from_raw(unsafe { sys::mln_plugin_build_cx_mode(self.ptr) })
+        MapMode::from_raw(unsafe { sys::mln_plugin_tile_build_cx_mode(self.ptr) })
     }
 
     #[must_use]
     pub fn pixel_ratio(&self) -> f32 {
         // SAFETY: `self.ptr` is valid for `'a`.
-        unsafe { sys::mln_plugin_build_cx_pixel_ratio(self.ptr) }
+        unsafe { sys::mln_plugin_tile_build_cx_pixel_ratio(self.ptr) }
     }
 
     #[must_use]
     pub fn first_load(&self) -> bool {
         // SAFETY: `self.ptr` is valid for `'a`.
-        unsafe { sys::mln_plugin_build_cx_first_load(self.ptr) }
+        unsafe { sys::mln_plugin_tile_build_cx_first_load(self.ptr) }
     }
 
     #[must_use]
     pub fn layer_count(&self) -> usize {
         // SAFETY: `self.ptr` is valid for `'a`.
-        unsafe { sys::mln_plugin_build_cx_layer_count(self.ptr) }
+        unsafe { sys::mln_plugin_tile_build_cx_layer_count(self.ptr) }
     }
 
     #[must_use]
     pub fn layer(&self, index: usize) -> Option<EvaluatedLayer<'a>> {
         // SAFETY: `self.ptr` is valid for `'a`.
-        let ptr = unsafe { sys::mln_plugin_build_cx_layer(self.ptr, index) };
+        let ptr = unsafe { sys::mln_plugin_tile_build_cx_layer(self.ptr, index) };
         if ptr.is_null() { None } else { Some(EvaluatedLayer::from_raw(ptr)) }
+    }
+
+    /// Evaluates float layout property `layout_slot` of layer `layer_index`.
+    pub fn eval_layout_f32(&self, layer_index: usize, layout_slot: u32, for_current_feature: bool) -> Result<f32> {
+        let mut out = 0.0f32;
+        // SAFETY: `self.ptr` is valid for `'a`.
+        check_status(unsafe {
+            sys::mln_plugin_tile_build_cx_eval_layout_f32(
+                self.ptr,
+                layer_index,
+                layout_slot,
+                for_current_feature,
+                &raw mut out,
+            )
+        })?;
+        Ok(out)
+    }
+
+    /// Evaluates bool layout property `layout_slot` of layer `layer_index`.
+    pub fn eval_layout_bool(&self, layer_index: usize, layout_slot: u32, for_current_feature: bool) -> Result<bool> {
+        let mut out = false;
+        // SAFETY: `self.ptr` is valid for `'a`.
+        check_status(unsafe {
+            sys::mln_plugin_tile_build_cx_eval_layout_bool(
+                self.ptr,
+                layer_index,
+                layout_slot,
+                for_current_feature,
+                &raw mut out,
+            )
+        })?;
+        Ok(out)
+    }
+
+    /// Evaluates color layout property `layout_slot` of layer `layer_index`.
+    pub fn eval_layout_color(&self, layer_index: usize, layout_slot: u32, for_current_feature: bool) -> Result<Color> {
+        let mut out = sys::mln_plugin_color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+        // SAFETY: `self.ptr` is valid for `'a`.
+        check_status(unsafe {
+            sys::mln_plugin_tile_build_cx_eval_layout_color(
+                self.ptr,
+                layer_index,
+                layout_slot,
+                for_current_feature,
+                &raw mut out,
+            )
+        })?;
+        Ok(out.into())
+    }
+
+    /// Evaluates 2-vector layout property `layout_slot` of layer `layer_index`.
+    pub fn eval_layout_vec2(&self, layer_index: usize, layout_slot: u32, for_current_feature: bool) -> Result<Vec2> {
+        let mut out = sys::mln_plugin_vec2 { x: 0.0, y: 0.0 };
+        // SAFETY: `self.ptr` is valid for `'a`.
+        check_status(unsafe {
+            sys::mln_plugin_tile_build_cx_eval_layout_vec2(
+                self.ptr,
+                layer_index,
+                layout_slot,
+                for_current_feature,
+                &raw mut out,
+            )
+        })?;
+        Ok(out.into())
+    }
+
+    /// Evaluates geographic coordinate layout property `layout_slot` of layer `layer_index`.
+    pub fn eval_layout_lat_lng(
+        &self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> Result<LatLng> {
+        let mut out = sys::mln_lat_lng { latitude: 0.0, longitude: 0.0 };
+        // SAFETY: `self.ptr` is valid for `'a`.
+        check_status(unsafe {
+            sys::mln_plugin_tile_build_cx_eval_layout_lat_lng(
+                self.ptr,
+                layer_index,
+                layout_slot,
+                for_current_feature,
+                &raw mut out,
+            )
+        })?;
+        Ok(out.into())
+    }
+
+    /// Evaluates rotation layout property `layout_slot` of layer `layer_index` in degrees.
+    pub fn eval_layout_rotation_degrees(
+        &self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> Result<f32> {
+        let mut out = 0.0f32;
+        // SAFETY: `self.ptr` is valid for `'a`.
+        check_status(unsafe {
+            sys::mln_plugin_tile_build_cx_eval_layout_rotation(
+                self.ptr,
+                layer_index,
+                layout_slot,
+                for_current_feature,
+                &raw mut out,
+            )
+        })?;
+        Ok(out)
+    }
+
+    /// Evaluates string layout property `layout_slot` of layer `layer_index`.
+    ///
+    /// Takes `&mut self` so the returned slice cannot outlive the next call
+    /// that overwrites the host's per-context scratch buffer.
+    pub fn eval_layout_str(&mut self, layer_index: usize, layout_slot: u32, for_current_feature: bool) -> Result<&str> {
+        let mut view = sys::mln_buffer_view::empty();
+        // SAFETY: Exclusive `&mut self` borrow prevents aliasing the host scratch buffer.
+        check_status(unsafe {
+            sys::mln_plugin_tile_build_cx_eval_layout_string(
+                self.ptr,
+                layer_index,
+                layout_slot,
+                for_current_feature,
+                &raw mut view,
+            )
+        })?;
+        if view.data.is_null() || view.size == 0 {
+            return Ok("");
+        }
+        // SAFETY: Host guarantees valid UTF-8 until the next `eval_layout_str` call.
+        let bytes = unsafe { slice::from_raw_parts(view.data.cast::<u8>(), view.size) };
+        core::str::from_utf8(bytes).map_err(|_| Error::native("non-UTF-8 layout string"))
+    }
+
+    /// Evaluates enum layout property `layout_slot` of layer `layer_index` as a 0-based variant index.
+    pub fn eval_layout_enum(&self, layer_index: usize, layout_slot: u32, for_current_feature: bool) -> Result<u32> {
+        let mut out = 0u32;
+        // SAFETY: `self.ptr` is valid for `'a`.
+        check_status(unsafe {
+            sys::mln_plugin_tile_build_cx_eval_layout_enum(
+                self.ptr,
+                layer_index,
+                layout_slot,
+                for_current_feature,
+                &raw mut out,
+            )
+        })?;
+        Ok(out)
     }
 
     #[must_use]
     pub fn feature_count(&self) -> usize {
         // SAFETY: `self.ptr` is valid for `'a`.
-        unsafe { sys::mln_plugin_build_cx_feature_count(self.ptr) }
+        unsafe { sys::mln_plugin_tile_build_cx_feature_count(self.ptr) }
     }
 
     /// Loads `selected_index` as the active feature for ring inspection,
-    /// binder population, and query indexing.
+    /// binder population, layout evaluation, and query indexing.
     pub fn load_feature(&mut self, selected_index: usize) -> Result<LoadedFeatureInfo> {
         let mut feature_index = 0usize;
         let mut feature_type = sys::MLN_PLUGIN_FEATURE_TYPE_UNKNOWN;
         let mut ring_count = 0usize;
         // SAFETY: `self.ptr` is valid for `'a`.
         check_status(unsafe {
-            sys::mln_plugin_build_cx_load_feature(
+            sys::mln_plugin_tile_build_cx_load_feature(
                 self.ptr,
                 selected_index,
                 &raw mut feature_index,
@@ -1156,7 +1284,7 @@ impl<'a> BuildCx<'a> {
         let mut count = 0usize;
         // SAFETY: `self.ptr` is valid and `PointI16` matches `mln_plugin_point_i16`.
         let status =
-            unsafe { sys::mln_plugin_build_cx_feature_ring(self.ptr, ring_index, &raw mut ptr, &raw mut count) };
+            unsafe { sys::mln_plugin_tile_build_cx_feature_ring(self.ptr, ring_index, &raw mut ptr, &raw mut count) };
         if status != sys::MLN_STATUS_OK {
             return None;
         }
@@ -1169,28 +1297,28 @@ impl<'a> BuildCx<'a> {
     /// Populates all layer paint property binders for the currently loaded feature.
     pub fn populate_binders(&mut self, vertex_count: usize) -> Result<()> {
         // SAFETY: `self.ptr` is valid for `'a`.
-        check_status(unsafe { sys::mln_plugin_build_cx_populate_binders(self.ptr, vertex_count) })
+        check_status(unsafe { sys::mln_plugin_tile_build_cx_populate_binders(self.ptr, vertex_count) })
     }
 
     /// Inserts the currently loaded feature into the tile's query index.
     pub fn index_current_feature(&mut self) -> Result<()> {
         // SAFETY: `self.ptr` is valid for `'a`.
-        check_status(unsafe { sys::mln_plugin_build_cx_index_current_feature(self.ptr) })
+        check_status(unsafe { sys::mln_plugin_tile_build_cx_index_current_feature(self.ptr) })
     }
 }
 
-/// Output builder passed to [`LayerPlugin::build_bucket`].
-pub struct BucketBuilder<'a> {
-    ptr: *mut sys::mln_plugin_bucket_builder,
+/// Output builder passed to [`LayerPlugin::build_tile_geometry`].
+pub struct TileGeometryBuilder<'a> {
+    ptr: *mut sys::mln_plugin_tile_geometry_builder,
     _marker: PhantomData<&'a mut ()>,
 }
 
-impl BucketBuilder<'_> {
+impl TileGeometryBuilder<'_> {
     pub fn add_vertices(&mut self, bytes: &[u8], vertex_count: usize, stride: u32) -> Result<usize> {
         let mut stream_index = 0usize;
         // SAFETY: `self.ptr` is valid for `'a`.
         check_status(unsafe {
-            sys::mln_plugin_bucket_builder_add_vertices(
+            sys::mln_plugin_tile_geometry_builder_add_vertices(
                 self.ptr,
                 sys::mln_buffer_view::from_bytes(bytes),
                 vertex_count,
@@ -1206,26 +1334,26 @@ impl BucketBuilder<'_> {
         let ptr = if indexes.is_empty() { core::ptr::null() } else { indexes.as_ptr() };
         // SAFETY: `self.ptr` is valid for `'a`.
         check_status(unsafe {
-            sys::mln_plugin_bucket_builder_add_indexes(self.ptr, ptr, indexes.len(), &raw mut stream_index)
+            sys::mln_plugin_tile_geometry_builder_add_indexes(self.ptr, ptr, indexes.len(), &raw mut stream_index)
         })?;
         Ok(stream_index)
     }
 
     pub fn add_draw_range(&mut self, range: DrawRange) -> Result<()> {
         // SAFETY: `self.ptr` is valid for `'a`.
-        check_status(unsafe { sys::mln_plugin_bucket_builder_add_draw_range(self.ptr, range.into()) })
+        check_status(unsafe { sys::mln_plugin_tile_geometry_builder_add_draw_range(self.ptr, range.into()) })
     }
 
     pub fn set_metadata(&mut self, bytes: &[u8]) -> Result<()> {
         // SAFETY: `self.ptr` is valid for `'a`.
         check_status(unsafe {
-            sys::mln_plugin_bucket_builder_set_metadata(self.ptr, sys::mln_buffer_view::from_bytes(bytes))
+            sys::mln_plugin_tile_geometry_builder_set_metadata(self.ptr, sys::mln_buffer_view::from_bytes(bytes))
         })
     }
 
     pub fn set_max_elevation(&mut self, max_elevation: f32) -> Result<()> {
         // SAFETY: `self.ptr` is valid for `'a`.
-        check_status(unsafe { sys::mln_plugin_bucket_builder_set_max_elevation(self.ptr, max_elevation) })
+        check_status(unsafe { sys::mln_plugin_tile_geometry_builder_set_max_elevation(self.ptr, max_elevation) })
     }
 }
 
@@ -1420,7 +1548,7 @@ impl View<'_> {
     }
 }
 
-/// Borrowed GPU resource allocator valid during `create_tile` and `prepare`.
+/// Borrowed GPU resource allocator valid during `create_tile_resources` and `prepare`.
 pub struct Resources<'a> {
     ptr: *mut sys::mln_plugin_resources,
     _marker: PhantomData<&'a mut ()>,
@@ -2304,63 +2432,57 @@ pub trait LayerPlugin: Send + Sync + 'static {
     /// Per-style-layer instance state owned on the render thread.
     type Instance: LayerInstance;
 
-    /// Returns the static layer descriptor (name, source kind, properties, flags).
+    /// Returns the static layer descriptor (name, input, properties, terrain mode).
     fn desc(&self) -> LayerDesc<'_>;
 
     /// Creates per-layer render state when a style adds a layer of this type.
     fn create_instance(&self, evaluated: EvaluatedLayer<'_>) -> Result<Self::Instance>;
 
-    /// Optional tile fade-in duration in nanoseconds (when [`LayerFlags::FADES_TILES`] is set).
+    /// Optional tile fade-in duration in nanoseconds.
     fn tile_fade_ns(&self, _evaluated: EvaluatedLayer<'_>) -> u64 {
         0
     }
 
-    /// Optional tile-worker geometry layout hook (required for `SourceKind::Geometry` layers).
-    fn build_bucket(&self, _cx: &mut BuildCx<'_>, _out: &mut BucketBuilder<'_>) -> Result<()> {
+    /// Optional tile-worker geometry layout hook (required for `LayerInput::GeometryTiles` layers).
+    fn build_tile_geometry(&self, _cx: &mut TileBuildCx<'_>, _out: &mut TileGeometryBuilder<'_>) -> Result<()> {
         Ok(())
     }
 
-    /// Optional query padding radius in pixels for a geometry bucket.
-    fn query_radius(&self, _bucket: Bucket<'_>, _evaluated: EvaluatedLayer<'_>) -> f32 {
+    /// Optional query padding radius in pixels for worker-built tile geometry.
+    fn query_radius(&self, _geometry: TileGeometry<'_>, _evaluated: EvaluatedLayer<'_>) -> f32 {
         0.0
     }
 }
 
 /// Per-style-layer render-thread instance for a [`LayerPlugin`].
 pub trait LayerInstance: 'static {
-    /// Per-tile GPU state created in [`create_tile`](Self::create_tile).
-    type TileState: 'static;
+    /// Per-tile GPU resources created in [`create_tile_resources`](Self::create_tile_resources).
+    type TileResources: 'static;
 
     /// Evaluates render passes and repaint scheduling for the current frame.
     fn evaluate(&mut self, cx: EvaluateCx<'_>) -> Evaluation;
 
-    /// Optional per-frame update hook before tile creation / draw preparation.
+    /// Optional per-frame update hook before tile resource creation / draw preparation.
     fn update(&mut self, _cx: &mut UpdateCx<'_>) {}
 
-    /// Whether existing `tile_state` can be reused after a restyle (when
-    /// [`LayerFlags::RESTYLE_KEEPS_TILES`] is set).
-    fn keeps_tile(&self, _evaluated: EvaluatedLayer<'_>, _tile_state: &Self::TileState) -> bool {
-        true
-    }
-
     /// Optional per-tile GPU resource creation hook.
-    fn create_tile(
+    fn create_tile_resources(
         &mut self,
         _cx: &mut TileCx<'_>,
-        _previous: Option<&mut Self::TileState>,
-    ) -> Result<Option<Self::TileState>> {
+        _previous: Option<&mut Self::TileResources>,
+    ) -> Result<Option<Self::TileResources>> {
         Ok(None)
     }
 
     /// Records draw calls for the current frame.
-    fn prepare(&mut self, _cx: &mut PrepareCx<'_, Self::TileState>, _draws: &mut Draws<'_>) {}
+    fn prepare(&mut self, _cx: &mut PrepareCx<'_, Self::TileResources>, _draws: &mut Draws<'_>) {}
 
     /// Tile-feature hit test for geometry layers.
     fn hit(&self, _cx: HitCx<'_>) -> Hit {
         Hit::Miss
     }
 
-    /// Frame-level hit test for sourceless (`SourceKind::None`) layers.
+    /// Frame-level hit test for sourceless (`LayerInput::Frame`) layers.
     fn hit_frame(&self, _cx: &mut FrameQueryCx<'_>) {}
 
     /// Records raw backend GPU commands requested via [`Draws::lend`].
@@ -2394,56 +2516,40 @@ pub(crate) fn register_layer_type<P: LayerPlugin>(builder: sys::mln_registry_bui
         if prop.paint_lays_out {
             flags |= sys::MLN_PLUGIN_PROPERTY_FLAG_PAINT_LAYS_OUT;
         }
-        let mut default_value = sys::mln_plugin_property_default {
-            float_value: 0.0,
-            bool_value: false,
-            color_value: Color::TRANSPARENT.into(),
-            vec2_value: Vec2::new(0.0, 0.0).into(),
-            lat_lng_value: LatLng::new(0.0, 0.0).into(),
-            rotation_degrees: 0.0,
-            string_value: sys::mln_buffer_view::empty(),
-            enum_variants: core::ptr::null(),
-            enum_variant_count: 0,
-            enum_default_index: 0,
-        };
-        let type_ = match prop.default {
+        let (type_, default_value) = match prop.default {
             PropertyDefault::Float(v) => {
-                default_value.float_value = v;
-                sys::MLN_PLUGIN_PROPERTY_TYPE_FLOAT
+                (sys::MLN_PLUGIN_PROPERTY_TYPE_FLOAT, sys::mln_plugin_property_default { float_value: v })
             }
             PropertyDefault::Bool(v) => {
-                default_value.bool_value = v;
-                sys::MLN_PLUGIN_PROPERTY_TYPE_BOOL
+                (sys::MLN_PLUGIN_PROPERTY_TYPE_BOOL, sys::mln_plugin_property_default { bool_value: v })
             }
             PropertyDefault::Color(v) => {
-                default_value.color_value = v.into();
-                sys::MLN_PLUGIN_PROPERTY_TYPE_COLOR
+                (sys::MLN_PLUGIN_PROPERTY_TYPE_COLOR, sys::mln_plugin_property_default { color_value: v.into() })
             }
             PropertyDefault::Vec2(v) => {
-                default_value.vec2_value = v.into();
-                sys::MLN_PLUGIN_PROPERTY_TYPE_VEC2
+                (sys::MLN_PLUGIN_PROPERTY_TYPE_VEC2, sys::mln_plugin_property_default { vec2_value: v.into() })
             }
             PropertyDefault::LatLng(v) => {
-                default_value.lat_lng_value = v.into();
-                sys::MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG
+                (sys::MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG, sys::mln_plugin_property_default { lat_lng_value: v.into() })
             }
             PropertyDefault::RotationDegrees(v) => {
-                default_value.rotation_degrees = v;
-                sys::MLN_PLUGIN_PROPERTY_TYPE_ROTATION
+                (sys::MLN_PLUGIN_PROPERTY_TYPE_ROTATION, sys::mln_plugin_property_default { rotation_degrees: v })
             }
-            PropertyDefault::String(v) => {
-                default_value.string_value = sys::mln_buffer_view::from_str(v);
-                sys::MLN_PLUGIN_PROPERTY_TYPE_STRING
-            }
+            PropertyDefault::String(v) => (
+                sys::MLN_PLUGIN_PROPERTY_TYPE_STRING,
+                sys::mln_plugin_property_default { string_value: sys::mln_buffer_view::from_str(v) },
+            ),
             PropertyDefault::Enum { default_index, .. } => {
-                if let Some(variants) = enum_views.get(enum_idx) {
-                    default_value.enum_variants =
-                        if variants.is_empty() { core::ptr::null() } else { variants.as_ptr() };
-                    default_value.enum_variant_count = variants.len();
-                }
+                let (variants, variant_count) = enum_views.get(enum_idx).map_or((core::ptr::null(), 0), |v| {
+                    (if v.is_empty() { core::ptr::null() } else { v.as_ptr() }, v.len())
+                });
                 enum_idx += 1;
-                default_value.enum_default_index = default_index;
-                sys::MLN_PLUGIN_PROPERTY_TYPE_ENUM
+                (
+                    sys::MLN_PLUGIN_PROPERTY_TYPE_ENUM,
+                    sys::mln_plugin_property_default {
+                        enum_value: sys::mln_plugin_enum_default { variants, variant_count, default_index },
+                    },
+                )
             }
         };
         prop_descs.push(sys::mln_plugin_property_desc {
@@ -2464,11 +2570,10 @@ pub(crate) fn register_layer_type<P: LayerPlugin>(builder: sys::mln_registry_bui
         evaluate: Some(trampoline_evaluate::<P>),
         tile_fade_ns: Some(trampoline_tile_fade_ns::<P>),
         update: Some(trampoline_update::<P>),
-        keeps_tile: Some(trampoline_keeps_tile::<P>),
-        create_tile: Some(trampoline_create_tile::<P>),
-        destroy_tile_state: Some(trampoline_destroy_tile_state::<P>),
+        create_tile_resources: Some(trampoline_create_tile_resources::<P>),
+        destroy_tile_resources: Some(trampoline_destroy_tile_resources::<P>),
         prepare: Some(trampoline_prepare::<P>),
-        build_bucket: Some(trampoline_build_bucket::<P>),
+        build_tile_geometry: Some(trampoline_build_tile_geometry::<P>),
         query_radius: Some(trampoline_query_radius::<P>),
         hit: Some(trampoline_hit::<P>),
         hit_frame: Some(trampoline_hit_frame::<P>),
@@ -2479,10 +2584,10 @@ pub(crate) fn register_layer_type<P: LayerPlugin>(builder: sys::mln_registry_bui
     let raw_desc = sys::mln_plugin_layer_type_desc {
         size: size_of::<sys::mln_plugin_layer_type_desc>() as u32,
         name: sys::mln_buffer_view::from_str(desc.name),
-        source_kind: desc.source_kind.to_raw(),
+        input: desc.input.to_raw(),
         tile_order: desc.tile_order.to_raw(),
         terrain_mode: desc.terrain_mode.to_raw(),
-        flags: desc.flags.bits(),
+        is_volume: desc.is_volume,
         properties: if prop_descs.is_empty() { core::ptr::null() } else { prop_descs.as_ptr() },
         property_count: prop_descs.len(),
         vtable: &raw const vtable,
@@ -2582,51 +2687,34 @@ unsafe extern "C" fn trampoline_update<P: LayerPlugin>(
     }));
 }
 
-unsafe extern "C" fn trampoline_keeps_tile<P: LayerPlugin>(
-    _type_user_data: *mut c_void,
-    instance: *mut c_void,
-    evaluated: *const sys::mln_plugin_evaluated_layer,
-    tile_state: *mut c_void,
-) -> bool {
-    if instance.is_null() || evaluated.is_null() || tile_state.is_null() {
-        return false;
-    }
-    catch_unwind(AssertUnwindSafe(|| {
-        let inst = unsafe { &*instance.cast::<P::Instance>() };
-        let state = unsafe { &*tile_state.cast::<<P::Instance as LayerInstance>::TileState>() };
-        inst.keeps_tile(EvaluatedLayer::from_raw(evaluated), state)
-    }))
-    .unwrap_or(false)
-}
-
-unsafe extern "C" fn trampoline_create_tile<P: LayerPlugin>(
+unsafe extern "C" fn trampoline_create_tile_resources<P: LayerPlugin>(
     _type_user_data: *mut c_void,
     instance: *mut c_void,
     cx: *mut sys::mln_plugin_tile_cx,
-    previous_tile_state: *mut c_void,
-    out_tile_state: *mut *mut c_void,
+    previous_tile_resources: *mut c_void,
+    out_tile_resources: *mut *mut c_void,
 ) -> sys::mln_status {
-    if instance.is_null() || cx.is_null() || out_tile_state.is_null() {
+    if instance.is_null() || cx.is_null() || out_tile_resources.is_null() {
         return sys::MLN_STATUS_INVALID_ARGUMENT;
     }
     let result = catch_unwind(AssertUnwindSafe(|| {
         let inst = unsafe { &mut *instance.cast::<P::Instance>() };
         let mut tile_cx = TileCx { ptr: cx, _marker: PhantomData };
-        let prev = if previous_tile_state.is_null() {
+        let prev = if previous_tile_resources.is_null() {
             None
         } else {
-            Some(unsafe { &mut *previous_tile_state.cast::<<P::Instance as LayerInstance>::TileState>() })
+            Some(unsafe { &mut *previous_tile_resources.cast::<<P::Instance as LayerInstance>::TileResources>() })
         };
-        inst.create_tile(&mut tile_cx, prev)
+        inst.create_tile_resources(&mut tile_cx, prev)
     }));
     match result {
-        Ok(Ok(Some(state))) => {
-            let raw = Box::into_raw(Box::new(state)).cast::<c_void>();
-            unsafe { out_tile_state.write(raw) };
+        Ok(Ok(Some(resources))) => {
+            let raw = Box::into_raw(Box::new(resources)).cast::<c_void>();
+            unsafe { out_tile_resources.write(raw) };
             sys::MLN_STATUS_OK
         }
         Ok(Ok(None)) => {
-            unsafe { out_tile_state.write(core::ptr::null_mut()) };
+            unsafe { out_tile_resources.write(core::ptr::null_mut()) };
             sys::MLN_STATUS_OK
         }
         Ok(Err(err)) => err.status.to_raw(),
@@ -2634,15 +2722,15 @@ unsafe extern "C" fn trampoline_create_tile<P: LayerPlugin>(
     }
 }
 
-unsafe extern "C" fn trampoline_destroy_tile_state<P: LayerPlugin>(
+unsafe extern "C" fn trampoline_destroy_tile_resources<P: LayerPlugin>(
     _type_user_data: *mut c_void,
-    tile_state: *mut c_void,
+    tile_resources: *mut c_void,
 ) {
-    if tile_state.is_null() {
+    if tile_resources.is_null() {
         return;
     }
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        drop(unsafe { Box::from_raw(tile_state.cast::<<P::Instance as LayerInstance>::TileState>()) });
+        drop(unsafe { Box::from_raw(tile_resources.cast::<<P::Instance as LayerInstance>::TileResources>()) });
     }));
 }
 
@@ -2663,19 +2751,19 @@ unsafe extern "C" fn trampoline_prepare<P: LayerPlugin>(
     }));
 }
 
-unsafe extern "C" fn trampoline_build_bucket<P: LayerPlugin>(
+unsafe extern "C" fn trampoline_build_tile_geometry<P: LayerPlugin>(
     type_user_data: *mut c_void,
-    cx: *mut sys::mln_plugin_build_cx,
-    out_bucket: *mut sys::mln_plugin_bucket_builder,
+    cx: *mut sys::mln_plugin_tile_build_cx,
+    out_geometry: *mut sys::mln_plugin_tile_geometry_builder,
 ) -> sys::mln_status {
-    if type_user_data.is_null() || cx.is_null() || out_bucket.is_null() {
+    if type_user_data.is_null() || cx.is_null() || out_geometry.is_null() {
         return sys::MLN_STATUS_INVALID_ARGUMENT;
     }
     let result = catch_unwind(AssertUnwindSafe(|| {
         let plugin = unsafe { &*type_user_data.cast::<P>() };
-        let mut build_cx = BuildCx { ptr: cx, _marker: PhantomData };
-        let mut builder = BucketBuilder { ptr: out_bucket, _marker: PhantomData };
-        plugin.build_bucket(&mut build_cx, &mut builder)
+        let mut build_cx = TileBuildCx { ptr: cx, _marker: PhantomData };
+        let mut builder = TileGeometryBuilder { ptr: out_geometry, _marker: PhantomData };
+        plugin.build_tile_geometry(&mut build_cx, &mut builder)
     }));
     match result {
         Ok(Ok(())) => sys::MLN_STATUS_OK,
@@ -2686,15 +2774,15 @@ unsafe extern "C" fn trampoline_build_bucket<P: LayerPlugin>(
 
 unsafe extern "C" fn trampoline_query_radius<P: LayerPlugin>(
     type_user_data: *mut c_void,
-    bucket: *const sys::mln_plugin_bucket,
+    geometry: *const sys::mln_plugin_tile_geometry,
     evaluated: *const sys::mln_plugin_evaluated_layer,
 ) -> f32 {
-    if type_user_data.is_null() || bucket.is_null() || evaluated.is_null() {
+    if type_user_data.is_null() || geometry.is_null() || evaluated.is_null() {
         return 0.0;
     }
     catch_unwind(AssertUnwindSafe(|| {
         let plugin = unsafe { &*type_user_data.cast::<P>() };
-        plugin.query_radius(Bucket::from_raw(bucket), EvaluatedLayer::from_raw(evaluated))
+        plugin.query_radius(TileGeometry::from_raw(geometry), EvaluatedLayer::from_raw(evaluated))
     }))
     .unwrap_or(0.0)
 }
