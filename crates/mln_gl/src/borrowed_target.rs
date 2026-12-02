@@ -119,8 +119,8 @@ impl RingBackend for GlRing {
     type Handed = glow::NativeFence;
 
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for a
-    /// producer kind the target can't hand over, and as
-    /// [`BorrowedTextures::check`] does.
+    /// producer kind the target can't hand over, and when `textures` fails
+    /// validation.
     fn new(_backend: &mut RendererBackend, textures: &BorrowedTextures, producer: SyncKind) -> Result<Self, Error> {
         if !BorrowedTextures::sync_kinds().0.contains(producer) {
             return Err(Error::unsupported(format!("an OpenGL target hands frames over with no {producer:?}")));
@@ -130,8 +130,8 @@ impl RingBackend for GlRing {
     }
 
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for depth
-    /// textures where the ring had none, or none where it had them, and as
-    /// [`BorrowedTextures::check`] does.
+    /// textures where the ring had none, or none where it had them, and when
+    /// `next` fails validation.
     fn check_replacement(&self, current: &BorrowedTextures, next: &BorrowedTextures) -> Result<(), Error> {
         next.check()?;
         if next.depth_textures.is_empty() != current.depth_textures.is_empty() {
