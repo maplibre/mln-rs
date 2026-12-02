@@ -83,6 +83,16 @@ mod web;
 #[cfg(windows)]
 mod wgl_tests;
 
+/// Resolves an `mln_registry` handle to its underlying engine [`mln_engine::Registry`].
+///
+/// Exposed for in-repo validation suites (`crates/mln_plugin`) that construct a
+/// registry through the C plugin ABI and feed it to `tools/render-test`.
+#[doc(hidden)]
+#[must_use]
+pub fn registry_arc(handle: u64) -> Option<std::sync::Arc<mln_engine::Registry>> {
+    registry::resolve(handle).ok().map(|entry| std::sync::Arc::clone(&entry.registry))
+}
+
 /// The `tracing` targets of this crate's events. Each names the event that
 /// `mln_c` reports it under (`mln_c::logging`).
 mod log_target {
