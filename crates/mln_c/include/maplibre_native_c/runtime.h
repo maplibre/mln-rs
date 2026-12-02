@@ -418,6 +418,13 @@ typedef struct mln_runtime_options {
    * memory.
    */
   mln_buffer_view cache_path;
+  /**
+   * An optional registry of layer types, source types, and expression
+   * functions. Pass MLN_HANDLE_NULL to use the library's default registry
+   * (MapLibre Style Spec built-ins, custom layers and sources, and the
+   * built-in location puck layer).
+   */
+  mln_registry registry;
 } mln_runtime_options;
 
 /** Statistics about the frames that a map renders. */
