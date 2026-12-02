@@ -20,7 +20,7 @@ use mln_style::collections::{VecMap, VecSet};
 use mln_style::color::Color;
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
-use mln_style::expression::{Dependency, EvaluationContext, Value};
+use mln_style::expression::{Dependency, EvaluationContext, GlobalStateMap, Value};
 use mln_style::feature::{FeatureState, GeometryCollection, GeometryTileFeature};
 use mln_style::layer::dynamic::{
     DynamicEvaluated, DynamicEvaluatedPaint, DynamicLayerStyle, DynamicStyleLayerType, DynamicUnevaluatedPaint,
@@ -710,9 +710,30 @@ impl<'a> DynamicBuildCx<'a> {
         self.parameters.tile_id
     }
 
+    /// The tile's zoom level.
+    #[must_use]
+    pub fn zoom(&self) -> f64 {
+        f64::from(self.tile().overscaled_z)
+    }
+
     #[must_use]
     pub fn canonical(&self) -> &'a CanonicalTileID {
         &self.parameters.tile_id.canonical
+    }
+
+    /// The style's global state, which `global-state` expressions read.
+    #[must_use]
+    pub fn global_state(&self) -> Option<&'a Arc<GlobalStateMap>> {
+        self.parameters.global_state.as_ref()
+    }
+
+    /// Evaluation parameters for layout properties: the tile's zoom and the
+    /// style's global state.
+    #[must_use]
+    pub fn parameters(&self) -> PropertyEvaluationParameters {
+        let mut parameters = PropertyEvaluationParameters::new(self.zoom());
+        parameters.global_state = self.global_state().cloned();
+        parameters
     }
 
     #[must_use]
@@ -1738,5 +1759,90 @@ mod tests {
             assert!(paint.uniforms.contains("a_tint"));
             assert!(!paint.uniforms.contains("a_radius"));
         });
+    }
+
+    #[test]
+    fn dynamic_build_cx_exposes_global_state_and_parameters() {
+        use mln_style::layer::dynamic::DynamicPropertyValue;
+        use mln_style::property::evaluated::Evaluated;
+        use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
+
+        struct NoopHandler;
+        impl DynamicLayerHandler for NoopHandler {
+            fn create_instance(&self, _values: &DynamicLayerValues) -> Box<dyn DynamicLayerInstance> {
+                unreachable!()
+            }
+        }
+
+        let style_type = DynamicStyleLayerType::leak(DynamicLayerDesc {
+            info: LayerTypeInfo { name: "test:global-state-layout", source: SourceKind::Geometry, from_json: true },
+            properties: vec![DynamicPropertyDesc {
+                name: "scale",
+                scope: PropertyScope::Layout,
+                default: DynamicDefault::Float(1.0),
+                data_driven: false,
+                paint_lays_out: false,
+                attribute: None,
+            }],
+        })
+        .unwrap();
+        let layer_type = DynamicLayerType::leak(DynamicLayerConfig::new(style_type), Arc::new(NoopHandler));
+
+        let types: [&'static dyn ErasedStyleLayerType; 1] = [style_type];
+        let registry = Arc::new(StyleRegistry::new(Functions::with_builtins(), types, [], [], []));
+        let style = Style::from_json(
+            &registry,
+            r#"{
+                "version": 8,
+                "state": { "scale": { "default": 4.5 } },
+                "sources": {},
+                "layers": [{
+                    "id": "g",
+                    "type": "test:global-state-layout",
+                    "source": "s",
+                    "layout": {
+                        "scale": ["number", ["global-state", "scale"], 1.0]
+                    }
+                }]
+            }"#,
+        )
+        .unwrap();
+
+        let dyn_style = DynamicLayerStyle::recover(style.layer("g").unwrap().style()).unwrap();
+        let mut global_state = GlobalStateMap::new();
+        global_state.insert("scale".to_owned(), FeatureValue::Double(7.25));
+        let global_state = Arc::new(global_state);
+
+        let parameters = BucketParameters {
+            tile_id: OverscaledTileID::new(5, 0, CanonicalTileID::new(5, 0, 0)),
+            mode: MapMode::Continuous,
+            pixel_ratio: 1.0,
+            global_state: Some(Arc::clone(&global_state)),
+            subdivision_granularity: SubdivisionGranularitySetting::default(),
+            world: WorldMapping::new(Arc::new(Crs::identity())),
+        };
+        let evaluated_layer = Arc::new(DynamicEvaluatedLayer::new(dyn_style, layer_type));
+        let layers = [evaluated_layer];
+        let tile_data = TileData::Features(Arc::new(Vec::new()));
+        let source_layer = SourceLayer::new(tile_data, "");
+        let mut feature_index = FeatureIndexBuilder::new(None);
+        let cx = DynamicBuildCx {
+            layers: &layers,
+            parameters: &parameters,
+            first_load: true,
+            source_layer: &source_layer,
+            selected_features: &[],
+            feature_index: &mut feature_index,
+            binders: LayerBinders::default(),
+        };
+
+        assert_eq!(cx.zoom(), 5.0);
+        assert_eq!(cx.global_state().and_then(|s| s.get("scale")), Some(&FeatureValue::Double(7.25)));
+        let eval_params = cx.parameters();
+        let evaluated_scale = match &cx.layers()[0].style.layout[0] {
+            DynamicPropertyValue::Float(pv) => Evaluated::plain(pv, &eval_params, 1.0),
+            other => panic!("expected float layout property, got {other:?}"),
+        };
+        assert_eq!(evaluated_scale.constant(), Some(7.25));
     }
 }
