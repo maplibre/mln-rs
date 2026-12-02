@@ -259,8 +259,8 @@ struct DrapeKey {
     /// Whether the terrain surface shades this stack's drapes (slopes rather
     /// than shaded colors).
     lit: bool,
-    /// Whether any layer in this stack had an active paint transition when
-    /// keyed.
+    /// Whether any layer in this stack had an active paint transition or
+    /// continuous repaint when keyed.
     has_transition: bool,
 }
 
@@ -545,7 +545,7 @@ impl Drapes {
         let base = layer.base();
         let by_bearing = !lit && base.evaluation.drapes_by_bearing;
         let by_zoom = !lit && base.evaluation.drapes_by_zoom;
-        let transitioning = layer.has_transition();
+        let transitioning = layer.has_transition() || layer.needs_repaint();
         let found = source.zip(layer.found());
         for drape in &mut self.drapes {
             let Some(StackDrape { key, by_zoom: stack_by_zoom, .. }) = drape.stacks.get_mut(stack) else {
