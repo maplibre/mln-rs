@@ -10,6 +10,7 @@ use std::sync::{Arc, LazyLock, Weak};
 use geojson::GeoJson;
 use mln_builtins::sources::geojson::{TileFeatures, tile};
 use mln_engine::exec::pool::{Pool, TaskGroup};
+use mln_engine::map::MapMode;
 use mln_engine::source::dynamic::{
     DynamicLoadContext, DynamicOrigin, DynamicOriginUpdate, DynamicSourceHandler, DynamicSourceType, DynamicTileItem,
     DynamicWorldCopy,
@@ -681,14 +682,17 @@ impl TileLoader {
         self.data_cache.remove(tile_id);
     }
 
-    fn invalidate_tile(&mut self, tile_id: &CanonicalTileID) {
+    fn invalidate_tile(&mut self, tile_id: &CanonicalTileID) -> bool {
+        self.data_cache.remove(tile_id);
         if let Some(state) = self.tile_states.remove(tile_id) {
             self.invalidate(tile_id, &state);
+            true
+        } else {
+            false
         }
-        self.data_cache.remove(tile_id);
     }
 
-    fn invalidate_region(&mut self, region: &Region) {
+    fn invalidate_region(&mut self, region: &Region) -> bool {
         let mut tile_ranges: HashMap<u8, TileRange> = HashMap::default();
         let intersecting: Vec<CanonicalTileID> = self
             .tile_states
@@ -698,9 +702,14 @@ impl TileLoader {
             })
             .copied()
             .collect();
+        self.data_cache.retain(|tile_id, _| {
+            !tile_ranges.entry(tile_id.z).or_insert_with(|| region.tile_range(tile_id.z)).contains(tile_id)
+        });
+        let invalidated = !intersecting.is_empty();
         for tile_id in intersecting {
             self.invalidate_tile(&tile_id);
         }
+        invalidated
     }
 
     fn invalidate_all(&mut self) {
@@ -810,32 +819,46 @@ impl PluginProvider {
         self.with_loader(move |loader| loader.set_tile_error(&tile_id, request_id, &error, retrying));
     }
 
-    fn invalidate_tile(&self, external_tile: CanonicalTileID) {
+    fn invalidate_tile(self: &Arc<Self>, external_tile: CanonicalTileID) -> bool {
         let canonical = flip_y_if_tms(external_tile, self.scheme);
-        self.with_loader(move |loader| loader.invalidate_tile(&canonical));
+        self.locked_async_calls(|loader| loader.invalidate_tile(&canonical))
     }
 
-    fn invalidate_region(&self, bounds: LatLngBounds) {
+    fn invalidate_region(self: &Arc<Self>, bounds: LatLngBounds) -> bool {
         let region = if self.world.wraps() {
             Region::LngLat(bounds)
         } else {
             Region::World(self.world.lng_lat_box_to_world_box(&bounds))
         };
-        self.with_loader(move |loader| loader.invalidate_region(&region));
+        self.locked_async_calls(|loader| loader.invalidate_region(&region))
     }
 
-    /// Invalidates every active tile and delivers any queued cancellations,
-    /// keeping `self` alive until the task finishes even if the origin has
-    /// already dropped its provider reference on `clear_tiles()`.
+    /// Invalidates every active tile synchronously and delivers any queued
+    /// cancellations asynchronously, keeping `self` alive until the task
+    /// finishes even if the origin has already dropped its provider reference
+    /// on `clear_tiles()`.
     fn invalidate_all(self: &Arc<Self>) {
-        let provider = Arc::clone(self);
-        self.calls.spawn(move || {
-            provider.locked(TileLoader::invalidate_all);
-        });
+        self.locked_async_calls(TileLoader::invalidate_all);
     }
 
     fn with_loader(&self, change: impl FnOnce(&mut TileLoader) + Send + 'static) {
         self.call(move |provider| provider.locked(change));
+    }
+
+    /// Mutates the loader synchronously under the lock so tile-store replies
+    /// (`PluginReply::Stale`) are queued before the map command returns, while
+    /// dispatching any host callbacks asynchronously on `self.calls`.
+    fn locked_async_calls<R>(self: &Arc<Self>, change: impl FnOnce(&mut TileLoader) -> R) -> R {
+        let (result, calls) = {
+            let mut loader = self.loader.lock();
+            let result = change(&mut loader);
+            (result, core::mem::take(&mut loader.calls))
+        };
+        if !calls.is_empty() {
+            let provider = Arc::clone(self);
+            self.calls.spawn(move || provider.dispatch_calls(calls));
+        }
+        result
     }
 
     fn locked(&self, change: impl FnOnce(&mut TileLoader)) {
@@ -844,6 +867,10 @@ impl PluginProvider {
             change(&mut loader);
             core::mem::take(&mut loader.calls)
         };
+        self.dispatch_calls(calls);
+    }
+
+    fn dispatch_calls(&self, calls: Vec<HostCall>) {
         for call in calls {
             match call {
                 HostCall::Fetch { tile_id, necessity, request_id } => {
@@ -927,12 +954,13 @@ impl PluginProvider {
 
 struct SourceController {
     provider: Mutex<Option<Weak<PluginProvider>>>,
+    invalidate_epoch: AtomicU64,
     clear_epoch: AtomicU64,
 }
 
 impl SourceController {
     fn new() -> Self {
-        Self { provider: Mutex::new(None), clear_epoch: AtomicU64::new(0) }
+        Self { provider: Mutex::new(None), invalidate_epoch: AtomicU64::new(0), clear_epoch: AtomicU64::new(0) }
     }
 
     fn set_provider(&self, provider: Option<&Arc<PluginProvider>>) {
@@ -944,14 +972,18 @@ impl SourceController {
     }
 
     fn invalidate_tile(&self, tile: CanonicalTileID) {
-        if let Some(provider) = self.current_provider() {
-            provider.invalidate_tile(tile);
+        if let Some(provider) = self.current_provider()
+            && provider.invalidate_tile(tile)
+        {
+            self.invalidate_epoch.fetch_add(1, Ordering::AcqRel);
         }
     }
 
     fn invalidate_region(&self, bounds: LatLngBounds) {
-        if let Some(provider) = self.current_provider() {
-            provider.invalidate_region(bounds);
+        if let Some(provider) = self.current_provider()
+            && provider.invalidate_region(bounds)
+        {
+            self.invalidate_epoch.fetch_add(1, Ordering::AcqRel);
         }
     }
 
@@ -960,6 +992,10 @@ impl SourceController {
         if let Some(provider) = self.current_provider() {
             provider.invalidate_all();
         }
+    }
+
+    fn invalidate_epoch(&self) -> u64 {
+        self.invalidate_epoch.load(Ordering::Acquire)
     }
 
     fn clear_epoch(&self) -> u64 {
@@ -1064,6 +1100,7 @@ struct PluginOrigin {
     keys: SubscriberKey,
     controller: Arc<SourceController>,
     registered_instance: Option<SourceInstance>,
+    seen_invalidate_epoch: u64,
     seen_clear_epoch: u64,
 }
 
@@ -1093,6 +1130,7 @@ impl PluginOrigin {
             keys: 0,
             controller,
             registered_instance: Some(instance),
+            seen_invalidate_epoch: 0,
             seen_clear_epoch: 0,
         }
     }
@@ -1155,6 +1193,11 @@ impl DynamicOrigin for PluginOrigin {
         let options_changed = self.options_json.as_deref() != Some(options_json);
         let world = update.map().world.clone();
         let new_world = self.world.as_ref() != Some(&world);
+        let invalidate_epoch = self.controller.invalidate_epoch();
+        let invalidated = invalidate_epoch != self.seen_invalidate_epoch;
+        if invalidated {
+            self.seen_invalidate_epoch = invalidate_epoch;
+        }
         let clear_epoch = self.controller.clear_epoch();
         let cleared = clear_epoch != self.seen_clear_epoch;
         if cleared {
@@ -1164,6 +1207,10 @@ impl DynamicOrigin for PluginOrigin {
         if (!same && (differs || options_changed)) || new_world || cleared {
             update.clear_tiles();
             self.provider = None;
+        } else if invalidated && update.map().mode != MapMode::Continuous {
+            // Static/tile renders wait for tile completion; drop settled tile
+            // entries so a subsequent still-image render waits for the refetch.
+            update.clear_tiles();
         }
         if self.provider.is_none() || !same {
             self.fast_pfor_enabled = update.map().fast_pfor_enabled;
