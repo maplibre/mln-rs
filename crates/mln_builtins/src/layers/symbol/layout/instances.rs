@@ -350,9 +350,14 @@ impl SymbolLayout {
         // The line around a label: twice its length on either side, and its
         // offset along the line, which holds its glyphs and collision circles
         // at any size it draws at nearby, but no more than a tile.
-        let text_offset = symbols.shaped.text_offset[0].abs() * label.box_scale;
+        // The text's size here may be larger than the one that spaces the
+        // anchors, which comes from a high zoom.
+        let text_box_scale = line_label.box_scale.max(symbols.text_box_scale) / scale;
+        let text_length = LineLabel { box_scale: text_box_scale, ..*line_label }.length();
+        let icon_length = line_label.icon_width * symbols.icon_box_scale / scale;
+        let text_offset = symbols.shaped.text_offset[0].abs() * text_box_scale;
         let icon_offset = symbols.values.icon_offset[0].abs() * symbols.icon_box_scale / scale;
-        let reach = (2.0 * label.length() + text_offset.max(icon_offset)).min(EXTENT as f32 / scale);
+        let reach = (2.0 * text_length.max(icon_length) + text_offset.max(icon_offset)).min(EXTENT as f32 / scale);
         let add_along = |this: &mut Self, line: &[GeometryCoordinate], found: LineAnchor| {
             let (around, anchor) =
                 line_around(line, found.distance, (reach, reach), found.anchor.angle, |point| cut.to_cut(point));
@@ -486,6 +491,10 @@ mod tests {
                 layer("line", "line", "LineString"),
                 layer("line-center", "line-center", "LineString"),
                 layer("polygon", "point", "Polygon"),
+                serde_json::json!({
+                    "id": "primary", "type": "symbol", "source": "source", "layout": icon("line"),
+                    "filter": ["==", ["get", "class"], "primary"],
+                }),
             ],
         });
         let mut style = Style::from_json(crate::registry().style(), &style.to_string()).expect("the style");
@@ -509,6 +518,15 @@ mod tests {
         );
         let short = |y| Geometry::LineString(LineString::from(vec![(6000, y), (7000, y)]));
         let piece = |points: Vec<(i16, i16)>| feature(Geometry::LineString(LineString::from(points)));
+        let classed = |class: &str, points: Vec<(i16, i16)>| {
+            let mut properties = name.clone();
+            properties.insert("class".to_owned(), mln_style::feature::Value::String(class.to_owned()));
+            Feature {
+                geometry: Some(Geometry::LineString(LineString::from(points))),
+                properties: Arc::new(properties),
+                id: Identifier::Null,
+            }
+        };
         TileData::Features(Arc::new(vec![
             feature(Geometry::LineString(line)),
             feature(short(1000)),
@@ -520,6 +538,9 @@ mod tests {
             piece(vec![(5000, 6000), (3000, 6000)]),
             piece(vec![(6000, 6000), (5500, 6000)]),
             piece(vec![(5500, 6000), (5000, 6000)]),
+            // A primary road that a road of another class leads into.
+            classed("secondary", vec![(1000, 7000), (3000, 7000)]),
+            classed("primary", vec![(3000, 7000), (5000, 7000)]),
         ]))
     }
 
@@ -544,7 +565,7 @@ mod tests {
         let data = ancestor();
         let ancestor = Arc::new(Ancestor::new(data.clone()));
         let (z, x, y) = ANCESTOR;
-        for layer in ["line", "line-center", "polygon"] {
+        for layer in ["line", "line-center", "polygon", "primary"] {
             // Where the z14 tile's labels fall in the z16 tiles cut from it.
             let mut expected: Vec<_> = anchors(&style, layer, ANCESTOR, &data)
                 .into_iter()

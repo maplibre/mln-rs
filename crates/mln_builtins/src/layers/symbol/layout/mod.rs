@@ -318,7 +318,7 @@ impl SymbolLayout {
             .filter(|_| placement == SymbolPlacementType::Line)
             .into_iter()
             .flat_map(|uncut| joinable(uncut, geometry_layer.len()))
-            .filter(|feature| selection.selects(*feature))
+            .filter(|feature| selection.evaluates(*feature))
             .map(|feature| {
                 let mut ft = SymbolFeature::new(feature, GeometryCollection::default());
                 ft.geometry = feature.geometries().map_or_else(|_| GeometryCollection::default(), Cow::into_owned);
