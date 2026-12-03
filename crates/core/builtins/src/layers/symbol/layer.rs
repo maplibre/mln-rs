@@ -160,7 +160,7 @@ const LAYOUT_SIZE: u32 = size_of::<crate::layers::symbol::bucket::SymbolLayoutVe
 /// layout vertices, and those that placement lays out, of the symbols'
 /// positions along lines or at variable anchors, of their opacities and of
 /// their heights.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct SymbolVertices {
     paint: Option<VertexBinding>,
     layout: Option<VertexBinding>,
@@ -927,43 +927,51 @@ impl Layer for RenderSymbolLayer {
                 })
             };
 
-            let data = SymbolDrawData {
-                halo,
-                fill,
-                bucket_variable_placement: state.has_variable_placement,
-                symbol_type: group.kind,
-                pitch_alignment: values.pitch_alignment,
-                rotation_alignment: values.rotation_alignment,
-                along_line: values.along_line,
-                text_fit: *bucket_layout.icon_text_fit.uniform(),
-                is_offset,
-                map_aligned: group.map_aligned,
-                segment: group.segment,
-            };
             let segments = match group.segment {
                 Some(i) => std::slice::from_ref(&triangles.segments[i]),
                 None => &triangles.segments,
             };
-            let res = &mut cx.res;
-            let shader = res.shader_key(program, uniforms, symbol_projection_variant);
-            let textures = draw_atlases.textures(&shader);
-            let indexes = res.indexes(&triangles.indexes);
-            let mesh = res.mesh(MeshDesc {
-                shader,
-                color_mode,
-                cull_face_mode: CullFaceMode::disabled(),
-                mode: DrawMode::Triangles(),
-                vertices: vertices.bindings().cloned().collect(),
-                vertex_count: buffer.attribute_data.len(),
-                instances: None,
-                indexes,
-                ranges: data.ranges(segments),
-                textures,
-            });
+            // A draw's instances keep its halos under its fills only within
+            // one draw call, which draws one segment, so the halos and the
+            // fills of several segments draw apart, all halos first.
+            let halo_and_fill: &[(bool, bool)] =
+                if halo && fill && segments.len() > 1 { &[(true, false), (false, true)] } else { &[(halo, fill)] };
+            for &(halo, fill) in halo_and_fill {
+                let data = SymbolDrawData {
+                    halo,
+                    fill,
+                    bucket_variable_placement: state.has_variable_placement,
+                    symbol_type: group.kind,
+                    pitch_alignment: values.pitch_alignment,
+                    rotation_alignment: values.rotation_alignment,
+                    along_line: values.along_line,
+                    text_fit: *bucket_layout.icon_text_fit.uniform(),
+                    is_offset,
+                    map_aligned: group.map_aligned,
+                    segment: group.segment,
+                };
+                let res = &mut cx.res;
+                let shader = res.shader_key(program, uniforms, symbol_projection_variant);
+                let textures = draw_atlases.textures(&shader);
+                let indexes = res.indexes(&triangles.indexes);
+                let mesh = res.mesh(MeshDesc {
+                    shader,
+                    color_mode,
+                    cull_face_mode: CullFaceMode::disabled(),
+                    mode: DrawMode::Triangles(),
+                    vertices: vertices.bindings().cloned().collect(),
+                    vertex_count: buffer.attribute_data.len(),
+                    instances: None,
+                    indexes,
+                    ranges: data.ranges(segments),
+                    textures,
+                });
 
-            let draw = SymbolDraw { mesh, atlases: draw_atlases.clone(), vertices, data, visible };
-            if let Some(entry) = cx.tiles.entry(&tile_id) {
-                entry.value.get_or_insert_with(SymbolTile::default).draws.push(draw);
+                let draw =
+                    SymbolDraw { mesh, atlases: draw_atlases.clone(), vertices: vertices.clone(), data, visible };
+                if let Some(entry) = cx.tiles.entry(&tile_id) {
+                    entry.value.get_or_insert_with(SymbolTile::default).draws.push(draw);
+                }
             }
         }
 
