@@ -34,6 +34,7 @@ pub mod storage;
 pub mod text;
 pub mod tile;
 pub mod tile_store;
+pub mod video;
 pub mod worker;
 
 pub use map_mode::MapMode;

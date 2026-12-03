@@ -384,3 +384,40 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     ),
     prelude: None,
 };
+
+/// A video frame's planes, drawn into a texture of the frame's size: each
+/// fragment samples the planes where its texel is, and turns a YUV sample
+/// into RGB.
+pub(crate) const VIDEO_FRAME: WgslSource = WgslSource {
+    vertex: Some(
+        r"
+@vertex
+fn main(in: VertexInput) -> @builtin(position) vec4<f32> {
+    let pos = vec2<f32>(in.pos);
+    return vec4<f32>(pos * 2.0 - 1.0, 0.0, 1.0);
+}
+",
+    ),
+    fragment: Some(
+        r"
+@fragment
+fn main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let uv = position.xy / props.size;
+#ifdef VIDEO_RGBA
+    return vec4<f32>(textureSample(plane0, plane0_sampler, uv).rgb, 1.0);
+#else
+    let luma = textureSample(plane0, plane0_sampler, uv).r;
+#ifdef VIDEO_NV12
+    let chroma = textureSample(plane1, plane1_sampler, uv).rg;
+#else
+    let chroma = vec2<f32>(textureSample(plane1, plane1_sampler, uv).r, textureSample(plane2, plane2_sampler, uv).r);
+#endif
+    let yuv = vec4<f32>(luma, chroma, 1.0);
+    let rgb = vec3<f32>(dot(props.to_rgb[0], yuv), dot(props.to_rgb[1], yuv), dot(props.to_rgb[2], yuv));
+    return vec4<f32>(saturate(rgb), 1.0);
+#endif
+}
+",
+    ),
+    prelude: None,
+};

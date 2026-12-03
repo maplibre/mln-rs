@@ -21,6 +21,7 @@ use mln_engine::storage::resource_transform::{FinishedCallback, ResourceTransfor
 use mln_engine::storage::{FileSource, Loader, OnlineFileSource, ResourceOptions};
 use mln_engine::text::GlyphCache;
 use mln_engine::text::font_face_engine::FontFaceEngine;
+use mln_engine::video::VideoPlayers;
 use mln_style::error::Error;
 use mln_style::time::Instant;
 use parking_lot::Mutex;
@@ -30,7 +31,9 @@ use crate::event::{EventHandler, RuntimeEvent};
 use crate::log_target;
 use crate::map::{Applied, Map, MapEntry, MapId, MapOptions, MapShared, Published};
 use crate::offline::Offline;
-use crate::resources::{CacheDatabaseOperation, ProviderFileSource, ResourceHooks, ResourceProvider};
+use crate::resources::{
+    CacheDatabaseOperation, ProviderFileSource, ResourceHooks, ResourceProvider, TransformedPlayers,
+};
 
 /// Where a runtime keeps its assets and its cache, and the network status
 /// its requests follow.
@@ -536,6 +539,12 @@ impl RuntimeCore {
         })
     }
 
+    /// `players`, for a map of the runtime: they get its resource transform
+    /// with each video they open.
+    pub(crate) fn video_players(&self, players: Arc<dyn VideoPlayers>) -> Arc<dyn VideoPlayers> {
+        Arc::new(TransformedPlayers { players, hooks: Arc::clone(&self.hooks) })
+    }
+
     /// The library's own network loading.
     fn online(&self) -> &Arc<OnlineFileSource> {
         self.online.get_or_init(|| {
@@ -889,14 +898,17 @@ impl Runtime {
     /// out: `transform` gets the resource's kind and URL, and answers through
     /// the callback, now or later and on any thread, with the URL to load or
     /// the error to fail the request with. It replaces the transform before.
+    /// Video players that load a video themselves, such as the browser's,
+    /// rewrite its URLs with it too, as [`Kind::Source`] resources, when the
+    /// video opens.
     pub fn set_resource_transform(
         &self,
         transform: impl Fn(Kind, &str, FinishedCallback) + Send + Sync + 'static,
     ) -> Result<Completion<()>, Error> {
         let transform: ResourceTransform = Arc::new(transform);
         self.apply(move |core| {
-            core.online().set_resource_transform(Some(transform));
-            core.hooks.set_transform_set(true);
+            core.online().set_resource_transform(Some(Arc::clone(&transform)));
+            core.hooks.set_transform(Some(transform));
             Ok(())
         })
     }
@@ -905,7 +917,7 @@ impl Runtime {
     pub fn clear_resource_transform(&self) -> Result<Completion<()>, Error> {
         self.apply(move |core| {
             core.online().set_resource_transform(None);
-            core.hooks.set_transform_set(false);
+            core.hooks.set_transform(None);
             Ok(())
         })
     }

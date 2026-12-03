@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use mln_builtins::sources::video::{VideoHost, WebPlayers};
 use mln_engine::camera::{AnimationOptions, BoundOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{DragAction, GestureEvent, GestureRecognizer, Input, Modes, PointerFlags, PointerKind};
@@ -158,7 +159,8 @@ impl WebMap {
     /// glyphs with the browser's fonts rather than downloading them, as GL
     /// JS's `localIdeographFontFamily`. `on_frame()` runs in the task
     /// that rendered a frame, while the canvas still has it, and must call
-    /// `drain_frames`.
+    /// `drain_frames`. `video_host` plays the videos of the style's video
+    /// sources, on the page's thread (`WebPlayers`).
     ///
     /// Rejects with an error named `NotSupportedError` when the browser's
     /// API can't draw the map.
@@ -175,6 +177,7 @@ impl WebMap {
         fallback_font_faces: Option<String>,
         local_ideographs: bool,
         on_frame: js_sys::Function,
+        video_host: VideoHost,
     ) -> Result<WebMap, JsValue> {
         shaper::set_loader(load_shaper);
         let options = RuntimeOptions {
@@ -196,6 +199,7 @@ impl WebMap {
                 .with(EventType::MapRenderFrameFinished),
             fallback_font_faces,
             local_ideographs,
+            video_players: Some(Arc::new(WebPlayers::new(video_host))),
             ..Default::default()
         };
         let (map, created) = runtime.create_map(options).map_err(js_error)?;

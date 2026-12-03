@@ -5,6 +5,7 @@
 // whose program has a block without a buffer, whether or not the shader
 // reads it.
 
+use mln_gfx::gpu::ShaderKey;
 use mln_gfx::shaders::block::UniformBlock;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::{PROJECTION, Program};
@@ -13,19 +14,31 @@ use mln_gfx::shaders::source::GlslEsSource;
 use super::declarations::{self, Stage};
 use super::prelude::{PRELUDE_FRAGMENT, PRELUDE_VERTEX};
 
-/// The source of `stage` of `program`, whose GLSL ES `source` is, after
-/// `header`, the `#version` and the defines: the engine's declarations, the
-/// stage's prelude, the declarations of what the stage reads of the
-/// program, and the stage. Fails where the program has what GL ES can't
-/// declare ([`declarations::program`]).
-pub(crate) fn compose(source: &GlslEsSource, program: &Program, stage: Stage, header: &str) -> Result<String, String> {
+/// The source of `stage` of `key`'s program, whose GLSL ES `source` is,
+/// after `header`, the `#version` and the defines: the extension of the
+/// external textures that the stage samples, if any, the engine's
+/// declarations, the stage's prelude, the declarations of what the stage
+/// reads of the program, and the stage. Fails where the program has what GL
+/// ES can't declare ([`declarations::program`]).
+pub(crate) fn compose(source: &GlslEsSource, key: &ShaderKey, stage: Stage, header: &str) -> Result<String, String> {
     let (prelude, text) = match stage {
         Stage::Vertex => (PRELUDE_VERTEX, source.vertex),
         Stage::Fragment => (PRELUDE_FRAGMENT, source.fragment),
     };
-    let declarations = declarations::program(program, source.declarations, stage)?;
-    Ok([header, &declarations::engine(stage), prelude, &declarations, text].concat())
+    let program = key.program();
+    let external = |name: &str| key.samples_external(name);
+    let declarations = declarations::program(program, source.declarations, stage, &external)?;
+    // An extension goes before anything but the preprocessor's lines.
+    let samples_external = program
+        .textures
+        .iter()
+        .any(|texture| !texture.is_unused() && stage.reads(texture.stages) && external(texture.name));
+    let extension = if samples_external { EXTERNAL_EXTENSION } else { "" };
+    Ok([header, extension, &declarations::engine(stage), prelude, &declarations, text].concat())
 }
+
+/// The extension that `samplerExternalOES` is GLSL ES 3.00's with.
+const EXTERNAL_EXTENSION: &str = "#extension GL_OES_EGL_image_external_essl3 : require\n";
 
 /// Where a uniform block of a program's GLSL binds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

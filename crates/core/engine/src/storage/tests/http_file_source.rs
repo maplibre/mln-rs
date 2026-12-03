@@ -118,7 +118,21 @@ fn a_range_request_returns_its_bytes() {
     resource.data_range = Some((3, 8));
 
     let res = answer(&http_file_source(), &resource);
-    assert_eq!((None, b"lo Wor".as_slice()), (res.error.clone(), data(&res)));
+    assert_eq!((None, b"lo Wor".as_slice(), Some(12)), (res.error.clone(), data(&res), res.total_size));
+}
+
+#[test]
+fn a_range_request_that_the_server_ignores_returns_its_bytes_of_the_whole() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method("GET").path("/test");
+        then.status(200).body("Hello World!");
+    });
+    let mut resource = Resource::new(Kind::Unknown, server.url("/test"));
+    resource.data_range = Some((3, 8));
+
+    let res = answer(&http_file_source(), &resource);
+    assert_eq!((None, b"lo Wor".as_slice(), Some(12)), (res.error.clone(), data(&res), res.total_size));
 }
 
 #[test]

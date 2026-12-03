@@ -49,8 +49,17 @@ const IDLE_TIMEOUT_SECONDS: f64 = 30.0;
 const MAXIMUM_CONNECTIONS_PER_HOST: NSInteger = 8;
 
 /// The response headers a `Response` reads.
-const RESPONSE_HEADERS: [&str; 8] =
-    ["Last-Modified", "ETag", "Cache-Control", "Expires", "Date", "Age", "Retry-After", "X-Rate-Limit-Reset"];
+const RESPONSE_HEADERS: [&str; 9] = [
+    "Last-Modified",
+    "ETag",
+    "Cache-Control",
+    "Expires",
+    "Date",
+    "Age",
+    "Retry-After",
+    "X-Rate-Limit-Reset",
+    "Content-Range",
+];
 
 /// The request headers this transport sets itself. Every other header of a
 /// request is one of the host's.

@@ -1,9 +1,12 @@
 // An image source draws one image, stretched over the quad of its
 // coordinates, in the tiles that the quad covers: its render tiles, one in
-// each world copy it draws in, which all show its one image tile.
+// each world copy it draws in, which all show its one image tile. A video
+// source draws the same way, its image the newest frame of its video, which
+// the tile keeps in a texture of its own.
 
 use std::sync::Arc;
 
+use mln_gfx::gpu::Gpu;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::crs::WorldBox;
 use mln_style::feature::GeometryCoordinates;
@@ -18,13 +21,15 @@ use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
 use crate::draw::indexes::{IndexBuffer, Indexes};
 use crate::draw::range::DrawRange;
+use crate::draw::store::Texture;
 use crate::draw::vertices::VertexBuffer;
 use crate::layer::layer_drawing::MadeFrom;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::log_target;
 use crate::render::tile::{RenderTile, TileContent};
 use crate::source::render_source::{RenderSource, RenderSourceBase, RenderTileParameters, TileOrder};
-use crate::source::{ImageOf, SourceImage};
+use crate::source::video_texture::VideoTexture;
+use crate::source::{ImageOf, SourceImage, VideoOf};
 use crate::tile::UnwrappedTileID;
 use crate::tile::tile_range::TileRange;
 use crate::tile_store::store::TileStore;
@@ -252,7 +257,11 @@ enum Mesh {
 /// layers that draw the source share them.
 pub struct ImageTile {
     id: SimpleIdentity,
+    /// The image, which is empty for a video's tile.
     pub(crate) image: Arc<PremultipliedImage>,
+    /// A video source's frames, which the layers draw from the texture
+    /// rather than the image.
+    video: Option<VideoTexture>,
     mesh: Mesh,
     /// Counts the changes of the mesh, after which the layers build their
     /// draws of the image again.
@@ -271,11 +280,25 @@ impl ImageTile {
         ImageTile {
             id: SimpleIdentity::new(),
             image,
+            video: None,
             mesh: Mesh::None,
             generation: 0,
             bounds: [0; 4],
             quad: ImageQuad::TILE,
         }
+    }
+
+    /// The tile of the video whose frames go to `video`, without a mesh.
+    #[must_use]
+    fn video(video: VideoTexture) -> Self {
+        ImageTile { video: Some(video), ..ImageTile::new(Arc::default()) }
+    }
+
+    /// The texture of a video's frames, once one is in it, which the layers
+    /// bind rather than make a texture of the image.
+    #[must_use]
+    pub(crate) fn texture(&self) -> Option<&Texture> {
+        self.video.as_ref()?.texture()
     }
 
     /// The tile's identity, by which the layers keep the image's texture.
@@ -317,8 +340,13 @@ impl ImageTile {
     }
 
     /// Moves the mesh into `context`'s stores, unless it is there or there
-    /// is none.
-    fn upload(&mut self, context: &mut Context) {
+    /// is none, and writes a video's newest frame to its texture through
+    /// `gpu`. The layers draw a video's tile anew once the first frame is
+    /// in its texture.
+    fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
+        if self.video.as_mut().is_some_and(|video| video.upload(gpu, context)) {
+            self.generation += 1;
+        }
         self.mesh = match std::mem::replace(&mut self.mesh, Mesh::None) {
             Mesh::Data { vertices, indices } if !vertices.is_empty() => {
                 let range = DrawRange::indexes(indices.len());
@@ -330,10 +358,17 @@ impl ImageTile {
     }
 }
 
+/// How a render image source reads what it shows from each version of its
+/// source.
+#[derive(Clone, Copy)]
+enum Reads {
+    Image(ImageOf),
+    Video(VideoOf),
+}
+
 pub(crate) struct RenderImageSource {
     base: RenderSourceBase,
-    /// Reads the image from each version of the source.
-    image_of: ImageOf,
+    reads: Reads,
     tile: Option<ImageTile>,
     /// The tile the image draws in, in each world copy it draws in: one
     /// canonical tile under different wraps.
@@ -348,9 +383,19 @@ pub(crate) struct RenderImageSource {
 impl RenderImageSource {
     #[must_use]
     pub(crate) fn new(style_source: Source, image_of: ImageOf) -> Self {
+        Self::reading(style_source, Reads::Image(image_of))
+    }
+
+    /// The render source of a video source.
+    #[must_use]
+    pub(crate) fn video(style_source: Source, video_of: VideoOf) -> Self {
+        Self::reading(style_source, Reads::Video(video_of))
+    }
+
+    fn reading(style_source: Source, reads: Reads) -> Self {
         RenderImageSource {
             base: RenderSourceBase::new(style_source),
-            image_of,
+            reads,
             tile: None,
             tile_ids: Vec::new(),
             render_tiles: Vec::new(),
@@ -360,15 +405,37 @@ impl RenderImageSource {
         }
     }
 
-    /// Whether the source's image has arrived. A source without an image
-    /// (one made without a url) has nothing to load, so a still render of it
-    /// finishes.
+    /// Whether the source's image has arrived, or its video's first frame
+    /// or failure. A source without an image (one made without a url) has
+    /// nothing to load, so a still render of it finishes.
     fn loaded(&self) -> bool {
-        self.tile.is_some() || self.image().is_none_or(|image| image.image.is_none())
+        match self.reads {
+            Reads::Image(image_of) => {
+                self.tile.is_some() || image_of(&self.base.style_source).is_none_or(|image| image.image.is_none())
+            }
+            Reads::Video(_) => {
+                self.tile.as_ref().and_then(|tile| tile.video.as_ref()).is_none_or(|video| video.frames().is_settled())
+            }
+        }
     }
 
-    fn image(&self) -> Option<SourceImage> {
-        (self.image_of)(&self.base.style_source)
+    /// The image of the source's version and its coordinates, or a video's
+    /// tile's image, which is empty; `None` for a source that has nothing
+    /// to show.
+    fn image(&mut self) -> Option<SourceImage> {
+        match self.reads {
+            Reads::Image(image_of) => image_of(&self.base.style_source),
+            Reads::Video(video_of) => {
+                let video = video_of(&self.base.style_source)?;
+                let frames = video.frames?;
+                // A video described anew plays in a new slot.
+                let tile = match &mut self.tile {
+                    Some(tile) if tile.video.as_ref().is_some_and(|video| Arc::ptr_eq(video.frames(), &frames)) => tile,
+                    slot => slot.insert(ImageTile::video(VideoTexture::new(frames))),
+                };
+                Some(SourceImage { image: Some(Arc::clone(&tile.image)), coordinates: video.coordinates })
+            }
+        }
     }
 }
 
@@ -381,6 +448,10 @@ impl RenderSource for RenderImageSource {
     // the load of its image.
     fn is_loaded(&self, _store: &TileStore) -> bool {
         !self.base.enabled || self.loaded()
+    }
+
+    fn drawn(&self) -> bool {
+        !self.base.enabled || self.tile.as_ref().and_then(|tile| tile.video.as_ref()).is_none_or(VideoTexture::drawn)
     }
 
     fn update(
@@ -407,7 +478,10 @@ impl RenderSource for RenderImageSource {
         let coords = source_image.coordinates;
         let image = source_image.image;
 
-        let Some(image) = image.filter(|image| image.valid()) else {
+        // A video's tile has no image of its own: its frames go to its
+        // texture.
+        let video = matches!(self.reads, Reads::Video(_));
+        let Some(image) = image.filter(|image| video || image.valid()) else {
             self.base.enabled = false;
             return;
         };
@@ -604,9 +678,9 @@ impl RenderSource for RenderImageSource {
         self.order.clear();
     }
 
-    fn upload(&mut self, _store: &mut TileStore, context: &mut Context) {
+    fn upload(&mut self, _store: &mut TileStore, gpu: &mut dyn Gpu, context: &mut Context) {
         if let Some(tile) = &mut self.tile {
-            tile.upload(context);
+            tile.upload(gpu, context);
         }
     }
 

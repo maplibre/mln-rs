@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use geojson::{GeoJson, GeometryValue};
 use mln_builtins::sources::geojson::{GeoJSONData, create_geojson_data_in, set_data};
 use mln_builtins::sources::image::set_image;
+use mln_engine::video::VideoControl;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
@@ -17,7 +18,7 @@ use mln_style::image::StyleImage;
 use mln_style::range::Range;
 use mln_style::source::SourceData;
 use mln_style::sources::image::ImageSourceOptions;
-use mln_style::sources::{GeoJSONOptions, GeoJsonSourceType, ImageSourceType, geojson_source};
+use mln_style::sources::{GeoJSONOptions, GeoJsonSourceType, ImageSourceType, VideoSourceType, geojson_source};
 use mln_style::tileset::{RasterEncoding, Scheme, VectorEncoding};
 use mln_style::{Edit, Source, SourceInstance, TransitionOptions};
 
@@ -287,6 +288,10 @@ fn geojson_data<'a>(map: &'a mln_engine::map::Map, id: &str) -> Result<&'a Sourc
 /// The data of the source `id`, an image source.
 fn image_data<'a>(map: &'a mln_engine::map::Map, id: &str) -> Result<&'a SourceData<ImageSourceType>, Error> {
     SourceData::recover(find_source(map, id)?).ok_or_else(|| not_a(id, "an image source"))
+}
+
+fn video_data<'a>(map: &'a mln_engine::map::Map, id: &str) -> Result<&'a SourceData<VideoSourceType>, Error> {
+    SourceData::recover(find_source(map, id)?).ok_or_else(|| not_a(id, "a video source"))
 }
 
 fn require_new_source(map: &mln_engine::map::Map, id: &str) -> Result<(), Error> {
@@ -632,6 +637,59 @@ impl Map {
     pub fn image_source_coordinates(&self, source_id: impl Into<String>) -> Result<Completion<[LatLng; 4]>, Error> {
         let source_id = source_id.into();
         self.query(move |map| Ok(image_data(map, &source_id)?.options.coordinates))
+    }
+
+    // MARK: - Video sources
+
+    /// Plays the video of the video source `source_id` again, after
+    /// [`pause_video_source`](Self::pause_video_source). A video plays from
+    /// the moment its source is added.
+    pub fn play_video_source(&self, source_id: impl Into<String>) -> Result<Completion<Applied>, Error> {
+        self.control_video(source_id.into(), VideoControl::Play)
+    }
+
+    /// Pauses the video of the video source `source_id`, which keeps showing
+    /// its frame.
+    pub fn pause_video_source(&self, source_id: impl Into<String>) -> Result<Completion<Applied>, Error> {
+        self.control_video(source_id.into(), VideoControl::Pause)
+    }
+
+    /// Moves the video of the video source `source_id` to `position` from
+    /// its start. A paused video shows the frame there.
+    pub fn seek_video_source(
+        &self,
+        source_id: impl Into<String>,
+        position: std::time::Duration,
+    ) -> Result<Completion<Applied>, Error> {
+        self.control_video(source_id.into(), VideoControl::Seek(position))
+    }
+
+    fn control_video(&self, source_id: String, control: VideoControl) -> Result<Completion<Applied>, Error> {
+        self.command(move |map| {
+            require_loaded(map)?;
+            video_data(map, &source_id)?;
+            map.control_video(&source_id, control)
+        })
+    }
+
+    /// Moves the video of a video source to `coordinates`, its four corners
+    /// clockwise from the top left. The video keeps playing.
+    pub fn set_video_source_coordinates(
+        &self,
+        source_id: impl Into<String>,
+        coordinates: [LatLng; 4],
+    ) -> Result<Completion<Applied>, Error> {
+        let source_id = source_id.into();
+        self.command(move |map| {
+            require_loaded(map)?;
+            map.edit_style(|style| style.apply(VideoSourceType::set_coordinates(source_id, coordinates)))
+        })
+    }
+
+    /// The corners of a video source's video, clockwise from the top left.
+    pub fn video_source_coordinates(&self, source_id: impl Into<String>) -> Result<Completion<[LatLng; 4]>, Error> {
+        let source_id = source_id.into();
+        self.query(move |map| Ok(video_data(map, &source_id)?.options.coordinates))
     }
 
     // MARK: - Layers

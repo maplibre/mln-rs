@@ -1,7 +1,7 @@
 //! What a crate needs to write a source type: the engine half
 //! ([`SourceType`], with its description's [`Load`], its [`Supply`] of
-//! tiles from a [`DataOrigin`] or of an image, and the kinds of data it
-//! supplies: [`GeometryTiles`], [`RasterTiles`] and [`DemTiles`]), the style
+//! tiles from a [`DataOrigin`], of an image or of a video, and the kinds of
+//! data it supplies: [`GeometryTiles`], [`RasterTiles`] and [`DemTiles`]), the style
 //! half ([`StyleSourceType`] and its [`SourceTypeInfo`]), and the
 //! registration ([`RegistryBuilder::add_source_type`]).
 //!

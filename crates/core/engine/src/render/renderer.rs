@@ -591,7 +591,8 @@ impl Encoder {
         // The tiles' atlas first, whose textures the tiles bind, then the
         // tiles' buckets.
         orchestrator.upload_atlas(gpu, parameters.context);
-        orchestrator.upload_sources(parameters.context);
+        orchestrator.upload_sources(gpu, parameters.context);
+        let sources_drawn = orchestrator.sources_drawn();
 
         // - DRAW UPDATE ---------------------------------------------------
         // The layers' draws of the frame.
@@ -669,7 +670,7 @@ impl Encoder {
             (a, b) => a.or(b),
         };
         DrawnFrame {
-            mode: if frame.loaded { RenderMode::Full } else { RenderMode::Partial },
+            mode: if frame.loaded && sources_drawn { RenderMode::Full } else { RenderMode::Partial },
             error,
             needs_repaint: frame.needs_repaint || drape_repaint,
             repaint_at,

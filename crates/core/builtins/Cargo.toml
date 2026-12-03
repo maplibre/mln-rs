@@ -46,10 +46,67 @@ thiserror.workspace = true
 # `conformance::host_writes`'s bytes in a JS array.
 [target.'cfg(target_family = "wasm")'.dependencies]
 js-sys.workspace = true
+# The browser's players' host (`sources::video::WebPlayers`).
+wasm-bindgen.workspace = true
 
 # `conformance::logs`.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tracing-subscriber = { workspace = true, optional = true }
+
+# The players of video sources (`sources::video`). GStreamer, on Linux and
+# the BSDs, loaded at run time.
+[target.'cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android"), not(target_env = "ohos"), not(target_family = "wasm")))'.dependencies]
+libloading.workspace = true
+
+# The browser's players: a host's JS object, and the frames' `ImageBitmap`s,
+# read through a canvas where a renderer refuses them.
+[target.'cfg(target_family = "wasm")'.dependencies.web-sys]
+workspace = true
+features = [
+  "ImageBitmap",
+  "ImageData",
+  "OffscreenCanvas",
+  "OffscreenCanvasRenderingContext2d",
+]
+
+# Android's player: the NDK's media API, loaded at run time.
+[target.'cfg(target_os = "android")'.dependencies]
+libloading.workspace = true
+
+# OpenHarmony's player: its AVCodec, native image and native buffer APIs,
+# and the poll that waits for a decoded frame's fence.
+[target.'cfg(target_env = "ohos")'.dependencies]
+libc.workspace = true
+ohos-media-sys.workspace = true
+ohos-sys-opaque-types.workspace = true
+ohos-window-sys.workspace = true
+
+# The Media Foundation player: its media engine, the D3D11 device it decodes
+# on, and the byte stream it reads through a ByteSource.
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+  "Win32_Media_MediaFoundation",
+  "Win32_System_Com",
+  "Win32_System_Threading",
+] }
+# For the code that windows' #[implement] generates.
+windows-core.workspace = true
+
+# The AVFoundation player of Apple platforms.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+block2.workspace = true
+dispatch2.workspace = true
+objc2.workspace = true
+objc2-av-foundation.workspace = true
+objc2-core-foundation = { workspace = true, features = [
+  "CFDictionary",
+  "CFString",
+] }
+objc2-core-media.workspace = true
+objc2-core-video.workspace = true
+objc2-foundation = { workspace = true, features = ["NSDictionary", "NSValue"] }
+# Enables the IOSurface types that objc2-core-video names.
+objc2-io-surface.workspace = true
 
 [dev-dependencies]
 approx.workspace = true
@@ -63,6 +120,12 @@ mln_gfx = { workspace = true, features = ["wgsl", "msl", "glsl", "glsl-es"] }
 mln_webgpu.workspace = true
 mlt-core.workspace = true
 tracing-subscriber.workspace = true
+
+# The AVFoundation player's tests run on threads while the main thread runs
+# its run loop, which AVFoundation steps players on.
+[[test]]
+name = "avfoundation"
+harness = false
 
 [lints]
 workspace = true

@@ -75,3 +75,6 @@ mod tile_loading;
 mod tile_release;
 // Tile and glyph requests, and maps whose requests fail.
 mod tile_requests;
+// Video sources: frames that players hand the map, drawn in place, and
+// players opened, steered and dropped with their sources.
+mod video_sources;

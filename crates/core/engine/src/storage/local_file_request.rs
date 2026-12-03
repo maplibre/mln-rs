@@ -79,7 +79,10 @@ pub(crate) fn local_file_response(path: &[u8], data_range: Option<(u64, u64)>) -
             Some(Box::new(ResourceError::new(Reason::NotFound, format!("Cannot read directory {path_display}"))));
     } else {
         match read_file(&path, data_range) {
-            Ok(data) => response.data = Some(Arc::new(data)),
+            Ok(data) => {
+                response.total_size = status.as_ref().ok().map(std::fs::Metadata::len);
+                response.data = Some(Arc::new(data));
+            }
             Err(e) => {
                 response.error =
                     Some(Box::new(ResourceError::new(Reason::Other, format!("Cannot read file {path_display}: {e}"))));

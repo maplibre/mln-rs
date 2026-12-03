@@ -283,6 +283,12 @@ rustls = { version = "0.23.46", default-features = false, features = ["ring"] }
 # and android.icu for the locale-sensitive expressions, in the Java VM that
 # mln_android_init() gives, through JNI.
 jni = { version = "0.22.4", default-features = false }
+# OpenHarmony: AVCodec, native images and native buffers for the players of
+# video sources (mln_builtins::sources::video) and the frames they hand over.
+# API level 20 has the data sources and synchronous decoders the player needs.
+ohos-media-sys = { version = "0.1.2", features = ["api-20"] }
+ohos-sys-opaque-types = { version = "0.1.12" }
+ohos-window-sys = { version = "0.1.8", features = ["api-20"] }
 # Apple platforms: Foundation's NSURLSession for the online file source.
 block2 = { version = "0.6.2" }
 objc2 = { version = "0.6.5" }
@@ -356,6 +362,39 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
   "CALayer",
   "CAMetalLayer",
   "CATransaction",
+] }
+# Apple platforms: the video player of video sources
+# (mln_builtins::sources::video), and the Metal backend's import of its frames.
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "block2",
+  "dispatch2",
+  "objc2-core-media",
+  "objc2-core-video",
+  "AVAsset",
+  "AVAssetResourceLoader",
+  "AVPlayer",
+  "AVPlayerItem",
+  "AVPlayerItemOutput",
+  "AVTime",
+] }
+dispatch2 = { version = "0.3.1", default-features = false, features = [
+  "std",
+  "objc2",
+] }
+objc2-core-media = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "CMTime",
+] }
+objc2-core-video = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "objc2-io-surface",
+  "CVBase",
+  "CVBuffer",
+  "CVImageBuffer",
+  "CVPixelBuffer",
+  "CVPixelBufferIOSurface",
+  "CVReturn",
 ] }
 # examples/web: the browser's API through wasm-bindgen (whose CLI must be
 # this exact version).

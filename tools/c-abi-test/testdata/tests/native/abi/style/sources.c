@@ -570,6 +570,67 @@ static void image_sources_take_corners_images_and_urls(void) {
   mln_test_destroy_runtime(runtime);
 }
 
+static void video_sources_play_pause_seek_and_move(void) {
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_map map = mln_test_create_styled_map(runtime);
+  mln_test_style_serve(runtime, NULL, 0);
+  const mln_buffer_view video = MLN_BUFFER_LITERAL("video");
+  const mln_buffer_view geojson = MLN_BUFFER_LITERAL("geojson");
+  add_source_json(
+    map, "video",
+    "{\"type\":\"video\",\"urls\":[\"fixture://video.mp4\"],"
+    "\"coordinates\":[[2,1],[3,1],[3,0],[2,0]]}"
+  );
+  const source_copy probe = read_source(map, "video");
+  TEST_ASSERT_TRUE(probe.found);
+  TEST_ASSERT_EQUAL_UINT32(MLN_STYLE_SOURCE_TYPE_VIDEO, probe.info.type);
+
+  MLN_TEST_AWAIT_OK(
+    mln_map_pause_video_source(map, video, &completion.descriptor, NULL)
+  );
+  MLN_TEST_AWAIT_OK(mln_map_seek_video_source(
+    map, video, 1500.0, &completion.descriptor, NULL
+  ));
+  MLN_TEST_AWAIT_OK(
+    mln_map_play_video_source(map, video, &completion.descriptor, NULL)
+  );
+
+  const mln_lat_lng moved[4] = {{5, 6}, {5, 7}, {4, 7}, {4, 6}};
+  MLN_TEST_AWAIT_OK(mln_map_set_video_source_coordinates(
+    map, video, moved, 4, &completion.descriptor, NULL
+  ));
+  mln_test_completion read = mln_test_completion_default(4 * sizeof(mln_lat_lng));
+  MLN_TEST_OK(mln_map_get_video_source_coordinates(
+    map, video, &read.descriptor, NULL
+  ));
+  MLN_TEST_OK(mln_test_completion_finish(&read));
+  mln_lat_lng corners_read[4];
+  TEST_ASSERT_TRUE(
+    mln_test_completion_copy_value(&read, corners_read, sizeof(corners_read))
+  );
+  mln_test_completion_destroy(&read);
+  TEST_ASSERT_EQUAL_MEMORY(moved, corners_read, sizeof(moved));
+
+  mln_completion discard = mln_test_discard_completion();
+  MLN_TEST_INVALID(
+    mln_map_seek_video_source(map, video, -1.0, &discard, NULL)
+  );
+  add_source_json(map, "geojson", MLN_TEST_EMPTY_GEOJSON_SOURCE);
+  MLN_TEST_EXPECT_COMMAND_FAILED(
+    MLN_STATUS_INVALID_ARGUMENT, "not a video source",
+    mln_map_pause_video_source(map, geojson, &completion.descriptor, NULL)
+  );
+  MLN_TEST_EXPECT_COMMAND_FAILED(
+    MLN_STATUS_NOT_FOUND, "source \"missing\" does not exist",
+    mln_map_play_video_source(
+      map, MLN_BUFFER_LITERAL("missing"), &completion.descriptor, NULL
+    )
+  );
+
+  mln_test_destroy_map(map);
+  mln_test_destroy_runtime(runtime);
+}
+
 MLN_TEST_GROUP {
   RUN_TEST(a_source_reports_its_url_attribution_and_tilejson);
   RUN_TEST(a_geojson_source_reports_the_options_its_data_needs);
@@ -581,4 +642,5 @@ MLN_TEST_GROUP {
   RUN_TEST(style_source_volatility_round_trips);
   RUN_TEST(an_in_use_source_removal_fails_and_leaves_the_source);
   RUN_TEST(image_sources_take_corners_images_and_urls);
+  RUN_TEST(video_sources_play_pause_seek_and_move);
 }
