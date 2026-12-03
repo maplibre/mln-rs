@@ -40,7 +40,7 @@ use crate::layers::symbol::bucket::{
 use crate::layers::symbol::layout::SymbolLayout;
 use crate::layers::symbol::programs;
 use crate::layers::symbol::projection::{gl_coord_matrix, label_plane_matrix};
-use crate::layers::symbol::ubo::{SymbolDrawableUBO, SymbolEvaluatedPropsUBO, SymbolTilePropsUBO};
+use crate::layers::symbol::ubo::{SymbolDrawableUBO, SymbolEvaluatedPropsUBO};
 
 /// The slots of the programs' textures that the draws bind.
 const GROUND_DEPTH_SLOT: usize = programs::SYMBOL_SDF.texture_slot("ground_depth");
@@ -444,7 +444,7 @@ impl RenderSymbolLayer {
         draw: &SymbolDraw,
         frame: &LayerFrame<'_>,
         res: &Resources<'_>,
-    ) -> Option<((SymbolDrawableUBO, SymbolTilePropsUBO), ProjectionUBO)> {
+    ) -> Option<(SymbolDrawableUBO, ProjectionUBO)> {
         let state = frame.view;
         let evaluated = &layer.paint;
         let zoom = state.zoom() as f32;
@@ -547,8 +547,7 @@ impl RenderSymbolLayer {
             gamma_scale,
             draws_halo: i32::from(data.halo),
         };
-        let tile_props = SymbolTilePropsUBO { is_text: i32::from(is_text), pad1: 0.0, pad2: 0.0, pad3: 0.0 };
-        Some(((drawable, tile_props), projection.ubo()))
+        Some((drawable, projection.ubo()))
     }
 
     /// Pushes into `out` the frame's draws of the layer's draws of `tiles`

@@ -184,8 +184,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
 #if defined(HAS_UNIFORM_u_opacity)
-    device const SymbolTilePropsUBO& tileProps = tilePropsVector[uboIndex];
-    const float opacity = (tileProps.is_text ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
+    device const SymbolDrawableUBO& drawable = drawableVector[uboIndex];
+    const float opacity = (drawable.is_text_prop ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
 #else
     const float opacity = in.opacity; // fade_opacity is baked in for this case
 #endif
@@ -413,20 +413,20 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
 }
 
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
-    device const SymbolTilePropsUBO& tileProps = tilePropsVector[uboIndex];
+    device const SymbolDrawableUBO& drawable = drawableVector[uboIndex];
 
 #if defined(HAS_UNIFORM_u_fill_color)
-    const half4 fill_color = half4(tileProps.is_text ? props.text_fill_color : props.icon_fill_color);
+    const half4 fill_color = half4(drawable.is_text_prop ? props.text_fill_color : props.icon_fill_color);
 #else
     const half4 fill_color = in.fill_color;
 #endif
 #if defined(HAS_UNIFORM_u_halo_color)
-    const half4 halo_color = half4(tileProps.is_text ? props.text_halo_color : props.icon_halo_color);
+    const half4 halo_color = half4(drawable.is_text_prop ? props.text_halo_color : props.icon_halo_color);
 #else
     const half4 halo_color = in.halo_color;
 #endif
 #if defined(HAS_UNIFORM_u_opacity)
-    const float opacity = (tileProps.is_text ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
+    const float opacity = (drawable.is_text_prop ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
 #else
     const float opacity = in.fade_opacity;
 #endif
@@ -676,20 +676,20 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
 }
 
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
-    device const SymbolTilePropsUBO& tileProps = tilePropsVector[uboIndex];
+    device const SymbolDrawableUBO& drawable = drawableVector[uboIndex];
 
 #if defined(HAS_UNIFORM_u_fill_color)
-    const half4 fill_color = half4(tileProps.is_text ? props.text_fill_color : props.icon_fill_color);
+    const half4 fill_color = half4(drawable.is_text_prop ? props.text_fill_color : props.icon_fill_color);
 #else
     const half4 fill_color = in.fill_color;
 #endif
 #if defined(HAS_UNIFORM_u_halo_color)
-    const half4 halo_color = half4(tileProps.is_text ? props.text_halo_color : props.icon_halo_color);
+    const half4 halo_color = half4(drawable.is_text_prop ? props.text_halo_color : props.icon_halo_color);
 #else
     const half4 halo_color = in.halo_color;
 #endif
 #if defined(HAS_UNIFORM_u_opacity)
-    const half opacity = half(tileProps.is_text ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
+    const half opacity = half(drawable.is_text_prop ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
 #else
     const half opacity = in.fade_opacity;
 #endif

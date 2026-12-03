@@ -193,7 +193,7 @@ MLN_LOC(2) flat in highp vec2 v_tex_origin;
 
 void main() {
 #if defined(HAS_UNIFORM_u_opacity)
-    lowp float opacity = (MLN_ELEM(tilePropsVector).is_text != 0 ? props.text_opacity : props.icon_opacity) * v_fade_opacity;
+    lowp float opacity = (MLN_ELEM(drawableVector).is_text_prop != 0 ? props.text_opacity : props.icon_opacity) * v_fade_opacity;
 #else
     lowp float opacity = v_fade_opacity; // fade_opacity is baked in for this case
 #endif
@@ -434,7 +434,7 @@ MLN_LOC(5) in highp vec4 v_halo_color;
 MLN_LOC(9) flat in highp vec2 v_tex_origin;
 
 void main() {
-    int is_text = MLN_ELEM(tilePropsVector).is_text;
+    int is_text = MLN_ELEM(drawableVector).is_text_prop;
     int is_halo = v_is_halo;
 
 #if defined(HAS_UNIFORM_u_fill_color)
@@ -711,7 +711,7 @@ MLN_LOC(9) flat in lowp int v_is_icon;
 MLN_LOC(10) flat in highp vec2 v_tex_origin;
 
 void main() {
-    int is_text = MLN_ELEM(tilePropsVector).is_text;
+    int is_text = MLN_ELEM(drawableVector).is_text_prop;
     int is_halo = v_is_halo;
 
 #if defined(HAS_UNIFORM_u_fill_color)

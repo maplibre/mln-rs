@@ -190,9 +190,9 @@ struct FragmentInput {
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-    let tileProps = tilePropsVector[globalIndex.value];
+    let drawable = drawableVector[globalIndex.value];
 #ifdef HAS_UNIFORM_u_opacity
-    let base_opacity = select(props.icon_opacity, props.text_opacity, tileProps.is_text != 0);
+    let base_opacity = select(props.icon_opacity, props.text_opacity, drawable.is_text_prop != 0);
     let opacity = base_opacity * in.fade_opacity;
 #else
     // The vertex stage multiplies the fade opacity in.
@@ -424,21 +424,21 @@ struct FragmentInput {
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-    let tileProps = tilePropsVector[globalIndex.value];
+    let drawable = drawableVector[globalIndex.value];
 #ifndef HAS_UNIFORM_u_fill_color
     let fill_color = in.fill_color;
 #else
-    let fill_color = select(props.icon_fill_color, props.text_fill_color, tileProps.is_text != 0);
+    let fill_color = select(props.icon_fill_color, props.text_fill_color, drawable.is_text_prop != 0);
 #endif
 #ifndef HAS_UNIFORM_u_halo_color
     let halo_color = in.halo_color;
 #else
-    let halo_color = select(props.icon_halo_color, props.text_halo_color, tileProps.is_text != 0);
+    let halo_color = select(props.icon_halo_color, props.text_halo_color, drawable.is_text_prop != 0);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
     let opacity = in.fade_opacity;
 #else
-    let opacity = select(props.icon_opacity, props.text_opacity, tileProps.is_text != 0) * in.fade_opacity;
+    let opacity = select(props.icon_opacity, props.text_opacity, drawable.is_text_prop != 0) * in.fade_opacity;
 #endif
 
     let color = select(fill_color, halo_color, in.is_halo != 0u);
@@ -451,7 +451,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     }
 
     let sample = textureSample(texture, texture_sampler, atlas_pos(in.tex_origin, in.tex));
-    let dist = select(sample.a, sample.r, tileProps.is_text != 0);
+    let dist = select(sample.a, sample.r, drawable.is_text_prop != 0);
     var alpha = smoothstep(inner_edge - gamma_scaled, inner_edge + gamma_scaled, dist);
 
     // When drawing halos, make the inside transparent so the fill can show through
@@ -698,21 +698,21 @@ struct FragmentInput {
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-    let tileProps = tilePropsVector[globalIndex.value];
+    let drawable = drawableVector[globalIndex.value];
 #ifndef HAS_UNIFORM_u_fill_color
     let fill_color = in.fill_color;
 #else
-    let fill_color = select(props.icon_fill_color, props.text_fill_color, tileProps.is_text != 0);
+    let fill_color = select(props.icon_fill_color, props.text_fill_color, drawable.is_text_prop != 0);
 #endif
 #ifndef HAS_UNIFORM_u_halo_color
     let halo_color = in.halo_color;
 #else
-    let halo_color = select(props.icon_halo_color, props.text_halo_color, tileProps.is_text != 0);
+    let halo_color = select(props.icon_halo_color, props.text_halo_color, drawable.is_text_prop != 0);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
     let opacity = in.fade_opacity;
 #else
-    let opacity = select(props.icon_opacity, props.text_opacity, tileProps.is_text != 0) * in.fade_opacity;
+    let opacity = select(props.icon_opacity, props.text_opacity, drawable.is_text_prop != 0) * in.fade_opacity;
 #endif
 
     if (in.is_icon != 0.0) {
@@ -731,7 +731,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     }
 
     let sample = textureSampleLevel(texture, texture_sampler, atlas_pos(in.tex_origin, in.tex), 0.0);
-    let dist = select(sample.a, sample.r, tileProps.is_text != 0);
+    let dist = select(sample.a, sample.r, drawable.is_text_prop != 0);
     var alpha = smoothstep(inner_edge - gamma_scaled, inner_edge + gamma_scaled, dist);
 
     // When drawing halos, make the inside transparent so the fill can show through

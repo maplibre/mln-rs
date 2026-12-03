@@ -36,15 +36,6 @@ uniform_block! {
 }
 
 uniform_block! {
-    pub struct SymbolTilePropsUBO {
-        pub is_text: i32,
-        pub pad1: f32,
-        pub pad2: f32,
-        pub pad3: f32,
-    }
-}
-
-uniform_block! {
     /// The symbol shader's evaluated properties uniform block. The colors are
     /// premultiplied r, g, b, a floats.
     pub struct SymbolEvaluatedPropsUBO {
