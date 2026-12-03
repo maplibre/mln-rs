@@ -73,8 +73,6 @@ pub(crate) trait PatternLayoutSpec: Send + Sized + 'static {
         canonical: &CanonicalTileID,
         world: &WorldMapping,
     ) -> f32;
-    /// The sort key when it is the same for every feature.
-    fn constant_sort_key(layout: &Self::Layout) -> Option<f32>;
     /// The bucket of the layout, with no features yet.
     fn create_bucket(layout: &Self::Layout, cx: &BuildCx<'_, Self::Type>) -> Self::Bucket;
     /// Adds `feature`, the feature at `index`, with its `geometry` and the
@@ -132,7 +130,6 @@ impl<S: PatternLayoutSpec> Layout<S::Type> for PatternLayout<S> {
         }
         let layer_properties_map = layers_by_id(group);
 
-        let constant_sort_key = if sorted { S::constant_sort_key(&layout) } else { Some(0.0) };
         let mut features: Vec<PatternFeature> = Vec::new();
         let context = cx.filter_context();
         let selection = cx.select(&tile_layer, context);
@@ -182,7 +179,7 @@ impl<S: PatternLayoutSpec> Layout<S::Type> for PatternLayout<S> {
                 }
             }
 
-            let sort_key = constant_sort_key.unwrap_or_else(|| S::sort_key(&layout, &feature, zoom, &canonical, world));
+            let sort_key = if sorted { S::sort_key(&layout, &feature, zoom, &canonical, world) } else { 0.0 };
             features.push(PatternFeature { i, sort_key, patterns: pattern_dependency_map });
         }
         if sorted {
@@ -262,9 +259,6 @@ impl PatternLayoutSpec for FillLayoutSpec {
                 .with_world(Some(world)),
         )
     }
-    fn constant_sort_key(layout: &Self::Layout) -> Option<f32> {
-        layout.fill_sort_key.constant()
-    }
     fn create_bucket(_layout: &Self::Layout, cx: &BuildCx<'_, Fill>) -> FillBucket {
         // Layers that differ in whether they round lay out apart.
         let rounds_corners = cx.layers().first().is_some_and(|leader| rounds_corners(&leader.style));
@@ -320,9 +314,6 @@ impl PatternLayoutSpec for LineLayoutSpec {
                 .with_canonical_tile_id(Some(canonical))
                 .with_world(Some(world)),
         )
-    }
-    fn constant_sort_key(layout: &Self::Layout) -> Option<f32> {
-        layout.line_sort_key.constant()
     }
     fn create_bucket(layout: &Self::Layout, cx: &BuildCx<'_, Line>) -> LineBucket {
         LineBucket::new(layout.clone(), cx.binders(), cx.tile(), cx.subdivision_granularity())

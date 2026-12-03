@@ -9,7 +9,7 @@ use mln_style::constants::EXTENT;
 use mln_style::error::Error;
 use mln_style::expression::EvaluationContext;
 use mln_style::geometry::Point;
-use mln_style::layers::{Circle, CircleLayoutProperties};
+use mln_style::layers::Circle;
 
 use crate::layers::circle::bucket::{CircleBucket, CircleLayoutVertex};
 use crate::layers::segments::{Indexed, add_point_quads};
@@ -36,11 +36,6 @@ impl Layout<Circle> for CircleLayout {
         let sort_features_by_key = !unevaluated_layout.circle_sort_key.is_undefined();
         let layout = unevaluated_layout.evaluate(&cx.parameters());
         let sort_key_property = &layout.circle_sort_key;
-        let constant_sort_key = if sort_features_by_key {
-            sort_key_property.constant()
-        } else {
-            Some(CircleLayoutProperties::Defaults::circle_sort_key())
-        };
 
         let mut features: Vec<CircleFeature> = Vec::new();
         let tile_layer = cx.source_layer()?;
@@ -54,9 +49,11 @@ impl Layout<Circle> for CircleLayout {
             if !selection.selects(&feature) {
                 continue;
             }
-            let sort_key = constant_sort_key.unwrap_or_else(|| {
+            let sort_key = if sort_features_by_key {
                 sort_key_property.evaluate(&EvaluationContext::with_zoom_feature(zoom, Some(&feature)))
-            });
+            } else {
+                0.0
+            };
             features.push(CircleFeature { i, sort_key });
         }
         if sort_features_by_key {
