@@ -665,12 +665,9 @@ fn run_ngon_render_suite(tile_worker_codec: usize) {
 
 #[test]
 fn ngon_render_tests_via_c_plugin_abi() {
-    run_ngon_render_suite(0);
-}
-
-#[test]
-fn ngon_render_tests_via_c_plugin_abi_through_codec() {
-    run_ngon_render_suite(2);
+    for tile_worker_codec in [0, 2] {
+        run_ngon_render_suite(tile_worker_codec);
+    }
 }
 
 // ---------------------------------------------------------------------------
