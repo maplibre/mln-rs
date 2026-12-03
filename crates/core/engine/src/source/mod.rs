@@ -37,7 +37,9 @@
 //!    renderer's style: tiles that a [`DataOrigin`] loads
 //!    ([`Supply::tiles`]), or, for raster data, one image at four
 //!    coordinates that the engine reads from each version of the source
-//!    ([`Supply::image`]), as the image source type supplies.
+//!    ([`Supply::image`]), as the image source type supplies, or one video
+//!    there ([`Supply::video`]), whose source the type describes with a
+//!    [`Video`](crate::video::Video), as the video source type does.
 //! 4. Its origin. [`DataOrigin::update`] takes in the source as the style
 //!    has it and returns what its tiles [`Cover`]. [`DataOrigin::start`]
 //!    starts each new tile and returns the origin's state of it, its
@@ -140,6 +142,7 @@ use crate::tile_store::inbox::{InboxSender, TileEvent};
 pub use crate::tile_store::loading::TileTimes;
 pub use crate::tile_store::tile::{TileNecessity, TileOperation};
 use crate::tile_store::tile_mut::{CopyAnswer, TileMut};
+use crate::video::FrameSlot;
 use crate::worker::job::TileKey;
 
 pub mod dynamic;
@@ -151,6 +154,7 @@ pub(crate) mod render_tile_source;
 pub(crate) mod source_state;
 #[cfg(test)]
 mod tests;
+pub(crate) mod video_texture;
 
 pub use loading::{Described, Fetch, Load, OfflineResources, Respond, SourceSummary};
 
@@ -276,10 +280,14 @@ pub struct Supply<K>(pub(crate) Supplied, PhantomData<fn() -> K>);
 pub(crate) enum Supplied {
     Tiles(Box<dyn ErasedOrigin>),
     Image(ImageOf),
+    Video(VideoOf),
 }
 
 /// The image of a source, if it is one of the type's.
 pub(crate) type ImageOf = fn(&Source) -> Option<SourceImage>;
+
+/// The video of a source, if it is one of the type's.
+pub(crate) type VideoOf = fn(&Source) -> Option<SourceVideo>;
 
 impl<K: TileKind> Supply<K> {
     /// Tiles whose data comes from `origin`.
@@ -294,6 +302,13 @@ impl Supply<RasterTiles> {
     #[must_use]
     pub fn image(image_of: ImageOf) -> Self {
         Supply(Supplied::Image(image_of), PhantomData)
+    }
+
+    /// One video, whose frames the engine draws as an image source's image,
+    /// which `video_of` reads from each version of the source.
+    #[must_use]
+    pub fn video(video_of: VideoOf) -> Self {
+        Supply(Supplied::Video(video_of), PhantomData)
     }
 }
 
@@ -384,6 +399,17 @@ pub struct SourceImage {
     /// renderer uploads it again when it's another allocation.
     pub image: Option<Arc<PremultipliedImage>>,
     /// The image's corners: top left, top right, bottom right, bottom left.
+    pub coordinates: [LatLng; 4],
+}
+
+/// A video at coordinates: what a video source shows.
+#[derive(Clone, Debug)]
+pub struct SourceVideo {
+    /// The slot that the video's player pushes its frames to, `None` until
+    /// the source is described ([`Video`](crate::video::Video)). The
+    /// renderer draws the video anew when it's another slot.
+    pub frames: Option<Arc<FrameSlot>>,
+    /// The video's corners: top left, top right, bottom right, bottom left.
     pub coordinates: [LatLng; 4],
 }
 

@@ -343,3 +343,41 @@ half4 fragment fragmentMain(SkyFragmentStage in [[stage_in]] MLN_FRAGMENT_BINDIN
 ",
     fast_math: true,
 };
+
+/// A video frame's planes, drawn into a texture of the frame's size: each
+/// fragment samples the planes where its texel is, and turns a YUV sample
+/// into RGB.
+pub(crate) const VIDEO_FRAME: MslSource = MslSource {
+    vertex_main_function: r"vertexMain",
+    fragment_main_function: r"fragmentMain",
+    source: r"
+
+struct FragmentStage {
+    float4 position [[position, invariant]];
+};
+
+FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
+    return {
+        .position = float4(float2(vertx.pos) * 2.0 - 1.0, 0.0, 1.0),
+    };
+}
+
+half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
+    const float2 uv = in.position.xy / props.size;
+#if defined(VIDEO_RGBA)
+    return half4(half3(plane0.sample(plane0_sampler, uv).rgb), 1.0);
+#else
+    const float luma = plane0.sample(plane0_sampler, uv).r;
+#if defined(VIDEO_NV12)
+    const float2 chroma = plane1.sample(plane1_sampler, uv).rg;
+#else
+    const float2 chroma = float2(plane1.sample(plane1_sampler, uv).r, plane2.sample(plane2_sampler, uv).r);
+#endif
+    const float4 yuv = float4(luma, chroma, 1.0);
+    const float3 rgb = float3(dot(props.to_rgb[0], yuv), dot(props.to_rgb[1], yuv), dot(props.to_rgb[2], yuv));
+    return half4(half3(saturate(rgb)), 1.0);
+#endif
+}
+",
+    fast_math: true,
+};

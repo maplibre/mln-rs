@@ -41,6 +41,7 @@ pub mod stencil_mode;
 pub mod texture2d;
 pub mod types;
 pub mod util_hash;
+pub mod video;
 pub mod window;
 
 pub use color_mode::{ColorMode, Rgba};

@@ -40,6 +40,20 @@ platform = 'cfg(target_os = "macos")'
 filter = "test(=devices::no_frame_renders_into_a_texture_that_the_host_holds)"
 threads-required = "num-test-threads"
 
+# The tests that play a video with Android's or OpenHarmony's decoders, one at a time: an
+# emulator has few decoders, and a player whose decoder doesn't start, or that waits for one,
+# fails its test.
+[test-groups]
+platform-video-decoders = { max-threads = 1 }
+
+[[profile.default.overrides]]
+platform = 'cfg(any(target_os = "android", target_env = "ohos"))'
+filter = """
+(package(mln-rs-builtins) & test(/^sources::video::player_tests::/))
+| (package(mln-rs-runtime) & test(=video_sources::platform::the_platform_player_draws_a_video))
+"""
+test-group = "platform-video-decoders"
+
 # The tests that depend on the backend: the packages whose tests render with the one that
 # MLN_RENDER_BACKEND names, or make devices of each backend under its validation. CI's backend
 # jobs (`mise run ci:test --backend-only <backend>`) narrow this further to the selected

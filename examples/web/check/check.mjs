@@ -13,7 +13,9 @@
 // panic (the page's `panic`), and fails unless the page stops and shows the
 // panic, and opens a comparison with GL JS (the page's `compare`), and
 // fails unless GL JS's map covers the page's and takes the input right of
-// the divider. Last, in Chromium with WebGPU, it crashes the browser's GPU
+// the divider. It plays a video source of four colored quarters (video.mjs),
+// and fails unless each keeps its color and place and the video moves on.
+// Last, in Chromium with WebGPU, it crashes the browser's GPU
 // process under a loaded map, and fails unless the page loads again by
 // itself and draws the same frame with WebGPU, then loads again with WebGL2
 // after a second crash. CI runs it (the
@@ -72,6 +74,7 @@ import {
   webgpuAdapter,
 } from "./page.mjs";
 import { startServer } from "./server.mjs";
+import { checkVideo } from "./video.mjs";
 import { selectViews } from "./views.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -163,6 +166,11 @@ try {
     `a comparison with GL JS: ${comparing ?? "GL JS's map covers the page's, right of the divider"}`,
   );
   if (comparing) failures.push(`a comparison with GL JS: ${comparing}`);
+  const video = await checkVideo(context);
+  console.log(
+    `a video source: ${video ?? "its quarters keep their colors and places, and it moves on"}`,
+  );
+  if (video) failures.push(`a video source: ${video}`);
   // Last, since it leaves the browser on a new GPU process.
   if (browser.crashGpuProcess && options.backend === "webgpu") {
     const losing = await checkLostDevice(context, views[0]);

@@ -1,5 +1,7 @@
 //! The [`Gpu`] interface on D3D12.
 
+mod video;
+
 use std::any::Any;
 use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
@@ -19,6 +21,7 @@ use mln_gfx::gpu::{
 };
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::util_hash::{HashMap, HashSet};
+use mln_gfx::video::{FrameKeepAlive, GpuFrame, ImportedFrame};
 use mln_glsl::layout;
 use windows::Win32::Foundation::{HANDLE, RECT};
 use windows::Win32::Graphics::Direct3D::{D3D_PRIMITIVE_TOPOLOGY, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST};
@@ -1287,6 +1290,10 @@ impl Gpu for D3d12Gpu {
     /// goes once the work recorded until then has finished. A pipeline's
     /// state stays with the device, and samplers, shaders and geometry
     /// leave nothing.
+    fn import_video_frame(&mut self, frame: &GpuFrame, keep_alive: FrameKeepAlive) -> Result<ImportedFrame, GpuError> {
+        self.import_frame(frame, &keep_alive)
+    }
+
     fn destroy(&mut self, resource: ResourceId) -> Result<(), GpuError> {
         self.dependents.destroy(resource)?;
         let garbage = match resource {

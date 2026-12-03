@@ -402,7 +402,23 @@ impl Worker {
             self.publish_frame(frame.slot.map(|(slot, _)| (slot, None)), &result, outbox);
             return self.forward(frame.events);
         }
+        // A frame that drew what had loaded but not all of it, such as a
+        // video whose first frame the backend refused to import, waits for
+        // the map's next update, as one that drew nothing does.
+        let partial = frame.events.iter().any(|event| {
+            matches!(event, RendererEvent::RenderFrameFinished { mode: RenderMode::Partial, still_image_request_id, .. }
+                if *still_image_request_id == pending)
+        });
         match frame.result.disposition {
+            FrameDisposition::Rendered if partial => {
+                if let Some(still) = self.still.as_mut() {
+                    still.tried = Some(update.generation);
+                }
+                if let Some((slot, published)) = frame.slot {
+                    self.end_slot(slot, published);
+                }
+                self.forward(frame.events);
+            }
             FrameDisposition::Rendered => {
                 self.still = None;
                 self.still_rendered = pending;

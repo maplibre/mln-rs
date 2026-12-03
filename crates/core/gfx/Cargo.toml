@@ -29,6 +29,17 @@ thiserror.workspace = true
 [target.'cfg(target_family = "wasm")'.dependencies]
 # `Gpu::write_buffer_from_host`: bytes in a JS array.
 js-sys.workspace = true
+# The browser's images that video frames hold (`video::WebImage`).
+wasm-bindgen.workspace = true
+
+# The function that releases a video frame's Android hardware buffer,
+# looked up at run time so that the library loads below API level 26.
+[target.'cfg(target_os = "android")'.dependencies]
+libloading.workspace = true
+
+# The function that unreferences a video frame's OpenHarmony native buffer.
+[target.'cfg(target_env = "ohos")'.dependencies]
+ohos-window-sys.workspace = true
 
 [features]
 # The shading languages whose text the programs keep

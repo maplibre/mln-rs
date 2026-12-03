@@ -102,6 +102,7 @@ pub static PROGRAMS: &[&Program] = &[
     &programs::SKY,
     &programs::ATMOSPHERE,
     &programs::LAYER_COMPOSITE,
+    &programs::VIDEO_FRAME,
     &crate::render::terrain::programs::TERRAIN,
     &crate::render::terrain::programs::TERRAIN_DEPTH,
 ];

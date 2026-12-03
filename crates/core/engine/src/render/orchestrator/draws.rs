@@ -160,13 +160,21 @@ impl RenderOrchestrator {
         }
     }
 
-    /// Readies the buckets of the frame's sources for the frame's draws.
-    pub(crate) fn upload_sources(&mut self, context: &mut Context) {
+    /// Readies the buckets of the frame's sources for the frame's draws,
+    /// and writes the textures they keep through `gpu`.
+    pub(crate) fn upload_sources(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
         for source in self.render_sources.values_mut() {
             if source.is_enabled() {
-                source.upload(&mut self.tile_store, context);
+                source.upload(&mut self.tile_store, gpu, context);
             }
         }
+    }
+
+    /// Whether the textures of the frame's enabled sources hold what they
+    /// show, after their uploads: a video source whose frame a backend
+    /// refused to import waits for the frame in memory that replaces it.
+    pub(crate) fn sources_drawn(&self) -> bool {
+        self.render_sources.values().all(|source| !source.is_enabled() || source.drawn())
     }
 
     /// Makes the draws of the layers the frame draws, of the terrain, and of

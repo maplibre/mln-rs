@@ -14,7 +14,9 @@
 //   don't come first, in the vertex stage's order
 //   (maplibre/maplibre-native#4625).
 // - A texture is the sampler `u_<name>`, which samples the texture unit of
-//   its slot.
+//   its slot: a `samplerExternalOES` in a variant that samples it as an
+//   external texture (`ShaderKey::samples_external`), otherwise a
+//   `sampler2D`.
 // - An attribute is `a_<name>`, at its location, of floats, which GL
 //   converts its format to. A property's attribute is in the variants that
 //   read the property per vertex, as the pair of values that its
@@ -47,10 +49,16 @@ pub(crate) fn engine(stage: Stage) -> String {
 }
 
 /// The declarations of what `stage` of `program` reads: its attributes, its
-/// blocks, with the paint parameters', and its textures' samplers, as the
-/// program's GL ES `declarations` qualify them. Fails for a vertex buffer,
-/// which GL ES binds as attributes.
-pub(crate) fn program(program: &Program, declarations: &GlslEsDeclarations, stage: Stage) -> Result<String, String> {
+/// blocks, with the paint parameters', and its textures' samplers, of the
+/// textures that are `external` as external ones, as the program's GL ES
+/// `declarations` qualify them. Fails for a vertex buffer, which GL ES binds
+/// as attributes.
+pub(crate) fn program(
+    program: &Program,
+    declarations: &GlslEsDeclarations,
+    stage: Stage,
+    external: &dyn Fn(&str) -> bool,
+) -> Result<String, String> {
     let mut out = String::new();
     if stage == Stage::Vertex {
         for (location, _, attribute) in program.locations() {
@@ -79,8 +87,9 @@ pub(crate) fn program(program: &Program, declarations: &GlslEsDeclarations, stag
         }
         let precision = precision::sampler(declarations, texture)
             .map_or(String::new(), |precision| format!("{} ", precision.qualifier()));
+        let sampler = if external(texture.name) { "samplerExternalOES" } else { "sampler2D" };
         write_conditional(&mut out, program.variant_condition(texture.variants).as_deref(), |out| {
-            let _ = writeln!(out, "uniform {precision}sampler2D u_{};", texture.name);
+            let _ = writeln!(out, "uniform {precision}{sampler} u_{};", texture.name);
         });
     }
     Ok(out)

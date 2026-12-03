@@ -30,6 +30,7 @@ use mln_gfx::types::{
     StencilOpType, TextureFilterType, TextureWrapType,
 };
 use mln_gfx::util_hash::HashMap;
+use mln_gfx::video::{FrameKeepAlive, GpuFrame, ImportedFrame};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObject, NSObjectProtocol as _, ProtocolObject};
 use objc2::{Message, sel};
@@ -94,6 +95,9 @@ struct Texture {
     /// reads it back, waits for: of
     /// [`wait_before_using`](MetalGpu::wait_before_using).
     waits: Vec<(Id<dyn MTLEvent>, u64)>,
+    /// What an imported video frame's plane holds until the GPU no longer
+    /// reads it.
+    keep_alive: Option<FrameKeepAlive>,
 }
 
 /// A program's library functions, and what they read, once a pipeline of
@@ -403,6 +407,10 @@ pub struct MetalGpu {
     signals: Vec<(Id<dyn MTLEvent>, u64)>,
     /// The drawables the next flush presents.
     presents: Vec<Id<dyn MTLDrawable>>,
+    /// What destroyed video frame planes held, until the command buffers
+    /// that may read them finish: up to the number given, or, for `None`,
+    /// up to the next flush's frame, which may read them too.
+    keep_alives: Vec<(Option<u64>, FrameKeepAlive)>,
     /// Called with each command buffer just before it's committed.
     #[cfg(test)]
     before_commit: Option<BeforeCommit>,
@@ -455,6 +463,7 @@ impl MetalGpu {
             waits: Vec::new(),
             signals: Vec::new(),
             presents: Vec::new(),
+            keep_alives: Vec::new(),
             #[cfg(test)]
             before_commit: None,
             #[cfg(feature = "bench")]
@@ -484,6 +493,7 @@ impl MetalGpu {
             copy_src: true,
             mipmapped: false,
             waits: Vec::new(),
+            keep_alive: None,
         }))
     }
 
@@ -521,11 +531,14 @@ impl MetalGpu {
         !(self.waits.is_empty() && self.signals.is_empty() && self.presents.is_empty())
     }
 
-    /// Forgets the command buffers whose completed handlers have run.
+    /// Forgets the command buffers whose completed handlers have run, and
+    /// drops what only they kept alive.
     fn retire(&mut self) {
         while self.in_flight.front().is_some_and(|(_, completion)| completion.is_done()) {
             self.in_flight.pop_front();
         }
+        let finished = self.finished();
+        self.keep_alives.retain(|(number, _)| number.is_none_or(|number| number > finished));
         #[cfg(feature = "bench")]
         {
             let finished = self.finished();
@@ -647,6 +660,9 @@ impl MetalGpu {
         self.commit(&frame);
         self.frames += 1;
         self.window_reads[self.frames as usize % WINDOWS] = self.submitted;
+        for (number, _) in &mut self.keep_alives {
+            number.get_or_insert(self.submitted);
+        }
         #[cfg(feature = "bench")]
         if let Some(timer) = &mut self.timer {
             timer.committed(self.submitted);
@@ -1361,6 +1377,7 @@ pub(crate) fn texture_descriptor(format: MTLPixelFormat, size: Size) -> Retained
 fn pixel_format(format: TextureFormat) -> MTLPixelFormat {
     match format {
         TextureFormat::R8Unorm => MTLPixelFormat::R8Unorm,
+        TextureFormat::Rg8Unorm => MTLPixelFormat::RG8Unorm,
         TextureFormat::A8Unorm => MTLPixelFormat::A8Unorm,
         TextureFormat::R16Float => MTLPixelFormat::R16Float,
         TextureFormat::R32Float => MTLPixelFormat::R32Float,
@@ -1469,6 +1486,7 @@ impl Gpu for MetalGpu {
             copy_src: desc.usage.copy_src,
             mipmapped: desc.mipmapped,
             waits: Vec::new(),
+            keep_alive: None,
         }))
     }
 
@@ -1647,13 +1665,27 @@ impl Gpu for MetalGpu {
         Ok(self.dependents.insert_geometry(&mut self.geometries, desc, Geometry { vertex_buffers, index_buffer, tags }))
     }
 
+    fn import_video_frame(&mut self, frame: &GpuFrame, keep_alive: FrameKeepAlive) -> Result<ImportedFrame, GpuError> {
+        match frame {
+            GpuFrame::CvPixelBuffer { buffer, color } => self.import_pixel_buffer(*buffer, *color, &keep_alive),
+            _ => Err(GpuError::Unsupported(format!("importing {} video frames", frame.kind()))),
+        }
+    }
+
     /// Drops this backend's reference: the command buffers that use a
-    /// resource keep it.
+    /// resource keep it, and a video frame's plane keeps what holds the
+    /// frame until they finish.
     fn destroy(&mut self, resource: ResourceId) -> Result<(), GpuError> {
         self.dependents.destroy(resource)?;
         match resource {
             ResourceId::Buffer(id) => drop(self.buffers.remove(id)),
-            ResourceId::Texture(id) => drop(self.textures.remove(id)),
+            ResourceId::Texture(id) => {
+                if let Some(keep_alive) = self.textures.remove(id).and_then(|texture| texture.keep_alive) {
+                    // The frame's command buffer, uncommitted, may read it.
+                    let number = self.frame.is_none().then_some(self.submitted);
+                    self.keep_alives.push((number, keep_alive));
+                }
+            }
             ResourceId::Sampler(id) => drop(self.samplers.remove(id)),
             ResourceId::Shader(id) => drop(self.shaders.remove(id)),
             ResourceId::Pipeline(id) => drop(self.pipelines.remove(id)),
@@ -1954,3 +1986,4 @@ impl Drop for MetalGpu {
 
 #[cfg(test)]
 mod tests;
+mod video;

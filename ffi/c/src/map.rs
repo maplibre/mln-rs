@@ -187,6 +187,7 @@ unsafe fn map_options(options: *const mln_map_options) -> Result<(MapOptions, f6
             .get(MLN_MAP_OPTION_LOCAL_IDEOGRAPHS_ENABLED, options.local_ideographs_enabled)
             .unwrap_or(true),
         tile_cache_enabled: fields.get(MLN_MAP_OPTION_TILE_CACHE_ENABLED, options.tile_cache_enabled).unwrap_or(true),
+        ..MapOptions::default()
     };
     Ok((options, extent.scale_factor))
 }

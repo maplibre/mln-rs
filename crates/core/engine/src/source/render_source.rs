@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use mln_gfx::gpu::Gpu;
 use mln_style::Source;
 use mln_style::error::Error;
 
@@ -70,8 +71,16 @@ pub(crate) trait RenderSource {
 
     /// Readies the buckets the frame draws, before its layers make their
     /// draws, which read what `needs` says, uploading their indexes through
-    /// `context`.
-    fn upload(&mut self, store: &mut TileStore, context: &mut Context);
+    /// `context`, and writes the textures that the source keeps through
+    /// `gpu`, outside any pass.
+    fn upload(&mut self, store: &mut TileStore, gpu: &mut dyn Gpu, context: &mut Context);
+
+    /// Whether, after the frame's uploads, the source's textures hold what
+    /// it shows: false for a video source that no frame was drawn of yet,
+    /// while its player hasn't failed.
+    fn drawn(&self) -> bool {
+        true
+    }
 
     /// Releases the render data from the last `update_render_tiles` while
     /// the source is disabled.
@@ -137,6 +146,7 @@ pub(crate) fn create(registry: &Registry, source: &Source, store: &mut TileStore
         match source_type.supply(source) {
             Supplied::Tiles(origin) => Box::new(RenderTileSource::new(source.clone(), source_type, origin, store)),
             Supplied::Image(image_of) => Box::new(RenderImageSource::new(source.clone(), image_of)),
+            Supplied::Video(video_of) => Box::new(RenderImageSource::video(source.clone(), video_of)),
         }
     });
     debug_assert!(render_source.is_some(), "the renderer's registry has no source type '{name}'");
