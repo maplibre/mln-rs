@@ -645,7 +645,8 @@ fn run_ngon_render_suite(tile_worker_codec: usize) {
     builder.register_builtins().expect("register builtins");
     builder.register_layer(NgonPlugin::new().expect("ngon program")).expect("register ngon plugin");
     let registry = builder.build().expect("build registry");
-    let engine_registry = maplibre_native_c::registry_arc(registry.raw()).expect("resolve registry handle");
+    let extracted = maplibre_native_c::extract_registry(registry.raw()).expect("resolve registry handle");
+    let engine_registry = extracted.registry();
 
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").to_owned());
     let manifest = Path::new(&manifest_dir).join("../mln_ngon/render-tests/manifest.json");

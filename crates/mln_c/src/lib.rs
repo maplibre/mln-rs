@@ -83,14 +83,31 @@ mod web;
 #[cfg(windows)]
 mod wgl_tests;
 
-/// Resolves an `mln_registry` handle to its underlying engine [`mln_engine::Registry`].
+/// Extracted engine [`mln_engine::Registry`] paired with the C registry
+/// entry's keep-alive ownership (such as registered plugin source callbacks).
+///
+/// Keep this guard alive for as long as maps may instantiate plugin sources
+/// from the registry.
+#[doc(hidden)]
+pub struct ExtractedRegistry(std::sync::Arc<registry::RegistryEntry>);
+
+impl ExtractedRegistry {
+    /// Returns a cloned [`std::sync::Arc`] to the engine registry.
+    #[must_use]
+    pub fn registry(&self) -> std::sync::Arc<mln_engine::Registry> {
+        std::sync::Arc::clone(&self.0.registry)
+    }
+}
+
+/// Resolves an `mln_registry` handle to its underlying engine [`mln_engine::Registry`],
+/// retaining plugin source callbacks for as long as the returned guard lives.
 ///
 /// Exposed for in-repo validation suites (`crates/mln_plugin`) that construct a
 /// registry through the C plugin ABI and feed it to `tools/render-test`.
 #[doc(hidden)]
 #[must_use]
-pub fn registry_arc(handle: u64) -> Option<std::sync::Arc<mln_engine::Registry>> {
-    registry::resolve(handle).ok().map(|entry| std::sync::Arc::clone(&entry.registry))
+pub fn extract_registry(handle: u64) -> Option<ExtractedRegistry> {
+    registry::resolve(handle).ok().map(ExtractedRegistry)
 }
 
 /// The `tracing` targets of this crate's events. Each names the event that

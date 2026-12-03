@@ -2976,3 +2976,45 @@ fn plugin_source_restyle_with_changed_custom_json_clears_tiles_and_updates_optio
     // SAFETY: live handle.
     unsafe { mln_registry_release(reg) };
 }
+
+#[test]
+fn extract_registry_retains_source_callbacks_after_handle_release() {
+    let releases = AtomicUsize::new(0);
+    let (mut builder, mut reg) = (handles::NULL, handles::NULL);
+    // SAFETY: local handles and descriptors.
+    unsafe {
+        assert_eq!(mln_registry_builder_create(&raw mut builder, NO_DIAG), MLN_STATUS_OK);
+        let opts = mln_plugin_source_type_options {
+            size: size_of::<mln_plugin_source_type_options>() as u32,
+            name: bv("test.extracted-source"),
+            kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+            ..zeroed()
+        };
+        let handler = mln_plugin_source_handler {
+            size: size_of::<mln_plugin_source_handler>() as u32,
+            fetch_tile: Some(dummy_source_fetch),
+            cancel_tile: None,
+            user_data: (&raw const releases).cast_mut().cast(),
+            release_user_data: Some(count_release_user_data),
+            queue: handles::NULL,
+        };
+        assert_eq!(
+            mln_registry_builder_register_source_type(builder, &raw const opts, &raw const handler, NO_DIAG),
+            MLN_STATUS_OK
+        );
+        assert_eq!(mln_registry_builder_build(builder, &raw mut reg, NO_DIAG), MLN_STATUS_OK);
+        mln_registry_builder_release(builder);
+    }
+
+    let extracted = crate::extract_registry(reg).expect("extract live registry");
+    // SAFETY: live handle.
+    unsafe { mln_registry_release(reg) };
+    assert_eq!(
+        releases.load(Ordering::SeqCst),
+        0,
+        "source callbacks must remain alive while ExtractedRegistry is held"
+    );
+    let _arc = extracted.registry();
+    drop(extracted);
+    assert_eq!(releases.load(Ordering::SeqCst), 1, "source callbacks must release once ExtractedRegistry is dropped");
+}
