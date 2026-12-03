@@ -616,7 +616,7 @@ pub struct DynamicPrepareCx<'a, 'f> {
     pub picked: &'a [OverscaledTileID],
     pub res: Resources<'a>,
     pub frame: &'a LayerFrame<'f>,
-    targets: Option<&'a mut SharedTargets>,
+    pub(crate) targets: Option<&'a mut SharedTargets>,
 }
 
 impl DynamicPrepareCx<'_, '_> {
