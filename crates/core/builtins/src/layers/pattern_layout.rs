@@ -1,7 +1,7 @@
 // A pattern layout lays out the features of a layer type whose spec
 // (`PatternLayoutSpec`) says how it reads patterns and sort keys; the fill
 // and line specs are below. A layout that sorts its features by key, which
-// the spec's `sorted` asks for, keeps them in key order as it accepts them.
+// the spec's `sorted` asks for, sorts them once it has accepted them all.
 //
 // A `TileLayer` borrows its tile data, so the layout keeps the
 // feature *indices* it accepted (`PatternFeature::i`) and gets the features
@@ -27,6 +27,7 @@ use mln_style::{PropertyEvaluationParameters, StyleValue as _};
 
 use crate::layers::fill::bucket::FillBucket;
 use crate::layers::line::bucket::LineBucket;
+use crate::layers::sort_by_sort_key;
 use crate::layers::tessellator::Tessellator;
 
 /// A feature the filter accepted. The feature itself is read from the source
@@ -131,7 +132,7 @@ impl<S: PatternLayoutSpec> Layout<S::Type> for PatternLayout<S> {
         }
         let layer_properties_map = layers_by_id(group);
 
-        let constant_sort_key = if sorted { S::constant_sort_key(&layout) } else { None };
+        let constant_sort_key = if sorted { S::constant_sort_key(&layout) } else { Some(0.0) };
         let mut features: Vec<PatternFeature> = Vec::new();
         let context = cx.filter_context();
         let selection = cx.select(&tile_layer, context);
@@ -181,22 +182,11 @@ impl<S: PatternLayoutSpec> Layout<S::Type> for PatternLayout<S> {
                 }
             }
 
-            if let Some(sort_key) = constant_sort_key {
-                features.push(PatternFeature { i, sort_key, patterns: pattern_dependency_map });
-            } else if sorted {
-                let sort_key = S::sort_key(&layout, &feature, zoom, &canonical, world);
-                let pattern_feature = PatternFeature { i, sort_key, patterns: pattern_dependency_map };
-                // Before the first feature whose key is not less.
-                let lower_bound = features.partition_point(|f| f.sort_key < sort_key);
-                features.insert(lower_bound, pattern_feature);
-            } else {
-                features.push(PatternFeature { i, sort_key: 0.0, patterns: pattern_dependency_map });
-            }
+            let sort_key = constant_sort_key.unwrap_or_else(|| S::sort_key(&layout, &feature, zoom, &canonical, world));
+            features.push(PatternFeature { i, sort_key, patterns: pattern_dependency_map });
         }
-        if constant_sort_key.is_some() {
-            // Inserting at the lower bound puts each feature before the
-            // earlier ones with an equal key: keep that order without a sort.
-            features.reverse();
+        if sorted {
+            sort_by_sort_key(&mut features, |f| f.sort_key);
         }
 
         Ok(PatternLayout { features, layout })
