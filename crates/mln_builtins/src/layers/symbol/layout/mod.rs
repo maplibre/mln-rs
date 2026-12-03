@@ -43,7 +43,7 @@ use crate::layers::symbol::anchor::Anchor;
 use crate::layers::symbol::bucket::{SortKeyRange, SymbolBucket};
 use crate::layers::symbol::feature::SymbolFeature;
 use crate::layers::symbol::instance::{LaidOutSymbol, SymbolInstancePools};
-use crate::layers::symbol::merge_lines::merge_lines;
+use crate::layers::symbol::merge_lines::merge_joined_lines;
 use crate::layers::symbol::placement::collision::{icon_overlap, text_overlap};
 
 /// How a cut tile's ancestor's units map to the tile's.
@@ -540,12 +540,7 @@ impl SymbolLayout {
         }
 
         if placement == SymbolPlacementType::Line {
-            // The features that only join come last, so that a joined line
-            // that reaches the tile takes the place of one in it.
-            let in_tile = this.features.len();
-            this.features.append(&mut joining);
-            merge_lines(&mut this.features);
-            this.features.truncate(in_tile);
+            merge_joined_lines(&mut this.features, joining);
         }
 
         Ok(this)

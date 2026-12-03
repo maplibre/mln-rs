@@ -347,10 +347,12 @@ impl SymbolLayout {
         };
         // The ancestor's layout, at this tile's zoom.
         let label = LineLabel { box_scale: line_label.box_scale / scale, ..*line_label };
-        // The line around a label: twice its length on either side, which
-        // holds its glyphs and collision circles at any size it draws at
-        // nearby, but no more than a tile.
-        let reach = (2.0 * label.length()).min(EXTENT as f32 / scale);
+        // The line around a label: twice its length on either side, and its
+        // offset along the line, which holds its glyphs and collision circles
+        // at any size it draws at nearby, but no more than a tile.
+        let text_offset = symbols.shaped.text_offset[0].abs() * label.box_scale;
+        let icon_offset = symbols.values.icon_offset[0].abs() * symbols.icon_box_scale / scale;
+        let reach = (2.0 * label.length() + text_offset.max(icon_offset)).min(EXTENT as f32 / scale);
         let add_along = |this: &mut Self, line: &[GeometryCoordinate], found: LineAnchor| {
             let (around, anchor) =
                 line_around(line, found.distance, (reach, reach), found.anchor.angle, |point| cut.to_cut(point));
@@ -494,8 +496,8 @@ mod tests {
     }
 
     /// A z14 tile's features, all named alike: a winding line across the
-    /// tile, two short lines side by side, and a polygon over a few of the
-    /// tiles cut from it at z16.
+    /// tile, two short lines side by side, a polygon over a few of the
+    /// tiles cut from it at z16, and a road in pieces.
     fn ancestor() -> TileData {
         let name = PropertyMap::from_iter([("name".to_owned(), mln_style::feature::Value::String("ab".to_owned()))]);
         let feature =
@@ -506,11 +508,18 @@ mod tests {
             Vec::new(),
         );
         let short = |y| Geometry::LineString(LineString::from(vec![(6000, y), (7000, y)]));
+        let piece = |points: Vec<(i16, i16)>| feature(Geometry::LineString(LineString::from(points)));
         TileData::Features(Arc::new(vec![
             feature(Geometry::LineString(line)),
             feature(short(1000)),
             feature(short(1100)),
             feature(Geometry::Polygon(polygon)),
+            // A road in three pieces, the last joining the first two: a cut
+            // tile that only the first reaches merges the others into the
+            // second.
+            piece(vec![(5000, 6000), (3000, 6000)]),
+            piece(vec![(6000, 6000), (5500, 6000)]),
+            piece(vec![(5500, 6000), (5000, 6000)]),
         ]))
     }
 
