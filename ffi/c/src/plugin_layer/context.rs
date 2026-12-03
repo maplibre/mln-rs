@@ -2545,6 +2545,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_view_world_copies(
             requested_zoom: None,
             round_zoom: false,
             max_content_elevation: 0.0,
+            content_overflows: true,
         };
         let wraps: Vec<i16> = tile_cover(&parameters, 0, Range::new(0, 0), None).iter().map(|t| t.wrap).collect();
         out_count.write(wraps.len());

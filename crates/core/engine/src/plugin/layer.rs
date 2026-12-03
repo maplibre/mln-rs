@@ -900,6 +900,7 @@ impl ViewBackend for EngineView<'_> {
             requested_zoom: None,
             round_zoom: false,
             max_content_elevation: 0.0,
+            content_overflows: true,
         };
         Ok(tile_cover(&parameters, 0, Range::new(0, 0), None).iter().map(|t| t.wrap).collect())
     }
