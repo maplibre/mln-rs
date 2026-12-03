@@ -14,12 +14,19 @@
  * - `mlnWebConfigureTileWorkers(count, spawn)` sets how the instance starts
  *   the Web Workers that load its maps' tiles: `count` of them, or a default
  *   number when `count` is undefined, each the return value of `spawn()`. A
- *   new call replaces both settings. The script of each Web Worker that
- *   `spawn()` returns loads the module's bindings, and gets a message
- *   `{module, port}` for each map: on the first, it initializes the bindings
- *   with `module`, and for each it calls their `mlnWebServeTileWorker(port)`.
- *   Without a `spawn`, maps load their tiles on the instance's thread, and
- *   the library logs a warning when a map starts to render.
+ *   new call replaces both settings for subsequent maps. The script of each
+ *   Web Worker that `spawn()` returns loads the module's bindings, and gets a
+ *   message `{module, port}` for each map: on the first, it initializes the
+ *   bindings with `module`, and for each it calls
+ *   `mlnWebServeTileWorker(port, registry)`. Omit `registry` (or pass `0n`) to
+ *   use the default built-in registry; when a map uses custom plugin layer
+ *   types with `MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES` (or custom expression
+ *   functions or projections), pass a custom `spawn` whose worker script
+ *   builds a matching `mln_registry` and passes its handle as `registry`.
+ *   Plugin sources (`plugin_source.h`) and frame-only plugin layers run on the
+ *   map's thread and work with the default tile worker script. Without a
+ *   `spawn`, maps load their tiles on the instance's thread, and the library
+ *   logs a warning when a map starts to render.
  * - `mlnWebSetShaperLoader(loader)` sets the function that loads the font-face
  *   shaper module: `loader()` returns a promise of the module's bindings,
  *   initialized. The library calls it the first time a style declares font

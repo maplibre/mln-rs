@@ -172,6 +172,9 @@ pub fn configure(count: Option<u32>, spawn: Option<js_sys::Function>) {
     with_pool(|pool| {
         pool.count = count.map(|count| count as usize);
         pool.spawn = spawn;
+        // Let subsequent `connect()` calls spawn workers with the new settings
+        // while existing maps keep their open ports.
+        pool.workers = None;
     });
 }
 
