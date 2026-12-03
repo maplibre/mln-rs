@@ -11,16 +11,15 @@ use std::collections::BTreeSet;
 use std::hint::black_box;
 use std::num::NonZeroU16;
 
-use feature::Value;
-use mln_style_types::image::ImagePositions;
-use mln_style_types::{SymbolAnchorType, TextJustifyType, TextWritingModeType};
-use mln_text::glyph::{GlyphID, GlyphIDType, GlyphPosition, GlyphPositions, GlyphRange, get_glyph_range};
-use mln_text::glyph_pbf::parse_glyph_pbf;
-use mln_text::tagged_string::font_stack_hash;
-use mln_text::{SectionOptions, ShapedText, Shaper, ShapingOptions, TaggedString, shape_text};
-use mln_tile_id::GeometryTileFeature;
-use mln_util::constants::ONE_EM;
-use mln_util::tiny_sdf::transform_raster_to_sdf;
+use mln_engine::text::atlas::ImagePositions;
+use mln_engine::text::constants::ONE_EM;
+use mln_engine::text::glyph::{GlyphFont, GlyphID, GlyphPosition, GlyphPositions, GlyphRange, glyph_range};
+use mln_engine::text::glyph_pbf::parse_glyph_pbf;
+use mln_engine::text::tagged_string::font_stack_hash;
+use mln_engine::text::tiny_sdf::transform_raster_to_sdf;
+use mln_engine::text::{SectionOptions, ShapedText, Shaper, ShapingOptions, TaggedString, shape_text};
+use mln_style::feature::{GeometryTileFeature, Value};
+use mln_style::types::{SymbolAnchorType, TextJustifyType, TextWritingModeType};
 
 use super::{tile_bytes, tile_data};
 use crate::scenario::{Bench, Kind, Scenario};
@@ -116,10 +115,10 @@ fn labels(fixtures: &Fixtures, tile: LabelTile) -> Vec<Label> {
         let Some(layer) = data.layer(name).expect("a tile that decodes") else { continue };
         for index in 0..layer.len() {
             let feature = layer.feature(index).expect("a feature that decodes");
-            let japanese = string(feature.get_value("name:nonlatin"));
-            let text = match (&japanese, string(feature.get_value("name:latin"))) {
+            let japanese = string(feature.value("name:nonlatin"));
+            let text = match (&japanese, string(feature.value("name:latin"))) {
                 (Some(japanese), Some(latin)) => format!("{latin}{separator}{japanese}"),
-                _ => match string(feature.get_value("name_en")).or_else(|| string(feature.get_value("name"))) {
+                _ => match string(feature.value("name_en")).or_else(|| string(feature.value("name"))) {
                     Some(name) => name,
                     None => continue,
                 },
@@ -132,7 +131,7 @@ fn labels(fixtures: &Fixtures, tile: LabelTile) -> Vec<Label> {
 
 /// The glyph ranges of [`FONT`] that `labels` need.
 fn glyph_ranges(labels: &[Label]) -> BTreeSet<GlyphRange> {
-    labels.iter().flat_map(|label| &label.text).filter_map(|&c| GlyphID::from_char(c)).map(get_glyph_range).collect()
+    labels.iter().flat_map(|label| &label.text).filter_map(|&c| GlyphID::from_char(c)).map(glyph_range).collect()
 }
 
 /// The snapshot's path of `range` of [`FONT`].
@@ -164,7 +163,7 @@ fn parse_glyph_ranges(bench: &mut Bench, tile: LabelTile, repeats: u64) {
     let bytes: usize = ranges.iter().map(|(_, pbf)| pbf.len()).sum();
     for _ in 0..repeats {
         let glyphs = bench.measure(|| {
-            ranges.iter().map(|(range, pbf)| parse_glyph_pbf(range, pbf).expect("a glyph PBF").len()).sum::<usize>()
+            ranges.iter().map(|(range, pbf)| parse_glyph_pbf(*range, pbf).expect("a glyph PBF").len()).sum::<usize>()
         });
         assert!(glyphs > 0, "the ranges have glyphs");
     }
@@ -188,7 +187,7 @@ fn glyph_sdf_dense(bench: &mut Bench) {
 
 fn glyph_sdf(bench: &mut Bench, tile: LabelTile, repeats: u64) {
     let fixtures = Fixtures::open(bench);
-    let face = GlyphIDType::face(NonZeroU16::MIN);
+    let face = GlyphFont::face(NonZeroU16::MIN);
     let shaper = Shaper::new(face, fixtures.read("fonts/NotoSansJP-Regular.otf"));
     assert!(shaper.valid(), "Noto Sans JP opens");
     let mut glyphs = BTreeSet::new();
@@ -232,11 +231,11 @@ fn shape(bench: &mut Bench, tile: LabelTile, repeats: u64) {
     let mut positions = GlyphPositions::new();
     let font_positions = positions.entry(font_stack_hash(&font_stack)).or_default();
     for range in glyph_ranges(&labels) {
-        for glyph in parse_glyph_pbf(&range, &fixtures.read(&range_path(range))).expect("a glyph PBF") {
+        for glyph in parse_glyph_pbf(range, &fixtures.read(&range_path(range))).expect("a glyph PBF") {
             font_positions.insert(glyph.id, Some(GlyphPosition { metrics: glyph.metrics, ..GlyphPosition::default() }));
         }
     }
-    let section = SectionOptions::new(1.0, font_stack, GlyphIDType::FontPBF, None);
+    let section = SectionOptions::new(1.0, font_stack, GlyphFont::FontPBF, None);
     let texts: Vec<TaggedString> =
         labels.iter().map(|label| TaggedString::new(label.text.clone(), section.clone())).collect();
     let images = ImagePositions::default();

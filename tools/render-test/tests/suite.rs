@@ -1,46 +1,52 @@
-// Runs the runner as src/main.rs would: from the package directory (where
-// `cargo test` runs the tests), with the manifest for the OS and backend, and
-// the HTML report and the actual/diff images in target/tmp/<name>. Fill
-// outlines are 2 px wide, as C++ draws them on OpenGL, so OpenGL, Vulkan and
-// WebGPU take C++'s OpenGL or Vulkan expectations; WebGPU on a CPU
-// rasterizer and D3D12 draw them 1 px wide (ignores/rust-port-1px-outlines.json):
-// D3D12 has no wide lines, and takes WebGPU's manifest.
-// macOS adds the C++ WebGPU ignore list, since wgpu renders through Metal
-// there, and ignores the tests whose only expected image is C++ Metal's, which
-// triangulates them 1 px wide (ignores/rust-port-metal-outlines.json).
+// Runs the suites with the manifest for the OS and backend, with the HTML
+// report and each test's images in <name> in the test output directory
+// (render_test::test_output_dir).
+//
+// Every GPU but Apple's draws a few tests a little differently
+// (ignores/non-apple.json), the Metal backend some others
+// (ignores/metal.json), and D3D12's WARP, CI's software rasterizer on
+// Windows, a few more (ignores/d3d12.json). OpenGL's manifests allow a few
+// tests more pixels than the others (allowed-opengl.json). Android's Vulkan
+// manifest adds what Mali GPUs draw differently (ignores/mali.json), as the
+// Pixel 9 that CI tests on has, OpenHarmony's what the emulator's Mesa
+// llvmpipe draws differently (ignores/ohos-llvmpipe.json), and iOS's Metal
+// manifest what the iOS simulator can't draw (ignores/ios.json).
 //
 // The tests run in worker processes of the package's render-test binary
-// (`--jobs`, src/jobs.rs): one per CPU, or $RENDER_TEST_JOBS (1: in the
-// test's process).
+// (`--jobs`, src/jobs.rs): one per CPU, or $MLN_RENDER_TEST_JOBS (1: in the
+// test's process), which the target environments whose devices run a test
+// from a copy of its package set to 1, since the copy lacks that binary.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use render_test::render_test::{parse_arguments, run_render_tests_with};
-use render_test::runner::ImplFactory;
+use render_test::test_map::MapFactory;
+use render_test::{Arguments, RunResult};
 
-/// The runner's exit code for `args` (after `--manifestPath`, `--output`
-/// and `--jobs`).
-pub(crate) fn run(name: &str, args: &[&str], factory: Option<ImplFactory>) -> i32 {
-    let manifest = if cfg!(target_os = "macos") {
-        "manifests/macos-wgpu.json"
-    } else {
-        match std::env::var("MLN_RENDER_BACKEND").map(|backend| backend.to_ascii_lowercase()).as_deref() {
-            Ok("gl" | "gl-desktop") => "manifests/linux-opengl.json",
-            Ok("vulkan") => "manifests/linux-vulkan.json",
-            Ok("d3d12") => "manifests/windows-d3d12.json",
-            _ => "manifests/linux-wgpu.json",
-        }
+/// The manifest for the OS and the backend that `MLN_RENDER_BACKEND` names.
+pub(crate) fn manifest() -> PathBuf {
+    let name = match std::env::var("MLN_RENDER_BACKEND").map(|backend| backend.to_ascii_lowercase()).as_deref() {
+        Ok("metal") if cfg!(target_os = "ios") => "ios-metal",
+        Ok("metal") => "macos-metal",
+        Ok("gl" | "gl-desktop") if cfg!(target_env = "ohos") => "ohos-opengl",
+        Ok("gl" | "gl-desktop") => "linux-opengl",
+        _ if cfg!(target_vendor = "apple") => "macos-wgpu",
+        Ok("vulkan") if cfg!(target_os = "android") => "android-vulkan",
+        Ok("vulkan") => "linux-vulkan",
+        Ok("d3d12") => "windows-d3d12",
+        _ => "linux-wgpu",
     };
-    let output = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let jobs = std::env::var("RENDER_TEST_JOBS").unwrap_or_else(|_| "0".to_string());
-    let mut argv =
-        vec!["render-test", "--manifestPath", manifest, "--output", output.to_str().unwrap(), "--jobs", &jobs];
-    argv.extend(args);
-    match parse_arguments(&argv.iter().map(ToString::to_string).collect::<Vec<_>>()) {
-        Ok(mut arguments) => {
-            arguments.worker_program = Some(PathBuf::from(env!("CARGO_BIN_EXE_render-test")));
-            run_render_tests_with(&arguments, factory).return_code
-        }
-        Err(code) => code,
-    }
+    render_test::package_dir(env!("CARGO_MANIFEST_DIR")).join(format!("manifests/{name}.json"))
+}
+
+/// The arguments of a run of the suites named `name`.
+pub(crate) fn arguments(name: &str) -> Arguments {
+    let output = render_test::test_output_dir(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let mut arguments = Arguments::new(manifest(), output);
+    arguments.jobs = std::env::var("MLN_RENDER_TEST_JOBS").map_or(0, |jobs| jobs.parse().expect("a number of jobs"));
+    arguments.worker_program = Some(PathBuf::from(env!("CARGO_BIN_EXE_render-test")));
+    arguments
+}
+
+pub(crate) fn run(arguments: &Arguments, factory: Option<MapFactory>) -> RunResult {
+    render_test::run(arguments, factory).unwrap()
 }

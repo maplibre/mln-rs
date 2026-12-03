@@ -1,8 +1,11 @@
 // The styles the app offers, from the shared catalog (examples/styles.json)
-// that the web demo reads too, and the terrain it adds to some of them. And
-// the projections it draws them with.
+// that the web demo reads too, the terrain it adds to some of them, and where
+// some of them open. And the projections it draws them with.
 
-use mln_util::error::Error;
+use mln_engine::camera::CameraOptions;
+pub(crate) use mln_example_common::style::{Terrain, add_terrain};
+use mln_style::error::Error;
+use mln_style::geo::LatLng;
 
 const STYLES_JSON: &str = include_str!("../../styles.json");
 
@@ -26,51 +29,35 @@ pub(crate) struct Style {
     pub dark: bool,
     /// The terrain the app adds to the style once it loads.
     pub terrain: Option<Terrain>,
+    /// Where the camera goes when the app opens the style or the picker
+    /// picks it; without one, it stays where it is.
+    pub camera: Option<Camera>,
 }
 
-/// 3D terrain that the app adds to a style that has none, from a catalog
-/// entry's `terrain`, as the web demo does (examples/web/web/styles.ts): a
-/// `raster-dem` source, the style's `terrain` on it, and optionally a
-/// hillshade of it.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Terrain {
-    /// The `raster-dem` source's JSON.
-    pub source: String,
-    pub exaggeration: f64,
-    pub hillshade: Option<Hillshade>,
+/// A catalog entry's `camera`: a center and a zoom. The bearing and pitch
+/// stay as they are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Camera {
+    pub center: LatLng,
+    pub zoom: f64,
 }
 
-/// A hillshade layer of a [`Terrain`]'s source.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Hillshade {
-    /// The layer's paint, as JSON.
-    pub paint: String,
-    /// The layer that the hillshade goes under, if the style has it, such as
-    /// the first that stands on the ground; else it goes on top.
-    pub before: Option<String>,
-}
-
-impl Terrain {
-    /// A catalog entry's `terrain`, or `None` where it lacks a part.
-    fn parse(entry: &serde_json::Value) -> Option<Terrain> {
-        let object = |value: &serde_json::Value, key: &str| {
-            value.get(key).filter(|value| value.is_object()).map(ToString::to_string)
+impl Camera {
+    /// A catalog entry's `camera`, whose `center` is a longitude and a
+    /// latitude, as a style's is; `None` where it lacks a part.
+    fn parse(entry: &serde_json::Value) -> Option<Camera> {
+        let [longitude, latitude] = entry.get("center")?.as_array()?.as_slice() else {
+            return None;
         };
-        let hillshade = match entry.get("hillshade") {
-            Some(hillshade) => Some(Hillshade {
-                paint: object(hillshade, "paint").unwrap_or_else(|| "{}".to_owned()),
-                before: match hillshade.get("before") {
-                    Some(before) => Some(before.as_str()?.to_owned()),
-                    None => None,
-                },
-            }),
-            None => None,
-        };
-        Some(Terrain {
-            source: object(entry, "source")?,
-            exaggeration: entry.get("exaggeration")?.as_f64()?,
-            hillshade,
+        Some(Camera {
+            center: LatLng::new(latitude.as_f64()?, longitude.as_f64()?).ok()?,
+            zoom: entry.get("zoom")?.as_f64()?,
         })
+    }
+
+    /// The camera options that move the camera here.
+    pub(crate) fn options(self) -> CameraOptions {
+        CameraOptions { center: Some(self.center), zoom: Some(self.zoom), ..CameraOptions::default() }
     }
 }
 
@@ -95,10 +82,14 @@ fn parse_catalog() -> (String, Vec<Style>) {
             };
             let dark = entry.get("dark").and_then(serde_json::Value::as_bool).unwrap_or(false);
             let terrain = match entry.get("terrain") {
-                Some(terrain) => Some(Terrain::parse(terrain)?),
+                Some(terrain) => Some(Terrain::parse(&terrain.to_string()).ok()?),
                 None => None,
             };
-            Some(Style { key: Some(key), name, provider, source, dark, terrain })
+            let camera = match entry.get("camera") {
+                Some(camera) => Some(Camera::parse(camera)?),
+                None => None,
+            };
+            Some(Style { key: Some(key), name, provider, source, dark, terrain, camera })
         })
         .collect();
     (default, styles)
@@ -123,6 +114,7 @@ pub(crate) fn default_style() -> Style {
             source: StyleSource::Json("{}".to_owned()),
             dark: false,
             terrain: None,
+            camera: None,
         })
 }
 
@@ -144,34 +136,15 @@ pub(crate) fn style_for(spec: &str) -> Style {
         .filter(|host| !host.is_empty())
         .unwrap_or("local file")
         .to_owned();
-    Style { key: None, name: String::new(), provider, source: StyleSource::Url(url), dark: false, terrain: None }
-}
-
-/// The ID of the source that [`add_terrain`] adds.
-pub(crate) const TERRAIN_SOURCE: &str = "terrain";
-
-/// The ID of the hillshade layer that [`add_terrain`] adds.
-const TERRAIN_HILLSHADE: &str = "terrain-hillshade";
-
-/// Adds `terrain` to the style that `map` loaded, unless it has the source
-/// already. Fails while no style is loaded.
-pub(crate) fn add_terrain(map: &mut mln_map::Map, terrain: &Terrain) -> Result<(), Error> {
-    if map.source(TERRAIN_SOURCE).is_some() {
-        return Ok(());
+    Style {
+        key: None,
+        name: String::new(),
+        provider,
+        source: StyleSource::Url(url),
+        dark: false,
+        terrain: None,
+        camera: None,
     }
-    map.add_source_json(TERRAIN_SOURCE, &terrain.source)?;
-    map.edit_loaded_style(|style| {
-        if let Some(hillshade) = &terrain.hillshade {
-            let layer = format!(
-                r#"{{"id":"{TERRAIN_HILLSHADE}","type":"hillshade","source":"{TERRAIN_SOURCE}","paint":{}}}"#,
-                hillshade.paint
-            );
-            let before = hillshade.before.as_deref().filter(|id| style.get_layer(id).is_some());
-            style.add_layer_json(&layer, before)?;
-        }
-        let root = format!(r#"{{"source":"{TERRAIN_SOURCE}","exaggeration":{}}}"#, terrain.exaggeration);
-        style.set_root_property_json("terrain", &root)
-    })
 }
 
 /// The projection the app draws the map with.
@@ -214,27 +187,20 @@ impl Projection {
     /// Sets the style's `projection` to this one: for `Style`, back to the
     /// style document's own. Does nothing while no style is loaded; the app
     /// sets it again once one loads.
-    pub(crate) fn apply(self, map: &mut mln_map::Map) -> Result<(), Error> {
-        if !map.style_document_loaded() {
-            return Ok(());
-        }
-        let projection = match self {
-            Projection::Style => serde_json::from_str::<serde_json::Value>(map.style().get_json())
-                .ok()
-                .and_then(|document| document.get("projection").cloned())
-                .unwrap_or_default()
-                .to_string(),
-            Projection::Flat => r#"{"type":"mercator"}"#.to_owned(),
-            Projection::Globe => r#"{"type":"vertical-perspective"}"#.to_owned(),
-            Projection::Handoff => r#"{"type":"globe"}"#.to_owned(),
+    pub(crate) fn apply(self, map: &mut mln_engine::map::Map) -> Result<(), Error> {
+        let kind = match self {
+            Projection::Style => None,
+            Projection::Flat => Some("mercator"),
+            Projection::Globe => Some("vertical-perspective"),
+            Projection::Handoff => Some("globe"),
         };
-        map.edit_loaded_style(|style| style.set_root_property_json("projection", &projection))
+        mln_example_common::style::set_projection(map, kind)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use mln_util::hash::HashSet;
+    use mln_style::hash::HashSet;
 
     use super::*;
 
@@ -273,28 +239,27 @@ mod tests {
         assert_eq!(satellite_3d.source, style_for("satellite").source);
         let StyleSource::Url(url) = &satellite_3d.source else { panic!("Satellite 3D has a URL") };
         assert_eq!(style_for(url).key.as_deref(), Some("satellite"));
+        // Liberty 3D shades the ground under Liberty's buildings.
+        let liberty_3d = style_for("liberty-3d").terrain.expect("Liberty 3D's terrain");
+        assert_eq!(liberty_3d.hillshade.expect("Liberty 3D's hillshade").before.as_deref(), Some("building"));
+        assert!(liberty_3d.sky.is_some(), "Liberty 3D's sky");
+        // The Arctic opens over Greenland; Liberty keeps the camera.
+        let arctic = Camera { center: LatLng::new(78.0, -40.0).unwrap(), zoom: 1.2 };
+        assert_eq!(style_for("arctic").camera, Some(arctic));
+        assert_eq!(default.camera, None);
     }
 
     #[test]
-    fn terrain_takes_an_optional_hillshade() {
-        let parse = |json: &str| Terrain::parse(&serde_json::from_str(json).unwrap());
-        let source = r#""source":{"type":"raster-dem","url":"https://example.com/dem.json"}"#;
-        let bare = parse(&format!(r#"{{{source},"exaggeration":1.5}}"#)).unwrap();
-        assert_eq!(bare.exaggeration, 1.5);
-        assert_eq!(bare.hillshade, None);
-        let shaded = parse(&format!(
-            r#"{{{source},"exaggeration":1,"hillshade":{{"paint":{{"hillshade-exaggeration":0.3}},"before":"building"}}}}"#
-        ))
-        .unwrap();
-        let hillshade = shaded.hillshade.unwrap();
-        assert_eq!(hillshade.paint, r#"{"hillshade-exaggeration":0.3}"#);
-        assert_eq!(hillshade.before.as_deref(), Some("building"));
-        assert_eq!(
-            parse(&format!(r#"{{{source},"exaggeration":1,"hillshade":{{}}}}"#)).unwrap().hillshade.unwrap().paint,
-            "{}"
-        );
-        // An entry without its source or exaggeration has no terrain.
-        assert_eq!(parse(r#"{"exaggeration":1}"#), None);
-        assert_eq!(parse(&format!("{{{source}}}")), None);
+    fn camera_takes_a_center_and_a_zoom() {
+        let parse = |json: &str| Camera::parse(&serde_json::from_str(json).unwrap());
+        let camera = parse(r#"{"center":[-40,78],"zoom":1.2}"#).unwrap();
+        assert_eq!(camera, Camera { center: LatLng::new(78.0, -40.0).unwrap(), zoom: 1.2 });
+        assert_eq!(camera.options().center, Some(camera.center));
+        assert_eq!(camera.options().zoom, Some(1.2));
+        assert_eq!(camera.options().bearing, None);
+        // A camera without both parts, or with a latitude past a pole, is none.
+        assert_eq!(parse(r#"{"center":[-40,78]}"#), None);
+        assert_eq!(parse(r#"{"center":[-40],"zoom":1}"#), None);
+        assert_eq!(parse(r#"{"center":[0,91],"zoom":1}"#), None);
     }
 }

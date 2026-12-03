@@ -34,11 +34,8 @@ pub(crate) fn run_in_process(binary: &Path, scenario: &str, image: Option<&Path>
     serde_json::from_str(&json).map_err(|error| format!("{scenario}'s report: {error}"))
 }
 
-/// Runs each of `scenarios` once in a process of `binary`, and drops what it
-/// reports. The first process of a newly built binary to run some code
-/// does more work than later ones: on macOS the system checks each page of
-/// the binary's code the first time a process reads it, and caches the GPU
-/// code it compiles for each binary.
+/// Runs each of `scenarios` once in a process of `binary` and drops the
+/// result, so cold-start caches don't skew timed `--rounds`.
 pub(crate) fn warm_up(binary: &Path, scenarios: &[&Scenario]) -> Result<(), String> {
     for scenario in scenarios {
         run_in_process(binary, scenario.name, None)?;
@@ -49,7 +46,7 @@ pub(crate) fn warm_up(binary: &Path, scenarios: &[&Scenario]) -> Result<(), Stri
 /// Fails unless this binary was built as `profile.toml` builds it, with the
 /// libraries' hash maps seeded alike in every process.
 pub(crate) fn check_build() -> Result<(), String> {
-    if mln_util::hash::SEED_IS_FIXED {
+    if mln_style::hash::SEED_IS_FIXED {
         Ok(())
     } else {
         Err("this build lacks tools/bench/profile.toml's `--cfg mln_bench_fixed_hash`, without which hash maps \

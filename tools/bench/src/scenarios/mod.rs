@@ -23,7 +23,9 @@ pub(crate) fn all() -> impl Iterator<Item = &'static Scenario> {
         r#macro::frame::SCENARIOS,
         r#macro::navigate::SCENARIOS,
         r#macro::update::SCENARIOS,
+        r#macro::query::SCENARIOS,
         r#macro::tile_server::SCENARIOS,
+        r#macro::download::SCENARIOS,
     ]
     .into_iter()
     .flatten()

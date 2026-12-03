@@ -27,11 +27,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use mln_frame_pacer::FramePacer;
-use mln_gestures::{Input, Modes, PinchPhase, PointerKind};
-use mln_map::MapEvent;
-use mln_util::error::Error;
-use mln_util::geo::ScreenCoordinate;
+use mln_engine::geo::ScreenCoordinate;
+use mln_engine::gestures::{DragAction, Input, Modes, PointerFlags, PointerKind};
+use mln_engine::map::MapEvent;
+use mln_runtime::frame_pacer::FramePacer;
+use mln_style::error::Error;
 use parking_lot::{Condvar, Mutex};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -53,9 +53,9 @@ fn frame_pacer(window: &Window) -> Result<Arc<FramePacer>, Error> {
     {
         use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-        let handle = window.window_handle().map_err(|e| Error::native(format!("the window has no handle: {e}")))?;
+        let handle = window.window_handle().map_err(|e| Error::failed(format!("the window has no handle: {e}")))?;
         let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-            return Err(Error::native("the window is not an AppKit window"));
+            return Err(Error::failed("the window is not an AppKit window"));
         };
         // SAFETY: the handle's view is the window's NSView, and this runs on
         // the main thread with the window alive.
@@ -68,7 +68,7 @@ fn frame_pacer(window: &Window) -> Result<Arc<FramePacer>, Error> {
     }
 }
 
-/// The window's size before it opens, in logical pixels (C++'s 1024x768).
+/// The window's size before it opens, in logical pixels.
 const WINDOW_SIZE: LogicalSize<f64> = LogicalSize::new(1024.0, 768.0);
 
 /// What the main thread and the runtime hand the render thread, in the order
@@ -290,33 +290,40 @@ impl Open {
         self.inbox.send(Message::Input { input, at: Instant::now() });
     }
 
-    /// One of the trackpad's two streams, as part of a pinch of both: the
-    /// first to begin begins the pinch, and the last to end ends it.
+    /// One of the trackpad's two streams, as part of a pinch of both: each
+    /// update zooms by `scale` and turns the fingers `rotation` degrees
+    /// clockwise around the cursor, and the last stream to end ends the
+    /// pinch.
     fn trackpad(&mut self, rotating: bool, scale: f64, rotation: f64, phase: TouchPhase) {
         let active = self.pinching || self.rotating;
         // A pinch that begins over the controls isn't the map's.
         let over_controls = egui_over(self.egui.egui_ctx(), self.cursor_points);
         let stream = if rotating { &mut self.rotating } else { &mut self.pinching };
-        let phase = match phase {
+        match phase {
             TouchPhase::Started if over_controls && !active => return,
-            TouchPhase::Started => {
-                *stream = true;
-                if active {
-                    return;
-                }
-                PinchPhase::Begin
-            }
-            TouchPhase::Moved if *stream => PinchPhase::Update,
+            TouchPhase::Started => *stream = true,
+            TouchPhase::Moved if *stream => {}
             TouchPhase::Ended | TouchPhase::Cancelled if *stream => {
                 *stream = false;
-                if self.pinching || self.rotating {
-                    return;
+                if !(self.pinching || self.rotating) {
+                    self.input(if phase == TouchPhase::Ended {
+                        Input::DeltaEnd { fling: None }
+                    } else {
+                        Input::DeltaCancel
+                    });
                 }
-                if phase == TouchPhase::Ended { PinchPhase::End } else { PinchPhase::Cancel }
+                return;
             }
             _ => return,
-        };
-        self.input(Input::Pinch { center: self.cursor, scale, rotation, phase });
+        }
+        self.input(Input::Delta {
+            anchor: Some(self.cursor),
+            discrete: false,
+            pan: ScreenCoordinate::default(),
+            zoom: scale.log2(),
+            bearing: -rotation,
+            pitch: 0.0,
+        });
     }
 }
 
@@ -411,7 +418,7 @@ impl ApplicationHandler<UserEvent> for Host {
         self.open = Some(open);
 
         let proxy = self.proxy.clone();
-        let spawned = mln_util::thread::builder("render").spawn(move || {
+        let spawned = mln_engine::exec::thread::builder("render").spawn(move || {
             // Sent even if the render thread panics, so the window closes.
             struct Ended(EventLoopProxy<UserEvent>, Option<String>);
             impl Drop for Ended {
@@ -484,16 +491,22 @@ impl ApplicationHandler<UserEvent> for Host {
             // The left button drags, the right one rotates and tilts, and the
             // others mean nothing to the map.
             WindowEvent::MouseInput { state, button, .. } => {
-                let modes = match button {
-                    MouseButton::Left => Modes::default(),
-                    MouseButton::Right => Modes { rotate: true, ..Modes::default() },
+                let drag_action = match button {
+                    MouseButton::Left => DragAction::Pan,
+                    MouseButton::Right => DragAction::Rotate,
                     _ => return,
                 };
                 let position = open.cursor;
                 match state {
                     ElementState::Pressed if !egui_over(open.egui.egui_ctx(), open.cursor_points) => {
                         open.buttons.insert(button);
-                        open.input(Input::PointerDown { id: 0, kind: PointerKind::Mouse, position, modes });
+                        open.input(Input::PointerDown {
+                            id: 0,
+                            kind: PointerKind::Mouse,
+                            position,
+                            drag_action,
+                            flags: PointerFlags::default(),
+                        });
                     }
                     ElementState::Released if open.buttons.remove(&button) => {
                         open.input(Input::PointerUp { id: 0, position });
@@ -511,7 +524,14 @@ impl ApplicationHandler<UserEvent> for Host {
                 };
                 if zoom != 0.0 && !egui_over(open.egui.egui_ctx(), open.cursor_points) {
                     let pan = ScreenCoordinate::default();
-                    open.input(Input::Delta { position: open.cursor, discrete, pan, zoom, bearing: 0.0, pitch: 0.0 });
+                    open.input(Input::Delta {
+                        anchor: Some(open.cursor),
+                        discrete,
+                        pan,
+                        zoom,
+                        bearing: 0.0,
+                        pitch: 0.0,
+                    });
                 }
             }
             WindowEvent::Touch(touch) => {
@@ -520,7 +540,13 @@ impl ApplicationHandler<UserEvent> for Host {
                 let input = match touch.phase {
                     TouchPhase::Started if !open.over_controls(touch.location) => {
                         open.touches.insert(id);
-                        Input::PointerDown { id, kind: PointerKind::Touch, position, modes: Modes::default() }
+                        Input::PointerDown {
+                            id,
+                            kind: PointerKind::Touch,
+                            position,
+                            drag_action: DragAction::Pan,
+                            flags: PointerFlags::for_kind(PointerKind::Touch),
+                        }
                     }
                     TouchPhase::Moved if open.touches.contains(&id) => Input::PointerMove { id, position },
                     TouchPhase::Ended if open.touches.remove(&id) => Input::PointerUp { id, position },

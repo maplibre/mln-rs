@@ -1,17 +1,15 @@
-//! The check of the browser's GPU that check/check.mjs runs: `mln_gfx`'s
-//! conformance cases of writes from JS arrays (`conformance::host_writes`)
-//! and of writes while the instance's memory grows
+//! The check of the browser's GPU that check/check.mjs runs:
+//! `mln_builtins`' conformance cases of writes from JS arrays
+//! (`conformance::host_writes`) and of writes while the instance's memory grows
 //! (`conformance::memory_growth`), on a `Gpu` of the map's backend made for
 //! the check alone, since the map's own is its render session's. The cases
 //! test how the backend takes bytes, not the map.
 
-use std::cell::RefCell;
-use std::future::Future;
 use std::rc::Rc;
 
-use mln_gfx::RendererBackend as _;
-use mln_gfx::gpu::{Gpu as _, ReadbackId, ResourceId, conformance, destroy_unused};
-use mln_util::error::Error;
+use mln_builtins::conformance;
+use mln_gfx::gpu::{Gpu as _, ReadbackId, ResourceId, destroy_unused};
+use mln_gfx::{Error, RendererBackend as _};
 use wasm_bindgen::{JsCast as _, JsValue};
 
 /// Where the check is.
@@ -39,7 +37,8 @@ enum Case {
 
 /// The check, which a task of its own starts.
 #[derive(Clone, Default)]
-pub(crate) struct GpuCheck(Rc<RefCell<State>>);
+#[expect(clippy::disallowed_types, reason = "single-threaded wasm32 browser check state")]
+pub(crate) struct GpuCheck(Rc<std::cell::RefCell<State>>);
 
 impl GpuCheck {
     /// Makes the backend and runs the first case on it, in a task of its
@@ -54,7 +53,7 @@ impl GpuCheck {
         wasm_bindgen_futures::spawn_local(async move {
             let state = match backend().await {
                 Ok(mut backend) => {
-                    let host = |bytes: &[u8]| mln_util::host_bytes::HostBytes::new(js_sys::Uint8Array::from(bytes));
+                    let host = |bytes: &[u8]| js_sys::Uint8Array::from(bytes);
                     let ran = conformance::host_writes(&mut *backend.gpu(), host);
                     match ran {
                         Ok(readback) => State::Running { backend: Box::new(backend), case: Case::HostWrites, readback },
@@ -127,8 +126,8 @@ fn backend() -> impl Future<Output = Result<Backend, Error>> {
 
 #[cfg(not(feature = "webgpu"))]
 fn webgl_backend() -> Result<Backend, Error> {
-    use mln_util::size::Size;
-    let canvas = web_sys::OffscreenCanvas::new(1, 1).map_err(|error| Error::native(format!("{error:?}")))?;
+    use mln_gfx::Size;
+    let canvas = web_sys::OffscreenCanvas::new(1, 1).map_err(|error| Error::failed(format!("{error:?}")))?;
     let (backend, _target) = mln_gl::CanvasTarget::with_backend(canvas, Size::new(1, 1))?;
     Ok(backend)
 }

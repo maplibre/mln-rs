@@ -23,53 +23,46 @@ layout-probe = []
 # the libraries by path, and other crates by requirements loose enough that
 # any base's Cargo.lock satisfies them as it stands.
 [dependencies]
-feature = { package = "mln-rs-feature", path = "../../vendor/feature" }
 # The fixture snapshot and the camera paths, which the desktop example's
 # benchmark mode shares.
 mln_bench_workload = { package = "mln-rs-bench-workload", path = "workload" }
-mln_conversion = { package = "mln-rs-conversion", path = "../../crates/mln_conversion" }
-mln_expression = { package = "mln-rs-expression", path = "../../crates/mln_expression" }
-mln_gfx = { package = "mln-rs-gfx", path = "../../crates/mln_gfx" }
+# The built-in registrations that the maps draw with.
+mln_builtins = { package = "mln-rs-builtins", path = "../../crates/core/builtins", features = [
+  "bench",
+] }
+mln_gfx = { package = "mln-rs-gfx", path = "../../crates/core/gfx" }
 # The OpenGL backend's renderer name (support/map.rs).
-mln_gl = { package = "mln-rs-gl", path = "../../crates/mln_gl" }
-mln_headless = { package = "mln-rs-headless", path = "../../crates/mln_headless" }
-# The PNG files of the scenarios' last images (`mln-bench run --images`).
-mln_image = { package = "mln-rs-image", path = "../../crates/mln_image" }
-mln_map = { package = "mln-rs-map", path = "../../crates/mln_map" }
-# The renderer's internal stages, through its `bench` entry points, and the
-# font-face shaper that the packages that render turn on.
-mln_renderer = { package = "mln-rs-renderer", path = "../../crates/mln_renderer", default-features = false, features = [
+mln_gl = { package = "mln-rs-gl", path = "../../crates/backends/gl" }
+# The engine's internal stages, through its `bench` entry points (with the
+# online file source over the simulated network, support/network.rs), and
+# the font-face shaper that the packages that render turn on.
+mln_engine = { package = "mln-rs-engine", path = "../../crates/core/engine", default-features = false, features = [
   "bench",
   "font-face-shaper",
 ] }
 # The devices of every backend, which MLN_RENDER_BACKEND picks among, and
 # the runtime's internal stages, through its `bench` entry points.
-mln_runtime = { package = "mln-rs-runtime", path = "../../crates/mln_runtime", features = [
+mln_runtime = { package = "mln-rs-runtime", path = "../../ffi/runtime", features = [
   "bench",
   "default",
   "webgpu",
 ] }
-# The file source that reads the fixtures (support/fixtures.rs), and the
-# online file source over the simulated network (support/network.rs).
-mln_storage = { package = "mln-rs-storage", path = "../../crates/mln_storage", features = [
-  "bench",
-] }
-# The sprite whose images the layouts of symbols use.
-mln_sprite = { package = "mln-rs-sprite", path = "../../crates/mln_sprite" }
 # The style, and its edits.
-mln_style = { package = "mln-rs-style", path = "../../crates/mln_style" }
-mln_style_types = { package = "mln-rs-style-types", path = "../../crates/mln_style_types" }
-# Glyphs and text shaping.
-mln_text = { package = "mln-rs-text", path = "../../crates/mln_text" }
-# The tiles that the decode and layout scenarios read.
-mln_tile = { package = "mln-rs-tile", path = "../../crates/mln_tile" }
-mln_tile_id = { package = "mln-rs-tile-id", path = "../../crates/mln_tile_id" }
-mln_util = { package = "mln-rs-util", path = "../../crates/mln_util" }
+mln_style = { package = "mln-rs-style", path = "../../crates/core/style" }
 # What the GPU's pipeline ran, where the device counts it (support/map.rs).
-mln_webgpu = { package = "mln-rs-webgpu", path = "../../crates/mln_webgpu", features = [
+mln_webgpu = { package = "mln-rs-webgpu", path = "../../crates/backends/webgpu", features = [
   "bench",
 ] }
-# The latency file source's held answers (support/latency.rs).
+# The libraries' warnings and errors, which the harness prints.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = [
+  "fmt",
+  "registry",
+  "std",
+  "tracing-log",
+] }
+# The latency file source's held answers (support/latency.rs), and the
+# waits for the runtime (support/map.rs).
 parking_lot = "0.12"
 # The paths of the simulated server's files (support/network.rs).
 percent-encoding = "2"
@@ -86,10 +79,10 @@ tempfile = "3"
 wgpu = { version = "30", default-features = false }
 
 [target.'cfg(not(any(target_vendor = "apple", target_family = "wasm")))'.dependencies]
-mln_vulkan = { package = "mln-rs-vulkan", path = "../../crates/mln_vulkan" }
+mln_vulkan = { package = "mln-rs-vulkan", path = "../../crates/backends/vulkan" }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
-mln_mtl = { package = "mln-rs-mtl", path = "../../crates/mln_mtl" }
+mln_mtl = { package = "mln-rs-mtl", path = "../../crates/backends/metal" }
 
 # The instruction counters and the process's CPU time (meter.rs), and the
 # machine's description (environment.rs).
@@ -97,11 +90,14 @@ mln_mtl = { package = "mln-rs-mtl", path = "../../crates/mln_mtl" }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-mln_d3d12 = { package = "mln-rs-d3d12", path = "../../crates/mln_d3d12" }
+mln_d3d12 = { package = "mln-rs-d3d12", path = "../../crates/backends/d3d12" }
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_System_Threading",
 ] }
+
+[dev-dependencies]
+approx = "0.5"
 
 [lints]
 workspace = true

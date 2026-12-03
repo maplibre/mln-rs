@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use mln_util::geo::LatLng;
+use mln_style::geo::LatLng;
 
 use crate::manifest::{CACHE_VARIABLE, Manifest, TileSet, cache_root};
 
@@ -126,6 +126,7 @@ impl Snapshot {
     /// A GeoJSON source of the earthquakes of October 2026, 11,342 points
     /// with their magnitude (`mag`) among their properties.
     #[must_use]
+    #[expect(clippy::unused_self, reason = "a source of the snapshot, as the others that read its files")]
     pub fn earthquakes_source(&self) -> serde_json::Value {
         serde_json::json!({ "type": "geojson", "data": format!("asset://{EARTHQUAKES}") })
     }
@@ -193,6 +194,16 @@ impl Snapshot {
         style.to_string()
     }
 
+    /// [`Snapshot::terrain_style`] in 3D: the terrain tiles that shade it
+    /// also raise its ground, which its fills, lines, color relief and
+    /// hillshade drape over and its labels stand on.
+    #[must_use]
+    pub fn terrain_3d_style(&self) -> String {
+        let mut style: serde_json::Value = serde_json::from_str(&self.terrain_style()).expect("the style is JSON");
+        style["terrain"] = serde_json::json!({ "source": "terrain" });
+        style.to_string()
+    }
+
     /// Liberty over the street tiles with its POI labels placed as many
     /// styles place them: each tries the anchors below, beside and above its
     /// icon (`text-variable-anchor`) instead of one.
@@ -221,6 +232,47 @@ impl Snapshot {
         style.to_string()
     }
 
+    /// The style over the world's tiles, in the identity projection, a
+    /// registered one. The map asks for the tiles of the identity's grid, and
+    /// the world's archive has a tile for every id to zoom 4, so the map draws
+    /// Web Mercator's tiles in the places of the identity's.
+    #[must_use]
+    pub fn identity_style(&self) -> String {
+        let mut style = self.style_value(Tiles::World);
+        style["projection"] = serde_json::json!({ "type": "identity" });
+        style.to_string()
+    }
+
+    /// Natural Earth's countries as a thematic map draws them, in the
+    /// identity projection: a GeoJSON source of them over a plain sea, each
+    /// country outlined and filled in one of seven colors by its `MAPCOLOR7`,
+    /// which gives countries that share a border different ones.
+    #[must_use]
+    #[expect(clippy::unused_self, reason = "a style of the snapshot, as the others that read its files")]
+    pub fn countries_identity_style(&self) -> String {
+        serde_json::json!({
+            "version": 8,
+            "projection": { "type": "identity" },
+            "sources": { "countries": { "type": "geojson", "data": format!("asset://{COUNTRIES}") } },
+            "layers": [
+                { "id": "sea", "type": "background", "paint": { "background-color": "#dce8f2" } },
+                {
+                    "id": "countries", "type": "fill", "source": "countries",
+                    "paint": {
+                        "fill-color": ["match", ["get", "MAPCOLOR7"],
+                            1, "#fbb4ae", 2, "#b3cde3", 3, "#ccebc5", 4, "#decbe4",
+                            5, "#fed9a6", 6, "#ffffcc", 7, "#e5d8bd", "#f2f2f2"],
+                    },
+                },
+                {
+                    "id": "borders", "type": "line", "source": "countries",
+                    "paint": { "line-color": "#7f7f7f", "line-width": 0.5 },
+                },
+            ],
+        })
+        .to_string()
+    }
+
     /// The manifest's description of a tile set: its archive, and the area a
     /// camera can center on and see only tiles of the set.
     #[must_use]
@@ -238,6 +290,9 @@ impl Snapshot {
 
 /// The earthquakes' GeoJSON in the snapshot.
 pub const EARTHQUAKES: &str = "geojson/earthquakes-2026-10.geojson";
+
+/// Natural Earth's countries at 1:10m, as GeoJSON in the snapshot.
+pub const COUNTRIES: &str = "geojson/ne_10m_admin_0_countries.geojson";
 
 /// Inserts `layers` into `style` below its first symbol layer.
 fn insert_below_labels(style: &mut serde_json::Value, layers: impl IntoIterator<Item = serde_json::Value>) {

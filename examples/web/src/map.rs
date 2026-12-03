@@ -2,12 +2,12 @@
 //! render session presents to the page's canvas (an `OffscreenCanvas`), with
 //! the browser's WebGPU or, in the `webgl` build of the module, its WebGL2.
 //! Its tile workers are in other Web Workers, and the page's input moves it
-//! through a gesture recognizer (`mln_gestures`). A Web Worker can run
-//! several, each with a runtime of its own, as the page's style picker does
-//! for its previews (web/preview-worker.ts).
+//! through a gesture recognizer (`mln_engine::gestures`). A Web Worker can
+//! run several, each with a runtime of its own, as the page's style picker
+//! does for its previews (web/preview-worker.ts).
 //!
 //! The runtime and the session run on this Web Worker's one thread, in the
-//! slices of `mln_web_host`'s pump: a command or a frame demand runs in a
+//! slices of `mln_runtime::web`'s pump: a command or a frame demand runs in a
 //! later task, never inside the call that sends it. The page's animation
 //! frames step the gestures and demand a frame when the map has something
 //! new to draw, and the session renders it in a task of its own.
@@ -16,21 +16,24 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use mln_gestures::{GestureEvent, GestureRecognizer, Input, Modes, PointerKind};
-use mln_map::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase, MapEvent};
+use mln_engine::camera::{AnimationOptions, BoundOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
+use mln_engine::geo::ScreenCoordinate;
+use mln_engine::gestures::{DragAction, GestureEvent, GestureRecognizer, Input, Modes, PointerFlags, PointerKind};
+use mln_engine::map::MapEvent;
+use mln_example_common::style::{Terrain, add_terrain, set_projection};
+use mln_runtime::web::{pump, shaper};
 use mln_runtime::{
-    AttachOptions, DemandMode, Error, EventMask, EventType, FrameDemand, FrameDisposition, LogicalExtent, Map,
-    MapOptions, RenderSession, RenderTarget, Runtime, RuntimeEvent, RuntimeEventKind, RuntimeOptions, Surface,
+    AttachOptions, DemandMode, Error, ErrorKind, EventMask, EventType, FrameDemand, FrameDisposition, LogicalExtent,
+    Map, MapOptions, RenderSession, RenderTarget, Runtime, RuntimeEvent, RuntimeEventKind, RuntimeOptions, Surface,
+    ViewportOptions,
 };
-use mln_util::LatLng;
-use mln_util::geo::ScreenCoordinate;
-use mln_util::hash::HashMap;
-use mln_util::logging::{Event, Log};
-use mln_util::size::Size;
-use mln_web_host::{pump, shaper};
+use mln_style::geo::LatLng;
+use mln_style::hash::HashMap;
+use mln_style::size::Size;
 use parking_lot::Mutex;
 use wasm_bindgen::prelude::*;
 
+#[cfg(feature = "gpu-check")]
 use crate::gpu_check::GpuCheck;
 use crate::js_error;
 
@@ -45,10 +48,12 @@ pub fn set_preloads(take: js_sys::Function) {
 
 thread_local! {
     /// What `set_preloads` set, for the runtimes made after.
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send JS callback on single-threaded wasm32")]
     static PRELOADS: std::cell::RefCell<Option<js_sys::Function>> = const { std::cell::RefCell::new(None) };
     /// The `on_frame` of each of this Web Worker's maps, by the map's
     /// `on_frame` key, which the map's session's frame wake calls on this
     /// thread.
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send JS callback on single-threaded wasm32")]
     static ON_FRAME: std::cell::RefCell<HashMap<u64, js_sys::Function>> = std::cell::RefCell::default();
     /// The `on_frame` key of the last map made.
     static ON_FRAME_KEYS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -136,6 +141,7 @@ pub struct WebMap {
     /// (`frame_timings`).
     phases: [f64; PHASES],
     /// The check of the GPU that `start_gpu_check` started.
+    #[cfg(feature = "gpu-check")]
     gpu_check: GpuCheck,
     /// The terrain that the page adds to the style (`set_style_url`).
     terrain: Option<Terrain>,
@@ -188,14 +194,14 @@ impl WebMap {
             fetch_preloads: PRELOADS.with(|preloads| preloads.borrow().clone()),
             ..RuntimeOptions::default()
         };
-        let runtime = Runtime::with_registry(&options, crate::registry()).map_err(js_error)?;
+        let runtime = Runtime::with_registry(&options, mln_example_common::registry()).map_err(js_error)?;
         let reports = Arc::new(Mutex::new(Reports::default()));
         let handler_reports = Arc::clone(&reports);
         sent(runtime.set_event_handler(move |events| handler_reports.lock().handle(events)));
 
         let size = Size::new(width.max(1), height.max(1));
         let options = MapOptions {
-            map: mln_map::MapOptions { size, pixel_ratio: pixel_ratio as f32, ..Default::default() },
+            map: mln_engine::map::MapOptions { size, pixel_ratio: pixel_ratio as f32, ..Default::default() },
             event_mask: EventMask::NONE
                 .with(EventType::MapStyleLoaded)
                 .with(EventType::MapLoadingFinished)
@@ -206,6 +212,8 @@ impl WebMap {
             ..Default::default()
         };
         let (map, created) = runtime.create_map(options).map_err(js_error)?;
+        // Past the map's default of 60°, to look across terrain.
+        sent(map.set_bounds(BoundOptions { max_pitch: Some(MAX_PITCH), ..Default::default() }));
 
         let redraw = Arc::new(AtomicBool::new(true));
         let redraw_wake = Arc::clone(&redraw);
@@ -228,11 +236,7 @@ impl WebMap {
         let (session, attached) =
             map.attach(RenderTarget::Surface { size, surface, device: None }, options).map_err(js_error)?;
         created.await.map_err(js_error)?;
-        attached.await.map_err(|error| {
-            let error = js_sys::Error::new(&format!("the map can't draw: {error}"));
-            error.set_name("NotSupportedError");
-            JsValue::from(error)
-        })?;
+        attached.await.map_err(|error| not_supported(&error))?;
 
         Ok(WebMap {
             session,
@@ -251,6 +255,7 @@ impl WebMap {
             notched: false,
             tasks: 0.0,
             phases: [0.0; PHASES],
+            #[cfg(feature = "gpu-check")]
             gpu_check: GpuCheck::default(),
             terrain: None,
             projection: None,
@@ -327,10 +332,11 @@ impl WebMap {
 
     /// Lets drags and zooms on the globe turn the bearing with the planet,
     /// so that a drag carries on over a pole
-    /// (`Map::set_globe_free_bearing_enabled`). Off, as the map starts, they
-    /// keep north up.
+    /// (`mln_engine::camera::Viewport::globe_free_bearing`). Off, as the map starts,
+    /// they keep north up.
     pub fn set_globe_free_bearing(&self, free_bearing: bool) {
-        sent(self.map.set_globe_free_bearing_enabled(free_bearing));
+        let options = ViewportOptions { globe_free_bearing: Some(free_bearing), ..Default::default() };
+        sent(self.map.set_viewport_options(options));
     }
 
     /// Jumps to another map's camera, for a comparison that this map
@@ -357,11 +363,11 @@ impl WebMap {
         let read = self.map.with_core(|map| {
             let style = map.style();
             let attributions = style
-                .get_sources()
+                .sources()
                 .iter()
-                .filter_map(|source| source.data().attribution().filter(|a| !a.is_empty()))
+                .filter_map(|source| map.registry().source_attribution(source).filter(|a| !a.is_empty()))
                 .collect::<Vec<_>>();
-            (attributions, style.get_name().to_owned())
+            (attributions, style.name().to_owned())
         });
         let reports = Arc::clone(&self.reports);
         match read {
@@ -393,6 +399,21 @@ impl WebMap {
     #[must_use]
     pub fn style_name(&self) -> String {
         self.reports.lock().style_name.clone()
+    }
+
+    /// The canvas's width and height in device pixels: the map's size at
+    /// [`scale_factor`](Self::scale_factor), by the rule the runtime sizes
+    /// the canvas by.
+    pub fn canvas_size(&self) -> Result<Vec<u32>, JsValue> {
+        let extent = LogicalExtent { size: self.size, scale_factor: self.map.scale_factor() };
+        let size = extent.physical_size().ok_or_else(|| JsValue::from_str("the map's size has no device pixels"))?;
+        Ok(vec![size.width, size.height])
+    }
+
+    /// Device pixels per CSS pixel that the map draws at.
+    #[must_use]
+    pub fn scale_factor(&self) -> f64 {
+        self.map.scale_factor()
     }
 
     /// Resizes the map and the canvas to `width` x `height` CSS pixels.
@@ -442,12 +463,16 @@ impl WebMap {
 
     /// Takes the session's frame results, which `on_frame` announced;
     /// returns how many of them rendered a frame. Fails once the session
-    /// failed, with why.
+    /// failed, with why: with an error named `DeviceLostError` when it lost
+    /// its device, as a browser's session does when its GPU process restarts.
     pub fn drain_frames(&mut self) -> Result<u32, JsValue> {
         let results = self.session.drain_frame_results().map_err(js_error)?;
         if results.iter().any(|result| result.disposition == FrameDisposition::Failed) {
             let failure = self.session.snapshot().ok().and_then(|snapshot| snapshot.failure);
-            return Err(js_error(failure.map_or_else(|| "the render session failed".to_owned(), |e| e.to_string())));
+            return Err(match failure {
+                Some(failure) if failure.kind == ErrorKind::TargetLost => named_error("DeviceLostError", &failure),
+                failure => js_error(failure.map_or_else(|| "the render session failed".to_owned(), |e| e.to_string())),
+            });
         }
         let rendered = results.iter().filter(|result| result.disposition == FrameDisposition::Rendered).count() as u32;
         self.rendered += rendered;
@@ -494,14 +519,23 @@ impl WebMap {
         };
         // The secondary button rotates and tilts; the middle one means
         // nothing to the map.
-        let modes = match button {
-            0 => Modes::default(),
-            2 => Modes { rotate: true, ..Modes::default() },
+        let drag_action = match button {
+            0 => DragAction::Pan,
+            2 => DragAction::Rotate,
             _ => return false,
         };
         self.gesture(Input::Modes(key_modes(modifiers)), time);
         self.pointers.push(id);
-        self.gesture(Input::PointerDown { id, kind, position: ScreenCoordinate::new(x, y), modes }, time)
+        self.gesture(
+            Input::PointerDown {
+                id,
+                kind,
+                position: ScreenCoordinate::new(x, y),
+                drag_action,
+                flags: PointerFlags::for_kind(kind),
+            },
+            time,
+        )
     }
 
     /// A pointer moved (see `pointer_down`).
@@ -534,9 +568,9 @@ impl WebMap {
             _ if modifiers & CTRL != 0 => (false, -amount / 100.0),
             _ => (false, -amount / 300.0),
         };
-        let position = ScreenCoordinate::new(x, y);
+        let anchor = Some(ScreenCoordinate::new(x, y));
         let pan = ScreenCoordinate::default();
-        self.gesture(Input::Delta { position, discrete, pan, zoom, bearing: 0.0, pitch: 0.0 }, time)
+        self.gesture(Input::Delta { anchor, discrete, pan, zoom, bearing: 0.0, pitch: 0.0 }, time)
     }
 
     /// A DOM `keydown`, by its `key`, each repeating while held: the arrows
@@ -561,12 +595,11 @@ impl WebMap {
             ("ArrowDown", false) => ((0.0, -100.0), 0.0, 0.0, 0.0),
             _ => return false,
         };
-        let position = ScreenCoordinate::new(f64::from(self.size.width) / 2.0, f64::from(self.size.height) / 2.0);
         let factor = if repeat { 0.5 } else { 1.0 };
         let pan = ScreenCoordinate::new(pan.0 * factor, pan.1 * factor);
         self.gesture(
             Input::Delta {
-                position,
+                anchor: None,
                 discrete: true,
                 pan,
                 zoom: zoom * factor,
@@ -615,9 +648,13 @@ impl WebMap {
     pub fn request_pixels(&mut self) {
         self.force = true;
     }
+}
 
-    /// Starts `mln_gfx`'s conformance cases of writes from JS arrays, and of
-    /// writes while the instance's memory grows, on a `Gpu` of the map's
+#[cfg(feature = "gpu-check")]
+#[wasm_bindgen]
+impl WebMap {
+    /// Starts `mln_engine`'s conformance cases of writes from JS arrays, and
+    /// of writes while the instance's memory grows, on a `Gpu` of the map's
     /// backend made for the check, whose frames `take_gpu_check` checks.
     /// Only check/check.mjs asks for it.
     pub fn start_gpu_check(&self) {
@@ -672,97 +709,25 @@ fn sent<T>(result: Result<T, Error>) -> Option<T> {
 }
 
 fn log_refused(error: &Error) {
-    Log::error(Event::General, format!("the map refused a command: {error}"));
+    tracing::error!(%error, "the map refused a command");
 }
 
-/// web/styles.ts's `Terrain`.
-#[derive(Clone)]
-struct Terrain {
-    /// The `raster-dem` source's JSON.
-    source: String,
-    exaggeration: f64,
-    hillshade: Option<Hillshade>,
+/// An error named `name`, which web/map-worker.ts tells apart from the
+/// others by its name.
+fn named_error(name: &str, message: &impl std::fmt::Display) -> JsValue {
+    let error = js_sys::Error::new(&message.to_string());
+    error.set_name(name);
+    error.into()
 }
 
-/// A hillshade layer of a [`Terrain`]'s source.
-#[derive(Clone)]
-struct Hillshade {
-    /// The layer's paint, as JSON.
-    paint: String,
-    /// The layer that the hillshade goes under, if the style has it; else it
-    /// goes on top.
-    before: Option<String>,
+/// The browser's API can't draw the map, because of `reason`.
+fn not_supported(reason: &impl std::fmt::Display) -> JsValue {
+    named_error("NotSupportedError", &format!("the map can't draw: {reason}"))
 }
 
-impl Terrain {
-    fn parse(json: &str) -> Result<Terrain, String> {
-        // The style parser's JSON tree, which the module has already.
-        let value: serde_json_borrow::Value<'_> = serde_json::from_str(json).map_err(|e| format!("terrain: {e}"))?;
-        let json = |value: &serde_json_borrow::Value<'_>| serde_json::to_string(value).unwrap_or_default();
-        let source = value.get("source");
-        if !source.is_object() {
-            return Err("terrain: no source".to_owned());
-        }
-        let hillshade = value.get("hillshade");
-        let hillshade = (!hillshade.is_null()).then(|| {
-            let paint = hillshade.get("paint");
-            Hillshade {
-                paint: if paint.is_object() { json(paint) } else { "{}".to_owned() },
-                before: hillshade.get("before").as_str().map(str::to_owned),
-            }
-        });
-        Ok(Terrain {
-            source: json(source),
-            exaggeration: value.get("exaggeration").as_f64().ok_or("terrain: no exaggeration")?,
-            hillshade,
-        })
-    }
-}
-
-/// The ID of the source that `add_terrain` adds.
-const TERRAIN_SOURCE: &str = "terrain";
-
-/// Adds `terrain` to the style that `map` loaded, unless it has the source
-/// already: the source, the style's `terrain` on it and the hillshade, if
-/// any. Fails while no style is loaded.
-fn add_terrain(map: &mut mln_map::Map, terrain: &Terrain) -> Result<(), Error> {
-    if map.source(TERRAIN_SOURCE).is_some() {
-        return Ok(());
-    }
-    map.add_source_json(TERRAIN_SOURCE, &terrain.source)?;
-    map.edit_loaded_style(|style| {
-        if let Some(hillshade) = &terrain.hillshade {
-            let layer = format!(
-                r#"{{"id":"terrain-hillshade","type":"hillshade","source":"{TERRAIN_SOURCE}","paint":{}}}"#,
-                hillshade.paint
-            );
-            let before = hillshade.before.as_deref().filter(|id| style.get_layer(id).is_some());
-            style.add_layer_json(&layer, before)?;
-        }
-        let root = format!(r#"{{"source":"{TERRAIN_SOURCE}","exaggeration":{}}}"#, terrain.exaggeration);
-        style.set_root_property_json("terrain", &root)
-    })
-}
-
-/// Sets the style's `projection` to the type `projection`, or for `None`
-/// back to the style document's own. Does nothing while no style is loaded:
-/// the map sets it once one loads. Fails for a type other than `mercator`,
-/// `vertical-perspective` and `globe`.
-fn set_projection(map: &mut mln_map::Map, projection: Option<&str>) -> Result<(), Error> {
-    if !map.style_document_loaded() {
-        return Ok(());
-    }
-    let json = match projection {
-        Some(kind @ ("mercator" | "vertical-perspective" | "globe")) => format!(r#"{{"type":"{kind}"}}"#),
-        Some(kind) => return Err(Error::invalid_argument(format!("no projection type {kind:?}"))),
-        // The style parser's JSON tree, which the module has already.
-        None => serde_json::from_str::<serde_json_borrow::Value<'_>>(map.style().get_json())
-            .ok()
-            .and_then(|document| serde_json::to_string(document.get("projection")).ok())
-            .unwrap_or_else(|| "null".to_owned()),
-    };
-    map.edit_loaded_style(|style| style.set_root_property_json("projection", &json))
-}
+/// How far the page lets the camera tilt, in degrees; compare.ts's GL JS
+/// map tilts as far.
+const MAX_PITCH: f64 = 85.0;
 
 impl WebMap {
     /// Adds the page's terrain to the style that loaded, and draws it with

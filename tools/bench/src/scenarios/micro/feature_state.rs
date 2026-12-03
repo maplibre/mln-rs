@@ -3,13 +3,13 @@
 //! state, as a tile does when an application sets its features' state.
 //!
 //! The buckets are the renderer's, reached through its `bench` entry points
-//! (`mln_renderer::bench`).
+//! (`mln_engine::bench`).
 
-use mln_renderer::bucket::LayerFeatureStates;
+use mln_engine::layer::bucket::LayerFeatureStates;
+use mln_engine::tile::TileData;
+use mln_engine::tile::feature::feature_id_to_string;
 use mln_style::Style;
-use mln_tile::TileData;
-use mln_tile_id::GeometryTileFeature;
-use mln_util::feature::feature_id_to_string;
+use mln_style::feature::GeometryTileFeature;
 
 use super::{DENSE, SPARSE, StreetLayout, StreetTile, registry, with_sprite};
 use crate::scenario::{Bench, Kind, Scenario};
@@ -87,7 +87,7 @@ fn selectable(fixtures: &Fixtures) -> Style {
         selectable += 1;
     }
     assert!(selectable > 0, "Liberty colors its roads and buildings");
-    with_sprite(fixtures, Style::from_json(&registry(), &style.to_string(), None).expect("the style parses"))
+    with_sprite(fixtures, Style::from_json(&registry(), &style.to_string()).expect("the style parses"))
 }
 
 /// A state for each road and building of `data`, every other one selected,
@@ -99,9 +99,9 @@ fn states(data: &TileData, first: usize) -> LayerFeatureStates {
         let layer_states = states.entry(name.to_owned()).or_default();
         for index in 0..layer.len() {
             let feature = layer.feature(index).expect("a feature that decodes");
-            let Some(id) = feature_id_to_string(&feature.get_id()) else { continue };
-            let mut state = mln_style::expression::expression::FeatureState::new();
-            state.insert("selected".to_owned(), feature::Value::Bool((index + first).is_multiple_of(2)));
+            let Some(id) = feature_id_to_string(&feature.id()) else { continue };
+            let mut state = mln_style::feature::FeatureState::new();
+            state.insert("selected".to_owned(), mln_style::feature::Value::Bool((index + first).is_multiple_of(2)));
             layer_states.insert(id, state);
         }
     }

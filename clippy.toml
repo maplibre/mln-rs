@@ -1,3 +1,8 @@
+avoid-breaking-exported-api = false
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+
 # Proper names in doc comments that `clippy::doc_markdown` would otherwise
 # want in backticks. `..` keeps clippy's own list.
 doc-valid-idents = [
@@ -26,13 +31,15 @@ doc-valid-idents = [
 ]
 
 # parking_lot's locks don't poison: a panic while a lock is held doesn't make
-# every later lock panic or need unwrapping. mln_util::hash's maps and sets
+# every later lock panic or need unwrapping. mln_style::hash's maps and sets
 # hash faster than std's SipHash, with a random seed all the same; the crates
-# mln_util depends on use foldhash's, the same types.
+# mln_style depends on use foldhash's, the same types, and mln_gfx and the
+# backends mln_gfx::util_hash's.
 disallowed-types = [
-  { path = "std::collections::HashMap", reason = "use mln_util::hash::HashMap" },
-  { path = "std::collections::HashSet", reason = "use mln_util::hash::HashSet" },
+  { path = "std::collections::HashMap", reason = "use mln_style::hash::HashMap, or mln_gfx::util_hash::HashMap in gfx and the backends" },
+  { path = "std::collections::HashSet", reason = "use mln_style::hash::HashSet, or mln_gfx::util_hash::HashSet in gfx and the backends" },
   { path = "std::sync::Condvar", reason = "use parking_lot::Condvar" },
   { path = "std::sync::Mutex", reason = "use parking_lot::Mutex, which doesn't poison" },
   { path = "std::sync::RwLock", reason = "use parking_lot::RwLock, which doesn't poison" },
+  { path = "std::cell::RefCell", reason = "give state one owner instead of borrowing it from a RefCell; use Cell or parking_lot::Mutex for shared interior mutability" },
 ]

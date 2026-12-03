@@ -5,10 +5,11 @@
 
 use std::sync::Arc;
 
-use mln_map::{CameraOptions, CameraUpdate, MapMode};
+use mln_engine::camera::{CameraOptions, CameraUpdate};
+use mln_engine::map::MapMode;
 use mln_runtime::{AttachOptions, MapOptions, RenderTarget, Runtime, RuntimeOptions};
-use mln_util::geo::LatLng;
-use mln_util::size::Size;
+use mln_style::geo::LatLng;
+use mln_style::size::Size;
 
 use super::VIEW;
 use crate::meter;
@@ -31,6 +32,12 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         kind: Kind::Macro,
         question: "What does showing the whole world on the globe from nothing take, until the first complete frame?",
         run: globe,
+    },
+    Scenario {
+        name: "macro/load/geojson-identity",
+        kind: Kind::Macro,
+        question: "What does showing a GeoJSON source of the world's countries in a registered projection from nothing take, until the first complete frame?",
+        run: geojson_identity,
     },
     Scenario {
         name: "macro/load/cjk",
@@ -104,6 +111,19 @@ fn globe(bench: &mut Bench) {
     load(bench, &fixtures, &style, &camera);
 }
 
+/// The question: what does showing Natural Earth's 258 countries from a
+/// GeoJSON source in a registered projection, the identity, take from
+/// nothing? The source reads and parses their 13 MB of GeoJSON, projects
+/// its 548,471 positions into the identity's world square, and cuts the
+/// tiles in view, which the map fills and outlines. At zoom 1 the view is
+/// as wide as the square. One measured unit is one load.
+fn geojson_identity(bench: &mut Bench) {
+    let fixtures = Fixtures::open(bench);
+    let style = fixtures.countries_identity_style();
+    let camera = CameraOptions { center: Some(LatLng::default()), zoom: Some(1.0), ..Default::default() };
+    load(bench, &fixtures, &style, &camera);
+}
+
 /// The question: what does showing central Tokyo (zoom 14), whose labels
 /// are in Japanese script, from nothing take: its many glyph ranges to load
 /// and its shaping included? One measured unit is one load.
@@ -116,8 +136,9 @@ fn cjk(bench: &mut Bench) {
 }
 
 /// Measures a map's start, over the fixtures, at `camera`, with `style`,
-/// until its first complete frame. The GPU device and its target are made
-/// before, and left out.
+/// until its first complete frame: the runtime, the map, its render session
+/// and its target are made inside. The GPU device is made before, and left
+/// out.
 fn load(bench: &mut Bench, fixtures: &Fixtures, style: &str, camera: &CameraOptions) {
     let frontend = Frontend::new(VIEW);
     bench.gpu = Some(frontend.gpu());
@@ -125,7 +146,7 @@ fn load(bench: &mut Bench, fixtures: &Fixtures, style: &str, camera: &CameraOpti
         let file_source = fixtures.file_source(frontend.pool());
         let mut map = HeadlessMap::new(frontend, MapMode::Continuous, file_source);
         map.jump(camera);
-        map.map().load_style_json(style);
+        map.load_style_json(style);
         let frames = map.load();
         (map, frames)
     });
@@ -210,7 +231,7 @@ fn load_online(bench: &mut Bench, profile: Profile, cached: Cached) {
 fn load_online_from(bench: &mut Bench, zoom: f64, profile: Profile, cached: Cached, serve: Serve) {
     let fixtures = Fixtures::open(bench);
     let camera = super::street_center(&fixtures, zoom);
-    let server = Server::new(&fixtures, Tiles::Street, serve);
+    let server = Server::new(&fixtures, &fixtures.style(Tiles::Street), serve);
     let cache = (cached != Cached::Nothing).then(|| {
         // An earlier visit's, over a link that takes no time, on a map of
         // its own.
@@ -250,9 +271,10 @@ fn load_online_from(bench: &mut Bench, zoom: f64, profile: Profile, cached: Cach
 /// and the map renders a still image once it has loaded everything. The GPU
 /// device is made before, and left out.
 ///
-/// The other load scenarios drive the map on the scenario's thread, a step
-/// at a time, so they do the same work every run. Here the runtime's
-/// threads, workers and render session take their own turns, so how its
+/// The other load scenarios drive the runtime's map and its session from
+/// the scenario's thread, a step at a time, so they do the same work every
+/// run. Here the runtime's workers and render session take their own
+/// turns on threads of their own, so how its
 /// work interleaves, and with it the counts, varies a little from run to
 /// run. A static map renders one frame, once nothing is missing, so the
 /// frames drawn don't vary.
@@ -271,7 +293,12 @@ fn runtime(bench: &mut Bench) {
     let options =
         RuntimeOptions { asset_path: Some(fixtures.dir().to_owned()), cache_path: None, network_status: None };
     let map_options = MapOptions {
-        map: mln_map::MapOptions { size: VIEW, pixel_ratio: 1.0, map_mode: MapMode::Static, ..Default::default() },
+        map: mln_engine::map::MapOptions {
+            size: VIEW,
+            pixel_ratio: 1.0,
+            map_mode: MapMode::Static,
+            ..Default::default()
+        },
         // The fonts of the machine would make the work differ between
         // machines: the snapshot's glyphs have every label's.
         system_fonts: false,

@@ -3,7 +3,7 @@
 // build of the module. The page gives it the module and a control port to
 // the map's Web Worker, and the instance starts at once. The map's runtime
 // then connects each of its render sessions over the control port, with a
-// port of the session's own, which the instance serves (mln_web_host's
+// port of the session's own, which the instance serves (mln_runtime::web's
 // tile_worker): requests are the session's bytes, and the replies go back in
 // batches, each its bytes and its payloads (pixels, vertices, indices), all
 // transferred. The worker reports each batch's size over the control port,
@@ -19,6 +19,7 @@
 
 import type {
   Bindings,
+  CheckBindings,
   FromTileWorker,
   StartTileWorker,
   TileWorkerConnect,
@@ -30,7 +31,7 @@ export function serve({
   default: init,
   mlnWebServeTileWorker,
   panic_for_check,
-}: Bindings<"mlnWebServeTileWorker" | "panic_for_check">) {
+}: Bindings<"mlnWebServeTileWorker"> & CheckBindings) {
   let control: MessagePort | null = null;
   const ports: MessagePort[] = [];
   // Once the instance panicked, the panic's message.
@@ -81,7 +82,12 @@ export function serve({
     await init({ module_or_path: data.module });
     if (data.panic) {
       const panic = data.panic;
-      call(() => panic_for_check(panic));
+      call(() => {
+        if (!panic_for_check) {
+          throw new Error("panic_for_check requires a gpu-check build");
+        }
+        panic_for_check(panic);
+      });
     }
     // The control port keeps the connections that arrive before the
     // instance starts.

@@ -1,4 +1,4 @@
-//! `style-codegen --spec <v8.json> --out <crates/mln_style/src> [--check]`
+//! `style-codegen --spec <v8.json> --out <crates/core/style/src> [--check]`
 //! writes (or with `--check` compares) the generated style code.
 //!
 //! `mise run generate:style` regenerates the checked-in files.
@@ -58,7 +58,6 @@ fn main() -> ExitCode {
     };
     for file in files {
         let path = out.join(&file.path);
-        // writeIfModified
         if std::fs::read_to_string(&path).ok().as_deref() == Some(file.content.as_str()) {
             eprintln!("* Skipping file '{}' because it is up-to-date", path.display());
             continue;

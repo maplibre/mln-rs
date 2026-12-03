@@ -292,11 +292,9 @@ mln_diagnostic* mln_test_diagnostic(void) {
 const char* mln_test_last_error(void) { return test_diagnostic.message; }
 
 mln_map_projection mln_test_map_create_projection(mln_map map) {
-  mln_map_snapshot snapshot = {.size = sizeof(mln_map_snapshot)};
-  MLN_TEST_OK(mln_map_get_snapshot(map, &snapshot, MLN_TEST_DIAGNOSTIC));
   mln_map_projection projection = MLN_HANDLE_NULL;
   MLN_TEST_OK(
-    mln_map_projection_create(&snapshot.view, &projection, MLN_TEST_DIAGNOSTIC)
+    mln_map_projection_create(map, NULL, &projection, MLN_TEST_DIAGNOSTIC)
   );
   return projection;
 }
@@ -381,16 +379,16 @@ mln_status mln_test_map_fence(mln_map map) {
   return mln_test_completion_settle(&completion);
 }
 
-static mln_status clear_debug_flags(
+static mln_status cancel_camera_transitions(
   void* context, const mln_completion* completion
 ) {
-  return mln_map_set_debug_flags(
-    *(const mln_map*)context, 0, completion, MLN_TEST_DIAGNOSTIC
+  return mln_map_cancel_camera_transitions(
+    *(const mln_map*)context, completion, MLN_TEST_DIAGNOSTIC
   );
 }
 
 bool mln_test_park_map_worker(mln_map map, mln_test_gate* gate) {
-  return mln_test_gate_park_worker(gate, clear_debug_flags, &map);
+  return mln_test_gate_park_worker(gate, cancel_camera_transitions, &map);
 }
 
 static mln_status query_camera(

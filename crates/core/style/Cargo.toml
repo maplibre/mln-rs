@@ -1,0 +1,84 @@
+[package]
+name = "mln-rs-style"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license = "BSD-2-Clause AND ISC"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+include.workspace = true
+
+[lib]
+name = "mln_style"
+# The doc comments have no examples to run.
+doctest = false
+
+[features]
+# `dsl`, the functions that build expressions (`expression::dsl`) in the
+# tests of mln_style's dependents.
+dsl = []
+
+[dependencies]
+cheap-ruler.workspace = true
+foldhash.workspace = true
+geojson.workspace = true
+geo-types.workspace = true
+tracing.workspace = true
+parking_lot.workspace = true
+mln_wire = { workspace = true, features = ["geo-types"] }
+serde.workspace = true
+serde_json.workspace = true
+serde_json_borrow.workspace = true
+smallvec.workspace = true
+thiserror.workspace = true
+unicode-properties.workspace = true
+web-time.workspace = true
+
+# The locale services of the locale-sensitive expressions
+# (src/expression/locale): the platform's where it has them (Foundation on
+# Apple platforms, android.icu through JNI on Android, the browser's Intl on
+# wasm), else ICU4X with the CLDR data it compiles in.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2.workspace = true
+objc2-foundation = { workspace = true, features = [
+  "NSArray",
+  "NSFormatter",
+  "NSLocale",
+  "NSMeasurement",
+  "NSMeasurementFormatter",
+  "NSNumberFormatter",
+  "NSObjCRuntime",
+  "NSRange",
+  "NSString",
+  "NSUnit",
+  "NSValue",
+] }
+
+# android: the Java VM of the crates' Android services, which the locale
+# services call too.
+[target.'cfg(target_os = "android")'.dependencies]
+jni.workspace = true
+libc.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+
+[target.'cfg(not(any(target_family = "wasm", target_vendor = "apple", target_os = "android")))'.dependencies]
+fixed_decimal.workspace = true
+icu_collator.workspace = true
+icu_decimal.workspace = true
+icu_experimental.workspace = true
+icu_locale.workspace = true
+icu_plurals.workspace = true
+icu_provider.workspace = true
+writeable.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

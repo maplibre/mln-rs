@@ -7,13 +7,16 @@
 // an error, or when a view's tiles got no worker replies. The interaction
 // views drag on the map back and forth before their frame, over a slow
 // network, and log the URLs the map fetched again. It also runs
-// mln_gfx's conformance cases of writes from JS arrays, and of writes while
-// the instance's memory grows, on a GPU of the map's
+// mln_engine's conformance cases of writes from JS arrays, and of writes
+// while the instance's memory grows, on a GPU of the map's
 // backend (the page's `checkGpu`), makes the map's wasm instance and a tile worker's
 // panic (the page's `panic`), and fails unless the page stops and shows the
 // panic, and opens a comparison with GL JS (the page's `compare`), and
 // fails unless GL JS's map covers the page's and takes the input right of
-// the divider. CI runs it (the
+// the divider. Last, in Chromium with WebGPU, it crashes the browser's GPU
+// process under a loaded map, and fails unless the page loads again by
+// itself and draws the same frame with WebGPU, then loads again with WebGL2
+// after a second crash. CI runs it (the
 // `web` job); see ../README.md.
 //
 //   node examples/web/check/check.mjs [options]
@@ -25,7 +28,7 @@
 //                        (default: a new temporary directory)
 //   --render-test <path> the native runner (default:
 //                        $CARGO_TARGET_DIR/debug/render-test)
-//   --codec <n>          render natively with --tileWorkerCodec=<n>
+//   --codec <n>          render natively with --tile-worker-codec=<n>
 //   --backend <name>     what the page draws with: webgpu (default), or
 //                        webgl2, the module for browsers without WebGPU
 //   --browser <name>     chromium (default), firefox or webkit: Playwright's
@@ -61,6 +64,7 @@ import { renderNative, writeTest } from "./native.mjs";
 import {
   checkCompare,
   checkGpu,
+  checkLostDevice,
   checkPanic,
   firstLines,
   load,
@@ -72,8 +76,15 @@ import { selectViews } from "./views.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../../..");
-const metrics = path.join(repo, "tools/render-test/testdata/metrics");
-const cache = path.join(metrics, "cache-style.db");
+// The render suites, whose tests the views are, and the asset directories
+// of the fixtures, as the suites' manifests name them.
+const testdata = path.join(repo, "tools/render-test/testdata");
+const suites = ["mln-rs", "style-spec"].map((suite) =>
+  path.join(testdata, suite),
+);
+const assets = ["assets", "style-spec/assets"].map((dir) =>
+  path.join(testdata, dir),
+);
 // The page as Vite builds it, as it deploys.
 const root = path.join(here, "../dist");
 
@@ -98,20 +109,19 @@ const lavapipe = "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json";
 const icd =
   process.env.VK_DRIVER_FILES ?? (existsSync(lavapipe) ? lavapipe : undefined);
 if (!existsSync(path.join(root, "index.html")))
-  throw new Error("no dist: run `mise run web:build` first");
+  throw new Error("no dist: run `mise run web:build --gpu-check` first");
 
-const fixtures = openFixtures(cache);
-const views = selectViews(options.filter, {
-  tests: path.join(metrics, "integration/render-tests"),
-  fixtures,
-}).filter((view) => {
-  // The pinch is the DevTools protocol's (interactions.mjs), which only
-  // Chromium speaks.
-  const runs =
-    options.browser === "chromium" || view.interaction !== "pan-zoom";
-  if (!runs) console.log(`${view.name}: skipped, its pinch needs Chromium`);
-  return runs;
-});
+const fixtures = openFixtures(assets);
+const views = selectViews(options.filter, { suites, fixtures }).filter(
+  (view) => {
+    // The pinch is the DevTools protocol's (interactions.mjs), which only
+    // Chromium speaks.
+    const runs =
+      options.browser === "chromium" || view.interaction !== "pan-zoom";
+    if (!runs) console.log(`${view.name}: skipped, its pinch needs Chromium`);
+    return runs;
+  },
+);
 const server = await startServer({ root, views, fixtures });
 const browser = await launch({
   browser: options.browser,
@@ -153,10 +163,19 @@ try {
     `a comparison with GL JS: ${comparing ?? "GL JS's map covers the page's, right of the divider"}`,
   );
   if (comparing) failures.push(`a comparison with GL JS: ${comparing}`);
+  // Last, since it leaves the browser on a new GPU process.
+  if (browser.crashGpuProcess && options.backend === "webgpu") {
+    const losing = await checkLostDevice(context, views[0]);
+    console.log(
+      `a lost WebGPU device: ${losing ?? "the page loaded again and drew the same frame, and with WebGL2 after a second loss"}`,
+    );
+    if (losing) failures.push(`a lost WebGPU device: ${losing}`);
+  } else {
+    console.log("a lost WebGPU device: skipped, it needs Chromium and WebGPU");
+  }
 } finally {
   await browser.close();
   server.close();
-  fixtures.close();
 }
 if (failures.length > 0) {
   console.log(`\nfailed:\n  ${failures.join("\n  ")}`);
@@ -193,14 +212,14 @@ async function compare() {
           ? `, after the ${view.interaction} ${again.count} fetches again`
           : "") +
         (missing.length
-          ? `, ${missing.length} tiles or resources not in the cache (not found)`
+          ? `, ${missing.length} tiles or resources not in the fixtures (not found)`
           : "") +
         (errors.length
           ? `, ${errors.length} errors:\n  ${errors.map(firstLines).join("\n  ")}`
           : ""),
     );
     if (process.env.MLN_WEB_CHECK_LOG && missing.length)
-      console.error(`  not in the cache: ${missing.join(", ")}`);
+      console.error(`  not in the fixtures: ${missing.join(", ")}`);
     if (failure) {
       failures.push(`${view.name}: ${failure}`);
       continue;
@@ -230,7 +249,7 @@ async function compare() {
   const native = await renderNative({
     out,
     runner,
-    cache,
+    assets,
     codec: options.codec,
     icd,
   });

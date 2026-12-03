@@ -3,20 +3,92 @@
 
 [profile.default]
 # A test that runs for over a minute is reported as slow, and one still running after ten is ended
-# as hung and fails. The slowest tests, the render suites, take a few minutes in CI.
+# as hung and fails.
 slow-timeout = { period = "60s", terminate-after = 10 }
+
+# The render suites, the slowest tests, take several minutes on CI's software rasterizers, so they
+# have fifteen. The runner's --timeout limits each of their tests. They also spawn one worker
+# process per CPU (`--jobs 0`), so reserve every nextest slot while they run instead of
+# oversubscribing the CPU and GPU with concurrent integration tests.
+[[profile.default.overrides]]
+filter = "test(=render_tests::render_tests) | test(=render_tests::render_tests_through_the_codec)"
+slow-timeout = { period = "60s", terminate-after = 15 }
+threads-required = "num-test-threads"
+
+# Concurrent MoltenVK processes (or MoltenVK alongside concurrent ANGLE Metal
+# processes) on Apple's paravirtualized macOS VM GPU hit
+# kIOGPUCommandBufferCallbackErrorHang / VK_ERROR_DEVICE_LOST / swapchain
+# submit failures. Run every Vulkan test alone on macOS, including the
+# cross-backend mln_runtime tests that also exercise Vulkan.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = """
+package(mln-rs-vulkan)
+| test(/vulkan/)
+| test(=devices::sessions_of_two_maps_share_each_kind_of_device)
+| test(=driver::an_abandon_on_the_drivers_thread_keeps_only_open_gl_objects)
+| test(=lent_commands::ending::clearing_the_data_deinitializes)
+| (package(mln-rs-runtime) & test(/^exported::/))
+"""
+threads-required = "num-test-threads"
+
+# Submits 10,000 WebGPU frames in a tight loop; running it alone keeps it from
+# saturating Apple's paravirtualized VM GPU alongside concurrent Vulkan, Metal,
+# and OpenGL tests.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = "test(=devices::no_frame_renders_into_a_texture_that_the_host_holds)"
+threads-required = "num-test-threads"
 
 # The tests that depend on the backend: the packages whose tests render with the one that
 # MLN_RENDER_BACKEND names, or make devices of each backend under its validation. CI's backend
-# jobs run them (`mise run ci:test --backend-only`) on each backend other than the one its test
-# jobs run every test on. A test in another package that renders runs on that one only. The
+# jobs (`mise run ci:test --backend-only <backend>`) narrow this further to the selected
+# backend's crate plus `mln-rs-runtime` and `mln-rs-render-test`, so each backend job does not
+# re-run unrelated GPU backend crates or `mln-rs-c`'s backend-independent unit tests. The
 # render suite through the worker codec doesn't depend on the backend.
 [profile.backend]
 default-filter = """
 (
-    package(mln-rs-headless) | package(mln-rs-render-test) | package(mln-rs-renderer)
-    | package(mln-rs-storage) | package(mln-rs-storage-offline) | package(mln-rs-runtime)
+    package(mln-rs-render-test) | package(mln-rs-runtime)
     | package(mln-rs-c) | package(mln-rs-gl) | package(mln-rs-vulkan) | package(mln-rs-mtl)
     | package(mln-rs-d3d12) | package(mln-rs-webgpu)
 ) & not test(=render_tests::render_tests_through_the_codec)
 """
+
+# The tests that a target's device runs (`mise run ci:target`, tools/device-farm):
+# every test but the render suite through the worker codec, which runs on Linux
+# x64 only.
+[profile.target]
+default-filter = "not test(=render_tests::render_tests_through_the_codec)"
+
+# Android's and OpenHarmony's devices run each test from a copy of its package,
+# without the host's binaries: not the tests of proc-macro crates, which are
+# built for the host, nor those of the render runner's worker processes, which
+# run the render-test binary. The render suite runs in the test's process there
+# (MLN_RENDER_TEST_JOBS), so it takes longer than the slow timeout allows
+# elsewhere, and starts first, since it's the slowest.
+[[profile.target.overrides]]
+platform = 'cfg(any(target_os = "android", target_env = "ohos"))'
+default-filter = """
+platform(target)
+& not test(=render_tests::render_tests_through_the_codec)
+& not (package(mln-rs-render-test) & test(/^jobs::/))
+"""
+
+[[profile.target.overrides]]
+platform = 'cfg(any(target_os = "android", target_env = "ohos"))'
+filter = "test(=render_tests::render_tests)"
+slow-timeout = { period = "60s", terminate-after = 45 }
+threads-required = 1
+priority = 100
+
+# AWS Device Farm's phones (tools/device-farm), with a JUnit report among the
+# run's artifacts. A phone's run is noisier than a runner's: a test that fails
+# gets one more try, and passes as flaky.
+[profile.device-farm]
+inherits = "target"
+fail-fast = false
+retries = 1
+
+[profile.device-farm.junit]
+path = "junit.xml"

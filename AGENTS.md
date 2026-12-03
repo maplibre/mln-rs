@@ -1,36 +1,57 @@
 # mln-rs
 
-mln-rs started as a port of MapLibre Native, which stays a useful reference for
-how maps should look and behave, but isn't a spec. Prefer idiomatic Rust and
-good behavior over matching the C++ core's behavior, error messages or quirks.
+mln-rs is a MapLibre map renderer written in Rust. MapLibre GL JS and MapLibre
+Native are useful references for how maps should look and behave, but neither is
+a spec. Prefer idiomatic Rust and good behavior over matching another renderer's
+behavior, error messages or quirks, and justify code in mln-rs's own terms
+rather than by what another renderer does.
 
 The MapLibre Style Spec and render tests' expected images are the bar for
-correctness, not the C++ or GL JS code.
+correctness, not another renderer's code.
 
 ## Project map
 
 - `src/`: the `mln-rs` facade crate.
-- `crates/`: the libraries, for native and the browser.
-- `vendor/`: ports of MapLibre Native's third-party dependencies.
+- `crates/`: the published Rust libraries (`core/`, `backends/`, `plugin-sdk/`,
+  `plugins/`).
+- `ffi/`: the C API (`c/`), C plugin adapter (`plugin-c/`), runtime
+  (`runtime/`), and browser font-shaper module (`web-shaper/`).
 - `examples/`: apps that run mln-rs.
 - `tools/`: tools for developing mln-rs.
 
 ## The C API
 
-`crates/mln_c` holds the MapLibre Native C API's headers and implements them.
+`ffi/c` holds the MapLibre Native C API's headers and implements them.
 maplibre-native-ffi builds that crate and generates its language bindings from
-the headers. Read `crates/mln_c/README.md` before you design, change or review
-the C API.
+the headers. Read `ffi/c/README.md` before you design, change or review the C
+API.
+
+## Library invariants
+
+- **No panics in libraries:** Library crates return errors instead of panicking.
+  Avoid runtime `assert!` alongside the Clippy panic lints; `const` assertions
+  are fine.
+- **FFI panic boundaries:** Every non-trivial `extern "C" fn`—C API exports,
+  plugin trampolines, and platform callbacks—catches panics (`export!`,
+  `catch_and_log`, `mln_engine::exec::panic::catch`, or `catch_unwind`) so Rust
+  never unwinds across FFI.
+- **Structured logging:** Library crates log through `tracing` with an explicit
+  `target: log_target::...` and a static message string with structured fields
+  (`ffi/c/src/logging.rs` routes events to C hosts by target), never `log::*` or
+  standard output/error macros.
+- **Portable clocks:** Crates that build for `wasm32-unknown-unknown` read
+  clocks through `mln_style::time`, not `std::time::{Instant, SystemTime}`,
+  which compiles on Wasm and panics at runtime.
 
 ## Dev tool commands
 
-`mise install` installs the tools that mise.toml pins. `mise tasks` lists every
-task. The common ones:
+`mise install` installs the tools that .config/mise/config.toml pins.
+`mise tasks` lists every task. The common ones:
 
 - `mise run test`: every test, including the render suite.
-- `mise run check`, `mise run fix`: the formatters and linters (hk.pkl); `fix`
-  formats with dprint and the pinned nightly rustfmt. `hk install --mise` adds a
-  pre-commit hook that fixes the staged files, if you want one.
+- `mise run check`, `mise run fix`: the formatters and linters (.config/hk.pkl);
+  `fix` formats with dprint and the pinned nightly rustfmt. `hk install --mise`
+  adds a pre-commit hook that fixes the staged files, if you want one.
 - `CI=true mise run ci:lint`: CI's lint job, warnings as errors.
 - `mise run bench`, `mise run bench:compare <ref>`: the benchmarks, and this
   checkout's against another commit (tools/bench/README.md). They install the
@@ -45,10 +66,10 @@ Run the cheapest check that covers the change first, and widen it only as far as
 the change reaches:
 
 - The touched crate's tests: `cargo nextest run -p <package>`, such as
-  `-p mln-rs-renderer`, before the whole suite.
+  `-p mln-rs-engine`, before the whole suite.
 - The render tests the change affects: from `tools/render-test`, run the runner
-  with your OS and backend's manifest and a regex over the tests' paths, e.g.
-  `cargo run -p mln-rs-render-test -- --manifestPath manifests/macos-wgpu.json --filter "/render-tests/line-dasharray/" --jobs 0 --output <dir>`.
+  with your OS and backend's manifest and a regex over the tests' ids, e.g.
+  `cargo run -p mln-rs-render-test -- --manifest manifests/macos-wgpu.json --filter "/line-dasharray/" --jobs 0 --output <dir>`.
 - `mise run test`, the whole suite, before a pull request.
 - Performance: `mise run bench:compare <ref> -- --filter <scenario>`, read from
   its counts, one run per side, against their noise; the whole set (no filter)
@@ -58,6 +79,34 @@ the change reaches:
 A benchmark scenario answers a lasting question about a stage or an operation
 (tools/bench/README.md); don't add one to prove one pull request's claim. An
 exact expectation, such as "an idle map draws no frames", belongs in a test.
+
+## Tests
+
+A test states one of mln-rs's contracts and fails when it breaks. Each layer of
+the suite owns its own contracts:
+
+- The render and expression suites own what the style spec decides: how a style
+  draws and what an expression evaluates to. A unit test doesn't check again
+  what a render test pins, such as a bucket's vertices or the layout of a styled
+  feature.
+- A crate's unit tests own what a render can't show: parsing and its errors,
+  caches and their eviction, the offline database, tile cover, and bad input
+  that must become an error rather than a panic. They sit beside the module they
+  test; a package's `tests/` holds the tests that cross its modules or go
+  through its public API.
+- `mln_runtime`'s tests own threads, sessions, frame pacing and teardown, and
+  `mln_c`'s own the C API's contract.
+
+A test:
+
+- is named for the behavior it checks;
+- checks results, not the calls or internal counts that produce them, unless
+  those are the contract;
+- reads time from a held clock and waits on events, never on the wall clock or a
+  sleep: nextest ends a test that hangs;
+- folds cases that differ only in their inputs into one table;
+- answers to mln-rs's contracts, not to the shape of another renderer's suite:
+  no mocks copied from another codebase, and no names or markers from its tests.
 
 ## Other targets
 
@@ -74,10 +123,17 @@ virtual machine or Wine prefix through
 Linux host, the x86_64 targets of Android and OpenHarmony run on emulators and
 FreeBSD's in a virtual machine, with KVM, and Windows' x64 targets under Wine.
 
+Android's tests run in a Java VM's process, as an app's code does
+(tools/android-test-host/README.md). They also run on real phones in AWS Device
+Farm, and iOS's on a real iPhone, in an app (tools/ios-test-host/README.md): CI
+runs them for `main`'s commits, and `mise run device-farm:run <platform>` from
+your machine (tools/device-farm/README.md). Pull requests run them on the
+emulator and the simulator.
+
 A test that reads files of its package finds them through the
 `CARGO_MANIFEST_DIR` that Cargo sets when it runs the test, not
-`env!("CARGO_MANIFEST_DIR")`: on Android and OpenHarmony the package is a copy
-on the device.
+`env!("CARGO_MANIFEST_DIR")`: on Android, OpenHarmony and iPhones the package is
+a copy on the device.
 
 ## Documentation
 

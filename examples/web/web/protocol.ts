@@ -24,6 +24,17 @@ export type Bindings<Names extends keyof Module> = Pick<Module, Names> & {
   }) => Promise<unknown>;
 };
 
+/** Optional check-only bindings present only in `gpu-check` builds. */
+export interface CheckBindings {
+  panic_for_check?: (message: string) => void;
+}
+
+/** Optional check-only methods on `WebMap`, present only in `gpu-check` builds. */
+export interface CheckWebMap {
+  start_gpu_check?: () => void;
+  take_gpu_check?: () => boolean;
+}
+
 /** A camera: degrees, but for the zoom. */
 export type Camera = [
   lat: number,
@@ -113,8 +124,8 @@ export type ToMap =
   | { type: "preload"; style: StyleSource; ratio: number; zoom: number }
   | Start
   | { type: "readPixels" }
-  // Run mln_gfx's conformance cases of writes from JS arrays, and of writes
-  // while the instance's memory grows, on a GPU of the map's backend
+  // Run mln_engine's conformance cases of writes from JS arrays, and of
+  // writes while the instance's memory grows, on a GPU of the map's backend
   // (WebMap::start_gpu_check), for check/check.mjs.
   | { type: "checkGpu" }
   | { type: "fetches" }
@@ -190,6 +201,9 @@ export interface DebugStats {
 /** From the map's Web Worker to the page. */
 export type FromMap =
   | { type: "status"; text: string }
+  // The canvas's size in device pixels, which the map draws at `ratio`
+  // device pixels per CSS pixel: at the start, and after each resize.
+  | { type: "canvasSize"; width: number; height: number; ratio: number }
   // Once the map is fully loaded, and again once each later style is.
   | { type: "loaded"; loaded: Loaded }
   | { type: "pixels"; pixels: Pixels }
@@ -213,7 +227,9 @@ export type FromMap =
   // The map stopped: a panic, or it failed to start.
   | { type: "fatal"; message: string }
   // The map didn't start: the browser's API couldn't draw it.
-  | { type: "unsupported"; message: string };
+  | { type: "unsupported"; message: string }
+  // The map lost its device, as when the browser's GPU process restarts.
+  | { type: "lost"; message: string };
 
 /** A style's preview in the style picker (picker.ts). */
 export interface Preview {
@@ -274,7 +290,7 @@ export interface StartTileWorker {
 
 /**
  * From the map's runtime to a tile workers' Web Worker, over its control
- * port, for each render session (mln_web_host's tile_workers): a port to
+ * port, for each render session (mln_runtime::web::tile_workers): a port to
  * serve the session's tile workers on.
  */
 export interface TileWorkerConnect {

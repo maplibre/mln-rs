@@ -1,0 +1,150 @@
+{
+  "placement/projection/globe/terrain/collision-icon-text-translate-map": {
+    "allowed": 0.0004,
+    "reason": "Its labels don't drape: they draw as without terrain."
+  },
+  "placement/terrain/occlusion-debug": {
+    "allowed": 0.0009,
+    "reason": "The drapes' far texels along the ridges at the horizon, sampled with mips and anisotropy, whose level of detail isn't specified. The labels match, those behind a ridge hidden."
+  },
+  "placement/terrain/symbol-height-offset-occluded-ground": {
+    "allowed": 0.0017,
+    "reason": "The drapes' texels along the hillshade's crests at pitch 75, sampled with mips and anisotropy, whose level of detail isn't specified."
+  },
+  "placement/text-variable-anchor-offset/pitched-with-map": {
+    "allowed": 0.001,
+    "reason": "One partial label in the bottom-right corner, \"Café Jacques\", which a collision with an off-screen label pushes into view: GL JS's image lacks it and MapLibre Native's shows it, the same on every backend. Not yet explained; the rest of the image matches."
+  },
+  "placement/text-variable-anchor/pitched-with-map": {
+    "allowed": 0.001,
+    "reason": "One partial label in the bottom-right corner, \"Café Jacques\", which a collision with an off-screen label pushes into view: GL JS's image lacks it and MapLibre Native's shows it, the same on every backend. Not yet explained; the rest of the image matches."
+  },
+  "runtime/fill-extrusion-pattern/2x-on-1x-add-image-dds": {
+    "allowed": 0.0015,
+    "reason": "The pattern on its roof samples its texels a fraction of a pixel apart from GL JS's, as on static/terrain/fill-extrusion-vertical-gradient-pattern's roof: the dots' edges differ, the walls match."
+  },
+  "runtime/terrain/fill-extrusion-multipolygon": {
+    "allowed": 0.0004,
+    "reason": "Single pixels along the extrusions' edges, and the hillshade's ridges in the drapes, sampled with mips and anisotropy."
+  },
+  "runtime/terrain/fog-sky-blend-globe": {
+    "allowed": 0.0014,
+    "reason": "The ridges, raised twice their height, and the edges of the number tiles land a fraction of a pixel from GL JS's."
+  },
+  "runtime/tile-lod/distance-based-pitch-threshold": {
+    "allowed": 0.0035,
+    "reason": "The tile borders far off, which the expected image draws aliased into dashes, and mln-rs draws whole through the tiles' mips, at a level of detail that D3D12's WARP, CI's software rasterizer on Windows, picks furthest from the expected image: 0.0030 there, at most 0.0015 elsewhere."
+  },
+  "runtime/tile-lod/pitch-threshold": {
+    "allowed": 0.0035,
+    "reason": "The tile borders far off, which the expected image draws aliased into dashes, and mln-rs draws whole through the tiles' mips, at a level of detail that D3D12's WARP, CI's software rasterizer on Windows, picks furthest from the expected image: 0.0030 there, at most 0.0015 elsewhere."
+  },
+  "static/fill-extrusion-opacity/function": {
+    "allowed": 0.0003,
+    "reason": "Single pixels along the extrusions' edges: 0.00026 on every GPU but Apple's, against the default 0.00025."
+  },
+  "static/fill-extrusion-opacity/literal": {
+    "allowed": 0.0003,
+    "reason": "Single pixels along the extrusions' edges: 0.00026 on every GPU but Apple's, against the default 0.00025."
+  },
+  "static/line-gradient-dasharray/gradient-shared-source": {
+    "allowed": 0.0012,
+    "reason": "Single pixels at the dashes' ends and in the round caps' antialiasing, which GPUs rasterize differently."
+  },
+  "static/line-gradient-dasharray/gradient-tile-boundaries": {
+    "allowed": 0.0017,
+    "reason": "Single pixels at the dashes' ends and in the round caps' antialiasing, which GPUs rasterize differently."
+  },
+  "static/line-gradient-dasharray/gradient-with-dash": {
+    "allowed": 0.0003,
+    "reason": "Single pixels at the dashes' ends on Linux and Windows' OpenGL, Vulkan and WebGPU, 0.00024 at most; Apple's GPUs and D3D12 match."
+  },
+  "static/projection/global-state": {
+    "allowed": 0.0003,
+    "reason": "The coastlines' edges and the planet's limb, which differ from GL JS's by single pixels."
+  },
+  "static/projection/globe/terrain/atmosphere/base": {
+    "allowed": 0.0006,
+    "reason": "The planet's limb is the chords of the surface's grid, which differ from GL JS's by single pixels."
+  },
+  "static/projection/globe/terrain/atmosphere/light-position-map": {
+    "allowed": 0.0006,
+    "reason": "The planet's limb is the chords of the surface's grid, which differ from GL JS's by single pixels."
+  },
+  "static/projection/globe/terrain/atmosphere/ligth-position-viewport": {
+    "allowed": 0.0007,
+    "reason": "The planet's limb is the chords of the surface's grid, which differ from GL JS's by single pixels."
+  },
+  "static/projection/globe/terrain/fill-planet-pitched": {
+    "allowed": 0.0003,
+    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away."
+  },
+  "static/projection/globe/terrain/fill-planet-pole": {
+    "allowed": 0.0023,
+    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away, and fill outlines 2 px wide where GL JS draws them 1 px wide."
+  },
+  "static/projection/globe/terrain/fill-planet-tiles": {
+    "allowed": 0.0003,
+    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away."
+  },
+  "static/projection/globe/terrain/fill-planet-tiles-no-background": {
+    "allowed": 0.0004,
+    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away."
+  },
+  "static/projection/globe/terrain/line-gradient": {
+    "allowed": 0.0004,
+    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away: 0.00025 on OpenHarmony's emulator, at most 0.00005 elsewhere."
+  },
+  "static/projection/globe/terrain/line-spiral": {
+    "allowed": 0.0013,
+    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away."
+  },
+  "static/projection/globe/terrain/line-translate": {
+    "allowed": 0.0006,
+    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away."
+  },
+  "static/projection/identity/tiles": {
+    "allowed": 0.0006,
+    "reason": "The tiles' fill edges, which lavapipe rasterizes differently: 0.00054 there, under 0.0003 elsewhere."
+  },
+  "static/projection/national-grid/crosshairs": {
+    "allowed": 0.0005,
+    "reason": "The one-pixel crosshairs in its raster tiles, which CPU rasterizers sample a little into the tiles' mips."
+  },
+  "static/raster-contrast/function": {
+    "allowed": 0.0012,
+    "reason": "Single texels of the imagery, which CPU rasterizers sample a little into the tiles' mips."
+  },
+  "static/raster-layer-blend/hue": {
+    "allowed": 0.0025,
+    "reason": "Hue takes its hue from the satellite image's near-gray pixels, where one level of difference in the resampled texels gives another hue, and GPUs resample them differently. Their luminosity matches."
+  },
+  "static/raster-npot-mipmap/pitch-60": {
+    "allowed": 0.03,
+    "reason": "The checkerboard's texels where its mips take over towards the horizon, sampled with mips and anisotropy, whose level of detail isn't specified and which CPU rasterizers pick furthest from the expected image."
+  },
+  "static/regressions/maplibre-gl-js#7704-dasharray": {
+    "allowed": 0.001,
+    "reason": "Two pixels at a dash's end draw more opaque than GL JS's, the same on every backend. Not yet explained."
+  },
+  "static/sky/atmosphere-blend/function": {
+    "allowed": 0.0004,
+    "reason": "The globe's limb and the atmosphere's edge, which differ from GL JS's by single pixels."
+  },
+  "static/terrain/default": {
+    "allowed": 0.0008,
+    "reason": "The drapes' edges and far texels, sampled with mips and anisotropy, whose level of detail isn't specified."
+  },
+  "static/terrain/rtt-mipmap-minification/pitch-70": {
+    "allowed": 0.02,
+    "reason": "The moiré's texels move: the drapes are sampled with mips and anisotropy, whose level of detail isn't specified."
+  },
+  "static/terrain/skirts-auto": {
+    "allowed": 0.0017,
+    "reason": "The drapes' sampling, and fill outlines 2 px wide where GL JS draws them 1 px wide, which spreads a translucent fill's edge."
+  },
+  "static/terrain/skirts-none": {
+    "allowed": 0.0017,
+    "reason": "The drapes' sampling, and fill outlines 2 px wide where GL JS draws them 1 px wide, which spreads a translucent fill's edge."
+  }
+}

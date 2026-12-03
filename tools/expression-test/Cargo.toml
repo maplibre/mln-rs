@@ -7,30 +7,24 @@ description.workspace = true
 license.workspace = true
 repository.workspace = true
 include.workspace = true
-# The runner of the shared expression tests; only the tests use it.
+# The runner of the expression tests; only the tests use it.
 publish = false
 
 [lib]
 name = "expression_test"
 
-# `cargo run -p mln-rs-expression-test -- [-f filter] [--verbose] [test names...]`
+# `cargo run -p mln-rs-expression-test -- [--filter <substring of test ids>] [--verbose]`
 [[bin]]
 name = "expression-test"
 path = "src/main.rs"
 
 [dependencies]
-feature.workspace = true
 geo-types.workspace = true
 geojson.workspace = true
-mln_conversion.workspace = true
-mln_expression.workspace = true
 mln_style.workspace = true
-mln_tile_id.workspace = true
-mln_util.workspace = true
-mln_vec_map.workspace = true
 serde_json.workspace = true
 
-# The whole expression corpus; fails only on tests that fail but are not
+# Every expression test of the suites; fails on tests that fail but are not
 # listed in expected_failures.txt.
 [[test]]
 name = "corpus_test"

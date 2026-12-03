@@ -18,7 +18,7 @@
 // takes none, as for a hidden window, they come at the refresh interval.
 //
 // Mouse, touch, wheel, trackpad and the arrow, `+` and `-` keys go to a
-// `GestureRecognizer` (mln_gestures), which moves the map's camera and
+// `GestureRecognizer` (mln_engine::gestures), which moves the map's camera and
 // continues releases with the map's momentum.
 //
 // The controls lay out in egui on this thread, in the frames that have their
@@ -32,27 +32,25 @@
 // window's device renders it, without the controls; `--quit-after <seconds>`
 // closes the window.
 
-use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use mln_frame_pacer::{FramePacer, RefreshWaiter};
-use mln_gestures::{GestureEvent, GestureRecognizer, Input, Modes, NextTick, PinchPhase, PointerKind};
-use mln_map::{
-    AnimationOptions, BoundOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase, MapDebugOptions,
-    MapEvent, RenderMode,
-};
+use mln_engine::RenderMode;
+use mln_engine::camera::{AnimationOptions, BoundOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
+use mln_engine::geo::ScreenCoordinate;
+use mln_engine::gestures::{DragAction, GestureEvent, GestureRecognizer, Input, NextTick, PointerFlags, PointerKind};
+use mln_engine::map::MapEvent;
+use mln_engine::storage::constants::DEFAULT_MAX_CACHE_SIZE;
+use mln_runtime::frame_pacer::{FramePacer, RefreshWaiter};
 use mln_runtime::{
     CacheDatabaseOperation, Completion, DemandMode, Device, ErrorKind, EventMask, EventType, FrameDemand,
-    FrameDisposition, LogicalExtent, Map, MapOptions, Runtime, RuntimeEventKind, RuntimeOptions,
+    FrameDisposition, LogicalExtent, Map, MapOptions, Runtime, RuntimeEventKind, RuntimeOptions, ViewportOptions,
 };
-use mln_util::constants::DEFAULT_MAX_CACHE_SIZE;
-use mln_util::error::Error;
-use mln_util::geo::{LatLng, ScreenCoordinate};
-use mln_util::logging::{Event, Log};
-use mln_util::size::Size;
+use mln_style::error::Error;
+use mln_style::geo::LatLng;
+use mln_style::size::Size;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event_loop::EventLoopProxy;
 use winit::keyboard::{KeyCode, ModifiersState};
@@ -62,7 +60,7 @@ use crate::backend::{self, Kind, WindowSession, WindowSurfaces};
 use crate::benchmark::Benchmark;
 use crate::host::{Inbox, Message, UserEvent};
 use crate::network::Network;
-use crate::overlay::Paint;
+use crate::overlay::SharedPaint;
 use crate::pacing::{Pacing, Ready, Refreshes};
 use crate::settings::Settings;
 use crate::styles::{self, Projection, Style, StyleSource};
@@ -110,18 +108,20 @@ pub(crate) struct StyleInfo {
 
 impl StyleInfo {
     /// Reads the style of `map`, on the runtime's thread.
-    fn read(map: &mut mln_map::Map) -> StyleInfo {
+    fn read(map: &mut mln_engine::map::Map) -> StyleInfo {
         let style = map.style();
         let attributions = style
-            .get_sources()
+            .sources()
             .iter()
-            .filter_map(|source| source.data().attribution().filter(|attribution| !attribution.is_empty()))
+            .filter_map(|source| {
+                map.registry().source_attribution(source).filter(|attribution| !attribution.is_empty())
+            })
             .collect();
         StyleInfo {
-            name: style.get_name().to_owned(),
+            name: style.name().to_owned(),
             attributions,
-            layers: style.get_layers().len(),
-            sources: style.get_sources().len(),
+            layers: style.layers().len(),
+            sources: style.sources().len(),
         }
     }
 }
@@ -141,15 +141,15 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     let runtime_options = if let Some(benchmark) = &benchmark {
         RuntimeOptions { asset_path: Some(benchmark.asset_path()), ..RuntimeOptions::default() }
     } else {
-        let cache_db = args.cache.clone().map_or_else(|| std::env::temp_dir().join("mbgl-cache.db"), PathBuf::from);
+        let cache_db = args.cache.clone().map_or_else(|| std::env::temp_dir().join("mln-rs-cache.db"), PathBuf::from);
         RuntimeOptions { cache_path: Some(cache_db), ..RuntimeOptions::default() }
     };
-    let runtime = Runtime::new(&runtime_options).map_err(|e| e.message)?;
+    let runtime = Runtime::with_registry(&runtime_options, mln_example_common::registry()).map_err(|e| e.message)?;
     let network = if benchmark.is_some() { Network::Offline } else { settings.network };
     if network != Network::Online {
         log_failure(network.apply(&runtime));
         if benchmark.is_none() {
-            Log::warning(Event::Setup, format!("Network: {}", network.label()));
+            tracing::warn!(network = network.label(), "Network throttling is on");
         }
     }
     if settings.cache_disabled {
@@ -166,7 +166,7 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
 
     let map_size = logical_size(size, pixel_ratio);
     let options = MapOptions {
-        map: mln_map::MapOptions { size: map_size, pixel_ratio: pixel_ratio as f32, ..Default::default() },
+        map: mln_engine::map::MapOptions { size: map_size, pixel_ratio: pixel_ratio as f32, ..Default::default() },
         event_mask: EventMask::NONE | EventType::MapStyleLoaded | EventType::MapIdle | EventType::MapSourceChanged,
         system_fonts: !args.no_system_fonts && benchmark.is_none(),
         ..MapOptions::default()
@@ -174,10 +174,14 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     let map =
         runtime.create_map(options).and_then(|(map, created)| created.wait().map(|_| map)).map_err(|e| e.message)?;
     log_failure(map.set_bounds(BoundOptions { max_pitch: Some(settings.max_pitch), ..Default::default() }));
+    let style = match args.style.clone().or_else(|| std::env::var("MLN_STYLE_URL").ok()) {
+        Some(spec) => styles::style_for(&spec),
+        None => styles::default_style(),
+    };
     let camera = if let Some(benchmark) = &benchmark {
         benchmark.start()
     } else {
-        CameraOptions {
+        let camera = CameraOptions {
             center: LatLng::new(settings.latitude, settings.longitude).ok(),
             center_altitude: Some(settings.altitude),
             zoom: Some(settings.zoom),
@@ -186,24 +190,25 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
             roll: Some(settings.roll),
             fov: Some(settings.fov),
             ..Default::default()
+        };
+        // Where the style opens, unless the command line gives a place.
+        match style.camera {
+            Some(place) if args.lon.is_none() && args.lat.is_none() && args.zoom.is_none() => {
+                CameraOptions { center: Some(place.center), zoom: Some(place.zoom), ..camera }
+            }
+            _ => camera,
         }
     };
     log_failure(map.update_camera(CameraUpdate { camera, ..Default::default() }));
-    log_failure(map.set_debug_flags(MapDebugOptions(settings.debug)));
-    log_failure(map.set_globe_free_bearing_enabled(settings.free_bearing));
+    log_failure(map.set_viewport_options(free_bearing_options(settings.free_bearing)));
 
-    let paint = Rc::new(RefCell::new(Paint::default()));
+    let paint = SharedPaint::default();
     let (kind, device) = match args.backend {
         Some(kind) => (kind, None),
         None => backend::default_device().map(|(kind, device)| (kind, Some(device))).map_err(|e| e.message)?,
     };
     let window = WindowSession::attach(kind, device, &map, &surfaces, map_size, Rc::clone(&paint), &inbox)
         .map_err(|e| e.message)?;
-
-    let style = match args.style.clone().or_else(|| std::env::var("MLN_STYLE_URL").ok()) {
-        Some(spec) => styles::style_for(&spec),
-        None => styles::default_style(),
-    };
 
     let refreshes = match frame_pacer {
         Some(Ok(pacer)) => {
@@ -212,7 +217,7 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
             Some(DisplayRefreshes { pacer, waiter, inbox: Arc::clone(&inbox) })
         }
         Some(Err(e)) => {
-            Log::info(Event::Render, format!("Pacing frames on a timer: {}", e.message));
+            tracing::info!(error = %e.message, "Pacing frames on a timer");
             None
         }
         None => None,
@@ -291,19 +296,16 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     match view.map.camera().and_then(Completion::wait) {
         Ok(query) => {
             let camera = query.camera;
-            Log::info(
-                Event::General,
-                format!(
-                    "Exit location: --lat={:.6} --lon={:.6} --zoom={:.6} --bearing={:.6} --pitch={:.6}",
-                    camera.center.latitude(),
-                    camera.center.longitude(),
-                    camera.zoom,
-                    camera.bearing,
-                    camera.pitch,
-                ),
+            tracing::info!(
+                lat = %format_args!("{:.6}", camera.center.latitude()),
+                lon = %format_args!("{:.6}", camera.center.longitude()),
+                zoom = %format_args!("{:.6}", camera.zoom),
+                bearing = %format_args!("{:.6}", camera.bearing),
+                pitch = %format_args!("{:.6}", camera.pitch),
+                "Exit location, as command-line options"
             );
         }
-        Err(e) => Log::warning(Event::General, e.message),
+        Err(e) => tracing::warn!(error = %e.message, "Querying the camera failed"),
     }
     // The session lets go of the window's surface while the window is still
     // open; the map and the runtime go after it.
@@ -323,10 +325,10 @@ fn log_failure<T: Send + 'static>(sent: Result<Completion<T>, Error>) {
     match sent {
         Ok(completion) => completion.on_complete(|result| {
             if let Err(e) = result {
-                Log::warning(Event::General, e.message);
+                tracing::warn!(error = %e.message, "A map command failed");
             }
         }),
-        Err(e) => Log::warning(Event::General, e.message),
+        Err(e) => tracing::warn!(error = %e.message, "Sending a map command failed"),
     }
 }
 
@@ -335,10 +337,10 @@ fn log_edit_failure(sent: Result<Completion<Result<(), Error>>, Error>) {
     match sent {
         Ok(completion) => completion.on_complete(|result| {
             if let Err(e) = result.and_then(|edited| edited) {
-                Log::warning(Event::General, e.message);
+                tracing::warn!(error = %e.message, "A style edit failed");
             }
         }),
-        Err(e) => Log::warning(Event::General, e.message),
+        Err(e) => tracing::warn!(error = %e.message, "Sending a style edit failed"),
     }
 }
 
@@ -413,7 +415,7 @@ struct View {
     ui_repaint_at: Option<Instant>,
     /// The controls' last frame, to tell whether a frame changed them.
     ui_shapes: Vec<egui::epaint::ClippedShape>,
-    paint: Rc<RefCell<Paint>>,
+    paint: SharedPaint,
     style_info: StyleInfo,
     styles: Vec<Style>,
     style: Style,
@@ -459,10 +461,10 @@ impl View {
             Ok(loaded) => loaded.on_complete(|result| match result {
                 // Another style's load replaced it.
                 Err(e) if e.kind == ErrorKind::Cancelled => {}
-                Err(e) => Log::error(Event::General, format!("Failed to load the style: {}", e.message)),
+                Err(e) => tracing::error!(error = %e.message, "Failed to load the style"),
                 Ok(_) => {}
             }),
-            Err(e) => Log::error(Event::General, e.message),
+            Err(e) => tracing::error!(error = %e.message, "Sending the style to the map failed"),
         }
         let name = if !style.name.is_empty() {
             style.name.clone()
@@ -505,7 +507,7 @@ impl View {
                     inbox.send(Message::Style { info, loaded });
                 }
             }),
-            Err(e) => Log::warning(Event::General, e.message),
+            Err(e) => tracing::warn!(error = %e.message, "Reading the style failed"),
         }
     }
 
@@ -546,7 +548,7 @@ impl View {
         let results = match results {
             Ok(results) => results,
             Err(e) => {
-                Log::error(Event::Render, format!("The render session ended: {e}"));
+                tracing::error!(error = %e, "The render session ended");
                 self.quit = true;
                 return;
             }
@@ -576,7 +578,7 @@ impl View {
                 FrameDisposition::Failed => {
                     let failure = window.session().snapshot().ok().and_then(|snapshot| snapshot.failure);
                     let failure = failure.map_or_else(|| "unknown".to_owned(), |e| e.message);
-                    Log::error(Event::Render, format!("The render session failed: {failure}"));
+                    tracing::error!(error = %failure, "The render session failed");
                     self.quit = true;
                 }
                 FrameDisposition::NoUpdate | FrameDisposition::Superseded => {}
@@ -658,7 +660,7 @@ impl View {
                 self.dirty = false;
             }
             Err(e) => {
-                Log::error(Event::Render, format!("Failed to request a frame: {e}"));
+                tracing::error!(error = %e, "Failed to request a frame");
                 self.quit = true;
             }
         }
@@ -782,7 +784,7 @@ impl View {
         };
         let factor = if repeat { 0.5 } else { 1.0 };
         let input = Input::Delta {
-            position: self.center(),
+            anchor: None,
             discrete: true,
             pan: ScreenCoordinate::new(pan.0 * factor, pan.1 * factor),
             zoom: zoom * factor,
@@ -825,9 +827,8 @@ impl View {
             bearing: camera.map_or(0.0, |camera| camera.bearing),
             pitch: camera.map_or(0.0, |camera| camera.pitch),
             attributions: &self.style_info.attributions,
-            debug: snapshot.as_ref().map_or_else(MapDebugOptions::default, |snapshot| snapshot.debug),
             projection: self.projection,
-            free_bearing: snapshot.as_ref().is_some_and(|snapshot| snapshot.globe_free_bearing),
+            free_bearing: snapshot.as_ref().is_some_and(|snapshot| snapshot.view.viewport.globe_free_bearing),
             network: self.network,
             cache_disabled: self.cache_disabled,
             backend: self.kind,
@@ -862,8 +863,8 @@ impl View {
     /// Carries out what the controls ask.
     fn apply(&mut self, action: Action, now: Instant) {
         match action {
-            Action::ZoomIn => self.gesture(zoom_step(self.center(), 1.0), now),
-            Action::ZoomOut => self.gesture(zoom_step(self.center(), -1.0), now),
+            Action::ZoomIn => self.gesture(zoom_step(1.0), now),
+            Action::ZoomOut => self.gesture(zoom_step(-1.0), now),
             Action::ResetNorth => {
                 let north = CameraUpdate {
                     mode: CameraUpdateMode::Ease,
@@ -875,15 +876,20 @@ impl View {
             }
             Action::PickStyle(index) => {
                 if let Some(style) = self.styles.get(index).cloned() {
+                    let camera = style.camera;
                     self.load_style(style);
+                    if let Some(camera) = camera {
+                        self.gestures.step_to(&CameraUpdate { camera: camera.options(), ..Default::default() });
+                    }
                 }
             }
-            Action::SetDebug(debug) => log_failure(self.map.set_debug_flags(debug)),
             Action::SetProjection(projection) => {
                 self.projection = projection;
                 log_edit_failure(self.map.with_core(move |map| projection.apply(map)));
             }
-            Action::SetFreeBearing(free_bearing) => log_failure(self.map.set_globe_free_bearing_enabled(free_bearing)),
+            Action::SetFreeBearing(free_bearing) => {
+                log_failure(self.map.set_viewport_options(free_bearing_options(free_bearing)));
+            }
             Action::SetNetwork(network) => {
                 self.network = network;
                 log_failure(network.apply(&self.runtime));
@@ -913,11 +919,11 @@ impl View {
         // back.
         self.close_window();
         let attached = self.reattach(kind, None).or_else(|e| {
-            Log::error(Event::GraphicsBackend, format!("Can't switch to {}: {e}", kind.name()));
+            tracing::error!(kind = kind.name(), error = %e, "Can't switch the render backend");
             self.reattach(old, None)
         });
         if let Err(e) = attached {
-            Log::error(Event::GraphicsBackend, e.message);
+            tracing::error!(error = %e.message, "Attaching a render session failed");
             self.quit = true;
         }
     }
@@ -957,13 +963,13 @@ impl View {
         match self.runtime.run_cache_database_operation(CacheDatabaseOperation::Reset) {
             Ok(reset) => reset.on_complete(move |result| {
                 match result {
-                    Ok(()) => Log::info(Event::Database, "Reset the cache"),
-                    Err(e) => Log::error(Event::Database, format!("Failed to reset cache: {e}")),
+                    Ok(()) => tracing::info!("Reset the cache"),
+                    Err(e) => tracing::error!(error = %e, "Failed to reset the cache"),
                 }
                 inbox.send(Message::CacheReset);
             }),
             Err(e) => {
-                Log::warning(Event::Database, format!("There is no cache database to reset: {e}"));
+                tracing::warn!(error = %e, "There is no cache database to reset");
                 self.clear_renderer();
             }
         }
@@ -989,7 +995,11 @@ impl View {
             let fps = f64::from(self.frames) / elapsed;
             self.frame_time /= self.frames as f32;
             self.frame_report = format!("Frame time: {:.2} ms ({fps:.0} fps)", self.frame_time);
-            Log::info(Event::Render, &self.frame_report);
+            tracing::info!(
+                frame_time_ms = %format_args!("{:.2}", self.frame_time),
+                fps = %format_args!("{fps:.0}"),
+                "Frame time"
+            );
             self.frames = 0;
             self.frame_time = 0.0;
             self.last_reported = Instant::now();
@@ -1011,11 +1021,7 @@ impl View {
         } else {
             "(unnamed)".to_owned()
         };
-        let plural = |n, word| if n == 1 { format!("{n} {word}") } else { format!("{n} {word}s") };
-        Log::info(
-            Event::Style,
-            format!("Loaded style {label} ({}, {})", plural(info.layers, "layer"), plural(info.sources, "source")),
-        );
+        tracing::info!(style = label, layers = info.layers, sources = info.sources, "Loaded style");
     }
 
     /// The checks after each frame: the gesture test, the readback and the
@@ -1032,7 +1038,7 @@ impl View {
         if let Some(quit_at) = self.quit_at
             && Instant::now() >= quit_at
         {
-            Log::info(Event::General, "--quit-after: closing the window");
+            tracing::info!("--quit-after: closing the window");
             self.quit = true;
         }
     }
@@ -1049,21 +1055,23 @@ impl View {
         self.close_window();
         match backend::read_offscreen(&self.map, device.clone(), self.size, &self.inbox, READBACK_TIMEOUT) {
             Ok(image) => {
-                let png = mln_image::encode_png(&image);
+                let png = mln_engine::image::encode_png(&image);
                 match std::fs::write(&path, png) {
-                    Ok(()) => Log::info(
-                        Event::General,
-                        format!("Read back the map ({}x{}) to {}", image.size.width, image.size.height, path.display()),
+                    Ok(()) => tracing::info!(
+                        width = image.size.width,
+                        height = image.size.height,
+                        path = %path.display(),
+                        "Read back the map"
                     ),
-                    Err(e) => Log::error(Event::General, format!("Failed to write {}: {e}", path.display())),
+                    Err(e) => tracing::error!(path = %path.display(), error = %e, "Failed to write the readback"),
                 }
             }
-            Err(e) => Log::error(Event::General, format!("Failed to read the map back: {e}")),
+            Err(e) => tracing::error!(error = %e, "Failed to read the map back"),
         }
         if !self.quit
             && let Err(e) = self.reattach(self.kind, Some(device))
         {
-            Log::error(Event::GraphicsBackend, e.message);
+            tracing::error!(error = %e.message, "Attaching a render session failed");
             self.quit = true;
         }
     }
@@ -1096,13 +1104,16 @@ impl View {
 
         let center = self.center();
         let (cx, cy) = (center.x, center.y);
-        let none = Modes::default();
-        let rotate = Modes { rotate: true, ..none };
-        let box_zoom = Modes { box_zoom: true, ..none };
         let at = |x: f64, y: f64| ScreenCoordinate::new(x, y);
-        let down = |modes: Modes| Input::PointerDown { id: 0, kind: PointerKind::Mouse, position: center, modes };
-        let drag = |modes: Modes, dx: f64, dy: f64| {
-            let mut inputs = vec![Input::PointerMove { id: 0, position: center }, down(modes)];
+        let down = |drag_action: DragAction| Input::PointerDown {
+            id: 0,
+            kind: PointerKind::Mouse,
+            position: center,
+            drag_action,
+            flags: PointerFlags::default(),
+        };
+        let drag = |drag_action: DragAction, dx: f64, dy: f64| {
+            let mut inputs = vec![Input::PointerMove { id: 0, position: center }, down(drag_action)];
             for i in 1..=10 {
                 let t = f64::from(i) / 10.0;
                 inputs.push(Input::PointerMove { id: 0, position: at(cx + dx * t, cy + dy * t) });
@@ -1111,17 +1122,26 @@ impl View {
             inputs
         };
         let wheel = |discrete: bool, zoom: f64| Input::Delta {
-            position: center,
+            anchor: Some(center),
             discrete,
             pan: ScreenCoordinate::default(),
             zoom,
             bearing: 0.0,
             pitch: 0.0,
         };
-        let pinch = |scale: f64, rotation: f64, phase: PinchPhase| Input::Pinch { center, scale, rotation, phase };
+        // A trackpad pinch's update, as the host sends it: zoom levels, and
+        // the fingers' clockwise turn as a bearing the other way.
+        let pinch = |zoom: f64, rotation: f64| Input::Delta {
+            anchor: Some(center),
+            discrete: false,
+            pan: ScreenCoordinate::default(),
+            zoom,
+            bearing: -rotation,
+            pitch: 0.0,
+        };
         let (name, inputs, keys, actions): (&str, Vec<Input>, Vec<KeyCode>, Vec<Action>) = match step {
             0 => ("start", vec![], vec![], vec![]),
-            1 => ("drag (pan, then glide) by (200, 100)", drag(none, 200.0, 100.0), vec![], vec![]),
+            1 => ("drag (pan, then glide) by (200, 100)", drag(DragAction::Pan, 200.0, 100.0), vec![], vec![]),
             2 => ("scroll up 5 wheel detents (eased)", vec![wheel(true, 1.0 / 3.0); 5], vec![], vec![]),
             3 => ("scroll down 2 wheel detents (eased)", vec![wheel(true, -1.0 / 3.0); 2], vec![], vec![]),
             4 => ("scroll a trackpad up 240 px", vec![wheel(false, 0.1); 8], vec![], vec![]),
@@ -1129,23 +1149,20 @@ impl View {
                 "double click (zoom in, animated)",
                 vec![
                     Input::PointerMove { id: 0, position: center },
-                    down(none),
+                    down(DragAction::Pan),
                     Input::PointerUp { id: 0, position: center },
-                    down(none),
+                    down(DragAction::Pan),
                     Input::PointerUp { id: 0, position: center },
                 ],
                 vec![],
                 vec![],
             ),
-            6 => ("ctrl+drag (rotate)", drag(rotate, 150.0, 0.0), vec![], vec![]),
-            7 => ("right drag up (tilt)", drag(rotate, 0.0, -120.0), vec![], vec![]),
-            8 => ("shift+drag (box zoom)", drag(box_zoom, 200.0, 150.0), vec![], vec![]),
+            6 => ("ctrl+drag (rotate)", drag(DragAction::Rotate, 150.0, 0.0), vec![], vec![]),
+            7 => ("right drag up (tilt)", drag(DragAction::Rotate, 0.0, -120.0), vec![], vec![]),
+            8 => ("shift+drag (box zoom)", drag(DragAction::BoxZoom, 200.0, 150.0), vec![], vec![]),
             9 => (
                 "trackpad pinch (zoom out half a level, turn 20 degrees counterclockwise, then glide)",
-                std::iter::once(pinch(1.0, 0.0, PinchPhase::Begin))
-                    .chain(std::iter::repeat_n(pinch(2f64.powf(-0.05), -2.0, PinchPhase::Update), 10))
-                    .chain(std::iter::once(pinch(1.0, 0.0, PinchPhase::End)))
-                    .collect(),
+                std::iter::repeat_n(pinch(-0.05, -2.0), 10).chain([Input::DeltaEnd { fling: None }]).collect(),
                 vec![],
                 vec![],
             ),
@@ -1153,22 +1170,16 @@ impl View {
             11 => ("compass (reset north and tilt, animated)", vec![], vec![], vec![Action::ResetNorth]),
             12 => ("key - (zoom out, animated)", vec![], vec![KeyCode::Minus], vec![]),
             13 => ("zoom in button (animated)", vec![], vec![], vec![Action::ZoomIn]),
-            14 => (
-                "debug overlays: tile borders and parse status",
-                vec![],
-                vec![],
-                vec![Action::SetDebug(MapDebugOptions::TILE_BORDERS | MapDebugOptions::PARSE_STATUS)],
-            ),
-            15 => {
+            14 => {
                 let _ = self.proxy.send_event(UserEvent::RequestSize(LogicalSize::new(800.0, 600.0)));
                 ("window resize to 800x600", vec![], vec![], vec![])
             }
-            step if Kind::ALL.len() > 1 && (16..16 + Kind::ALL.len()).contains(&step) => {
+            step if Kind::ALL.len() > 1 && (15..15 + Kind::ALL.len()).contains(&step) => {
                 let next = self.kind.next();
                 ("switch to the next backend", vec![], vec![], vec![Action::SetBackend(next)])
             }
             _ => {
-                Log::info(Event::General, "Gesture test: done");
+                tracing::info!("Gesture test: done");
                 self.gesture_test = None;
                 self.quit = true;
                 return;
@@ -1197,26 +1208,38 @@ impl View {
         let camera = match self.map.camera().and_then(Completion::wait) {
             Ok(query) => query.camera,
             Err(e) => {
-                Log::warning(Event::General, e.message);
+                tracing::warn!(error = %e.message, "Querying the camera failed");
                 return;
             }
         };
-        Log::info(
-            Event::General,
-            format!(
-                "Gesture test step {step} ({name}): center {:.5},{:.5} zoom {:.3} bearing {:.1} pitch {:.1}",
-                camera.center.latitude(),
-                camera.center.longitude(),
-                camera.zoom,
-                camera.bearing,
-                camera.pitch,
-            ),
+        tracing::info!(
+            step,
+            name,
+            lat = %format_args!("{:.5}", camera.center.latitude()),
+            lon = %format_args!("{:.5}", camera.center.longitude()),
+            zoom = %format_args!("{:.3}", camera.zoom),
+            bearing = %format_args!("{:.1}", camera.bearing),
+            pitch = %format_args!("{:.1}", camera.pitch),
+            "Gesture test step"
         );
     }
 }
 
-/// A discrete delta that zooms `levels` around `position`, as a button or a
-/// key does.
-fn zoom_step(position: ScreenCoordinate, levels: f64) -> Input {
-    Input::Delta { position, discrete: true, pan: ScreenCoordinate::default(), zoom: levels, bearing: 0.0, pitch: 0.0 }
+/// A discrete delta that zooms `levels` around the padded camera center, as a
+/// button or a key does.
+fn zoom_step(levels: f64) -> Input {
+    Input::Delta {
+        anchor: None,
+        discrete: true,
+        pan: ScreenCoordinate::default(),
+        zoom: levels,
+        bearing: 0.0,
+        pitch: 0.0,
+    }
+}
+
+/// The viewport options that set whether drags and zooms on the globe turn
+/// the bearing, and nothing else.
+fn free_bearing_options(free_bearing: bool) -> ViewportOptions {
+    ViewportOptions { globe_free_bearing: Some(free_bearing), ..Default::default() }
 }

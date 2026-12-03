@@ -1,0 +1,228 @@
+# https://mise.jdx.dev: the tools that build, run and check mln-rs, and the
+# tasks that run them. `mise install` installs the tools, `mise tasks` lists
+# the tasks and `mise run <task>` runs one. The tasks of more than a few lines
+# are scripts in .config/mise/tasks/.
+
+min_version = "2026.10.0"
+
+[settings]
+experimental = true
+pin = true
+lockfile = true
+# Default from mise 2026.10.19 (merge mode is removed in 2027.10.0).
+lockfile_mode = "generate"
+# Keep every supported host platform in .config/mise/mise.lock regardless of a
+# contributor's global ~/.config/mise/config.toml lockfile_platforms setting.
+lockfile_platforms = [
+  "linux-arm64",
+  "linux-x64",
+  "macos-arm64",
+  "windows-arm64",
+  "windows-x64",
+]
+# Rust comes from rust-toolchain.toml, which rustup and CI also read; mise
+# installs that toolchain through rustup.
+idiomatic_version_file_enable_tools = ["rust"]
+# Adopt upcoming mise defaults early:
+# Default in mise 2027.5.0 (removes arg/option/flag template functions in run
+# scripts).
+task.disable_spec_from_run_scripts = true
+# Default in mise 2027.7.0.
+cargo.binstall_native = true
+# Default on all platforms in mise 2027.8.0 (otherwise true on NixOS and
+# Alpine, which would build Node.js and target-freebsd's Python from source).
+all_compile = false
+
+[tools]
+# The test runner, which ends a test that hangs (.config/nextest.toml).
+"github:nextest-rs/nextest" = { version = "0.9.151", version_prefix = "cargo-nextest-" }
+# Cargo subcommands: the tests' coverage, the packages' licenses
+# (.cargo/deny.toml) and unused dependencies.
+"aqua:taiki-e/cargo-llvm-cov" = "0.9.1"
+"aqua:EmbarkStudios/cargo-deny" = "0.20.2"
+"github:est31/cargo-udeps" = "0.1.61"
+# The browser build: wasm-bindgen must match the wasm-bindgen crate in
+# Cargo.lock, and binaryen's wasm-opt shrinks the release build.
+# wasm-bindgen publishes no build for Windows on Arm, which runs the x64 one.
+"github:wasm-bindgen/wasm-bindgen" = { version = "0.2.130", platforms = { windows-arm64 = { asset_pattern = "wasm-bindgen-*-x86_64-pc-windows-msvc.tar.gz" } } }
+"aqua:WebAssembly/binaryen" = "133"
+# The browser build's page (examples/web) and its check.
+"core:node" = "24.22.2"
+"aqua:pnpm/pnpm" = "12.18.0"
+# The jq that reads Cargo's JSON output.
+"aqua:jqlang/jq" = "1.8.2"
+# The formatters and linters (.config/hk.pkl): hk runs them, dprint formats
+# (.config/dprint.jsonc), jactionlint lints the workflows and audits their
+# security, and shellcheck lints the tasks.
+"aqua:jdx/hk" = "2.12.0"
+"aqua:dprint/dprint" = "0.64.3"
+"aqua:jdx/jactionlint" = "2.6.0"
+"aqua:koalaman/shellcheck" = "0.11.0"
+
+[bootstrap.packages]
+# macOS's Vulkan loader, MoltenVK ICD, validation layer and headers, for the
+# Vulkan backend and the C ABI suite (`mise bootstrap packages apply`).
+# libmaplibre_native_c loads Vulkan at run time and ships none of them.
+"brew:molten-vk" = { version = "latest", os = "macos" }
+"brew:vulkan-loader" = { version = "latest", os = "macos" }
+"brew:vulkan-validationlayers" = { version = "latest", os = "macos" }
+"brew:vulkan-headers" = { version = "latest", os = "macos" }
+
+[deps.pnpm]
+auto = true
+dir = "examples/web"
+
+# Once per user and Unicode version. One curl command, which cmd runs on
+# Windows too; --fail-early and --remove-on-error leave a file that it couldn't
+# download missing, so the next `mise deps` downloads them again.
+[deps.ucd]
+description = "Download the Unicode Character Database files that generate:unicode-tables reads"
+outputs = [
+  "{{ vars.ucd }}/ArabicShaping.txt",
+  "{{ vars.ucd }}/UnicodeData.txt",
+  "{{ vars.ucd }}/BidiMirroring.txt",
+]
+run = 'curl -fsSL --fail-early --remove-on-error --create-dirs --output-dir "{{ vars.ucd }}" --remote-name-all "https://www.unicode.org/Public/{{ vars.unicode_version }}/ucd/{ArabicShaping,UnicodeData,BidiMirroring}.txt"'
+
+# The MapLibre Style Spec, which tools/style-codegen generates from, and its
+# shared tests, which tools/render-test and tools/expression-test run, at the
+# commit that the task pins: any `mise run` or `mise exec` downloads them while
+# the tests' copy is missing or older than the pin. `cargo test` alone doesn't.
+[deps.style-spec]
+auto = true
+description = "Download the MapLibre Style Spec and the shared tests that the test tools run"
+sources = [".config/mise/tasks/deps/style-spec"]
+outputs = [
+  "tools/render-test/testdata/style-spec/COMMIT",
+  "tools/expression-test/testdata/style-spec/COMMIT",
+]
+# A task, so that bash runs it on Windows too, without running the providers
+# again.
+run = "mise run --no-deps deps:style-spec"
+
+# Prebuilt ANGLE (libEGL.dylib, libGLESv2.dylib, headers) for macOS OpenGL
+# tests and the C ABI suite (`mise deps install angle` / `mise run deps:angle`).
+# libmaplibre_native_c links none of it.
+[deps.angle]
+description = "Download prebuilt ANGLE (EGL + GLES) binaries and headers for macOS"
+sources = [".config/mise/tasks/deps/angle"]
+outputs = [
+  "{{ vars.angle }}/libEGL.dylib",
+  "{{ vars.angle }}/libGLESv2.dylib",
+  "{{ vars.angle }}/.complete",
+]
+run = "mise run --no-deps deps:angle"
+
+[vars]
+# The Unicode version of unicode-bidi's tables, which mln_engine's text tables must
+# match: bump it with the crate, then run `mise run generate:unicode-tables`
+# (tools/unicode-tables rejects files of another version).
+unicode_version = "16.0.0"
+ucd = "{{ xdg_cache_home }}/mln-rs/ucd-{{ vars.unicode_version }}"
+angle_version = "chromium-7151_rev1"
+angle = "{{ xdg_cache_home }}/mln-rs/angle-{{ vars.angle_version }}"
+
+[hooks]
+# The nightly rustfmt that dprint runs.
+postinstall = "mise run install-nightly"
+
+[env]
+# In CI (CI set), warnings are errors and a panic prints its backtrace, unless
+# the environment sets them. `CI=true mise run ci:lint` runs the lint job's
+# checks as CI does.
+CARGO_BUILD_WARNINGS = "{% if get_env(name='CARGO_BUILD_WARNINGS', default='') != '' %}{{ get_env(name='CARGO_BUILD_WARNINGS') }}{% elif get_env(name='CI', default='') != '' %}deny{% else %}warn{% endif %}"
+RUST_BACKTRACE = "{% if get_env(name='RUST_BACKTRACE', default='') != '' %}{{ get_env(name='RUST_BACKTRACE') }}{% elif get_env(name='CI', default='') != '' %}1{% else %}0{% endif %}"
+# The nightly whose rustfmt dprint runs (its import options,
+# imports_granularity and group_imports, are unstable), and that builds the
+# sanitizer tests and runs udeps. Pinned so every machine formats alike: bump
+# it on purpose, with the one in .config/dprint.jsonc, then run `mise run fix`.
+MLN_NIGHTLY = "nightly-2026-11-04"
+
+[tasks.check]
+description = "Check every file with the formatters and linters (.config/hk.pkl)"
+run = "hk check --all"
+
+[tasks.fix]
+description = "Format every file and apply the linters' fixes (.config/hk.pkl)"
+run = "hk fix --all"
+
+# The C library as maplibre-native-ffi's 32-bit presets build it (Android's
+# armeabi-v7a and x86): a type whose size a dependency asserts, or a cast that
+# assumes a 64-bit usize, fails here. ring's and SQLite's C build with Zig's
+# clang (tools/zig-cc.sh), unless CC_i686_unknown_linux_gnu and
+# AR_i686_unknown_linux_gnu name another compiler and archiver.
+[tasks."check:32bit"]
+description = "Lint the C library for 32-bit Linux"
+tools = { "core:zig" = "0.17.1" }
+env = { CC_i686_unknown_linux_gnu = "{{ get_env(name='CC_i686_unknown_linux_gnu', default=config_root ~ '/tools/zig-cc.sh') }}", AR_i686_unknown_linux_gnu = "{{ get_env(name='AR_i686_unknown_linux_gnu', default='zig ar') }}", MLN_ZIG_CC_TARGET = "x86-linux-gnu" }
+run = [
+  "rustup target add i686-unknown-linux-gnu",
+  "cargo clippy --target i686-unknown-linux-gnu -p mln-rs-c",
+]
+
+[tasks."ci:test-scripts"]
+description = "Run unit tests for CI scripts in tools/ci/"
+run = "python3 -m unittest discover -s tools/ci -p '*_test.py'"
+
+[tasks."ci:lint"]
+description = "Run what CI's lint job runs: `check`, CI script tests, the docs, the browser and 32-bit builds, the minimum Rust and the generated C declarations"
+run = [
+  "mise run check",
+  "mise run ci:test-scripts",
+  "mise run docs",
+  "mise run check:wasm",
+  "mise run check:32bit",
+  "mise run test:msrv",
+  "mise run generate:c-abi",
+  "mise run ci:assert-clean",
+]
+
+[tasks."ci:package"]
+description = "Run what CI's package job runs when a change can change the packages"
+run = ["mise run package", "mise run ci:assert-clean"]
+
+[tasks.docs]
+description = "Build the API docs as docs.rs does; `--open` opens them"
+usage = 'arg "[args]..." var=#true help="Arguments to `cargo doc`, such as `--open`"'
+env = { DOCS_RS = "1" }
+run = 'eval "set -- ${usage_args:-}"; cargo doc --no-deps --workspace "$@"'
+# Windows runs tasks with cmd, which has no eval: the arguments come from the
+# template instead, each unquoted.
+run_windows = "cargo doc --no-deps --workspace {{ usage.args | default(value=[]) | join(sep=' ') }}"
+
+# Needs libclang, which bindgen loads at run time (LIBCLANG_PATH names its
+# directory if it isn't found).
+[tasks."generate:c-abi"]
+description = "Regenerate the C library's bindings (ffi/c/src/generated) and the C plugin adapter's (ffi/plugin-c/src/sys/generated.rs) from its headers"
+run = "cargo run -q -p mln-rs-c-abi-gen"
+
+# From the files of deps.ucd, which it downloads first if `mise deps` hasn't.
+[tasks."generate:unicode-tables"]
+description = "Regenerate mln_engine's Arabic presentation forms and Bidi_Mirroring_Glyph table from the Unicode Character Database"
+run = [
+  "mise deps install ucd",
+  'cargo run -q -p mln-rs-unicode-tables -- "{{ vars.ucd }}"',
+]
+
+# style-codegen's generated_code_test checks that the code is up to date.
+[tasks."generate:style"]
+description = "Regenerate the style layer code (crates/core/style) from the style spec"
+run = "cargo run -p mln-rs-style-codegen -- --spec tools/style-codegen/v8.json --out crates/core/style/src"
+
+[tasks.install-nightly]
+description = "Install the nightly rustfmt that MLN_NIGHTLY names, for its unstable import options"
+hide = true
+run = "rustup toolchain install {{env.MLN_NIGHTLY}} --profile minimal --component rustfmt --no-self-update"
+
+[tasks.licenses]
+description = "Check every dependency's license against .cargo/deny.toml"
+run = "cargo deny --locked check licenses"
+
+[tasks.release]
+description = "Run the release workflow on main again, to finish a release that failed part way (RELEASING.md)"
+run = "gh workflow run release.yml --repo maplibre/mln-rs --ref main"
+
+[tasks.udeps]
+description = "Find unused dependencies"
+run = "cargo +{{env.MLN_NIGHTLY}} udeps --workspace --all-targets"
+

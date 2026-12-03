@@ -234,7 +234,12 @@ size_t mln_test_render_ring_depth(void) {
   return attach_ring_depth != 0 ? attach_ring_depth : 2;
 }
 
-// An offscreen session creates its own device, so the fixture holds no state.
+// Set only while mln_test_render_fixture_create_offscreen_on() attaches.
+static MLN_TEST_THREAD_LOCAL mln_gpu_device attach_offscreen_device =
+  MLN_HANDLE_NULL;
+
+// An offscreen session creates its own device when none is given, so the
+// fixture holds no state.
 static bool attach_offscreen(
   mln_map map, const mln_render_session_attach_options* options,
   void** out_state, mln_render_session* out_session,
@@ -248,10 +253,15 @@ static bool attach_offscreen(
     (mln_logical_size){.width = 64, .height = 64};
   *out_state = NULL;
   *out_status = mln_map_attach(
-    map, &target, MLN_HANDLE_NULL, options, out_session, completion,
+    map, &target, attach_offscreen_device, options, out_session, completion,
     MLN_TEST_DIAGNOSTIC
   );
   return true;
+}
+
+static bool driver_woken(void* context) {
+  mln_test_render_fixture* fixture = context;
+  return atomic_load(&fixture->driver_wakes) != 0;
 }
 
 // Attaches with `attach` on `driver`. A borrowed attach makes a ring of
@@ -299,8 +309,14 @@ static bool create_fixture(
         fixture->session, &attaching, MLN_TEST_DIAGNOSTIC
       ) == MLN_STATUS_OK &&
       attaching.state == MLN_RENDER_SESSION_STATE_ATTACHING;
+    // The session's first driver work wake can come from the runtime's
+    // thread after the attach returns, so the fixture waits for it, before
+    // any service.
     if (fixture->driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD) {
-      fixture->observed_driver_ready = atomic_load(&fixture->driver_wakes) != 0;
+      fixture->observed_driver_ready = mln_test_await(
+        driver_woken, fixture, mln_test_deadline_default(),
+        "a caller driver's first driver work wake"
+      );
     }
   }
   const mln_status finish_status =
@@ -350,9 +366,20 @@ bool mln_test_render_fixture_create_on(
 bool mln_test_render_fixture_create_offscreen(
   mln_map map, mln_test_render_fixture* fixture
 ) {
-  return create_fixture(
+  return mln_test_render_fixture_create_offscreen_on(
+    map, fixture, MLN_HANDLE_NULL
+  );
+}
+
+bool mln_test_render_fixture_create_offscreen_on(
+  mln_map map, mln_test_render_fixture* fixture, mln_gpu_device device
+) {
+  attach_offscreen_device = device;
+  const bool created = create_fixture(
     map, fixture, attach_offscreen, MLN_RENDER_DRIVER_CORE_WORKER, 0
   );
+  attach_offscreen_device = MLN_HANDLE_NULL;
+  return created;
 }
 
 bool mln_test_render_fixture_create_borrowed(

@@ -1,4 +1,4 @@
-use crate::defaults::{default_value, rust_value};
+use crate::defaults::default_expr;
 use crate::emit_table::Visit;
 use crate::spec::{LayerSpec, Property};
 use crate::types::{EvaluatedType, camelize, evaluated_type, is_color_ramp, is_data_driven, snake};
@@ -28,15 +28,11 @@ fn kind_and_type(property: &Property, layout: bool) -> (&'static str, String) {
 fn emit_set(w: &mut Writer, layer_type: &str, class: &str, scope: &str, properties: &[Property]) {
     w.line("crate::properties!(");
     w.line(&format!("    /// The {scope} properties of a {layer_type} layer."));
-    w.line(&format!("    #[expect(non_snake_case, reason = \"named for the C++ `{class}` type list\")]"));
+    w.line("    #[expect(non_snake_case, reason = \"named as a type: the module stands for the layer's set of properties\")]");
     w.line(&format!("    pub mod {class}: {scope} {{"));
     for p in properties {
         let (kind, t) = kind_and_type(p, scope == "layout");
-        let default = if is_color_ramp(p) {
-            "Color::default()".to_owned()
-        } else {
-            rust_value(&default_value(p), &evaluated_type(p))
-        };
+        let default = if is_color_ramp(p) { "Color::default()".to_owned() } else { default_expr(p) };
         w.line(&format!("        {}: {kind} {t} = {default},", snake(&p.name)));
     }
     w.line("    }");
@@ -48,7 +44,7 @@ fn emit_set(w: &mut Writer, layer_type: &str, class: &str, scope: &str, properti
     }
     let mut imports = imports_for(properties.iter(), false);
     if properties.iter().any(is_color_ramp) {
-        imports.push("mln_util::Color".into());
+        imports.push("crate::color::Color".into());
     }
     imports.sort();
     imports.dedup();
@@ -60,7 +56,7 @@ fn emit_set(w: &mut Writer, layer_type: &str, class: &str, scope: &str, properti
 }
 
 pub(crate) fn emit(layer: &LayerSpec) -> String {
-    let t = camelize(&layer.type_);
+    let t = camelize(&layer.kind);
     let has_layout = !layer.layout_properties.is_empty();
     let mut w = Writer::new();
 
@@ -68,22 +64,22 @@ pub(crate) fn emit(layer: &LayerSpec) -> String {
     w.line("// (tools/style-codegen/v8.json). Do not edit.");
     w.blank();
 
-    let mut imports = vec!["crate::layer_type::LayerStyle".to_owned(), format!("crate::layers::{t}")];
+    let mut imports = vec!["crate::layer::LayerStyle".to_owned(), format!("crate::layers::{t}")];
     imports.extend(crate::emit_table::imports(&Visit::Function));
     let heatmap_color = layer.paint_properties.iter().find(|p| p.name == "heatmap-color");
     if heatmap_color.is_some() {
-        imports.push("crate::color_ramp_property_value::ColorRampPropertyValue".into());
-        imports.push("crate::conversion::convert_color_ramp_property_value".into());
+        imports.push("crate::property::color_ramp::ColorRampPropertyValue".into());
+        imports.push("crate::property::color_ramp::convert_color_ramp_property_value".into());
         imports.push("crate::expression::Functions".into());
-        imports.push("mln_conversion::{Convertible, Error}".into());
+        imports.push("crate::conversion::{Convertible, Error}".into());
     }
     w.imports(imports);
     w.blank();
 
     if has_layout {
-        emit_set(&mut w, &layer.type_, &format!("{t}LayoutProperties"), "layout", &layer.layout_properties);
+        emit_set(&mut w, &layer.kind, &format!("{t}LayoutProperties"), "layout", &layer.layout_properties);
     }
-    emit_set(&mut w, &layer.type_, &format!("{t}PaintProperties"), "paint", &layer.paint_properties);
+    emit_set(&mut w, &layer.kind, &format!("{t}PaintProperties"), "paint", &layer.paint_properties);
 
     let entries = crate::emit_table::layer_entries(&layer.paint_properties, &layer.layout_properties);
     crate::emit_table::emit(&mut w, &format!("LayerStyle<{t}>"), &entries, &Visit::Function);
@@ -95,7 +91,7 @@ pub(crate) fn emit(layer: &LayerSpec) -> String {
             panic!("heatmap-color's default is not an array");
         };
         // One element per line, as rustfmt lays out the `json!` array.
-        let items: Vec<String> = items.iter().map(crate::json::js_stringify).collect();
+        let items: Vec<String> = items.iter().map(|item| serde_json::to_string(item).expect("JSON")).collect();
         assert!(!items.iter().any(|item| item.contains("\\u")), "a JSON escape Rust lacks in {items:?}");
         w.blank();
         w.line("/// The default `heatmap-color`.");
@@ -105,6 +101,7 @@ pub(crate) fn emit(layer: &LayerSpec) -> String {
         w.line("    let raw_value = serde_json::json!([");
         w.line(&format!("        {}", items.join(",\n        ")));
         w.line("    ]);");
+        w.line("    #[expect(clippy::expect_used, reason = \"the generated style-spec default always converts\")]");
         w.line("    convert_color_ramp_property_value(&Convertible::from(&raw_value), &mut error, &Functions::with_builtins())");
         w.line("        .expect(\"the heatmap-color default converts\")");
         w.line("}");

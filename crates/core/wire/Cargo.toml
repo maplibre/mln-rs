@@ -1,0 +1,29 @@
+[package]
+name = "mln-rs-wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+include.workspace = true
+
+[lib]
+name = "mln_wire"
+
+[dependencies]
+bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
+foldhash.workspace = true
+geo-types = { workspace = true, optional = true }
+glam = { workspace = true, optional = true }
+mln_wire_derive.workspace = true
+parking_lot = { workspace = true, optional = true }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+# host_bytes: tile workers' vertex and index arrays, kept in JS until upload.
+js-sys.workspace = true
+
+[lints]
+workspace = true

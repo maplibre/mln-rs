@@ -4,9 +4,9 @@
 //! browser build, where each instance has a memory of its own.
 //!
 //! The codec is the renderer's, reached through its `bench` entry points
-//! (`mln_renderer::bench`).
+//! (`mln_engine::bench`).
 
-use mln_renderer::bench::Codec;
+use mln_engine::bench::Codec;
 
 use super::{DENSE, SPARSE, StreetLayout, StreetTile, loaded_liberty};
 use crate::scenario::{Bench, Kind, Scenario};
@@ -46,7 +46,7 @@ fn tile_dense(bench: &mut Bench) {
 fn cross(bench: &mut Bench, tile: StreetTile) {
     let fixtures = Fixtures::open(bench);
     let layout = StreetLayout::new(&fixtures, &loaded_liberty(&fixtures), |_| true, tile.id);
-    let mut codec = Codec::new();
+    let mut codec = Codec::new(&mln_builtins::registry());
     // The instance's first job defines the style's layers there, once.
     let job = codec.send(&layout.job, layout.data()).unwrap_or_else(|error| panic!("{error}"));
     let reply = job.run();

@@ -1,4 +1,4 @@
-# Builds the C ABI suite (testdata/tests/native/abi) against crates/mln_c's
+# Builds the C ABI suite (testdata/tests/native/abi) against ffi/c's
 # headers and library, with its support files, Unity and graphics fixtures, for
 # one render backend: vulkan, or opengl on EGL. `mise run test:c-abi`
 # configures it with the library that Cargo built and runs it through
@@ -6,19 +6,19 @@
 cmake_minimum_required(VERSION 3.25)
 project(mln_c_abi_test C CXX)
 
-set(MLN_C_LIBRARY "" CACHE FILEPATH "crates/mln_c's shared library")
+set(MLN_C_LIBRARY "" CACHE FILEPATH "ffi/c's shared library")
 # The backend the suite drives its fixtures with: Vulkan, which lavapipe
 # provides without a GPU, or OpenGL on EGL, which llvmpipe does.
 set(MLN_C_TEST_BACKEND vulkan CACHE STRING "The render backend to test")
 set_property(CACHE MLN_C_TEST_BACKEND PROPERTY STRINGS vulkan opengl)
 if(NOT EXISTS "${MLN_C_LIBRARY}")
-  message(FATAL_ERROR "MLN_C_LIBRARY must name crates/mln_c's shared library")
+  message(FATAL_ERROR "MLN_C_LIBRARY must name ffi/c's shared library")
 endif()
 if(NOT MLN_C_TEST_BACKEND MATCHES "^(vulkan|opengl)$")
   message(FATAL_ERROR "MLN_C_TEST_BACKEND must be vulkan or opengl")
 endif()
 
-set(MLN_C_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../crates/mln_c/include")
+set(MLN_C_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../ffi/c/include")
 set(TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/testdata/tests/native")
 set(GRAPHICS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/testdata/tests/graphics")
 set(SUPPORT_DIR "${TESTS_DIR}/support")
@@ -28,6 +28,7 @@ find_path(VULKAN_INCLUDE_DIR vulkan/vulkan_core.h REQUIRED)
 find_library(VULKAN_LOADER_LIBRARY NAMES vulkan vulkan.1 REQUIRED)
 # The OpenGL cases make EGL contexts and GL textures of their own.
 if(MLN_C_TEST_BACKEND STREQUAL "opengl")
+  find_path(EGL_INCLUDE_DIR EGL/egl.h REQUIRED)
   find_library(EGL_LIBRARY NAMES EGL REQUIRED)
   find_library(GLES_LIBRARY NAMES GLESv2 REQUIRED)
 endif()
@@ -184,6 +185,8 @@ string(TOUPPER "${MLN_C_TEST_BACKEND}" backend)
 target_compile_definitions(mln_native_abi_tests
                            PRIVATE MLN_FFI_TEST_BACKEND_${backend}=1)
 if(MLN_C_TEST_BACKEND STREQUAL "opengl")
+  target_include_directories(mln_native_abi_tests SYSTEM
+                             PRIVATE "${EGL_INCLUDE_DIR}")
   target_compile_definitions(mln_native_abi_tests
                              PRIVATE MLN_FFI_TEST_OPENGL_EGL=1)
   target_link_libraries(mln_native_abi_tests PRIVATE "${EGL_LIBRARY}"
@@ -201,7 +204,9 @@ target_link_libraries(
           "${VULKAN_LOADER_LIBRARY}"
           Threads::Threads
           ${CMAKE_DL_LIBS})
-target_link_options(mln_native_abi_tests PRIVATE "LINKER:--allow-shlib-undefined")
+if(NOT APPLE)
+  target_link_options(mln_native_abi_tests PRIVATE "LINKER:--allow-shlib-undefined")
+endif()
 
 # The exit programs (testdata/tests/native/exit), one executable each in exit/.
 # Each makes
@@ -229,5 +234,7 @@ foreach(program IN LISTS exit_programs)
                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/exit")
   target_link_libraries(${target} PRIVATE maplibre_native_c
                                           mln_test_graphics_objects Threads::Threads)
-  target_link_options(${target} PRIVATE "LINKER:--allow-shlib-undefined")
+  if(NOT APPLE)
+    target_link_options(${target} PRIVATE "LINKER:--allow-shlib-undefined")
+  endif()
 endforeach()

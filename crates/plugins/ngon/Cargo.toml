@@ -1,0 +1,30 @@
+# The `org.maplibre.ngon` layer plugin, written on `mln_plugin`. Its render and
+# query tests (render-tests/) run through tools/render-test's runner
+# (tests/render_tests.rs).
+[package]
+name = "mln-rs-ngon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "A layer plugin for mln-rs that draws a regular polygon at each point of a geometry source"
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+include.workspace = true
+
+[lib]
+name = "mln_ngon"
+
+[dependencies]
+bytemuck.workspace = true
+glam.workspace = true
+mln_plugin.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+glam = { workspace = true, features = ["approx-05"] }
+render_test.workspace = true
+
+[lints]
+workspace = true

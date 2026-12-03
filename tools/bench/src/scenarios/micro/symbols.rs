@@ -8,16 +8,19 @@
 //! tile laid out at zoom 15, with the symbol layers that start there.
 //!
 //! Both stages are the renderer's, reached through its `bench` entry points
-//! (`mln_renderer::bench`).
+//! (`mln_engine::bench`).
 
 use std::sync::Arc;
 
-use mln_map::{MapDebugOptions, MapMode, TileLodMode, TransformState};
-use mln_renderer::UpdateParameters;
-use mln_renderer::bench::{LaidOut, SymbolIndex, SymbolView};
+use mln_builtins::bench::{SymbolIndex, SymbolView};
+use mln_engine::UpdateParameters;
+use mln_engine::bench::LaidOut;
+use mln_engine::camera::TransformState;
+use mln_engine::map::MapMode;
+use mln_engine::tile_store::TileLodMode;
 use mln_style::Style;
-use mln_util::size::Size;
-use mln_util::time::Instant;
+use mln_style::size::Size;
+use mln_style::time::Instant;
 
 use super::{DENSE, SPARSE, StreetLayout, StreetTile, loaded_liberty};
 use crate::scenario::{Bench, Kind, Scenario};
@@ -84,8 +87,8 @@ fn index(bench: &mut Bench, tile: StreetTile) {
         (0..tile.repeats)
             .map(|_| {
                 let mut index = SymbolIndex::default();
-                zoomed_out.index(&mut index).unwrap_or_else(|error| panic!("{error}"));
-                zoomed_in.index(&mut index).unwrap_or_else(|error| panic!("{error}"))
+                zoomed_out.index(&mut index);
+                zoomed_in.index(&mut index)
             })
             .sum::<usize>()
     });
@@ -115,8 +118,8 @@ fn place(bench: &mut Bench, tile: StreetTile) {
     let fixtures = Fixtures::open(bench);
     let style = loaded_liberty(&fixtures);
     let symbols = lay_out(&fixtures, &style, tile, ZOOM);
-    let view = view(&style, &symbols, tile, ZOOM);
-    view.index(&mut SymbolIndex::default()).unwrap_or_else(|error| panic!("{error}"));
+    let mut view = view(&style, &symbols, tile, ZOOM);
+    view.index(&mut SymbolIndex::default());
     // The first placement marks the buckets as placed, once.
     let shown = view.place();
     assert!(shown > 0, "the tile shows symbols");
@@ -129,7 +132,7 @@ fn place(bench: &mut Bench, tile: StreetTile) {
 
 /// `tile` laid out by `style`'s symbol layers, shown at `zoom`.
 fn lay_out(fixtures: &Fixtures, style: &Style, tile: StreetTile, zoom: u8) -> LaidOut {
-    StreetLayout::shown_at(fixtures, style, |type_| type_ == "symbol", tile.id, zoom).run()
+    StreetLayout::shown_at(fixtures, style, |kind| kind == "symbol", tile.id, zoom).run()
 }
 
 /// The view of `symbols`, at `zoom`, centered on `tile`.
@@ -148,13 +151,13 @@ fn update(style: &Style, state: &TransformState) -> UpdateParameters {
         style_loaded: true,
         mode: MapMode::Continuous,
         pixel_ratio: 1.0,
-        debug_options: MapDebugOptions::NO_DEBUG,
         time_point: Some(Instant::now()),
         view: state.view().clone(),
         min_zoom: state.min_zoom(),
         max_zoom: state.limits().max_zoom,
         camera_moving: false,
         style: Arc::new(style.clone()),
+        font_faces: None,
         sprite_loaded: true,
         feature_states: Arc::default(),
         file_source: None,
@@ -163,14 +166,15 @@ fn update(style: &Style, state: &TransformState) -> UpdateParameters {
         still_image_request_id: 0,
         update_id: 0,
         cross_source_collisions: true,
-        fast_pfor_enabled: false,
-        #[cfg(mln_bench_terrain)]
+        fade_duration: None,
+        fades: true,
+        terrain: mln_engine::map::TerrainOptions::default(),
         elevation: None,
         tile_lod_min_radius: 3.0,
         tile_lod_scale: 1.0,
         tile_lod_pitch_threshold: 60.0 * std::f64::consts::PI / 180.0,
         tile_lod_zoom_shift: 0.0,
         tile_lod_mode: TileLodMode::Default,
-        subdivision_granularity: style.get_projection().get_subdivision_granularity(),
+        subdivision_granularity: style.projection().subdivision_granularity(),
     }
 }

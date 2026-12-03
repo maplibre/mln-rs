@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
-# Generates crates/mln_style's style code. Not released.
+# Generates crates/core/style's style code. Not released.
 publish = false
 autotests = false
 
@@ -21,12 +21,10 @@ name = "style-codegen"
 path = "src/main.rs"
 
 [dependencies]
-mln_util.workspace = true
-mln_vec_map.workspace = true
+mln_style.workspace = true
 serde_json.workspace = true
 
-# The C++ repo's `generate.py --check` for plugins, for the style code:
-# fails when crates/mln_style's generated files differ from fresh output.
+# Fails when crates/core/style's generated files differ from fresh output.
 [[test]]
 name = "generated_code_test"
 path = "src/generated_code_test.rs"

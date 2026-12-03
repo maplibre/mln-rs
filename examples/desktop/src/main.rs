@@ -24,7 +24,7 @@
 // see view.rs), --quit-after SECONDS, --gesture-test (scripted input through
 // the view's handlers) and --no-system-fonts: without it, the map falls back
 // to system fonts for the scripts that its glyph PBFs can't shape, for the
-// glyphs its PBFs lack, and for CJK (mln_system_fonts).
+// glyphs its PBFs lack, and for CJK (mln_engine::text::system_fonts).
 
 mod backend;
 mod benchmark;
@@ -49,6 +49,10 @@ mod vulkan_overlay;
 #[cfg(windows)]
 mod win32_window;
 
+use tracing::Level;
+use tracing_subscriber::layer::{Layer as _, SubscriberExt as _};
+use tracing_subscriber::util::SubscriberInitExt as _;
+
 use crate::settings::Settings;
 
 const USAGE: &str = "  mln-desktop {OPTIONS}
@@ -60,9 +64,10 @@ const USAGE: &str = "  mln-desktop {OPTIONS}
       -h, --help                        Display this help menu
       -f, --fullscreen                  Toggle fullscreen
       -b, --benchmark[=path]            Draw a benchmark camera path (street, the
-                                        default, globe, antimeridian, earthquakes,
-                                        terrain or labels) as fast as the window takes
-                                        frames, print their times, quit
+                                        default, overzoom, globe, antimeridian,
+                                        earthquakes, terrain, terrain-3d or labels) as
+                                        fast as the window takes frames, print their
+                                        times, quit
       --laps=[number]                   Laps of the benchmark's path (10; 0: until
                                         the window closes)
       -o, --offline                     Toggle offline
@@ -189,6 +194,14 @@ fn parse_args() -> Result<Args, String> {
 }
 
 fn main() {
+    // The library's and this program's events, and other crates' warnings and
+    // errors. Fails only if the process has a subscriber already.
+    let filter = tracing_subscriber::filter::filter_fn(|metadata| {
+        let floor = if metadata.target().starts_with("mln_") { Level::INFO } else { Level::WARN };
+        *metadata.level() <= floor
+    });
+    let stderr = tracing_subscriber::fmt::layer().with_writer(std::io::stderr).without_time().with_filter(filter);
+    let _ = tracing_subscriber::registry().with(stderr).try_init();
     let args = match parse_args() {
         Ok(args) => args,
         Err(e) => {

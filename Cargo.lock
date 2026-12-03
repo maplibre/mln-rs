@@ -62,6 +62,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
 
 [[package]]
+name = "alloc-stdlib"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1"
+dependencies = [
+ "alloc-no-stdlib",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -233,7 +242,7 @@ dependencies = [
  "regex",
  "rustc-hash 2.1.3",
  "shlex",
- "syn 2.0.119",
+ "syn 3.0.9",
 ]
 
 [[package]]
@@ -295,6 +304,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "blazediff"
+version = "8.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d4129af1adc826f69109113f9b8944f78830930755d40a9860e18aa776386fd7"
+dependencies = [
+ "base64 0.22.1",
+ "blazediff-shared",
+ "napi-build",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "blazediff-shared"
+version = "7.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "90c2a66834502a8c738f746ebbc4d51d202ed6e6666dc1404ec7af15c92d875c"
+dependencies = [
+ "bytemuck",
+ "cc",
+ "cmake",
+ "pkg-config",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -346,12 +380,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "brotli"
+version = "9.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9071f285ed78f04f37d675abaaef5de7689e2f30a216c8dc6795465d81910a13"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
+ "brotli-decompressor",
+]
+
+[[package]]
 name = "brotli-decompressor"
 version = "6.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75c74c9c51b9140663e196b5fb88bc94c334d7a497c8311cb759d8557874747f"
 dependencies = [
  "alloc-no-stdlib",
+ "alloc-stdlib",
 ]
 
 [[package]]
@@ -536,6 +582,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "052af7878466feccda12ba7a6a67d019d712f296809559b47c12c8cc196d3a9a"
 dependencies = [
  "error-code",
+]
+
+[[package]]
+name = "cmake"
+version = "0.1.58"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
+dependencies = [
+ "cc",
 ]
 
 [[package]]
@@ -800,9 +855,9 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "earcut"
-version = "0.4.5"
+version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "88459a2a8e3a514b6e6de38cf3aaa9250a894cb098f74a932db77fcc8341b6d0"
+checksum = "beecb4bee051769371e9fd229b2168782e484bd50fc5f48e9ccce4172a0037d7"
 dependencies = [
  "num-traits",
 ]
@@ -1038,13 +1093,14 @@ checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 
 [[package]]
 name = "fast-mvt"
-version = "0.7.3"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "852aa4708f6b1b09274ac76f91faa312ce7ff736ac458f41cb9ac1f5329c2933"
+checksum = "c22f09443fe017cce60faf6750511b6084eee628e21af9d028c1c389e59d9089"
 dependencies = [
  "buffa",
  "foldhash 0.2.0",
  "geo-types",
+ "hashbrown 0.17.1",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1230,7 +1286,7 @@ dependencies = [
 
 [[package]]
 name = "fsst-rs"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "rustc-hash 2.1.3",
 ]
@@ -1305,7 +1361,6 @@ version = "0.33.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "30eb1fdc57c1e5cfd11826fe0caec4b9dc7901f3758263bb506228d88c8d9e9a"
 dependencies = [
- "earcut",
  "float_next_after 2.0.0",
  "geo-types",
  "geographiclib-rs",
@@ -1433,6 +1488,9 @@ name = "glam"
 version = "0.34.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
+dependencies = [
+ "approx",
+]
 
 [[package]]
 name = "glifo"
@@ -1655,18 +1713,18 @@ checksum = "705f81e042b11734af35c701c7f6b65f8a968a430621fa2c95e72e27f9f8be5c"
 
 [[package]]
 name = "hotpath"
-version = "0.29.2"
+version = "0.32.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b4af2b5ecf2650278fe33b0e49b68c8c484d2306475c127628316dea740cf5c"
+checksum = "c512d9810e0836ad7aae1ecc363a727a20e7d56e1d497433150a354f6ddaccee"
 dependencies = [
  "hotpath-macros",
 ]
 
 [[package]]
 name = "hotpath-macros"
-version = "0.29.2"
+version = "0.32.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08c0a42eb299ebb7ec6b9161489e5bf132603a34ca12cecadb8490937aa0492a"
+checksum = "b1afbcca1689d57e341a886622a751f0893add180871306b99e8061fbe4361be"
 
 [[package]]
 name = "http"
@@ -2314,6 +2372,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "lazy_static"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2349,9 +2413,9 @@ dependencies = [
 
 [[package]]
 name = "libsqlite3-sys"
-version = "0.40.0"
+version = "0.38.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
+checksum = "f1d20bef17f513b9b3004532233187769cd072d790971f4e4da0e346eb6401e8"
 dependencies = [
  "cc",
  "pkg-config",
@@ -2457,71 +2521,39 @@ dependencies = [
 
 [[package]]
 name = "mln-rs"
-version = "0.0.15"
+version = "0.0.22"
 dependencies = [
  "geo-types",
  "geojson",
  "glam",
- "mln-rs-conversion",
+ "mln-rs-builtins",
  "mln-rs-d3d12",
- "mln-rs-expression",
- "mln-rs-feature",
- "mln-rs-frame-pacer",
- "mln-rs-geojson",
- "mln-rs-geometry",
- "mln-rs-gestures",
+ "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-gl",
- "mln-rs-image",
- "mln-rs-map",
- "mln-rs-map-types",
- "mln-rs-math",
  "mln-rs-mtl",
- "mln-rs-polylabel",
- "mln-rs-renderer",
+ "mln-rs-plugin",
  "mln-rs-runtime",
- "mln-rs-sprite",
- "mln-rs-storage",
- "mln-rs-storage-offline",
  "mln-rs-style",
- "mln-rs-style-types",
- "mln-rs-system-fonts",
- "mln-rs-text",
- "mln-rs-tile",
- "mln-rs-tile-id",
- "mln-rs-util",
- "mln-rs-vec-map",
  "mln-rs-vulkan",
- "mln-rs-web-host",
  "mln-rs-webgpu",
 ]
 
 [[package]]
 name = "mln-rs-bench"
-version = "0.0.15"
+version = "0.0.22"
 dependencies = [
+ "approx",
  "libc",
  "mln-rs-bench-workload",
- "mln-rs-conversion",
+ "mln-rs-builtins",
  "mln-rs-d3d12",
- "mln-rs-expression",
- "mln-rs-feature",
+ "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-gl",
- "mln-rs-headless",
- "mln-rs-image",
- "mln-rs-map",
  "mln-rs-mtl",
- "mln-rs-renderer",
  "mln-rs-runtime",
- "mln-rs-sprite",
- "mln-rs-storage",
  "mln-rs-style",
- "mln-rs-style-types",
- "mln-rs-text",
- "mln-rs-tile",
- "mln-rs-tile-id",
- "mln-rs-util",
  "mln-rs-vulkan",
  "mln-rs-webgpu",
  "parking_lot",
@@ -2531,13 +2563,15 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "tracing",
+ "tracing-subscriber",
  "wgpu",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "mln-rs-bench-snapshot"
-version = "0.0.15"
+version = "0.0.22"
 dependencies = [
  "mlt-core",
  "pmtiles",
@@ -2548,51 +2582,81 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-bench-workload"
-version = "0.0.15"
+version = "0.0.22"
 dependencies = [
- "mln-rs-map",
- "mln-rs-util",
+ "mln-rs-engine",
+ "mln-rs-style",
  "serde",
  "serde_json",
  "sha2",
 ]
 
 [[package]]
-name = "mln-rs-c"
-version = "0.0.15"
+name = "mln-rs-binary-size"
+version = "0.0.22"
 dependencies = [
+ "brotli",
+ "flate2",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "wasmparser",
+]
+
+[[package]]
+name = "mln-rs-builtins"
+version = "0.0.22"
+dependencies = [
+ "approx",
+ "bytemuck",
+ "earcut",
+ "etagere",
+ "geo-index",
+ "geo-types",
+ "geojson",
+ "glam",
+ "js-sys",
+ "mln-rs-engine",
+ "mln-rs-gfx",
+ "mln-rs-style",
+ "mln-rs-webgpu",
+ "mln-rs-wire",
+ "mlt-core",
+ "parking_lot",
+ "serde_json",
+ "smallvec",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "mln-rs-c"
+version = "0.0.22"
+dependencies = [
+ "approx",
  "geo-types",
  "geojson",
  "glam",
  "js-sys",
  "libc",
- "mln-rs-conversion",
+ "mln-rs-builtins",
  "mln-rs-d3d12",
- "mln-rs-expression",
- "mln-rs-feature",
- "mln-rs-frame-pacer",
- "mln-rs-gestures",
+ "mln-rs-engine",
+ "mln-rs-gfx",
  "mln-rs-gl",
- "mln-rs-map",
- "mln-rs-map-types",
+ "mln-rs-location-puck",
  "mln-rs-mtl",
- "mln-rs-renderer",
  "mln-rs-runtime",
- "mln-rs-storage",
  "mln-rs-style",
- "mln-rs-style-types",
- "mln-rs-system-fonts",
- "mln-rs-text",
- "mln-rs-tile-id",
- "mln-rs-util",
- "mln-rs-vec-map",
  "mln-rs-vulkan",
- "mln-rs-web-host",
  "objc2 0.6.5",
  "parking_lot",
  "raw-window-handle",
  "serde_json",
  "thiserror 2.0.21",
+ "tracing",
+ "tracing-log",
  "wasm-bindgen",
  "web-sys",
  "windows-sys 0.61.2",
@@ -2601,7 +2665,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-c-abi-gen"
-version = "0.0.15"
+version = "0.0.22"
 dependencies = [
  "bindgen",
  "prettyplease",
@@ -2612,7 +2676,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-c-abi-test"
-version = "0.0.15"
+version = "0.0.22"
 dependencies = [
  "regex",
  "tempfile",
@@ -2620,34 +2684,32 @@ dependencies = [
 ]
 
 [[package]]
-name = "mln-rs-conversion"
-version = "0.0.15"
-dependencies = [
- "foldhash 0.2.0",
- "geojson",
- "mln-rs-feature",
- "serde",
- "serde_json",
- "serde_json_borrow",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "mln-rs-d3d12"
-version = "0.0.15"
+version = "0.0.22"
 dependencies = [
  "gpu-allocator",
+ "mln-rs-builtins",
+ "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-glsl",
- "mln-rs-util",
  "naga",
  "parking_lot",
+ "tracing",
  "windows",
 ]
 
 [[package]]
+name = "mln-rs-debug-overlays"
+version = "0.0.22"
+dependencies = [
+ "bytemuck",
+ "mln-rs-plugin",
+ "mln-rs-render-test",
+]
+
+[[package]]
 name = "mln-rs-desktop"
-version = "0.0.15"
+version = "0.0.22"
 dependencies = [
  "ash",
  "egui",
@@ -2657,18 +2719,13 @@ dependencies = [
  "egui_glow",
  "mln-rs-bench-workload",
  "mln-rs-d3d12",
- "mln-rs-frame-pacer",
- "mln-rs-gestures",
+ "mln-rs-engine",
+ "mln-rs-example-common",
  "mln-rs-gfx",
  "mln-rs-gl",
- "mln-rs-image",
- "mln-rs-map",
- "mln-rs-math",
  "mln-rs-mtl",
- "mln-rs-renderer",
  "mln-rs-runtime",
- "mln-rs-storage",
- "mln-rs-util",
+ "mln-rs-style",
  "mln-rs-vulkan",
  "mln-rs-webgpu",
  "objc2 0.6.5",
@@ -2679,16 +2736,313 @@ dependencies = [
  "parking_lot",
  "raw-window-metal",
  "serde_json",
+ "tracing",
+ "tracing-subscriber",
  "wgpu",
  "winit",
 ]
 
 [[package]]
-name = "mln-rs-expression"
-version = "0.0.15"
+name = "mln-rs-engine"
+version = "0.0.22"
 dependencies = [
+ "ab_glyph_rasterizer",
+ "approx",
+ "block2 0.6.2",
+ "buffa",
+ "bytemuck",
+ "bytes",
+ "etagere",
+ "fast-mvt",
+ "flate2",
+ "geo-index",
+ "geo-types",
+ "geojson",
+ "glam",
+ "harfrust 0.15.0",
+ "httpdate",
+ "httpmock",
+ "i_overlay",
+ "image-webp",
+ "jni",
+ "js-sys",
+ "libloading",
+ "memmap2",
+ "mln-rs-gfx",
+ "mln-rs-plugin",
+ "mln-rs-style",
+ "mln-rs-wire",
+ "mlt-core",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-core-text",
+ "objc2-foundation 0.3.2",
+ "parking_lot",
+ "percent-encoding",
+ "pmtiles",
+ "png 0.18.1",
+ "proptest",
+ "rusqlite",
+ "rustls",
+ "serde_json",
+ "skrifa 0.49.0",
+ "smallvec",
+ "sys-locale",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-bidi",
+ "unicode-linebreak",
+ "unicode-properties",
+ "ureq",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "windows",
+ "windows-core",
+ "wuff",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "mln-rs-example-common"
+version = "0.0.22"
+dependencies = [
+ "mln-rs-engine",
+ "mln-rs-runtime",
+ "mln-rs-style",
+ "serde_json",
+ "serde_json_borrow",
+]
+
+[[package]]
+name = "mln-rs-example-custom-layer"
+version = "0.0.22"
+dependencies = [
+ "mln-rs",
+ "mln-rs-ngon",
+]
+
+[[package]]
+name = "mln-rs-expression-test"
+version = "0.0.22"
+dependencies = [
+ "geo-types",
+ "geojson",
+ "mln-rs-style",
+ "serde_json",
+]
+
+[[package]]
+name = "mln-rs-gfx"
+version = "0.0.22"
+dependencies = [
+ "bytemuck",
+ "foldhash 0.2.0",
+ "js-sys",
+ "raw-window-handle",
+ "slotmap",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "mln-rs-gl"
+version = "0.0.22"
+dependencies = [
+ "bytemuck",
+ "glow",
+ "js-sys",
+ "khronos-egl",
+ "libc",
+ "libloading",
+ "mln-rs-builtins",
+ "mln-rs-engine",
+ "mln-rs-gfx",
+ "parking_lot",
+ "raw-window-handle",
+ "tempfile",
+ "tracing",
+ "wasm-bindgen",
+ "web-sys",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "mln-rs-glsl"
+version = "0.0.22"
+dependencies = [
+ "mln-rs-builtins",
+ "mln-rs-engine",
+ "mln-rs-gfx",
+ "naga",
+]
+
+[[package]]
+name = "mln-rs-image-diff"
+version = "0.0.22"
+dependencies = [
+ "blazediff",
+]
+
+[[package]]
+name = "mln-rs-image-process"
+version = "0.0.22"
+dependencies = [
+ "approx",
+ "bytemuck",
+ "mln-rs-builtins",
+ "mln-rs-engine",
+ "mln-rs-gfx",
+ "mln-rs-render-test",
+ "mln-rs-runtime",
+ "mln-rs-style",
+ "parking_lot",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "mln-rs-location-puck"
+version = "0.0.22"
+dependencies = [
+ "approx",
+ "bytemuck",
+ "glam",
+ "mln-rs-builtins",
+ "mln-rs-engine",
+ "mln-rs-plugin",
+ "mln-rs-render-test",
+ "mln-rs-runtime",
+ "mln-rs-style",
+ "serde_json",
+]
+
+[[package]]
+name = "mln-rs-mtl"
+version = "0.0.22"
+dependencies = [
+ "block2 0.6.2",
+ "mln-rs-builtins",
+ "mln-rs-engine",
+ "mln-rs-gfx",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-io-surface",
+ "objc2-metal 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "parking_lot",
+ "raw-window-metal",
+ "tracing",
+]
+
+[[package]]
+name = "mln-rs-ngon"
+version = "0.0.22"
+dependencies = [
+ "approx",
+ "bytemuck",
+ "glam",
+ "mln-rs-plugin",
+ "mln-rs-render-test",
+]
+
+[[package]]
+name = "mln-rs-plugin"
+version = "0.0.22"
+
+[[package]]
+name = "mln-rs-plugin-c"
+version = "0.0.22"
+dependencies = [
+ "bytemuck",
+ "mln-rs-c",
+ "mln-rs-debug-overlays",
+ "mln-rs-location-puck",
+ "mln-rs-ngon",
+ "mln-rs-plugin",
+ "mln-rs-render-test",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "mln-rs-render-test"
+version = "0.0.22"
+dependencies = [
+ "approx",
+ "geojson",
+ "mln-rs-builtins",
+ "mln-rs-debug-overlays",
+ "mln-rs-engine",
+ "mln-rs-gfx",
+ "mln-rs-image-diff",
+ "mln-rs-runtime",
+ "mln-rs-style",
+ "mln-rs-wire",
+ "parking_lot",
+ "percent-encoding",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "mln-rs-runtime"
+version = "0.0.22"
+dependencies = [
+ "approx",
+ "geo-types",
+ "geojson",
+ "glam",
+ "glow",
+ "httpmock",
+ "js-sys",
+ "khronos-egl",
+ "libc",
+ "mln-rs-builtins",
+ "mln-rs-d3d12",
+ "mln-rs-engine",
+ "mln-rs-gfx",
+ "mln-rs-gl",
+ "mln-rs-image-diff",
+ "mln-rs-mtl",
+ "mln-rs-style",
+ "mln-rs-vulkan",
+ "mln-rs-webgpu",
+ "mln-rs-wire",
+ "naga",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "parking_lot",
+ "pollster",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+ "windows",
+ "winit",
+]
+
+[[package]]
+name = "mln-rs-style"
+version = "0.0.22"
+dependencies = [
+ "approx",
  "cheap-ruler",
  "fixed_decimal",
+ "foldhash 0.2.0",
  "geo-types",
  "geojson",
  "icu_collator",
@@ -2699,684 +3053,73 @@ dependencies = [
  "icu_provider",
  "jni",
  "js-sys",
- "mln-rs-conversion",
- "mln-rs-feature",
- "mln-rs-geometry",
- "mln-rs-math",
- "mln-rs-style-types",
- "mln-rs-text",
- "mln-rs-tile",
- "mln-rs-tile-id",
- "mln-rs-util",
- "mln-rs-vec-map",
+ "libc",
  "mln-rs-wire",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "parking_lot",
  "serde",
  "serde_json",
+ "serde_json_borrow",
  "smallvec",
  "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-properties",
  "wasm-bindgen",
+ "web-time",
  "writeable",
 ]
 
 [[package]]
-name = "mln-rs-expression-test"
-version = "0.0.15"
-dependencies = [
- "geo-types",
- "geojson",
- "mln-rs-conversion",
- "mln-rs-expression",
- "mln-rs-feature",
- "mln-rs-style",
- "mln-rs-tile-id",
- "mln-rs-util",
- "mln-rs-vec-map",
- "serde_json",
-]
-
-[[package]]
-name = "mln-rs-feature"
-version = "0.0.15"
-dependencies = [
- "geo-types",
- "geojson",
- "mln-rs-vec-map",
- "mln-rs-wire",
- "serde_json",
-]
-
-[[package]]
-name = "mln-rs-frame-pacer"
-version = "0.0.15"
-dependencies = [
- "libc",
- "mln-rs-util",
- "objc2 0.6.5",
- "objc2-core-foundation",
- "objc2-foundation 0.3.2",
- "objc2-quartz-core 0.3.2",
- "parking_lot",
-]
-
-[[package]]
-name = "mln-rs-geojson"
-version = "0.0.15"
-dependencies = [
- "foldhash 0.2.0",
- "geo-index",
- "geo-types",
- "geojson",
- "mln-rs-feature",
- "parking_lot",
- "serde_json",
- "smallvec",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "mln-rs-geometry"
-version = "0.0.15"
-dependencies = [
- "geo-types",
- "mln-rs-wire",
-]
-
-[[package]]
-name = "mln-rs-gestures"
-version = "0.0.15"
-dependencies = [
- "mln-rs-map",
- "mln-rs-style-types",
- "mln-rs-util",
- "parking_lot",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "mln-rs-gfx"
-version = "0.0.15"
-dependencies = [
- "bytemuck",
- "mln-rs-util",
- "mln-rs-vec-map",
- "mln-rs-wire",
- "raw-window-handle",
- "slotmap",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "mln-rs-gl"
-version = "0.0.15"
-dependencies = [
- "bytemuck",
- "glow",
- "js-sys",
- "khronos-egl",
- "libc",
- "libloading",
- "mln-rs-gfx",
- "mln-rs-tile-id",
- "mln-rs-util",
- "parking_lot",
- "raw-window-handle",
- "wasm-bindgen",
- "web-sys",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "mln-rs-glsl"
-version = "0.0.15"
-dependencies = [
- "mln-rs-gfx",
- "naga",
-]
-
-[[package]]
-name = "mln-rs-headless"
-version = "0.0.15"
-dependencies = [
- "geo-types",
- "geojson",
- "glam",
- "glow",
- "httpmock",
- "khronos-egl",
- "mln-rs-d3d12",
- "mln-rs-expression",
- "mln-rs-feature",
- "mln-rs-gfx",
- "mln-rs-gl",
- "mln-rs-image",
- "mln-rs-map",
- "mln-rs-map-types",
- "mln-rs-math",
- "mln-rs-mtl",
- "mln-rs-pixelmatch",
- "mln-rs-renderer",
- "mln-rs-runtime",
- "mln-rs-storage",
- "mln-rs-style",
- "mln-rs-style-types",
- "mln-rs-test-server",
- "mln-rs-text",
- "mln-rs-tile-id",
- "mln-rs-util",
- "mln-rs-vulkan",
- "mln-rs-webgpu",
- "naga",
- "objc2 0.6.5",
- "objc2-foundation 0.3.2",
- "objc2-metal 0.3.2",
- "parking_lot",
- "serde_json",
- "wgpu",
-]
-
-[[package]]
-name = "mln-rs-image"
-version = "0.0.15"
-dependencies = [
- "flate2",
- "image-webp",
- "js-sys",
- "mln-rs-util",
- "png 0.18.1",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "zune-jpeg",
-]
-
-[[package]]
-name = "mln-rs-map"
-version = "0.0.15"
-dependencies = [
- "geo-types",
- "geojson",
- "glam",
- "mln-rs-feature",
- "mln-rs-geometry",
- "mln-rs-map-types",
- "mln-rs-math",
- "mln-rs-renderer",
- "mln-rs-sprite",
- "mln-rs-storage",
- "mln-rs-style",
- "mln-rs-style-types",
- "mln-rs-text",
- "mln-rs-tile-id",
- "mln-rs-util",
- "parking_lot",
- "serde_json",
-]
-
-[[package]]
-name = "mln-rs-map-types"
-version = "0.0.15"
-dependencies = [
- "glam",
- "mln-rs-geometry",
- "mln-rs-math",
- "mln-rs-style-types",
- "mln-rs-tile-id",
- "mln-rs-util",
- "mln-rs-wire",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "mln-rs-math"
-version = "0.0.15"
-
-[[package]]
-name = "mln-rs-mtl"
-version = "0.0.15"
-dependencies = [
- "block2 0.6.2",
- "bytemuck",
- "mln-rs-gfx",
- "mln-rs-tile-id",
- "mln-rs-util",
- "objc2 0.6.5",
- "objc2-core-foundation",
- "objc2-foundation 0.3.2",
- "objc2-io-surface",
- "objc2-metal 0.3.2",
- "objc2-quartz-core 0.3.2",
- "parking_lot",
- "raw-window-metal",
-]
-
-[[package]]
-name = "mln-rs-pixelmatch"
-version = "0.0.15"
-
-[[package]]
-name = "mln-rs-polylabel"
-version = "0.0.15"
-dependencies = [
- "mln-rs-geometry",
- "serde_json",
-]
-
-[[package]]
-name = "mln-rs-ratchet"
-version = "0.0.15"
-dependencies = [
- "regex",
- "toml_edit",
-]
-
-[[package]]
-name = "mln-rs-render-test"
-version = "0.0.15"
-dependencies = [
- "fastrand",
- "geojson",
- "mln-rs-conversion",
- "mln-rs-expression",
- "mln-rs-feature",
- "mln-rs-geometry",
- "mln-rs-gfx",
- "mln-rs-headless",
- "mln-rs-image",
- "mln-rs-map",
- "mln-rs-map-types",
- "mln-rs-math",
- "mln-rs-pixelmatch",
- "mln-rs-renderer",
- "mln-rs-storage",
- "mln-rs-style",
- "mln-rs-util",
- "mln-rs-wire",
- "parking_lot",
- "regex",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "mln-rs-renderer"
-version = "0.0.15"
-dependencies = [
- "bytemuck",
- "earcut",
- "etagere",
- "geo-index",
- "geo-types",
- "geojson",
- "glam",
- "mln-rs-conversion",
- "mln-rs-expression",
- "mln-rs-feature",
- "mln-rs-geometry",
- "mln-rs-gfx",
- "mln-rs-image",
- "mln-rs-map",
- "mln-rs-map-types",
- "mln-rs-math",
- "mln-rs-pixelmatch",
- "mln-rs-polylabel",
- "mln-rs-sprite",
- "mln-rs-storage",
- "mln-rs-style",
- "mln-rs-style-types",
- "mln-rs-text",
- "mln-rs-tile",
- "mln-rs-tile-id",
- "mln-rs-util",
- "mln-rs-vec-map",
- "mln-rs-webgpu",
- "mln-rs-wire",
- "mlt-core",
- "parking_lot",
- "proptest",
- "serde_json",
- "smallvec",
-]
-
-[[package]]
-name = "mln-rs-runtime"
-version = "0.0.15"
-dependencies = [
- "geo-types",
- "geojson",
- "glam",
- "glow",
- "httpmock",
- "js-sys",
- "khronos-egl",
- "libc",
- "mln-rs-conversion",
- "mln-rs-d3d12",
- "mln-rs-feature",
- "mln-rs-frame-pacer",
- "mln-rs-gestures",
- "mln-rs-gfx",
- "mln-rs-gl",
- "mln-rs-map",
- "mln-rs-math",
- "mln-rs-mtl",
- "mln-rs-renderer",
- "mln-rs-storage",
- "mln-rs-storage-offline",
- "mln-rs-style",
- "mln-rs-style-types",
- "mln-rs-system-fonts",
- "mln-rs-text",
- "mln-rs-tile-id",
- "mln-rs-util",
- "mln-rs-vulkan",
- "mln-rs-web-host",
- "mln-rs-webgpu",
- "parking_lot",
- "pollster",
- "serde_json",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "wgpu",
- "windows",
- "winit",
-]
-
-[[package]]
-name = "mln-rs-sprite"
-version = "0.0.15"
-dependencies = [
- "mln-rs-geometry",
- "mln-rs-image",
- "mln-rs-storage",
- "mln-rs-style-types",
- "mln-rs-util",
- "parking_lot",
- "serde_json",
-]
-
-[[package]]
-name = "mln-rs-storage"
-version = "0.0.15"
-dependencies = [
- "block2 0.6.2",
- "bytes",
- "geo-types",
- "geojson",
- "httpmock",
- "jni",
- "js-sys",
- "mln-rs-feature",
- "mln-rs-headless",
- "mln-rs-map",
- "mln-rs-test-server",
- "mln-rs-util",
- "mln-rs-vec-map",
- "objc2 0.6.5",
- "objc2-foundation 0.3.2",
- "parking_lot",
- "percent-encoding",
- "pmtiles",
- "rusqlite",
- "rustls",
- "serde_json",
- "thiserror 2.0.21",
- "ureq",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
-]
-
-[[package]]
-name = "mln-rs-storage-offline"
-version = "0.0.15"
-dependencies = [
- "httpmock",
- "mln-rs-feature",
- "mln-rs-headless",
- "mln-rs-map",
- "mln-rs-renderer",
- "mln-rs-storage",
- "mln-rs-style",
- "mln-rs-style-types",
- "mln-rs-text",
- "mln-rs-tile-id",
- "mln-rs-util",
- "mln-rs-vec-map",
- "parking_lot",
- "tempfile",
-]
-
-[[package]]
-name = "mln-rs-style"
-version = "0.0.15"
-dependencies = [
- "geo-types",
- "geojson",
- "mln-rs-conversion",
- "mln-rs-expression",
- "mln-rs-feature",
- "mln-rs-geojson",
- "mln-rs-image",
- "mln-rs-map-types",
- "mln-rs-math",
- "mln-rs-storage",
- "mln-rs-style-types",
- "mln-rs-text",
- "mln-rs-tile",
- "mln-rs-tile-id",
- "mln-rs-util",
- "mln-rs-vec-map",
- "mln-rs-wire",
- "parking_lot",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "mln-rs-style-codegen"
-version = "0.0.15"
+version = "0.0.22"
 dependencies = [
- "mln-rs-util",
- "mln-rs-vec-map",
+ "mln-rs-style",
  "serde_json",
-]
-
-[[package]]
-name = "mln-rs-style-types"
-version = "0.0.15"
-dependencies = [
- "mln-rs-feature",
- "mln-rs-math",
- "mln-rs-util",
- "mln-rs-vec-map",
- "mln-rs-wire",
-]
-
-[[package]]
-name = "mln-rs-system-fonts"
-version = "0.0.15"
-dependencies = [
- "jni",
- "libloading",
- "memmap2",
- "mln-rs-text",
- "mln-rs-util",
- "objc2-core-foundation",
- "objc2-core-text",
- "parking_lot",
- "skrifa 0.49.0",
- "sys-locale",
- "tempfile",
- "windows",
- "windows-core",
-]
-
-[[package]]
-name = "mln-rs-test-server"
-version = "0.0.15"
-dependencies = [
- "httpmock",
- "mln-rs-util",
-]
-
-[[package]]
-name = "mln-rs-text"
-version = "0.0.15"
-dependencies = [
- "ab_glyph_rasterizer",
- "buffa",
- "flate2",
- "glam",
- "harfrust 0.15.0",
- "js-sys",
- "mln-rs-math",
- "mln-rs-style-types",
- "mln-rs-util",
- "mln-rs-vec-map",
- "mln-rs-wire",
- "parking_lot",
- "skrifa 0.49.0",
- "thiserror 2.0.21",
- "unicode-bidi",
- "unicode-linebreak",
- "unicode-properties",
- "wasm-bindgen",
- "web-sys",
- "wuff",
-]
-
-[[package]]
-name = "mln-rs-tile"
-version = "0.0.15"
-dependencies = [
- "fast-mvt",
- "geo-types",
- "i_overlay",
- "mln-rs-feature",
- "mln-rs-geometry",
- "mln-rs-math",
- "mln-rs-tile-id",
- "mln-rs-util",
- "mln-rs-wire",
- "mlt-core",
- "parking_lot",
- "proptest",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "mln-rs-tile-id"
-version = "0.0.15"
-dependencies = [
- "mln-rs-feature",
- "mln-rs-geometry",
- "mln-rs-math",
- "mln-rs-util",
- "mln-rs-wire",
 ]
 
 [[package]]
 name = "mln-rs-unicode-tables"
-version = "0.0.15"
+version = "0.0.22"
 dependencies = [
  "unicode-bidi",
 ]
 
 [[package]]
-name = "mln-rs-util"
-version = "0.0.15"
-dependencies = [
- "bytemuck",
- "flate2",
- "foldhash 0.2.0",
- "geo-types",
- "glam",
- "httpdate",
- "js-sys",
- "mln-rs-conversion",
- "mln-rs-expression",
- "mln-rs-feature",
- "mln-rs-geometry",
- "mln-rs-math",
- "mln-rs-style",
- "mln-rs-style-types",
- "mln-rs-tile-id",
- "mln-rs-wire",
- "parking_lot",
- "serde_json",
- "thiserror 2.0.21",
- "unicode-properties",
- "web-time",
-]
-
-[[package]]
-name = "mln-rs-vec-map"
-version = "0.0.15"
-dependencies = [
- "mln-rs-wire",
-]
-
-[[package]]
 name = "mln-rs-vulkan"
-version = "0.0.15"
+version = "0.0.22"
 dependencies = [
  "ash",
  "bytemuck",
  "gpu-allocator",
  "libc",
+ "mln-rs-builtins",
+ "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-glsl",
- "mln-rs-tile-id",
- "mln-rs-util",
  "naga",
  "parking_lot",
+ "tracing",
  "windows",
 ]
 
 [[package]]
-name = "mln-rs-wasm-size"
-version = "0.0.15"
-dependencies = [
- "serde_json",
- "wasmparser",
-]
-
-[[package]]
 name = "mln-rs-web"
-version = "0.0.15"
+version = "0.0.22"
 dependencies = [
  "js-sys",
- "mln-rs-gestures",
+ "mln-rs-builtins",
+ "mln-rs-engine",
+ "mln-rs-example-common",
  "mln-rs-gfx",
  "mln-rs-gl",
- "mln-rs-map",
  "mln-rs-runtime",
- "mln-rs-storage",
- "mln-rs-util",
- "mln-rs-web-host",
+ "mln-rs-style",
  "mln-rs-webgpu",
  "parking_lot",
- "serde_json",
- "serde_json_borrow",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
-]
-
-[[package]]
-name = "mln-rs-web-host"
-version = "0.0.15"
-dependencies = [
- "js-sys",
- "mln-rs-renderer",
- "mln-rs-text",
- "mln-rs-util",
- "parking_lot",
+ "tracing",
+ "tracing-log",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -3384,39 +3127,47 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-web-shaper"
-version = "0.0.15"
+version = "0.0.22"
 dependencies = [
  "js-sys",
- "mln-rs-text",
+ "mln-rs-engine",
  "wasm-bindgen",
 ]
 
 [[package]]
 name = "mln-rs-webgpu"
-version = "0.0.15"
+version = "0.0.22"
 dependencies = [
+ "js-sys",
+ "mln-rs-builtins",
+ "mln-rs-engine",
  "mln-rs-gfx",
- "mln-rs-util",
- "mln-rs-vec-map",
+ "mln-rs-style",
  "parking_lot",
  "pollster",
+ "tracing",
+ "web-time",
  "wgpu",
 ]
 
 [[package]]
 name = "mln-rs-wire"
-version = "0.0.15"
+version = "0.0.22"
 dependencies = [
+ "bytemuck",
+ "foldhash 0.2.0",
  "geo-types",
  "glam",
+ "js-sys",
  "mln-rs-wire-derive",
  "parking_lot",
 ]
 
 [[package]]
 name = "mln-rs-wire-derive"
-version = "0.0.15"
+version = "0.0.22"
 dependencies = [
+ "proc-macro-crate",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -3424,14 +3175,15 @@ dependencies = [
 
 [[package]]
 name = "mlt-core"
-version = "0.22.1"
+version = "0.24.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82b52f949e09b007dd7ab2f4033c63dc8cbe5b80a1c9402711a42b135d985f22"
+checksum = "f92c59ea9e0120fc5d9c7b0b075e0b1eb178e01bebb5c73881ce77cc3c4e097d"
 dependencies = [
  "bitvec",
  "bytemuck",
  "compact_str",
  "derive-debug",
+ "earcut",
  "enum_dispatch",
  "fast-mvt",
  "fastpfor",
@@ -3504,6 +3256,12 @@ dependencies = [
  "rustc-hash 1.1.0",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "napi-build"
+version = "2.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "adb4c45ca811160461dba7eccc68b66702ddb5c9f30afb16007caac3c0eb6e2a"
 
 [[package]]
 name = "native-tls"
@@ -4583,10 +4341,11 @@ checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
 
 [[package]]
 name = "rsqlite-vfs"
-version = "0.2.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7"
+checksum = "c51c9ae4df8a7fba42103df5c621fa3c37eccf3a3c650879e90fc48b11cc192c"
 dependencies = [
+ "hashbrown 0.16.1",
  "thiserror 2.0.21",
 ]
 
@@ -4665,9 +4424,9 @@ dependencies = [
 
 [[package]]
 name = "rusqlite"
-version = "0.42.0"
+version = "0.40.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a4edff0039f148731aee2fd80f76dbfeb12d204ab3d1c544838d34e02151049b"
+checksum = "23f2a97da3e3873c73cb2a2e71b35c40ff95e0b1eefa8d72d8499a6928c3b5b3"
 dependencies = [
  "bitflags 2.13.2",
  "fallible-iterator",
@@ -4986,6 +4745,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sharded-slab"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
+dependencies = [
+ "lazy_static",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5160,12 +4928,14 @@ dependencies = [
 
 [[package]]
 name = "sqlite-wasm-rs"
-version = "0.6.3"
+version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
+checksum = "dc3efc0da82635d7e1ced0053bbbfa8c7ab9645d0bf36ceb4f7127bb85315d75"
 dependencies = [
  "cc",
+ "js-sys",
  "rsqlite-vfs",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -5292,7 +5062,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
@@ -5345,6 +5115,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "thread_local"
+version = "1.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ad99c4c6d32803332c548b1af0540b357b3f5fc0be8f6c6bfe8b2e6ae784070"
+dependencies = [
+ "cfg-if",
 ]
 
 [[package]]
@@ -5492,6 +5271,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
+ "valuable",
+]
+
+[[package]]
+name = "tracing-log"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee855f1f400bd0e5c02d150ae5de3840039a3f54b025156404e34c23c03f47c3"
+dependencies = [
+ "log",
+ "once_cell",
+ "tracing-core",
+]
+
+[[package]]
+name = "tracing-subscriber"
+version = "0.3.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319"
+dependencies = [
+ "sharded-slab",
+ "thread_local",
+ "tracing-core",
+ "tracing-log",
 ]
 
 [[package]]
@@ -5710,6 +5513,12 @@ name = "uuid"
 version = "1.29.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bed99139f7dac9b5cfe5f17be4d66dc7079a34dee1d74bcc77217119240e267c"
+
+[[package]]
+name = "valuable"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "vcpkg"

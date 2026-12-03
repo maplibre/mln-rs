@@ -1,14 +1,77 @@
-# Rubberstamp (https://github.com/sargunv/rubberstamp) plans which CI units each
-# pull request push needs.
+# Rubberstamp (https://github.com/sargunv/rubberstamp) labels new issues and
+# plans which CI units each pull request push needs.
 version: 1
 context: >-
-  mln-rs is a Rust implementation of MapLibre Native targeting desktop, mobile,
+  mln-rs is a MapLibre map renderer written in Rust, targeting desktop, mobile,
   and the browser. `src/` is the `mln-rs` facade crate, `crates/` holds the
-  workspace libraries (core map/style/renderer crates, per-backend renderers,
-  browser crates, and `mln_c` for the C API), `vendor/` holds ported
-  dependencies, `examples/` holds the desktop and browser apps, `tools/` holds
-  developer and test tooling, and `mise.toml` / `mise-tasks/` define build and
-  test tasks.
+  published Rust libraries (`core/`, `backends/`, `plugin-sdk/`, and
+  `plugins/`), `ffi/` holds the C API (`c/`), C plugin adapter (`plugin-c/`),
+  runtime (`runtime/`), and browser font-shaper module (`web-shaper/`),
+  `examples/` holds the desktop and browser apps, `tools/` holds developer and
+  test tooling, and `.config/mise/` defines build and test tasks.
+
+labels:
+  context: >-
+    Labels record what an issue is about so maintainers can find related work.
+    Only issues are labeled; pull requests are skipped.
+  groups:
+    kind:
+      min: 1
+      max: 1
+      rules:
+        - if: { is: pr }
+          then: skip
+      labels:
+        bug: >-
+          Broken behavior: a crash, a wrong result, a failing build or CI job, a
+          violated contract, or a regression.
+        feature: >-
+          A new or changed capability for library users, C API consumers,
+          example apps, or maintainers, including new style spec features,
+          targets, or render backends.
+        perf: >-
+          Faster or leaner runtime, fewer draw calls, smaller native or Wasm
+          binaries, or faster builds and CI, without changing behavior.
+        chore: >-
+          Maintenance that adds nothing and fixes nothing: refactoring, cleanup,
+          tests, documentation, formatting, lints, routine dependency updates,
+          and process.
+        research: >-
+          An investigation, design evaluation, or prototype whose outcome is
+          knowledge or a decision rather than shipped code.
+    area:
+      min: 1
+      rules:
+        - if: { is: pr }
+          then: skip
+      labels:
+        "area:*": ~
+        area:style: >-
+          How a map is styled, laid out, and drawn: MapLibre style spec parsing
+          and serialization, expressions, sources and layers, text shaping,
+          terrain, globe and projections, tile cover, and feature queries.
+        area:gpu: >-
+          The graphics layer and backends: `mln_gfx`, WebGPU, Vulkan, Metal,
+          OpenGL/WebGL, D3D12, shader translation, surfaces and swapchains,
+          readback, backend conformance, and GPU error handling.
+        area:api: >-
+          The interfaces callers program against and the map runtime behind
+          them: the `mln-rs` Rust API, `mln_c` C headers and FFI, runtime
+          sessions and frame pacing, gestures, plugins, resource loading, and
+          offline or cache storage.
+        area:tooling: >-
+          Building, checking, and shipping: CI workflows, test harnesses (render
+          tests, expression tests, C ABI tests, device hosts), benchmarks,
+          lints, mise/Nix setup, packaging, releases, and documentation when
+          docs are the subject.
+    dependencies:
+      rules:
+        - if: { is: pr }
+          then: skip
+      labels:
+        dependencies: >-
+          A third-party dependency's version, addition, removal, or upstream
+          tracking is the subject.
 
 # `tools/ci/jobs.json` maps each unit to the CI jobs it runs. A unit's rule
 # applies it unconditionally when a changed file matches, using GitHub Actions
@@ -18,16 +81,13 @@ ci:
   threshold: 0.6
   context: >-
     `lint` and `commits` always run without waiting on the plan; `lint` covers
-    formatting, linters, cross-target clippy, docs, MSRV, C ABI codegen checks,
-    and `tools/ci/` tests. Changes limited to documentation, formatting, or
-    those checks need no units.
+    formatting, linters, Linux x64, `wasm32`, and `i686` clippy, docs, MSRV, C
+    ABI codegen checks, and `tools/ci/` tests. Changes limited to documentation,
+    formatting, or those checks need no units.
 
-    `linux-x64` is the general check for shared Rust code, rendering, and the C
-    library. Another unit matters only when a change reaches what it alone
-    builds or runs: ARM64 Linux or lavapipe packaging for `linux-arm64`, Metal
-    or Apple platform code for `macos`, browser builds or rendered web output
-    for `web`, or Cargo manifests and file additions/deletions/renames for
-    `package`.
+    `linux-x64` is the default check for shared Rust code, rendering, and the C
+    library. Other platform units matter only when a change reaches code,
+    targets, packaging, or CI setup that `linux-x64` does not exercise.
 
     Changing a job's definition in `.github/workflows/ci.yml`,
     `tools/ci/jobs.json`, or `.github/actions/setup-ci-deps/` puts the units
@@ -39,18 +99,16 @@ ci:
     linux-x64:
       covers: >-
         Linux x64 workspace and render tests on WebGPU (lavapipe), backend-only
-        tests on Vulkan (with validation) and OpenGL ES (EGL/llvmpipe), and the
-        native C ABI suite. This is the general correctness check for shared
-        Rust crates, rendering, and the C library. Docs-only, browser-only, or
-        macOS/Windows-only changes do not need it.
+        tests on Vulkan (with validation) and OpenGL ES (EGL/llvmpipe), the
+        native C ABI suite, and the C library linked against glibc 2.17. General
+        correctness check for shared Rust crates, rendering, and the C library.
     linux-arm64:
       covers: >-
         Linux ARM64 workspace and render tests on WebGPU (lavapipe),
         backend-only tests on Vulkan (with validation) and OpenGL ES
-        (EGL/llvmpipe), and the native C ABI suite. Catches ARM64 architecture,
-        alignment/SIMD/char-signedness, and ARM64 Linux packaging or CI issues.
-        Routine architecture-independent changes that `linux-x64` already covers
-        do not need it.
+        (EGL/llvmpipe), the native C ABI suite, and the C library linked against
+        glibc 2.17. Catches ARM64 architecture, alignment/SIMD/char-signedness,
+        and ARM64 Linux packaging or CI issues.
       rules:
         - if:
             files:
@@ -59,14 +117,115 @@ ci:
     macos:
       covers: >-
         macOS ARM64 clippy, workspace and render tests on Metal (with API
-        validation), and backend-only tests on WebGPU (wgpu on Metal). Catches
-        Metal backend, Apple platform, shared GPU/shader abstraction, and macOS
-        CI issues. Platform-independent or Linux-only changes that `linux-x64`
-        already covers do not need it.
+        validation), backend-only tests on WebGPU (wgpu on Metal), Vulkan
+        (MoltenVK with validation), and OpenGL ES (EGL via ANGLE), and the
+        native C ABI suite on Vulkan and OpenGL. Catches Metal backend,
+        MoltenVK/Vulkan and ANGLE/OpenGL portability on macOS, Apple platform,
+        shared GPU/shader abstraction, and macOS CI issues.
       rules:
         - if:
             files:
-              - crates/mln_mtl/**
+              - crates/backends/metal/**
+              - crates/**/src/**/msl.rs
+              - crates/core/builtins/src/conformance.rs
+              - crates/core/builtins/src/conformance/**
+          then: apply
+    android:
+      covers: >-
+        Android cross-target clippy for all four Android ABIs, and workspace and
+        render tests on Vulkan (SwiftShader) on an x86_64 Android emulator.
+        Catches Android platform code, NDK/JNI/AHardwareBuffer integration,
+        Vulkan backend portability, and Android CI setup issues.
+      rules:
+        - if:
+            files:
+              - .config/mise/*.target-android.*
+              - tools/android-test-host/**
+              - tools/ci/boot-android.sh
+          then: apply
+    android-device-farm:
+      covers: >-
+        Builds the Android tests into the test package for AWS Device Farm
+        phones (`mise run device-farm:package android`). Catches breakage in the
+        package's build, Android test host, or phone configuration.
+      rules:
+        - if:
+            files:
+              - .config/device-farm.toml
+              - .config/mise/tasks/device-farm/**
+              - tools/device-farm/*
+              - tools/device-farm/android/**
+              - tools/android-test-host/**
+          then: apply
+    ios:
+      covers: >-
+        Apple mobile/spatial clippy across iOS, iOS Simulator, Mac Catalyst,
+        visionOS, and visionOS Simulator, workspace and render tests on the iOS
+        simulator with Metal API validation, and a check that the C library for
+        iOS devices imports only symbols that the iOS SDK's headers declare.
+        Catches Apple mobile/spatial compilation, Metal backend, non-public
+        Apple API, and `target-apple` CI issues.
+      rules:
+        - if:
+            files:
+              - crates/backends/metal/**
+              - crates/**/src/**/msl.rs
+              - crates/core/builtins/src/conformance.rs
+              - crates/core/builtins/src/conformance/**
+              - .config/mise/*.target-apple.*
+              - .config/mise/tasks/check/ios-symbols
+          then: apply
+    ios-device-farm:
+      covers: >-
+        Builds the iOS tests into the test package and app for AWS Device Farm
+        iPhones (`mise run device-farm:package ios`). Catches breakage in the
+        package's build, iOS test host, or phone configuration.
+      rules:
+        - if:
+            files:
+              - .config/device-farm.toml
+              - .config/mise/tasks/device-farm/**
+              - tools/device-farm/*
+              - tools/device-farm/ios/**
+              - tools/ios-test-host/**
+          then: apply
+    windows-x64:
+      covers: >-
+        Windows x64 clippy, workspace and render tests on Direct3D 12 (WARP with
+        DXC), and backend-only tests on WebGPU, Vulkan (Lavapipe with
+        validation), and OpenGL (WGL/llvmpipe). Catches Direct3D 12, WGL,
+        Windows platform, shared GPU/shader abstraction, and Windows CI issues.
+      rules:
+        - if:
+            files:
+              - crates/backends/d3d12/**
+              - crates/core/builtins/src/conformance.rs
+              - crates/core/builtins/src/conformance/**
+              - .github/actions/setup-windows-*/**
+          then: apply
+    freebsd:
+      covers: >-
+        FreeBSD x64 cross-target clippy and workspace and render tests on Vulkan
+        (with validation) in a FreeBSD virtual machine. Catches FreeBSD
+        platform, Unix/BSD portability, Zig cross-linking, and FreeBSD CI
+        issues.
+      rules:
+        - if:
+            files:
+              - .config/mise/*.target-freebsd.*
+              - tools/ci/boot-freebsd.sh
+              - tools/zig-cc.sh
+          then: apply
+    ohos:
+      covers: >-
+        OpenHarmony cross-target clippy (aarch64, armv7, x86_64) and workspace
+        and render tests on the x86_64 OpenHarmony emulator with the OpenGL ES
+        backend. Catches OpenHarmony/HarmonyOS platform, native window/VSync,
+        OpenGL ES/EGL, and `target-ohos` CI issues.
+      rules:
+        - if:
+            files:
+              - .config/mise/*.target-ohos.*
           then: apply
     web:
       covers: >-
@@ -74,12 +233,14 @@ ci:
         against native renders, the C library's browser packages, TypeScript
         typechecking, and web unit tests. Catches wasm32, browser rendering,
         JS/TS integration, and shared map or renderer changes visible in the
-        browser. Native-only backends, native C ABI tests, desktop-only code, or
-        docs-only changes do not need it.
+        browser.
       rules:
         - if:
             files:
-              - crates/mln_web_*/**
+              - crates/backends/webgpu/**
+              - ffi/web-shaper/**
+              - ffi/c/web-package/**
+              - ffi/c/web-check/**
               - examples/web/**
           then: apply
     package:
@@ -96,3 +257,46 @@ ci:
               - Cargo.lock
               - "**/Cargo.toml"
           then: apply
+    bench:
+      covers: >-
+        Runs `mln-bench` on Linux x64 (WebGPU on lavapipe) and reports
+        deterministic count changes against `main`.
+      rules:
+        - if:
+            files:
+              - tools/bench/**
+              - crates/**/src/bench.rs
+              - ffi/*/src/bench.rs
+          then: apply
+        - if:
+            ask:
+              question:
+                Does this pull request aim to improve runtime performance?
+              threshold: 0.65
+          then: apply
+        - if:
+            ask:
+              question: Does this pull request aim to reduce memory usage?
+              threshold: 0.65
+          then: apply
+        - if:
+            ask:
+              question: Does this diff change the work done per rendered frame?
+              threshold: 0.7
+          unless:
+            ask:
+              question:
+                Are the runtime changes limited to cold paths that rarely run?
+              threshold: 0.5
+          then: apply
+        - if:
+            ask:
+              question: Does this diff change the work done per loaded tile?
+              threshold: 0.7
+          unless:
+            ask:
+              question:
+                Are the runtime changes limited to cold paths that rarely run?
+              threshold: 0.5
+          then: apply
+      otherwise: skip

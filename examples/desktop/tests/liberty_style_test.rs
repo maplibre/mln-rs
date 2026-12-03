@@ -1,14 +1,16 @@
-// Loads OpenFreeMap Liberty (main.cpp's default style) over HTTPS through
+// Loads OpenFreeMap Liberty (the app's default style) over HTTPS through
 // the path mln-desktop uses: a runtime's map, whose resource loader goes
 // through the online file source to the platform's HTTP transport, and the
 // style's parser. Then the projections the controls offer, and the
-// picker's Satellite 3D, which adds Mapterhorn's terrain to VersaTiles'
-// Satellite. Needs network access.
+// picker's Satellite 3D and Liberty 3D, which add Mapterhorn's terrain to
+// VersaTiles' Satellite and to Liberty. Needs network access.
 
-use std::time::{Duration, Instant};
+use std::sync::mpsc;
 
-use mln_runtime::{Completion, MapOptions, Runtime, RuntimeOptions};
-use mln_util::size::Size;
+use mln_engine::map::MapEvent;
+use mln_example_common::style::TERRAIN_SOURCE;
+use mln_runtime::{Completion, MapOptions, Runtime, RuntimeEventKind, RuntimeOptions};
+use mln_style::size::Size;
 
 // The app's styles and the edits it makes to them (src/styles.rs).
 #[path = "../src/styles.rs"]
@@ -19,7 +21,7 @@ const LIBERTY: &str = "https://tiles.openfreemap.org/styles/liberty";
 fn map() -> (Runtime, mln_runtime::Map) {
     let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
     let options = MapOptions {
-        map: mln_map::MapOptions { size: Size::new(256, 256), pixel_ratio: 1.0, ..Default::default() },
+        map: mln_engine::map::MapOptions { size: Size::new(256, 256), pixel_ratio: 1.0, ..Default::default() },
         ..Default::default()
     };
     let (map, created) = runtime.create_map(options).unwrap();
@@ -84,7 +86,17 @@ fn satellite_3d_adds_mapterhorn_terrain_to_satellite() {
     let terrain = satellite_3d.terrain.unwrap();
     assert_eq!(None, terrain.hillshade);
 
-    let (_runtime, map) = map();
+    let (runtime, map) = map();
+    // The sources whose descriptions change, as when a TileJSON loads.
+    let (changed, changes) = mpsc::channel();
+    let handler = move |events: &[mln_runtime::RuntimeEvent]| {
+        for event in events {
+            if let RuntimeEventKind::Map(MapEvent::SourceChanged { source_id }) = &event.kind {
+                let _ = changed.send(source_id.clone());
+            }
+        }
+    };
+    runtime.set_event_handler(handler).unwrap().wait().unwrap();
     map.set_style_url(&url).unwrap().wait().unwrap();
     let layers = || -> Vec<String> {
         map.style_layers().and_then(Completion::wait).unwrap().into_iter().map(|layer| layer.id).collect()
@@ -98,21 +110,52 @@ fn satellite_3d_adds_mapterhorn_terrain_to_satellite() {
 
     let json = map.style_root_property("terrain").and_then(Completion::wait).unwrap().unwrap();
     let set: serde_json::Value = serde_json::from_str(&json).unwrap();
-    assert_eq!(set["source"], styles::TERRAIN_SOURCE);
+    assert_eq!(set["source"], TERRAIN_SOURCE);
     assert!((1.0..=2.0).contains(&set["exaggeration"].as_f64().unwrap()), "{set}");
     assert_eq!(before, layers());
 
-    let deadline = Instant::now() + Duration::from_secs(30);
+    // The credit comes with the TileJSON, which changes the source.
     loop {
         let attribution = map
-            .with_core(|map| map.source(styles::TERRAIN_SOURCE).and_then(|source| source.data().attribution()))
+            .with_core(|map| {
+                let source = map.source(TERRAIN_SOURCE)?;
+                map.registry().source_attribution(source)
+            })
             .and_then(Completion::wait)
             .unwrap();
         if let Some(attribution) = attribution {
             assert!(attribution.contains("Mapterhorn"), "{attribution}");
             break;
         }
-        assert!(Instant::now() < deadline, "Mapterhorn's TileJSON didn't load");
-        std::thread::sleep(Duration::from_millis(100));
+        while changes.recv().unwrap() != TERRAIN_SOURCE {}
     }
+}
+
+/// Liberty 3D: Liberty, then a Mapterhorn DEM, the style's terrain on it, a
+/// hillshade of it right under Liberty's buildings, and a sky, which Liberty
+/// lacks.
+#[test]
+#[ignore = "needs network access"]
+fn liberty_3d_shades_the_ground_under_libertys_buildings() {
+    let terrain = styles::style_for("liberty-3d").terrain.unwrap();
+    let (_runtime, map) = map();
+    map.set_style_url(LIBERTY).unwrap().wait().unwrap();
+    let added = terrain.clone();
+    map.with_core(move |map| styles::add_terrain(map, &added)).unwrap().wait().unwrap().unwrap();
+
+    let layers: Vec<String> =
+        map.style_layers().and_then(Completion::wait).unwrap().into_iter().map(|layer| layer.id).collect();
+    let building = layers.iter().position(|id| id == "building").expect("Liberty's buildings");
+    assert_eq!(layers[building - 1], "terrain-hillshade", "{layers:?}");
+    let json = map.style_root_property("terrain").and_then(Completion::wait).unwrap().unwrap();
+    let set: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(set["source"], TERRAIN_SOURCE);
+    // The catalog's sky: the properties it sets, whose colors the style
+    // writes back as `rgba` expressions.
+    let json = map.style_root_property("sky").and_then(Completion::wait).unwrap().expect("Liberty 3D's sky");
+    let keys = |json: &str| {
+        let sky: serde_json::Map<String, serde_json::Value> = serde_json::from_str(json).unwrap();
+        sky.into_iter().map(|(key, _)| key).collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(keys(&json), keys(&terrain.sky.unwrap()), "{json}");
 }

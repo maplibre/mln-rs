@@ -1,14 +1,33 @@
-//! A Rust port of the MapLibre Native map rendering core.
+//! A MapLibre map renderer written in Rust.
 //!
 //! The root holds the thread-safe handles of `mln_runtime`: a [`Runtime`]
 //! and its [`Map`]s, whose commands run on the runtime's thread and report
 //! through a [`Completion`], and the [`RenderSession`]s that draw them.
 //!
 //! The library crates of <https://github.com/maplibre/mln-rs> are re-exported
-//! here under their crate names: `mln_rs::mln_map`, `mln_rs::mln_util`,
-//! `mln_rs::mln_geojson`, and so on. They are published as the `mln-rs-*`
+//! here under their crate names: `mln_rs::mln_engine`, `mln_rs::mln_style`,
+//! `mln_rs::mln_builtins`, and so on. They are published as the `mln-rs-*`
 //! packages, which only exist for this crate. The tile worker codec's
-//! encoding (`mln_wire`) is internal to the port and not re-exported.
+//! encoding (`mln_wire`) is internal to mln-rs: [`layer`] re-exports only
+//! what a layer type's buckets implement, the `Wire` trait and its derive,
+//! with its `Reader` and `Writer`.
+//!
+//! The library logs through `tracing` and installs no subscriber: install
+//! one, such as `tracing-subscriber`'s, to read its events. An event's target
+//! is `<crate>::<event>`, where the event says what logged it, as the C API's
+//! log events do: `mln_style::parse_style`, `mln_engine::database`,
+//! `mln_vulkan::render`. The offline database's errors carry their SQLite or
+//! I/O error code in a `code` field. An event is a static message plus named
+//! fields, such as `source_id` or `error`, for a subscriber to filter and
+//! format. wgpu and naga log through `log`; a
+//! subscriber reads their records with `tracing-log`'s `LogTracer`.
+//!
+//! A crate that adds a custom layer writes a [`mln_plugin::LayerPlugin`] and
+//! registers it in the [`RegistryBuilder`](mln_engine::RegistryBuilder) of the
+//! map's [`Registry`](mln_engine::Registry) via
+//! [`RegistryBuilder::add_layer_plugin`](mln_engine::RegistryBuilder::add_layer_plugin)
+//! ([`Runtime::with_registry`]). Lower-level engine-internal layer and source
+//! contracts live in [`layer`] and [`source`].
 //!
 //! GeoJSON is the `geojson` crate's and feature geometry is `geo_types`'.
 //! Both crates are re-exported.
@@ -19,49 +38,32 @@
 //! default; natively, wgpu renders through the same APIs as the others, so
 //! turn it on to share a wgpu device or surface with the map.
 
-pub use feature;
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
+
 pub use geo_types;
 pub use geojson;
-pub use geometry;
 pub use glam;
-pub use mln_conversion;
+pub mod layer;
+pub use mln_builtins;
 /// Empty except on Windows.
 #[cfg(feature = "d3d12")]
 pub use mln_d3d12;
-pub use mln_expression;
-pub use mln_frame_pacer;
-pub use mln_geojson;
-pub use mln_gestures;
+pub use mln_engine;
 pub use mln_gfx;
 #[cfg(feature = "gl")]
 pub use mln_gl;
-pub use mln_image;
-pub use mln_map;
-pub use mln_map_types;
-pub use mln_math;
 /// Empty except on Apple platforms.
 #[cfg(feature = "metal")]
 pub use mln_mtl;
-pub use mln_renderer;
+pub use mln_plugin;
 // Every runtime type is at the root, so the root can't miss one that a
 // root type's methods take or return.
 pub use mln_runtime::{self, *};
-pub use mln_sprite;
-pub use mln_storage;
-pub use mln_storage_offline;
 pub use mln_style;
-pub use mln_style_types;
-pub use mln_system_fonts;
-pub use mln_text;
-pub use mln_tile;
-pub use mln_tile_id;
-pub use mln_util;
-pub use mln_vec_map;
 /// Empty on Apple platforms and in the browser build.
 #[cfg(feature = "vulkan")]
 pub use mln_vulkan;
-/// Empty except in the browser build.
-pub use mln_web_host;
 #[cfg(feature = "webgpu")]
 pub use mln_webgpu;
-pub use polylabel;
+pub mod source;

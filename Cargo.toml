@@ -1,26 +1,28 @@
-# The port and its crates.io release (RELEASING.md). Each library under
-# crates/ and vendor/ is the package mln-rs-<name> (library name unchanged,
-# so the code still says `mln_util::`), and the package here, mln-rs,
-# re-exports them all. Users depend on mln-rs only.
+# mln-rs and its crates.io release (RELEASING.md). Each library under
+# crates/ and ffi/ is the package mln-rs-<name> (library name unchanged, so
+# the code still says `mln_engine::`), and the package here, mln-rs, re-exports
+# the core libraries. Users depend on mln-rs only.
 [workspace]
 resolver = "3"
-# The packages with `publish = false` are test helpers or unused by mln-rs.
+# The packages with `publish = false` are test helpers, FFI artifacts, or unused by mln-rs.
 members = [
-  "crates/*",
+  "crates/core/*",
+  "crates/backends/*",
+  "crates/plugin-sdk",
+  "crates/plugins/*",
+  "ffi/*",
   "examples/*",
   "tools/bench",
   "tools/bench/workload",
   "tools/bench-snapshot",
+  "tools/binary-size",
   "tools/c-abi-gen",
   "tools/c-abi-test",
   "tools/expression-test",
-  "tools/ratchet",
+  "tools/image-diff",
   "tools/render-test",
   "tools/style-codegen",
-  "tools/test-server",
   "tools/unicode-tables",
-  "tools/wasm-size",
-  "vendor/*",
 ]
 # Patched copies of crates.io packages ([patch.crates-io] below), not ours.
 exclude = ["patches/*"]
@@ -29,18 +31,18 @@ exclude = ["patches/*"]
 # Every package is published at this version. The release pull request
 # bumps it here and in the in-repo [workspace.dependencies] below
 # (RELEASING.md).
-version = "0.0.15"
+version = "0.0.22"
 edition = "2024"
-# The oldest Rust the packages build with (mlt-core 0.22 needs 1.98). CI's
+# The oldest Rust the packages build with (mlt-core 0.24 needs 1.98). CI's
 # msrv job builds the workspace with it.
 rust-version = "1.98"
-description = "Part of mln-rs, a Rust port of the MapLibre Native map rendering core. Depend on mln-rs instead."
+description = "Part of mln-rs, a MapLibre map renderer written in Rust. Depend on mln-rs instead."
 license = "BSD-2-Clause"
 repository = "https://github.com/maplibre/mln-rs"
 # `/LICENSE*` ships each package's license files. A published package whose
 # code is, all or in part, under the root license has a LICENSE.md symlink to
-# it, which `cargo package` archives as a file. The ports of other projects
-# also ship their own license files.
+# it, which `cargo package` archives as a file. Code from other projects
+# also ships its own license files.
 include = ["/src", "/tests", "/build.rs", "/LICENSE*"]
 # The libraries' keywords and categories on crates.io. mln-rs has its own.
 keywords = ["maplibre", "map"]
@@ -48,57 +50,46 @@ categories = ["graphics", "science::geo"]
 
 [workspace.dependencies]
 # In-repo libraries. The exact version keeps a release's packages together.
-feature = { package = "mln-rs-feature", path = "vendor/feature", version = "=0.0.15" }
-geometry = { package = "mln-rs-geometry", path = "vendor/geometry", version = "=0.0.15" }
-mln_conversion = { package = "mln-rs-conversion", path = "crates/mln_conversion", version = "=0.0.15" }
-mln_d3d12 = { package = "mln-rs-d3d12", path = "crates/mln_d3d12", version = "=0.0.15" }
-mln_expression = { package = "mln-rs-expression", path = "crates/mln_expression", version = "=0.0.15" }
+mln_builtins = { package = "mln-rs-builtins", path = "crates/core/builtins", version = "=0.0.22" }
+mln_d3d12 = { package = "mln-rs-d3d12", path = "crates/backends/d3d12", version = "=0.0.22" }
+mln_debug_overlays = { package = "mln-rs-debug-overlays", path = "crates/plugins/debug-overlays", version = "=0.0.22" }
 mln_bench_workload = { package = "mln-rs-bench-workload", path = "tools/bench/workload" }
-mln_frame_pacer = { package = "mln-rs-frame-pacer", path = "crates/mln_frame_pacer", version = "=0.0.15" }
-mln_gestures = { package = "mln-rs-gestures", path = "crates/mln_gestures", version = "=0.0.15" }
-mln_geojson = { package = "mln-rs-geojson", path = "crates/mln_geojson", version = "=0.0.15" }
-mln_gfx = { package = "mln-rs-gfx", path = "crates/mln_gfx", version = "=0.0.15" }
-mln_gl = { package = "mln-rs-gl", path = "crates/mln_gl", version = "=0.0.15" }
-mln_glsl = { package = "mln-rs-glsl", path = "crates/mln_glsl", version = "=0.0.15" }
-mln_headless = { package = "mln-rs-headless", path = "crates/mln_headless", version = "=0.0.15" }
-mln_image = { package = "mln-rs-image", path = "crates/mln_image", version = "=0.0.15" }
-mln_map = { package = "mln-rs-map", path = "crates/mln_map", version = "=0.0.15" }
-mln_map_types = { package = "mln-rs-map-types", path = "crates/mln_map_types", version = "=0.0.15" }
-mln_math = { package = "mln-rs-math", path = "crates/mln_math", version = "=0.0.15" }
-mln_mtl = { package = "mln-rs-mtl", path = "crates/mln_mtl", version = "=0.0.15" }
-# Without its default feature, the in-process font-face shaper: the packages
-# that render turn it on (crates/mln_renderer/Cargo.toml).
-mln_renderer = { package = "mln-rs-renderer", path = "crates/mln_renderer", version = "=0.0.15", default-features = false }
+# Without its default features, the in-process font-face shaper and SQLite:
+# the packages that render turn the shaper on, and those that cache or keep
+# offline regions SQLite, so that examples/web leaves both out
+# (crates/core/engine/Cargo.toml).
+mln_engine = { package = "mln-rs-engine", path = "crates/core/engine", version = "=0.0.22", default-features = false }
+mln_gfx = { package = "mln-rs-gfx", path = "crates/core/gfx", version = "=0.0.22" }
+mln_gl = { package = "mln-rs-gl", path = "crates/backends/gl", version = "=0.0.22" }
+mln_glsl = { package = "mln-rs-glsl", path = "crates/backends/glsl", version = "=0.0.22" }
+mln_image_process = { package = "mln-rs-image-process", path = "crates/plugins/image-process", version = "=0.0.22" }
+mln_location_puck = { package = "mln-rs-location-puck", path = "crates/plugins/location-puck", version = "=0.0.22" }
+mln_mtl = { package = "mln-rs-mtl", path = "crates/backends/metal", version = "=0.0.22" }
+mln_ngon = { package = "mln-rs-ngon", path = "crates/plugins/ngon", version = "=0.0.22" }
+mln_plugin = { package = "mln-rs-plugin", path = "crates/plugin-sdk", version = "=0.0.22" }
+mln_plugin_c = { package = "mln-rs-plugin-c", path = "ffi/plugin-c" }
 # Without its backends (its default features) unless a package asks for
 # them, so that a browser build of mln_c carries one.
-mln_runtime = { package = "mln-rs-runtime", path = "crates/mln_runtime", version = "=0.0.15", default-features = false }
-mln_sprite = { package = "mln-rs-sprite", path = "crates/mln_sprite", version = "=0.0.15" }
-# Without SQLite (its `sqlite` feature) unless a package asks for it, so
-# that examples/web leaves it out.
-mln_storage = { package = "mln-rs-storage", path = "crates/mln_storage", version = "=0.0.15", default-features = false }
-mln_storage_offline = { package = "mln-rs-storage-offline", path = "crates/mln_storage_offline", version = "=0.0.15" }
-mln_style = { package = "mln-rs-style", path = "crates/mln_style", version = "=0.0.15" }
-mln_style_types = { package = "mln-rs-style-types", path = "crates/mln_style_types", version = "=0.0.15" }
-mln_system_fonts = { package = "mln-rs-system-fonts", path = "crates/mln_system_fonts", version = "=0.0.15" }
-mln_text = { package = "mln-rs-text", path = "crates/mln_text", version = "=0.0.15" }
-mln_tile = { package = "mln-rs-tile", path = "crates/mln_tile", version = "=0.0.15" }
-mln_tile_id = { package = "mln-rs-tile-id", path = "crates/mln_tile_id", version = "=0.0.15" }
-mln_util = { package = "mln-rs-util", path = "crates/mln_util", version = "=0.0.15" }
-mln_vec_map = { package = "mln-rs-vec-map", path = "crates/mln_vec_map", version = "=0.0.15" }
-mln_vulkan = { package = "mln-rs-vulkan", path = "crates/mln_vulkan", version = "=0.0.15" }
-mln_wire = { package = "mln-rs-wire", path = "crates/mln_wire", version = "=0.0.15" }
-mln_wire_derive = { package = "mln-rs-wire-derive", path = "crates/mln_wire_derive", version = "=0.0.15" }
-mln_web_host = { package = "mln-rs-web-host", path = "crates/mln_web_host", version = "=0.0.15" }
-mln_webgpu = { package = "mln-rs-webgpu", path = "crates/mln_webgpu", version = "=0.0.15" }
-pixelmatch = { package = "mln-rs-pixelmatch", path = "vendor/pixelmatch", version = "=0.0.15" }
-polylabel = { package = "mln-rs-polylabel", path = "vendor/polylabel", version = "=0.0.15" }
-style_codegen = { package = "mln-rs-style-codegen", path = "tools/style-codegen", version = "=0.0.15" }
+mln_runtime = { package = "mln-rs-runtime", path = "ffi/runtime", version = "=0.0.22", default-features = false }
+mln_style = { package = "mln-rs-style", path = "crates/core/style", version = "=0.0.22" }
+mln_vulkan = { package = "mln-rs-vulkan", path = "crates/backends/vulkan", version = "=0.0.22" }
+mln_wire = { package = "mln-rs-wire", path = "crates/core/wire", version = "=0.0.22" }
+mln_wire_derive = { package = "mln-rs-wire-derive", path = "crates/core/wire-derive", version = "=0.0.22" }
+mln_webgpu = { package = "mln-rs-webgpu", path = "crates/backends/webgpu", version = "=0.0.22" }
+# The image comparison of the tests. Not published.
+image_diff = { package = "mln-rs-image-diff", path = "tools/image-diff" }
+# The render and query test runner, for the render tests of the plugin
+# crates outside mln_builtins (the tests of crates/plugins/ngon,
+# crates/plugins/image-process and crates/plugins/location-puck). Not published.
+render_test = { package = "mln-rs-render-test", path = "tools/render-test" }
 
-# Third-party crates, for both builds (Cargo.lock pins their versions). Only
-# add a crate when nothing in the C++ core has to be ported for it.
+# Third-party crates, for both builds (Cargo.lock pins their versions).
 #
-# The coverage of the font-face glyphs' outlines (mln_text's rasterize.rs).
+# The coverage of the font-face glyphs' outlines (mln_engine's text/rasterize.rs).
 ab_glyph_rasterizer = { version = "0.1.10" }
+# tools/image-diff's comparison: pixelmatch's YIQ distance and antialiasing
+# detection. Without its default features, which add image codecs and a CLI.
+blazediff = { version = "8.0.0", default-features = false }
 # min_const_generics: Pod for any array length (mln_gfx's UBOs).
 bytemuck = { version = "1.25.2", features = ["derive", "min_const_generics"] }
 # The buffers that pmtiles reads headers and directories from.
@@ -108,23 +99,23 @@ bytes = { version = "1.10.1" }
 flate2 = { version = "1.1.11", default-features = false, features = [
   "zlib-rs",
 ] }
-# crates/mln_gl: OpenGL ES 3.0 and WebGL2 through one set of bindings.
+# crates/backends/gl: OpenGL ES 3.0 and WebGL2 through one set of bindings.
 glow = { version = "0.17.0" }
 harfrust = { version = "0.15.0" }
-# HTTP dates (Expires, Last-Modified, Retry-After): mln_util's parse_http_date.
+# HTTP dates (Expires, Last-Modified, Retry-After): mln_engine's parse_http_date.
 httpdate = { version = "1.0.3" }
-# Percent-decoding (mln_storage's file sources).
+# Percent-decoding (mln_engine's file sources).
 percent-encoding = { version = "2.3.1" }
-# The HTTP test server of the tests (tools/test-server).
+# A local HTTP server, for the tests that load over HTTP.
 httpmock = { version = "0.9.0", default-features = false }
-# decodeWEBP (platform/default/src/mln/util/webp_reader.cpp); pure Rust.
+# WebP decoding (mln_engine's image decoder); pure Rust.
 image-webp = { version = "0.2.4" }
-# crates/mln_gl's headless backend: an EGL context. `dynamic` loads libEGL at
+# crates/backends/gl's headless backend: an EGL context. `dynamic` loads libEGL at
 # run time, so builds need no system development packages.
 khronos-egl = { version = "6.0.0", features = ["dynamic"] }
 # System calls that std doesn't wrap (each package says which).
 libc = { version = "0.2.191" }
-# crates/mln_gl's WGL contexts, their pixel formats and the hidden windows
+# crates/backends/gl's WGL contexts, their pixel formats and the hidden windows
 # they are current on.
 windows-sys = { version = "0.61.2", features = [
   "Win32_Foundation",
@@ -133,54 +124,47 @@ windows-sys = { version = "0.61.2", features = [
   "Win32_System_LibraryLoader",
   "Win32_UI_WindowsAndMessaging",
 ] }
-# crates/mln_gl's window backend: loads libwayland-egl at run time.
+# crates/backends/gl's window backend: loads libwayland-egl at run time.
 libloading = { version = "0.8.9" }
 memmap2 = { version = "0.9.12" }
-# Polygon triangulation (mln_renderer's fills and fill extrusions), a port of
-# earcut.js, the triangulation GL JS uses.
+# Polygon triangulation (mln_builtins's fills and fill extrusions): earcut, the
+# triangulation GL JS uses.
 earcut = { version = "0.4.5" }
-# MLT decoding: the Rust implementation of the MapLibre Tile spec, instead of
-# a port of the C++ decoder.
-mlt-core = { version = "0.22.1" }
-# The even-odd union that repairs the polygons of version 1 vector tiles,
-# instead of porting wagyu. mlt-core already depends on it through geo.
+# MLT decoding: the Rust implementation of the MapLibre Tile spec.
+mlt-core = { version = "0.24.0" }
+# The even-odd union that repairs the polygons of version 1 vector tiles.
+# mlt-core already depends on it through geo.
 i_overlay = { version = "4.5.2", default-features = false }
-# 2D vector maths (mln_renderer's symbol layout, placement and collision).
+# 2D vector maths (the symbol layout, placement and collision).
 glam = { version = "0.34.3", default-features = false, features = [
   "std",
   "f64",
   "i64",
 ] }
-# The GeoJSON and feature geometry (mln-rs-feature's `Feature`, the GeoJSON
-# sources, queries, the `within` and `distance` expressions), in place of a
-# port of the C++ core's vendored geometry.hpp variant. Tile geometry stays
-# the port's (mln-rs-geometry's `Point`). mlt-core already depends on it.
+# The GeoJSON and feature geometry (mln_style's `feature::Feature`, the GeoJSON
+# sources, queries, the `within` and `distance` expressions). Tile geometry is
+# mln_style::geometry::Point. mlt-core already depends on it.
 geo-types = { version = "0.7.20" }
-# The k-d tree that GeoJSON sources cluster their points with (mln_geojson),
-# instead of porting kdbush.
+# The spatial index used by GeoJSON clustering (mln_builtins) and feature
+# queries (mln_engine).
 geo-index = { version = "0.4.0", default-features = false }
-# GeoJSON, in place of a port of the C++ core's vendored geojson.hpp: the
-# sources, the C API and the expressions take its types.
+# GeoJSON: the sources, the C API and the expressions take its types.
 geojson = { version = "1.0.0" }
-# MVT decoding, instead of porting the C++ reader (vendor/vector-tile).
-fast-mvt = { version = "0.7.3", default-features = false, features = [
+# MVT decoding (mln_engine).
+fast-mvt = { version = "0.8.1", default-features = false, features = [
   "reader",
 ] }
 # Glyph PBFs: fast-mvt's protobuf runtime, whose wire format functions read
-# them instead of a port of protozero.
+# them.
 buffa = { version = "0.9.2", default-features = false }
-# The `distance` expression's distances (mln_expression), in place of a port
-# of the C++ core's vendored cheap-ruler-cpp: the same WGS84 formulas, with
-# its arithmetic in a different order, so a distance can differ from the C++
-# one in the last bits.
+# The `distance` expression's distances (mln_style).
 cheap-ruler = { version = "0.4.0" }
-# Packs the glyph, icon and pattern atlases (mln_renderer).
+# Packs the glyph, icon and pattern atlases (mln_engine).
 etagere = { version = "0.3.0", default-features = false }
-# PMTiles archives (mln_storage's PMTilesFileSource): their header,
-# directories and tile IDs, in place of a port of the C++ core's vendored
-# pmtiles.hpp. The archive reading stays the port's.
+# PMTiles archives (mln_engine's PMTilesFileSource): their header,
+# directories and tile IDs. mln_engine reads the archive itself.
 pmtiles = { version = "0.28.1", default-features = false }
-# The hasher of mln-rs's hash maps and sets (mln_util::hash). Faster than
+# The hasher of mln-rs's hash maps and sets (mln_style::hash). Faster than
 # std's SipHash, and seeded per process, so keys from styles and tiles can't
 # be crafted to collide. hashbrown already depends on it.
 foldhash = { version = "0.2.0" }
@@ -189,20 +173,27 @@ foldhash = { version = "0.2.0" }
 parking_lot = { version = "0.12.5" }
 png = { version = "0.18.1" }
 pollster = { version = "1.0.1" }
-# The property tests that decode malformed tiles (mln_tile, mln_renderer).
+# The tests' float assertions: absolute, relative and ULP tolerances, also of
+# glam's vectors (its `approx-05` feature). geo-types already depends on it.
+approx = { version = "0.5.1" }
+# The property tests that decode malformed tiles (mln_engine).
 proptest = { version = "1.12.0" }
 # The windows of window targets (mln_gfx::Window), as winit and others hand them out.
 # `alloc`: an `Arc` of a window is one too.
 raw-window-handle = { version = "0.6.2", features = ["alloc"] }
 regex = { version = "1.13.1" }
-# tools/render-test's JSON (with serde_json), mln_sprite's sprite index, and
+# tools/render-test's JSON (with serde_json), mln_engine's sprite index, and
 # the types that cross to a tile worker in another wasm instance (rc: the
 # values behind their `Arc`s).
 serde = { version = "1.0.229", features = ["derive", "rc"] }
-# The same engine as the C++ core's vendored SQLite, built from source like it
-# where the platform has none (crates/mln_storage). A range, because an app
+# SQLite (crates/core/engine), built from source where the platform has
+# none. A range, because an app
 # links only one sqlite3 and picks the rusqlite version for all its crates.
-rusqlite = ">=0.39.0, <0.44"
+# Apple platforms link the system's SQLite, so the range ends before 0.41,
+# which calls sqlite3_set_clientdata (SQLite 3.44) and sqlite3_error_offset
+# (3.38) unconditionally: iOS 15 ships SQLite 3.36, and macOS 14 3.43. 0.39
+# and 0.40 call neither while their modern_sqlite feature is off.
+rusqlite = ">=0.39.0, <0.41"
 # preserve_order: objects keep their members in document order, which the
 # conversions of serde_json values (the C API's filters and expressions) and
 # the order of their expression errors rely on.
@@ -225,8 +216,6 @@ skrifa = { version = "0.49.0" }
 # already builds it.
 smallvec = { version = "1.16.4" }
 sys-locale = { version = "0.3.2" }
-# tools/render-test's --shuffle order for a --seed. tempfile already builds it.
-fastrand = { version = "2.5.0" }
 # Tests' temporary directories, which they don't share with test runs at the same time.
 tempfile = "3.27.0"
 # The slot maps a GPU backend keeps its resources in, keyed by the ids of
@@ -234,26 +223,43 @@ tempfile = "3.27.0"
 slotmap = { version = "1.1.1" }
 # Derives the libraries' `Display` and `std::error::Error` impls.
 thiserror = "2.0.21"
-# tools/wasm-size: the browser build's function sizes and names.
+# The library's log events; mln_c forwards them to the C API's log callback.
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+# mln_c and the web example: wgpu's and naga's `log` records as events.
+tracing-log = { version = "0.2.0", default-features = false, features = [
+  "log-tracer",
+  "std",
+] }
+# The examples' and tools' stderr subscriber, and the tests' log catchers.
+tracing-subscriber = { version = "0.3.23", default-features = false, features = [
+  "fmt",
+  "registry",
+  "std",
+  "tracing-log",
+] }
+# tools/binary-size: the browser build's size as a server sends it.
+brotli = { version = "9.1.3" }
+# tools/binary-size: the browser build's function sizes and names.
 wasmparser = { version = "0.263.0", default-features = false, features = [
   "std",
 ] }
-# The Unicode bidi algorithm (mln_text's bidi.rs). mln_text's mirroring and
-# Arabic tables come from the same Unicode version: mise.toml's
+# The Unicode bidi algorithm (mln_engine's text/bidi.rs). Its mirroring and
+# Arabic tables come from the same Unicode version: .config/mise/config.toml's
 # unicode_version, which a bump changes with them.
 unicode-bidi = { version = "0.3.18" }
-# Where label text may break into lines (mln_text's line_breaks): UAX #14.
+# Where label text may break into lines (mln_engine's text/line_breaks.rs): UAX #14.
 unicode-linebreak = { version = "0.1.5" }
-# General_Category (mln_text's script runs, mln_util's i18n), in the Unicode
+# General_Category (mln_engine's script runs, mln_style's i18n), in the Unicode
 # version of harfrust's own tables.
 unicode-properties = { version = "0.1.5", default-features = false, features = [
   "general-category",
 ] }
 # The locale-sensitive expressions (collator, resolved-locale, number-format)
-# on platforms without their own locale services (mln_expression's locale):
-# ICU4X, with the CLDR data it compiles in. icu_experimental has CLDR's
-# currency, percent and unit patterns and symbols; it requires its own ICU4X
-# release (`~2.4`). icu_plurals picks a unit name's plural form.
+# on platforms without their own locale services (mln_style's
+# expression/locale): ICU4X, with the CLDR data it compiles in.
+# icu_experimental has CLDR's currency, percent and unit patterns and
+# symbols; it requires its own ICU4X release (`~2.4`). icu_plurals picks a
+# unit name's plural form.
 fixed_decimal = { version = "0.7.3", features = ["ryu"] }
 icu_collator = { version = "2.4.0" }
 icu_decimal = { version = "2.4.0" }
@@ -262,14 +268,13 @@ icu_locale = { version = "2.4.0" }
 icu_plurals = { version = "2.4.0" }
 icu_provider = { version = "2.4.0" }
 writeable = { version = "0.6.4" }
-# WOFF and WOFF2 font faces (mln_text's woff): pure Rust, no unsafe. Only its
-# Brotli decoder: mln_text hands it the workspace's flate2 for WOFF's zlib.
+# WOFF and WOFF2 font faces (mln_engine's text/woff.rs): pure Rust, no unsafe. Only its
+# Brotli decoder: mln_engine hands it the workspace's flate2 for WOFF's zlib.
 wuff = { version = "0.2.10", default-features = false, features = ["brotli"] }
-# decodeJPEG (platform/default/src/mln/util/jpeg_reader.cpp) natively; pure
-# Rust. The browser build decodes JPEG with the browser instead.
+# JPEG decoding (mln_engine's image decoder) natively; pure Rust. The browser build decodes JPEG with the browser instead.
 zune-jpeg = { version = "0.5.15" }
 # HTTP for the online file source where the platform has no HTTP stack of
-# its own (the C++ default platform uses curl). mln_storage picks the TLS
+# its own. mln_engine picks the TLS
 # features per target.
 ureq = { version = "3.5.1", default-features = false }
 # ureq's rustls, with ring's cryptography (ureq's own `rustls` feature would
@@ -302,7 +307,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "NSURLResponse",
   "NSURLSession",
 ] }
-# Apple platforms: the Metal backend (crates/mln_mtl) and its CAMetalLayer.
+# Apple platforms: the Metal backend (crates/backends/metal) and its CAMetalLayer.
 objc2-metal = { version = "0.3.2", default-features = false, features = [
   "std",
   "MTLAllocation",
@@ -376,14 +381,13 @@ web-sys = { version = "0.3.107", features = [
   "TextMetrics",
   "console",
 ] }
-# std::time's clocks, which panic on wasm32-unknown-unknown (mln_util::time):
+# std::time's clocks, which panic on wasm32-unknown-unknown (mln_style::time):
 # performance.now() and Date.now() there, std::time everywhere else.
 web-time = { version = "1.1.0" }
-# Ports the C++ WebGPU backend (src/mln/webgpu, which runs on Dawn or
-# wgpu-native) onto the Rust implementation of the same API: Vulkan, Metal
-# and DX12 natively (wgpu builds each only where it runs), and on
-# wasm32-unknown-unknown the browser's WebGPU (examples/web). Not its
-# default GLES backend, which nothing selects.
+# The WebGPU backend (crates/backends/webgpu): Vulkan, Metal and DX12 natively
+# (wgpu builds each only where it runs), and on wasm32-unknown-unknown the
+# browser's WebGPU (examples/web). Not its default GLES backend, which
+# nothing selects.
 wgpu = { version = "30.0.1", default-features = false, features = [
   "std",
   "parking_lot",
@@ -393,14 +397,13 @@ wgpu = { version = "30.0.1", default-features = false, features = [
   "vulkan",
   "webgpu",
 ] }
-# The Vulkan backend (crates/mln_vulkan), where the C++ one uses vulkan-hpp,
-# VulkanMemoryAllocator and glslang: the bindings and the allocator that
+# The Vulkan backend (crates/backends/vulkan): the bindings and the allocator that
 # wgpu's own Vulkan backend uses, and naga, at wgpu's versions.
 ash = { version = "0.38.0" }
 # The Vulkan backend on Windows: its D3D12 fences, and the D3D11 textures of
 # its exported rings on the DXGI adapter of the Vulkan GPU, at wgpu's version.
-# The D3D12 backend (crates/mln_d3d12): D3D12, DXGI and DXC.
-# mln_system_fonts: DirectWrite's font fallback.
+# The D3D12 backend (crates/backends/d3d12): D3D12, DXGI and DXC.
+# mln_engine's system fonts: DirectWrite's font fallback.
 windows = { version = "0.62.2", features = [
   "Win32_Foundation",
   "Win32_Graphics_Direct3D",
@@ -418,11 +421,11 @@ gpu-allocator = { version = "0.28.0", default-features = false, features = [
   "vulkan",
 ] }
 # The GLSL front end of the Vulkan and D3D12 backends' shaders
-# (crates/mln_glsl), whose back ends turn on their own features: SPIR-V for
+# (crates/backends/glsl), whose back ends turn on their own features: SPIR-V for
 # Vulkan and HLSL for D3D12. The GLSL front end needs a module that only
 # `wgsl-in` or `spv-in` builds.
 naga = { version = "30.0.1", features = ["glsl-in", "wgsl-in"] }
-# The CAMetalLayer of a window's view on Apple platforms: crates/mln_mtl's
+# The CAMetalLayer of a window's view on Apple platforms: crates/backends/metal's
 # window surfaces, and examples/desktop's.
 raw-window-metal = { version = "1.1.0" }
 # examples/desktop's window and input. On Linux it loads the X11 and Wayland
@@ -467,6 +470,8 @@ unreachable_pub = "warn"
 trivial_casts = "warn"
 trivial_numeric_casts = "warn"
 unused_qualifications = "warn"
+elided_lifetimes_in_paths = "warn"
+redundant_imports = "warn"
 # The benchmarks' builds give hash maps a fixed seed (tools/bench/profile.toml).
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(mln_bench_fixed_hash)"] }
 
@@ -485,6 +490,19 @@ unimplemented = "warn"
 # `Arc::clone(&x)` and `Rc::clone(&x)` for a new reference to the same value,
 # so that `x.clone()` is a copy of a value.
 clone_on_ref_ptr = "warn"
+as_pointer_underscore = "warn"
+as_underscore = "warn"
+equatable_if_let = "warn"
+redundant_type_annotations = "warn"
+return_and_then = "warn"
+set_contains_or_insert = "warn"
+string_add = "warn"
+tuple_array_conversions = "warn"
+iter_with_drain = "warn"
+redundant_clone = "warn"
+redundant_test_prefix = "warn"
+significant_drop_in_scrutinee = "warn"
+str_to_string = "warn"
 # `#[expect(lint, reason = "…")]` instead of `#[allow(lint)]`: the reason
 # says why the code needs it, and the attribute fails once the lint stops
 # firing.
@@ -498,8 +516,8 @@ cast_possible_wrap = "allow"
 cast_precision_loss = "allow"
 cast_sign_loss = "allow"
 float_cmp = "allow"
-# `assert!` for `if c { panic!(..) }` would take the panic out of
-# tools/ratchet's count of library panic sites.
+# `assert!` for `if c { panic!(..) }` would bypass `clippy::panic` in the
+# library crates.
 manual_assert = "allow"
 # Their fixes are redesigns: functions split by length, flags turned into
 # enums, coordinates and their deltas (`x`, `dx`, `x0`) renamed apart.
@@ -523,14 +541,14 @@ name = "mln-rs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "A Rust port of the MapLibre Native map rendering core"
+description = "A MapLibre map renderer written in Rust"
 license.workspace = true
 repository.workspace = true
 include = ["/src", "/LICENSE.md"]
 keywords = ["maplibre", "map", "vector-tiles", "gis", "rendering"]
 categories = ["graphics", "rendering::engine", "science::geo"]
 
-# The backends that sessions render with (crates/mln_runtime/Cargo.toml),
+# The backends that sessions render with (ffi/runtime/Cargo.toml),
 # each with its crate re-exported: by default the native ones.
 [features]
 default = ["metal", "vulkan", "d3d12", "gl"]
@@ -541,42 +559,25 @@ d3d12 = ["mln_runtime/d3d12", "dep:mln_d3d12"]
 gl = ["mln_runtime/gl", "dep:mln_gl"]
 
 [dependencies]
-feature.workspace = true
 geo-types.workspace = true
 geojson.workspace = true
-geometry.workspace = true
 glam.workspace = true
-mln_conversion.workspace = true
+mln_builtins.workspace = true
 mln_d3d12 = { workspace = true, optional = true }
-mln_expression.workspace = true
-mln_frame_pacer.workspace = true
-mln_geojson.workspace = true
-mln_gestures.workspace = true
 mln_gfx.workspace = true
 mln_gl = { workspace = true, optional = true }
-mln_image.workspace = true
-mln_map.workspace = true
-mln_map_types.workspace = true
-mln_math.workspace = true
 mln_mtl = { workspace = true, optional = true }
-mln_renderer = { workspace = true, features = ["font-face-shaper"] }
+# SQLite: the ambient cache, offline regions and mbtiles:// sources.
+mln_engine = { workspace = true, features = [
+  "font-face-shaper",
+  "sqlite",
+  "system-fonts",
+] }
+mln_plugin.workspace = true
 mln_runtime.workspace = true
-mln_sprite.workspace = true
-# The ambient cache, offline regions and mbtiles:// sources, as in C++.
-mln_storage = { workspace = true, features = ["sqlite"] }
-mln_storage_offline.workspace = true
 mln_style.workspace = true
-mln_style_types.workspace = true
-mln_system_fonts.workspace = true
-mln_text.workspace = true
-mln_tile.workspace = true
-mln_tile_id.workspace = true
-mln_util.workspace = true
-mln_vec_map.workspace = true
 mln_vulkan = { workspace = true, optional = true }
-mln_web_host.workspace = true
 mln_webgpu = { workspace = true, optional = true }
-polylabel.workspace = true
 
 [lints]
 workspace = true
@@ -590,8 +591,22 @@ fsst-rs = { path = "patches/fsst-rs" }
 # (`CARGO_PROFILE_DEV_DEBUG=true` brings them back). Full debug info makes a
 # checkout's test build gigabytes larger, more so where it goes into the
 # binaries, as on Linux and Android.
+#
+# Incremental compilation is off: its caches hold a second copy of every
+# workspace crate's code for each feature set and target it builds for, and
+# take half of a checkout's test build. Without it a workspace crate builds
+# from scratch after an edit, taking seconds longer, and sccache can share it
+# between checkouts. `CARGO_INCREMENTAL=1` turns it back on.
 [profile.dev]
 debug = "line-tables-only"
+incremental = false
+
+# Dependencies build without debug info, so a backtrace names their frames
+# without files and lines, and at opt-level 1, which shrinks the test binaries
+# that link them and speeds up the tests.
+[profile.dev.package."*"]
+debug = false
+opt-level = 1
 
 # Interactive apps keep debug checks and line tables, with optimized code
 # and incremental compilation for development.
@@ -601,6 +616,10 @@ opt-level = 2
 lto = false
 codegen-units = 16
 incremental = true
+
+# Overrides the opt-level that dev-opt inherits from dev's dependencies.
+[profile.dev-opt.package."*"]
+opt-level = 2
 
 # Fat LTO with one codegen unit: smaller release binaries, for a longer
 # build. The browser build adds opt-level "s" (`mise run web:build`).

@@ -6,11 +6,11 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
+use mln_engine::storage::network_status::NetworkStatus;
+use mln_engine::storage::response::Reason;
+use mln_engine::storage::{FileSource, OnlineFileSource, Request, ResourceError, Response};
 use mln_runtime::{Completion, ResourceRequest, Runtime};
-use mln_storage::network_status::NetworkStatus;
-use mln_storage::response::Reason;
-use mln_storage::{FileSource, OnlineFileSource, Request, ResourceError, Response};
-use mln_util::error::Error;
+use mln_style::error::Error;
 use parking_lot::Mutex;
 
 /// The bytes of a response's status line and headers.
@@ -125,13 +125,13 @@ struct Inner {
 impl Throttle {
     fn new(link: Link) -> Result<Throttle, Error> {
         let (answers, queue) = mpsc::channel::<(Instant, ResourceRequest, Response)>();
-        mln_util::thread::spawn("network-throttle", move || {
+        mln_engine::exec::thread::spawn("network-throttle", move || {
             for (at, request, response) in queue {
                 std::thread::sleep(at.saturating_duration_since(Instant::now()));
                 let _ = request.respond(response);
             }
         })
-        .map_err(|e| Error::native(format!("Failed to start the network throttle: {e}")))?;
+        .map_err(|e| Error::failed(format!("Failed to start the network throttle: {e}")))?;
         Ok(Throttle(Arc::new(Inner {
             link,
             online: OnlineFileSource::new(Arc::new(NetworkStatus::new())),
@@ -166,21 +166,22 @@ impl Throttle {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use super::{Link, Network};
+    use crate::pacing::tests::start;
 
     #[test]
     fn an_answer_takes_a_round_trip_and_its_bytes() {
         let link = Link::new(100, 8); // 1,000 bytes per second
-        let sent = Instant::now();
+        let sent = start();
         assert_eq!(link.arrival(sent, sent, 500), sent + Duration::from_millis(600));
     }
 
     #[test]
     fn answers_in_flight_together_share_the_link() {
         let link = Link::new(100, 8);
-        let sent = Instant::now();
+        let sent = start();
         let first = link.arrival(sent, sent, 500);
         assert_eq!(link.arrival(sent, first, 500), sent + Duration::from_millis(1_100));
         // A request sent after the link is free again waits only for its

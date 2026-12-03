@@ -15,9 +15,9 @@ pub(crate) mod worker_codec;
 
 use std::sync::Arc;
 
-use mln_renderer::bench::{LaidOut, TileLayout};
+use mln_engine::bench::{LaidOut, TileLayout};
+use mln_engine::tile::{MltTile, MvtTile, TileData};
 use mln_style::{Edit, Style, StyleRegistry};
-use mln_tile::{MltTile, MvtTile, TileData};
 
 use crate::support::fixtures::{Fixtures, Tiles};
 
@@ -44,11 +44,10 @@ pub(crate) fn tile_bytes(fixtures: &Fixtures, tiles: Tiles, (z, x, y): (u8, u32,
     Arc::new(fixtures.tile(tiles, z, x, y).unwrap_or_else(|| panic!("the fixtures have no tile {z}/{x}/{y}")))
 }
 
-/// Tile data of `bytes`, read as a map's tile loader reads them: MLT
-/// without FastPFOR, which a map reads only when it enables it.
+/// Tile data of `bytes`, read as a map's tile loader reads them.
 pub(crate) fn tile_data(tiles: Tiles, bytes: &Arc<Vec<u8>>) -> TileData {
     match tiles {
-        Tiles::StreetMlt => TileData::Mlt(MltTile::new(Arc::clone(bytes), false)),
+        Tiles::StreetMlt => TileData::Mlt(MltTile::new(Arc::clone(bytes))),
         Tiles::Street | Tiles::World | Tiles::Cjk | Tiles::Flight => TileData::Mvt(MvtTile::new(Arc::clone(bytes))),
         Tiles::Terrain => panic!("the terrain tiles are images, not vector tiles"),
     }
@@ -56,7 +55,7 @@ pub(crate) fn tile_data(tiles: Tiles, bytes: &Arc<Vec<u8>>) -> TileData {
 
 /// What a map's styles parse against.
 pub(crate) fn registry() -> Arc<StyleRegistry> {
-    Arc::clone(mln_renderer::Registry::with_builtins().style())
+    Arc::clone(mln_builtins::registry().style())
 }
 
 /// The Liberty style over the street tiles, as JSON, with its layers
@@ -81,7 +80,7 @@ pub(crate) fn liberty(fixtures: &Fixtures, copies: usize) -> String {
 
 /// [`liberty`], parsed.
 pub(crate) fn parse_liberty(fixtures: &Fixtures, copies: usize) -> Style {
-    Style::from_json(&registry(), &liberty(fixtures, copies), None).expect("Liberty parses")
+    Style::from_json(&registry(), &liberty(fixtures, copies)).expect("Liberty parses")
 }
 
 /// Liberty as a map holds it once it has loaded: [`parse_liberty`], with
@@ -92,11 +91,11 @@ pub(crate) fn loaded_liberty(fixtures: &Fixtures) -> Style {
 
 /// `style` with the images of its sprite, as a map's style loader adds them.
 pub(crate) fn with_sprite(fixtures: &Fixtures, mut style: Style) -> Style {
-    let sprite = style.get_sprites().first().expect("Liberty has a sprite").sprite_url.clone();
+    let sprite = style.sprites().first().expect("Liberty has a sprite").sprite_url.clone();
     let path = asset_path(&sprite);
-    let png = mln_image::decode_png(&fixtures.read(&format!("{path}.png"))).expect("the sprite's image");
+    let png = mln_engine::image::decode_png(&fixtures.read(&format!("{path}.png"))).expect("the sprite's image");
     let index = fixtures.read(&format!("{path}.json"));
-    let images = mln_sprite::parse_sprite("default", &png, &index).expect("the sprite's index");
+    let images = mln_engine::image::sprite::parse_sprite("default", &png, &index).expect("the sprite's index");
     style.apply(Edit::AddImages(images)).expect("the sprite's images");
     style
 }
@@ -128,9 +127,17 @@ impl StreetLayout {
     ) -> Self {
         let bytes = tile_bytes(fixtures, Tiles::Street, id);
         let load = |url: &str| Some(fixtures.read(&asset_path(url)));
-        let job =
-            TileLayout::overscaled(style, "openmaptiles", include, id, zoom, &tile_data(Tiles::Street, &bytes), load)
-                .unwrap_or_else(|error| panic!("{error}"));
+        let job = TileLayout::overscaled(
+            &mln_builtins::registry(),
+            style,
+            "openmaptiles",
+            include,
+            id,
+            zoom,
+            &tile_data(Tiles::Street, &bytes),
+            load,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
         StreetLayout { job, bytes }
     }
 

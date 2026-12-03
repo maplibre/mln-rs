@@ -1,0 +1,25 @@
+# Safe, host-agnostic Rust Plugin SDK for MapLibre Native (`mln-rs`).
+#
+# Plugins written against `mln_plugin` have zero dependency on `mln_engine`,
+# `mln_style`, `mln_gfx`, or `mln_c`: the same plugin crate registers directly
+# into `mln_engine::RegistryBuilder` (native and Wasm) or over the C Plugin ABI
+# via `mln_plugin_c`.
+[package]
+name = "mln-rs-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Safe Rust SDK for writing MapLibre layer and source plugins"
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+include.workspace = true
+
+[lib]
+name = "mln_plugin"
+
+[dependencies]
+
+[lints]
+workspace = true

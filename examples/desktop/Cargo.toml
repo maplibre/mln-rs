@@ -25,20 +25,18 @@ egui.workspace = true
 egui-wgpu.workspace = true
 egui_extras.workspace = true
 egui-winit.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 # The benchmark mode's fixtures and camera paths, the benchmarks' (benchmark.rs).
 mln_bench_workload.workspace = true
-mln_frame_pacer.workspace = true
-mln_gestures.workspace = true
-mln_image.workspace = true
-mln_map.workspace = true
-mln_math.workspace = true
 # Only for its feature: the sessions shape the style's font faces, and the
 # system's fonts that the map falls back to, in-process.
-mln_renderer = { workspace = true, features = ["font-face-shaper"] }
+mln_engine = { workspace = true, features = ["font-face-shaper"] }
 mln_runtime = { workspace = true, features = ["default", "webgpu"] }
 # The responses of the offline mode's resource provider.
-mln_storage.workspace = true
-mln_util.workspace = true
+mln_style.workspace = true
+# Shared example helpers: EPSG:3413 projection, runtime registry, terrain and projection edits.
+mln_example_common = { package = "mln-rs-example-common", path = "../common" }
 mln_webgpu.workspace = true
 parking_lot.workspace = true
 serde_json.workspace = true
@@ -84,7 +82,7 @@ path = "tests/liberty_style_test.rs"
 
 # The renderer is a dependency for its feature only.
 [package.metadata.cargo-udeps.ignore]
-normal = ["mln_renderer"]
+normal = ["mln_engine"]
 
 [lints]
 workspace = true

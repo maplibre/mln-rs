@@ -22,13 +22,16 @@
 //
 // The page names this worker `webgl2` where the map draws with WebGL2: it
 // then runs that build of the module (pkg/webgl). When the browser's API
-// can't start the map, the worker says `unsupported` rather than `fatal`.
+// can't start the map, the worker says `unsupported` rather than `fatal`,
+// and when the map lost its device, `lost` (src/map.rs's `drain_frames`).
 
 import type { WebMap } from "./pkg/mln_web.js";
 import type {
   Bindings,
   Box,
   Camera,
+  CheckBindings,
+  CheckWebMap,
   FromMap,
   Input,
   Loaded,
@@ -42,7 +45,7 @@ import type { Terrain } from "./styles.ts";
 // Every URL this worker fetched, and how many times, and how many fetches
 // are still transferring: the map's fetches look the global `fetch` up at
 // each call, and so do the preloads below. A fetch is pending until it fails
-// or its body is read (mln_storage reads each with `arrayBuffer()`); a
+// or its body is read (mln_engine reads each with `arrayBuffer()`); a
 // preload, which the map may never claim, until a copy of its body is
 // (`settle`).
 const fetches = new Map<string, number>();
@@ -64,7 +67,7 @@ globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
   return globalFetch(input, init).then(
     (response) => {
       if (response.type === "opaqueredirect") {
-        done(); // mln_storage reads no body from it
+        done(); // mln_engine reads no body from it
         return response;
       }
       const read = response.arrayBuffer.bind(response);
@@ -85,12 +88,9 @@ const webgl2 = self.name === "webgl2";
 // wait for it.
 const bindings: Promise<
   Bindings<
-    | "WebMap"
-    | "set_preloads"
-    | "panic_for_check"
-    | "mlnWebStopPump"
-    | "mlnWebConfigureTileWorkers"
-  >
+    "WebMap" | "set_preloads" | "mlnWebStopPump" | "mlnWebConfigureTileWorkers"
+  > &
+    CheckBindings
 > = webgl2 ? import("./pkg/webgl/mln_web.js") : import("./pkg/mln_web.js");
 
 type Handle = (message: ToMap) => void;
@@ -131,13 +131,30 @@ function fatal(where: string, error: unknown): undefined {
   });
 }
 
+// Stops the map, for the page to start it again, when `error` is WebMap's
+// `NotSupportedError` or `DeviceLostError` (src/map.rs); returns whether it
+// is either.
+function stopToRestart(error: unknown): boolean {
+  if (self.mlnPanic !== undefined || !(error instanceof Error)) return false;
+  let type: "unsupported" | "lost";
+  if (error.name === "NotSupportedError") type = "unsupported";
+  else if (error.name === "DeviceLostError") type = "lost";
+  else return false;
+  if (!stopped) {
+    stopped = true;
+    stopPump();
+    post({ type, message: error.message });
+  }
+  return true;
+}
+
 // Calls into the instance, unless the map has stopped.
 function guard(f: () => void) {
   if (stopped) return;
   try {
     f();
   } catch (error) {
-    fatal("map", error);
+    if (!stopToRestart(error)) fatal("map", error);
   }
 }
 
@@ -230,7 +247,7 @@ function preloadParts(
           )
         : [];
   for (const sprite of sprites) {
-    // mln_storage's `Resource::sprite_json` and `sprite_image`.
+    // mln_engine's `Resource::sprite_json` and `sprite_image`.
     if (typeof sprite !== "string" || sprite.includes("#")) continue;
     const query = sprite.includes("?") ? sprite.indexOf("?") : sprite.length;
     const scale = ratio > 1 ? "@2x" : "";
@@ -243,7 +260,7 @@ function preloadParts(
   const glyphs = style.glyphs;
   if (typeof glyphs === "string") {
     for (const stack of firstFontStacks(style, zoom)) {
-      // mln_storage's `Resource::glyphs`, for the first range.
+      // mln_engine's `Resource::glyphs`, for the first range.
       preload(
         glyphs
           .replaceAll("{fontstack}", percentEncode(stack))
@@ -361,7 +378,7 @@ async function run({
 
   // The map's work (finished fetches, worker replies, queued tasks, its
   // frames) runs as soon as the map asks for it, in a task of its own
-  // (mln_web_host's pump), rather than waiting for the next animation frame:
+  // (mln_runtime::web's pump), rather than waiting for the next animation frame:
   // each step of a load (a tile's response, its parsing, the next request)
   // would otherwise wait a frame.
   //
@@ -391,16 +408,23 @@ async function run({
       onFrame,
     );
   } catch (error) {
-    if (self.mlnPanic !== undefined) throw error;
-    if (!(error instanceof Error && error.name === "NotSupportedError"))
-      throw error;
-    stopped = true;
-    post({ type: "unsupported", message: error.message });
+    if (!stopToRestart(error)) throw error;
     return () => {};
   }
   rendering = map;
+  const reportCanvasSize = () => {
+    const [width = 0, height = 0] = map.canvas_size();
+    post({ type: "canvasSize", width, height, ratio: map.scale_factor() });
+  };
+  reportCanvasSize();
 
-  if (panic) panic_for_check(panic);
+  if (panic) {
+    if (!panic_for_check) {
+      throw new Error("panic_for_check requires a gpu-check build");
+    }
+    panic_for_check(panic);
+  }
+  const checkMap: WebMap & CheckWebMap = map;
 
   applyStyle(map, style, terrain);
   map.jump_to(...camera);
@@ -497,7 +521,7 @@ async function run({
       for (; idle > 0; idle--) post({ type: "idle", camera });
     }
     for (; nextFrames > 0; nextFrames--) post({ type: "nextFrame" });
-    if (gpuChecks > 0 && map.take_gpu_check()) {
+    if (gpuChecks > 0 && checkMap.take_gpu_check?.()) {
       for (; gpuChecks > 0; gpuChecks--) post({ type: "gpuChecked" });
     }
     if (loaded === null && map.is_fully_loaded()) {
@@ -542,13 +566,18 @@ async function run({
           nextFrames++;
           break;
         case "checkGpu":
-          if (gpuChecks++ === 0) map.start_gpu_check();
+          if (!checkMap.start_gpu_check || !checkMap.take_gpu_check) {
+            throw new Error("GPU check requires a gpu-check build");
+          }
+          if (gpuChecks++ === 0) checkMap.start_gpu_check();
           break;
         case "resize":
           map.resize(data.width, data.height);
+          reportCanvasSize();
           break;
         case "pixelRatio":
           map.set_pixel_ratio(data.ratio);
+          reportCanvasSize();
           break;
         case "style":
           applyStyle(map, data.style, data.terrain);

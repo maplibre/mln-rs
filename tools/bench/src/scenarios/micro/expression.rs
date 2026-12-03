@@ -6,13 +6,12 @@ use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::sync::Arc;
 
-use feature::{Identifier, PropertyMap, Value};
-use mln_conversion::Convertible;
-use mln_expression::{EvaluationContext, Expr, Functions, ParsingContext, Type, is_expression};
-use mln_tile::TileData;
-use mln_tile_id::{GeometryCollection, GeometryTileFeature};
-use mln_util::error::Error;
-use mln_util::geometry::FeatureType;
+use mln_engine::tile::TileData;
+use mln_style::conversion::Convertible;
+use mln_style::error::Error;
+use mln_style::expression::{EvaluationContext, Expr, Functions, ParsingContext, Type, is_expression};
+use mln_style::feature::{GeometryCollection, GeometryTileFeature, Identifier, PropertyMap, ValueRef};
+use mln_style::geometry::FeatureType;
 
 use super::{DENSE, tile_bytes, tile_data};
 use crate::scenario::{Bench, Kind, Scenario};
@@ -138,7 +137,7 @@ fn evaluate(bench: &mut Bench) {
     }
     let expressions: Vec<(Expr, &[Decoded])> =
         expressions.into_iter().map(|(expression, layer)| (expression, &*features[&layer])).collect();
-    let zoom = f32::from(DENSE.id.0);
+    let zoom = f64::from(DENSE.id.0);
     for _ in 0..EVALUATIONS {
         bench.measure(|| {
             for (expression, features) in &expressions {
@@ -163,10 +162,10 @@ fn decoded(data: &TileData, source_layer: &str) -> Vec<Decoded> {
         .map(|index| {
             let feature = layer.feature(index).expect("a feature that decodes");
             Decoded {
-                type_: feature.get_type(),
-                properties: feature.get_properties().into_owned(),
-                id: feature.get_id(),
-                geometry: feature.geometry().expect("a geometry that decodes"),
+                kind: feature.feature_type(),
+                properties: feature.properties().into_owned(),
+                id: feature.id(),
+                geometry: feature.geometry().expect("a geometry that decodes").into_owned(),
             }
         })
         .collect()
@@ -174,30 +173,30 @@ fn decoded(data: &TileData, source_layer: &str) -> Vec<Decoded> {
 
 /// A tile's feature, decoded.
 struct Decoded {
-    type_: FeatureType,
+    kind: FeatureType,
     properties: PropertyMap,
     id: Identifier,
     geometry: GeometryCollection,
 }
 
 impl GeometryTileFeature for Decoded {
-    fn get_type(&self) -> FeatureType {
-        self.type_
+    fn feature_type(&self) -> FeatureType {
+        self.kind
     }
 
-    fn get_value(&self, key: &str) -> Option<Value> {
-        self.properties.get(key).cloned()
+    fn value_ref(&self, key: &str) -> Option<ValueRef<'_>> {
+        self.properties.get(key).map(ValueRef::from)
     }
 
-    fn get_properties(&self) -> Cow<'_, PropertyMap> {
+    fn properties(&self) -> Cow<'_, PropertyMap> {
         Cow::Borrowed(&self.properties)
     }
 
-    fn get_id(&self) -> Identifier {
+    fn id(&self) -> Identifier {
         self.id.clone()
     }
 
-    fn get_geometries(&self) -> Result<Cow<'_, GeometryCollection>, Error> {
+    fn geometries(&self) -> Result<Cow<'_, GeometryCollection>, Error> {
         Ok(Cow::Borrowed(&self.geometry))
     }
 }

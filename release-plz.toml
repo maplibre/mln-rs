@@ -48,54 +48,30 @@ name = "mln-rs"
 changelog_update = true
 # The commits of every published package: mln-rs re-exports the libraries.
 changelog_include = [
-  "mln-rs-conversion",
+  "mln-rs-builtins",
   "mln-rs-d3d12",
-  "mln-rs-expression",
-  "mln-rs-feature",
-  "mln-rs-frame-pacer",
-  "mln-rs-geojson",
-  "mln-rs-geometry",
-  "mln-rs-gestures",
+  "mln-rs-debug-overlays",
+  "mln-rs-engine",
   "mln-rs-gfx",
   "mln-rs-gl",
   "mln-rs-glsl",
-  "mln-rs-image",
-  "mln-rs-map",
-  "mln-rs-map-types",
-  "mln-rs-math",
+  "mln-rs-image-process",
+  "mln-rs-location-puck",
   "mln-rs-mtl",
-  "mln-rs-polylabel",
-  "mln-rs-renderer",
+  "mln-rs-ngon",
+  "mln-rs-plugin",
   "mln-rs-runtime",
-  "mln-rs-shelf-pack",
-  "mln-rs-sprite",
-  "mln-rs-storage",
-  "mln-rs-storage-offline",
   "mln-rs-style",
-  "mln-rs-style-types",
-  "mln-rs-system-fonts",
-  "mln-rs-text",
-  "mln-rs-tile",
-  "mln-rs-tile-id",
-  "mln-rs-util",
-  "mln-rs-vec-map",
   "mln-rs-vulkan",
-  "mln-rs-web-host",
   "mln-rs-webgpu",
+  "mln-rs-wire",
+  "mln-rs-wire-derive",
 ]
 
-[[package]]
-name = "mln-rs-system-fonts"
-# Its 0.0.11 on crates.io doesn't build, so cargo-semver-checks has nothing to
-# compare with. It went out on 2026-11-14 from a later commit than the rest of
-# 0.0.11, and uses mln_text::weight, which mln-rs-text 0.0.11 doesn't have.
-# Turn the check back on once a release publishes the two together.
-semver_check = false
-
 # Each release's commits, newest first, by their subjects with links to their
-# pull requests: the commits aren't conventional commits, which release-plz's
-# default groups by type. release-plz gives the commits package by package, so
-# each one's commit time goes first in its message, for the body to sort by.
+# pull requests, rather than grouped by type as release-plz's default does.
+# release-plz gives the commits package by package, so each one's commit time
+# goes first in its message, for the body to sort by.
 [changelog]
 header = "# Changelog"
 # The body says where its blank lines go.

@@ -27,7 +27,11 @@ jobs:
   # default branch, whichever branch the workflow runs on. A scheduled run's
   # event says neither, so this asks the API.
   repository:
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    name: repository
+    runs-on: >-
+      ${{ github.event_name == 'schedule' &&
+      'blacksmith-2vcpu-ubuntu-2604;scheduling=flex' ||
+      'blacksmith-2vcpu-ubuntu-2604' }}
     timeout-minutes: 5
     outputs:
       fork: ${{ steps.repository.outputs.fork }}
@@ -41,9 +45,13 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY" --jq '"fork=\(.fork)", "default-branch=\(.default_branch)"' >> "$GITHUB_OUTPUT"
 
   release-pr:
+    name: release-pr
     needs: repository
-    if: needs.repository.outputs.fork == 'false'
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    if: ${{ needs.repository.outputs.fork == 'false' }}
+    runs-on: >-
+      ${{ github.event_name == 'schedule' &&
+      'blacksmith-4vcpu-ubuntu-2604;scheduling=flex' ||
+      'blacksmith-4vcpu-ubuntu-2604' }}
     timeout-minutes: 90
     # Holds RELEASE_PLZ_TOKEN.
     environment: release

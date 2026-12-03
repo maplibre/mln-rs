@@ -3,17 +3,17 @@
 The root `Cargo.toml` is the workspace that goes to crates.io, all at one
 version:
 
-- **mln-rs**, the package in the repository root. It re-exports the libraries
-  under their crate names: `mln_rs::mln_map`, `mln_rs::mln_util`,
-  `mln_rs::polylabel`, and so on. Users depend on this one.
-- **`mln-rs-<name>`**, one package per library under `crates/` and `vendor/`
-  (for example `mln-rs-util` for `mln_util`, `mln-rs-polylabel` for
-  `polylabel`). Their library names are unchanged, so the code still says
-  `mln_util::`. They exist for mln-rs only.
+- **mln-rs**, the package in the repository root. It re-exports the core
+  libraries under their crate names: `mln_rs::mln_engine`, `mln_rs::mln_style`,
+  `mln_rs::mln_builtins`, and so on. Users depend on this one.
+- **`mln-rs-<name>`**, one package per library under `crates/` and `ffi/` (for
+  example `mln-rs-engine` for `mln_engine`, `mln-rs-style` for `mln_style`).
+  Their library names are unchanged, so the code still says `mln_engine::`. Most
+  exist for mln-rs only.
 
 The `publish = false` packages (the desktop app, the browser build in
-examples/web and crates/mln_web_shaper, the test tools and their headless
-frontend) are not released.
+examples/web and ffi/web-shaper, the C API in ffi/c and ffi/plugin-c, and the
+test tools) are not released.
 
 ## Releasing a version
 
@@ -36,9 +36,9 @@ they all take the largest bump. The pull request lists the packages whose API
 broke.
 
 cargo-semver-checks builds the libraries for Linux, so it doesn't see what only
-other targets build: all of mln-rs-mtl (Apple platforms) and mln-rs-web-host
-(the browser), and any item behind a `cfg` for another platform. It doesn't
-catch every break either. For a break it misses, set the version by hand
+other targets build: all of mln-rs-mtl (Apple platforms), mln-rs-runtime's `web`
+module (the browser), and any item behind a `cfg` for another platform. It
+doesn't catch every break either. For a break it misses, set the version by hand
 (below).
 
 To release, merge the pull request. The release workflow then publishes the
@@ -59,10 +59,10 @@ that has commits besides its own with a new one.
 ### Releasing 0.1.0
 
 From a 0.0.x version, release-plz bumps only the patch, breaking change or not:
-it leaves the step to 0.1.0 to the maintainers. Take it on the first release
-pull request, which proposes 0.0.12: run `release-plz set-version 0.1.0` on its
-branch, push, and merge it. From 0.1.0 on, a patch release is compatible, so a
-dependency on `mln-rs = "0.1"` takes it.
+it leaves the step to 0.1.0 to the maintainers. When ready, run
+`release-plz set-version 0.1.0` on a release pull request's branch, push, and
+merge it. From 0.1.0 on, a patch release is compatible, so a dependency on
+`mln-rs = "0.1"` takes it.
 
 ## When a release fails
 
@@ -73,10 +73,10 @@ release pull request's merge, whatever commit it runs on. Packages that
 crates.io already has at this version are skipped, and so is an existing GitHub
 release. If the fix changes a package, release a new version instead.
 
-crates.io limits how many new crates an account can publish in a short time. The
-first release after adding libraries runs into it: the workflow waits and
-retries until every package is published, up to its 6-hour timeout. Running it
-again continues. To avoid the wait, ask help@crates.io to raise the limit first.
+crates.io limits how many new crates an account can publish in a short time. A
+release that adds more libraries than that stops with status 429: run it again
+later, and it continues. To avoid the wait, ask help@crates.io to raise the
+limit first.
 
 ## What the workflows do
 
@@ -89,13 +89,15 @@ hand. In a fork, it does nothing.
 2. If it doesn't, or the workflow was run by hand, `release`:
    1. Checks out the commit that set the version: the latest on the branch whose
       change to `Cargo.toml` adds the version's line.
-   2. Installs stable Rust and runs `cargo package --workspace --locked`
-      (without the desktop app). It packages every crate and builds each one
-      from its packaged sources. The packages resolve each other locally, so
-      this works before any of them is on crates.io.
-   3. Publishes the packages crates.io does not have at this version
-      (`cargo publish --workspace --exclude …`), in dependency order. When
-      crates.io answers 429, it waits 10 minutes and continues.
+   2. Installs stable Rust and packages every published crate (`publish` unset)
+      in one `cargo package --locked --package=<name> …` invocation, building
+      each one from its packaged sources. The packages resolve each other
+      locally, so this works before any of them is on crates.io.
+   3. Publishes the packages crates.io does not have at this version, one at a
+      time in the order step 2 packaged them, each after the ones it depends on
+      (`cargo publish --package …`). A crate that requires Trusted Publishing
+      gets a token that crates.io trades for the job's GitHub OIDC token, and
+      any other, such as a new crate, `CARGO_REGISTRY_TOKEN`.
    4. Creates the tag `v<version>` on that commit and a GitHub release with the
       `.crate` files and the version's part of `CHANGELOG.md`.
 
@@ -127,7 +129,7 @@ out another branch.
 
 ## Adding a library
 
-A new library under `crates/` or `vendor/` needs:
+A new library under `crates/` needs:
 
 - a `Cargo.toml`: copy one from another library and set the package name
   (`mln-rs-<name>`), `[lib] name` and the dependencies (as
@@ -137,12 +139,16 @@ A new library under `crates/` or `vendor/` needs:
   Cargo drops those from the published package, so they may form cycles;
 - a `README.md`, its page on crates.io: copy one from another library, keep the
   warning that it is an internal crate (with its `mln_rs::<name>` path) and say
-  what it ports. Cargo packages it without a `readme` key;
+  what it holds. Cargo packages it without a `readme` key;
 - an entry in `[workspace.dependencies]` in the root `Cargo.toml`;
 - an entry in mln-rs's `changelog_include` in `release-plz.toml`, so that its
   commits are in the changelog;
-- a dependency of mln-rs (root `[dependencies]`) and a `pub use` in
-  `src/lib.rs`.
+- if the crate is part of the `mln-rs` facade, a dependency in the root
+  `[dependencies]` and a `pub use` in `src/lib.rs`.
+
+Its first release publishes it with `CARGO_REGISTRY_TOKEN`. Then a crate owner
+runs `mise run release:setup-trusted-publishing`
+([Secrets and settings](#secrets-and-settings)).
 
 A library that should not be released gets `publish = false` instead of the
 README and the last three steps. A new third-party crate goes into
@@ -150,12 +156,22 @@ README and the last three steps. A new third-party crate goes into
 
 ## Secrets and settings
 
-- **`CARGO_REGISTRY_TOKEN`** (repository secret): a crates.io API token of the
-  account that will own the crates. It needs the `publish-new` and
-  `publish-update` scopes, and can be limited to the crates `mln-rs*`. crates.io
-  tokens can expire, so renew it when it does. The account needs a verified
-  email address to publish. After the first release, `cargo owner --add <user>`
-  adds co-owners.
+- **Trusted Publishing** (each crate's Settings on crates.io): a GitHub
+  publisher with the repository `maplibre/mln-rs`, the workflow `release.yml`
+  and the environment `release`, and "Require trusted publishing for all new
+  versions", so that no API token can publish the crate.
+  `mise run release:setup-trusted-publishing` sets both on every crate a release
+  publishes that is on crates.io. It takes a crate owner's API token with the
+  `trusted-publishing` scope. Run it after a release that publishes a new crate.
+  `cargo owner --add <user>` invites another owner.
+- **`CARGO_REGISTRY_TOKEN`** (repository secret): a crates.io API token of a
+  crate owner, for the crates that don't require Trusted Publishing, such as new
+  ones. It needs the `publish-new` and `publish-update` scopes, and can be
+  limited to the crates `mln-rs*`. crates.io tokens can expire, so renew it when
+  it does. The account needs a verified email address to publish.
+- **The `release` environment** (Settings → Environments): its deployment
+  branches limited to the default branch. Trusted Publishing trusts any job that
+  runs in the environment, including one from a branch that edits the workflow.
 - **Allow GitHub Actions to create and approve pull requests** (Settings →
   Actions → General → Workflow permissions): without it, the workflow's default
   token can't open the release pull request.

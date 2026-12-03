@@ -297,6 +297,11 @@ static void check_camera_change(
     mode == MLN_CAMERA_CHANGE_MODE_IMMEDIATE ||
     mode == MLN_CAMERA_CHANGE_MODE_ANIMATED
   );
+  // The scenario's changes are commands, which report no parts.
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_CAMERA_CHANGE_SOURCE_COMMAND, record->event.payload.camera_change.source
+  );
+  TEST_ASSERT_EQUAL_UINT32(0, record->event.payload.camera_change.parts);
 }
 
 // The scenario's only failed load is a style JSON that doesn't parse.
@@ -1154,7 +1159,14 @@ static void sprites_and_glyphs_name_the_resource_they_report(void) {
     sizeof(sprite_and_glyph_resources) / sizeof(*sprite_and_glyph_resources)
   );
   mln_test_provider_install(runtime, provider);
-  mln_map map = mln_test_create_map(runtime);
+  // Neither range has "A", which the system's fonts would then draw: their
+  // glyph events would come at a time of their own, from a font face.
+  mln_map_options options = mln_test_map_options();
+  options.initial_extent.width = 64;
+  options.initial_extent.height = 64;
+  options.fields |= MLN_MAP_OPTION_SYSTEM_FONTS_ENABLED;
+  options.system_fonts_enabled = false;
+  mln_map map = mln_test_create_map_with_options(runtime, &options);
   const scenario_context context = {.runtime = runtime, .map = map};
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));

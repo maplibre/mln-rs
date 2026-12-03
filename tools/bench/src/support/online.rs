@@ -1,15 +1,17 @@
 //! A map that loads over the simulated network ([`super::network`]), and
 //! what a user sees of it frame by frame: how much of the view each frame
-//! shows, from the renderer's covers (`mln_renderer::bench::Coverage`).
+//! shows, from the renderer's covers (`mln_engine::bench::Coverage`).
 
 use std::sync::Arc;
 
-use mln_map::{CameraOptions, MapMode, RenderFrameStatus, RenderMode};
-use mln_renderer::bench::Coverage;
-use mln_storage::Cache;
+use mln_engine::RenderMode;
+use mln_engine::bench::Coverage;
+use mln_engine::camera::CameraOptions;
+use mln_engine::map::MapMode;
+use mln_engine::storage::Cache;
 
 use super::cache::DiskCache;
-use super::map::{Frontend, HeadlessMap};
+use super::map::{FrameStatus, Frontend, HeadlessMap};
 use super::network::{Network, Server};
 use crate::scenario::Bench;
 
@@ -115,11 +117,11 @@ impl OnlineMap {
         cache: Option<Arc<DiskCache>>,
         camera: &CameraOptions,
     ) -> OnlineMap {
-        mln_renderer::bench::measure_coverage();
+        mln_engine::bench::measure_coverage();
         let file_source = network.file_source(frontend.pool(), cache.map(|cache| -> Arc<dyn Cache> { cache }));
         let mut map = HeadlessMap::new(frontend, MapMode::Continuous, file_source);
         map.jump(camera);
-        map.map().load_style_url(&Server::style_url());
+        map.load_style_url(&Server::style_url());
         OnlineMap { map, network, sight: Sight::default() }
     }
 
@@ -137,9 +139,9 @@ impl OnlineMap {
 
     /// Draws a frame as one measured part of `bench`, and counts what it
     /// showed. The network's clock moves on outside the part.
-    pub(crate) fn frame(&mut self, bench: &mut Bench) -> RenderFrameStatus {
+    pub(crate) fn frame(&mut self, bench: &mut Bench) -> FrameStatus {
         let status = bench.measure(|| self.step());
-        self.sight.observe(status.mode == RenderMode::Full, mln_renderer::bench::take_coverage());
+        self.sight.observe(status.mode == RenderMode::Full, mln_engine::bench::take_coverage());
         self.network.advance();
         status
     }
@@ -149,7 +151,7 @@ impl OnlineMap {
     pub(crate) fn settle(&mut self) {
         for _ in 0..SETTLE_LIMIT {
             let status = self.step();
-            mln_renderer::bench::take_coverage();
+            mln_engine::bench::take_coverage();
             self.network.advance();
             if status.mode == RenderMode::Full && !status.needs_repaint && self.network.is_idle() {
                 return;
@@ -159,7 +161,7 @@ impl OnlineMap {
     }
 
     /// The work between frames, the frame, and the transfers it asked for.
-    fn step(&mut self) -> RenderFrameStatus {
+    fn step(&mut self) -> FrameStatus {
         self.work();
         let status = self.map.draw_frame();
         self.work();

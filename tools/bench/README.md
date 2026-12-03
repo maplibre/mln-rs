@@ -17,25 +17,26 @@ inherits another's heap, threads or caches.
 
 A third kind runs outside `mln-bench`: the desktop example's **presented**
 benchmark (`mise run desktop -- --benchmark[=<path>]`, where the path is
-`street`, `overzoom`, `globe`, `antimeridian`, `earthquakes`, `terrain` or
-`labels`) draws the camera path of a `macro/frame` scenario in a window, over
-the same fixtures, and prints the times between the frames the window presents.
-It shows what a user sees of a frame, the backend's surface and the display's
-compositor included, which a headless frame leaves out. Nothing runs it but a
-person at a machine with a display: run it on both sides of a change by hand,
-and compare the summaries. Use `--profile release` when measuring shipping
-performance. `--laps <n>` sets how long it runs (10 laps of 120 frames; 0 draws
-until the window closes, for a profiler). The fixtures and the paths come from
-`workload/`, a crate both programs share.
+`street`, `overzoom`, `globe`, `identity`, `antimeridian`, `earthquakes`,
+`terrain`, `terrain-3d` or `labels`) draws the camera path of a `macro/frame`
+scenario in a window, over the same fixtures, and prints the times between the
+frames the window presents. It shows what a user sees of a frame, the backend's
+surface and the display's compositor included, which a headless frame leaves
+out. Nothing runs it but a person at a machine with a display: run it on both
+sides of a change by hand, and compare the summaries. Use `--profile release`
+when measuring shipping performance. `--laps <n>` sets how long it runs (10 laps
+of 120 frames; 0 draws until the window closes, for a profiler). The fixtures
+and the paths come from `workload/`, a crate both programs share.
 
 ## Running
 
 ```sh
-mise run bench                         # every scenario
-mise run bench -- --filter micro/      # those whose names contain micro/
-mise run bench:list                    # the scenarios and their questions
-mise run bench:compare main            # this checkout against main
-mise run bench:fixtures                # install the map data, once
+mise run bench                                # every scenario
+mise run bench -- --filter micro/             # those whose names contain micro/
+mise run bench:list                           # the scenarios and their questions
+mise run bench:compare main                   # this checkout against main
+mise run bench:compare main -- --own-harness  # each side with its own harness
+mise run bench:fixtures                       # install the map data, once
 ```
 
 `mise run bench` builds with the `benchmark` profile (`profile.toml`) and runs
@@ -67,6 +68,8 @@ its sizes are the ones it uses.
 | `micro/decode/mvt/dense`                | What does decoding a dense MVT tile cost, its features selected by a style's filters?                                                                   |
 | `micro/decode/mlt/sparse`               | What does decoding a sparse MLT tile cost, its features selected by a style's filters?                                                                  |
 | `micro/decode/mlt/dense`                | What does decoding a dense MLT tile cost, its features selected by a style's filters?                                                                   |
+| `micro/decode/webp/terrain`             | What does decoding a DEM tile's WebP image cost?                                                                                                        |
+| `micro/decode/png/sprite`               | What does decoding a style's sprite sheet, a PNG image, cost?                                                                                           |
 | `micro/geojson/parse/small`             | What does parsing GeoJSON text of 1.5 MB cost?                                                                                                          |
 | `micro/geojson/parse/large`             | What does parsing GeoJSON text of 13 MB cost?                                                                                                           |
 | `micro/geojson/cut/small`               | What does cutting the world's tiles of zooms 0 to 4 from 33 countries' borders cost?                                                                    |
@@ -85,6 +88,10 @@ its sizes are the ones it uses.
 | `micro/layout/fill-extrusion/dense`     | What does laying out a dense tile's extruded buildings cost?                                                                                            |
 | `micro/layout/symbol/sparse`            | What does laying out a sparse tile's labels and icons cost?                                                                                             |
 | `micro/layout/symbol/dense`             | What does laying out a dense tile's labels and icons cost?                                                                                              |
+| `micro/layout/sort-key/sparse`          | What does laying out a sparse tile's points of interest cost, as labels and circles ordered by their rank?                                              |
+| `micro/layout/sort-key/dense`           | What does laying out a dense tile's points of interest cost, as labels and circles ordered by their rank?                                               |
+| `micro/layout/cut/sparse`               | What does laying out the tiles cut from a sparse tile two zooms past its tileset's last cost?                                                           |
+| `micro/layout/cut/dense`                | What does laying out the tiles cut from a dense tile two zooms past its tileset's last cost?                                                            |
 | `micro/symbols/index/sparse`            | What does indexing a sparse tile's symbols across zooms cost, as the view zooms in on them?                                                             |
 | `micro/symbols/index/dense`             | What does indexing a dense tile's symbols across zooms cost, as the view zooms in on them?                                                              |
 | `micro/symbols/place/sparse`            | What does placing a sparse tile's labels and icons cost, each where it collides with none shown?                                                        |
@@ -119,6 +126,7 @@ its sizes are the ones it uses.
 | `micro/draw/color-relief/terrain`       | What does tinting a city's hills by elevation cost?                                                                                                     |
 | `macro/load/street`                     | What does showing a city's streets from nothing take, until the first complete frame?                                                                   |
 | `macro/load/globe`                      | What does showing the whole world on the globe from nothing take, until the first complete frame?                                                       |
+| `macro/load/geojson-identity`           | What does showing a GeoJSON source of the world's countries in a registered projection from nothing take, until the first complete frame?               |
 | `macro/load/cjk`                        | What does showing a city labelled in Japanese script from nothing take, until the first complete frame?                                                 |
 | `macro/load/street-4g`                  | How long does a city's streets take to show complete from nothing over a mobile link, and how much of the view is blank meanwhile?                      |
 | `macro/load/street-z16-4g`              | How long does a city's streets take to show complete from nothing over a mobile link, closer in than its tileset's last zoom?                           |
@@ -130,9 +138,11 @@ its sizes are the ones it uses.
 | `macro/frame/street`                    | What does a frame of a city's streets cost while the camera pans, turns and tilts over loaded tiles?                                                    |
 | `macro/frame/overzoom`                  | What does a frame of a city's streets cost far past its tiles' maximum zoom, tilted, while the camera turns over loaded tiles?                          |
 | `macro/frame/globe`                     | What does a frame of the globe cost while it turns and tilts over loaded tiles?                                                                         |
+| `macro/frame/identity`                  | What does a frame of the world in a registered projection cost while the camera circles, turns and tilts over loaded tiles?                             |
 | `macro/frame/antimeridian`              | What does a frame of the world on a flat map cost while the view crosses the antimeridian over loaded tiles?                                            |
 | `macro/frame/earthquakes`               | What does a frame of a map of earthquakes cost, a heatmap that gives way to circles, while the camera circles and zooms in and out?                     |
 | `macro/frame/terrain`                   | What does a frame of a city's hills cost, tinted by elevation and hillshaded, while the camera circles, turns and tilts over loaded tiles?              |
+| `macro/frame/terrain-3d`                | What does a frame of a city's hills in 3D cost, tinted by elevation and hillshaded, while the camera circles, turns and tilts over loaded tiles?        |
 | `macro/frame/labels`                    | What does a frame of a city's dense labels cost, POI labels choosing among anchors, while the tilted camera turns over loaded tiles?                    |
 | `macro/navigate/street`                 | What does a flight into a city's streets and back out cost, with tiles arriving while it flies?                                                         |
 | `macro/navigate/fly`                    | What does a flight from one city's streets, out over an ocean and into another city's streets, cost, with tiles arriving while it flies?                |
@@ -141,12 +151,16 @@ its sizes are the ones it uses.
 | `macro/navigate/street-flaky`           | How soon does the view of a city's streets come back complete after the network drops out during a flight?                                              |
 | `macro/navigate/street-pmtiles-flaky`   | How soon does the view of a city's streets, read from a PMTiles archive by byte ranges, come back complete after the network drops out during a flight? |
 | `macro/navigate/zoom-slow`              | Does zooming out to the world and back in over a slow link fetch again the street tiles the map just let go of?                                         |
+| `macro/navigate/terrain`                | What does a flight across a city's hills in 3D cost, low and tilted, with elevation and street tiles arriving while it flies?                           |
 | `macro/update/geojson`                  | What does replacing a GeoJSON source's data cost, until the map shows the new data?                                                                     |
 | `macro/update/layers`                   | What does adding a batch of layers to a city's map, then removing them, cost until the map shows each?                                                  |
 | `macro/update/paint`                    | What does setting a layer's paint property cost, until the map shows the new value?                                                                     |
 | `macro/update/feature-state`            | What does a frame cost that moves a hover state from one feature to another?                                                                            |
 | `macro/update/images`                   | What does adding the images that visible symbols use cost, until the map shows them?                                                                    |
+| `macro/query/point`                     | What does finding the features drawn under the pointer cost, on a city's map dense with labels?                                                         |
+| `macro/query/view`                      | What does finding every feature drawn in the view cost, on a city's map dense with labels?                                                              |
 | `macro/tile-server/street`              | What does a tile server's renderer spend on each new tile of a city, from zoom 7 to 14?                                                                 |
+| `macro/download/bay-area`               | What does downloading an offline region of a city and its surroundings, from zoom 0 to 14, cost per tile?                                               |
 
 Micro scenarios read what a map over the fixtures reads: Liberty's style, its
 expressions, a sparse and a dense street tile as MVT and MLT, Tokyo's labels,
@@ -162,10 +176,12 @@ Macro scenarios drive a map over the fixtures one step at a time on the
 scenario's own thread (see [Driving a map](#driving-a-map)), the core that the
 runtime runs on its thread, with its background work on that thread too.
 `macro/navigate` and the `macro/load/street-` scenarios load over a simulated
-network (see [Network and cache](#network-and-cache)). `macro/load/runtime`
-instead loads a map through `mln_runtime`, as an application or the C API does:
-its thread, its pool's workers and an offscreen render session, which interleave
-differently from run to run.
+network (see [Network and cache](#network-and-cache)), and `macro/download`
+downloads an offline region over it into a database on disk, whose worker runs
+on the scenario's thread too (`mln_engine::bench::RegionWorker`).
+`macro/load/runtime` instead loads a map through `mln_runtime`, as an
+application or the C API does: its thread, its pool's workers and an offscreen
+render session, which interleave differently from run to run.
 
 ## Fixtures
 
@@ -189,8 +205,8 @@ attribution. It holds:
 - `fonts/`: Noto Sans JP, whose outlines the glyph scenarios draw, and Noto
   Sans.
 - `tiles/terrain.pmtiles`: Mapterhorn's elevation of central San Francisco,
-  zooms 0 to 12, Terrarium-encoded WebP images of 512 pixels, for hillshading
-  and color relief.
+  zooms 0 to 12, Terrarium-encoded WebP images of 512 pixels, for hillshading,
+  color relief and 3D terrain.
 - `geojson/ne_10m_admin_0_countries.geojson`: Natural Earth's countries.
 - `geojson/earthquakes-2026-10.geojson`: the USGS's 11,342 earthquakes of
   October 2026, for heatmaps and circles.
@@ -250,21 +266,24 @@ id.
 
 ## Metrics
 
-Lower is better for every metric. Each is a **count** of work, a **time**, or a
-count **per unit** of work.
+Lower is better for every metric. Each is a **count** of work, a **time**, a
+count **per unit** of work, or the **context** the work started from.
 
 Every scenario reports these, over the parts of its run it measures (its setup
 is left out):
 
-| metric          | kind  | what                                                                          |
-| --------------- | ----- | ----------------------------------------------------------------------------- |
-| `instructions`  | count | retired by every thread of the process (macOS and Linux only)                 |
-| `allocations`   | count | heap allocations of every thread                                              |
-| `allocated`     | count | the bytes those allocations asked for                                         |
-| `peak_heap`     | count | the most heap bytes live at once, above those live when measuring began       |
-| `retained_heap` | count | the heap bytes live at the end, above those live when measuring began         |
-| `wall`, `cpu`   | time  | wall-clock time, and the CPU time of every thread of the process              |
-| `gpu`           | time  | the GPU's time in the render passes of the frames drawn (scenarios that draw) |
+| metric               | kind    | what                                                                          |
+| -------------------- | ------- | ----------------------------------------------------------------------------- |
+| `instructions`       | count   | retired by every thread of the process (macOS and Linux only)                 |
+| `allocations`        | count   | heap allocations of every thread                                              |
+| `allocated`          | count   | the bytes those allocations asked for                                         |
+| `start_heap`         | context | the heap bytes live when measuring began: what the setup left                 |
+| `peak_heap`          | count   | the most heap bytes live at once, above `start_heap`                          |
+| `absolute_peak_heap` | count   | the most heap bytes live at once, in all                                      |
+| `retained_heap`      | count   | the heap bytes live at the end, above `start_heap`                            |
+| `absolute_end_heap`  | count   | the heap bytes live at the end, in all                                        |
+| `wall`, `cpu`        | time    | wall-clock time, and the CPU time of every thread of the process              |
+| `gpu`                | time    | the GPU's time in the render passes of the frames drawn (scenarios that draw) |
 
 `gpu` adds up the time from each render pass's beginning to its end, from the
 GPU's timestamp queries, where the device has them: WebGPU on Vulkan, D3D12 or
@@ -287,10 +306,12 @@ and index buffers), `gpu_objects` (the textures and buffers the renderer made),
 `gpu_vertex_shader_invocations`, `gpu_primitives` and
 `gpu_fragment_shader_invocations` (what the GPU's pipeline ran, where the device
 counts it: WebGPU on Vulkan or D3D12, a CPU rasterizer such as lavapipe
-included), or `background_work` (the times a frame started work off the frame,
-such as laying out a tile). A scenario that repeats a unit of work, such as a
-frame or a tile, also reports `instructions`, `allocations` and `allocated` per
-unit, such as `instructions_per_frame`.
+included), `draw_calls`, over 3D terrain `drapes_drawn`, `drapes` and
+`gpu_drapes` (the drapes the frames drew, the most held at once, and the most
+bytes their textures held), or `background_work` (the times a frame started work
+off the frame, such as laying out a tile). A scenario that repeats a unit of
+work, such as a frame or a tile, also reports `instructions`, `allocations` and
+`allocated` per unit, such as `instructions_per_frame`.
 
 A scenario over the simulated network also counts what a user sees, from what
 the renderer drew for each tile of the view it wanted, each weighed by its area
@@ -340,32 +361,54 @@ So both sides run this checkout's scenarios on their own libraries. Both build
 with this checkout's toolchain and `profile.toml`, and no path of either
 checkout ends up in a binary, so the same source builds the same binary on both
 sides. Each run reports its harness id, a hash of the harness's files and the
-compiler, and the comparison refuses runs whose ids differ.
+compiler, and the comparison refuses runs whose ids differ, unless each side
+runs its own harness (below).
 
 When this checkout's harness doesn't build against the ref, the comparison
-stops. It never runs the ref's own harness instead. This happens when a change
-adds a scenario or entry point that needs library code the ref lacks, or changes
-the internals an entry point calls. Commit what the harness needs first, then
+stops: when a change adds a scenario or entry point that needs library code the
+ref lacks, changes the internals an entry point calls, or moves a library that a
+`bench` module belongs to. Either commit what the harness needs first, then
 compare the change you want to measure with that commit
-(`mise run bench:compare HEAD~1`).
+(`mise run bench:compare HEAD~1`), or compare with each side's own harness.
+
+`mln-bench compare --own-harness <ref>`
+(`mise run bench:compare <ref> -- --own-harness`) builds the ref as it is, its
+own `tools/bench` and `bench` modules included, with this checkout's toolchain
+and `profile.toml`. It compares the scenarios that both harnesses have, by name,
+and lists those that only one has. The sides' harness ids differ, so it warns
+and prints what changed in the harness since the ref
+(`git diff --stat <ref> -- tools/bench 'crates/**/src/bench.rs' 'ffi/*/src/bench.rs'`):
+a change in a scenario whose code differs can come from its harness rather than
+the libraries, and a metric that only one side's harness reports shows no
+change. A ref whose harness lacks the layout probe takes its instructions' noise
+from the probes of refs compared before.
 
 ### Counts
 
 Each side runs once per scenario by default. The ref's runs are kept in
-`target/bench-compare/samples`, by commit, and the ref runs again only until it
-has three: the first comparison with a commit costs two extra runs per scenario,
-later ones none. The ref is also built a second time with the harness's
+`target/bench-compare/samples`, by commit and `profile.toml`, and the ref runs
+again only until it has three: the first comparison with a commit costs two
+extra runs per scenario, later ones none. When hardware instruction counters
+work on the machine, the ref is also built a second time with the harness's
 `layout-probe` feature, which adds code that never runs and so moves the rest,
-and each scenario runs once on that build.
+and each scenario runs once on that build. When `--base-samples <path>` points
+to a recorded baseline (`mln-bench baseline --out`), `compare` reuses its
+matching scenarios directly when the OS family and architecture match, even if
+the baseline came from a recent commit, a different CPU model, or a different
+harness build.
 
 A count's noise is the larger range of either side's runs; for instructions,
 also the most that the layout probe of any ref compared so far moved them, since
 one build of moved code shows too little of how far they move. The report shows
 every count's change and noise, and marks a change over twice the noise, however
 small: a count that repeats exactly is marked for any change. Whether a change
-matters is the reader's call. A scenario with a marked count runs twice more on
-this checkout, and its counts come from all three runs, so that a change that
-doesn't repeat isn't marked.
+matters is the reader's call. `start_heap`, the context, shows its change and
+noise but is never marked. The heap's peak and end are marked both above
+`start_heap` and in all, since a change in what the setup leaves moves the one
+and not the other: a setup that leaves less, with work moved from it into the
+measured parts, shows as growth above a smaller start while less is live in all.
+A scenario with a marked count runs twice more on this checkout, and its counts
+come from all three runs, so that a change that doesn't repeat isn't marked.
 
 ### Times
 
@@ -391,10 +434,10 @@ them.
 
 Each run records its environment: the OS, the CPU, how it counted instructions,
 the GPU it drew on and its backend, whether that GPU is a CPU rasterizer, and
-the fixtures it read. A scenario whose sides ran in different environments isn't
-compared, nor one that only one side timed the GPU in (a commit from before the
-libraries timed it), since the timestamps cost instructions and allocations of
-their own.
+the fixtures it read. Count-only comparisons require matching OS family,
+architecture, GPU backend/software mode, and fixtures (plus matching CPU and
+instruction counter to mark `instructions`); timed `--rounds` comparisons
+require the full environment to match.
 
 ## Reading a report
 
@@ -457,7 +500,7 @@ units spread. A macro scenario sets `bench.gpu` to the device it drew on, and
 writes its last image to `bench.image` when that is set, outside its measured
 parts; it calls `meter::leave_gpu_untimed` before making its device if no part
 waits for the GPU to finish its frames. What more than one scenario uses goes in
-`src/support/`: the headless map (`support::map`), the fixtures
+`src/support/`: the map on the runtime (`support::map`), the fixtures
 (`support::fixtures`) and seeded data (`support::random`); what more than one
 micro scenario uses, such as the tiles they read, in `src/scenarios/micro/`.
 
@@ -466,12 +509,12 @@ micro scenario uses, such as the tiles they read, in `src/scenarios/micro/`.
 A micro scenario calls a stage as a function over data. Where the stage is
 internal to its library, the library has a `bench` feature, off by default, and
 behind it a module `bench` (`src/bench.rs`) that is hidden from the
-documentation: `mln_renderer::bench::TileLayout` runs a tile's layout job, for
+documentation: `mln_engine::bench::TileLayout` runs a tile's layout job, for
 instance. Macro scenarios reach internals the same way:
-`mln_renderer::bench::take_coverage` reports what an update's tiles drew, and
-`mln_storage::bench::online_file_source` makes the online file source that the
-simulated network carries. The harness turns the feature on in its `Cargo.toml`,
-so builds without the harness leave the module out.
+`mln_engine::bench::take_coverage` reports what an update's tiles drew, and
+`mln_engine::storage::simulated_network::online_file_source` makes the online
+file source that the simulated network carries. The harness turns the feature on
+in its `Cargo.toml`, so builds without the harness leave the module out.
 
 The `bench` modules are part of the harness: they count in its id, and a
 comparison lays this checkout's over the ref's. An entry point takes and returns
@@ -490,8 +533,13 @@ backend.
 
 ### Driving a map
 
-`support::map::HeadlessMap` is a map on a headless frontend that runs only when
-the scenario drives it, so that it does the same work on every run:
+`support::map::HeadlessMap` is a map on the runtime (`mln_runtime`), with an
+offscreen render session that renders on the scenario's thread
+(`Driver::CallerThread`). It runs only when the scenario drives it, so that it
+does the same work on every run. The runtime's thread runs the map's commands
+and handles what its renderer and workers report, but everything that reports
+runs on the scenario's thread, so each wait for the runtime's thread
+(`HeadlessMap::wait_for_workers`) finds the same work:
 
 - Each frame is a tick of a 60 Hz frame clock that only frames advance, so
   symbol placement, fades and transitions don't depend on how long a frame took.
@@ -501,10 +549,13 @@ the scenario drives it, so that it does the same work on every run:
   frame, so each frame has everything the frames before it asked for, and a map
   loads in the same steps, in the same order, on every run. A macro scenario's
   times are therefore the sum of its work, not what the runtime's four workers
-  would take in parallel.
-- `support::map::Frontend` holds the GPU device and target, made apart from the
-  map, so that a scenario can leave them out of what it measures. A frame's part
-  includes waiting for the GPU to finish it.
+  would take in parallel. The runtime takes the pool and the scenario's file
+  source through `mln_runtime::bench::runtime`.
+- Frames are the session's frame demands, at the frame clock's time, which
+  `mln_runtime::bench::hold_frame_clock` holds instead of the system's clock.
+- `support::map::Frontend` holds the GPU device, made apart from the map, so
+  that a scenario can leave it out of what it measures. A frame's part includes
+  waiting for the GPU to finish it.
 - `support::online::OnlineMap` loads the map over the simulated network (see
   [Network and cache](#network-and-cache)): each frame runs the network's
   answers and the map's background work, draws, and starts the transfers the
@@ -516,22 +567,23 @@ the scenario drives it, so that it does the same work on every run:
 `support::network` simulates a network under the real online file source, as an
 application runs it: its limit of 20 transfers in flight, their priorities,
 cancellation, retries after errors with their backoff, and revalidation of
-expired data. `mln_storage`'s `bench` module hands the source's transfers to the
-simulation, has its deadlines go by the simulation's clock, which moves one 60
-Hz frame per frame, and runs its core on the scenario's thread.
+expired data. `mln_engine`'s `simulated_network` module hands the source's
+transfers to the simulation, has its deadlines go by the simulation's clock,
+which moves one 60 Hz frame per frame, and runs its core on the scenario's
+thread.
 
-A server answers from the fixtures: Liberty, its sprite and glyphs, and its tile
-set, either as a TileJSON and a URL per tile, each tile's size on the wire the
-archive's compressed bytes, or as the PMTiles archive itself, whose header,
-directories and tiles the map reads by byte ranges (the `-pmtiles` scenarios).
-Every answer carries an `ETag`, which a revalidation gets a 304 for. A
-transfer's first byte comes a round trip after it starts, and the transfers
-receiving share the link's bandwidth equally. Faults come from a seed, drawn
-from each transfer's URL, its byte range if it has one, and its attempt alone,
-so that a change in what else the map requests doesn't move them: a share of the
-transfers fails with a connection error, and an outage fails every transfer in
-flight at its start and every one whose answer would come during it. The
-profiles:
+A server answers from the fixtures: a style, such as Liberty, its sprite and
+glyphs, and the tile sets of its sources, either as a TileJSON and a URL per
+tile, each tile's size on the wire the archive's compressed bytes, or as the
+PMTiles archive itself, whose header, directories and tiles the map reads by
+byte ranges (the `-pmtiles` scenarios). Every answer carries an `ETag`, which a
+revalidation gets a 304 for. A transfer's first byte comes a round trip after it
+starts, and the transfers receiving share the link's bandwidth equally. Faults
+come from a seed, drawn from each transfer's URL, its byte range if it has one,
+and its attempt alone, so that a change in what else the map requests doesn't
+move them: a share of the transfers fails with a connection error, and an outage
+fails every transfer in flight at its start and every one whose answer would
+come during it. The profiles:
 
 | profile | round trip | bandwidth  | faults                                                        |
 | ------- | ---------- | ---------- | ------------------------------------------------------------- |
@@ -575,9 +627,6 @@ run. The runner and the build see to it:
 - The harness compiles as one codegen unit, so that how the compiler splits and
   inlines the scenarios' code doesn't change with the size of libraries they
   don't call. Where the code lies still moves instructions, which a comparison
-  measures with its layout probe instead.
-- The first process of a newly built binary to run some code does more work than
-  later ones: on macOS the system checks each page of the binary's code the
-  first time a process reads it, and caches the GPU code it compiles for each
-  binary. `run` and `compare` therefore run each scenario once on each binary
-  before they measure, and drop what that run reports.
+  measures with its layout probe when instruction counters work.
+- Timed comparisons (`--rounds`) run each scenario once on each binary before
+  measuring so cold-start caches don't skew the timed rounds.

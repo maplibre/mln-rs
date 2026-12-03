@@ -21,7 +21,8 @@
 //                          in a style's font-faces entry without a font name:
 //                          [{"url": "...", "unicode-range": ["U+1000-109F"]}]
 //   lat, lon, zoom, bearing, pitch
-//                          the camera, unless the hash has one
+//                          the camera, unless the hash has one (default:
+//                          where the style opens, else central Amsterdam)
 //   workers=<n>            Web Workers for the tiles (default: up to 4)
 //   width, height, ratio   a fixed map size in CSS pixels and pixel ratio
 //                          (default: the window and devicePixelRatio)
@@ -52,10 +53,11 @@
 // The hash holds the camera as GL JS's does, #zoom/lat/lon[/bearing/pitch],
 // and follows it, so that a link opens the same view. The style button opens
 // the style picker (picker.ts), a dialog with a live preview of each style.
-// Picking a style keeps the camera and puts the style's key in `?style=`.
+// Picking a style keeps the camera, unless the style opens somewhere of its
+// own (styles.ts's `camera`), and puts the style's key in `?style=`.
 //
 // Input: the canvas's pointer, wheel, key and focus events go to the map's
-// Web Worker, whose gesture recognizer (mln_gestures) moves the camera: drag
+// Web Worker, whose gesture recognizer (mln_engine::gestures) moves the camera: drag
 // to pan, right- or Ctrl-drag to rotate and tilt, Shift-drag to zoom to a
 // box, the wheel or a trackpad to zoom, double-click or double-tap to zoom
 // in (Shift: out), two fingers to pinch, twist and tilt, and the arrow,
@@ -92,7 +94,7 @@ import {
   type ProjectionType,
   type ToMap,
 } from "./protocol.ts";
-import { type Style, sameStyle, styleFor } from "./styles.ts";
+import { type Style, type StyleCamera, sameStyle, styleFor } from "./styles.ts";
 import { wheelDelta } from "./wheel.ts";
 import { startTileWorker, tileWorker } from "./workers.ts";
 
@@ -139,19 +141,16 @@ let ratio = number("ratio", window.devicePixelRatio || 1);
 // The map's size in CSS pixels, its box's; the worker resizes the map and
 // its surface. Its first report is the size the map started at.
 let size: [number, number] = [mapBox.clientWidth, mapBox.clientHeight];
-// The map draws its size times the pixel ratio, rounded down, in device
-// pixels (mln_runtime's render session). The canvas's box covers exactly
-// those, as GL JS's does: at a fractional pixel ratio, a box of whole CSS
-// pixels covers a fractional number of device pixels, and a browser that
-// resamples the canvas into it blurs the map.
-const devicePixels = (length: number) => Math.floor(length * ratio);
-function fitCanvas() {
-  canvas.style.width = `${devicePixels(size[0]) / ratio}px`;
-  canvas.style.height = `${devicePixels(size[1]) / ratio}px`;
+// The canvas's box covers exactly the device pixels that the map draws,
+// which the map's Web Worker reports ("canvasSize"): at a fractional pixel
+// ratio, a box of whole CSS pixels covers a fractional number of device
+// pixels, and a browser that resamples the canvas into it blurs the map.
+// Until the first report, the box is the map's.
+function fitCanvas(width: number, height: number, drawnRatio: number) {
+  canvas.style.width = `${width / drawnRatio}px`;
+  canvas.style.height = `${height / drawnRatio}px`;
 }
-canvas.width = devicePixels(size[0]);
-canvas.height = devicePixels(size[1]);
-fitCanvas();
+fitCanvas(size[0], size[1], 1);
 
 const localFamily = params.get("localIdeographFontFamily");
 const localIdeographs = localFamily !== "" && localFamily !== "false";
@@ -233,14 +232,19 @@ const toMap = (message: ToMap, transfer: Transferable[] = []) => {
   sendInputs();
   map.postMessage(message, transfer);
 };
+let current = styleFor(params.get("style"));
+// The camera starts where the style opens, else in central Amsterdam.
+const place: StyleCamera = current.camera ?? {
+  center: [4.89, 52.37],
+  zoom: 13,
+};
 const camera: Camera = cameraFromHash(location.hash) ?? [
-  number("lat", 52.37),
-  number("lon", 4.89),
-  number("zoom", 13),
+  number("lat", place.center[1]),
+  number("lon", place.center[0]),
+  number("zoom", place.zoom),
   number("bearing", 0),
   number("pitch", 0),
 ];
-let current = styleFor(params.get("style"));
 const { source: style, terrain } = current;
 // The map's Web Worker fetches the style and what it needs first meanwhile.
 toMap({ type: "preload", style, ratio, zoom: camera[2] });
@@ -291,7 +295,7 @@ function showBanner(text: string) {
   banner.hidden = false;
 }
 
-// The browser's API couldn't start the map. The tab remembers that, and the
+// The browser's API couldn't draw the map. The tab remembers that, and the
 // page loads again with the other backend unless it can't draw either.
 function unsupported(message: string) {
   const other = OTHER_BACKEND[backend];
@@ -316,6 +320,33 @@ function unsupported(message: string) {
   // Replacing a URL with itself and a hash wouldn't load the page again.
   if (url.href === location.href) location.reload();
   else location.replace(url);
+}
+
+// When the map last lost its device in this tab, and how soon after that
+// another loss counts as a backend that can't keep its device.
+const LOST_KEY = "mln-lost-device";
+const LOST_AGAIN_MS = 60_000;
+
+// The map lost its device. The page loads again, at the camera that the
+// hash keeps, written first, rather than giving the map a new device: once
+// Chromium's GPU process restarts, the worker's canvas shows no new frames,
+// and the worker gets no animation frames. A second loss within a minute,
+// or one the tab has no storage to remember, counts as a backend that can't
+// draw the map, since some browsers lose every new device at its first
+// frame.
+function lost(message: string) {
+  history.replaceState(history.state, "", hashFromCamera(latestCamera));
+  try {
+    const last = Number(sessionStorage.getItem(LOST_KEY));
+    if (Date.now() - last >= LOST_AGAIN_MS) {
+      sessionStorage.setItem(LOST_KEY, String(Date.now()));
+      location.reload();
+      return;
+    }
+  } catch {
+    // no storage for this page
+  }
+  unsupported(message);
 }
 
 let markLoaded: (loaded: Loaded) => void = () => {};
@@ -362,6 +393,9 @@ window.mln.loaded.catch(() => {});
 
 map.onmessage = ({ data }: MessageEvent<FromMap>) => {
   switch (data.type) {
+    case "canvasSize":
+      fitCanvas(data.width, data.height, data.ratio);
+      break;
     case "box":
       showBox(data.box);
       break;
@@ -398,6 +432,9 @@ map.onmessage = ({ data }: MessageEvent<FromMap>) => {
       break;
     case "unsupported":
       unsupported(data.message);
+      break;
+    case "lost":
+      lost(data.message);
       break;
     case "camera":
       showCamera(data.camera);
@@ -569,7 +606,6 @@ new ResizeObserver(() => {
   const next: [number, number] = [mapBox.clientWidth, mapBox.clientHeight];
   if (next[0] === size[0] && next[1] === size[1]) return;
   size = next;
-  fitCanvas();
   toMap({ type: "resize", width: size[0], height: size[1] });
   picker.setMapSize(size);
   showDebugPage();
@@ -583,7 +619,6 @@ if (!params.has("ratio")) {
       "change",
       () => {
         ratio = window.devicePixelRatio || 1;
-        fitCanvas();
         toMap({ type: "pixelRatio", ratio });
         picker.setRatio(ratio);
         showDebugPage();
@@ -714,6 +749,15 @@ function pickStyle(next: Style) {
   showStyle();
   showAttribution([]);
   toMap({ type: "style", style: next.source, terrain: next.terrain });
+  if (next.camera) {
+    const [, , , bearing, pitch] = latestCamera;
+    const { center, zoom } = next.camera;
+    comparison?.lead();
+    toMap({
+      type: "jumpTo",
+      camera: [center[1], center[0], zoom, bearing, pitch],
+    });
+  }
   comparison?.setStyle(next);
   setParam("style", next.key);
 }

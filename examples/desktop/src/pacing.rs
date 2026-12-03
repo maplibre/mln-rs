@@ -1,5 +1,5 @@
 // When the render thread starts a frame that is due: at the display's next
-// refresh, which a frame pacer (mln_frame_pacer) reports, or, where the
+// refresh, which a frame pacer (mln_runtime::frame_pacer) reports, or, where the
 // platform has no pacer, once a refresh interval passed since the last
 // frame. Animations sample each frame at its start, so frames that start at
 // the display's refreshes show them at evenly spaced times.
@@ -70,8 +70,9 @@ impl<R: Refreshes> Pacing<R> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::Cell;
+    use std::sync::LazyLock;
 
     use super::*;
 
@@ -93,10 +94,16 @@ mod tests {
 
     const MS: Duration = Duration::from_millis(1);
 
+    /// A fixed instant, which the tests' times count from.
+    pub(crate) fn start() -> Instant {
+        static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+        *START
+    }
+
     #[test]
     fn a_frame_starts_at_the_refresh_it_asked_for() {
         let display = FakeRefreshes::default();
-        let start = Instant::now();
+        let start = start();
         let mut pacing = Pacing::new(Some(&display), 16 * MS, start);
         assert_eq!(pacing.ready(start), Ready::Wait(start + REFRESH_TIMEOUT));
         assert_eq!(display.requests.get(), 1);
@@ -110,7 +117,7 @@ mod tests {
     #[test]
     fn a_refresh_from_before_the_frame_asked_is_stale() {
         let display = FakeRefreshes::default();
-        let start = Instant::now();
+        let start = start();
         let mut pacing = Pacing::new(Some(&display), 16 * MS, start);
         display.refreshed.set(true);
         assert_eq!(pacing.ready(start), Ready::Wait(start + REFRESH_TIMEOUT));
@@ -121,7 +128,7 @@ mod tests {
     #[test]
     fn a_frame_that_started_without_its_refresh_leaves_none_for_the_next() {
         let display = FakeRefreshes::default();
-        let start = Instant::now();
+        let start = start();
         let mut pacing = Pacing::new(Some(&display), 16 * MS, start);
         assert_eq!(pacing.ready(start), Ready::Wait(start + REFRESH_TIMEOUT));
         assert_eq!(pacing.ready(start + REFRESH_TIMEOUT), Ready::Now);
@@ -133,7 +140,7 @@ mod tests {
 
     #[test]
     fn without_refreshes_frames_come_an_interval_apart() {
-        let start = Instant::now();
+        let start = start();
         let mut pacing = Pacing::<&FakeRefreshes>::new(None, 16 * MS, start);
         assert_eq!(pacing.ready(start), Ready::Now);
         assert_eq!(pacing.ready(start + 5 * MS), Ready::Wait(start + 16 * MS));

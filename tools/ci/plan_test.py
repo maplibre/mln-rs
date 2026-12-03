@@ -82,7 +82,8 @@ class UnitConfigTest(unittest.TestCase):
         needs_match = re.search(r"^\s+needs:\s*\[([^\]]+)\]", ci_passed, re.MULTILINE)
         self.assertIsNotNone(needs_match, "ci-passed must declare needs")
         assert needs_match is not None
-        needs = {item.strip() for item in needs_match.group(1).split(",")}
+        # A list that wraps ends in a comma.
+        needs = {item.strip() for item in needs_match.group(1).split(",") if item.strip()}
         self.assertEqual(needs, defined - {"ci-passed"})
 
 
@@ -91,7 +92,19 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(names(selected(None)), names(catalog()))
 
     def test_planned_units_run_only_their_jobs_and_always_on_jobs(self) -> None:
-        for units in (["macos"], ["linux-arm64"], ["web", "package"], ["linux-x64"]):
+        for units in (
+            ["macos"],
+            ["ios"],
+            ["linux-arm64"],
+            ["windows-x64"],
+            ["android"],
+            ["freebsd"],
+            ["ohos"],
+            ["android-device-farm", "ios-device-farm"],
+            ["web", "package"],
+            ["bench"],
+            ["linux-x64"],
+        ):
             with self.subTest(units=units):
                 self.assertEqual(names(selected(units)), ALWAYS | unit_names(*units))
 
@@ -102,8 +115,26 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(result["backend"], {"include": []})
         self.assertEqual(result["target"], {"include": []})
 
+    def test_device_farm_units_build_each_platforms_package(self) -> None:
+        result = outputs(selected(["ios-device-farm"]), secrets=False)
+        self.assertEqual(result["jobs"], ["commits", "lint", "prepare-device-tests"])
+        self.assertEqual(
+            result["prepare-device-tests"]["include"],
+            [
+                {
+                    "platform": "ios",
+                    "runner": "blacksmith-6vcpu-macos-26",
+                    "mise_env": "target-apple",
+                }
+            ],
+        )
+        self.assertEqual(
+            outputs(selected([]), secrets=False)["prepare-device-tests"],
+            {"include": []},
+        )
+
     def test_unknown_rubberstamp_units_select_nothing_extra(self) -> None:
-        self.assertEqual(names(selected(["windows-x64"])), ALWAYS)
+        self.assertEqual(names(selected(["nonexistent"])), ALWAYS)
 
     def test_outputs_name_each_job_once_and_build_matrices(self) -> None:
         result = outputs(selected(["linux-x64", "linux-arm64", "web"]), secrets=False)
@@ -144,6 +175,107 @@ class PlanTest(unittest.TestCase):
         )
         self.assertEqual(result["target"], {"include": []})
 
+    def test_android_unit_populates_target_matrix(self) -> None:
+        result = outputs(selected(["android"]), secrets=False)
+        self.assertEqual(
+            result["jobs"], ["commits", "lint", "target"]
+        )
+        self.assertFalse(result["secrets"])
+        self.assertEqual(result["test"], {"include": []})
+        self.assertEqual(result["backend"], {"include": []})
+        self.assertEqual(
+            result["target"]["include"],
+            [
+                {
+                    "target": "android",
+                    "runner": "blacksmith-4vcpu-ubuntu-2604",
+                    "mise_env": "target-android",
+                    "device": "Android emulator",
+                    "device_command": "bash tools/ci/boot-android.sh",
+                    "clippy_targets": (
+                        "aarch64-linux-android,armv7-linux-androideabi,"
+                        "x86_64-linux-android,i686-linux-android"
+                    ),
+                    "test_target": "x86_64-linux-android",
+                    "backend": "vulkan",
+                }
+            ],
+        )
+
+    def test_outputs_include_target_matrix_for_ios(self) -> None:
+        result = outputs(selected(["ios"]), secrets=False)
+        self.assertEqual(result["jobs"], ["commits", "lint", "target"])
+        self.assertFalse(result["secrets"])
+        self.assertEqual(result["test"], {"include": []})
+        self.assertEqual(result["backend"], {"include": []})
+        self.assertEqual(
+            result["target"]["include"],
+            [
+                {
+                    "target": "ios",
+                    "runner": "blacksmith-6vcpu-macos-26",
+                    "mise_env": "target-apple",
+                    "device": "iOS simulator",
+                    "device_command": "devices-cli get ios",
+                    "clippy_targets": (
+                        "aarch64-apple-ios,"
+                        "aarch64-apple-ios-sim,"
+                        "aarch64-apple-ios-macabi,"
+                        "aarch64-apple-visionos,"
+                        "aarch64-apple-visionos-sim"
+                    ),
+                    "test_target": "aarch64-apple-ios-sim",
+                    "backend": "metal",
+                }
+            ],
+        )
+    def test_outputs_build_target_matrix_for_freebsd(self) -> None:
+        result = outputs(selected(["freebsd"]), secrets=False)
+        self.assertEqual(result["jobs"], ["commits", "lint", "target"])
+        self.assertFalse(result["secrets"])
+        self.assertEqual(result["test"], {"include": []})
+        self.assertEqual(result["backend"], {"include": []})
+        self.assertEqual(
+            result["target"]["include"],
+            [
+                {
+                    "target": "freebsd",
+                    "runner": "blacksmith-4vcpu-ubuntu-2604",
+                    "mise_env": "target-freebsd",
+                    "device": "FreeBSD virtual machine",
+                    "device_command": "bash tools/ci/boot-freebsd.sh",
+                    "clippy_targets": "x86_64-unknown-freebsd",
+                    "test_target": "x86_64-unknown-freebsd",
+                    "backend": "vulkan",
+                }
+            ],
+        )
+
+    def test_ohos_unit_populates_target_matrix(self) -> None:
+        result = outputs(selected(["ohos"]), secrets=False)
+        self.assertEqual(result["jobs"], ["commits", "lint", "target"])
+        self.assertFalse(result["secrets"])
+        self.assertEqual(result["test"], {"include": []})
+        self.assertEqual(result["backend"], {"include": []})
+        self.assertEqual(
+            result["target"]["include"],
+            [
+                {
+                    "target": "ohos",
+                    "runner": "blacksmith-4vcpu-ubuntu-2604",
+                    "mise_env": "target-ohos",
+                    "device": "OpenHarmony emulator",
+                    "device_command": "devices-cli get ohos",
+                    "clippy_targets": (
+                        "aarch64-unknown-linux-ohos,"
+                        "armv7-unknown-linux-ohos,"
+                        "x86_64-unknown-linux-ohos"
+                    ),
+                    "test_target": "x86_64-unknown-linux-ohos",
+                    "backend": "gl",
+                }
+            ],
+        )
     def test_dispatch_units_override_and_validation(self) -> None:
         self.assertIsNone(parse_dispatch_units(""))
         self.assertIsNone(parse_dispatch_units("   "))
@@ -207,7 +339,7 @@ class PlanCommandTest(unittest.TestCase):
             summary = root / "summary"
             event.write_text(json.dumps(event_payload))
             subprocess.run(
-                ["bash", str(ROOT / "mise-tasks/ci/plan")],
+                ["bash", str(ROOT / ".config/mise/tasks/ci/plan")],
                 cwd=root,
                 env={
                     "PATH": os.environ["PATH"],
@@ -254,8 +386,11 @@ class PlanCommandTest(unittest.TestCase):
             ["macos"],
         )
         self.assertEqual(
-            [entry["os"] for entry in json.loads(parsed["backend"])["include"]],
-            ["macos"],
+            [
+                (entry["os"], entry["backend"])
+                for entry in json.loads(parsed["backend"])["include"]
+            ],
+            [("macos", "webgpu"), ("macos", "vulkan"), ("macos", "gl")],
         )
         self.assertIn('Manual dispatch units: `["macos"]`', summary)
 

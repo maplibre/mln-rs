@@ -13,23 +13,20 @@
 // OpenGL ES is Linux's only: EGL is no system library on Windows, and macOS
 // has neither it nor OpenGL ES.
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use mln_map::RenderMode;
+use mln_engine::RenderMode;
 use mln_runtime::{
     AttachOptions, BackendType, Completion, DemandMode, Device, DeviceOptions, Driver, DriverWork, FrameDemand,
     FrameDisposition, Map, RenderSession, RenderTarget, Surface, SurfaceOverlay,
 };
-use mln_util::error::Error;
-use mln_util::image::PremultipliedImage;
-use mln_util::logging::{Event, Log};
-use mln_util::size::Size;
+use mln_style::bitmap::PremultipliedImage;
+use mln_style::error::Error;
+use mln_style::size::Size;
 
 use crate::host::Inbox;
-use crate::overlay::Paint;
+use crate::overlay::{Paint, SharedPaint};
 
 /// A backend --backend names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,7 +124,7 @@ impl Kind {
     }
 
     /// The overlay that paints the controls' `paint` over each frame.
-    fn overlay(self, paint: Rc<RefCell<Paint>>) -> SurfaceOverlay {
+    fn overlay(self, paint: SharedPaint) -> SurfaceOverlay {
         match self {
             #[cfg(target_os = "macos")]
             Kind::Metal => SurfaceOverlay::Metal(crate::metal_overlay::metal_overlay(paint)),
@@ -191,17 +188,17 @@ impl WindowSurfaces {
             Kind::Metal => {
                 let (reply, layer) = mpsc::channel();
                 self.proxy.send_event(UserEvent::MakeLayer(reply)).map_err(|_| closed())?;
-                let layer = layer.recv().map_err(|_| closed())?.map_err(Error::native)?;
+                let layer = layer.recv().map_err(|_| closed())?.map_err(Error::failed)?;
                 Ok(Surface::metal_layer(mln_mtl::Layer::new(layer.into_layer())))
             }
             Kind::WebGpu => {
                 let Device::WebGpu(device) = device else {
                     return Err(Error::invalid_argument("A WebGPU surface needs a WebGPU device"));
                 };
-                let instance = device.instance().cloned().ok_or_else(|| Error::native("The device has no instance"))?;
+                let instance = device.instance().cloned().ok_or_else(|| Error::failed("The device has no instance"))?;
                 let (reply, surface) = mpsc::channel();
                 self.proxy.send_event(UserEvent::MakeSurface(instance, reply)).map_err(|_| closed())?;
-                Ok(Surface::wgpu(surface.recv().map_err(|_| closed())?.map_err(Error::native)?))
+                Ok(Surface::wgpu(surface.recv().map_err(|_| closed())?.map_err(Error::failed)?))
             }
         }
     }
@@ -261,7 +258,7 @@ impl WindowSession {
         map: &Map,
         surfaces: &WindowSurfaces,
         size: Size,
-        paint: Rc<RefCell<Paint>>,
+        paint: SharedPaint,
         inbox: &Arc<Inbox>,
     ) -> Result<WindowSession, Error> {
         let device = match device {
@@ -325,7 +322,7 @@ impl WindowSession {
     pub(crate) fn close(self) {
         let released = self.session.release().and_then(|released| serviced(&self.driver, released));
         if let Err(e) = released {
-            Log::warning(Event::Render, format!("The render session didn't end cleanly: {e}"));
+            tracing::warn!(error = %e, "The render session didn't end cleanly");
         }
     }
 }

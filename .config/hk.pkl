@@ -1,0 +1,63 @@
+amends "package://github.com/jdx/hk/releases/download/v2.12.0/hk@2.12.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.12.0/hk@2.12.0#/Builtins.pkl"
+
+// hk (https://hk.jdx.dev) runs the formatters and linters: `mise run check`
+// checks every file and `mise run fix` fixes what they can. The git hooks,
+// which `hk install --mise` installs if you want them, fix the staged files
+// and reject a commit that credits an AI tool as an author
+// (tools/check-commit-authors.sh).
+
+// Quick, and only on the files they're given: every hook.
+local fileSteps = new Mapping<String, Step> {
+  // .config/dprint.jsonc
+  ["dprint"] = Builtins.dprint
+  // .github/jactionlint.yaml. Findings of every level fail.
+  ["jactionlint"] = (Builtins.jactionlint) {
+    check {
+      command { argv = List("jactionlint", "--format", "gcc", "--strict-exit", "{{files}}") }
+    }
+  }
+  // The tasks in .config/mise/tasks/ and the scripts they source.
+  ["shellcheck"] = Builtins.shellcheck
+}
+
+// The whole workspace at once: `check` and `fix` only.
+local workspaceSteps = new Mapping<String, Step> {
+  ["clippy"] {
+    glob = List("**/*.rs", "**/Cargo.toml", "Cargo.lock", "clippy.toml")
+    check = "mise run clippy"
+    fix = "mise run clippy --fix --allow-dirty --allow-staged"
+  }
+  ["licenses"] {
+    glob = List("**/Cargo.toml", "Cargo.lock", ".cargo/deny.toml")
+    check = "mise run licenses"
+  }
+}
+
+hooks {
+  ["pre-commit"] {
+    fix = true
+    stash = "git"
+    steps = fileSteps
+  }
+  ["commit-msg"] {
+    steps {
+      ["commit-authors"] {
+        check = "tools/check-commit-authors.sh --message {{commit_msg_file}}"
+      }
+    }
+  }
+  ["check"] {
+    steps {
+      ...fileSteps
+      ...workspaceSteps
+    }
+  }
+  ["fix"] {
+    fix = true
+    steps {
+      ...fileSteps
+      ...workspaceSteps
+    }
+  }
+}

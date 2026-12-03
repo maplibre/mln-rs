@@ -9,11 +9,14 @@ on:
       - synchronize
       - reopened
   workflow_dispatch:
+    # tools/ci/plan.py reads the inputs from the event payload.
     inputs:
+      # jactionlint ignore=unused-workflow-input
       units:
         description: JSON array of coverage units to run (empty runs all)
         type: string
         default: ""
+      # jactionlint ignore=unused-workflow-input
       secrets:
         description: Allow repository secrets (e.g. preview deployments)
         type: boolean
@@ -33,8 +36,8 @@ defaults:
 
 env:
   # Keep every mise command (including task-scoped tool auto-installs such as
-  # zig) locked to mise.lock so CI never resolves unlocked tools or rewrites
-  # mise.lock.
+  # zig) locked to .config/mise/mise.lock so CI never resolves unlocked tools or
+  # rewrites .config/mise/mise.lock.
   MISE_LOCKED: "1"
 
 jobs:
@@ -43,28 +46,29 @@ jobs:
   # tools/ci/jobs.json. Pushes to main and manual runs without `inputs.units`
   # run every unit.
   plan:
+    name: plan
     runs-on: blacksmith-2vcpu-ubuntu-2604
     # The Rubberstamp action waits up to ten minutes before running every unit.
     timeout-minutes: 15
-    if: github.event.pull_request.state != 'closed'
+    if: ${{ github.event.pull_request.state != 'closed' }}
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
       secrets: ${{ steps.plan.outputs.secrets }}
       test: ${{ steps.plan.outputs.test }}
       backend: ${{ steps.plan.outputs.backend }}
       target: ${{ steps.plan.outputs.target }}
+      prepare-device-tests: ${{ steps.plan.outputs.prepare-device-tests }}
     steps:
       - name: Plan coverage
         id: rubberstamp
-        if: github.event_name == 'pull_request'
+        if: ${{ github.event_name == 'pull_request' }}
         uses: sargunv/rubberstamp/actions/plan@c8f1458d614fde78815ef07288cd7c12149da954 # main
 
       - name: Check out planner
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        uses: $/.github/actions/checkout
         with:
-          persist-credentials: false
           sparse-checkout: |
-            mise-tasks/ci
+            .config/mise/tasks/ci
             tools/ci
 
       - name: Select jobs
@@ -72,23 +76,40 @@ jobs:
         env:
           RUBBERSTAMP_ALL: ${{ steps.rubberstamp.outputs.all }}
           RUBBERSTAMP_UNITS: ${{ steps.rubberstamp.outputs.units }}
-        run: bash mise-tasks/ci/plan
+        run: bash .config/mise/tasks/ci/plan
 
-  # The formatters and linters (`mise run check`, hk.pkl), CI planner tests,
-  # the API docs as docs.rs builds them, clippy for wasm32 and 32-bit x86
+      # The merge of the PR into its base branch that every job of the run
+      # checks out. The PR comment lists the commits of its first parent that
+      # a `main` baseline lacks (tools/ci/pr_comment/baseline_gap.py).
+      - name: Record the tested merge commit
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          jq -n --arg sha "$GITHUB_SHA" '{merge_sha: $sha}' > "$RUNNER_TEMP/tested.json"
+
+      - name: Upload the tested merge commit for the PR comment
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-tested
+          path: ${{ runner.temp }}/tested.json
+          retention-days: 7
+          if-no-files-found: error
+
+  # The formatters and linters (`mise run check`, .config/hk.pkl), CI planner
+  # tests, the API docs as docs.rs builds them, clippy for wasm32 and 32-bit x86
   # Linux, the minimum Rust that Cargo.toml declares and the C library's
   # generated declarations against its headers. Runs on every event without
-  # waiting for the plan. Warnings are errors (mise.toml denies them in CI).
+  # waiting for the plan. Warnings are errors (.config/mise/config.toml denies
+  # them in CI).
   lint:
-    if: github.event.pull_request.state != 'closed'
+    name: lint
+    if: ${{ github.event.pull_request.state != 'closed' }}
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 30
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-        with:
-          persist-credentials: false
+      - uses: $/.github/actions/checkout
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           save-toolchains: "true"
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
@@ -99,24 +120,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libclang-dev
 
+      # jactionlint's online checks ask GitHub about the pinned actions.
       - name: Lint
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JACTIONLINT_ONLINE: "1"
         run: mise run ci:lint
 
   # Each crates.io package built from its packaged sources with every test
   # target (RELEASING.md).
   package:
+    name: package
     needs: plan
     if:
-      github.event.pull_request.state != 'closed' &&
-      contains(fromJSON(needs.plan.outputs.jobs), 'package')
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'package') }}
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 30
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-        with:
-          persist-credentials: false
+      - uses: $/.github/actions/checkout
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
 
@@ -124,14 +148,16 @@ jobs:
         run: mise run ci:package
 
   # Every test (`mise run ci:test`) on WebGPU on Linux (wgpu on Vulkan, on
-  # lavapipe, Mesa's software rasterizer) and on the Metal backend on macOS,
-  # under Metal's API validation, with their coverage uploaded to Codecov
-  # (codecov.yml). macOS also runs clippy on the code that only it builds.
+  # lavapipe, Mesa's software rasterizer), on the Metal backend on macOS under
+  # Metal's API validation, and on Direct3D 12 on Windows (WARP with DXC), with
+  # coverage uploaded to Codecov (.github/codecov.yml) where enabled. Non-Linux
+  # runners also run clippy on the code that only they build, and Linux runners
+  # link the C library against glibc 2.17 (`mise run check:glibc`).
   test:
     needs: plan
     if:
-      github.event.pull_request.state != 'closed' &&
-      contains(fromJSON(needs.plan.outputs.jobs), 'test')
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'test') }}
     name: test (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -139,25 +165,18 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      # Blacksmith's checkout mirrors only on its Linux runners.
-      - if: runner.os == 'Linux'
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-        with:
-          persist-credentials: false
-      - if: runner.os != 'Linux'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - uses: $/.github/actions/checkout
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           save-toolchains: ${{ matrix.save_toolchains }}
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
           llvm-tools: ${{ matrix.coverage }}
           lavapipe: ${{ runner.os == 'Linux' }}
+          software-gpu: ${{ runner.os == 'Windows' && 'vulkan,wgl' || '' }}
 
       - name: Clippy
-        if: runner.os != 'Linux'
+        if: ${{ runner.os != 'Linux' }}
         run: mise run clippy
 
       - name: Test
@@ -165,6 +184,11 @@ jobs:
         env:
           BACKEND: ${{ matrix.backend }}
           COVERAGE: ${{ matrix.coverage }}
+          # Cap macOS VM GPU test concurrency so concurrent Metal/MoltenVK/ANGLE
+          # processes do not oversubscribe AppleParavirtDevice or stall cold init
+          # past the 60 s per-test watchdog limit.
+          MLN_RENDER_TEST_JOBS: ${{ runner.os == 'macOS' && '3' || '0' }}
+          NEXTEST_TEST_THREADS: ${{ runner.os == 'macOS' && '3' || 'num-cpus' }}
         run: |
           if [[ "$COVERAGE" == true ]]; then
             mise run ci:test "$BACKEND"
@@ -172,38 +196,57 @@ jobs:
             mise run ci:test --no-coverage "$BACKEND"
           fi
 
-      # The render suites' reports and actual/diff images.
-      - name: Upload the render test results
-        if: failure()
+      - name: Check the glibc floor
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        env:
+          MATRIX_OS: ${{ matrix.os }}
+        run: |
+          if [[ "$MATRIX_OS" == linux ]]; then
+            mise run check:glibc --release
+            cargo run --release -q -p mln-rs-binary-size -- \
+              target/x86_64-unknown-linux-gnu/release/libmaplibre_native_c.so \
+              --emit-json "$RUNNER_TEMP/size-native/libmaplibre_native_c.so.json" >/dev/null
+          else
+            mise run check:glibc
+          fi
+
+      - name: Upload native binary size snapshot
+        if: >-
+          ${{ matrix.os == 'linux' && (github.event_name == 'pull_request' ||
+          github.ref == 'refs/heads/main') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: render-tests-${{ matrix.os }}-${{ matrix.backend }}
-          path: |
-            target/llvm-cov-target/tmp/render_tests*
-            target/tmp/render_tests*
+          name: ci-report-size-native
+          path: ${{ runner.temp }}/size-native
+          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 7 }}
           if-no-files-found: ignore
 
-      - name: Upload the coverage to Codecov
-        if: >-
-          ${{ !cancelled() && matrix.coverage == 'true' &&
-          fromJSON(needs.plan.outputs.secrets) }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      - name: Upload test artifacts and coverage
+        if: ${{ !cancelled() }}
+        uses: $/.github/actions/upload-test-artifacts
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: target/llvm-cov/lcov.info
+          job: test
+          os: ${{ matrix.os }}
+          backend: ${{ matrix.backend }}
+          coverage: ${{ matrix.coverage }}
+          upload-codecov: ${{ fromJSON(needs.plan.outputs.secrets) }}
+          codecov-token: ${{ secrets.CODECOV_TOKEN }}
 
   # The tests that depend on the backend (`mise run ci:test --backend-only`,
   # .config/nextest.toml) on the backends the test jobs don't run, with their
-  # coverage: on Linux the Vulkan backend, under Vulkan's validation layer, and
-  # the OpenGL backend (OpenGL ES 3.0 through EGL, on Mesa's llvmpipe); on
-  # macOS WebGPU (wgpu on Metal). On Linux, then the C ABI suite against
-  # crates/mln_c (`mise run test:c-abi`, tools/c-abi-test) under its preset for
-  # the backend.
+  # coverage where enabled: on Linux the Vulkan backend, under Vulkan's
+  # validation layer, and the OpenGL backend (OpenGL ES 3.0 through EGL, on
+  # Mesa's llvmpipe); on macOS WebGPU (wgpu on Metal), Vulkan (MoltenVK, under
+  # Vulkan's validation layer), and OpenGL (OpenGL ES 3.0 through EGL on
+  # ANGLE); on Windows WebGPU, Vulkan (Lavapipe with validation), and OpenGL
+  # (WGL on Mesa's llvmpipe). On Linux and macOS Vulkan/OpenGL, then the C ABI
+  # suite against ffi/c (`mise run test:c-abi`, tools/c-abi-test) under
+  # its preset for the backend.
   backend:
     needs: plan
     if:
-      github.event.pull_request.state != 'closed' &&
-      contains(fromJSON(needs.plan.outputs.jobs), 'backend')
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'backend') }}
     name: backend (${{ matrix.os }}, ${{ matrix.backend }})
     strategy:
       fail-fast: false
@@ -211,39 +254,59 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - if: runner.os == 'Linux'
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-        with:
-          persist-credentials: false
-      - if: runner.os != 'Linux'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - uses: $/.github/actions/checkout
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
           llvm-tools: ${{ matrix.coverage }}
+          # Nextest's `backend` profile tests every backend crate (including
+          # mln_vulkan and mln_gl's WGL tests) on every Windows backend job.
+          software-gpu: ${{ runner.os == 'Windows' && 'vulkan,wgl' || '' }}
 
       # For the C ABI suite. Installed before lavapipe so apt does not
       # downgrade the pinned Vulkan loader or Mesa EGL packages.
       - name: Install system packages
-        if: runner.os == 'Linux'
+        if: ${{ runner.os == 'Linux' }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake libvulkan-dev libwayland-client0 libwayland-server0 libwayland-egl1 libegl-dev libgles-dev
+          sudo apt-get install -y --no-install-recommends libvulkan-dev libwayland-client0 libwayland-server0 libwayland-egl1 libegl-dev libgles-dev
 
       - name: Install lavapipe
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/lavapipe
+        if: ${{ runner.os == 'Linux' }}
+        uses: $/.github/actions/lavapipe
         with:
           validation-layer: ${{ matrix.backend == 'vulkan' }}
           egl: ${{ matrix.backend == 'gl' }}
+
+      - name: Install MoltenVK and Vulkan packages
+        if: >-
+          ${{ runner.os == 'macOS' && (matrix.backend == 'vulkan' ||
+          matrix.backend == 'gl') }}
+        run: |
+          mise bootstrap packages apply
+          # Apple's paravirtualized Metal GPU in macOS VMs corrupts buffers
+          # suballocated through MoltenVK's placement MTLHeap path. The OpenGL
+          # job also needs Vulkan headers/loader for tools/c-abi-test's CMake
+          # configure step.
+          echo "MVK_CONFIG_USE_MTLHEAP=0" >> "$GITHUB_ENV"
+
+      - name: Install ANGLE
+        if: ${{ runner.os == 'macOS' && matrix.backend == 'gl' }}
+        run: mise deps install angle
 
       - name: Test
         env:
           BACKEND: ${{ matrix.backend }}
           COVERAGE: ${{ matrix.coverage }}
+          # Cap macOS VM GPU test concurrency so concurrent Metal/MoltenVK/ANGLE
+          # processes do not oversubscribe AppleParavirtDevice or stall cold init
+          # past the 60 s per-test watchdog limit; serialize MoltenVK tests to
+          # avoid AppleParavirtDevice kIOGPUCommandBufferCallbackErrorHang resets.
+          MLN_RENDER_TEST_JOBS: ${{ runner.os == 'macOS' && '3' || '0' }}
+          NEXTEST_TEST_THREADS:
+            ${{ runner.os == 'macOS' && (matrix.backend == 'vulkan' && '1' ||
+            '3') || 'num-cpus' }}
         run: |
           if [[ "$COVERAGE" == true ]]; then
             mise run ci:test --backend-only "$BACKEND"
@@ -252,38 +315,34 @@ jobs:
           fi
 
       - name: Test the C ABI
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        if: >-
+          ${{ !cancelled() && (runner.os == 'Linux' || (runner.os == 'macOS' &&
+          (matrix.backend == 'vulkan' || matrix.backend == 'gl'))) }}
         env:
           MLN_C_TEST_BACKEND:
             ${{ matrix.backend == 'gl' && 'opengl' || 'vulkan' }}
         run: mise run test:c-abi
 
-      - name: Upload the render test results
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload test artifacts and coverage
+        if: ${{ !cancelled() }}
+        uses: $/.github/actions/upload-test-artifacts
         with:
-          name: render-tests-${{ matrix.os }}-${{ matrix.backend }}
-          path: |
-            target/llvm-cov-target/tmp/render_tests*
-            target/tmp/render_tests*
-          if-no-files-found: ignore
-
-      - name: Upload the coverage to Codecov
-        if: >-
-          ${{ !cancelled() && matrix.coverage == 'true' &&
-          fromJSON(needs.plan.outputs.secrets) }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: target/llvm-cov/lcov.info
+          job: backend
+          os: ${{ matrix.os }}
+          backend: ${{ matrix.backend }}
+          coverage: ${{ matrix.coverage }}
+          upload-codecov: ${{ fromJSON(needs.plan.outputs.secrets) }}
+          codecov-token: ${{ secrets.CODECOV_TOKEN }}
 
   # Cross-compiled targets linted with clippy and tested on their simulator,
   # emulator, or virtual machine through devices-cli (`mise run ci:target`).
+  # iOS also checks that the C library imports only public symbols
+  # (`mise run check:ios-symbols`).
   target:
     needs: plan
     if:
-      github.event.pull_request.state != 'closed' &&
-      contains(fromJSON(needs.plan.outputs.jobs), 'target')
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'target') }}
     name: target (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -291,16 +350,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
-      - if: runner.os == 'Linux'
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-        with:
-          persist-credentials: false
-      - if: runner.os != 'Linux'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - uses: $/.github/actions/checkout
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           mise-env: ${{ matrix.mise_env }}
           device: ${{ matrix.device }}
@@ -309,7 +361,7 @@ jobs:
       # Named so an infra retry workflow can tell a device boot failure apart
       # from a build or test failure.
       - name: Boot ${{ matrix.device }}
-        if: matrix.device_command != ''
+        if: ${{ matrix.device_command != '' }}
         env:
           DEVICE_COMMAND: ${{ matrix.device_command }}
         run: mise exec -- bash -euo pipefail -c "$DEVICE_COMMAND"
@@ -323,21 +375,94 @@ jobs:
           mise run ci:target --clippy-targets "$CLIPPY_TARGETS" --test-target
           "$TEST_TARGET" --backend "$BACKEND"
 
+      - name: Check the iOS library's imports
+        if: ${{ matrix.target == 'ios' }}
+        run: mise run check:ios-symbols
+
       - name: Upload device logs
-        if: failure() && matrix.device != ''
+        if: ${{ failure() && matrix.device != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: device-logs-${{ matrix.target }}-${{ github.run_attempt }}
           path: ~/.local/state/devices-cli/logs
           if-no-files-found: ignore
 
+      # Android's and OpenHarmony's tests write their output on the device;
+      # iOS's simulator and FreeBSD's virtual machine write to the checkout.
+      # A failed run brings back each test's images, and a pull request's run
+      # its results, which the PR summary reads (tools/ci/pr_comment/).
+      - name: Pull the render test results from the device
+        if: >-
+          ${{ !cancelled() && (matrix.target == 'android' || matrix.target ==
+          'ohos') && (failure() || github.event_name == 'pull_request') }}
+        env:
+          PLATFORM: ${{ matrix.target }}
+          TEST_TARGET: ${{ matrix.test_target }}
+          WHAT: ${{ job.status == 'failure' && 'all' || 'json' }}
+        # A run's results that don't come back shouldn't fail its tests.
+        continue-on-error: true
+        run: >-
+          mise exec -- bash tools/ci/pull-render-results.sh "$PLATFORM"
+          "$TEST_TARGET" "$WHAT"
+
       - name: Upload the render test results
-        if: failure()
+        if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: render-tests-${{ matrix.target }}
           path: target/*/tmp/render_tests*
           if-no-files-found: ignore
+
+      # The render runs' results, whose unneeded expectations the PR comment
+      # lists.
+      - name: Upload the render results for the PR comment
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-render-${{ matrix.target }}
+          path: target/*/tmp/render_tests*/*.json
+          retention-days: 1
+          if-no-files-found: ignore
+
+  # The tests built for AWS Device Farm's phones, one package per platform
+  # (`mise run device-farm:package <platform>`). The maplibre-device-farm GitHub
+  # App runs main's packages on the phones once this job has built them
+  # (.config/device-farm.toml, tools/device-farm/README.md). A pull request
+  # builds a platform's package only when it changes its packaging, and tests
+  # on the emulator and the simulator in the target jobs.
+  prepare-device-tests:
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'prepare-device-tests') }}
+    name: prepare-${{ matrix.platform }}-device-tests
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.prepare-device-tests) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          mise-env: ${{ matrix.mise_env }}
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Package
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: mise run device-farm:package "$PLATFORM"
+
+      - name: Upload the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.platform }}-device-tests
+          path: target/device-farm/${{ matrix.platform }}
+          retention-days: 3
+          # The package's archives are compressed already.
+          compression-level: 0
+          if-no-files-found: error
 
   # The browser build in headless Chromium (`mise run web:check --profile
   # release`, examples/web/README.md): views of the render suite, served offline from
@@ -348,23 +473,22 @@ jobs:
   # packages. The Chromium is Playwright's build, pinned, and runs them all on
   # the SwiftShader it bundles.
   web:
+    name: web
     needs: plan
     if:
-      github.event.pull_request.state != 'closed' &&
-      contains(fromJSON(needs.plan.outputs.jobs), 'web')
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'web') }}
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 40
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-        with:
-          persist-credentials: false
+      - uses: $/.github/actions/checkout
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ hashFiles('examples/web/pnpm-lock.yaml') }}
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           lavapipe: "true"
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
@@ -386,6 +510,13 @@ jobs:
           node examples/web/check/check.mjs --backend webgl2 --out
           "$RUNNER_TEMP/web-check-webgl2"
 
+      # Rebuild the shipping demo without `gpu-check` so size snapshots,
+      # typechecking, and Cloudflare Pages use the default release bundle.
+      - name: Build the browser demo
+        env:
+          MLN_WASM_KEEP_NAMES_DIR: ${{ runner.temp }}/wasm-named
+        run: mise run web:build --profile release
+
       # A CJK font for the browser's sans-serif, in which the C library's
       # check draws its CJK label: the runner has none.
       - name: Install a CJK font
@@ -394,13 +525,43 @@ jobs:
           sudo apt-get install -y --no-install-recommends fonts-wqy-microhei
 
       # The C library's browser package, one per backend, driven through its
-      # raw C ABI from a Web Worker (crates/mln_c/web-check). The dev profile:
-      # the check needs no release build, and two more would outlast the job.
+      # raw C ABI from a Web Worker (ffi/c/web-check). WebGPU builds
+      # release (reusing the compiled release crates from web:check) so we
+      # measure maplibre_native_c's shipping WASM size; GL stays on dev-opt to
+      # avoid a second fat-LTO link.
       - name: Check the C library's packages
-        run: mise run c-web:check webgpu && mise run c-web:check gl
+        env:
+          MLN_WASM_KEEP_NAMES_DIR: ${{ runner.temp }}/wasm-named
+        run:
+          mise run c-web:check --profile release webgpu && mise run c-web:check
+          gl
+
+      - name: Measure WASM binary sizes
+        if: >-
+          ${{ github.event_name == 'pull_request' || github.ref ==
+          'refs/heads/main' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/size-wasm"
+          for wasm in "$RUNNER_TEMP/wasm-named"/*.wasm; do
+            [[ -f "$wasm" ]] || continue
+            name=$(basename "$wasm" .wasm)
+            cargo run --release -q -p mln-rs-binary-size -- \
+              "$wasm" --emit-json "$RUNNER_TEMP/size-wasm/${name}.json" >/dev/null
+          done
+
+      - name: Upload WASM binary size snapshots
+        if: >-
+          ${{ github.event_name == 'pull_request' || github.ref ==
+          'refs/heads/main' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-size-wasm
+          path: ${{ runner.temp }}/size-wasm
+          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 7 }}
+          if-no-files-found: ignore
 
       # The page's TypeScript, against the modules' wasm-bindgen typings that
-      # the check's build wrote.
+      # the browser demo build wrote.
       - name: Typecheck the page
         run: pnpm -C examples/web typecheck
 
@@ -412,7 +573,7 @@ jobs:
       # Each view's style, the page's frame (expected.png) and the native
       # render and diff (results/).
       - name: Upload the frames and diffs
-        if: failure()
+        if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-check
@@ -423,8 +584,8 @@ jobs:
 
       - name: Upload the browser demo build
         if: >-
-          fromJSON(needs.plan.outputs.secrets) && (github.event_name ==
-          'pull_request' || github.ref == 'refs/heads/main')
+          ${{ fromJSON(needs.plan.outputs.secrets) && (github.event_name ==
+          'pull_request' || github.ref == 'refs/heads/main') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-dist
@@ -437,11 +598,12 @@ jobs:
   # requests). Runs in its own job without checking out PR code so the
   # Cloudflare credentials stay isolated in the `cloudflare-pages` environment.
   web-preview:
+    name: web-preview
     needs: [plan, web]
     if: >-
-      github.event.pull_request.state != 'closed' &&
+      ${{ github.event.pull_request.state != 'closed' &&
       fromJSON(needs.plan.outputs.secrets) && (github.event_name ==
-      'pull_request' || github.ref == 'refs/heads/main')
+      'pull_request' || github.ref == 'refs/heads/main') }}
     runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 10
     permissions: {}
@@ -478,27 +640,152 @@ jobs:
         env:
           DEPLOYMENT_URL: ${{ steps.deploy.outputs.deployment-url }}
           PREVIEW_URL: ${{ steps.deploy.outputs.pages-deployment-alias-url }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           url="${PREVIEW_URL:-$DEPLOYMENT_URL}"
           echo "Cloudflare Pages preview: ${url}" >> "$GITHUB_STEP_SUMMARY"
+          jq -n \
+            --arg alias_url "$PREVIEW_URL" \
+            --arg deployment_url "$DEPLOYMENT_URL" \
+            --arg head_sha "$HEAD_SHA" \
+            '{alias_url: $alias_url, deployment_url: $deployment_url, head_sha: $head_sha}' \
+            > "$RUNNER_TEMP/preview.json"
+
+      - name: Upload preview metadata for the PR comment
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-preview
+          path: ${{ runner.temp }}/preview.json
+          retention-days: 1
+          if-no-files-found: ignore
+
+  # Deterministic count-based benchmarks (`mln-bench`) planned by Rubberstamp
+  # for performance-sensitive PRs, and recorded as a reusable baseline on main.
+  # Metric regressions are informational (reported in the PR comment); the job
+  # only fails if the benchmark harness itself fails to build or crashes.
+  bench:
+    name: bench
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'bench') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 60
+    permissions:
+      contents: read # check out repository and compare against base commit
+      actions: read # download main benchmark baseline artifact
+    steps:
+      - uses: $/.github/actions/checkout
+        with:
+          fetch-depth: 0
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/mln-rs/bench-fixtures
+          key: bench-fixtures-${{ hashFiles('tools/bench/fixtures.json') }}
+
+      - name: Install benchmark fixtures
+        run: mise run bench:fixtures
+
+      - name: Enable perf counters when permitted
+        run: sudo sysctl -w kernel.perf_event_paranoid=1 2>/dev/null || true
+
+      - name: Run benchmarks
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: >-
+          cargo run -q --profile benchmark --config tools/bench/profile.toml -p
+          mln-rs-bench -- run
+
+      - name: Record main benchmark baseline
+        if:
+          ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: >-
+          cargo run -q --profile benchmark --config tools/bench/profile.toml -p
+          mln-rs-bench -- baseline --out "$RUNNER_TEMP/bench-baseline.json"
+
+      - name: Upload main benchmark baseline
+        if:
+          ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-bench-baseline
+          path: ${{ runner.temp }}/bench-baseline.json
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Download main benchmark baseline
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 -m tools.ci.baseline ci-bench-baseline \
+            --out "$RUNNER_TEMP/bench-baseline" \
+            --base-sha "$BASE_SHA" || true
+
+      - name: Compare benchmarks against base
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base_args=()
+          if [[ -f "$RUNNER_TEMP/bench-baseline/bench-baseline.json" ]]; then
+            base_args=(--base-samples "$RUNNER_TEMP/bench-baseline/bench-baseline.json")
+          fi
+          if ! cargo run -q --profile benchmark --config tools/bench/profile.toml \
+            -p mln-rs-bench -- compare "$BASE_SHA" "${base_args[@]}" --json \
+            > "$RUNNER_TEMP/bench-report.json"; then
+            cargo run -q --profile benchmark --config tools/bench/profile.toml \
+              -p mln-rs-bench -- compare "$BASE_SHA" --own-harness --json \
+              > "$RUNNER_TEMP/bench-report.json"
+          fi
+
+      - name: Upload benchmark report for the PR comment
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-bench
+          path: ${{ runner.temp }}/bench-report.json
+          retention-days: 7
+          if-no-files-found: ignore
 
   # That no commit credits an AI tool as its author, committer or co-author
-  # (tools/check-commit-authors.sh): a pull request's own commits,
-  # whose authors a squash merge makes co-authors, and on main the pushed
-  # commits, whose messages the merge dialog may have changed.
+  # (tools/check-commit-authors.sh): a pull request's own commits, whose
+  # authors a squash merge makes co-authors, and its author, whom the squash
+  # commit may credit; on main, the pushed commits, whose messages the merge
+  # dialog may have changed. `ci-passed` checks auto-merge's saved message.
   commits:
-    if: github.event.pull_request.state != 'closed'
+    name: commits
+    if: ${{ github.event.pull_request.state != 'closed' }}
     runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 5
     steps:
       # Every commit, without their files' contents.
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - uses: $/.github/actions/checkout
         with:
           fetch-depth: 0
           filter: blob:none
-          persist-credentials: false
 
-      - env:
+      - name: Check the pull request's author
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          LOGIN: ${{ github.event.pull_request.user.login }}
+          ID: ${{ github.event.pull_request.user.id }}
+        run: |
+          tools/check-commit-authors.sh --author \
+            "<$ID+$LOGIN@users.noreply.github.com>" || {
+            echo "::error::A person should open this pull request, so that its squash merge credits them."
+            exit 1
+          }
+
+      - name: Check the commits
+        env:
           BEFORE: ${{ github.event.before }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
@@ -515,13 +802,55 @@ jobs:
   # required check, so `plan` must succeed and every other job must succeed or
   # be skipped.
   ci-passed:
+    name: ci-passed
     needs:
-      [plan, lint, package, test, backend, target, web, web-preview, commits]
-    if: always() && github.event.pull_request.state != 'closed'
+      [
+        plan,
+        lint,
+        package,
+        test,
+        backend,
+        target,
+        prepare-device-tests,
+        web,
+        web-preview,
+        bench,
+        commits,
+      ]
+    if: ${{ always() && github.event.pull_request.state != 'closed' }}
     runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read # check out tools/check-commit-authors.sh
+      pull-requests: read # read the message auto-merge saved
     steps:
+      # GitHub fixes a squash commit's message when auto-merge is enabled,
+      # from the commits and description of that moment, and merges with it
+      # once this check passes. Read it live in the last job, so that one
+      # saved before commits it lists were rewritten is checked too. One
+      # saved after this step reads it goes unchecked.
+      - name: Check out the author check
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: $/.github/actions/checkout
+        with:
+          sparse-checkout: tools/check-commit-authors.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Check auto-merge's squash message
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          message=$(mktemp)
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" \
+            --jq '.auto_merge // empty | "\(.commit_title)\n\n\(.commit_message)"' \
+            >"$message"
+          tools/check-commit-authors.sh --squash-message "$message" || {
+            echo "::error::Disable auto-merge, enable it again with a message that credits AI tools with Assisted-by: trailers, then rerun this job."
+            exit 1
+          }
+
       - name: Require plan and every planned job
         env:
           PLAN: ${{ needs.plan.result }}

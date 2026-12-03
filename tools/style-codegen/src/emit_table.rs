@@ -31,6 +31,12 @@ impl Entry<'_> {
         if self.property.property_type() == Some("cross-faded-data-driven") {
             info.push_str(".cross_faded()");
         }
+        if self.property.interpolated() {
+            info.push_str(".interpolated()");
+        }
+        if self.property.expression_parameter("elevation") {
+            info.push_str(".elevation()");
+        }
         info
     }
 }
@@ -58,8 +64,10 @@ pub(crate) enum Visit {
 /// The `use` paths the table needs.
 pub(crate) fn imports(visit: &Visit) -> Vec<String> {
     match visit {
-        Visit::Function => vec!["crate::property_table::{PropertyInfo, PropertyTable, PropertyVisitor}".into()],
-        Visit::Impl => vec!["crate::property_table::{Properties, PropertyInfo, PropertyTable, PropertyVisitor}".into()],
+        Visit::Function => vec!["crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor}".into()],
+        Visit::Impl => {
+            vec!["crate::property::table::{Properties, PropertyInfo, PropertyTable, PropertyVisitor}".into()]
+        }
     }
 }
 
@@ -123,7 +131,7 @@ pub(crate) fn emit(w: &mut Writer, owner: &str, entries: &[Entry<'_>], visit: &V
     w.line(&format!("{indent}        _ => return None,"));
     w.line(&format!("{indent}    }})"));
     w.line(&format!("{indent}}}"));
-    if let Visit::Impl = visit {
+    if matches!(visit, Visit::Impl) {
         w.line("}");
     }
 }

@@ -11,7 +11,7 @@ include.workspace = true
 # wasm instance of the same module with its own memory
 # (wasm32-unknown-unknown, no atomics). `mise run web:build` builds it into
 # web/pkg, with the font-face shaper the map loads for styles with font faces
-# (crates/mln_web_shaper; mln_renderer's in-process shaper stays off here); never
+# (ffi/web-shaper; mln_engine's in-process shaper stays off here); never
 # released.
 publish = false
 autotests = false
@@ -28,26 +28,25 @@ crate-type = ["cdylib", "rlib"]
 default = ["webgpu"]
 webgpu = ["mln_runtime/webgpu", "dep:mln_webgpu"]
 webgl = ["mln_runtime/gl", "dep:mln_gl"]
+# Test-only hooks for `mise run web:check` (examples/web/check/check.mjs):
+# GPU conformance checks (src/gpu_check.rs) and `panic_for_check`.
+gpu-check = ["dep:mln_builtins", "mln_builtins/gpu-conformance", "dep:mln_gfx"]
 
 # Only the browser target has anything to build.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true
-mln_gestures.workspace = true
-# gpu-conformance: the host writes case, which check/check.mjs runs on a
-# backend of the map's kind (src/gpu_check.rs).
-mln_gfx = { workspace = true, features = ["gpu-conformance"] }
+mln_builtins = { workspace = true, optional = true }
+mln_engine.workspace = true
+# Shared example helpers: EPSG:3413 projection, runtime registry, terrain and projection edits.
+mln_example_common = { package = "mln-rs-example-common", path = "../common" }
+mln_gfx = { workspace = true, optional = true }
 mln_gl = { workspace = true, optional = true }
-mln_map.workspace = true
 mln_runtime.workspace = true
-mln_storage.workspace = true
-mln_util.workspace = true
-mln_web_host.workspace = true
+mln_style.workspace = true
 mln_webgpu = { workspace = true, optional = true }
 parking_lot.workspace = true
-# The terrain the page adds to a style, and the style document's own
-# projection (WebMap::set_projection).
-serde_json.workspace = true
-serde_json_borrow.workspace = true
+tracing.workspace = true
+tracing-log.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = ["MessagePort"] }

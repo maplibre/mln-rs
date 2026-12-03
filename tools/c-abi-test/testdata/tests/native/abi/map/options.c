@@ -47,36 +47,6 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
   mln_map_snapshot snapshot = read_snapshot(map);
   uint64_t previous = snapshot.generation;
 
-  const uint32_t every_debug_flag =
-    MLN_MAP_DEBUG_TILE_BORDERS | MLN_MAP_DEBUG_PARSE_STATUS |
-    MLN_MAP_DEBUG_TIMESTAMPS | MLN_MAP_DEBUG_COLLISION |
-    MLN_MAP_DEBUG_OVERDRAW | MLN_MAP_DEBUG_STENCIL_CLIP |
-    MLN_MAP_DEBUG_DEPTH_BUFFER;
-  for (size_t pass = 0; pass < 2; pass += 1) {
-    const uint32_t debug = pass == 0 ? every_debug_flag : 0;
-    COMMIT(
-      "debug flags",
-      mln_map_set_debug_flags(map, debug, &completion.descriptor, NULL)
-    );
-    TEST_ASSERT_EQUAL_UINT32(debug, snapshot.debug_flags);
-    const bool stats = pass == 0;
-    COMMIT(
-      "rendering stats view", mln_map_set_rendering_stats_view_enabled(
-                                map, stats, &completion.descriptor, NULL
-                              )
-    );
-    TEST_ASSERT_EQUAL(stats, snapshot.rendering_stats_view_enabled);
-    // MapLibre Native has no globe, so the setting changes only the snapshot.
-    const bool free_bearing = pass == 0;
-    COMMIT(
-      "globe free bearing", mln_map_set_globe_free_bearing_enabled(
-                              map, free_bearing, &completion.descriptor, NULL
-                            )
-    );
-    TEST_ASSERT_EQUAL(free_bearing, snapshot.globe_free_bearing_enabled);
-    TEST_ASSERT_FALSE(snapshot.globe_rendering);
-  }
-
   static const struct {
     const char* label;
     uint32_t field;
@@ -98,10 +68,6 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
      MLN_CONSTRAIN_MODE_SCREEN},
     {"constrain height only", MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE,
      MLN_CONSTRAIN_MODE_HEIGHT_ONLY},
-    {"viewport flipped y", MLN_MAP_VIEWPORT_OPTION_VIEWPORT_MODE,
-     MLN_VIEWPORT_MODE_FLIPPED_Y},
-    {"viewport default", MLN_MAP_VIEWPORT_OPTION_VIEWPORT_MODE,
-     MLN_VIEWPORT_MODE_DEFAULT},
   };
   for (size_t index = 0;
        index < sizeof(viewport_rows) / sizeof(viewport_rows[0]); index += 1) {
@@ -111,7 +77,6 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
     viewport.fields = viewport_rows[index].field;
     viewport.north_orientation = viewport_rows[index].value;
     viewport.constrain_mode = viewport_rows[index].value;
-    viewport.viewport_mode = viewport_rows[index].value;
     const char* label = viewport_rows[index].label;
     COMMIT(
       label,
@@ -121,9 +86,7 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
     const uint32_t committed =
       field == MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION
         ? snapshot.view.viewport.north_orientation
-      : field == MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE
-        ? snapshot.view.viewport.constrain_mode
-        : snapshot.view.viewport.viewport_mode;
+        : snapshot.view.viewport.constrain_mode;
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(
       viewport_rows[index].value, committed, label
     );
@@ -141,6 +104,40 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
     &viewport.frustum_offset, &snapshot.view.viewport.frustum_offset,
     sizeof(viewport.frustum_offset)
   );
+  // The clamp is on and the free bearing off by default, so the first pass
+  // flips each. Each changes only with its bit, and the frustum offset stays.
+  TEST_ASSERT_TRUE(snapshot.view.viewport.center_clamped_to_ground);
+  TEST_ASSERT_FALSE(snapshot.view.viewport.globe_free_bearing);
+  for (size_t pass = 0; pass < 2; pass += 1) {
+    const bool clamped = pass != 0;
+    mln_map_viewport_options flags = {
+      .size = sizeof(mln_map_viewport_options),
+      .fields = MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND,
+      .center_clamped_to_ground = clamped,
+      .globe_free_bearing = true,
+    };
+    COMMIT(
+      "center clamped to ground",
+      mln_map_set_viewport_options(map, &flags, &completion.descriptor, NULL)
+    );
+    TEST_ASSERT_EQUAL(clamped, snapshot.view.viewport.center_clamped_to_ground);
+    TEST_ASSERT_EQUAL(pass != 0, snapshot.view.viewport.globe_free_bearing);
+    // The map draws Mercator, so the setting changes only the snapshot.
+    flags.fields = MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING;
+    flags.center_clamped_to_ground = !clamped;
+    flags.globe_free_bearing = pass == 0;
+    COMMIT(
+      "globe free bearing",
+      mln_map_set_viewport_options(map, &flags, &completion.descriptor, NULL)
+    );
+    TEST_ASSERT_EQUAL(pass == 0, snapshot.view.viewport.globe_free_bearing);
+    TEST_ASSERT_EQUAL(clamped, snapshot.view.viewport.center_clamped_to_ground);
+    TEST_ASSERT_FALSE(snapshot.globe_rendering);
+    TEST_ASSERT_EQUAL_MEMORY(
+      &viewport.frustum_offset, &snapshot.view.viewport.frustum_offset,
+      sizeof(viewport.frustum_offset)
+    );
+  }
 
   // The engine's default is 60 degrees, which it keeps in radians.
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, 60.0, snapshot.tile.lod_pitch_threshold);
@@ -429,25 +426,11 @@ static void option_descriptors_reject_what_they_cannot_express(void) {
   MLN_TEST_INVALID(mln_map_set_viewport_options(map, NULL, &discard, NULL));
   MLN_TEST_INVALID(mln_map_set_tile_options(map, NULL, &discard, NULL));
   MLN_TEST_INVALID(mln_map_set_projection_mode(map, NULL, &discard, NULL));
-  MLN_TEST_INVALID(mln_map_set_debug_flags(MLN_HANDLE_NULL, 0, &discard, NULL));
-  MLN_TEST_INVALID(mln_map_set_rendering_stats_view_enabled(
-    MLN_HANDLE_NULL, true, &discard, NULL
-  ));
-  MLN_TEST_INVALID(mln_map_set_globe_free_bearing_enabled(
-    MLN_HANDLE_NULL, true, &discard, NULL
-  ));
   MLN_TEST_INVALID(mln_map_dump_debug_logs(MLN_HANDLE_NULL, &discard, NULL));
-  MLN_TEST_INVALID(mln_map_set_debug_flags(
-    map, UINT32_C(1) << 31, &discard, MLN_TEST_DIAGNOSTIC
-  ));
-  TEST_ASSERT_EQUAL_STRING(
-    "debug flags contain unknown bits", mln_test_last_error()
-  );
 
   // A rejected command publishes nothing, so the snapshot keeps the defaults.
   MLN_TEST_OK(mln_test_map_fence(map));
   const mln_map_snapshot snapshot = read_snapshot(map);
-  TEST_ASSERT_EQUAL_UINT32(0, snapshot.debug_flags);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_NORTH_ORIENTATION_UP, snapshot.view.viewport.north_orientation
   );
@@ -606,8 +589,9 @@ static void submit_commands(void* argument) {
   submitter* state = argument;
   for (size_t index = 0; index < commands_per_thread; index += 1) {
     mln_test_completion completion = mln_test_completion_default(0);
-    mln_status status =
-      mln_map_set_debug_flags(state->map, 0, &completion.descriptor, NULL);
+    mln_status status = mln_map_cancel_camera_transitions(
+      state->map, &completion.descriptor, NULL
+    );
     if (status == MLN_STATUS_OK) {
       status = mln_test_completion_finish(&completion);
       state->generations[index] = mln_test_completion_generation(&completion);

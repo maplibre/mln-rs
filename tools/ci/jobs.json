@@ -33,6 +33,16 @@
     "save_toolchains": "true"
   },
   {
+    "job": "test",
+    "variant": "windows",
+    "unit": "windows-x64",
+    "os": "windows",
+    "runner": "blacksmith-4vcpu-windows-2025",
+    "backend": "d3d12",
+    "coverage": "false",
+    "save_toolchains": "true"
+  },
+  {
     "job": "backend",
     "variant": "linux-vulkan",
     "unit": "linux-x64",
@@ -77,5 +87,119 @@
     "backend": "webgpu",
     "coverage": "true"
   },
-  { "job": "web", "unit": "web" }
+  {
+    "job": "backend",
+    "variant": "macos-vulkan",
+    "unit": "macos",
+    "os": "macos",
+    "runner": "blacksmith-6vcpu-macos-26",
+    "backend": "vulkan",
+    "coverage": "true"
+  },
+  {
+    "job": "backend",
+    "variant": "macos-gl",
+    "unit": "macos",
+    "os": "macos",
+    "runner": "blacksmith-6vcpu-macos-26",
+    "backend": "gl",
+    "coverage": "true"
+  },
+  {
+    "job": "backend",
+    "variant": "windows-webgpu",
+    "unit": "windows-x64",
+    "os": "windows",
+    "runner": "blacksmith-4vcpu-windows-2025",
+    "backend": "webgpu",
+    "coverage": "false"
+  },
+  {
+    "job": "backend",
+    "variant": "windows-vulkan",
+    "unit": "windows-x64",
+    "os": "windows",
+    "runner": "blacksmith-4vcpu-windows-2025",
+    "backend": "vulkan",
+    "coverage": "false"
+  },
+  {
+    "job": "backend",
+    "variant": "windows-gl",
+    "unit": "windows-x64",
+    "os": "windows",
+    "runner": "blacksmith-4vcpu-windows-2025",
+    "backend": "gl-desktop",
+    "coverage": "false"
+  },
+  {
+    "job": "target",
+    "variant": "android",
+    "unit": "android",
+    "target": "android",
+    "runner": "blacksmith-4vcpu-ubuntu-2604",
+    "mise_env": "target-android",
+    "device": "Android emulator",
+    "device_command": "bash tools/ci/boot-android.sh",
+    "clippy_targets": "aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android",
+    "test_target": "x86_64-linux-android",
+    "backend": "vulkan"
+  },
+  {
+    "job": "target",
+    "variant": "ios",
+    "unit": "ios",
+    "target": "ios",
+    "runner": "blacksmith-6vcpu-macos-26",
+    "mise_env": "target-apple",
+    "device": "iOS simulator",
+    "device_command": "devices-cli get ios",
+    "clippy_targets": "aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-ios-macabi,aarch64-apple-visionos,aarch64-apple-visionos-sim",
+    "test_target": "aarch64-apple-ios-sim",
+    "backend": "metal"
+  },
+  {
+    "job": "target",
+    "variant": "freebsd",
+    "unit": "freebsd",
+    "target": "freebsd",
+    "runner": "blacksmith-4vcpu-ubuntu-2604",
+    "mise_env": "target-freebsd",
+    "device": "FreeBSD virtual machine",
+    "device_command": "bash tools/ci/boot-freebsd.sh",
+    "clippy_targets": "x86_64-unknown-freebsd",
+    "test_target": "x86_64-unknown-freebsd",
+    "backend": "vulkan"
+  },
+  {
+    "job": "target",
+    "variant": "ohos",
+    "unit": "ohos",
+    "target": "ohos",
+    "runner": "blacksmith-4vcpu-ubuntu-2604",
+    "mise_env": "target-ohos",
+    "device": "OpenHarmony emulator",
+    "device_command": "devices-cli get ohos",
+    "clippy_targets": "aarch64-unknown-linux-ohos,armv7-unknown-linux-ohos,x86_64-unknown-linux-ohos",
+    "test_target": "x86_64-unknown-linux-ohos",
+    "backend": "gl"
+  },
+  {
+    "job": "prepare-device-tests",
+    "variant": "android",
+    "unit": "android-device-farm",
+    "platform": "android",
+    "runner": "blacksmith-4vcpu-ubuntu-2604",
+    "mise_env": "target-android"
+  },
+  {
+    "job": "prepare-device-tests",
+    "variant": "ios",
+    "unit": "ios-device-farm",
+    "platform": "ios",
+    "runner": "blacksmith-6vcpu-macos-26",
+    "mise_env": "target-apple"
+  },
+  { "job": "web", "unit": "web" },
+  { "job": "bench", "unit": "bench" }
 ]

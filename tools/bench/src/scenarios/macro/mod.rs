@@ -1,14 +1,16 @@
 //! One scenario per thing a user waits for or feels, on a whole map over
 //! the fixtures.
 
+pub(crate) mod download;
 pub(crate) mod frame;
 pub(crate) mod load;
 pub(crate) mod navigate;
+pub(crate) mod query;
 pub(crate) mod tile_server;
 pub(crate) mod update;
 
 pub(crate) use mln_bench_workload::paths::VIEW;
-use mln_map::CameraOptions;
+use mln_engine::camera::CameraOptions;
 
 use crate::support::fixtures::{Fixtures, Tiles};
 

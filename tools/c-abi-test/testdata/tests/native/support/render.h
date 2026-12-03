@@ -23,7 +23,10 @@ typedef struct mln_test_render_fixture {
   mln_render_session session;
   void* backend_state;
   uint32_t driver;
+  // Whether the session was attaching when its attach returned.
   bool observed_attaching;
+  // Whether a caller-driven session's driver work wake ran before the
+  // fixture first serviced it.
   bool observed_driver_ready;
   // Counted by the fixture's frame and driver-work wakes, which also pulse.
   atomic_uint frame_wakes;
@@ -39,6 +42,11 @@ typedef struct mln_test_render_fixture {
 // frames to the case.
 bool mln_test_render_fixture_create_offscreen(
   mln_map map, mln_test_render_fixture* fixture
+);
+
+// Attaches a 64x64 offscreen session on `device`, on the core worker.
+bool mln_test_render_fixture_create_offscreen_on(
+  mln_map map, mln_test_render_fixture* fixture, mln_gpu_device device
 );
 
 // Attaches a session on the preset's driver to a borrowed ring of two 64x64

@@ -29,24 +29,42 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 const USAGE: &str = "usage:
   mln-bench list [--filter <s>]... [--json]
   mln-bench run [--filter <s>]... [--images <dir>] [--json]
-  mln-bench compare <ref> [--filter <s>]... [--rounds <n>] [--max-load <n>] [--json]
+  mln-bench baseline --out <path> [--filter <s>]...
+  mln-bench compare <ref> [--filter <s>]... [--rounds <n>] [--max-load <n>] [--own-harness] [--base-samples <path>] [--json]
   mln-bench fixtures [--from <dir>]
 
 --filter keeps the scenarios whose names contain one of the strings.
 run and compare run each scenario in a process of its own (mln-bench exec).
 --images writes the last image each scenario drew to <dir>, as PNG files
 named after the scenarios.
+baseline records three runs of HEAD (plus a layout-probe run when instruction
+counters work) into <path> for reuse with `compare --base-samples <path>`.
 compare builds this checkout's harness against <ref> and compares the two
 (tools/bench/README.md): each metric's change, and its noise, how far it
 moves between runs, and for instructions between builds of the same code
 laid out differently; a change over twice its noise is marked. --rounds
 runs each side n times, and marks the wall time when a rank test finds it
-changed.
+changed. --own-harness builds the ref with its own harness instead, and
+compares the scenarios both harnesses have. --base-samples reuses a
+recorded baseline for matching scenarios (even from a recent commit or
+different harness) when the OS family and architecture match, falling back
+to building <ref> otherwise.
 Rounds run alone among the machine's benchmark runs,
 and not at all while its load average is over --max-load (a quarter of its
 cores by default).
 fixtures installs the snapshot that tools/bench/fixtures.json names, from its
 base URL or from a directory laid out as it is.";
+
+/// Prints warnings and errors, of the libraries and of the crates they use,
+/// to stderr.
+fn log_to_stderr() {
+    // Fails only if the process has a subscriber already.
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(std::io::stderr)
+        .without_time()
+        .try_init();
+}
 
 fn main() -> ExitCode {
     // Kept in the binary, never called.
@@ -58,6 +76,7 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("exec") {
         aslr::fix();
     }
+    log_to_stderr();
     // Before any thread starts, so that the counters count them all.
     meter::start_counters();
     match run(std::env::args().skip(1).collect()) {
@@ -74,6 +93,9 @@ struct Options {
     json: bool,
     rounds: Option<usize>,
     max_load: Option<f64>,
+    own_harness: bool,
+    base_samples: Option<PathBuf>,
+    out: Option<PathBuf>,
     from: Option<PathBuf>,
     images: Option<PathBuf>,
     /// exec's: the file the scenario writes its last image to.
@@ -87,6 +109,9 @@ fn parse(args: Vec<String>) -> Result<Options, String> {
         json: false,
         rounds: None,
         max_load: None,
+        own_harness: false,
+        base_samples: None,
+        out: None,
         from: None,
         images: None,
         image: None,
@@ -101,6 +126,9 @@ fn parse(args: Vec<String>) -> Result<Options, String> {
             "--json" => options.json = true,
             "--rounds" => options.rounds = Some(value()?.parse().map_err(|_| "--rounds needs a number")?),
             "--max-load" => options.max_load = Some(number(value()?)?),
+            "--own-harness" => options.own_harness = true,
+            "--base-samples" => options.base_samples = Some(PathBuf::from(value()?)),
+            "--out" => options.out = Some(PathBuf::from(value()?)),
             "--from" => options.from = Some(PathBuf::from(value()?)),
             "--images" => options.images = Some(PathBuf::from(value()?)),
             "--image" => options.image = Some(PathBuf::from(value()?)),
@@ -151,7 +179,6 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
             }
             let _measuring = host::measuring(false)?;
-            runner::warm_up(&binary, &selected)?;
             let mut runs = Vec::new();
             for scenario in selected {
                 eprintln!("mln-bench: {}", scenario.name);
@@ -166,12 +193,18 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
             Ok(())
         }
+        ["baseline"] => {
+            let out = options.out.ok_or("baseline needs --out <path>")?;
+            compare::record_baseline(&options.filters, &out)
+        }
         ["compare", base] => {
             let comparison = compare::compare(&compare::Options {
                 base: (*base).to_owned(),
                 filters: options.filters,
                 rounds: options.rounds,
                 max_load: options.max_load.unwrap_or_else(host::default_max_load),
+                own_harness: options.own_harness,
+                base_samples: options.base_samples,
             })?;
             if options.json {
                 println!("{}", serde_json::to_string_pretty(&comparison).map_err(|error| error.to_string())?);
