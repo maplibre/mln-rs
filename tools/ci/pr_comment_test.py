@@ -821,6 +821,26 @@ class RenderExpectationsTest(unittest.TestCase):
             [("static/a", "changed", "new", "old")],
         )
 
+    def test_a_test_with_extra_images_shows_the_spec_images_once(self) -> None:
+        import tools.ci.pr_comment.expectations as expectations_mod
+
+        changed = [
+            {"filename": "tools/render-test/expectations/static/a/expected.png", "status": "added"},
+            {"filename": "tools/render-test/ignores/all.json", "status": "modified"},
+        ]
+        files = {"base": b'{"static/a": "old", "static/b": "old"}', "head": b"{}"}
+        with mock.patch.object(
+            expectations_mod, "_expected_image_urls", side_effect=lambda repo, directory, ref: [f"{directory}@{ref}"]
+        ), mock.patch.object(expectations_mod, "_reasons", return_value={}), mock.patch.object(
+            expectations_mod, "_style_spec_commit", return_value="spec"
+        ), mock.patch.object(expectations_mod, "_repo_file", side_effect=lambda repo, path, ref: files[ref]):
+            expectations = expectations_mod.load_render_expectations(
+                "maplibre/mln-rs", "maplibre/mln-rs", "base", "head", changed, {}
+            )
+        assert expectations is not None
+        self.assertEqual(len(expectations.changes[0].spec), 1)
+        self.assertEqual({e.test_id: len(e.spec) for e in expectations.exemptions}, {"static/a": 0, "static/b": 1})
+
     def test_render_skips_empty_expectations(self) -> None:
         report = ReportData(
             repository="maplibre/mln-rs",

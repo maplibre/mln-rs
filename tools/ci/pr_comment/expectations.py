@@ -16,7 +16,7 @@ from tools.ci.pr_comment.markdown import literal_md, sanitize_raw_url
 MAX_IMAGE_TESTS = 150
 # The characters of the section's tests with their images, at most. The tests
 # past it are listed by id, so the comment stays under GitHub's limit.
-MAX_SECTION_CHARS = 40_000
+MAX_SECTION_CHARS = 30_000
 
 RENDER_TEST_DIR = "tools/render-test/"
 # The files of the tests expected to fail, and of the tests whose pixels may
@@ -288,7 +288,10 @@ def load_render_expectations(
         before_entries = parse_entries(_repo_file(repo, path, base_sha)) if base_sha else {}
         after_entries = parse_entries(_repo_file(head_repo, path, head_sha))
         for change in entry_changes(path.removeprefix(RENDER_TEST_DIR), before_entries, after_entries):
-            exemptions.append(dataclasses.replace(change, spec=spec_images(change.test_id)))
+            # A test whose extra images change shows the style spec's images
+            # with them already.
+            spec = [] if change.test_id in statuses else spec_images(change.test_id)
+            exemptions.append(dataclasses.replace(change, spec=spec))
     return RenderExpectations(changes=changes, unneeded=unneeded, exemptions=exemptions)
 
 
