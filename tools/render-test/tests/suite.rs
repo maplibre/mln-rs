@@ -2,14 +2,12 @@
 // report and each test's images in <name> in the test output directory
 // (render_test::test_output_dir).
 //
-// Fill outlines are 2 px wide, as MapLibre Native draws them on OpenGL and
-// Vulkan, where WebGPU on a CPU rasterizer and D3D12 draw them 1 px wide
-// (ignores/1px-outlines.json): D3D12 has no wide lines. Every GPU but
-// Apple's draws a few tests a little differently (ignores/non-apple.json),
-// and the Metal backend some others (ignores/metal.json). Android's Vulkan
-// manifest adds what Mali GPUs draw differently (ignores/mali.json), as the
-// Pixel 9 that CI tests on has, and OpenHarmony's what the emulator's Mesa
-// llvmpipe draws differently (ignores/ohos-llvmpipe.json).
+// Every GPU but Apple's draws a few tests a little differently
+// (ignores/non-apple.json), and the Metal backend some others
+// (ignores/metal.json). Android's Vulkan manifest adds what Mali GPUs draw
+// differently (ignores/mali.json), as the Pixel 9 that CI tests on has, and
+// OpenHarmony's what the emulator's Mesa llvmpipe draws differently
+// (ignores/ohos-llvmpipe.json).
 //
 // The tests run in worker processes of the package's render-test binary
 // (`--jobs`, src/jobs.rs): one per CPU, or $MLN_RENDER_TEST_JOBS (1: in the
