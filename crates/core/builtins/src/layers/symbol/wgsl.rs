@@ -220,6 +220,9 @@ struct VertexOutput {
     @location(1) fade_opacity: f32,
     @location(2) gamma_scaled: f32,
     @location(3) halo_edge: f32,
+    // Whether the quad is a halo's: the first instance's, where the draw
+    // draws halos, and the fill's otherwise.
+    @location(7) @interpolate(flat) is_halo: u32,
 #ifndef HAS_UNIFORM_u_fill_color
     @location(4) fill_color: vec4<f32>,
 #endif
@@ -230,7 +233,7 @@ struct VertexOutput {
 };
 
 @vertex
-fn main(in: VertexInput) -> VertexOutput {
+fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> VertexOutput {
     var out: VertexOutput;
 
     let drawable = drawableVector[globalIndex.value];
@@ -387,7 +390,8 @@ fn main(in: VertexInput) -> VertexOutput {
     let halo_blur = select(props.icon_halo_blur, props.text_halo_blur, drawable.is_text_prop != 0);
 #endif
     let EDGE_GAMMA = 0.105 / paintParams.pixel_ratio;
-    let halo_blur_gamma = select(0.0, halo_blur * 1.19 / SDF_PX, drawable.is_halo != 0);
+    out.is_halo = select(0u, 1u, drawable.draws_halo != 0 && instance_index == 0u);
+    let halo_blur_gamma = select(0.0, halo_blur * 1.19 / SDF_PX, out.is_halo != 0u);
     out.gamma_scaled = (halo_blur_gamma + EDGE_GAMMA) / (fontScale * drawable.gamma_scale) * gamma_scale;
     out.halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
 #ifndef HAS_UNIFORM_u_fill_color
@@ -408,6 +412,7 @@ struct FragmentInput {
     @location(1) fade_opacity: f32,
     @location(2) gamma_scaled: f32,
     @location(3) halo_edge: f32,
+    @location(7) @interpolate(flat) is_halo: u32,
 #ifndef HAS_UNIFORM_u_fill_color
     @location(4) fill_color: vec4<f32>,
 #endif
@@ -436,12 +441,12 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let opacity = select(props.icon_opacity, props.text_opacity, tileProps.is_text != 0) * in.fade_opacity;
 #endif
 
-    let color = select(fill_color, halo_color, tileProps.is_halo != 0);
+    let color = select(fill_color, halo_color, in.is_halo != 0u);
     let gamma_scaled = in.gamma_scaled;
 
     // For halos, offset the inner edge outward to create the ring
     var inner_edge = (256.0 - 64.0) / 256.0;
-    if (tileProps.is_halo != 0) {
+    if (in.is_halo != 0u) {
         inner_edge = inner_edge + gamma_scaled;
     }
 
@@ -450,7 +455,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     var alpha = smoothstep(inner_edge - gamma_scaled, inner_edge + gamma_scaled, dist);
 
     // When drawing halos, make the inside transparent so the fill can show through
-    if (tileProps.is_halo != 0) {
+    if (in.is_halo != 0u) {
         alpha = min(smoothstep(in.halo_edge - gamma_scaled, in.halo_edge + gamma_scaled, dist), 1.0 - alpha);
     }
 
@@ -480,6 +485,9 @@ struct VertexOutput {
     @location(1) fade_opacity: f32,
     @location(2) gamma_scaled: f32,
     @location(3) halo_edge: f32,
+    // Whether the quad is a halo's: the first instance's, where the draw
+    // draws halos, and the fill's otherwise.
+    @location(7) @interpolate(flat) is_halo: u32,
     @location(4) is_icon: f32,
 #ifndef HAS_UNIFORM_u_fill_color
     @location(5) fill_color: vec4<f32>,
@@ -494,7 +502,7 @@ const SDF = 1.0;
 const ICON = 0.0;
 
 @vertex
-fn main(in: VertexInput) -> VertexOutput {
+fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> VertexOutput {
     var out: VertexOutput;
 
     let drawable = drawableVector[globalIndex.value];
@@ -653,7 +661,8 @@ fn main(in: VertexInput) -> VertexOutput {
     let halo_blur = select(props.icon_halo_blur, props.text_halo_blur, drawable.is_text_prop != 0);
 #endif
     let EDGE_GAMMA = 0.105 / paintParams.pixel_ratio;
-    let halo_blur_gamma = select(0.0, halo_blur * 1.19 / SDF_PX, drawable.is_halo != 0);
+    out.is_halo = select(0u, 1u, drawable.draws_halo != 0 && instance_index == 0u);
+    let halo_blur_gamma = select(0.0, halo_blur * 1.19 / SDF_PX, out.is_halo != 0u);
     out.gamma_scaled = (halo_blur_gamma + EDGE_GAMMA) / (fontScale * drawable.gamma_scale) * gamma_scale;
     out.halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
     out.is_icon = is_icon;
@@ -676,6 +685,7 @@ struct FragmentInput {
     @location(1) fade_opacity: f32,
     @location(2) gamma_scaled: f32,
     @location(3) halo_edge: f32,
+    @location(7) @interpolate(flat) is_halo: u32,
     @location(4) is_icon: f32,
 #ifndef HAS_UNIFORM_u_fill_color
     @location(5) fill_color: vec4<f32>,
@@ -711,12 +721,12 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
         return iconSample * alpha;
     }
 
-    let color = select(fill_color, halo_color, tileProps.is_halo != 0);
+    let color = select(fill_color, halo_color, in.is_halo != 0u);
     let gamma_scaled = in.gamma_scaled;
 
     // For halos, offset the inner edge outward to create the ring
     var inner_edge = (256.0 - 64.0) / 256.0;
-    if (tileProps.is_halo != 0) {
+    if (in.is_halo != 0u) {
         inner_edge = inner_edge + gamma_scaled;
     }
 
@@ -725,7 +735,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     var alpha = smoothstep(inner_edge - gamma_scaled, inner_edge + gamma_scaled, dist);
 
     // When drawing halos, make the inside transparent so the fill can show through
-    if (tileProps.is_halo != 0) {
+    if (in.is_halo != 0u) {
         alpha = min(smoothstep(in.halo_edge - gamma_scaled, in.halo_edge + gamma_scaled, dist), 1.0 - alpha);
     }
 
