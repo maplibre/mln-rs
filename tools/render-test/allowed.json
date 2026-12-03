@@ -83,6 +83,10 @@
     "allowed": 0.0004,
     "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away."
   },
+  "static/projection/globe/terrain/line-gradient": {
+    "allowed": 0.0004,
+    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away: 0.00025 on OpenHarmony's emulator, at most 0.00005 elsewhere."
+  },
   "static/projection/globe/terrain/line-spiral": {
     "allowed": 0.0013,
     "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away."
