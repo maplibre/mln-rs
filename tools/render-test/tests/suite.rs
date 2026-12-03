@@ -7,7 +7,8 @@
 // (ignores/metal.json). Android's Vulkan manifest adds what Mali GPUs draw
 // differently (ignores/mali.json), as the Pixel 9 that CI tests on has, and
 // OpenHarmony's what the emulator's Mesa llvmpipe draws differently
-// (ignores/ohos-llvmpipe.json).
+// (ignores/ohos-llvmpipe.json). iOS's Metal manifest adds what the iOS
+// simulator can't draw (ignores/ios.json).
 //
 // The tests run in worker processes of the package's render-test binary
 // (`--jobs`, src/jobs.rs): one per CPU, or $MLN_RENDER_TEST_JOBS (1: in the
@@ -22,6 +23,7 @@ use render_test::{Arguments, RunResult};
 /// The manifest for the OS and the backend that `MLN_RENDER_BACKEND` names.
 pub(crate) fn manifest() -> PathBuf {
     let name = match std::env::var("MLN_RENDER_BACKEND").map(|backend| backend.to_ascii_lowercase()).as_deref() {
+        Ok("metal") if cfg!(target_os = "ios") => "ios-metal",
         Ok("metal") => "macos-metal",
         Ok("gl" | "gl-desktop") if cfg!(target_env = "ohos") => "ohos-opengl",
         Ok("gl" | "gl-desktop") => "linux-opengl",
