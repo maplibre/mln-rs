@@ -354,8 +354,11 @@ impl SymbolLayout {
         let add_along = |this: &mut Self, line: &[GeometryCoordinate], found: LineAnchor| {
             let (around, anchor) =
                 line_around(line, found.distance, (reach, reach), found.anchor.angle, |point| cut.to_cut(point));
-            let too_close =
-                feature.formatted_text.is_some() && this.anchor_is_too_close(key, symbol_spacing / 2.0, &anchor);
+            // Labels repeated along a line keep apart from others of the
+            // same text; a line's center label doesn't.
+            let too_close = placement == SymbolPlacementType::Line
+                && feature.formatted_text.is_some()
+                && this.anchor_is_too_close(key, symbol_spacing / 2.0, &anchor);
             if !too_close {
                 this.add_symbol_instance(symbols, feature, anchor, &symbols.quads(around));
             }
@@ -463,7 +466,8 @@ mod tests {
         let icon = |placement: &str| {
             serde_json::json!({
                 "icon-image": "marker", "icon-allow-overlap": true, "icon-ignore-placement": true,
-                "symbol-placement": placement, "symbol-spacing": 120,
+                "text-field": ["get", "name"], "text-font": ["Test"], "text-allow-overlap": true,
+                "text-ignore-placement": true, "symbol-placement": placement, "symbol-spacing": 120,
             })
         };
         let layer = |id: &str, placement: &str, kind: &str| {
@@ -474,6 +478,7 @@ mod tests {
         };
         let style = serde_json::json!({
             "version": 8,
+            "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
             "sources": {"source": {"type": "vector", "tiles": ["tiles"], "maxzoom": 14}},
             "layers": [
                 layer("line", "line", "LineString"),
@@ -488,26 +493,35 @@ mod tests {
         style
     }
 
-    /// A z14 tile's features: a winding line across the tile, and a
-    /// polygon over a few of the tiles cut from it at z16.
+    /// A z14 tile's features, all named alike: a winding line across the
+    /// tile, two short lines side by side, and a polygon over a few of the
+    /// tiles cut from it at z16.
     fn ancestor() -> TileData {
-        let feature = |geometry| Feature {
-            geometry: Some(geometry),
-            properties: Arc::new(PropertyMap::new()),
-            id: Identifier::Null,
-        };
+        let name = PropertyMap::from_iter([("name".to_owned(), mln_style::feature::Value::String("ab".to_owned()))]);
+        let feature =
+            |geometry| Feature { geometry: Some(geometry), properties: Arc::new(name.clone()), id: Identifier::Null };
         let line = LineString::from(vec![(-100, 700), (2500, 1500), (3100, 4100), (5900, 3900), (8300, 7600)]);
         let polygon = Polygon::new(
             LineString::from(vec![(1000, 5000), (3500, 4600), (3900, 7700), (900, 7400), (1000, 5000)]),
             Vec::new(),
         );
-        TileData::Features(Arc::new(vec![feature(Geometry::LineString(line)), feature(Geometry::Polygon(polygon))]))
+        let short = |y| Geometry::LineString(LineString::from(vec![(6000, y), (7000, y)]));
+        TileData::Features(Arc::new(vec![
+            feature(Geometry::LineString(line)),
+            feature(short(1000)),
+            feature(short(1100)),
+            feature(Geometry::Polygon(polygon)),
+        ]))
     }
 
     /// The anchors and angles of `layer`'s symbols in `data`, tile `tile`
     /// shown at zoom 16.
     fn anchors(style: &Style, layer: &str, tile: (u8, u32, u32), data: &TileData) -> Vec<Anchor> {
-        let layout = TileLayout::overscaled(&crate::registry(), style, "source", |_| true, tile, 16, data, |_| None)
+        let glyphs = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("the package's directory"))
+            .join("testdata/test/fixtures/resources/glyphs.pbf");
+        let glyphs = std::fs::read(glyphs).expect("the glyphs");
+        let load = |_: &str| Some(glyphs.clone());
+        let layout = TileLayout::overscaled(&crate::registry(), style, "source", |_| true, tile, 16, data, load)
             .expect("a layout");
         let laid_out = layout.run(data.clone()).expect("the layout's buckets");
         laid_out
