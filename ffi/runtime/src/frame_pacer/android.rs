@@ -295,8 +295,11 @@ pub(crate) mod choreographer {
             if expected_epoch.is_some() {
                 tests::record_vsync_frame();
             }
+            // Each waiter's panic is caught alone, so one pacer's panic
+            // can't leave the other pacers, already taken from `waiting`,
+            // waiting for a refresh forever.
             for vsyncs in waiters {
-                vsyncs.vsync(time);
+                catch_callback((), || vsyncs.vsync(time));
             }
             Ok(())
         }
