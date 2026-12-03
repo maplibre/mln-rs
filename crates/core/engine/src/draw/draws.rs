@@ -40,6 +40,7 @@ use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
 use crate::draw::objects::{DrawBuffers, Mesh};
 use crate::draw::target::Target;
+use crate::placement::TestedShape;
 use crate::render::layer_composite::Composite;
 use crate::render::light::EvaluatedLight;
 use crate::render::paint_parameters::{Composited, PaintParameters, StencilClear, TransformParameters};
@@ -83,6 +84,12 @@ pub struct LayerFrame<'a> {
     /// The frame's time, from the host's clock; `None` in still modes, which
     /// have no clock and show transitions and animations as ended.
     pub time_point: Option<Instant>,
+    /// The shapes the frame's placement tested, while a layer the frame
+    /// draws reads them ([`Evaluation::reads_collision_shapes`]); empty
+    /// otherwise.
+    ///
+    /// [`Evaluation::reads_collision_shapes`]: crate::layer::render_layer::Evaluation::reads_collision_shapes
+    pub collision_shapes: &'a [TestedShape],
     pub(crate) into: DrawsInto,
 }
 
@@ -119,6 +126,13 @@ impl LayerFrame<'_> {
     #[must_use]
     pub fn time_point(&self) -> Option<Instant> {
         self.time_point
+    }
+
+    /// The shapes the frame's placement tested
+    /// ([`collision_shapes`](Self::collision_shapes)).
+    #[must_use]
+    pub fn collision_shapes(&self) -> &[TestedShape] {
+        self.collision_shapes
     }
 
     /// Whether the frame is a drape whose shading the terrain's surface
