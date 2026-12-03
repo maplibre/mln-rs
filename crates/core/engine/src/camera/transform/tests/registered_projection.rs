@@ -57,8 +57,10 @@ fn the_identity_places_the_center_in_its_square() {
         assert_abs_diff_eq!(latitude, location.latitude(), epsilon = 1e-6);
         assert_abs_diff_eq!(longitude, location.longitude(), epsilon = 1e-6);
     }
-    let touching = [(1, 1, 0), (1, 0, 0), (1, 1, 1), (1, 0, 1)];
-    assert_eq!(touching.map(|(z, x, y)| OverscaledTileID::from_zxy(z, x, y)).to_vec(), cover(&transform, 1));
+    let mut covered = cover(&transform, 1);
+    covered.sort();
+    let touching = [(1, 0, 0), (1, 0, 1), (1, 1, 0), (1, 1, 1)];
+    assert_eq!(touching.map(|(z, x, y)| OverscaledTileID::from_zxy(z, x, y)).to_vec(), covered);
 }
 
 /// The identity keeps the center inside its square, past Mercator's
