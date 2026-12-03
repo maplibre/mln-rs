@@ -13,13 +13,18 @@ const log = (...args) => postMessage({ log: args.map(String) });
 const pkg = params.get("pkg");
 const driver = params.get("driver") ?? "core";
 
-// Counts the tile workers' Web Workers that the library starts.
+// Counts the tile workers' Web Workers that the library starts and terminates.
 let spawned = 0;
+let terminated = 0;
 const NativeWorker = globalThis.Worker;
 globalThis.Worker = class extends NativeWorker {
   constructor(...args) {
     super(...args);
     spawned++;
+  }
+  terminate() {
+    terminated++;
+    super.terminate();
   }
 };
 
@@ -1275,6 +1280,20 @@ async function showPluginSourceAndLayer() {
   await outcome;
   log("plugin source + geometry layer rendered", seen);
 
+  // Reconfiguring while a session is still connected retires the plugin pool
+  // without killing its worker until the session disconnects.
+  const terminatedBeforeRestore = terminated;
+  const defaultWorkerUrl = new URL(`${pkg}/tile_worker.js`, import.meta.url);
+  glue.mlnWebConfigureTileWorkers(
+    undefined,
+    () => new Worker(defaultWorkerUrl, { type: "module" }),
+  );
+  if (terminated !== terminatedBeforeRestore) {
+    throw new Error(
+      `reconfiguring while a session is connected terminated its worker early (${terminated} vs ${terminatedBeforeRestore})`,
+    );
+  }
+
   const detached = completion();
   check(
     wasm.mln_render_session_detach(session, detached.pointer, prepare()),
@@ -1288,6 +1307,11 @@ async function showPluginSourceAndLayer() {
   );
   check(await sessionRel.done, "plugin: the session release");
   released = true;
+  if (terminated !== terminatedBeforeRestore + 1) {
+    throw new Error(
+      `releasing the last session on a retired pool should terminate its worker (${terminated} vs ${terminatedBeforeRestore + 1})`,
+    );
+  }
   wasm.mln_web_object_release(handle);
 
   const mapRel = completion();
