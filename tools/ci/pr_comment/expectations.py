@@ -269,7 +269,9 @@ def load_render_expectations(
         # The test's images before and after, not only the files the pull
         # request touched, say whether its extra images are new or gone.
         status = "added" if not before else "removed" if not after else "changed"
-        reason = head_reasons.get(test_id) or base_reasons.get(test_id)
+        # A test whose extra images remain has the head's reason, or none;
+        # one whose images go keeps the reason they had.
+        reason = head_reasons.get(test_id) if after else base_reasons.get(test_id)
         previous = base_reasons.get(test_id)
         changes.append(
             ExpectationChange(
@@ -334,14 +336,22 @@ def render_expectations_row(expectations: RenderExpectations) -> tuple[str, str 
     overflow: list[str] = []
     used = 0
 
-    def add(block: list[str], test_ids: list[str]) -> None:
+    def add(heading: list[str], rows: list[str], test_ids: list[str]) -> None:
+        """Adds a group's heading and as many of its rows, one a test, as
+        the budget leaves room for; the tests past it overflow."""
         nonlocal used
-        size = sum(len(line) + 1 for line in block)
-        if overflow or used + size > MAX_SECTION_CHARS:
-            overflow.extend(test_ids)
-            return
-        used += size
-        lines.extend(block)
+        size = sum(len(line) + 1 for line in heading) + 1
+        fitting = 0
+        if not overflow:
+            for row in rows:
+                if used + size + len(row) + 1 > MAX_SECTION_CHARS:
+                    break
+                size += len(row) + 1
+                fitting += 1
+        if fitting:
+            used += size
+            lines.extend([*heading, *rows[:fitting], ""])
+        overflow.extend(test_ids[fitting:])
 
     if expectations.changes:
         lines.append(
@@ -352,16 +362,16 @@ def render_expectations_row(expectations: RenderExpectations) -> tuple[str, str 
     for (status, reason, previous), changes in _groups(
         expectations.changes, lambda change: (change.status, change.reason, change.previous_reason)
     ):
-        block = [f"**Extra images {status}**: {_reason(reason)}", ""]
+        heading = [f"**Extra images {status}**: {_reason(reason)}", ""]
         if previous is not None:
-            block += [f"*Reason before*: {_reason(previous)}", ""]
-        block += ["| Test | Style spec | Before | After |", "| --- | --- | --- | --- |"]
-        block += [
+            heading += [f"*Reason before*: {_reason(previous)}", ""]
+        heading += ["| Test | Style spec | Before | After |", "| --- | --- | --- | --- |"]
+        rows = [
             f"| {literal_md(change.test_id)} | {_images(change.spec, 'the style spec image')} "
             f"| {_images(change.before, 'the image before')} | {_images(change.after, 'the image after')} |"
             for change in changes
         ]
-        add(block + [""], [change.test_id for change in changes])
+        add(heading, rows, [change.test_id for change in changes])
 
     if expectations.exemptions:
         lines.append(
@@ -373,15 +383,15 @@ def render_expectations_row(expectations: RenderExpectations) -> tuple[str, str 
         expectations.exemptions, lambda exemption: (exemption.file, exemption.before, exemption.after)
     ):
         status = exemptions[0].status
-        block = [f"**{literal_md(file)} {status}**: {_reason(after if after is not None else before)}", ""]
+        heading = [f"**{literal_md(file)} {status}**: {_reason(after if after is not None else before)}", ""]
         if before is not None and after is not None:
-            block += [f"*Before*: {_reason(before)}", ""]
-        block += ["| Test | Style spec |", "| --- | --- |"]
-        block += [
+            heading += [f"*Before*: {_reason(before)}", ""]
+        heading += ["| Test | Style spec |", "| --- | --- |"]
+        rows = [
             f"| {literal_md(exemption.test_id)} | {_images(exemption.spec, 'the style spec image')} |"
             for exemption in exemptions
         ]
-        add(block + [""], [exemption.test_id for exemption in exemptions])
+        add(heading, rows, [exemption.test_id for exemption in exemptions])
 
     if overflow:
         lines.append(f"*…and {len(overflow)} more tests:* " + ", ".join(literal_md(test_id) for test_id in overflow))

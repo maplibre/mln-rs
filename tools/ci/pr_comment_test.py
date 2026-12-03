@@ -792,15 +792,18 @@ class RenderExpectationsTest(unittest.TestCase):
         import tools.ci.pr_comment.expectations as expectations_mod
 
         spec = "https://raw.githubusercontent.com/maplibre/maplibre-style-spec/c/" + "x" * 200 + ".png"
-        exemptions = [
-            ExemptionChange(f"static/t{i}", "ignores/all.json", None, f"reason {i}", [spec]) for i in range(400)
-        ]
+        # One group of tests that share a reason, larger than the budget.
+        exemptions = [ExemptionChange(f"static/t{i}", "ignores/all.json", None, "shared", [spec]) for i in range(400)]
         expectations = RenderExpectations(changes=[], unneeded={}, exemptions=exemptions)
         _, details = expectations_mod.render_expectations_row(expectations)
         assert details is not None
         self.assertLess(len(details), expectations_mod.MAX_SECTION_CHARS + 10_000)
         self.assertIn("more tests:* ", details)
         self.assertIn("static/t399", details)
+        # The group keeps its heading and the rows that fit.
+        self.assertIn("**ignores/all\\.json added**: shared", details)
+        self.assertIn("| static/t0 |", details)
+        self.assertNotIn("| static/t399 |", details)
 
     def test_a_changed_reason_alone_changes_its_test(self) -> None:
         import tools.ci.pr_comment.expectations as expectations_mod
@@ -840,6 +843,23 @@ class RenderExpectationsTest(unittest.TestCase):
         assert expectations is not None
         self.assertEqual(len(expectations.changes[0].spec), 1)
         self.assertEqual({e.test_id: len(e.spec) for e in expectations.exemptions}, {"static/a": 0, "static/b": 1})
+
+    def test_a_removed_reason_shows_as_removed(self) -> None:
+        import tools.ci.pr_comment.expectations as expectations_mod
+
+        changed = [{"filename": "tools/render-test/expectations/reasons.json", "status": "modified"}]
+        reasons = {"base": {"static/a": "old"}, "head": {}}
+        with mock.patch.object(
+            expectations_mod, "_expected_image_urls", side_effect=lambda repo, directory, ref: ["image"]
+        ), mock.patch.object(
+            expectations_mod, "_reasons", side_effect=lambda repo, ref: reasons[ref]
+        ), mock.patch.object(expectations_mod, "_style_spec_commit", return_value=None):
+            expectations = expectations_mod.load_render_expectations(
+                "maplibre/mln-rs", "maplibre/mln-rs", "base", "head", changed, {}
+            )
+        assert expectations is not None
+        change = expectations.changes[0]
+        self.assertEqual((change.reason, change.previous_reason), (None, "old"))
 
     def test_render_skips_empty_expectations(self) -> None:
         report = ReportData(
