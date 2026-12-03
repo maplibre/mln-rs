@@ -454,7 +454,7 @@ fn pan_to_a_new_world_copy_draws_it_at_once() {
     let raster_wraps =
         |scene: &Scene| -> BTreeSet<i16> { scene.pyramids()[1].rendered().map(|rendered| rendered.id.wrap).collect() };
 
-    for (longitude, wraps) in [(90.0, [0, 1]), (-90.0, [-1, 0])] {
+    for (longitude, wraps) in [(100.0, [0, 1]), (-100.0, [-1, 0])] {
         scene.frame(0.0, (0.0, longitude));
         assert_eq!(BTreeSet::from(wraps), scene.vector_wraps(), "the vector tiles' world copies at {longitude}");
         assert_eq!(BTreeSet::from(wraps), raster_wraps(&scene), "the raster tiles' world copies at {longitude}");
