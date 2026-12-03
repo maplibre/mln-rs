@@ -196,6 +196,8 @@ pub(crate) struct SymbolLayout {
     /// tile's: the features it lays labels out along whole are in the
     /// ancestor's.
     cut: Option<CutTransform>,
+    /// For a tile cut from an ancestor, the ancestor.
+    cut_from: Option<CanonicalTileID>,
 
     /// Whether a feature has text that font files shape, which
     /// `finalize_symbols` takes the shaping of.
@@ -250,6 +252,7 @@ impl SymbolLayout {
             layout,
             features: Vec::new(),
             cut: None,
+            cut_from: None,
             has_font_text: false,
         };
 
@@ -311,6 +314,7 @@ impl SymbolLayout {
         let placement = *layout.symbol_placement.uniform();
         let uncut = geometry_layer.uncut();
         this.cut = uncut.map(|uncut| CutTransform { scale: uncut.scale(), origin: uncut.to_cut([0.0, 0.0]) });
+        this.cut_from = uncut.map(|uncut| uncut.ancestor_tile(&canonical_id));
         // A feature that only joins the lines of those in the tile: its own
         // lines don't reach it, so it takes none of its symbols.
         let mut joining = Vec::new();
@@ -337,6 +341,7 @@ impl SymbolLayout {
                 Err(error) => return Some(Err(error)),
             };
             ft.index = i;
+            ft.source_index = uncut.and_then(|uncut| uncut.ancestor_index(i)).unwrap_or(i);
             // A cut tile lays labels out along its lines, and in its
             // polygons, whole: in the ancestor's units.
             if let Some(whole) = uncut.and_then(|uncut| uncut.geometry(i))

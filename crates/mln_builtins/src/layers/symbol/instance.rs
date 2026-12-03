@@ -263,10 +263,30 @@ impl IconPart {
     }
 }
 
+/// Where a symbol comes in the order of its source's data: by its feature,
+/// then the line or polygon of the feature it's on, then how far along the
+/// line it is. The symbols of the tiles cut from one tile have their
+/// features' order in that tile, so that they place in the order its
+/// symbols would.
+#[derive(Clone, Copy, Debug, Default, PartialEq, mln_wire::Wire)]
+pub(crate) struct SourceOrder {
+    pub(crate) feature: u32,
+    pub(crate) part: u32,
+    pub(crate) along: f32,
+}
+
+impl SourceOrder {
+    pub(crate) fn cmp(&self, other: &SourceOrder) -> std::cmp::Ordering {
+        (self.feature, self.part).cmp(&(other.feature, other.part)).then(self.along.total_cmp(&other.along))
+    }
+}
+
 /// A feature's symbol at one anchor.
 #[derive(Clone, Debug, mln_wire::Wire)]
 pub(crate) struct SymbolInstance {
     pub(crate) anchor: Anchor,
+    /// Where the symbol comes in its source's order.
+    pub(crate) source_order: SourceOrder,
     /// The symbol's text, which the cross-tile index matches symbols by, in
     /// its bucket's `SymbolInstancePools`.
     pub(crate) key: PoolRange,

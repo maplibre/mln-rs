@@ -403,6 +403,7 @@ mod tests {
     use super::*;
     use crate::layers::symbol::anchor::Anchor;
     use crate::layers::symbol::bucket::{SymbolBucketStyle, SymbolLayoutFlags};
+    use crate::layers::symbol::instance::SourceOrder;
     use crate::layers::symbol::pool::PoolRange;
 
     /// A bucket, numbered `bucket_instance_id`, of symbols at `(x, y)` with
@@ -413,6 +414,7 @@ mod tests {
             .iter()
             .map(|&(x, y, key)| SymbolInstance {
                 anchor: Anchor::new(x, y, 0.0, Some(0)),
+                source_order: SourceOrder::default(),
                 key: PoolRange::extend(&mut pools.keys, key.bytes()),
                 data_feature_index: 0,
                 height_offset: 0.0,

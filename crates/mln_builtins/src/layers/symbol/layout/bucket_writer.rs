@@ -286,6 +286,7 @@ impl SymbolLayout {
         };
         let pools = std::mem::take(&mut self.symbol_instance_pools);
         let mut bucket = SymbolBucket::new(style, flags, Vec::new(), pools, std::mem::take(&mut self.sort_key_ranges));
+        bucket.cut_from = self.cut_from;
         let mut state = std::mem::take(&mut bucket.state);
         let mut paint_properties = std::mem::take(&mut bucket.paint_properties);
         let mut writer = BucketWriter {

@@ -24,6 +24,9 @@ pub(crate) struct SymbolFeature {
     pub(crate) icon: Option<Image>,
     pub(crate) sort_key: f32,
     pub(crate) index: usize,
+    /// The feature's index in the source's data: in the tile a cut tile is
+    /// cut from, or `index`.
+    pub(crate) source_index: usize,
 }
 
 impl SymbolFeature {
@@ -39,6 +42,7 @@ impl SymbolFeature {
             icon: None,
             sort_key: 0.0,
             index: 0,
+            source_index: 0,
         }
     }
 }

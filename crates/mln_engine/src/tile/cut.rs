@@ -362,6 +362,20 @@ impl<'a> Uncut<'a> {
         [point[0] * scale - f64::from(x) * extent, point[1] * scale - f64::from(y) * extent]
     }
 
+    /// The tile that `tile`, the cut tile, is cut from.
+    #[must_use]
+    pub fn ancestor_tile(self, tile: &CanonicalTileID) -> CanonicalTileID {
+        let dz = self.layer.cut.dz;
+        CanonicalTileID::new(tile.z - dz, tile.x >> dz, tile.y >> dz)
+    }
+
+    /// The index in the ancestor's layer of the cut layer's feature
+    /// `index`; `None` past the end.
+    #[must_use]
+    pub fn ancestor_index(self, index: usize) -> Option<usize> {
+        Some(self.layer.features.get(index)?.ancestor_index)
+    }
+
     /// The whole geometry of the cut layer's feature `index`, in the
     /// ancestor's units; `None` past the end.
     #[must_use]

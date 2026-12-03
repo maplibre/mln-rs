@@ -123,6 +123,31 @@ impl SymbolView {
     }
 }
 
+#[cfg(test)]
+impl SymbolView {
+    /// Where the symbols that the view's placement shows are anchored, as
+    /// fractions of the world's width and height.
+    fn shown_anchors(&self) -> Vec<glam::DVec2> {
+        let buckets = HeldBuckets::take();
+        let laid: &dyn LaidBuckets = &buckets;
+        let mut shown = Vec::new();
+        for key in &self.held {
+            let Some(bucket) = laid.get::<SymbolBucket>(key) else { continue };
+            let tile = key.tile.canonical;
+            let size = f64::from(1u32 << tile.z) * f64::from(mln_style::constants::EXTENT);
+            for symbol in &bucket.state.symbol_instances {
+                if self.placement.shows(symbol) {
+                    let point = symbol.anchor.point.as_dvec2();
+                    let origin = glam::DVec2::new(f64::from(tile.x), f64::from(tile.y));
+                    shown.push((origin * f64::from(mln_style::constants::EXTENT) + point) / size);
+                }
+            }
+        }
+        buckets.restore();
+        shown
+    }
+}
+
 /// The renderer's cross-tile symbol index: the symbols of the tiles that
 /// it shows, by layer, with the ids that keep a symbol the same across
 /// tiles of different zooms.
@@ -154,20 +179,22 @@ mod tests {
     /// A style of a symbol layer of text and icons over source `s`, with
     /// the icon's image.
     fn style() -> Style {
-        let mut style = Style::from_json(
-            crate::registry().style(),
-            r#"{
-                "version": 8,
-                "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
-                "sources": {"s": {"type": "vector", "tiles": ["local://tiles/{z}-{x}-{y}.mvt"]}},
-                "layers": [
-                    {"id": "names", "type": "symbol", "source": "s", "source-layer": "l",
-                     "layout": {"text-field": ["get", "name"], "text-font": ["Test"], "icon-image": "marker",
-                         "icon-allow-overlap": true, "text-allow-overlap": true}}
-                ]
-            }"#,
-        )
-        .unwrap();
+        style_of(&serde_json::json!({
+            "id": "names", "type": "symbol", "source": "s", "source-layer": "l",
+            "layout": {"text-field": ["get", "name"], "text-font": ["Test"], "icon-image": "marker",
+                "icon-allow-overlap": true, "text-allow-overlap": true}
+        }))
+    }
+
+    /// A style of `layer` over source `s`, with the image `marker`.
+    fn style_of(layer: &serde_json::Value) -> Style {
+        let style = serde_json::json!({
+            "version": 8,
+            "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+            "sources": {"s": {"type": "vector", "tiles": ["local://tiles/{z}-{x}-{y}.mvt"], "maxzoom": 0}},
+            "layers": [layer],
+        });
+        let mut style = Style::from_json(crate::registry().style(), &style.to_string()).unwrap();
         let marker = PremultipliedImage::new(Size::new(16, 16));
         let marker = mln_style::image::StyleImage::new(
             "marker".to_owned(),
@@ -235,6 +262,48 @@ mod tests {
         let path = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
             .join("testdata/test/fixtures/resources/glyphs.pbf");
         std::fs::read(path).unwrap()
+    }
+
+    #[test]
+    fn the_tiles_cut_from_a_tile_show_the_symbols_it_shows() {
+        let style = style_of(&serde_json::json!({
+            "id": "icons", "type": "symbol", "source": "s", "source-layer": "l", "layout": {"icon-image": "marker"}
+        }));
+        // Two icons that collide across the edge between the tiles cut from
+        // the z0 tile at z1: the source's first in the east tile, which
+        // places after the west one.
+        let half = (mln_style::constants::EXTENT / 2) as i16;
+        let data = TileData::Features(Arc::new(vec![
+            feature(1, Geometry::Point(Point::new(half + 20, 1000))),
+            feature(2, Geometry::Point(Point::new(half - 20, 1000))),
+        ]));
+        let lay_out = |tile: (u8, u32, u32), data: &TileData| {
+            let layout =
+                TileLayout::overscaled(&crate::registry(), &style, "s", |_| true, tile, 1, data, |_| None).unwrap();
+            layout.run(data.clone()).unwrap()
+        };
+        let shown = |tiles: &[&LaidOut]| {
+            let mut view = SymbolView::new("s", tiles, update(&style, 1.0, (1024, 1024))).unwrap();
+            view.index(&mut SymbolIndex::default());
+            assert_eq!(view.place(), 1);
+            view.shown_anchors()
+        };
+
+        let whole = lay_out((0, 0, 0), &data);
+        let ancestor = Arc::new(mln_engine::tile::cut::Ancestor::new(data));
+        let cut: Vec<_> = (0..2)
+            .flat_map(|x| (0..2).map(move |y| (1, x, y)))
+            .map(|(z, x, y)| {
+                let tile = mln_style::tile_id::CanonicalTileID::new(z, x, y);
+                let cut = mln_engine::tile::cut::Cut::of(&tile, 0).unwrap();
+                let data = TileData::Cut(Arc::new(mln_engine::tile::cut::CutData::new(Arc::clone(&ancestor), cut)));
+                lay_out((z, x, y), &data)
+            })
+            .collect();
+        let expected = shown(&[&whole]);
+        let found = shown(&cut.iter().collect::<Vec<_>>());
+        assert!(expected[0].x > 0.5, "the source's first icon shows: {expected:?}");
+        assert!(found[0].distance(expected[0]) < 1e-6, "{found:?} for {expected:?}");
     }
 
     #[test]

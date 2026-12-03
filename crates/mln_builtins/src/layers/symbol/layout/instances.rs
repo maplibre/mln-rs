@@ -24,7 +24,8 @@ use crate::layers::symbol::bucket::{SortKeyRange, icon_rotates_with_map};
 use crate::layers::symbol::clip_lines::clip_lines;
 use crate::layers::symbol::feature::SymbolFeature;
 use crate::layers::symbol::instance::{
-    IconPart, Justification, LaidOutSymbol, SymbolInstance, SymbolInstancePools, SymbolQuadSet, TextPart, TextRuns,
+    IconPart, Justification, LaidOutSymbol, SourceOrder, SymbolInstance, SymbolInstancePools, SymbolQuadSet, TextPart,
+    TextRuns,
 };
 use crate::layers::symbol::placement::collision_feature::{AlongLine, BoxLayout, CollisionBox, CollisionFeature};
 use crate::layers::symbol::polylabel;
@@ -55,6 +56,8 @@ struct FeatureSymbols<'a> {
     key: &'a str,
     feature_index: usize,
     data_feature_index: usize,
+    /// The feature's index in the source's data.
+    source_feature: u32,
 }
 
 impl FeatureSymbols<'_> {
@@ -99,7 +102,13 @@ impl FeatureSymbols<'_> {
 
     /// The feature's symbol at `anchor`, whose collision boxes and key go to
     /// `pools`.
-    fn symbol(&self, anchor: Anchor, quads: Arc<SymbolQuadSet>, pools: &mut SymbolInstancePools) -> LaidOutSymbol {
+    fn symbol(
+        &self,
+        anchor: Anchor,
+        (part, along): (u32, f32),
+        quads: Arc<SymbolQuadSet>,
+        pools: &mut SymbolInstancePools,
+    ) -> LaidOutSymbol {
         // Vertical text turns its boxes a quarter.
         const VERTICAL_ROTATION: f32 = 90.0;
         let line = &quads.line;
@@ -137,6 +146,7 @@ impl FeatureSymbols<'_> {
         LaidOutSymbol {
             symbol: SymbolInstance {
                 anchor,
+                source_order: SourceOrder { feature: self.source_feature, part, along },
                 key: PoolRange::extend(&mut pools.keys, self.key.bytes()),
                 data_feature_index: self.data_feature_index,
                 height_offset: self.height_offset,
@@ -240,6 +250,7 @@ impl SymbolLayout {
             key: &key,
             feature_index,
             data_feature_index: feature.index,
+            source_feature: feature.source_index as u32,
         };
 
         let text_shaping =
@@ -265,14 +276,15 @@ impl SymbolLayout {
 
         match placement {
             SymbolPlacementType::Line => {
-                for line in clip_lines(&feature.geometry, 0, 0, EXTENT as i16, EXTENT as i16).iter() {
+                for (part, line) in clip_lines(&feature.geometry, 0, 0, EXTENT as i16, EXTENT as i16).iter().enumerate()
+                {
                     let anchors = line_anchors(line, &line_label, symbol_spacing, text_max_angle, self.overscaling);
                     let quads = symbols.quads(line.clone());
-                    for anchor in anchors {
+                    for (i, anchor) in anchors.into_iter().enumerate() {
                         let too_close = feature.formatted_text.is_some()
                             && self.anchor_is_too_close(&key, symbol_spacing / 2.0, &anchor);
                         if !too_close {
-                            self.add_symbol_instance(&symbols, feature, anchor, &quads);
+                            self.add_symbol_instance(&symbols, feature, anchor, (part as u32, i as f32), &quads);
                         }
                     }
                 }
@@ -280,16 +292,18 @@ impl SymbolLayout {
             SymbolPlacementType::LineCenter => {
                 // Each line takes a label at its center, unclipped; a line of
                 // one point takes none.
-                for line in feature.geometry.iter().filter(|line| line.len() > 1) {
+                for (part, line) in feature.geometry.iter().enumerate().filter(|(_, line)| line.len() > 1) {
                     let anchor = center_anchor(line, &line_label, text_max_angle);
                     if let Some(anchor) = anchor {
-                        self.add_symbol_instance(&symbols, feature, anchor, &symbols.quads(line.clone()));
+                        let quads = symbols.quads(line.clone());
+                        self.add_symbol_instance(&symbols, feature, anchor, (part as u32, 0.0), &quads);
                     }
                 }
             }
             SymbolPlacementType::Point => match feature.feature_type() {
                 FeatureType::Polygon => {
-                    for polygon in mln_style::feature::classify_rings(&feature.geometry) {
+                    for (part, polygon) in mln_style::feature::classify_rings(&feature.geometry).into_iter().enumerate()
+                    {
                         let rings: polylabel::Polygon<f64> = polygon
                             .iter()
                             .map(|ring| ring.iter().map(|p| Point::new(f64::from(p.x), f64::from(p.y))).collect())
@@ -299,21 +313,24 @@ impl SymbolLayout {
                             continue;
                         };
                         let anchor = Anchor::new(poi.x as f32, poi.y as f32, 0.0, None);
-                        self.add_symbol_instance(&symbols, feature, anchor, &symbols.quads(polygon[0].clone()));
+                        let quads = symbols.quads(polygon[0].clone());
+                        self.add_symbol_instance(&symbols, feature, anchor, (part as u32, 0.0), &quads);
                     }
                 }
                 FeatureType::LineString => {
-                    for line in feature.geometry.iter() {
+                    for (part, line) in feature.geometry.iter().enumerate() {
                         if let Some(start) = line.first() {
                             let anchor = Anchor::new(f32::from(start.x), f32::from(start.y), 0.0, None);
-                            self.add_symbol_instance(&symbols, feature, anchor, &symbols.quads(line.clone()));
+                            let quads = symbols.quads(line.clone());
+                            self.add_symbol_instance(&symbols, feature, anchor, (part as u32, 0.0), &quads);
                         }
                     }
                 }
                 FeatureType::Point => {
-                    for &point in feature.geometry.iter().flat_map(|points| points.iter()) {
+                    for (part, &point) in feature.geometry.iter().flat_map(|points| points.iter()).enumerate() {
                         let anchor = Anchor::new(f32::from(point.x), f32::from(point.y), 0.0, None);
-                        self.add_symbol_instance(&symbols, feature, anchor, &symbols.quads(vec![point]));
+                        let quads = symbols.quads(vec![point]);
+                        self.add_symbol_instance(&symbols, feature, anchor, (part as u32, 0.0), &quads);
                     }
                 }
                 FeatureType::Unknown => {}
@@ -351,7 +368,7 @@ impl SymbolLayout {
         // holds its glyphs and collision circles at any size it draws at
         // nearby, but no more than a tile.
         let reach = (2.0 * label.length()).min(EXTENT as f32 / scale);
-        let add_along = |this: &mut Self, line: &[GeometryCoordinate], found: LineAnchor| {
+        let add_along = |this: &mut Self, part: usize, line: &[GeometryCoordinate], found: LineAnchor| {
             let (around, anchor) =
                 line_around(line, found.distance, (reach, reach), found.anchor.angle, |point| cut.to_cut(point));
             // Labels repeated along a line keep apart from others of the
@@ -360,30 +377,32 @@ impl SymbolLayout {
                 && feature.formatted_text.is_some()
                 && this.anchor_is_too_close(key, symbol_spacing / 2.0, &anchor);
             if !too_close {
-                this.add_symbol_instance(symbols, feature, anchor, &symbols.quads(around));
+                let quads = symbols.quads(around);
+                this.add_symbol_instance(symbols, feature, anchor, (part as u32, found.distance), &quads);
             }
         };
         match placement {
             SymbolPlacementType::Line => {
-                for line in clip_lines(&feature.geometry, 0, 0, EXTENT as i16, EXTENT as i16).iter() {
+                for (part, line) in clip_lines(&feature.geometry, 0, 0, EXTENT as i16, EXTENT as i16).iter().enumerate()
+                {
                     let spacing = symbol_spacing / scale;
                     let overscaling = self.overscaling * scale;
                     for found in line_anchors_where(line, &label, spacing, text_max_angle, overscaling, kept) {
-                        add_along(self, line, found);
+                        add_along(self, part, line, found);
                     }
                 }
             }
             SymbolPlacementType::LineCenter => {
-                for line in feature.geometry.iter().filter(|line| line.len() > 1) {
+                for (part, line) in feature.geometry.iter().enumerate().filter(|(_, line)| line.len() > 1) {
                     let Some(anchor) = center_anchor(line, &label, text_max_angle) else { continue };
                     let distance = line_length(line) / 2.0;
                     if point_along(line, distance).is_some_and(kept) {
-                        add_along(self, line, LineAnchor { anchor, distance });
+                        add_along(self, part, line, LineAnchor { anchor, distance });
                     }
                 }
             }
             SymbolPlacementType::Point if feature.feature_type() == FeatureType::Polygon => {
-                for polygon in mln_style::feature::classify_rings(&feature.geometry) {
+                for (part, polygon) in mln_style::feature::classify_rings(&feature.geometry).into_iter().enumerate() {
                     let rings: polylabel::Polygon<f64> = polygon
                         .iter()
                         .map(|ring| ring.iter().map(|p| Point::new(f64::from(p.x), f64::from(p.y))).collect())
@@ -398,7 +417,8 @@ impl SymbolLayout {
                         let point = to_tile(poi);
                         let anchor = Anchor::new(point.x, point.y, 0.0, None);
                         let at = GeometryCoordinate::new(point.x as i16, point.y as i16);
-                        self.add_symbol_instance(symbols, feature, anchor, &symbols.quads(vec![at]));
+                        let quads = symbols.quads(vec![at]);
+                        self.add_symbol_instance(symbols, feature, anchor, (part as u32, 0.0), &quads);
                     }
                 }
             }
@@ -416,13 +436,14 @@ impl SymbolLayout {
         symbols: &FeatureSymbols<'_>,
         feature: &SymbolFeature,
         anchor: Anchor,
+        order: (u32, f32),
         quads: &Arc<SymbolQuadSet>,
     ) {
         let tile = 0.0..EXTENT as f32;
         if self.mode != MapMode::Tile && !(tile.contains(&anchor.point.x) && tile.contains(&anchor.point.y)) {
             return;
         }
-        self.symbols.push(symbols.symbol(anchor, Arc::clone(quads), &mut self.symbol_instance_pools));
+        self.symbols.push(symbols.symbol(anchor, order, Arc::clone(quads), &mut self.symbol_instance_pools));
         if self.sort_features_by_key {
             let len = self.symbols.len();
             match self.sort_key_ranges.last_mut() {

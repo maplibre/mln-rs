@@ -39,14 +39,15 @@ use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_style::hash::{HashMap, HashSet};
 use mln_style::layer::{ErasedLayerStyle as _, LayerStyle};
 use mln_style::layers::Symbol;
-use mln_style::types::{SymbolAnchorType, TextWritingModeType, TranslateAnchorType};
+use mln_style::tile_id::CanonicalTileID;
+use mln_style::types::{SymbolAnchorType, SymbolZOrderType, TextWritingModeType, TranslateAnchorType};
 
 use self::context::{BucketOptions, PlacementContext};
 use self::cross_tile_index::CrossTileSymbolIndex;
 use self::tile::TilePlacementState;
 use self::vertices::Shown;
 use crate::layers::symbol::bucket::{SortKeyRange, SymbolBucket};
-use crate::layers::symbol::instance::SymbolInstance;
+use crate::layers::symbol::instance::{SourceOrder, SymbolInstance};
 use crate::layers::symbol::layer::RenderSymbolLayer;
 
 /// The opacity of a symbol's text or icon, and whether it fades in or out.
@@ -524,6 +525,33 @@ impl SymbolPlacement {
     }
 }
 
+/// `buckets`, a layer's, in the groups to place together, in order: within
+/// each run of one sort key, the buckets of the tiles at one zoom cut from
+/// one tile, at the place of the first of them; any other bucket alone.
+fn placing_groups<'b>(buckets: &'b [PlacedBucket], store: &dyn LaidBuckets) -> Vec<Vec<&'b PlacedBucket>> {
+    type CutFrom = (CanonicalTileID, u8, i16);
+    let mut groups: Vec<(Option<CutFrom>, Vec<&PlacedBucket>)> = Vec::new();
+    // Where the current run of one sort key starts.
+    let mut run = 0;
+    let mut run_key = None;
+    for placed in buckets {
+        let key = placed.data.sort_key_range.map(|range| range.sort_key);
+        if key != run_key {
+            (run, run_key) = (groups.len(), key);
+        }
+        let tile = &placed.data.tile.overscaled_id;
+        let cut_from = store
+            .get::<SymbolBucket>(&placed.data.bucket)
+            .and_then(|bucket| bucket.cut_from)
+            .map(|ancestor| (ancestor, tile.overscaled_z, tile.wrap));
+        match cut_from.and_then(|cut_from| groups[run..].iter_mut().find(|(from, _)| *from == Some(cut_from))) {
+            Some((_, group)) => group.push(placed),
+            None => groups.push((cut_from, vec![placed])),
+        }
+    }
+    groups.into_iter().map(|(_, group)| group).collect()
+}
+
 impl Placement for SymbolPlacement {
     type Layer = RenderSymbolLayer;
 
@@ -611,10 +639,27 @@ impl Placement for SymbolPlacement {
         let tile_mode = placer.run.tile.is_some();
         let mut seen_cross_tile_ids =
             if tile_mode { std::mem::take(&mut placer.run.seen_cross_tile_ids) } else { BTreeSet::new() };
-        for placed in Self::layer_buckets(buckets, layer.position) {
-            if let Some(bucket) = store.get::<SymbolBucket>(&placed.data.bucket) {
-                let ctx = placer.context(&placed.data, bucket, layer.group);
-                placer.place_bucket(&ctx, &mut seen_cross_tile_ids);
+        let layer_buckets = Self::layer_buckets(buckets, layer.position);
+        let cut = |placed: &PlacedBucket| {
+            store.get::<SymbolBucket>(&placed.data.bucket).is_some_and(|bucket| bucket.cut_from.is_some())
+        };
+        if layer_buckets.iter().any(cut) {
+            for group in placing_groups(layer_buckets, store) {
+                let contexts: Vec<_> = group
+                    .iter()
+                    .filter_map(|placed| {
+                        let bucket = store.get::<SymbolBucket>(&placed.data.bucket)?;
+                        Some(placer.context(&placed.data, bucket, layer.group))
+                    })
+                    .collect();
+                placer.place_buckets(&contexts, &mut seen_cross_tile_ids);
+            }
+        } else {
+            for placed in layer_buckets {
+                if let Some(bucket) = store.get::<SymbolBucket>(&placed.data.bucket) {
+                    let ctx = placer.context(&placed.data, bucket, layer.group);
+                    placer.place_bucket(&ctx, &mut seen_cross_tile_ids);
+                }
             }
         }
         if tile_mode {
@@ -731,22 +776,63 @@ impl<'a> Placer<'a> {
     /// Places the symbols of `ctx`'s bucket that no bucket of their layer
     /// placed before, by `seen_cross_tile_ids`.
     fn place_bucket(&mut self, ctx: &PlacementContext<'_>, seen_cross_tile_ids: &mut BTreeSet<NonZeroU32>) {
-        let symbols = &ctx.bucket.state.symbol_instances;
         for index in self.placement_order(ctx) {
-            let symbol = &symbols[index];
-            if symbol.cross_tile_id.is_some_and(|id| seen_cross_tile_ids.contains(&id)) {
-                continue;
-            }
-            self.place_symbol(symbol, ctx);
-            // A symbol of a tile held to fade out doesn't keep the tile that
-            // replaces it from placing the symbol.
-            if let Some(id) = symbol.cross_tile_id
-                && !ctx.tile().hold_for_fade
-            {
-                seen_cross_tile_ids.insert(id);
-            }
+            self.place_once(ctx, index, seen_cross_tile_ids);
         }
+        self.placed_bucket(ctx);
+    }
 
+    /// Places the symbols of the buckets of `contexts`, the tiles cut from
+    /// one tile, in its source's order, as its own bucket's would place:
+    /// where the tiles were cut doesn't decide which label shows. In a
+    /// tilted view, those shown before go first, then the new ones, then
+    /// those hidden before. Symbols sorted by viewport y place bucket by
+    /// bucket.
+    fn place_buckets(&mut self, contexts: &[PlacementContext<'_>], seen_cross_tile_ids: &mut BTreeSet<NonZeroU32>) {
+        let by_viewport_y =
+            |ctx: &PlacementContext<'_>| *ctx.layout().symbol_z_order.uniform() == SymbolZOrderType::ViewportY;
+        if contexts.len() < 2 || contexts.iter().any(by_viewport_y) {
+            for ctx in contexts {
+                self.place_bucket(ctx, seen_cross_tile_ids);
+            }
+            return;
+        }
+        let mut order: Vec<(u8, SourceOrder, usize, usize)> = Vec::new();
+        for (bucket, ctx) in contexts.iter().enumerate() {
+            let symbols = &ctx.bucket.state.symbol_instances;
+            order.extend(ctx.bucket_symbols().into_iter().map(|index| {
+                let symbol = &symbols[index];
+                (self.placement_rank(ctx, symbol), symbol.source_order, bucket, index)
+            }));
+        }
+        order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        for (_, _, bucket, index) in order {
+            self.place_once(&contexts[bucket], index, seen_cross_tile_ids);
+        }
+        for ctx in contexts {
+            self.placed_bucket(ctx);
+        }
+    }
+
+    /// Places symbol `index` of `ctx`'s bucket, unless a bucket of its layer
+    /// placed it before, by `seen_cross_tile_ids`.
+    fn place_once(&mut self, ctx: &PlacementContext<'_>, index: usize, seen_cross_tile_ids: &mut BTreeSet<NonZeroU32>) {
+        let symbol = &ctx.bucket.state.symbol_instances[index];
+        if symbol.cross_tile_id.is_some_and(|id| seen_cross_tile_ids.contains(&id)) {
+            return;
+        }
+        self.place_symbol(symbol, ctx);
+        // A symbol of a tile held to fade out doesn't keep the tile that
+        // replaces it from placing the symbol.
+        if let Some(id) = symbol.cross_tile_id
+            && !ctx.tile().hold_for_fade
+        {
+            seen_cross_tile_ids.insert(id);
+        }
+    }
+
+    /// Keeps what placing `ctx`'s bucket leaves.
+    fn placed_bucket(&mut self, ctx: &PlacementContext<'_>) {
         if ctx.just_reloaded {
             self.run.reloaded_placed.insert(ctx.data.bucket);
         }
@@ -768,17 +854,25 @@ impl<'a> Placer<'a> {
     /// ones, then those hidden before.
     fn placement_order(&self, ctx: &PlacementContext<'_>) -> Vec<usize> {
         let mut order = ctx.bucket_symbols();
-        if let Some(prev) = &self.run.prev
-            && ctx.view.pitch() != 0.0
-        {
+        if self.run.prev.is_some() && ctx.view.pitch() != 0.0 {
             let symbols = &ctx.bucket.state.symbol_instances;
-            order.sort_by_key(|&i| match prev.symbol_placement(&symbols[i]) {
+            order.sort_by_key(|&i| self.placement_rank(ctx, &symbols[i]));
+        }
+        order
+    }
+
+    /// Where `symbol` of `ctx`'s bucket places among its others: in a tilted
+    /// view, 0 if it showed before, 1 if it's new and 2 if it was hidden; 0
+    /// in others.
+    fn placement_rank(&self, ctx: &PlacementContext<'_>, symbol: &SymbolInstance) -> u8 {
+        match &self.run.prev {
+            Some(prev) if ctx.view.pitch() != 0.0 => match prev.symbol_placement(symbol) {
                 Some(placement) if placement.placed() => 0,
                 None => 1,
                 Some(_) => 2,
-            });
+            },
+            _ => 0,
         }
-        order
     }
 }
 
@@ -823,6 +917,12 @@ impl SymbolPlacement {
     /// The participant of the frame's `layers`, collected.
     pub(crate) fn with_layers(layers: Vec<SymbolLayer>) -> Self {
         SymbolPlacement { active: layers.len(), layers, ..SymbolPlacement::default() }
+    }
+
+    /// Whether the current placement shows `symbol`.
+    #[cfg(test)]
+    pub(crate) fn shows(&self, symbol: &SymbolInstance) -> bool {
+        self.current.symbol_placement(symbol).is_some_and(|placement| placement.placed())
     }
 
     /// How many symbols the current placement shows.

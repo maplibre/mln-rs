@@ -19,6 +19,7 @@ use mln_style::layers::symbol_layer_properties::{SymbolLayoutProperties, SymbolP
 use mln_style::property::expression::PropertyExpression;
 use mln_style::property::value::PropertyValue;
 use mln_style::range::Range;
+use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::{AlignmentType, SymbolPlacementType, TextWritingModeType};
 use mln_wire::payload::pod;
 
@@ -517,6 +518,10 @@ pub(crate) struct SymbolBucket {
     pub(crate) bucket_instance_id: u32,
     pub(crate) allow_vertical_placement: bool,
     pub(crate) placement_modes: Vec<TextWritingModeType>,
+    /// For a tile cut from its tileset's last zoom, the tile it's cut from:
+    /// placement places the symbols of the tiles cut from one tile in its
+    /// source's order.
+    pub(crate) cut_from: Option<CanonicalTileID>,
 
     /// What placement, cross-tile indexing and sorting change.
     pub(crate) state: SymbolBucketState,
@@ -573,6 +578,7 @@ impl SymbolBucket {
             bucket_instance_id: 0,
             allow_vertical_placement: flags.allow_vertical_placement,
             placement_modes: flags.placement_modes,
+            cut_from: None,
             state: SymbolBucketState {
                 sorted_angle: f32::MAX,
                 symbol_instances,
