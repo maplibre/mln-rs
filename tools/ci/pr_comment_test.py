@@ -545,7 +545,7 @@ class BaselineGapTest(unittest.TestCase):
                 {self.BASELINE: BaselineGap(self.BASELINE, 2, many[:2], 0, [])},
                 [
                     f"(vs `{self.BASELINE[:7]}`) · baseline `{self.BASELINE[:7]}` is 2 commits behind this PR's base |",
-                    "counts these commits as the PR's changes",
+                    "counts these commits together with this PR",
                     f"- [`{_sha(101)[:7]}`](https://github.com/maplibre/mln-rs/commit/{_sha(101)}) "
                     "perf\\: change 1 \\(\\#1\\)",
                 ],
@@ -558,7 +558,7 @@ class BaselineGapTest(unittest.TestCase):
                     "is 30 commits behind and 1 ahead of this PR's base",
                     "perf\\: change 19 ",
                     f"- *…and {30 - MAX_GAP_COMMITS} more*",
-                    "counts these commits of the baseline as reverted",
+                    "baseline also has these commits, which this run lacks",
                 ],
                 [f"perf\\: change {19 - MAX_GAP_COMMITS} "],
             ),

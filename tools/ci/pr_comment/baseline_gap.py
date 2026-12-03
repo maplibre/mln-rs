@@ -112,12 +112,12 @@ def _commit_list(repo: str, total: int, commits: list[GapCommit]) -> list[str]:
 def render_gap_details(repo: str, gap: BaselineGap) -> str:
     lines = [f"<details><summary>The {gap_note(gap)}</summary>", ""]
     if gap.behind:
-        lines.append("The comparison counts these commits as the PR's changes:")
+        lines.append("The comparison counts these commits together with this PR:")
         lines.append("")
         lines.extend(_commit_list(repo, gap.behind, gap.behind_commits))
         lines.append("")
     if gap.ahead:
-        lines.append("The comparison counts these commits of the baseline as reverted:")
+        lines.append("The baseline also has these commits, which this run lacks:")
         lines.append("")
         lines.extend(_commit_list(repo, gap.ahead, gap.ahead_commits))
         lines.append("")
