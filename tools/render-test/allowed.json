@@ -13,11 +13,11 @@
   },
   "placement/text-variable-anchor-offset/pitched-with-map": {
     "allowed": 0.001,
-    "reason": "The edges of the labels pitched with the map, which mln-rs's copy of the test allowed before the style spec's suite."
+    "reason": "One partial label in the bottom-right corner, \"Café Jacques\", which a collision with an off-screen label pushes into view: GL JS's image lacks it and MapLibre Native's shows it, the same on every backend. Not yet explained; the rest of the image matches."
   },
   "placement/text-variable-anchor/pitched-with-map": {
     "allowed": 0.001,
-    "reason": "The edges of the labels pitched with the map, which mln-rs's copy of the test allowed before the style spec's suite."
+    "reason": "One partial label in the bottom-right corner, \"Café Jacques\", which a collision with an off-screen label pushes into view: GL JS's image lacks it and MapLibre Native's shows it, the same on every backend. Not yet explained; the rest of the image matches."
   },
   "runtime/fill-extrusion-pattern/2x-on-1x-add-image-dds": {
     "allowed": 0.0015,
