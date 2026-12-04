@@ -76,6 +76,7 @@ mod map;
 mod offline;
 mod plugin_expression;
 mod plugin_layer;
+mod plugin_projection;
 mod plugin_source;
 #[cfg(test)]
 mod plugin_tests;

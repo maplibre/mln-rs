@@ -17,7 +17,7 @@
     {
       "name": "registry",
       "doc": {
-        "summary": "Build registries of layer types, source types, and expression functions for runtimes."
+        "summary": "Build registries of layer types, source types, expression functions, and projections for runtimes."
       }
     },
     {
@@ -345,7 +345,7 @@
         "release": "mln_registry_release"
       },
       "doc": {
-        "summary": "An immutable set of layer types, source types, and expression functions, which runtimes and style expressions use."
+        "summary": "An immutable set of layer types, source types, expression functions, and projections, which runtimes and style expressions use."
       },
       "kind": "object",
       "phases": "one"

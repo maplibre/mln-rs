@@ -1,5 +1,5 @@
-//! Build registries of layer types, source types, and expression functions for
-//! runtimes.
+//! Build registries of layer types, source types, expression functions, and
+//! projections for runtimes.
 
 use std::any::Any;
 use std::fmt;
@@ -14,8 +14,8 @@ use crate::{ffi, registry};
 /// map and registry that uses it is gone.
 pub type KeepAlive = Arc<Vec<Arc<dyn Any + Send + Sync>>>;
 
-/// An immutable set of layer types, source types, and expression functions,
-/// which runtimes and style expressions use.
+/// An immutable set of layer types, source types, expression functions, and
+/// projections, which runtimes and style expressions use.
 #[ffi::object]
 #[derive(Clone)]
 pub struct Registry(Arc<RegistryInner>);

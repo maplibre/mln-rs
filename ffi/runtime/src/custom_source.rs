@@ -340,11 +340,10 @@ mod tests {
 
     #[test]
     fn the_hosts_geojson_is_cut_in_the_world_square_of_a_registered_projection() {
-        let registry = crate::registry::default_registry();
-        let identity = registry.style().projection("identity").unwrap();
+        let identity = WorldMapping::new(Arc::new(mln_style::crs::Crs::identity()));
         let root = CanonicalTileID::new(0, 0, 0);
 
-        let tile = tile_features(box_from_the_host(), &root, &TileOptions::default(), identity);
+        let tile = tile_features(box_from_the_host(), &root, &TileOptions::default(), &identity);
         assert_eq!([(4096, 2276), (5006, 3186)], box_corners(&tile));
 
         let tile = tile_features(box_from_the_host(), &root, &TileOptions::default(), &WorldMapping::default());

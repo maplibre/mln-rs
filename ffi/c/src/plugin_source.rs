@@ -292,16 +292,16 @@ impl TileState {
     }
 }
 
-enum Region {
+enum Region<'a> {
     LngLat(LatLngBounds),
-    World(WorldBox),
+    World { world_box: WorldBox, world: &'a WorldMapping },
 }
 
-impl Region {
+impl Region<'_> {
     fn tile_range(&self, z: u8) -> TileRange {
         match self {
             Self::LngLat(bounds) => TileRange::from_lat_lng_bounds(bounds, z),
-            Self::World(world_box) => TileRange::from_world_box(world_box, z, z),
+            Self::World { world_box, world } => TileRange::from_world_box_for(world, world_box, z, z),
         }
     }
 }
@@ -438,7 +438,7 @@ impl TileLoader {
         }
     }
 
-    fn invalidate_region(&mut self, region: &Region) -> bool {
+    fn invalidate_region(&mut self, region: &Region<'_>) -> bool {
         let mut tile_ranges: HashMap<u8, TileRange> = HashMap::default();
         let intersecting: Vec<CanonicalTileID> = self
             .tile_states
@@ -491,6 +491,7 @@ struct PluginProvider {
     callbacks: Arc<SourceCallbacks>,
     source_id: Arc<LentText>,
     options_json: Arc<LentText>,
+    projection_name: Arc<LentText>,
     layer_kind: SourceKind,
     scheme: Scheme,
     tile_options: Arc<TileOptions>,
@@ -510,10 +511,12 @@ impl PluginProvider {
         world: WorldMapping,
         pool: &Pool,
     ) -> Arc<Self> {
+        let projection_name = Arc::new(LentText::new(world.name()));
         Arc::new_cyclic(|this| Self {
             callbacks,
             source_id: Arc::new(LentText::new(source_id)),
             options_json: Arc::new(LentText::new(options_json)),
+            projection_name,
             layer_kind,
             scheme: config.scheme,
             tile_options: Arc::clone(&config.tile_options),
@@ -570,10 +573,10 @@ impl PluginProvider {
     }
 
     fn invalidate_region(self: &Arc<Self>, bounds: LatLngBounds) -> bool {
-        let region = if self.world.wraps() {
+        let region = if self.world.is_mercator() {
             Region::LngLat(bounds)
         } else {
-            Region::World(self.world.lng_lat_box_to_world_box(&bounds))
+            Region::World { world_box: self.world.lng_lat_box_to_world_box(&bounds), world: &self.world }
         };
         self.locked_async_calls(|loader| loader.invalidate_region(&region))
     }
@@ -646,6 +649,12 @@ impl PluginProvider {
         let pending_handle = PendingTileHandle(handle);
         let source_id = Arc::clone(&self.source_id);
         let options_json = Arc::clone(&self.options_json);
+        let projection_name = Arc::clone(&self.projection_name);
+        let tile_bounds = self.world.tile_matrix_set().tile_bounds(tile_id.z, tile_id.x, tile_id.y);
+        let c_tile_bounds = crate::generated::types::mln_crs_bounds {
+            min: crate::generated::types::mln_crs_point { x: tile_bounds.min.x, y: tile_bounds.min.y },
+            max: crate::generated::types::mln_crs_point { x: tile_bounds.max.x, y: tile_bounds.max.y },
+        };
         let c_tile_id = to_c_tile_id(tile_id, self.scheme);
         let c_necessity = necessity_to_c(necessity);
         let fetch_fn = self.callbacks.fetch_tile;
@@ -657,6 +666,8 @@ impl PluginProvider {
                 options_json: options_json.view(),
                 tile_id: c_tile_id,
                 necessity: c_necessity,
+                projection_name: projection_name.view(),
+                tile_bounds: c_tile_bounds,
             };
             // SAFETY: `info` and its borrowed views live across the call, and
             // ownership of `handle` transfers to the callback.

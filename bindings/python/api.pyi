@@ -246,8 +246,8 @@ class LatLng:
 
 # ---- mln.registry ----
 
-"""Build registries of layer types, source types, and expression functions for
-runtimes.
+"""Build registries of layer types, source types, expression functions, and
+projections for runtimes.
 """
 
 from typing import final
@@ -258,8 +258,8 @@ __all__ = [
 
 @final
 class Registry:
-    """An immutable set of layer types, source types, and expression functions, which
-    runtimes and style expressions use.
+    """An immutable set of layer types, source types, expression functions, and
+    projections, which runtimes and style expressions use.
     """
 
 # ---- mln.render_target ----
