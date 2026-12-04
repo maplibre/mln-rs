@@ -1325,6 +1325,29 @@ impl ErasedLayerStyle for DynamicLayerStyle {
 
     fn populate_font_stack(&self, _out: &mut VecSet<FontStack>) {}
 
+    fn populate_resource_urls(&self, out: &mut VecSet<String>) {
+        let layer_type = self.dynamic_type();
+        let paint = layer_type.paint_properties().iter().zip(&self.paint).map(|(desc, value)| match value {
+            DynamicTransitionable::String(value) => (desc, Some(&value.value)),
+            _ => (desc, None),
+        });
+        let layout = layer_type.layout_properties().iter().zip(&self.layout).map(|(desc, value)| match value {
+            DynamicPropertyValue::String(value) => (desc, Some(value)),
+            _ => (desc, None),
+        });
+        for (desc, value) in paint.chain(layout) {
+            let (Some(_), Some(value), DynamicDefault::String(default)) = (desc.resource, value, &desc.default) else {
+                continue;
+            };
+            let urls = match value {
+                PropertyValue::Undefined => vec![Some((*default).to_owned())],
+                PropertyValue::Constant(url) => vec![Some(url.clone())],
+                PropertyValue::Expression(expression) => expression.possible_outputs(),
+            };
+            out.extend(urls.into_iter().flatten().filter(|url| !url.is_empty()));
+        }
+    }
+
     fn content_elevation(&self) -> Option<&PropertyValue<f32>> {
         None
     }

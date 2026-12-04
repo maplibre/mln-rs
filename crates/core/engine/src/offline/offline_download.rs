@@ -30,7 +30,9 @@ use mln_style::tileset::{Tileset, VectorEncoding};
 use crate::registry::Registry;
 use crate::source::OfflineResources;
 use crate::storage::chrono::now;
-use crate::storage::constants::DEFAULT_MAXIMUM_CONCURRENT_REQUESTS;
+use crate::storage::constants::{
+    ASSET_PROTOCOL, DEFAULT_MAXIMUM_CONCURRENT_REQUESTS, FILE_PROTOCOL, MBTILES_PROTOCOL, PMTILES_PROTOCOL,
+};
 use crate::storage::offline::{
     OfflineRegionDefinition, OfflineRegionDownloadState, OfflineRegionObserver, OfflineRegionStatus,
 };
@@ -481,6 +483,8 @@ impl OfflineDownload {
             result.required_resource_count += 4 * parser.sprites.len() as u64;
         }
 
+        result.required_resource_count += parser.resource_urls().iter().filter(|url| downloads(url)).count() as u64;
+
         result
     }
 
@@ -588,6 +592,14 @@ impl OfflineDownload {
                 self.queue_resource(Resource::sprite_image(sprite_url, 2.0));
                 self.queue_resource(Resource::sprite_json(sprite_url, 1.0));
                 self.queue_resource(Resource::sprite_json(sprite_url, 2.0));
+            }
+        }
+
+        // The files plugin layers load that the style alone names; those
+        // that tile data names aren't known before the tiles are.
+        for url in parser.resource_urls() {
+            if downloads(&url) {
+                self.queue_resource(Resource::plugin(&url));
             }
         }
         Ok(())
@@ -888,4 +900,13 @@ impl OfflineDownload {
         let message = format!("Can't parse {}: {error}", resource.url);
         self.observer.response_error(ResourceError::new(Reason::Other, message));
     }
+}
+
+/// Whether a download fetches `url`: local files and inline `data:` URIs have
+/// nothing to download.
+fn downloads(url: &str) -> bool {
+    const LOCAL_SCHEMES: &[&str] = &[ASSET_PROTOCOL, FILE_PROTOCOL, MBTILES_PROTOCOL, PMTILES_PROTOCOL, "data:"];
+    !LOCAL_SCHEMES
+        .iter()
+        .any(|scheme| url.get(..scheme.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme)))
 }
