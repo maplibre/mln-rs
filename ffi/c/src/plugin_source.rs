@@ -1826,7 +1826,7 @@ mod tests {
 
     #[test]
     fn the_hosts_geojson_is_cut_in_the_world_square_of_a_registered_projection() {
-        let registry = registry::registry();
+        let registry = mln_ffi_runtime::registry::default_registry();
         let identity = registry.style().projection("identity").unwrap();
         let root = CanonicalTileID::new(0, 0, 0);
 

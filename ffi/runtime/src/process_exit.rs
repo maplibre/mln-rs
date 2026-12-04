@@ -29,7 +29,7 @@ static EXITING: AtomicBool = AtomicBool::new(false);
 /// On Windows, a DLL's exit handlers run when it unloads at process exit, once
 /// the operating system has ended every other thread, so no library thread is
 /// left to start a callback by then.
-pub(crate) fn watch() {
+pub fn watch() {
     #[cfg(not(target_family = "wasm"))]
     {
         extern "C" fn mark_exiting() {
@@ -46,6 +46,6 @@ pub(crate) fn watch() {
 
 /// Whether the process has begun to exit, so that the library starts no host
 /// callback.
-pub(crate) fn exiting() -> bool {
+pub fn exiting() -> bool {
     EXITING.load(Ordering::Acquire)
 }

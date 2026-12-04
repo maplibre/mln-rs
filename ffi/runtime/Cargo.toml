@@ -1,0 +1,41 @@
+# The cross-language runtime that the language adapters (ffi/c today) share,
+# over mln-rs's public Rust API. Internal to the adapters, so not published.
+[package]
+name = "mln-rs-ffi-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+include.workspace = true
+publish = false
+
+[lib]
+name = "mln_ffi_runtime"
+doctest = false
+
+[dependencies]
+# The built-in registrations and bundled layer plugins of the default
+# registry.
+mln_builtins.workspace = true
+mln_location_puck.workspace = true
+# The registries, the network status, the parse thread's thread and panic
+# catching, and Android's platform services.
+mln_engine.workspace = true
+mln_style.workspace = true
+parking_lot.workspace = true
+
+# The C runtime: its atexit, which marks the start of process exit.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+libc.workspace = true
+
+# The app's languages, which android_init() reads for the system fonts.
+[target.'cfg(target_os = "android")'.dependencies]
+mln_engine = { workspace = true, features = ["system-fonts"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

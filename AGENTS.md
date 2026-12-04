@@ -95,8 +95,10 @@ the suite owns its own contracts:
   that must become an error rather than a panic. They sit beside the module they
   test; a package's `tests/` holds the tests that cross its modules or go
   through its public API.
-- `mln_runtime`'s tests own threads, sessions, frame pacing and teardown, and
-  `mln_c`'s own the C API's contract.
+- `mln_runtime`'s tests own threads, sessions, frame pacing and teardown.
+- `mln_ffi_runtime`'s tests own the rules that every language binding shares,
+  such as the parse thread, process exit and the default registry, and `mln_c`'s
+  own the C API's contract.
 
 A test:
 

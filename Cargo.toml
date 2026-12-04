@@ -61,6 +61,8 @@ mln_bench_workload = { package = "mln-rs-bench-workload", path = "tools/bench/wo
 # offline regions SQLite, so that examples/web leaves both out
 # (crates/core/engine/Cargo.toml).
 mln_engine = { package = "mln-rs-engine", path = "crates/core/engine", version = "=0.0.23", default-features = false }
+# The runtime that the language adapters share. Not published.
+mln_ffi_runtime = { package = "mln-rs-ffi-runtime", path = "ffi/runtime", default-features = false }
 mln_gfx = { package = "mln-rs-gfx", path = "crates/core/gfx", version = "=0.0.23" }
 mln_gl = { package = "mln-rs-gl", path = "crates/backends/gl", version = "=0.0.23" }
 mln_glsl = { package = "mln-rs-glsl", path = "crates/backends/glsl", version = "=0.0.23" }

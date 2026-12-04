@@ -2,10 +2,10 @@
 //! runtime in the process, such as the network status.
 
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use ::mln_runtime::{CacheDatabaseOperation, MapId, Runtime, RuntimeEvent, RuntimeOptions};
-use mln_engine::storage::network_status::{NetworkStatus, Status};
+use mln_engine::storage::network_status::Status;
 use mln_style::hash::HashMap;
 use parking_lot::Mutex;
 
@@ -34,10 +34,6 @@ pub(crate) struct RuntimeObject {
 }
 
 static RUNTIMES: HandleTable<RuntimeObject> = HandleTable::new(HandleKind::Runtime);
-
-/// The network status of `mln_network_get_status()` and
-/// `mln_network_set_status()`, which every runtime follows.
-static NETWORK_STATUS: LazyLock<Arc<NetworkStatus>> = LazyLock::new(Arc::default);
 
 /// The runtime that `runtime` names.
 pub(crate) fn resolve(runtime: mln_runtime) -> Result<Arc<RuntimeObject>, Error> {
@@ -69,7 +65,10 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
     export!(out_diagnostic, {
         let (options, registry_handle) = if options.is_null() {
             (
-                RuntimeOptions { network_status: Some(Arc::clone(&NETWORK_STATUS)), ..RuntimeOptions::default() },
+                RuntimeOptions {
+                    network_status: Some(mln_ffi_runtime::network::status()),
+                    ..RuntimeOptions::default()
+                },
                 handles::NULL,
             )
         } else {
@@ -80,7 +79,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
                 RuntimeOptions {
                     asset_path: path(options.asset_path, "mln_runtime_options.asset_path")?,
                     cache_path: path(options.cache_path, "mln_runtime_options.cache_path")?,
-                    network_status: Some(Arc::clone(&NETWORK_STATUS)),
+                    network_status: Some(mln_ffi_runtime::network::status()),
                     #[cfg(target_family = "wasm")]
                     fetch_preloads: None,
                 }
@@ -88,7 +87,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
             (runtime_options, options.registry)
         };
         let (registry, keep_alive) = if registry_handle == handles::NULL {
-            (crate::registry::registry(), crate::registry::empty_keep_alive())
+            (mln_ffi_runtime::registry::default_registry(), crate::registry::empty_keep_alive())
         } else {
             let entry = crate::registry::resolve(registry_handle)?;
             (Arc::clone(&entry.registry), Arc::clone(&entry.keep_alive))
@@ -300,7 +299,7 @@ pub(crate) unsafe extern "C" fn mln_network_get_status(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, non_null(out_status), {
-        let status = match NETWORK_STATUS.get() {
+        let status = match mln_ffi_runtime::network::status().get() {
             Status::Online => MLN_NETWORK_STATUS_ONLINE,
             Status::Offline => MLN_NETWORK_STATUS_OFFLINE,
         };
@@ -321,7 +320,7 @@ pub(crate) unsafe extern "C" fn mln_network_set_status(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        NETWORK_STATUS.set(match status {
+        mln_ffi_runtime::network::status().set(match status {
             MLN_NETWORK_STATUS_ONLINE => Status::Online,
             MLN_NETWORK_STATUS_OFFLINE => Status::Offline,
             _ => return Err(Error::invalid_argument(format!("network status {status} names no status"))),

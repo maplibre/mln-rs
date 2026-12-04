@@ -11,6 +11,8 @@ platform, and generates bindings for other languages from the headers here.
 
 - After editing a header, run `mise run generate:c-abi`. `src/lib.rs` explains
   what it generates and how to implement a function.
+- Put logic that isn't particular to C, which other language bindings would
+  share, in the internal FFI runtime (ffi/runtime) instead of this crate.
 - Wrap every non-trivial `extern "C"` entry point in `export!` (for
   status-returning functions) or `crate::export::catch_and_log` (for void
   functions) so panics never unwind into C callers.

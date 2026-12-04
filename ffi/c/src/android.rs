@@ -9,11 +9,7 @@ pub(crate) use window::Window;
 use crate::error::Error;
 use crate::generated::types::{mln_diagnostic, mln_status};
 
-/// `mln_android_init()`: what the library needs of the app is the Java VM,
-/// whose `HttpURLConnection` fetches HTTP(S) and whose `android.icu` formats
-/// numbers and compares strings for the locale-sensitive expressions, the
-/// context's assets, which `asset://` URLs load when the runtime has no asset
-/// path, and the app's languages, which the system fonts are looked up for.
+/// `mln_android_init()`: [`mln_ffi_runtime::platform::android_init`].
 ///
 /// # Safety
 ///
@@ -25,18 +21,8 @@ pub(crate) unsafe extern "C" fn mln_android_init(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        if jni_env.is_null() || context.is_null() {
-            return Err(Error::invalid_argument("jni_env and context must not be null"));
-        }
-        #[cfg(target_os = "android")]
-        {
-            // SAFETY: the caller's contract.
-            unsafe { mln_engine::text::system_fonts::android::init(jni_env) };
-            // SAFETY: the caller's contract.
-            unsafe { mln_engine::storage::android::init(jni_env, context) }.map_err(Error::from)
-        }
-        #[cfg(not(target_os = "android"))]
-        Err(Error::new(mln_style::error::ErrorKind::Unsupported, "Android initialization is not supported"))
+        // SAFETY: the caller's contract.
+        unsafe { mln_ffi_runtime::platform::android_init(jni_env, context) }.map_err(Error::from)
     })
 }
 

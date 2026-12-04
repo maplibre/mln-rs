@@ -58,7 +58,7 @@ pub(crate) fn catch(body: impl FnOnce() -> Result<(), Error>) -> Result<(), Erro
 
 /// The failure of a call that a panic with `message` stopped.
 pub(crate) fn panicked(message: &str) -> Error {
-    Error::failed(format!("a panic in the library stopped the call: {message}"))
+    mln_ffi_runtime::panicked(message).into()
 }
 
 /// Runs the `body` of an entry point that returns nothing, such as a

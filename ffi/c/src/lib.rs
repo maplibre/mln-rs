@@ -13,9 +13,10 @@
 //! Each header's functions live in the module of its name. The modules the
 //! headers share hold the C-only rules: `export!` bodies, `handles`, struct
 //! versioning (`abi`), `buffer`s, `callback` registrations, `delivery` queues
-//! and `completion`s, the event batches that handlers receive (`events`), the
-//! headers' geometry values (`geo`), and the `parse_thread` that parses for
-//! callers that wait.
+//! and `completion`s, the event batches that handlers receive (`events`), and
+//! the headers' geometry values (`geo`). The rules that every language
+//! binding shares, such as process exit and the thread that parses for
+//! callers that wait, live in `mln_ffi_runtime` (ffi/runtime).
 //!
 //! In the browser, the library is a wasm-bindgen package per backend (`mise
 //! run c-web:build webgpu` or `gl`): its instance's exports are the raw
@@ -60,13 +61,11 @@ mod handles;
 mod logging;
 mod map;
 mod offline;
-mod parse_thread;
 mod plugin_expression;
 mod plugin_layer;
 mod plugin_source;
 #[cfg(test)]
 mod plugin_tests;
-mod process_exit;
 mod projection;
 mod query;
 mod registry;
@@ -83,6 +82,8 @@ mod web;
 #[cfg(test)]
 #[cfg(windows)]
 mod wgl_tests;
+
+pub(crate) use mln_ffi_runtime::{parse_thread, process_exit};
 
 /// Extracted engine [`mln_engine::Registry`] paired with the C registry
 /// entry's keep-alive ownership (such as registered plugin source callbacks).

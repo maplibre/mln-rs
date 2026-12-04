@@ -12,10 +12,9 @@ use std::cell::Cell;
 #[cfg(not(target_family = "wasm"))]
 use std::sync::mpsc;
 
+use mln_style::error::Error;
 #[cfg(not(target_family = "wasm"))]
 use parking_lot::Mutex;
-
-use crate::error::Error;
 
 #[cfg(not(target_family = "wasm"))]
 type Job = Box<dyn FnOnce() + Send>;
@@ -55,15 +54,15 @@ fn jobs() -> Result<mpsc::Sender<Job>, Error> {
 /// links with a stack that the parse limits fit in (build.rs).
 #[cfg(target_family = "wasm")]
 #[expect(clippy::unnecessary_wraps, reason = "the other builds' thread can fail to start")]
-pub(crate) fn run<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) -> Result<R, Error> {
+pub fn run<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) -> Result<R, Error> {
     Ok(work())
 }
 
 /// Runs `work` on the parse thread and waits for its result.
 #[cfg(not(target_family = "wasm"))]
-pub(crate) fn run<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) -> Result<R, Error> {
+pub fn run<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) -> Result<R, Error> {
     if ON_PARSE_THREAD.with(Cell::get) {
-        return mln_engine::exec::panic::catch(work).map_err(|message| crate::export::panicked(&message));
+        return mln_engine::exec::panic::catch(work).map_err(|message| crate::panicked(&message));
     }
     let (reply, result) = mpsc::sync_channel(1);
     let job: Job = Box::new(move || {
@@ -75,7 +74,7 @@ pub(crate) fn run<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) 
     jobs()?.send(job).map_err(|_| ended())?;
     match result.recv() {
         Ok(Ok(value)) => Ok(value),
-        Ok(Err(message)) => Err(crate::export::panicked(&message)),
+        Ok(Err(message)) => Err(crate::panicked(&message)),
         Err(mpsc::RecvError) => Err(ended()),
     }
 }
@@ -87,7 +86,7 @@ mod tests {
     #[test]
     fn a_job_that_panics_fails_and_the_thread_goes_on() {
         let error = run(|| panic!("a bug in the library")).unwrap_err();
-        assert_eq!(error.message(), "a panic in the library stopped the call: a bug in the library");
+        assert_eq!(error.message, "a panic in the library stopped the call: a bug in the library");
         assert_eq!(run(|| 7).unwrap(), 7);
     }
 

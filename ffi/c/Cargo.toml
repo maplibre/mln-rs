@@ -37,9 +37,11 @@ glam.workspace = true
 tracing.workspace = true
 tracing-log.workspace = true
 mln_gfx.workspace = true
-# The built-in registrations and bundled layer plugins.
+# The GeoJSON tiling of plugin sources' features.
 mln_builtins.workspace = true
-mln_location_puck.workspace = true
+# The rules that every language binding shares: process exit, the parse
+# thread, the network status, the default registry and platform init.
+mln_ffi_runtime.workspace = true
 # The plugin layer and source types, and the engine types that the C API names.
 mln_engine.workspace = true
 # The runtime that the C API's maps and render sessions run on.
@@ -78,10 +80,8 @@ mln_vulkan = { workspace = true, optional = true }
 mln_d3d12 = { workspace = true, optional = true }
 
 # A style's font faces, shaped in-process. The browser build leaves the
-# shaper to a module of its own (crates/core/engine/Cargo.toml). The C
-# runtime: its atexit, which marks the start of process exit.
+# shaper to a module of its own (crates/core/engine/Cargo.toml).
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-libc.workspace = true
 mln_engine = { workspace = true, features = ["font-face-shaper"] }
 mln_runtime = { workspace = true, features = ["sqlite"] }
 
@@ -90,10 +90,6 @@ mln_runtime = { workspace = true, features = ["sqlite"] }
 winit.workspace = true
 
 # The sync files of the exported ring test, whose hardware buffers it locks.
-# The app's languages, which mln_android_init() reads for the system fonts.
-[target.'cfg(target_os = "android")'.dependencies]
-mln_engine = { workspace = true, features = ["system-fonts"] }
-
 [target.'cfg(target_os = "android")'.dev-dependencies]
 libc.workspace = true
 
@@ -104,6 +100,8 @@ windows-sys.workspace = true
 
 [dev-dependencies]
 approx.workspace = true
+# The bundled layer plugin that the registry tests look for.
+mln_location_puck.workspace = true
 
 [lints]
 workspace = true

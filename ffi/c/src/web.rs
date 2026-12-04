@@ -151,7 +151,7 @@ mod tile_worker {
     #[wasm_bindgen(js_name = mlnWebServeTileWorker)]
     pub fn serve(port: &web_sys::MessagePort, registry: Option<u64>) -> Result<(), JsValue> {
         let registry = match registry {
-            None | Some(0) => crate::registry::registry(),
+            None | Some(0) => mln_ffi_runtime::registry::default_registry(),
             Some(handle) => crate::registry::resolve(handle)
                 .map(|entry| std::sync::Arc::clone(&entry.registry))
                 .map_err(|error| JsValue::from_str(error.message()))?,

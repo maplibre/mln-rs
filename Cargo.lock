@@ -2698,6 +2698,7 @@ dependencies = [
  "mln-rs-builtins",
  "mln-rs-d3d12",
  "mln-rs-engine",
+ "mln-rs-ffi-runtime",
  "mln-rs-gfx",
  "mln-rs-gl",
  "mln-rs-location-puck",
@@ -2909,6 +2910,19 @@ dependencies = [
  "geo-types",
  "geojson",
  "mln-rs-style",
+ "serde_json",
+]
+
+[[package]]
+name = "mln-rs-ffi-runtime"
+version = "0.0.23"
+dependencies = [
+ "libc",
+ "mln-rs-builtins",
+ "mln-rs-engine",
+ "mln-rs-location-puck",
+ "mln-rs-style",
+ "parking_lot",
  "serde_json",
 ]
 

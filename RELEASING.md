@@ -12,8 +12,8 @@ version:
   for mln-rs only.
 
 The `publish = false` packages (the desktop app, the browser build in
-examples/web and ffi/web-shaper, the C API in ffi/c and ffi/plugin-c, and the
-test tools) are not released.
+examples/web and ffi/web-shaper, the C API in ffi/c and ffi/plugin-c, the FFI
+runtime in ffi/runtime, and the test tools) are not released.
 
 ## Releasing a version
 
