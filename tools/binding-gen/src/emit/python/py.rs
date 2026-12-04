@@ -364,7 +364,11 @@ impl Writer<'_, '_> {
                 docstring(&mut self.body, 0, &docs::lines(self.plan, &def.doc, &[], &[], doc_width(0)));
                 self.all.push(name);
             }
-            TypeKind::Options { sized: false, fields } if self.plan.decoded.contains(def.id.as_str()) => {
+            // Options that a function takes as a value, or that Rust returns.
+            TypeKind::Options { sized, fields }
+                if (!sized && self.plan.decoded.contains(def.id.as_str()))
+                    || self.plan.encoded.contains(def.id.as_str()) =>
+            {
                 let fields: Vec<(String, &TypeRef, &Doc, Default)> = fields
                     .iter()
                     .map(|field| {
@@ -372,7 +376,8 @@ impl Writer<'_, '_> {
                     })
                     .collect();
                 let doc = docs::lines(self.plan, &def.doc, &[], &[], doc_width(1));
-                self.options(&name, &doc, &fields);
+                let taken = !sized && self.plan.decoded.contains(def.id.as_str());
+                self.options(&name, &doc, &fields, taken);
             }
             TypeKind::Options { .. } | TypeKind::Registration { .. } | TypeKind::Callback { .. } => {}
         }
@@ -404,7 +409,10 @@ impl Writer<'_, '_> {
     }
 
     /// A frozen dataclass of keyword-only `fields`, each with its default.
-    fn options(&mut self, name: &str, doc: &[String], fields: &[(String, &TypeRef, &Doc, Default)]) {
+    /// Options in options default to none, for their defaults, where a
+    /// function takes them, `taken`, and are required where they're only
+    /// returned, which gives each of them.
+    fn options(&mut self, name: &str, doc: &[String], fields: &[(String, &TypeRef, &Doc, Default)], taken: bool) {
         self.imports.dataclass = true;
         let _ = write!(self.body, "{}@dataclass(frozen=True, slots=True, kw_only=True)\nclass {name}:\n", self.gap());
         docstring(&mut self.body, 1, doc);
@@ -414,11 +422,11 @@ impl Writer<'_, '_> {
         for (field, ty, doc, default) in fields {
             let ty = self.py_type(ty);
             let field = match default {
-                Default::Required => format!("{field}: {ty}"),
+                Default::Defaults if taken => format!("{field}: {ty} | None = None"),
+                Default::Required | Default::Defaults => format!("{field}: {ty}"),
                 Default::None => format!("{field}: {ty} = None"),
                 Default::Empty if ty == "bytes" => format!("{field}: {ty} = b\"\""),
                 Default::Empty => format!("{field}: {ty} = ()"),
-                Default::Defaults => format!("{field}: {ty} | None = None"),
             };
             let _ = writeln!(self.body, "    {field}");
             docstring(&mut self.body, 1, &docs::lines(self.plan, doc, &[], &[], doc_width(1)));

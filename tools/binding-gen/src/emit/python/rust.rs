@@ -492,8 +492,31 @@ impl Generator<'_, '_> {
                     }
                 });
             }
-            TypeKind::Options { sized: false, fields } if decoded => {
+            TypeKind::Options { sized, fields } if decoded || encoded => {
                 self.class_fn(def, &names::pascal(id));
+                if encoded {
+                    // A keyword-only dataclass of the options' values.
+                    let encode = format_ident!("encode_{id}");
+                    let class = format_ident!("{id}_class");
+                    let items = fields.iter().map(|field| {
+                        let name = ident(&field.name);
+                        let python = names::snake(&field.name);
+                        let value = self.encode(&field.ty, &quote!(value.#name));
+                        quote!(fields.set_item(#python, #value?)?;)
+                    });
+                    let doc = doc_attrs(&format!("`value` as an instance of `{}`.", names::pascal(id)));
+                    self.items.push(quote! {
+                        #doc
+                        pub(crate) fn #encode(py: Python<'_>, value: #rust) -> PyResult<Bound<'_, PyAny>> {
+                            let fields = PyDict::new(py);
+                            #(#items)*
+                            #class(py)?.call((), Some(&fields))
+                        }
+                    });
+                }
+                if !decoded || *sized {
+                    return Ok(None);
+                }
                 let decode = format_ident!("decode_{id}");
                 let class = format_ident!("{id}_class");
                 let values = fields.iter().map(|field| {

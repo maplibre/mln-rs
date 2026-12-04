@@ -68,6 +68,25 @@ pub(crate) fn edges_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     CLASS.import(py, "mln.values", "Edges")
 }
 
+/// `value` as an instance of `Edges`.
+pub(crate) fn encode_edges(
+    py: Python<'_>,
+    value: api::values::Edges,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = PyDict::new(py);
+    fields
+        .set_item(
+            "top",
+            runtime::value::encode_optional(py, value.top, runtime::value::encode)?,
+        )?;
+    fields
+        .set_item(
+            "bottom",
+            runtime::value::encode_optional(py, value.bottom, runtime::value::encode)?,
+        )?;
+    edges_class(py)?.call((), Some(&fields))
+}
+
 /// `value`, an instance of `Edges`.
 pub(crate) fn decode_edges(
     value: &Bound<'_, PyAny>,
@@ -84,6 +103,27 @@ pub(crate) fn decode_edges(
             |value| runtime::value::extract(value, name.field("bottom")),
         )?,
     })
+}
+
+/// The class `mln.values.CameraOptions`.
+pub(crate) fn camera_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.values", "CameraOptions")
+}
+
+/// `value` as an instance of `CameraOptions`.
+pub(crate) fn encode_camera_options(
+    py: Python<'_>,
+    value: api::values::CameraOptions,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = PyDict::new(py);
+    fields
+        .set_item(
+            "center",
+            runtime::value::encode_optional(py, value.center, encode_lat_lng)?,
+        )?;
+    fields.set_item("padding", encode_edges(py, value.padding)?)?;
+    camera_options_class(py)?.call((), Some(&fields))
 }
 
 /// The class `mln.values.SourceState`.
@@ -306,6 +346,14 @@ impl PyMap {
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || Ok(object.get_surface()))?;
         encode_surface(py, result)
+    }
+
+    /// Reads how the camera was last moved, as :meth:`~mln.values.Map.jump_to` takes it.
+    #[pyo3(signature = ())]
+    fn get_camera<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || Ok(object.get_camera()))?;
+        encode_camera_options(py, result)
     }
 
     /// Reads what the map shows and follows.

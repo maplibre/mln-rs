@@ -485,14 +485,29 @@ impl<'a> Plan<'a> {
     fn encode(&mut self, ty: &TypeRef) -> Result<(), String> {
         let mut found = BTreeSet::new();
         self.walk(ty, &mut found)?;
+        // Options that Rust returns are a dataclass of their values, which
+        // hold no wake or registration of the host's to return.
         for id in &found {
             let def = self.index.ty(id)?;
-            if matches!(def.kind, TypeKind::Options { .. }) {
-                return Err(format!("`{id}`: the Python emitter generates no form for options that Rust returns yet"));
+            if let TypeKind::Options { fields, .. } = &def.kind
+                && let Some(field) = fields.iter().find(|field| self.takes_user_data(&field.ty))
+            {
+                return Err(format!("`{id}`: Rust returns no options that hold a host's `{}`", field.name));
             }
         }
         self.encoded.extend(found);
         Ok(())
+    }
+
+    /// Whether an options field of `ty` is a wake or a registration, which
+    /// carries the host's code rather than a value.
+    fn takes_user_data(&self, ty: &TypeRef) -> bool {
+        let value = match ty {
+            TypeRef::Optional(inner) => &**inner,
+            ty => ty,
+        };
+        *value == TypeRef::Wake
+            || matches!(value, TypeRef::Ref(id) if matches!(self.index.ty(id).map(|def| &def.kind), Ok(TypeKind::Registration { .. })))
     }
 
     /// Adds the types that a value of `ty` holds to `found`.
@@ -508,7 +523,7 @@ impl<'a> Plan<'a> {
                     return Ok(());
                 }
                 match &def.kind {
-                    TypeKind::Record { fields, .. } | TypeKind::Options { sized: false, fields } => {
+                    TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } => {
                         for field in fields {
                             self.walk(&field.ty, found)?;
                         }
@@ -526,7 +541,7 @@ impl<'a> Plan<'a> {
                         Ok(())
                     }
                     TypeKind::Flags { of: None, .. } | TypeKind::Object { .. } | TypeKind::Enum { .. } => Ok(()),
-                    TypeKind::Options { .. } | TypeKind::Registration { .. } | TypeKind::Callback { .. } => {
+                    TypeKind::Registration { .. } | TypeKind::Callback { .. } => {
                         Err(format!(
                             "`{}`: the Python emitter generates no form for a value of the {} kind yet",
                             def.id,

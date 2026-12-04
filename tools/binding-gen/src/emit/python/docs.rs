@@ -254,7 +254,9 @@ fn inline(text: &str) -> String {
 fn link(plan: &Plan<'_>, target: Target<'_>, label: Option<&str>) -> String {
     // A function's options are its keyword arguments, which have no page of
     // their own to link to.
-    if let Target::Type(TypeDef { kind: TypeKind::Options { sized: true, .. }, .. }) = target {
+    if let Target::Type(def @ TypeDef { kind: TypeKind::Options { sized: true, .. }, .. }) = target
+        && !plan.encoded.contains(def.id.as_str())
+    {
         return label.unwrap_or("the keyword arguments").to_owned();
     }
     let reference = match target {
@@ -345,6 +347,8 @@ fn type_reference(plan: &Plan<'_>, def: &TypeDef) -> Option<(&'static str, Strin
     let path = format!("{PACKAGE}.{}.{}", names::module(&def.module), names::pascal(&def.id));
     match def.kind {
         TypeKind::Union { .. } => Some(("data", path)),
+        // Options that Rust returns have a class of their own.
+        TypeKind::Options { sized: true, .. } if plan.encoded.contains(def.id.as_str()) => Some(("class", path)),
         TypeKind::Options { sized: true, .. } | TypeKind::Registration { .. } | TypeKind::Callback { .. } => {
             let taker = plan.taker(&def.id)?;
             taker_reference(plan, taker)

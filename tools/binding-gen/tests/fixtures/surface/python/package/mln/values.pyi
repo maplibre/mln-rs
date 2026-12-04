@@ -9,6 +9,7 @@ from typing import final
 from mln.errors import ErrorKind
 
 __all__ = [
+    "CameraOptions",
     "DebugOverlays",
     "DetachedSurface",
     "Edges",
@@ -42,6 +43,14 @@ class Edges:
 
     top: float | None = None
     bottom: float | None = None
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CameraOptions:
+    """How the camera moves."""
+
+    center: LatLng | None = None
+    """Where the camera looks, or none to keep its center."""
+    padding: Edges
 
 @dataclass(frozen=True, slots=True)
 class SourceState:
@@ -115,6 +124,11 @@ class Map:
 
     def get_surface(self) -> Surface:
         """Reads where the map draws."""
+
+    def get_camera(self) -> CameraOptions:
+        """Reads how the camera was last moved, as :meth:`~mln.values.Map.jump_to`
+        takes it.
+        """
 
     def get_status(self) -> MapStatus:
         """Reads what the map shows and follows."""

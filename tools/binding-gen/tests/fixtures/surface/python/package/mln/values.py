@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from mln.errors import ErrorKind
 
 __all__ = [
+    "CameraOptions",
     "DebugOverlays",
     "DetachedSurface",
     "Edges",
@@ -50,6 +51,15 @@ class Edges:
 
     top: float | None = None
     bottom: float | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CameraOptions:
+    """How the camera moves."""
+
+    center: LatLng | None = None
+    """Where the camera looks, or none to keep its center."""
+    padding: Edges
 
 
 @dataclass(frozen=True, slots=True)
