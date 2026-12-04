@@ -57,6 +57,18 @@ impl Runtime {
     /// Reads the runtime's [info](RuntimeInfo); see [`Self::dispose`].
     pub fn get_info(&self) -> RuntimeInfo {}
 
+    /// Reads the runtime's info once its pending commands have run.
+    ///
+    /// # Completion errors
+    ///
+    /// - [`ErrorKind::Cancelled`] when the runtime is released first.
+    #[ffi(execution = query)]
+    pub fn read_info(&self) -> Result<Completion<RuntimeInfo>, Error> {}
+
+    /// Replaces the runtime's cache database with a
+    /// [`RuntimeInfo::snapshot`].
+    pub fn restore(&self, snapshot: &[u8]) -> Result<(), Error> {}
+
     /// Names the runtime in its log messages, and shares `registry`'s
     /// plugins.
     pub fn set_label(&self, label: &str, registry: &Registry) -> Result<(), Error> {}

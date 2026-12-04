@@ -578,6 +578,55 @@
       }
     },
     {
+      "id": "runtime.read_info",
+      "name": "read_info",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::read_info",
+      "c": "mln_runtime_read_info",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": {
+          "ref": "runtime_info"
+        }
+      },
+      "fallible": true,
+      "completion_errors": [
+        {
+          "kind": "cancelled",
+          "doc": "when the runtime is released first."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the runtime's info once its pending commands have run."
+      }
+    },
+    {
+      "id": "runtime.restore",
+      "name": "restore",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::restore",
+      "c": "mln_runtime_restore",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "snapshot",
+          "type": "bytes",
+          "pass": "lent",
+          "c_count": "snapshot_size"
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Replaces the runtime's cache database with a [[runtime_info.snapshot]]."
+      }
+    },
+    {
       "id": "runtime.set_label",
       "name": "set_label",
       "module": "runtime",

@@ -276,6 +276,13 @@ pub const Runtime = struct {
         try support.call(c.mln_runtime_run_cache_database_operation, .{ self.handle, @backingInt(operation), &raw_completion }, diagnostic);
     }
 
+    /// Replaces the runtime's cache database with a `RuntimeInfo.snapshot`.
+    ///
+    /// C: `mln_runtime_restore`
+    pub fn restore(self: Runtime, snapshot: []const u8, diagnostic: ?*Diagnostic) Error!void {
+        try support.call(c.mln_runtime_restore, .{ self.handle, snapshot.ptr, snapshot.len }, diagnostic);
+    }
+
     /// Names the runtime in its log messages, and shares `registry`'s plugins.
     ///
     /// C: `mln_runtime_set_label`

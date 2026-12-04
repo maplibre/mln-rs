@@ -54,6 +54,7 @@ pub const Runtime = struct {
     pub fn release(self: Runtime, completion: Completion, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn dispose(self: Runtime, diagnostic: ?*Diagnostic) Error!void;
     pub fn runCacheDatabaseOperation(self: Runtime, operation: CacheDatabaseOperation, completion: Completion, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn restore(self: Runtime, snapshot: []const u8, diagnostic: ?*Diagnostic) Error!void;
     pub fn setLabel(self: Runtime, label: []const u8, registry: Registry, diagnostic: ?*Diagnostic) Error!void;
     pub fn setRequestFilter(self: Runtime, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
 };
@@ -88,3 +89,4 @@ pub const runtime = struct {
 // runtime.get_cache_size: `runtime.get_cache_size`: the C emitter generates no C form for a completion with a value yet
 // runtime.get_info: the model doesn't say how long the text, bytes or lists of a returned `runtime_info` live
 // runtime.merge_into: `runtime.merge_into`: the C emitter generates no C form for a consuming receiver yet
+// runtime.read_info: `runtime.read_info`: the C emitter generates no C form for a completion with a value yet
