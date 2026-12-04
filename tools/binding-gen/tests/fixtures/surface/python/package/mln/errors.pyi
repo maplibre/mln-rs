@@ -40,25 +40,25 @@ class NotFoundError(Error, LookupError):
 class AlreadyExistsError(Error, ValueError):
     """Something already has the given ID."""
 
-class StreamOverflowError(Error):
+class StreamOverflowError(FailedError):
     """A stream that can't drop items held as many as it can, because its consumer
     fell behind, which ended it.
     """
 
 class ErrorKind(enum.Enum):
-    """The kind of a failure, as a value: a member named after the exception of each
-    kind.
+    """The kind of a failure, as a value: a member for each kind, whose value names
+    the kind's exception class.
     """
 
-    InvalidArgumentError = "InvalidArgumentError"
-    StateError = "StateError"
-    UnsupportedError = "UnsupportedError"
-    FailedError = "FailedError"
-    OperationCancelledError = "OperationCancelledError"
-    BusyError = "BusyError"
-    TargetLostError = "TargetLostError"
-    NotFoundError = "NotFoundError"
-    AlreadyExistsError = "AlreadyExistsError"
+    INVALID_ARGUMENT = "InvalidArgumentError"
+    INVALID_STATE = "StateError"
+    UNSUPPORTED = "UnsupportedError"
+    FAILED = "FailedError"
+    CANCELLED = "OperationCancelledError"
+    BUSY = "BusyError"
+    TARGET_LOST = "TargetLostError"
+    NOT_FOUND = "NotFoundError"
+    ALREADY_EXISTS = "AlreadyExistsError"
 
 __all__ = [
     "Error",

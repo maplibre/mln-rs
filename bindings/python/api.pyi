@@ -112,7 +112,7 @@ class NotFoundError(Error, LookupError):
 class AlreadyExistsError(Error, ValueError):
     """Something already has the given ID."""
 
-class StreamOverflowError(Error):
+class StreamOverflowError(FailedError):
     """A stream that can't drop items held as many as it can, because its consumer
     fell behind, which ended it.
     """

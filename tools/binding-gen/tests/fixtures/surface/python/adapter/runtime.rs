@@ -497,7 +497,7 @@ impl PyRuntime {
         runtime::call(py, move || object.set_header_source(param_source))
     }
 
-    /// Prefetches tiles as :meth:`PrefetchOptions <mln.runtime.Runtime.prefetch>` say.
+    /// Prefetches tiles as the keyword arguments say.
     ///
     /// :param limit: The most tiles to prefetch.
     #[pyo3(signature = (*, limit = None))]
@@ -518,7 +518,7 @@ impl PyRuntime {
         runtime::call(py, move || object.prefetch(param_options))
     }
 
-    /// Watches the runtime's cache as :meth:`WatchOptions <mln.runtime.Runtime.watch>` say.
+    /// Watches the runtime's cache as the keyword arguments say.
     ///
     /// :param interval: The least time between two calls, in milliseconds.
     #[pyo3(signature = (*, interval = None))]

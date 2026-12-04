@@ -183,15 +183,13 @@ class Runtime:
         """
 
     def prefetch(self, *, limit: int | None = None) -> None:
-        """Prefetches tiles as :meth:`PrefetchOptions <mln.runtime.Runtime.prefetch>`
-        say.
+        """Prefetches tiles as the keyword arguments say.
 
         :param limit: The most tiles to prefetch.
         """
 
     def watch(self, *, interval: int | None = None) -> None:
-        """Watches the runtime's cache as
-        :meth:`WatchOptions <mln.runtime.Runtime.watch>` say.
+        """Watches the runtime's cache as the keyword arguments say.
 
         :param interval: The least time between two calls, in milliseconds.
         """

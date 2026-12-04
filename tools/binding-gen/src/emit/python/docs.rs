@@ -245,6 +245,11 @@ fn inline(text: &str) -> String {
 
 /// A cross-reference to `target`, with `label` as its text if it has one.
 fn link(plan: &Plan<'_>, target: Target<'_>, label: Option<&str>) -> String {
+    // A function's options are its keyword arguments, which have no page of
+    // their own to link to.
+    if let Target::Type(TypeDef { kind: TypeKind::Options { sized: true, .. }, .. }) = target {
+        return label.unwrap_or("the keyword arguments").to_owned();
+    }
     let reference = match target {
         Target::Type(def) => type_reference(plan, def),
         Target::Function(function) => match plan.function_of(function) {
@@ -304,15 +309,10 @@ fn link(plan: &Plan<'_>, target: Target<'_>, label: Option<&str>) -> String {
             .ok()
             .map(|class| ("class", format!("{PACKAGE}.{}.{}", names::module(&owner.module), class.name))),
     };
-    // A function's options, registrations and callbacks have no class: a link to one
+    // A function's registrations and callbacks have no class: a link to one
     // names it, and leads to the function that takes it.
     let label = label.map(str::to_owned).or_else(|| match target {
-        Target::Type(def)
-            if matches!(
-                def.kind,
-                TypeKind::Options { sized: true, .. } | TypeKind::Registration { .. } | TypeKind::Callback { .. }
-            ) =>
-        {
+        Target::Type(def) if matches!(def.kind, TypeKind::Registration { .. } | TypeKind::Callback { .. }) => {
             Some(names::pascal(&def.id))
         }
         _ => None,

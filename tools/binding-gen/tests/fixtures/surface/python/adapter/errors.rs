@@ -42,5 +42,5 @@ pub(crate) fn encode_kind(
     py: Python<'_>,
     kind: ErrorKind,
 ) -> PyResult<Bound<'_, PyAny>> {
-    py_kind_class(py)?.getattr(class_name(kind))
+    py_kind_class(py)?.call1((class_name(kind),))
 }

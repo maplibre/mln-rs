@@ -324,4 +324,5 @@ one, which tools/binding-gen keeps in one table for every emitter: Python's
 `ArgumentException`, `InvalidOperationException`, `KeyNotFoundException`,
 `NotSupportedException` and `OperationCanceledException`. A stream that fails on
 overflow ends with the binding's error of its own for it, such as Python's
-`StreamOverflowError`, which isn't a kind of the surface.
+`StreamOverflowError`, which isn't a kind of the surface but is a failure, a
+`FailedError`.

@@ -153,19 +153,21 @@ pub(crate) fn errors(stub: bool, kinds: bool) -> String {
         docstring(&mut out, 1, &wrap_plain(kind.summary(), doc_width(1)));
         all.push(name.to_owned());
     }
-    let _ = writeln!(out, "{gap}class StreamOverflowError(Error):");
+    let _ = writeln!(out, "{gap}class StreamOverflowError(FailedError):");
     let doc = "A stream that can't drop items held as many as it can, because its consumer fell behind, which ended \
                it.";
     docstring(&mut out, 1, &wrap_plain(doc, doc_width(1)));
     all.push("StreamOverflowError".to_owned());
     if kinds {
         let _ = writeln!(out, "{gap}class ErrorKind(enum.Enum):");
-        let doc = "The kind of a failure, as a value: a member named after the exception of each kind.";
+        let doc = "The kind of a failure, as a value: a member for each kind, whose value names the kind's \
+                   exception class.";
         docstring(&mut out, 1, &wrap_plain(doc, doc_width(1)));
         out.push('\n');
-        for (_, kind) in ErrorKind::ALL {
+        for (rust, kind) in ErrorKind::ALL {
             let (name, _) = names::exception(kind);
-            let _ = writeln!(out, "    {name} = \"{name}\"");
+            let member = mln_ffi_model::naming::snake(rust).to_uppercase();
+            let _ = writeln!(out, "    {member} = \"{name}\"");
         }
         all.push("ErrorKind".to_owned());
     }
