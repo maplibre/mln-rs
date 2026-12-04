@@ -8,11 +8,11 @@
 //! that only rustc can make: that every field, parameter and result type is
 //! of the binding vocabulary, that objects are `Clone + Send + Sync +
 //! 'static`, options `Default`, and a synchronous callback's rule table an
-//! implementation of the callback. An enumeration gains `Enumeration`, a
-//! flags type its set API, and a remote mirror becomes a re-export of the
-//! type it mirrors, with checks that the mirror has the type's shape. A
-//! constant stays as it is, with a check that its type is of the
-//! vocabulary.
+//! implementation of the callback. An object gains `PartialEq`, `Eq` and
+//! `Hash` by its identity, an enumeration `Enumeration`, a flags type its
+//! set API, and a remote mirror becomes a re-export of the type it mirrors,
+//! with checks that the mirror has the type's shape. A constant stays as it
+//! is, with a check that its type is of the vocabulary.
 //!
 //! The generated code names `crate::vocab`, so the macros serve ffi/runtime
 //! only.
@@ -26,9 +26,10 @@ use syn::visit_mut::VisitMut;
 use syn::{Fields, FnArg, Item, ReturnType, Type};
 
 /// A handle to state that the library owns: a `Clone + Send + Sync` newtype
-/// of an `Arc`. Its teardown is its `#[ffi::export]` impl's: `release` and
-/// `dispose` make it two-phase, and neither makes it single-phase.
-/// `object(c_receiver = "..")` names its receiver in C.
+/// of an `Arc`, `pub struct X(Arc<Inner>);`, which gains `PartialEq`, `Eq`
+/// and `Hash` by the `Arc`'s identity. Its teardown is its `#[ffi::export]`
+/// impl's: `release` and `dispose` make it two-phase, and neither makes it
+/// single-phase. `object(c_receiver = "..")` names its receiver in C.
 #[proc_macro_attribute]
 pub fn object(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(ItemKind::Object, args.into(), item.into()).into()
@@ -144,10 +145,28 @@ fn generate(kind: ItemKind, args: TokenStream2, item: &Item) -> TokenStream2 {
             // A parameter borrows an object as `&Object`.
             let lent = ffi_type(quote!(&#ident), true);
             let ffi_type = ffi_type(ident, true);
+            // Clones of an object are equal, and objects made apart differ.
             quote! {
                 #ffi_type
                 #lent
                 const _: () = crate::vocab::assert_object::<#ident>();
+
+                impl ::core::cmp::PartialEq for #ident {
+                    fn eq(&self, other: &Self) -> bool {
+                        ::core::ptr::eq(
+                            ::std::sync::Arc::as_ptr(&self.0).cast::<()>(),
+                            ::std::sync::Arc::as_ptr(&other.0).cast::<()>(),
+                        )
+                    }
+                }
+
+                impl ::core::cmp::Eq for #ident {}
+
+                impl ::core::hash::Hash for #ident {
+                    fn hash<H: ::core::hash::Hasher>(&self, state: &mut H) {
+                        ::core::hash::Hash::hash(&::std::sync::Arc::as_ptr(&self.0).cast::<()>(), state);
+                    }
+                }
             }
         }
         (ItemKind::Record | ItemKind::Registration, Item::Struct(item)) => {

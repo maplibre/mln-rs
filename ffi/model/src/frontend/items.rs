@@ -20,6 +20,15 @@ use crate::schema::{
 pub(super) fn object(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
     let args = ObjectArgs::parse(args).map_err(|error| errors.push(error)).unwrap_or_default();
     let item = expect_struct(item, ItemKind::Object, errors)?;
+    // An object compares by the identity of its `Arc`.
+    let is_arc = matches!(&item.fields, syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1
+        && types::path_named(&fields.unnamed[0].ty, "Arc").is_some());
+    if !is_arc {
+        errors.at(
+            &item.fields,
+            "an object is a newtype of an `Arc`, whose identity is the object's: `pub struct X(Arc<Inner>);`",
+        );
+    }
     let doc = type_doc(&item.attrs, &item.ident, errors);
     let mut lowered = one(cx.type_def(&item.ident, doc, TypeKind::Object { phases: Phases::One }));
     if let Some(receiver) = args.c_receiver {

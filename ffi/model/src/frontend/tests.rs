@@ -846,6 +846,20 @@ fn items_that_break_a_rule_are_errors() {
             #[ffi::record] pub struct O(Arc<X>); },
             "one `#[ffi::*]` item attribute",
         ),
+        (
+            ItemKind::Object,
+            quote!(),
+            parse_quote! { /// O.
+            pub struct O { inner: Arc<X> } },
+            "a newtype of an `Arc`",
+        ),
+        (
+            ItemKind::Object,
+            quote!(),
+            parse_quote! { /// O.
+            pub struct O(Box<X>); },
+            "a newtype of an `Arc`",
+        ),
     ];
     for (kind, args, item, message) in cases {
         let error = match lower(kind, args, &item, "m") {
