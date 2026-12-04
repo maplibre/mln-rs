@@ -259,6 +259,17 @@ pub(crate) fn lower_return(
 }
 
 /// The trait of `Box<dyn Trait>`.
+/// The callback of a registration's field, `Box<dyn Callback>` or
+/// `Option<Box<dyn Callback>>`, and whether it is optional.
+pub(crate) fn registration_callback(ty: &Type) -> Option<(&syn::Ident, bool)> {
+    if let Some(callback) = callback_box(ty) {
+        return Some((callback, false));
+    }
+    let inner = generic_types(path_named(ty, "Option")?);
+    let [inner] = inner.as_slice() else { return None };
+    callback_box(inner).map(|callback| (callback, true))
+}
+
 pub(crate) fn callback_box(ty: &Type) -> Option<&syn::Ident> {
     let args = path_named(ty, "Box")?;
     let [Type::TraitObject(object)] = generic_types(args).as_slice() else { return None };

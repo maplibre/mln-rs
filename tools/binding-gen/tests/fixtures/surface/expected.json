@@ -557,6 +557,94 @@
       "fields": []
     },
     {
+      "id": "priority_picker",
+      "module": "runtime",
+      "rust": "runtime::PriorityPicker",
+      "c": {
+        "name": "mln_priority_picker"
+      },
+      "doc": {
+        "summary": "Picks a tile's priority, which only a host that can run its code on a library thread gives."
+      },
+      "kind": "callback",
+      "method": "priority",
+      "method_doc": {
+        "summary": "A tile's URL; the result is its priority."
+      },
+      "params": [
+        {
+          "name": "url",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "returns": {
+        "prim": "u32"
+      },
+      "reentrant": true,
+      "synchronous": true
+    },
+    {
+      "id": "priority_picking",
+      "module": "runtime",
+      "rust": "runtime::PriorityPicking",
+      "c": {
+        "name": "mln_priority_picking",
+        "receiver": "picking"
+      },
+      "doc": {
+        "summary": "A priority picker, for [[prefetch_options.picker]]."
+      },
+      "kind": "registration",
+      "callback": "priority_picker",
+      "fields": []
+    },
+    {
+      "id": "prefetch_options",
+      "module": "runtime",
+      "rust": "runtime::PrefetchOptions",
+      "c": {
+        "name": "mln_prefetch_options",
+        "receiver": "options",
+        "field": "mln_prefetch_option_field",
+        "fields": "mln_prefetch_option_fields"
+      },
+      "doc": {
+        "summary": "How a runtime prefetches tiles."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "picker",
+          "type": {
+            "optional": {
+              "ref": "priority_picking"
+            }
+          },
+          "bit": null,
+          "doc": {
+            "summary": "What picks each tile's priority, or none for the order of requests."
+          }
+        },
+        {
+          "name": "limit",
+          "type": {
+            "optional": {
+              "prim": "u32"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_PREFETCH_OPTION_LIMIT"
+          },
+          "doc": {
+            "summary": "The most tiles to prefetch."
+          }
+        }
+      ]
+    },
+    {
       "id": "header_source",
       "module": "runtime",
       "rust": "runtime::HeaderSource",
@@ -758,10 +846,11 @@
         "receiver": "questioner"
       },
       "doc": {
-        "summary": "A runtime's request questioner, for [[runtime.set_request_callback]]."
+        "summary": "A runtime's request questioner, for [[runtime.set_request_callback]], whose callback is none to stop asking."
       },
       "kind": "registration",
       "callback": "request_callback",
+      "optional_callback": true,
       "fields": []
     },
     {
@@ -1503,6 +1592,29 @@
       "fallible": true,
       "doc": {
         "summary": "Adds headers to the runtime's requests."
+      }
+    },
+    {
+      "id": "runtime.prefetch",
+      "name": "prefetch",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::prefetch",
+      "c": "mln_runtime_prefetch",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "prefetch_options"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Prefetches tiles as [[prefetch_options]] say."
       }
     },
     {

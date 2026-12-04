@@ -370,7 +370,7 @@ pub(super) fn fields(item: &ItemStruct, of: FieldsOf, errors: &mut Errors) -> (V
             FieldsOf::Registration | FieldsOf::Mirror => &[Key::CCount],
         };
         let helpers = attrs::helpers(&field.attrs, allowed, "this field", errors);
-        if of == FieldsOf::Registration && types::callback_box(&field.ty).is_some() {
+        if of == FieldsOf::Registration && types::registration_callback(&field.ty).is_some() {
             continue;
         }
         let doc = docs::member(&field.attrs, ident, errors);

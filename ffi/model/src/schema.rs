@@ -390,6 +390,10 @@ pub enum TypeKind {
     Registration {
         /// The id of the callback.
         callback: String,
+        /// Whether the callback is `Option<Box<dyn ..>>`, which a host may
+        /// leave none, as when the registration's other fields say enough.
+        #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+        optional_callback: bool,
         fields: Vec<Field>,
         /// The id of the function that revokes the registration: a free
         /// function, or a method of the object whose method takes it, of no

@@ -80,3 +80,35 @@ pub struct LimiterHandler {
 /// Limits codes.
 #[ffi::export]
 pub fn set_limiter(limiter: LimiterHandler) {}
+
+/// A limiter or none, though its rules stand in for none.
+#[ffi::registration]
+pub struct OptionalLimiter {
+    pub callback: Option<Box<dyn Limiter>>,
+}
+
+/// Limits codes, or stops.
+#[ffi::export]
+pub fn set_optional_limiter(limiter: OptionalLimiter) {}
+
+/// Picks a code, without rules.
+#[ffi::callback(synchronous)]
+pub trait CodePicker: Send + Sync {
+    fn pick(&self) -> i64;
+}
+
+/// A code picker, for [`set_code_picker`].
+#[ffi::registration]
+pub struct CodePicking {
+    pub callback: Box<dyn CodePicker>,
+}
+
+/// Picks codes, which a host without its own code on a library thread can't.
+#[ffi::export]
+pub fn set_code_picker(picking: CodePicking) {}
+
+/// A record that holds a registration.
+#[ffi::record]
+pub struct Pickers {
+    pub picking: Option<CodePicking>,
+}

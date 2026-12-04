@@ -256,6 +256,25 @@ impl Filter for FilterRules {
 #[ffi(c_name = "message_set_handler", stream = "messages")]
 pub fn set_handler(handler: MessageHandler) {}
 
+/// Picks a session's zoom, without rules for hosts that can't run it.
+#[ffi::callback(synchronous)]
+pub trait ZoomPicker: Send + Sync {
+    fn zoom(&self, label: &str) -> f64;
+}
+
+/// A zoom picker, or none.
+#[ffi::registration]
+pub struct ZoomPicking {
+    pub callback: Option<Box<dyn ZoomPicker>>,
+}
+
+/// How a session picks its zoom.
+#[ffi::options]
+#[derive(Default)]
+pub struct ZoomOptions {
+    pub picker: Option<ZoomPicking>,
+}
+
 /// The most sessions on this platform.
 #[ffi::export]
 pub fn session_limit() -> u32 {

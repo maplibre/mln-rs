@@ -123,6 +123,28 @@ typedef struct mln_request_handler {
   size_t allowed_host_count;
 } mln_request_handler;
 
+/**
+ * Picks a tile's priority, which only a host that can run its code on a library
+ * thread gives.
+ *
+ * On a status other than MLN_STATUS_OK, the library ignores `out_result`: the
+ * answer is zero.
+ *
+ * Lifetimes:
+ * `url` and `out_result` stay valid until the callback returns.
+ */
+typedef mln_status (*mln_priority_picker)(
+  void* user_data, mln_buffer_view url, uint32_t* out_result
+);
+
+/** A priority picker, for mln_prefetch_options.picker. */
+typedef struct mln_priority_picking {
+  uint32_t size;
+  mln_priority_picker callback;
+  void* user_data;
+  mln_user_data_release release_user_data;
+} mln_priority_picking;
+
 /** A header of a request. */
 typedef struct mln_request_header {
   mln_buffer_view name;
@@ -194,7 +216,12 @@ typedef void (*mln_request_callback)(
   mln_runtime source
 );
 
-/** A runtime's request questioner, for mln_runtime_set_request_callback(). */
+/**
+ * A runtime's request questioner, for mln_runtime_set_request_callback(), whose
+ * callback is none to stop asking.
+ *
+ * Leave `callback` null for none, which carries no user data or queue.
+ */
 typedef struct mln_request_questioner {
   uint32_t size;
   mln_request_callback callback;
@@ -492,10 +519,13 @@ MLN_API void mln_request_question_release(
 
 /*
  * Left out, with no C form yet:
+ * - mln_prefetch_options: no C form for a `priority_picking` in a field
  * - mln_runtime_event_callback: no C form for List(Ref("runtime_event")) in a
  *   callback's parameter
  * - mln_runtime_event_handler: names `runtime_event_callback`, which is left
  *   out
+ * - mln_runtime_prefetch(): `mln_prefetch_options.picker`: an optional
+ *   Ref("priority_picking") without a bit has no C form
  * - mln_runtime_set_event_handler(): no C form for List(Ref("runtime_event"))
  *   in a callback's parameter
  */

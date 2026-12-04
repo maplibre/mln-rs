@@ -469,7 +469,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
             TypeKind::Callback { method, method_doc, params, returns, synchronous, .. } => {
                 self.callback(def, (method, method_doc), params, returns.as_ref(), *synchronous)
             }
-            TypeKind::Registration { callback, fields, .. } => self.registration(def, callback, fields),
+            TypeKind::Registration { callback, optional_callback, fields, .. } => {
+                self.registration(def, callback, *optional_callback, fields)
+            }
             TypeKind::Object { phases } => self.object(def, *phases),
         }
     }
@@ -1129,7 +1131,13 @@ impl<'m, 'a> Emitter<'m, 'a> {
         Ok(Item { source, dump })
     }
 
-    fn registration(&self, def: &TypeDef, callback: &str, fields: &[Field]) -> Result<Item, String> {
+    fn registration(
+        &self,
+        def: &TypeDef,
+        callback: &str,
+        optional_callback: bool,
+        fields: &[Field],
+    ) -> Result<Item, String> {
         let name = names::ty(&def.id);
         let c_type = format!("c.{}", def.c.name);
         let callback_def = self.model.ty(callback)?;
@@ -1145,7 +1153,14 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let field = names::ident(REGISTRATION_CALLBACK);
         let mut source = self.doc(&def.doc, &def.c.name, 0);
         let mut dump = vec![format!("pub const {name} = struct {{")];
-        if rules.is_empty() {
+        if optional_callback {
+            let _ = writeln!(
+                source,
+                "pub const {name} = struct {{\n    /// The callback that the library calls, or null for none.\n    \
+                 {field}: ?{callback_type} = null,"
+            );
+            dump.push(format!("    {field}: ?{callback_type} = null,"));
+        } else if rules.is_empty() {
             let _ = writeln!(
                 source,
                 "pub const {name} = struct {{\n    /// The callback that the library calls.\n    {field}: {callback_type},"
@@ -1190,7 +1205,17 @@ impl<'m, 'a> Emitter<'m, 'a> {
         for field in fields {
             self.field_to_c(def, field, &mut source)?;
         }
-        if rules.is_empty() {
+        if optional_callback {
+            // A registration without a callback carries no user data or
+            // queue.
+            let queue = if synchronous { "" } else { "            raw.queue = DeliveryQueue.handleOf(self.queue);\n" };
+            let _ = writeln!(
+                source,
+                "        if (self.{field}) |{field}| {{\n            raw.{field} = {callback_type}.trampoline;\n            \
+                 raw.user_data = try support.userData({field});\n            raw.release_user_data = \
+                 support.releaseUserData;\n{queue}        }}"
+            );
+        } else if rules.is_empty() {
             let _ = writeln!(
                 source,
                 "        raw.{field} = {callback_type}.trampoline;\n        raw.user_data = try \
@@ -1207,7 +1232,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 self.field_to_c(def, rule, &mut source)?;
             }
         }
-        if !synchronous {
+        if !synchronous && !optional_callback {
             source.push_str("        raw.queue = DeliveryQueue.handleOf(self.queue);\n");
         }
         source.push_str("        return raw;\n    }\n};\n");

@@ -490,6 +490,27 @@ impl PyRuntime {
         runtime::call(py, move || object.set_header_source(param_source))
     }
 
+    /// Prefetches tiles as :meth:`PrefetchOptions <mln.runtime.Runtime.prefetch>` say.
+    ///
+    /// :param limit: The most tiles to prefetch.
+    #[pyo3(signature = (*, limit = None))]
+    fn prefetch<'py>(
+        &self,
+        py: Python<'py>,
+        limit: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<()> {
+        let limit = runtime::value::optional_arg(
+            limit,
+            |value| runtime::value::extract(value, Name::Arg("limit")),
+        )?;
+        let param_options = api::runtime::PrefetchOptions {
+            limit,
+            picker: None,
+        };
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.prefetch(param_options))
+    }
+
     /// Asks about each of the runtime's requests.
     ///
     /// Returns a :class:`~mln.Stream` of :class:`~mln.runtime.RequestAsked` items, which ends when the
@@ -504,7 +525,7 @@ impl PyRuntime {
             runtime::stream::Overflow::DropNewest,
         );
         let param_questioner = api::runtime::RequestQuestioner {
-            callback: Box::new(RequestCallbackStream(sender)),
+            callback: Some(Box::new(RequestCallbackStream(sender))),
         };
         let object = self.0.get(py)?;
         runtime::call(

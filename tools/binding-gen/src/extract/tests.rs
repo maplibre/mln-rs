@@ -78,6 +78,14 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
                  every registration, and `queue` is one of those already",
                 "a.rs:75:12: `limiter_handler` holds the fields of `limiter`'s rules beside its own and those of \
                  every registration, and `mode` is one of those already",
+                "a.rs:86:12: `optional_limiter`'s callback is never none, as `limits` stands in for it when a host \
+                 gives no callback",
+                "a.rs:86:12: `optional_limiter` holds the fields of `limiter`'s rules beside its own and those of \
+                 every registration, and `queue` is one of those already",
+                "a.rs:108:8: `a::set_code_picker` takes `code_picking`, whose synchronous callback `code_picker` has \
+                 no rules",
+                "a.rs:112:12: `pickers.picking` holds a registration, which a function takes, or an options type's \
+                 `Option<..>` field without a bit",
             ]),
         ),
         (

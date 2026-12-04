@@ -166,6 +166,23 @@ pub(super) fn resolve(
             ));
         }
     }
+    // A synchronous callback without rules is registered only where a
+    // binding that can't run a host's code on a library thread can leave it
+    // none: an options type's `Option<..>` field.
+    for (at, function) in &functions {
+        for param in &function.params {
+            let TypeRef::Ref(id) = unoptional(&param.ty) else { continue };
+            let Some(TypeKind::Registration { callback, .. }) = kinds.get(id) else { continue };
+            if let Some(TypeKind::Callback { synchronous: true, rules: None, .. }) = kinds.get(callback) {
+                errors.push(format!(
+                    "{at}: `{}` takes `{id}`, whose synchronous callback `{callback}` has no rules for a host that \
+                     can't run its code on a library thread to give instead: name `rules = Type`, or register it \
+                     by an options type's `Option<{id}>` field, which such a host leaves none",
+                    function.id
+                ));
+            }
+        }
+    }
     // A stream yields records of the surface: each call's parameters as one,
     // or the items of a batch callback's one list.
     for (at, def) in &types {
@@ -277,6 +294,16 @@ pub(super) fn resolve(
     Resolved { api, overrides, locations }
 }
 
+/// Whether `ty`, or a type that it holds, is one that `is` picks.
+fn holds(ty: &TypeRef, is: &impl Fn(&TypeRef) -> bool) -> bool {
+    is(ty)
+        || match ty {
+            TypeRef::List(inner) | TypeRef::Optional(inner) | TypeRef::Started(inner) => holds(inner, is),
+            TypeRef::Completion(inner) => inner.as_deref().is_some_and(|inner| holds(inner, is)),
+            _ => false,
+        }
+}
+
 /// The value of an optional type, or the type.
 fn unoptional(ty: &TypeRef) -> &TypeRef {
     match ty {
@@ -345,10 +372,20 @@ impl Check<'_> {
 
     fn type_def(&self, at: &Location, def: &TypeDef, errors: &mut Vec<String>) {
         match &def.kind {
-            TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } => self.fields(at, fields, true, errors),
-            TypeKind::Registration { callback, fields, .. } => {
+            TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } => {
+                self.fields(at, fields, true, errors);
+                self.registration_fields(at, def, fields, errors);
+            }
+            TypeKind::Registration { callback, optional_callback, fields, .. } => {
                 match self.kinds.get(callback) {
                     Some(TypeKind::Callback { rules, .. }) => {
+                        if *optional_callback && let Some(rules) = rules {
+                            errors.push(format!(
+                                "{at}: `{}`'s callback is never none, as `{rules}` stands in for it when a host \
+                                 gives no callback: take a `Box<dyn ..>`",
+                                def.id
+                            ));
+                        }
                         // C flattens the rules into the registration, after
                         // the members that every registration has.
                         let rules = rules.as_ref().and_then(|rules| match self.kinds.get(rules) {
@@ -372,6 +409,7 @@ impl Check<'_> {
                     )),
                 }
                 self.fields(at, fields, false, errors);
+                self.registration_fields(at, def, fields, errors);
             }
             TypeKind::Union { variants, .. } => {
                 for payload in variants.iter().filter_map(|variant| variant.payload.as_ref()) {
@@ -425,7 +463,10 @@ impl Check<'_> {
             self.nested(at, &format!("`{}`", field.name), &field.ty, errors);
             if let (TypeRef::Optional(inner), Bit::None(()) | Bit::Absent) = (&field.ty, field.bit)
                 && let TypeRef::Ref(id) = &**inner
-                && self.kinds.get(id).is_some_and(|kind| !matches!(kind, TypeKind::Object { .. }))
+                && self
+                    .kinds
+                    .get(id)
+                    .is_some_and(|kind| !matches!(kind, TypeKind::Object { .. } | TypeKind::Registration { .. }))
             {
                 let fix = if bits {
                     "give it `#[ffi(bit = n)]`"
@@ -434,6 +475,36 @@ impl Check<'_> {
                 };
                 errors.push(format!("{at}: `{}`: a `{id}` can't hold none itself: {fix}", field.name));
             }
+        }
+    }
+
+    /// Checks where `fields` of a type hold registrations: only an options
+    /// type's `Option<..>` field without a bit does, which a binding that
+    /// can't register the callback leaves none.
+    fn registration_fields(&self, at: &Location, def: &TypeDef, fields: &[Field], errors: &mut Vec<String>) {
+        let options = matches!(def.kind, TypeKind::Options { .. });
+        for field in fields {
+            let fits = match &field.ty {
+                TypeRef::Optional(inner) if self.registration(inner).is_some() => {
+                    options && matches!(field.bit, Bit::None(()) | Bit::Absent)
+                }
+                ty => !holds(ty, &|ty| self.registration(ty).is_some()),
+            };
+            if !fits {
+                errors.push(format!(
+                    "{at}: `{}.{}` holds a registration, which a function takes, or an options type's `Option<..>` \
+                     field without a bit",
+                    def.id, field.name
+                ));
+            }
+        }
+    }
+
+    /// The id of the registration that `ty` names, if any.
+    fn registration<'t>(&self, ty: &'t TypeRef) -> Option<&'t str> {
+        match ty {
+            TypeRef::Ref(id) if matches!(self.kinds.get(id), Some(TypeKind::Registration { .. })) => Some(id),
+            _ => None,
         }
     }
 

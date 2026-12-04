@@ -342,7 +342,24 @@ fn data_items_lower_to_their_kinds() {
             },
             TypeKind::Registration {
                 callback: "log_callback".to_owned(),
+                optional_callback: false,
                 fields: vec![field("platform_severities", r("log_severities"), Bit::Absent)],
+                revoke: None,
+            },
+        ),
+        (
+            ItemKind::Registration,
+            quote!(),
+            parse_quote! {
+                /// A log callback, or none.
+                pub struct LogHandler {
+                    pub callback: Option<Box<dyn LogCallback>>,
+                }
+            },
+            TypeKind::Registration {
+                callback: "log_callback".to_owned(),
+                optional_callback: true,
+                fields: Vec::new(),
                 revoke: None,
             },
         ),
@@ -951,7 +968,7 @@ fn items_that_break_a_rule_are_errors() {
             quote!(),
             parse_quote! { /// R.
             pub struct R { pub a: u32 } },
-            "one `Box<dyn Callback>` field",
+            "one `Box<dyn Callback>` or `Option<Box<dyn Callback>>` field",
         ),
         (
             ItemKind::Registration,

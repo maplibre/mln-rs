@@ -278,9 +278,6 @@ unsafe fn read_request_questioner(
 ) -> Result<(RequestQuestioner, Arc<Registration>), Error> {
     // SAFETY: the caller's contract.
     let questioner = unsafe { abi::read_sized(questioner) }?;
-    let Some(callback) = questioner.callback else {
-        return Err(Error::invalid_argument("request questioner requires a callback"));
-    };
     let registration = Arc::new(
         Registration::new(
             questioner.user_data,
@@ -288,10 +285,27 @@ unsafe fn read_request_questioner(
             questioner.queue,
         )?,
     );
-    let callback = Box::new(CRequestCallback {
-        callback,
-        registration: Arc::clone(&registration),
-    });
+    let callback: Option<Box<dyn RequestCallback>> = if let Some(callback) = questioner
+        .callback
+    {
+        Some(
+            Box::new(CRequestCallback {
+                callback,
+                registration: Arc::clone(&registration),
+            }),
+        )
+    } else {
+        if !questioner.user_data.is_null() || questioner.release_user_data.is_some()
+            || questioner.queue != handles::NULL
+        {
+            return Err(
+                Error::invalid_argument(
+                    "request questioner without a callback carries no user data or queue",
+                ),
+            );
+        }
+        None
+    };
     let questioner = RequestQuestioner { callback };
     Ok((questioner, registration))
 }

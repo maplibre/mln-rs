@@ -595,12 +595,9 @@ impl CallbackArgs {
                  Name)`",
             ));
         }
+        // A synchronous callback without rules is checked against the
+        // fields that register it, across the surface.
         match (&parsed.rules, parsed.synchronous) {
-            (None, true) => Err(syn::Error::new(
-                span,
-                "a synchronous callback names the rule table that hosts which can't run their code on a library \
-                 thread give instead: `rules = Type`, a record or options type that implements the callback",
-            )),
             (Some(rules), false) => {
                 Err(syn::Error::new_spanned(rules, "only a synchronous callback has `rules`: a stream's calls wait"))
             }
@@ -762,7 +759,6 @@ mod tests {
                 CallbackArgs::parse(quote!(stream(capacity = 1, overflow = drop_oldest))).err(),
                 "the record that each queued call becomes",
             ),
-            (CallbackArgs::parse(quote!(synchronous)).err(), "`rules = Type`"),
             (
                 CallbackArgs::parse(quote!(stream(capacity = 1, overflow = drop_oldest, item = M), rules = R)).err(),
                 "only a synchronous callback has `rules`",

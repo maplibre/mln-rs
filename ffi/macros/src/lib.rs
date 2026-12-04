@@ -183,7 +183,9 @@ fn generate(kind: ItemKind, args: TokenStream2, item: &Item) -> TokenStream2 {
             }
         }
         (ItemKind::Registration, Item::Struct(item)) => {
-            let ffi_type = ffi_type(&item.ident, false);
+            // An options type's `Option<Registration>` field is none as a
+            // null pointer to it.
+            let ffi_type = ffi_type(&item.ident, true);
             let checks = assert_types(item.fields.iter().map(|field| field.ty.clone()));
             quote!(#ffi_type #checks)
         }

@@ -126,6 +126,37 @@ impl Runtime {
     pub fn set_header_source(&self, source: HeaderSourcing) -> Result<(), Error> {}
 }
 
+/// Picks a tile's priority, which only a host that can run its code on a
+/// library thread gives.
+#[ffi::callback(synchronous)]
+pub trait PriorityPicker: Send + Sync {
+    /// A tile's URL; the result is its priority.
+    fn priority(&self, url: &str) -> u32;
+}
+
+/// A priority picker, for [`PrefetchOptions::picker`].
+#[ffi::registration]
+pub struct PriorityPicking {
+    pub callback: Box<dyn PriorityPicker>,
+}
+
+/// How a runtime prefetches tiles.
+#[ffi::options]
+#[derive(Default)]
+pub struct PrefetchOptions {
+    /// What picks each tile's priority, or none for the order of requests.
+    pub picker: Option<PriorityPicking>,
+    /// The most tiles to prefetch.
+    #[ffi(bit = 0)]
+    pub limit: Option<u32>,
+}
+
+#[ffi::export]
+impl Runtime {
+    /// Prefetches tiles as [`PrefetchOptions`] say.
+    pub fn prefetch(&self, options: PrefetchOptions) -> Result<(), Error> {}
+}
+
 /// Adds headers to a request before it goes out.
 #[ffi::callback(synchronous, rules = HeaderRules)]
 pub trait HeaderSource: Send + Sync {
@@ -182,10 +213,11 @@ pub struct RequestAsked {
     pub source: Runtime,
 }
 
-/// A runtime's request questioner, for [`Runtime::set_request_callback`].
+/// A runtime's request questioner, for [`Runtime::set_request_callback`],
+/// whose callback is none to stop asking.
 #[ffi::registration]
 pub struct RequestQuestioner {
-    pub callback: Box<dyn RequestCallback>,
+    pub callback: Option<Box<dyn RequestCallback>>,
 }
 
 #[ffi::export]

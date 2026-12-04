@@ -182,6 +182,13 @@ class Runtime:
             host's own code can't.
         """
 
+    def prefetch(self, *, limit: int | None = None) -> None:
+        """Prefetches tiles as :meth:`PrefetchOptions <mln.runtime.Runtime.prefetch>`
+        say.
+
+        :param limit: The most tiles to prefetch.
+        """
+
     def requests(self) -> Stream[RequestAsked]:
         """Asks about each of the runtime's requests.
 

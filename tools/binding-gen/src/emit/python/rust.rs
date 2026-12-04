@@ -38,7 +38,9 @@ use quote::{format_ident, quote};
 
 use super::docs::{self, PACKAGE};
 use super::names;
-use super::plan::{Default, Delivery, ParamPlan, Plan, PyFunction, Returns, Shape, field_default, two_phase};
+use super::plan::{
+    Default, Delivery, ParamPlan, Plan, PyFunction, Returns, Shape, field_default, registers, two_phase,
+};
 use crate::emit::text;
 
 /// The first line of every generated file.
@@ -816,7 +818,13 @@ impl Generator<'_, '_> {
                 ParamPlan::Options { name, def, fields } => {
                     let var = format_ident!("param_{name}");
                     let rust = rust_path(def);
-                    let members = self.fields(function, fields, &mut decodes);
+                    let mut members = self.fields(function, fields, &mut decodes);
+                    if let TypeKind::Options { fields: all, .. } = &def.kind {
+                        for field in all.iter().filter(|field| registers(self.plan.index, &field.ty)) {
+                            let member = ident(&field.name);
+                            members.push(quote!(#member: None));
+                        }
+                    }
                     decodes.push(quote!(let #var = #rust { #(#members),* };));
                     values.push(quote!(#var));
                 }
@@ -851,6 +859,13 @@ impl Generator<'_, '_> {
                             decodes.push(quote!(let #var = #decode?;));
                             quote!(Box::new(#var))
                         }
+                    };
+                    // The binding always gives a callback, to make a stream
+                    // of or to apply its rules.
+                    let boxed = if matches!(def.kind, TypeKind::Registration { optional_callback: true, .. }) {
+                        quote!(Some(#boxed))
+                    } else {
+                        boxed
                     };
                     let callback = format_ident!("{REGISTRATION_CALLBACK}");
                     decodes.push(quote!(let #var = #rust { #callback: #boxed, #(#members),* };));

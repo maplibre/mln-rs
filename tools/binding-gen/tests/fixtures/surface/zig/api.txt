@@ -199,6 +199,16 @@ pub const RequestHandler = struct {
     allowed_hosts: []const []const u8 = &.{},
     pub fn intoC(self: RequestHandler, arena: Allocator) Allocator.Error!c.mln_request_handler;
 };
+pub const PriorityPicker = struct {
+    context: ?*anyopaque,
+    priority: *const fn (context: ?*anyopaque, url: []const u8) u32,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime priority: fn (@TypeOf(context), []const u8) u32, comptime deinit: ?fn (@TypeOf(context)) void) PriorityPicker;
+};
+pub const PriorityPicking = struct {
+    callback: PriorityPicker,
+    pub fn intoC(self: PriorityPicking) Allocator.Error!c.mln_priority_picking;
+};
 pub const RequestHeader = struct {
     name: []const u8,
     value: []const u8,
@@ -216,7 +226,7 @@ pub const RequestCallback = struct {
     pub fn init(context: anytype, comptime ask: fn (@TypeOf(context), []const u8, RequestQuestion, Runtime) void, comptime deinit: ?fn (@TypeOf(context)) void) RequestCallback;
 };
 pub const RequestQuestioner = struct {
-    callback: RequestCallback,
+    callback: ?RequestCallback = null,
     queue: ?DeliveryQueue = null,
     pub fn intoC(self: RequestQuestioner) Allocator.Error!c.mln_request_questioner;
 };
@@ -285,9 +295,11 @@ pub const values = struct {
 // Left out: the model's items that this binding has no form for yet, and why.
 // header_source: the Zig emitter doesn't answer a synchronous callback with a list yet
 // header_sourcing: `header_source` is left out: the Zig emitter doesn't answer a synchronous callback with a list yet
+// prefetch_options: no C form for a `priority_picking` in a field
 // region_batch: the Zig emitter decodes no list of Ref("region")
 // runtime_event_callback: no C form for List(Ref("runtime_event")) in a callback's parameter
 // runtime_event_handler: `runtime_event_callback` is left out: no C form for List(Ref("runtime_event")) in a callback's parameter
 // runtime.get_last_batch: `region_batch` is left out: the Zig emitter decodes no list of Ref("region")
+// runtime.prefetch: `prefetch_options` is left out: no C form for a `priority_picking` in a field
 // runtime.set_event_handler: `runtime_event_handler` is left out: `runtime_event_callback` is left out: no C form for List(Ref("runtime_event")) in a callback's parameter
 // runtime.set_header_source: `header_sourcing` is left out: `header_source` is left out: the Zig emitter doesn't answer a synchronous callback with a list yet

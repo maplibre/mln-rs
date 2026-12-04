@@ -203,16 +203,21 @@ own terms:
   apart differ, as do their handles in a binding. An object that a callback, an
   event or a result names equals the host's own.
 
-A registration (`#[ffi::registration]`) hands a callback to the library. The
-function that takes it owns the callback only once the call succeeds; when it
-fails, it drops the callback without calling it. The library drops a callback
-after its last call, on any thread, a library thread included. C accepts and
-revokes the host's user data in ffi/c, and a managed adapter releases its
-reference to the host's callback and ends its stream when it drops the callback.
-`revoke = f` names the function that revokes the registration, of no parameters:
-a free function of the module, or a method of the object whose method takes it.
-A binding that hides the library's threads calls it when the consumer ends the
-callback's stream, unless the library dropped the callback already.
+A registration (`#[ffi::registration]`) hands a callback to the library:
+`callback: Box<dyn Callback>`, or `Option<Box<dyn Callback>>` for a registration
+that means something without one, which C leaves null and which then carries no
+user data or queue. A function takes a registration, or an options type's
+`Option<Registration>` field without a bit holds one, which Python leaves none
+and C and Zig don't generate yet. The function that takes it owns the callback
+only once the call succeeds; when it fails, it drops the callback without
+calling it. The library drops a callback after its last call, on any thread, a
+library thread included. C accepts and revokes the host's user data in ffi/c,
+and a managed adapter releases its reference to the host's callback and ends its
+stream when it drops the callback. `revoke = f` names the function that revokes
+the registration, of no parameters: a free function of the module, or a method
+of the object whose method takes it. A binding that hides the library's threads
+calls it when the consumer ends the callback's stream, unless the library
+dropped the callback already.
 
 A callback is delivered in one of two ways:
 
@@ -233,10 +238,12 @@ A callback is delivered in one of two ways:
 - A `synchronous` callback runs while the library waits for it, so it names
   `rules = Type`: a record or options type that the surface implements the
   callback for, as a table of rules. A host that can't safely run its code
-  synchronously on a library thread gives the rules in the callback's place. Its
-  result type implements `Default`, the answer when the host's callback fails or
-  can't run. In C the callback returns `mln_status` and writes its result to
-  `out_result`, or adds the items of a list of records to `out_response` with
+  synchronously on a library thread gives the rules in the callback's place. A
+  callback without rules is registered only by an options type's
+  `Option<Registration>` field, which such a host leaves none. Its result type
+  implements `Default`, the answer when the host's callback fails or can't run.
+  In C the callback returns `mln_status` and writes its result to `out_result`,
+  or adds the items of a list of records to `out_response` with
   `mln_<callback>_response_push`. C and Zig flatten the rules' fields into the
   registration, whose callback a host leaves null to give the rules instead.
 

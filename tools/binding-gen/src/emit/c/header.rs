@@ -363,7 +363,7 @@ impl Header<'_> {
                 let declaration = call_like(&format!("typedef {returns} (*{name})"), &params, ";");
                 let _ = writeln!(self.body, "{declaration}\n");
             }
-            TypeKind::Registration { callback, fields, .. } => {
+            TypeKind::Registration { callback, optional_callback, fields, .. } => {
                 let TypeKind::Callback { synchronous, .. } = self.model.ty(callback)?.kind else {
                     return Err(format!("`{}` registers `{callback}`, which is no callback", def.id));
                 };
@@ -377,6 +377,11 @@ impl Header<'_> {
                          stand in for a {callback} and carry no user data. A registration with a callback ignores the \
                          rules."
                     );
+                    doc.body = if doc.body.is_empty() { note } else { format!("{}\n\n{note}", doc.body) };
+                }
+                if *optional_callback {
+                    let carries = if synchronous { "user data" } else { "user data or queue" };
+                    let note = format!("Leave `callback` null for none, which carries no {carries}.");
                     doc.body = if doc.body.is_empty() { note } else { format!("{}\n\n{note}", doc.body) };
                 }
                 self.doc(&doc, "");

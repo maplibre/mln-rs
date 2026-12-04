@@ -1910,7 +1910,7 @@ impl<'a> Generator<'a> {
     /// becomes.
     fn registration(&mut self, id: &str) -> Result<TokenStream, String> {
         let def = self.model.ty(id)?;
-        let TypeKind::Registration { callback: callback_id, fields, .. } = &def.kind else {
+        let TypeKind::Registration { callback: callback_id, optional_callback, fields, .. } = &def.kind else {
             return Err(format!("`{id}` is no registration"));
         };
         let callback_def = self.model.ty(callback_id)?;
@@ -1982,6 +1982,27 @@ impl<'a> Generator<'a> {
                     }
                     #(#rule_checks)*
                     Box::new(#rules_type { #(#rule_values),* })
+                };
+            };
+            (TokenStream::new(), take)
+        } else if *optional_callback {
+            let (carries, queued) = if *synchronous {
+                (format!("{label} without a callback carries no user data"), quote!())
+            } else {
+                let handles = self.krate_module("handles");
+                (
+                    format!("{label} without a callback carries no user data or queue"),
+                    quote!(|| #param.queue != #handles::NULL),
+                )
+            };
+            let take = quote! {
+                let #callback: Option<Box<dyn #callback_trait>> = if let Some(callback) = #param.#callback {
+                    Some(#host_callback)
+                } else {
+                    if !#param.user_data.is_null() || #param.release_user_data.is_some() #queued {
+                        return Err(#error::invalid_argument(#carries));
+                    }
+                    None
                 };
             };
             (TokenStream::new(), take)
@@ -2250,7 +2271,9 @@ impl<'a> Generator<'a> {
         let absent = if let Some(returns) = returns {
             let default = self.default_answer(returns)?;
             quote!(return #default)
-        } else { quote!(return) };
+        } else {
+            quote!(return)
+        };
         let mut arguments = arguments.to_vec();
         let (prepare, answer) = match (returns, out) {
             (Some(TypeRef::List(item)), Some(_)) => {

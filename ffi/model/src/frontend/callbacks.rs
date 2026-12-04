@@ -120,9 +120,9 @@ pub(super) fn registration(cx: &Context<'_>, args: TokenStream, item: &Item, err
     attrs::helpers(&item.attrs, &[], "a registration", errors);
     let doc = type_doc(&item.attrs, &item.ident, errors);
     let callbacks: Vec<_> =
-        item.fields.iter().filter_map(|field| Some((field, types::callback_box(&field.ty)?))).collect();
-    let [(field, callback)] = callbacks.as_slice() else {
-        errors.at(&item.ident, "a registration has one `Box<dyn Callback>` field");
+        item.fields.iter().filter_map(|field| Some((field, types::registration_callback(&field.ty)?))).collect();
+    let [(field, (callback, optional_callback))] = callbacks.as_slice() else {
+        errors.at(&item.ident, "a registration has one `Box<dyn Callback>` or `Option<Box<dyn Callback>>` field");
         return None;
     };
     if field.ident.as_ref().is_none_or(|ident| ident != REGISTRATION_CALLBACK) {
@@ -137,6 +137,11 @@ pub(super) fn registration(cx: &Context<'_>, args: TokenStream, item: &Item, err
             _ => String::new(),
         }
     });
-    let kind = TypeKind::Registration { callback: snake(&callback.to_string()), fields, revoke };
+    let kind = TypeKind::Registration {
+        callback: snake(&callback.to_string()),
+        optional_callback: *optional_callback,
+        fields,
+        revoke,
+    };
     Some(counted(cx.type_def(&item.ident, doc, kind), counts))
 }

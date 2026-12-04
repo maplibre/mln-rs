@@ -301,6 +301,7 @@ impl<'a> Plan<'a> {
                 Some((def, TypeKind::Options { fields, .. })) => {
                     let fields = fields
                         .iter()
+                        .filter(|field| !registers(index, &field.ty))
                         .map(|field| {
                             keyword.push(field_arg(index, field));
                             (field, Slot::Keyword(keyword.len() - 1))
@@ -624,4 +625,13 @@ enum PendingParam<'a> {
 enum PendingDelivery<'a> {
     Stream(&'a Stream),
     Rules { def: &'a TypeDef, slot: Slot },
+}
+
+/// Whether `ty` is an options field's `Option<Registration>`, which the
+/// binding leaves none: a Python callback can't run on a library thread
+/// while the library waits for it, and a registration in options has no
+/// stream to return.
+pub(crate) fn registers(index: &Index<'_>, ty: &TypeRef) -> bool {
+    matches!(ty, TypeRef::Optional(inner) if matches!(&**inner, TypeRef::Ref(id)
+        if matches!(index.ty(id).map(|def| &def.kind), Ok(TypeKind::Registration { .. }))))
 }

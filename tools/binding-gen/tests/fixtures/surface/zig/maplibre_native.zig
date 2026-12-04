@@ -657,6 +657,74 @@ pub const RequestHandler = struct {
     }
 };
 
+/// Picks a tile's priority, which only a host that can run its code on a
+/// library thread gives.
+///
+/// `url` is valid only until the callback returns.
+///
+/// The library waits for the callback to return.
+///
+/// C: `mln_priority_picker`
+pub const PriorityPicker = struct {
+    context: ?*anyopaque,
+    /// A tile's URL; the result is its priority.
+    priority: *const fn (context: ?*anyopaque, url: []const u8) u32,
+    /// Runs once, after the library's last call, or when the function that
+    /// takes the callback fails.
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+
+    /// The callback that calls `priority` with `context` and, once last,
+    /// `deinit(context)`.
+    pub fn init(
+        context: anytype,
+        comptime priority: fn (@TypeOf(context), []const u8) u32,
+        comptime deinit: ?fn (@TypeOf(context)) void,
+    ) PriorityPicker {
+        const Context = @TypeOf(context);
+        const Erased = struct {
+            fn erasedCall(ptr: ?*anyopaque, url: []const u8) u32 {
+                return priority(support.unerase(Context, ptr), url);
+            }
+
+            fn erasedDeinit(ptr: ?*anyopaque) void {
+                if (deinit) |function| function(support.unerase(Context, ptr));
+            }
+        };
+        return .{
+            .context = support.erase(context),
+            .priority = Erased.erasedCall,
+            .deinit = if (deinit == null) null else Erased.erasedDeinit,
+        };
+    }
+
+    fn trampoline(user_data: ?*anyopaque, url: c.mln_buffer_view, out_result: [*c]u32) callconv(.c) c.mln_status {
+        const self = support.callback(PriorityPicker, user_data);
+        out_result.* = self.priority(self.context, support.slice(url));
+        return c.MLN_STATUS_OK;
+    }
+};
+
+/// A priority picker, for `PrefetchOptions.picker`.
+///
+/// C: `mln_priority_picking`
+pub const PriorityPicking = struct {
+    /// The callback that the library calls.
+    callback: PriorityPicker,
+
+    /// Moves the registration into a C registration for a call. Its user data,
+    /// in memory of `std.heap.c_allocator`'s, owns the callback from then on:
+    /// the C API releases it, or the caller with `support.releaseUserData`
+    /// when the function that takes it fails.
+    pub fn intoC(self: PriorityPicking) Allocator.Error!c.mln_priority_picking {
+        var raw = std.mem.zeroes(c.mln_priority_picking);
+        raw.size = @sizeOf(c.mln_priority_picking);
+        raw.callback = PriorityPicker.trampoline;
+        raw.user_data = try support.userData(self.callback);
+        raw.release_user_data = support.releaseUserData;
+        return raw;
+    }
+};
+
 /// A header of a request.
 ///
 /// C: `mln_request_header`
@@ -740,12 +808,13 @@ pub const RequestCallback = struct {
     }
 };
 
-/// A runtime's request questioner, for `Runtime.setRequestCallback()`.
+/// A runtime's request questioner, for `Runtime.setRequestCallback()`, whose
+/// callback is none to stop asking.
 ///
 /// C: `mln_request_questioner`
 pub const RequestQuestioner = struct {
-    /// The callback that the library calls.
-    callback: RequestCallback,
+    /// The callback that the library calls, or null for none.
+    callback: ?RequestCallback = null,
     /// The queue whose dispatch runs the callback and its `deinit`, or null to
     /// run them on the library's threads.
     queue: ?DeliveryQueue = null,
@@ -757,10 +826,12 @@ pub const RequestQuestioner = struct {
     pub fn intoC(self: RequestQuestioner) Allocator.Error!c.mln_request_questioner {
         var raw = std.mem.zeroes(c.mln_request_questioner);
         raw.size = @sizeOf(c.mln_request_questioner);
-        raw.callback = RequestCallback.trampoline;
-        raw.user_data = try support.userData(self.callback);
-        raw.release_user_data = support.releaseUserData;
-        raw.queue = DeliveryQueue.handleOf(self.queue);
+        if (self.callback) |callback| {
+            raw.callback = RequestCallback.trampoline;
+            raw.user_data = try support.userData(callback);
+            raw.release_user_data = support.releaseUserData;
+            raw.queue = DeliveryQueue.handleOf(self.queue);
+        }
         return raw;
     }
 };

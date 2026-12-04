@@ -1,5 +1,0 @@
-error: a synchronous callback names the rule table that hosts which can't run their code on a library thread give instead: `rules = Type`, a record or options type that implements the callback
-  --> tests/ui/fail/synchronous_without_rules.rs:11:17
-   |
-11 | #[ffi::callback(synchronous)]
-   |                 ^^^^^^^^^^^
