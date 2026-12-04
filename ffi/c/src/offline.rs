@@ -1,7 +1,7 @@
 //! `map.h`'s offline regions: the regions in a runtime's cache database,
 //! their downloads, and the events that a download reports.
 
-use ::mln_runtime::{EventMask, Offline};
+use ::mln_runtime::Offline;
 use mln_engine::storage::chrono::Timestamp;
 use mln_engine::storage::offline::{
     OfflineGeometryRegionDefinition, OfflineRegion, OfflineRegionDefinition, OfflineRegionDownloadState,
@@ -449,8 +449,8 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_offline_region_observed(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        let events =
-            EventMask::from_bits(events).ok_or_else(|| Error::invalid_argument("event mask contains unknown bits"))?;
+        let events = crate::events::event_mask(events)
+            .ok_or_else(|| Error::invalid_argument("event mask contains unknown bits"))?;
         // SAFETY: the caller's contract.
         unsafe { operation(runtime, completion, |offline| offline.set_region_observed(region_id, events), |()| ()) }
     })

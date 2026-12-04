@@ -65,35 +65,33 @@ impl RuntimeEventKind {
     }
 }
 
-/// The type of an event. The values are the C API's
-/// `mln_runtime_event_type`.
+/// The type of an event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[repr(u32)]
 pub enum EventType {
-    MapCameraWillChange = 1,
-    MapCameraIsChanging = 2,
-    MapCameraDidChange = 3,
-    MapStyleLoaded = 4,
-    MapLoadingStarted = 5,
-    MapLoadingFinished = 6,
-    MapLoadingFailed = 7,
-    MapIdle = 8,
-    MapRenderError = 9,
-    MapRenderFrameStarted = 10,
-    MapRenderFrameFinished = 11,
-    MapRenderMapStarted = 12,
-    MapRenderMapFinished = 13,
-    MapStyleImageMissing = 14,
-    MapTileAction = 15,
-    MapSourceChanged = 16,
-    OfflineRegionStatusChanged = 17,
-    OfflineRegionResponseError = 18,
-    MapGlyphsRequested = 19,
-    MapGlyphsLoaded = 20,
-    MapGlyphsError = 21,
-    MapSpriteRequested = 22,
-    MapSpriteLoaded = 23,
-    MapSpriteError = 24,
+    MapCameraWillChange,
+    MapCameraIsChanging,
+    MapCameraDidChange,
+    MapStyleLoaded,
+    MapLoadingStarted,
+    MapLoadingFinished,
+    MapLoadingFailed,
+    MapIdle,
+    MapRenderError,
+    MapRenderFrameStarted,
+    MapRenderFrameFinished,
+    MapRenderMapStarted,
+    MapRenderMapFinished,
+    MapStyleImageMissing,
+    MapTileAction,
+    MapSourceChanged,
+    OfflineRegionStatusChanged,
+    OfflineRegionResponseError,
+    MapGlyphsRequested,
+    MapGlyphsLoaded,
+    MapGlyphsError,
+    MapSpriteRequested,
+    MapSpriteLoaded,
+    MapSpriteError,
 }
 
 fn map_event_type(event: &MapEvent) -> EventType {
@@ -123,8 +121,7 @@ fn map_event_type(event: &MapEvent) -> EventType {
     }
 }
 
-/// A set of event types. The bits are the C API's
-/// `mln_runtime_event_flag`: `1 << type` for each type.
+/// A set of event types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct EventMask(u64);
 
@@ -165,13 +162,11 @@ impl EventMask {
     pub const ALL: EventMask = EventMask(Self::ALL_MAP_EVENTS.0 | Self::ALL_RUNTIME_EVENTS.0);
 
     /// The mask with these bits, or `None` when a bit names no event type.
-    #[must_use]
-    pub const fn from_bits(bits: u64) -> Option<EventMask> {
+    pub(crate) const fn from_bits(bits: u64) -> Option<EventMask> {
         if bits & !Self::ALL.0 == 0 { Some(EventMask(bits)) } else { None }
     }
 
-    #[must_use]
-    pub const fn bits(self) -> u64 {
+    pub(crate) const fn bits(self) -> u64 {
         self.0
     }
 
@@ -233,13 +228,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_masks_have_the_c_apis_bits() {
-        assert_eq!(1 << 1, EventMask::from(EventType::MapCameraWillChange).bits());
-        assert_eq!(0x01FF_FFFE, EventMask::ALL.bits());
-        assert_eq!(0b11 << 17, EventMask::ALL_RUNTIME_EVENTS.bits());
-        assert_eq!(None, EventMask::from_bits(1));
-        assert_eq!(None, EventMask::from_bits(1 << 25));
+    fn a_mask_from_bits_holds_only_event_types() {
+        assert_eq!(None, EventMask::from_bits(!EventMask::ALL.bits()));
         assert_eq!(Some(EventMask::ALL), EventMask::from_bits(EventMask::ALL.bits()));
+        assert_eq!(EventMask::ALL, EventMask::ALL_MAP_EVENTS | EventMask::ALL_RUNTIME_EVENTS);
+        assert!(!EventMask::ALL_MAP_EVENTS.contains(EventType::OfflineRegionStatusChanged));
     }
 
     #[test]

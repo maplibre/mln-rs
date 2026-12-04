@@ -890,9 +890,8 @@ impl Device {
 
     /// Whether an abandon keeps a session's graphics objects on the device
     /// until the process exits, which only a detach frees: OpenGL's and
-    /// WebGPU's, as the C API promises, since only the session's own thread
-    /// may destroy them, and the host's graphics objects behind them may be
-    /// going away.
+    /// WebGPU's, since only the session's own thread may destroy them, and
+    /// the host's graphics objects behind them may be going away.
     pub(crate) fn abandon_keeps_graphics(&self) -> bool {
         match *self {
             #[cfg(feature = "webgpu")]

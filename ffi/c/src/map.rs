@@ -26,7 +26,7 @@ use crate::generated::types::{
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::runtime::{self, MapHandles};
-use crate::{abi, buffer, geo, parse_thread, projection};
+use crate::{abi, buffer, events, geo, parse_thread, projection};
 
 pub(crate) struct MapObject {
     pub(crate) map: ::mln_runtime::Map,
@@ -135,7 +135,7 @@ unsafe fn map_options(options: *const mln_map_options) -> Result<(MapOptions, f6
     let fields = abi::Fields::new(options.fields, KNOWN_MAP_OPTION_FIELDS, "mln_map_options.fields")?;
     let event_mask = match fields.get(MLN_MAP_OPTION_EVENT_MASK, options.event_mask) {
         None => EventMask::ALL,
-        Some(bits) => EventMask::from_bits(bits)
+        Some(flags) => events::event_mask(flags)
             .ok_or_else(|| Error::invalid_argument("mln_map_options.event_mask contains unknown bits"))?,
     };
     let extent = options.initial_extent;
@@ -366,7 +366,7 @@ pub(crate) unsafe extern "C" fn mln_map_get_snapshot(
     export!(out_diagnostic, non_null(out_snapshot), {
         let object = resolve(map)?;
         let snapshot = object.map.snapshot()?;
-        let mut snapshot = from_snapshot(&snapshot, object.map.event_mask().bits());
+        let mut snapshot = from_snapshot(&snapshot, events::event_flags(object.map.event_mask()));
         snapshot.view.extent.scale_factor = exact_scale_factor(object.scale_factor, object.map.scale_factor());
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_snapshot, &snapshot) }
@@ -457,7 +457,7 @@ pub(crate) unsafe extern "C" fn mln_map_set_event_mask(
 ) -> mln_status {
     export!(out_diagnostic, {
         let mask =
-            EventMask::from_bits(mask).ok_or_else(|| Error::invalid_argument("event mask contains unknown bits"))?;
+            events::event_mask(mask).ok_or_else(|| Error::invalid_argument("event mask contains unknown bits"))?;
         // SAFETY: the caller's contract.
         unsafe { command(map, completion, |map| map.set_event_mask(mask)) }
     })
