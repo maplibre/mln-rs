@@ -1,0 +1,217 @@
+{
+  "format": 1,
+  "epoch": 0,
+  "modules": [
+    {
+      "name": "logging",
+      "doc": {
+        "summary": "Log messages from the library."
+      }
+    },
+    {
+      "name": "map",
+      "doc": {
+        "summary": "Maps, the types that describe their camera and view, and offline regions."
+      }
+    },
+    {
+      "name": "runtime",
+      "doc": {
+        "summary": "Create runtimes, control how they load and cache resources, and receive their events."
+      }
+    }
+  ],
+  "types": [
+    {
+      "id": "log_severity",
+      "module": "logging",
+      "rust": "logging::LogSeverity",
+      "doc": {
+        "summary": "The severity of a log message."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "info",
+          "value": 1
+        },
+        {
+          "name": "warning",
+          "value": 2
+        },
+        {
+          "name": "error",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "log_severities",
+      "module": "logging",
+      "rust": "logging::LogSeverities",
+      "doc": {
+        "summary": "A set of log severities."
+      },
+      "kind": "flags",
+      "of": "log_severity",
+      "offset": 0,
+      "constants": [
+        {
+          "name": "default",
+          "values": [
+            "info",
+            "warning"
+          ],
+          "doc": {
+            "summary": "Info and warning: the severities logged on a background thread until a host selects others."
+          }
+        },
+        {
+          "name": "all",
+          "values": [
+            "info",
+            "warning",
+            "error"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "log_event",
+      "module": "logging",
+      "rust": "logging::LogEvent",
+      "doc": {
+        "summary": "The part of the library that logged a message."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "general",
+          "value": 0
+        },
+        {
+          "name": "setup",
+          "value": 1
+        },
+        {
+          "name": "parse_style",
+          "value": 3
+        },
+        {
+          "name": "parse_tile",
+          "value": 4
+        },
+        {
+          "name": "render",
+          "value": 5
+        },
+        {
+          "name": "style",
+          "value": 6
+        },
+        {
+          "name": "database",
+          "value": 7
+        },
+        {
+          "name": "http_request",
+          "value": 8
+        },
+        {
+          "name": "sprite",
+          "value": 9
+        },
+        {
+          "name": "image",
+          "value": 10
+        },
+        {
+          "name": "graphics_backend",
+          "value": 11
+        },
+        {
+          "name": "crash",
+          "value": 14
+        },
+        {
+          "name": "glyph",
+          "value": 15
+        },
+        {
+          "name": "timing",
+          "value": 16
+        }
+      ]
+    },
+    {
+      "id": "logical_size",
+      "module": "map",
+      "rust": "map::LogicalSize",
+      "remote": "mln_style::size::Size",
+      "doc": {
+        "summary": "A size in logical pixels, which the map's scale factor turns into pixels."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "height",
+          "type": {
+            "prim": "u32"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cache_database_operation",
+      "module": "runtime",
+      "rust": "runtime::CacheDatabaseOperation",
+      "remote": "mln_runtime::CacheDatabaseOperation",
+      "doc": {
+        "summary": "A maintenance action on a runtime's cache database.",
+        "body": "The cache database is the file that mln_runtime_options.cache_path names. It\nholds the ambient cache, meaning the resources that maps loaded, and the\noffline regions."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "clear",
+          "value": 1,
+          "doc": {
+            "summary": "Deletes the ambient cache's resources and frees the space they used. Offline regions keep their resources."
+          }
+        },
+        {
+          "name": "invalidate",
+          "value": 2,
+          "doc": {
+            "summary": "Keeps the ambient cache's resources, but makes them stale: maps check each one with the server when they next use it, and show it meanwhile unless the server requires checking it first. Offline regions keep their resources as they are."
+          }
+        },
+        {
+          "name": "pack",
+          "value": 3,
+          "doc": {
+            "summary": "Compacts the whole database file to free the disk space that it no longer uses."
+          }
+        },
+        {
+          "name": "reset",
+          "value": 4,
+          "doc": {
+            "summary": "Deletes the whole database, offline regions included, and starts an empty one."
+          }
+        }
+      ]
+    }
+  ],
+  "functions": []
+}

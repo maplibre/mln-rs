@@ -16,6 +16,7 @@ members = [
   "tools/bench/workload",
   "tools/bench-snapshot",
   "tools/binary-size",
+  "tools/binding-gen",
   "tools/c-abi-gen",
   "tools/c-abi-test",
   "tools/expression-test",

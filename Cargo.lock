@@ -2659,6 +2659,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-binding-gen"
+version = "0.0.23"
+dependencies = [
+ "mln-rs-ffi-model",
+ "proc-macro2",
+ "serde_json",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "mln-rs-builtins"
 version = "0.0.23"
 dependencies = [

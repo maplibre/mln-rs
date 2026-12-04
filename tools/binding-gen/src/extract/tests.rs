@@ -1,0 +1,67 @@
+use super::*;
+
+fn fixtures() -> PathBuf {
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("tests/fixtures")
+}
+
+/// What extracting a fixture gives.
+enum Expect {
+    /// The model in the fixture's `expected.json`.
+    Model,
+    /// These errors, each found in one line of the output.
+    Errors(&'static [&'static str]),
+}
+
+#[test]
+fn fixture_surfaces_extract_to_their_models_or_errors() {
+    let cases = [
+        ("surface", Expect::Model),
+        (
+            "broken_items",
+            Expect::Errors(&[
+                "items.rs:3:16: the binding surface names items by their own names",
+                "items.rs:9:5: each value has an explicit discriminant",
+                "items.rs:15:15: an `Option` field has `#[ffi(bit = n)]` unless its type can hold none itself",
+                "items.rs:19:12: an item of the binding surface has a doc comment",
+            ]),
+        ),
+        (
+            "broken_references",
+            Expect::Errors(&[
+                "mod.rs:1:1: the surface's `mod.rs` declares its epoch",
+                "b.rs:5:12: `Thing` names two items: names are flat across the binding surface",
+                "a.rs:11:12: `missing` isn't a type of the binding surface",
+                "a.rs:17:12: a flags type is a set of an enumeration's values, and `point` is no enumeration",
+                "a.rs:28:12: constant `all` names `debug`, which `severity` doesn't have",
+                "a.rs:32:8: `move_point` takes or returns `point` itself, so the record is `#[ffi::record(sized)]`",
+                "a.rs:36:12: `point`: a `point` can't hold none itself: give it `#[ffi(bit = n)]`",
+                "a.rs:11:12: the intra-doc link `Nowhere` names no item of the binding surface",
+            ]),
+        ),
+    ];
+    for (fixture, expect) in cases {
+        let dir = fixtures().join(fixture);
+        let extracted = extract(&dir, &dir);
+        match expect {
+            Expect::Model => {
+                let api = extracted.unwrap_or_else(|errors| panic!("{fixture}:\n{errors}"));
+                let expected = std::fs::read_to_string(dir.join("expected.json")).unwrap();
+                assert_eq!(crate::api_json(&api), expected, "{fixture}: the model differs from expected.json");
+            }
+            Expect::Errors(messages) => {
+                let errors = match extracted {
+                    Ok(api) => panic!("{fixture} extracted: {api:?}"),
+                    Err(errors) => errors.0,
+                };
+                for message in messages {
+                    assert!(
+                        errors.iter().any(|error| error.contains(message)),
+                        "{fixture}: no error has `{message}`:\n{}",
+                        errors.join("\n")
+                    );
+                }
+                assert_eq!(errors.len(), messages.len(), "{fixture}:\n{}", errors.join("\n"));
+            }
+        }
+    }
+}

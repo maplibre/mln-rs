@@ -1,0 +1,386 @@
+{
+  "format": 1,
+  "epoch": 0,
+  "modules": [
+    {
+      "name": "logging",
+      "doc": {
+        "summary": "Log messages from the library."
+      }
+    },
+    {
+      "name": "runtime",
+      "doc": {
+        "summary": "Runtimes."
+      }
+    }
+  ],
+  "types": [
+    {
+      "id": "log_severity",
+      "module": "logging",
+      "rust": "logging::LogSeverity",
+      "doc": {
+        "summary": "The severity of a log message."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "info",
+          "value": 1
+        },
+        {
+          "name": "warning",
+          "value": 2
+        },
+        {
+          "name": "error",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "log_severities",
+      "module": "logging",
+      "rust": "logging::LogSeverities",
+      "doc": {
+        "summary": "A set of [[log_severity]] values."
+      },
+      "kind": "flags",
+      "of": "log_severity",
+      "offset": 0,
+      "constants": [
+        {
+          "name": "default",
+          "values": [
+            "info",
+            "warning"
+          ],
+          "doc": {
+            "summary": "The severities that [[log_set_callback]] logs on a background thread."
+          }
+        },
+        {
+          "name": "all",
+          "values": [
+            "info",
+            "warning",
+            "error"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "log_callback",
+      "module": "logging",
+      "rust": "logging::LogCallback",
+      "doc": {
+        "summary": "Receives a log message.",
+        "sections": {
+          "threads": "Runs on the thread that logged the message.",
+          "lifetimes": "`message` stays valid until the callback returns."
+        }
+      },
+      "kind": "callback",
+      "method": "log",
+      "params": [
+        {
+          "name": "severity",
+          "type": {
+            "ref": "log_severity"
+          }
+        },
+        {
+          "name": "code",
+          "type": {
+            "prim": "i64"
+          }
+        },
+        {
+          "name": "message",
+          "type": "string"
+        }
+      ],
+      "reentrant": false,
+      "synchronous": false,
+      "stream": {
+        "capacity": 1024,
+        "overflow": "drop_oldest"
+      }
+    },
+    {
+      "id": "log_handler",
+      "module": "logging",
+      "rust": "logging::LogHandler",
+      "doc": {
+        "summary": "A log callback, for [[log_set_callback]]."
+      },
+      "kind": "registration",
+      "callback": "log_callback",
+      "fields": [
+        {
+          "name": "platform_severities",
+          "type": {
+            "ref": "log_severities"
+          },
+          "doc": {
+            "summary": "The severities that also go to the platform's log; none sends [[log_severities.all]] nowhere else."
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime_info",
+      "module": "runtime",
+      "rust": "runtime::RuntimeInfo",
+      "doc": {
+        "summary": "What a runtime reports about itself."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "map_count",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "cache_path",
+          "type": {
+            "optional": "string"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cache_database_operation",
+      "module": "runtime",
+      "rust": "runtime::CacheDatabaseOperation",
+      "remote": "mln_runtime::CacheDatabaseOperation",
+      "doc": {
+        "summary": "A maintenance action on a runtime's cache database."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "clear",
+          "value": 1,
+          "doc": {
+            "summary": "Deletes the ambient cache."
+          }
+        },
+        {
+          "name": "reset",
+          "value": 4
+        }
+      ]
+    },
+    {
+      "id": "registry",
+      "module": "runtime",
+      "rust": "runtime::Registry",
+      "doc": {
+        "summary": "A registry of plugins."
+      },
+      "kind": "object",
+      "phases": "one"
+    },
+    {
+      "id": "runtime",
+      "module": "runtime",
+      "rust": "runtime::Runtime",
+      "doc": {
+        "summary": "A runtime, which owns maps and their resources."
+      },
+      "kind": "object",
+      "phases": "two"
+    },
+    {
+      "id": "runtime_options",
+      "module": "runtime",
+      "rust": "runtime::RuntimeOptions",
+      "doc": {
+        "summary": "The settings of a new runtime."
+      },
+      "kind": "options",
+      "fields": [
+        {
+          "name": "cache_path",
+          "type": {
+            "optional": "string"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "The cache database's path, or none for no cache."
+          }
+        },
+        {
+          "name": "registry",
+          "type": {
+            "optional": {
+              "ref": "registry"
+            }
+          },
+          "bit": null
+        },
+        {
+          "name": "maximum_cache_size",
+          "type": {
+            "optional": {
+              "prim": "u64"
+            }
+          },
+          "bit": 0
+        },
+        {
+          "name": "tags",
+          "type": {
+            "list": "string"
+          },
+          "bit": null
+        }
+      ]
+    }
+  ],
+  "functions": [
+    {
+      "id": "log_set_callback",
+      "name": "log_set_callback",
+      "module": "logging",
+      "rust": "logging::set_callback",
+      "role": "free",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "handler",
+          "type": {
+            "ref": "log_handler"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `handler`'s severities name unknown bits."
+        }
+      ],
+      "doc": {
+        "summary": "Sends log messages to a callback."
+      }
+    },
+    {
+      "id": "runtime.new",
+      "name": "new",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::new",
+      "role": "constructor",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "runtime_options"
+          }
+        }
+      ],
+      "result": {
+        "ref": "runtime"
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Creates a runtime."
+      }
+    },
+    {
+      "id": "runtime.release",
+      "name": "release",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::release",
+      "role": "release",
+      "execution": "lifecycle",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime still has maps."
+        }
+      ],
+      "doc": {
+        "summary": "Releases the runtime once its maps are gone."
+      }
+    },
+    {
+      "id": "runtime.dispose",
+      "name": "dispose",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::dispose",
+      "role": "dispose",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Releases the runtime in the background."
+      }
+    },
+    {
+      "id": "runtime.run_cache_database_operation",
+      "name": "run_cache_database_operation",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::run_cache_database_operation",
+      "role": "method",
+      "execution": "operation",
+      "params": [
+        {
+          "name": "operation",
+          "type": {
+            "ref": "cache_database_operation"
+          }
+        }
+      ],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "completion_errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when the runtime has no [[runtime_options.cache_path]]."
+        }
+      ],
+      "doc": {
+        "summary": "Runs a [[cache_database_operation]] on the runtime's database."
+      }
+    },
+    {
+      "id": "runtime.get_info",
+      "name": "get_info",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::get_info",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "runtime_info"
+      },
+      "fallible": false,
+      "doc": {
+        "summary": "Reads the runtime's [[runtime_info|info]]; see [[runtime.dispose]]."
+      }
+    }
+  ]
+}
