@@ -281,7 +281,7 @@ impl PyRuntime {
     /// Releases the runtime in the background.
     #[pyo3(signature = ())]
     fn dispose(&self, py: Python<'_>) -> PyResult<()> {
-        let object = self.0.get(py)?;
+        let Some(object) = self.0.live() else { return Ok(()) };
         runtime::call(py, move || object.dispose())?;
         self.0.release();
         Ok(())

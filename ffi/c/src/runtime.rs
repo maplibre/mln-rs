@@ -57,7 +57,9 @@ pub(crate) fn resolve(runtime: mln_runtime) -> Result<Arc<RuntimeObject>, Error>
 
 /// Releases `runtime` without waiting, as `mln_runtime_dispose()` does.
 pub(crate) fn dispose(runtime: mln_runtime) -> Result<(), Error> {
-    handles::take::<Runtime>(runtime)?.dispose()?;
+    if let Some(object) = handles::retire::<Runtime>(runtime)? {
+        object.dispose()?;
+    }
     Ok(())
 }
 

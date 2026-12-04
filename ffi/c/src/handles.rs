@@ -194,6 +194,16 @@ impl<T> HandleTable<T> {
         Ok(object)
     }
 
+    /// Retires `handle` as [`remove`](Self::remove) does, or returns `None`
+    /// when the handle was retired before.
+    pub(crate) fn retire(&self, handle: u64) -> Result<Option<Arc<T>>, Error> {
+        match self.remove(handle) {
+            Ok(object) => Ok(Some(object)),
+            Err(_) if self.slots.lock().issued(self.kind, handle) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Keeps `memory`, which the latest result of `function` on `handle`
     /// lends, in place of what its result lent before, which it frees.
     #[cfg_attr(
@@ -234,10 +244,7 @@ impl<T> HandleTable<T> {
                 kind.name(),
             ));
         }
-        let generation = generation_of(handle);
-        let issued =
-            table.slots.get(index_of(handle)).is_some_and(|slot| generation != 0 && generation < slot.generation);
-        if issued {
+        if table.issued(self.kind, handle) {
             // The handle once named a live object, so the call is out of order
             // with that object's life rather than a bad argument.
             Error::new(
@@ -251,6 +258,14 @@ impl<T> HandleTable<T> {
 }
 
 impl<T> Slots<T> {
+    /// Whether `handle` once named an object of the table, which it has
+    /// retired since.
+    fn issued(&self, kind: HandleKind, handle: u64) -> bool {
+        let generation = generation_of(handle);
+        HandleKind::of(handle) == Some(kind)
+            && self.slots.get(index_of(handle)).is_some_and(|slot| generation != 0 && generation < slot.generation)
+    }
+
     fn live(&self, kind: HandleKind, handle: u64) -> Option<&Arc<T>> {
         if HandleKind::of(handle) != Some(kind) {
             return None;
@@ -309,6 +324,14 @@ pub(crate) fn remove<T: CObject>(handle: u64) -> Result<Arc<T::Entry>, Error> {
     T::table().remove(handle)
 }
 
+/// Retires `handle` and returns the object it named, or `None` when the
+/// handle was retired before, as a dispose that may follow a release or
+/// another dispose wants. A null handle, or one that names no object of the
+/// kind and never did, is still an error.
+pub(crate) fn retire<T: CObject>(handle: u64) -> Result<Option<T>, Error> {
+    Ok(T::table().retire(handle)?.map(|entry| T::object(&entry)))
+}
+
 /// Keeps `memory`, which the result of `function` lends to the caller of
 /// `handle`, until the next call of `function` on `handle` or until `handle`
 /// is retired, as the header promises.
@@ -321,6 +344,10 @@ pub(crate) fn lend_result<T: CObject>(handle: u64, function: &'static str, memor
 }
 
 /// Retires `handle` and returns the object it named.
+#[expect(
+    dead_code,
+    reason = "the exports of functions that consume an object call it, and none of the surface does yet"
+)]
 pub(crate) fn take<T: CObject>(handle: u64) -> Result<T, Error> {
     remove::<T>(handle).map(|entry| T::object(&entry))
 }
@@ -374,6 +401,17 @@ mod tests {
         let ahead = table.get(second + 1).unwrap_err();
         assert_eq!(ahead.status(), MLN_STATUS_INVALID_ARGUMENT);
         assert!(ahead.message().contains("never created"), "{ahead}");
+    }
+
+    #[test]
+    fn retiring_a_retired_handle_finds_nothing_and_a_bad_one_fails() {
+        let table = HandleTable::new(HandleKind::Map);
+        let handle = table.insert(Arc::new(1)).unwrap();
+        assert_eq!(table.retire(handle).unwrap().as_deref(), Some(&1));
+        assert!(table.retire(handle).unwrap().is_none());
+        for bad in [NULL, handle + 1, encode(HandleKind::Runtime, 0, 1)] {
+            assert_eq!(table.retire(bad).unwrap_err().status(), MLN_STATUS_INVALID_ARGUMENT, "{bad:#x}");
+        }
     }
 
     #[test]

@@ -659,6 +659,10 @@ impl Generator<'_, '_> {
         let doc = doc_lines_attrs(&docs::function(self.plan, function, DOC_WIDTH));
         let signature = signature(function);
         let receiver = match function.shape {
+            // A teardown of an object that a call retired already does nothing.
+            Shape::Method if function.model.role == Role::Dispose => Some(quote! {
+                let Some(object) = self.0.live() else { return Ok(()) };
+            }),
             Shape::Method => {
                 let method = if function.model.consumes { quote!(take) } else { quote!(get) };
                 Some(quote!(let object = self.0.#method(py)?;))

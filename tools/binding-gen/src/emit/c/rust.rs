@@ -53,7 +53,7 @@
 //! A two-phase object's release retires the handle once the object's release
 //! succeeds, and its table entry lives until the completion runs. Its
 //! dispose retires the handle first, so the handle is gone even when the
-//! object's dispose fails. The exports name the
+//! object's dispose fails, and succeeds on a handle retired already. The exports name the
 //! header's types as tools/c-abi-gen generates them, and each item of the
 //! surface by its path, so rustc checks both.
 //!
@@ -756,7 +756,8 @@ impl<'a> Generator<'a> {
     }
 
     /// The body of a two-phase object's dispose, which retires the handle
-    /// whether or not the object's dispose succeeds.
+    /// whether or not the object's dispose succeeds, and succeeds on a handle
+    /// that was retired already.
     fn dispose(&mut self, function: &Function) -> Result<Vec<TokenStream>, String> {
         let Some(owner) = &function.owner else { return Err(format!("`{}`: a dispose has no owner", function.id)) };
         let owner = self.model.ty(owner)?;
@@ -764,7 +765,13 @@ impl<'a> Generator<'a> {
         let handles = self.krate_module("handles");
         let handle = format_ident!("{}", receiver(owner)?);
         let method = format_ident!("{}", function.name);
-        Ok(vec![quote!(#handles::take::<#ty>(#handle)?.#method()?;)])
+        let comment = self.comment("A handle that a release or dispose retired already leaves nothing to do.");
+        Ok(vec![quote! {
+            #comment
+            if let Some(object) = #handles::retire::<#ty>(#handle)? {
+                object.#method()?;
+            }
+        }])
     }
 
     /// The checks of a function's output pointers, which run first, and the

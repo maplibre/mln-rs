@@ -229,12 +229,13 @@ test "a completion runs in its queue's dispatch, then its deinit" {
     try testing.expect(loop.wakes.load(.monotonic) > 0);
 
     // The runtime is gone, so a second release fails, and drops its
-    // completion before it returns, without completing it.
+    // completion before it returns, without completing it, while a dispose
+    // has nothing left to do.
     var again: Outcome = .{};
     try testing.expectError(error.InvalidState, runtime.release(again.completion(loop.queue), &diagnostic));
     try testing.expectEqual(@as(u32, 0), again.completions);
     try testing.expectEqual(@as(u32, 1), again.deinits);
-    try testing.expectError(error.InvalidState, runtime.dispose(null));
+    try runtime.dispose(null);
 }
 
 test "a completion without a queue runs on a library thread" {

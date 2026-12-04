@@ -12,7 +12,7 @@ async def test_leaving_the_context_releases_the_object() -> None:
     async with runtime.Runtime() as rt:
         assert isinstance(rt, runtime.Runtime)
     with pytest.raises(errors.StateError):
-        rt.dispose()
+        await rt.release()
 
 
 async def test_leaving_the_context_after_a_teardown_does_nothing() -> None:
@@ -24,25 +24,20 @@ async def test_leaving_the_context_after_a_teardown_does_nothing() -> None:
         await released.release()
 
 
-async def test_teardown_happens_once() -> None:
-    cases = [
-        ("release", "release"),
-        ("release", "dispose"),
-        ("dispose", "release"),
-        ("dispose", "dispose"),
-    ]
+async def test_a_second_release_fails_and_a_second_dispose_does_nothing() -> None:
+    async def release(rt: runtime.Runtime) -> None:
+        await rt.release()
 
-    async def call(rt: runtime.Runtime, name: str) -> None:
-        if name == "release":
-            await rt.release()
-        else:
-            rt.dispose()
+    async def dispose(rt: runtime.Runtime) -> None:
+        rt.dispose()
 
-    for first, second in cases:
+    for first in (release, dispose):
         rt = runtime.Runtime()
-        await call(rt, first)
+        await first(rt)
         with pytest.raises(errors.StateError):
-            await call(rt, second)
+            await rt.release()
+        rt.dispose()
+        await rt.__aexit__(None, None, None)
 
 
 def test_dropping_an_object_on_any_thread_returns() -> None:

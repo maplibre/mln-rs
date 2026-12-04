@@ -1033,9 +1033,8 @@ class Runtime:
     def dispose(self) -> None:
         """Releases a runtime in any state, without waiting.
 
-        The runtime finishes its teardown after its maps are released.
-
-        :raises ~mln.errors.StateError: when the runtime was released.
+        The runtime finishes its teardown after its maps are released. A runtime
+        that was released or disposed already is left as it is.
         """
 
     async def __aenter__(self) -> Self:

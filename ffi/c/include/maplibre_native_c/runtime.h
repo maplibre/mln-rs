@@ -1226,7 +1226,8 @@ MLN_API mln_status mln_runtime_release(
 /**
  * Releases a runtime in any state, without waiting.
  *
- * The runtime finishes its teardown after its maps are released.
+ * The runtime finishes its teardown after its maps are released. A
+ * runtime that was released or disposed already is left as it is.
  */
 MLN_API mln_status mln_runtime_dispose(
   mln_runtime runtime, mln_diagnostic* out_diagnostic

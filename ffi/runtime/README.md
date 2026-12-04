@@ -101,7 +101,10 @@ The rest comes from types and names:
   `dispose(&self) -> Result<(), Error>` is torn down in two phases; one with
   neither is released by dropping it. Dropping an object never blocks, so an
   adapter may drop one on any thread: a two-phase object disposes of itself when
-  its last clone drops unless it was released or disposed.
+  its last clone drops unless it was released or disposed. A dispose of an
+  object that was released or disposed already does nothing and succeeds, so a
+  host's cleanup may dispose whatever happened before; a second release fails
+  with `ErrorKind::InvalidState`. In C, disposing a retired handle succeeds too.
 - An options or record field of type `Option<T>` has a bit unless `T` can hold
   "none" itself, as text, JSON, an object or an error kind can. A `Vec` field
   defaults to empty, options inside options to their defaults, and any other

@@ -2620,15 +2620,9 @@
       "params": [],
       "result": null,
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        }
-      ],
       "doc": {
         "summary": "Releases a runtime in any state, without waiting.",
-        "body": "The runtime finishes its teardown after its maps are released."
+        "body": "The runtime finishes its teardown after its maps are released. A\nruntime that was released or disposed already is left as it is."
       }
     },
     {

@@ -225,7 +225,10 @@ pub(crate) unsafe extern "C" fn mln_runtime_dispose(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        handles::take::<Runtime>(runtime)?.dispose()?;
+        // A handle that a release or dispose retired already leaves nothing to do.
+        if let Some(object) = handles::retire::<Runtime>(runtime)? {
+            object.dispose()?;
+        }
         Ok(())
     })
 }

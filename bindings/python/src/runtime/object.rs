@@ -47,6 +47,15 @@ impl<T: Clone> Handle<T> {
         }
     }
 
+    /// The object, unless a call retired it, as a dispose wants, which does
+    /// nothing then.
+    pub(crate) fn live(&self) -> Option<T> {
+        match &*self.object.lock() {
+            Slot::Live(object) => Some(object.clone()),
+            Slot::Consumed | Slot::Released => None,
+        }
+    }
+
     /// The object, for a call that consumes it: the handle is retired
     /// whatever the call returns.
     #[expect(dead_code, reason = "no function of the surface consumes an object yet")]

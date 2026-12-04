@@ -4,9 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use mln_style::error::Error;
-#[cfg(any(doc, test))]
-use mln_style::error::ErrorKind;
+use mln_style::error::{Error, ErrorKind};
 
 use crate::api::registry::Registry;
 use crate::vocab::Completion;
@@ -152,13 +150,15 @@ impl Runtime {
 
     /// Releases a runtime in any state, without waiting.
     ///
-    /// The runtime finishes its teardown after its maps are released.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
+    /// The runtime finishes its teardown after its maps are released. A
+    /// runtime that was released or disposed already is left as it is.
     pub fn dispose(&self) -> Result<(), Error> {
-        self.0.runtime.dispose()
+        match self.0.runtime.dispose() {
+            // The only error is that the runtime was released or disposed
+            // already, which leaves nothing to do.
+            Err(error) if error.kind == ErrorKind::InvalidState => Ok(()),
+            result => result,
+        }
     }
 }
 
@@ -222,22 +222,20 @@ mod tests {
     }
 
     #[test]
-    fn calls_after_teardown_fail_as_invalid_state() {
+    fn release_after_teardown_fails_and_dispose_does_nothing() {
         type Teardown = fn(&Runtime);
-        type Call = fn(&Runtime) -> Result<(), Error>;
         let teardowns: [(&str, Teardown); 2] = [
             ("release", |runtime| runtime.release().unwrap().wait().unwrap()),
             ("dispose", |runtime| runtime.dispose().unwrap()),
         ];
-        let calls: [(&str, Call); 2] =
-            [("release", |runtime| runtime.release().map(drop)), ("dispose", Runtime::dispose)];
-        for (teardown_name, teardown) in teardowns {
-            for (call_name, call) in calls {
-                let runtime = runtime();
-                teardown(&runtime);
-                let error = call(&runtime).unwrap_err();
-                assert_eq!(error.kind, ErrorKind::InvalidState, "{call_name} after {teardown_name}: {error}");
-            }
+        for (name, teardown) in teardowns {
+            let runtime = runtime();
+            teardown(&runtime);
+            let error = runtime.release().map(drop).unwrap_err();
+            assert_eq!(error.kind, ErrorKind::InvalidState, "release after {name}: {error}");
+            assert_eq!(runtime.dispose(), Ok(()), "dispose after {name}");
+            let error = runtime.clear_event_handler().map(drop).unwrap_err();
+            assert_eq!(error.kind, ErrorKind::InvalidState, "a call after {name}: {error}");
         }
     }
 

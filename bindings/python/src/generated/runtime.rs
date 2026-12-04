@@ -140,12 +140,11 @@ impl PyRuntime {
 
     /// Releases a runtime in any state, without waiting.
     ///
-    /// The runtime finishes its teardown after its maps are released.
-    ///
-    /// :raises ~mln.errors.StateError: when the runtime was released.
+    /// The runtime finishes its teardown after its maps are released. A runtime that was released or
+    /// disposed already is left as it is.
     #[pyo3(signature = ())]
     fn dispose(&self, py: Python<'_>) -> PyResult<()> {
-        let object = self.0.get(py)?;
+        let Some(object) = self.0.live() else { return Ok(()) };
         runtime::call(py, move || object.dispose())?;
         self.0.release();
         Ok(())
