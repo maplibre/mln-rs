@@ -94,8 +94,14 @@ pub fn extract(api_dir: &Path, display_root: &Path) -> Result<Api, Errors> {
             item => extractor.not_annotated(&root, item, "`mod.rs` declares the modules of the binding surface"),
         }
     }
-    let api =
-        Api { format: FORMAT, epoch: epoch.unwrap_or_default(), modules, types: Vec::new(), functions: Vec::new() };
+    let api = Api {
+        format: FORMAT,
+        epoch: epoch.unwrap_or_default(),
+        modules,
+        types: Vec::new(),
+        functions: Vec::new(),
+        constants: Vec::new(),
+    };
     let mut errors = extractor.errors;
     let resolve::Resolved { mut api, overrides, locations } =
         resolve::resolve(api, extractor.items, &module_locations, &mut errors);
@@ -302,6 +308,7 @@ fn attrs_mut(item: &mut Item) -> Option<&mut Vec<syn::Attribute>> {
         Item::Impl(item) => Some(&mut item.attrs),
         Item::Trait(item) => Some(&mut item.attrs),
         Item::Fn(item) => Some(&mut item.attrs),
+        Item::Const(item) => Some(&mut item.attrs),
         _ => None,
     }
 }
@@ -313,6 +320,7 @@ fn item_ident_span(item: &Item) -> proc_macro2::Span {
         Item::Impl(item) => item.self_ty.span(),
         Item::Trait(item) => item.ident.span(),
         Item::Fn(item) => item.sig.ident.span(),
+        Item::Const(item) => item.ident.span(),
         item => item.span(),
     }
 }

@@ -28,9 +28,11 @@
 //!   `#[ffi::object(c_receiver = "word")]`: an object's methods take their
 //!   receiver by that name, and a function returns one through
 //!   `out_<receiver>`.
+//! - A constant `NAME` is `MLN_<NAME>`.
 
 use std::collections::BTreeMap;
 
+use crate::naming::upper;
 use crate::schema::{Api, CField, CNames, Field, Function, NameMap, Param, Phases, Role, TypeDef, TypeKind, TypeRef};
 
 /// The stem of a plural name, which a count or a mask is named for: the
@@ -138,6 +140,12 @@ pub fn symbol(function: &Function, c_name: Option<&str>) -> String {
     }
 }
 
+/// The C name of the constant `id`.
+#[must_use]
+pub fn constant(id: &str) -> String {
+    format!("MLN_{}", upper(id))
+}
+
 /// The C names that the surface gives instead of the rules' own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Overrides {
@@ -167,7 +175,7 @@ impl Overrides {
 /// A name that the rules can't derive, or that collides.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
-    /// The id of the type or function that it concerns.
+    /// The id of the type, function or constant that it concerns.
     pub id: String,
     pub message: String,
 }
@@ -206,6 +214,9 @@ pub fn project(api: &mut Api, overrides: &Overrides) -> Result<(), Vec<Error>> {
                 ),
             });
         }
+    }
+    for constant in &mut api.constants {
+        constant.c = self::constant(&constant.id);
     }
     collisions(api, &mut errors);
     if errors.is_empty() { Ok(()) } else { Err(errors) }
@@ -246,6 +257,9 @@ fn collisions(api: &Api, errors: &mut Vec<Error>) {
     }
     for function in &api.functions {
         names.push((&function.c, &function.id, format!("`{}`", function.id)));
+    }
+    for constant in &api.constants {
+        names.push((&constant.c, &constant.id, format!("`{}`", constant.id)));
     }
     let mut seen: BTreeMap<&str, String> = BTreeMap::new();
     for (name, id, what) in names {
@@ -444,6 +458,7 @@ mod tests {
             (release("registry"), "mln_registry_release"),
             (count("available_image"), "available_image_count"),
             (receiver("style_expression").to_owned(), "expression"),
+            (constant("texture_ring_max_depth"), "MLN_TEXTURE_RING_MAX_DEPTH"),
         ];
         for (name, expected) in cases {
             assert_eq!(name, expected);

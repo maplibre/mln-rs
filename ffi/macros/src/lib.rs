@@ -9,7 +9,9 @@
 //! of the binding vocabulary, that objects are `Clone + Send + Sync +
 //! 'static` and options `Default`. An enumeration gains `Enumeration`, a
 //! flags type its set API, and a remote mirror becomes a re-export of the
-//! type it mirrors, with checks that the mirror has the type's shape.
+//! type it mirrors, with checks that the mirror has the type's shape. A
+//! constant stays as it is, with a check that its type is of the
+//! vocabulary.
 //!
 //! The generated code names `crate::vocab`, so the macros serve ffi/runtime
 //! only.
@@ -102,6 +104,12 @@ pub fn registration(args: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn remote(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(ItemKind::Remote, args.into(), item.into()).into()
+}
+
+/// A named integer: `pub const NAME: <integer> = <literal>;`.
+#[proc_macro_attribute]
+pub fn constant(args: TokenStream, item: TokenStream) -> TokenStream {
+    expand(ItemKind::Constant, args.into(), item.into()).into()
 }
 
 fn expand(kind: ItemKind, args: TokenStream2, item: TokenStream2) -> TokenStream2 {
@@ -224,6 +232,7 @@ fn generate(kind: ItemKind, args: TokenStream2, item: &Item) -> TokenStream2 {
             signature_types(&function.sig, &mut types);
             assert_types(types)
         }
+        (ItemKind::Constant, Item::Const(constant)) => assert_types([(*constant.ty).clone()]),
         _ => TokenStream2::new(),
     }
 }

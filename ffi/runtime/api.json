@@ -1063,7 +1063,7 @@
       },
       "doc": {
         "summary": "A ring of your Metal textures to render into, on the Metal device that you attach on.",
-        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. The textures\nmust all have that size, the device's `MTLDevice`, one pixel format, one\nsample, and `MTLTextureUsageRenderTarget`. The ring holds up to 8 distinct\ntextures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, and stores them. They must have the size of\n`textures`, one of the depth and stencil pixel formats that the device's\ncapabilities report, one sample, `MTLTextureUsageRenderTarget`, and a\nstorage mode other than `MTLStorageModeMemoryless`."
+        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. The textures\nmust all have that size, the device's `MTLDevice`, one pixel format, one\nsample, and `MTLTextureUsageRenderTarget`. The ring holds up to\n[[texture_ring_max_depth]] distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, and stores them. They must have the size of\n`textures`, one of the depth and stencil pixel formats that the device's\ncapabilities report, one sample, `MTLTextureUsageRenderTarget`, and a\nstorage mode other than `MTLStorageModeMemoryless`."
       },
       "kind": "record",
       "sized": false,
@@ -1192,7 +1192,7 @@
       },
       "doc": {
         "summary": "A ring of your Vulkan images to render into, on the Vulkan device that you attach on.",
-        "body": "`physical_width` and `physical_height` give the images' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each image must\nhave that size, `format`, and `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT`, and\nbelong to the device's `VkDevice`. The ring holds up to 8 distinct images.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, stores them, and leaves it in\n`depth_final_layout`, with `owner` as for the color image. They must have the\nsize of `textures`, `depth_format`, one sample, and\n`VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`, and their views both the\ndepth and the stencil aspect."
+        "body": "`physical_width` and `physical_height` give the images' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each image must\nhave that size, `format`, and `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT`, and\nbelong to the device's `VkDevice`. The ring holds up to\n[[texture_ring_max_depth]] distinct images.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, stores them, and leaves it in\n`depth_final_layout`, with `owner` as for the color image. They must have the\nsize of `textures`, `depth_format`, one sample, and\n`VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`, and their views both the\ndepth and the stencil aspect."
       },
       "kind": "record",
       "sized": false,
@@ -1314,7 +1314,7 @@
       },
       "doc": {
         "summary": "A ring of your OpenGL textures to render into, on an OpenGL device that wraps your context.",
-        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be in your context's share group, with RGBA8 storage of that size. The\nring holds up to 8 distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, and renders the\nmap's depth and stencil into it. They must be `GL_TEXTURE_2D` textures in the\nshare group, with storage of the size of `textures` in one of the depth and\nstencil formats that the device's capabilities report."
+        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be in your context's share group, with RGBA8 storage of that size. The\nring holds up to [[texture_ring_max_depth]] distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, and renders the\nmap's depth and stencil into it. They must be `GL_TEXTURE_2D` textures in the\nshare group, with storage of the size of `textures` in one of the depth and\nstencil formats that the device's capabilities report."
       },
       "kind": "record",
       "sized": false,
@@ -1401,7 +1401,7 @@
       },
       "doc": {
         "summary": "A ring of your WebGL2 textures to render into, on an OpenGL device that wraps your `WebGL2RenderingContext`.",
-        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be a `GL_TEXTURE_2D` texture of your context with `RGBA8` storage of\nthat size. The ring holds up to 8 distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, and renders the\nmap's depth and stencil into it. They must be distinct `GL_TEXTURE_2D`\ntextures of your context, with storage of the size of `textures` in one of\nthe depth and stencil formats that the device's capabilities report."
+        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be a `GL_TEXTURE_2D` texture of your context with `RGBA8` storage of\nthat size. The ring holds up to [[texture_ring_max_depth]] distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, and renders the\nmap's depth and stencil into it. They must be distinct `GL_TEXTURE_2D`\ntextures of your context, with storage of the size of `textures` in one of\nthe depth and stencil formats that the device's capabilities report."
       },
       "kind": "record",
       "sized": false,
@@ -1479,7 +1479,7 @@
       },
       "doc": {
         "summary": "A ring of your WebGPU textures to render into, on a WebGPU device that wraps yours.",
-        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be 2D with that size, `format`, one layer, one mip level, one sample,\nand `GPUTextureUsage.RENDER_ATTACHMENT`. The ring holds up to 8 distinct\ntextures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, and stores them. They must be 2D with the\nsize of `textures`, `depth_format`, one layer, one mip level, one sample, and\n`GPUTextureUsage.RENDER_ATTACHMENT`.\n\nThe ring renders on a device that wraps your `GPUDevice`, which no build\nmakes yet: an attach with the ring fails as unsupported."
+        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be 2D with that size, `format`, one layer, one mip level, one sample,\nand `GPUTextureUsage.RENDER_ATTACHMENT`. The ring holds up to\n[[texture_ring_max_depth]] distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, and stores them. They must be 2D with the\nsize of `textures`, `depth_format`, one layer, one mip level, one sample, and\n`GPUTextureUsage.RENDER_ATTACHMENT`.\n\nThe ring renders on a device that wraps your `GPUDevice`, which no build\nmakes yet: an attach with the ring fails as unsupported."
       },
       "kind": "record",
       "sized": false,
@@ -1573,7 +1573,7 @@
       },
       "doc": {
         "summary": "A ring of your D3D12 textures to render into, on the D3D12 device that you attach on.",
-        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be a 2D resource of the device with that size, one mip level, one array\nslice, one sample, `D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET`, and one typed\ncolor format that the device renders into, such as\n`DXGI_FORMAT_R8G8B8A8_UNORM` or `DXGI_FORMAT_B8G8R8A8_UNORM`. The ring holds up\nto 8 distinct textures, and references each.\n\nEach texture is in `state` when the session has it, and each frame leaves it\nthere.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, stores them, and leaves it in\n`depth_state`. They must have the size of `textures`, one of the depth and\nstencil formats that the device's capabilities report\n(`DXGI_FORMAT_D24_UNORM_S8_UINT` or `DXGI_FORMAT_D32_FLOAT_S8X24_UINT`), one\nsample, and `D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL`."
+        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be a 2D resource of the device with that size, one mip level, one array\nslice, one sample, `D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET`, and one typed\ncolor format that the device renders into, such as\n`DXGI_FORMAT_R8G8B8A8_UNORM` or `DXGI_FORMAT_B8G8R8A8_UNORM`. The ring holds up\nto [[texture_ring_max_depth]] distinct textures, and references each.\n\nEach texture is in `state` when the session has it, and each frame leaves it\nthere.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, stores them, and leaves it in\n`depth_state`. They must have the size of `textures`, one of the depth and\nstencil formats that the device's capabilities report\n(`DXGI_FORMAT_D24_UNORM_S8_UINT` or `DXGI_FORMAT_D32_FLOAT_S8X24_UINT`), one\nsample, and `D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL`."
       },
       "kind": "record",
       "sized": false,
@@ -1763,7 +1763,7 @@
             "prim": "u32"
           },
           "doc": {
-            "summary": "How many textures the ring has, from 1 to 8."
+            "summary": "How many textures the ring has, from 1 to [[texture_ring_max_depth]]."
           }
         },
         {
@@ -2642,6 +2642,19 @@
       "doc": {
         "summary": "Evaluates a style expression and writes its result as JSON.",
         "body": "A number in the result that isn't finite becomes null. An sRGB color is\n`[\"rgba\", r, g, b, a]`, with red, green, and blue from 0 to 255 and alpha\nfrom 0 to 1, and a wide-gamut color is `[\"to-color\", \"color(display-p3 …)\"]`,\neach exact only to single precision. Formatted text is a\n`[\"format\", …]` expression, an image is `{\"name\": …, \"available\": …}`,\npadding is `[top, right, bottom, left]`, and a variable anchor offset is\n`[anchor, [x, y], …]`."
+      }
+    }
+  ],
+  "constants": [
+    {
+      "id": "texture_ring_max_depth",
+      "module": "render_target",
+      "rust": "render_target::TEXTURE_RING_MAX_DEPTH",
+      "type": "u32",
+      "value": 8,
+      "c": "MLN_TEXTURE_RING_MAX_DEPTH",
+      "doc": {
+        "summary": "The most textures that a borrowed or exported ring holds."
       }
     }
   ]

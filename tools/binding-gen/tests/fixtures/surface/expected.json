@@ -96,7 +96,7 @@
         "name": "mln_log_callback"
       },
       "doc": {
-        "summary": "Receives a log message.",
+        "summary": "Receives a log message, of the [[max_queued_messages]] that wait.",
         "sections": {
           "threads": "Runs on the thread that logged the message.",
           "lifetimes": "`message` stays valid until the callback returns."
@@ -494,6 +494,19 @@
       "fallible": false,
       "doc": {
         "summary": "Resets every runtime, unlike [[logging::reset]]; see [[runtime::reset]]."
+      }
+    }
+  ],
+  "constants": [
+    {
+      "id": "max_queued_messages",
+      "module": "logging",
+      "rust": "logging::MAX_QUEUED_MESSAGES",
+      "type": "u32",
+      "value": 1024,
+      "c": "MLN_MAX_QUEUED_MESSAGES",
+      "doc": {
+        "summary": "The most messages that wait for a [[log_callback]]."
       }
     }
   ]

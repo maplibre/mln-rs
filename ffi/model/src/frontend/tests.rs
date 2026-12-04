@@ -359,6 +359,49 @@ fn items_give_their_c_overrides() {
 }
 
 #[test]
+fn integer_constants_lower_with_their_values() {
+    let cases: [(Item, Prim, i128); 3] = [
+        (
+            parse_quote! {
+                /// The most textures in a ring.
+                pub const TEXTURE_RING_MAX_DEPTH: u32 = 8;
+            },
+            Prim::U32,
+            8,
+        ),
+        (
+            parse_quote! {
+                /// None.
+                pub const NO_CODE: i64 = -1;
+            },
+            Prim::I64,
+            -1,
+        ),
+        (
+            parse_quote! {
+                /// The most.
+                pub const LARGEST: u64 = 18_446_744_073_709_551_615;
+            },
+            Prim::U64,
+            u64::MAX.into(),
+        ),
+    ];
+    for (item, ty, value) in cases {
+        let constant = lowered(ItemKind::Constant, quote!(), &item).constants.remove(0);
+        assert_eq!((constant.ty, constant.value), (ty, value), "{}", quote!(#item));
+    }
+    let item: Item = parse_quote! {
+        /// The most textures in a ring.
+        pub const TEXTURE_RING_MAX_DEPTH: u32 = 8;
+    };
+    let constant = lowered(ItemKind::Constant, quote!(), &item).constants.remove(0);
+    assert_eq!(
+        (constant.id.as_str(), constant.module.as_str(), constant.rust.as_str()),
+        ("texture_ring_max_depth", "m", "m::TEXTURE_RING_MAX_DEPTH")
+    );
+}
+
+#[test]
 fn items_that_break_a_rule_are_errors() {
     let cases: Vec<(ItemKind, TokenStream, Item, &str)> = vec![
         (
@@ -627,6 +670,49 @@ fn items_that_break_a_rule_are_errors() {
             parse_quote! { /// R.
             pub struct R { #[ffi(c_count = "a_count")] pub a: u32 } },
             "only a list has a C count",
+        ),
+        (
+            ItemKind::Constant,
+            quote!(),
+            parse_quote! { /// C.
+            pub const C: f64 = 1.0; },
+            "is an integer",
+        ),
+        (
+            ItemKind::Constant,
+            quote!(),
+            parse_quote! { /// C.
+            pub const C: u32 = 1 << 3; },
+            "an integer literal",
+        ),
+        (
+            ItemKind::Constant,
+            quote!(),
+            parse_quote! { /// C.
+            pub const C: u8 = 256; },
+            "doesn't fit a `u8`",
+        ),
+        (
+            ItemKind::Constant,
+            quote!(),
+            parse_quote! { /// C.
+            #[cfg(unix)] pub const C: u8 = 1; },
+            "exists on every target",
+        ),
+        (
+            ItemKind::Constant,
+            quote!(),
+            parse_quote! { /// C.
+            pub const Big: u8 = 1; },
+            "upper snake case",
+        ),
+        (ItemKind::Constant, quote!(), parse_quote! { pub const C: u8 = 1; }, "one-sentence summary"),
+        (
+            ItemKind::Constant,
+            quote!(),
+            parse_quote! { /// C.
+            pub struct C; },
+            "is on `pub const",
         ),
         (
             ItemKind::Callback,

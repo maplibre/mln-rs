@@ -1,10 +1,11 @@
 //! The schema of api.json, format 2: the binding surface of ffi/runtime as
 //! data that every emitter reads.
 //!
-//! Items are named by ids in neutral snake case. Types share one flat
-//! namespace, as most target languages have one: a type's id is its Rust
-//! name in snake case (`LogSeverity` is `log_severity`). A member's id is
-//! its owner's id, a dot and its own name: `log_severity.info`,
+//! Items are named by ids in neutral snake case. Types and constants share
+//! one flat namespace, as most target languages have one: a type's id is its
+//! Rust name in snake case (`LogSeverity` is `log_severity`), and a
+//! constant's its lowercase name (`texture_ring_max_depth`). A member's id
+//! is its owner's id, a dot and its own name: `log_severity.info`,
 //! `style_expression.evaluate`. A free function is scoped by its module:
 //! `logging::set_callback`.
 //!
@@ -39,6 +40,25 @@ pub struct Api {
     pub types: Vec<TypeDef>,
     /// The functions, by module and then in source order.
     pub functions: Vec<Function>,
+    /// The constants, by module and then in source order.
+    pub constants: Vec<Constant>,
+}
+
+/// A named integer of the binding surface.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Constant {
+    pub id: String,
+    pub module: String,
+    /// The Rust path under `mln_ffi_runtime::api`, such as
+    /// `render_target::TEXTURE_RING_MAX_DEPTH`.
+    pub rust: String,
+    /// An integer primitive.
+    #[serde(rename = "type")]
+    pub ty: Prim,
+    pub value: i128,
+    /// The C name: `MLN_<NAME>`.
+    pub c: String,
+    pub doc: Doc,
 }
 
 /// A module of the binding surface: a C header, a Python module.
@@ -596,6 +616,24 @@ impl Prim {
     pub fn from_rust(name: &str) -> Option<Self> {
         Self::ALL.iter().find(|(rust, _)| *rust == name).map(|&(_, prim)| prim)
     }
+
+    /// The least and greatest values of an integer primitive, or `None` for
+    /// another. A `usize`'s is what it holds on every target, which is 32 bits
+    /// wide on some.
+    #[must_use]
+    pub fn range(self) -> Option<(i128, i128)> {
+        Some(match self {
+            Self::U8 => (0, u8::MAX.into()),
+            Self::U16 => (0, u16::MAX.into()),
+            Self::U32 | Self::Usize => (0, u32::MAX.into()),
+            Self::U64 => (0, u64::MAX.into()),
+            Self::I8 => (i8::MIN.into(), i8::MAX.into()),
+            Self::I16 => (i16::MIN.into(), i16::MAX.into()),
+            Self::I32 => (i32::MIN.into(), i32::MAX.into()),
+            Self::I64 => (i64::MIN.into(), i64::MAX.into()),
+            Self::Bool | Self::F32 | Self::F64 => return None,
+        })
+    }
 }
 
 /// The width of a [`TypeRef::NativeId`].
@@ -679,7 +717,7 @@ mod tests {
     }
 
     #[test]
-    fn functions_and_params_carry_their_c_names() {
+    fn functions_params_and_constants_carry_their_c_names() {
         let function = Function {
             id: "logging::set_callback".to_owned(),
             name: "set_callback".to_owned(),
@@ -707,5 +745,21 @@ mod tests {
             r#"{"id":"logging::set_callback","name":"set_callback","module":"logging","rust":"logging::set_callback","c":"mln_log_set_callback","role":"free","execution":"immediate","params":[{"name":"ids","type":{"list":{"prim":"u32"}},"c_count":"id_count"}],"result":null,"fallible":false,"doc":{"summary":"Sets."}}"#
         );
         assert_eq!(serde_json::from_str::<Function>(&json).unwrap(), function);
+
+        let constant = Constant {
+            id: "texture_ring_max_depth".to_owned(),
+            module: "render_target".to_owned(),
+            rust: "render_target::TEXTURE_RING_MAX_DEPTH".to_owned(),
+            ty: Prim::U64,
+            value: i128::from(u64::MAX),
+            c: "MLN_TEXTURE_RING_MAX_DEPTH".to_owned(),
+            doc: Doc { summary: "The most.".to_owned(), ..Doc::default() },
+        };
+        let json = serde_json::to_string(&constant).unwrap();
+        assert_eq!(
+            json,
+            r#"{"id":"texture_ring_max_depth","module":"render_target","rust":"render_target::TEXTURE_RING_MAX_DEPTH","type":"u64","value":18446744073709551615,"c":"MLN_TEXTURE_RING_MAX_DEPTH","doc":{"summary":"The most."}}"#
+        );
+        assert_eq!(serde_json::from_str::<Constant>(&json).unwrap(), constant);
     }
 }

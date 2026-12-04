@@ -39,7 +39,7 @@ pub(crate) fn physical_size(extent: mln_logical_extent) -> Result<(u32, u32), Er
 
 // The header's ring depth is the binding surface's.
 const _: () = assert!(
-    crate::generated::types::MLN_TEXTURE_RING_MAX_DEPTH == mln_ffi_runtime::render_target::TEXTURE_RING_MAX_DEPTH
+    crate::generated::types::MLN_TEXTURE_RING_MAX_DEPTH == mln_ffi_runtime::api::render_target::TEXTURE_RING_MAX_DEPTH
 );
 
 /// A caller's checked `mln_render_target`.

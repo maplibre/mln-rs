@@ -491,6 +491,7 @@ mod tests {
                 ),
             ],
             functions: Vec::new(),
+            constants: Vec::new(),
         })
     }
 

@@ -5,6 +5,10 @@ use crate::api::map::LogicalSize;
 use crate::ffi;
 use crate::vocab::{NativeId, NativePointer, WebObject};
 
+/// The most textures that a borrowed or exported ring holds.
+#[ffi::constant]
+pub const TEXTURE_RING_MAX_DEPTH: u32 = 8;
+
 /// A Vulkan non-dispatchable handle, such as a `VkImage`, as an integer.
 #[ffi::newtype]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -264,8 +268,8 @@ pub struct MetalBorrowedTexture {
 /// `physical_width` and `physical_height` give the textures' size in pixels,
 /// which is usually `logical_size` times the map's scale factor. The textures
 /// must all have that size, the device's `MTLDevice`, one pixel format, one
-/// sample, and `MTLTextureUsageRenderTarget`. The ring holds up to 8 distinct
-/// textures.
+/// sample, and `MTLTextureUsageRenderTarget`. The ring holds up to
+/// [`TEXTURE_RING_MAX_DEPTH`] distinct textures.
 ///
 /// Give the ring `depth_textures` to draw into each frame depth-tested against
 /// the map, as a frame's projection says: one for each of `textures`, at the
@@ -317,7 +321,8 @@ pub enum VulkanImageOwner {
 /// `physical_width` and `physical_height` give the images' size in pixels,
 /// which is usually `logical_size` times the map's scale factor. Each image must
 /// have that size, `format`, and `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT`, and
-/// belong to the device's `VkDevice`. The ring holds up to 8 distinct images.
+/// belong to the device's `VkDevice`. The ring holds up to
+/// [`TEXTURE_RING_MAX_DEPTH`] distinct images.
 ///
 /// Give the ring `depth_textures` to draw into each frame depth-tested against
 /// the map, as a frame's projection says: one for each of `textures`, at the
@@ -361,7 +366,7 @@ pub struct OpenGlBorrowedTexture {
 /// `physical_width` and `physical_height` give the textures' size in pixels,
 /// which is usually `logical_size` times the map's scale factor. Each texture
 /// must be in your context's share group, with RGBA8 storage of that size. The
-/// ring holds up to 8 distinct textures.
+/// ring holds up to [`TEXTURE_RING_MAX_DEPTH`] distinct textures.
 ///
 /// Give the ring `depth_textures` to draw into each frame depth-tested against
 /// the map, as a frame's projection says: one for each of `textures`, at the
@@ -395,7 +400,7 @@ pub struct WebGlBorrowedTexture {
 /// `physical_width` and `physical_height` give the textures' size in pixels,
 /// which is usually `logical_size` times the map's scale factor. Each texture
 /// must be a `GL_TEXTURE_2D` texture of your context with `RGBA8` storage of
-/// that size. The ring holds up to 8 distinct textures.
+/// that size. The ring holds up to [`TEXTURE_RING_MAX_DEPTH`] distinct textures.
 ///
 /// Give the ring `depth_textures` to draw into each frame depth-tested against
 /// the map, as a frame's projection says: one for each of `textures`, at the
@@ -427,8 +432,8 @@ pub struct WebGpuBorrowedTexture {
 /// `physical_width` and `physical_height` give the textures' size in pixels,
 /// which is usually `logical_size` times the map's scale factor. Each texture
 /// must be 2D with that size, `format`, one layer, one mip level, one sample,
-/// and `GPUTextureUsage.RENDER_ATTACHMENT`. The ring holds up to 8 distinct
-/// textures.
+/// and `GPUTextureUsage.RENDER_ATTACHMENT`. The ring holds up to
+/// [`TEXTURE_RING_MAX_DEPTH`] distinct textures.
 ///
 /// Give the ring `depth_textures` to draw into each frame depth-tested against
 /// the map, as a frame's projection says: one for each of `textures`, at the
@@ -471,7 +476,7 @@ pub struct D3d12BorrowedTexture {
 /// slice, one sample, `D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET`, and one typed
 /// color format that the device renders into, such as
 /// `DXGI_FORMAT_R8G8B8A8_UNORM` or `DXGI_FORMAT_B8G8R8A8_UNORM`. The ring holds up
-/// to 8 distinct textures, and references each.
+/// to [`TEXTURE_RING_MAX_DEPTH`] distinct textures, and references each.
 ///
 /// Each texture is in `state` when the session has it, and each frame leaves it
 /// there.
@@ -596,7 +601,7 @@ pub struct DmaBufFormat {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExportedRingTarget {
     pub logical_size: LogicalSize,
-    /// How many textures the ring has, from 1 to 8.
+    /// How many textures the ring has, from 1 to [`TEXTURE_RING_MAX_DEPTH`].
     pub texture_count: u32,
     /// The ways of sharing a texture that you can import.
     pub export_kinds: GpuExportKinds,

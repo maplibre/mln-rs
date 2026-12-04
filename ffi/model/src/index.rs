@@ -3,13 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use crate::schema::{Api, EnumValue, Field, FlagConstant, Function, TypeDef, TypeKind, Variant};
+use crate::schema::{Api, Constant, EnumValue, Field, FlagConstant, Function, TypeDef, TypeKind, Variant};
 
 /// The items of a model, by id.
 pub struct Index<'a> {
     pub api: &'a Api,
     types: BTreeMap<&'a str, &'a TypeDef>,
     functions: BTreeMap<&'a str, &'a Function>,
+    constants: BTreeMap<&'a str, &'a Constant>,
 }
 
 /// What an id names.
@@ -17,6 +18,7 @@ pub struct Index<'a> {
 pub enum Target<'a> {
     Type(&'a TypeDef),
     Function(&'a Function),
+    Constant(&'a Constant),
     /// A field of a record, options or registration.
     Field {
         owner: &'a TypeDef,
@@ -56,6 +58,7 @@ impl<'a> Index<'a> {
             api,
             types: api.types.iter().map(|def| (def.id.as_str(), def)).collect(),
             functions: api.functions.iter().map(|function| (function.id.as_str(), function)).collect(),
+            constants: api.constants.iter().map(|constant| (constant.id.as_str(), constant)).collect(),
         }
     }
 
@@ -74,7 +77,13 @@ impl<'a> Index<'a> {
         self.functions.get(id).copied()
     }
 
-    /// The item that `id` names: a type or function, or a member
+    /// The constant `id`.
+    #[must_use]
+    pub fn constant(&self, id: &str) -> Option<&'a Constant> {
+        self.constants.get(id).copied()
+    }
+
+    /// The item that `id` names: a type, function or constant, or a member
     /// of a type as `type.member`.
     #[must_use]
     pub fn target(&self, id: &str) -> Option<Target<'a>> {
@@ -83,6 +92,9 @@ impl<'a> Index<'a> {
         }
         if let Some(def) = self.types.get(id) {
             return Some(Target::Type(def));
+        }
+        if let Some(constant) = self.constant(id) {
+            return Some(Target::Constant(constant));
         }
         let (owner, member) = id.rsplit_once('.')?;
         let owner = *self.types.get(owner)?;
@@ -165,6 +177,7 @@ mod tests {
                 },
             }],
             functions: Vec::new(),
+            constants: Vec::new(),
         }
     }
 

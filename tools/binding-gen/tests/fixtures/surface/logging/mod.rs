@@ -19,7 +19,11 @@ pub enum LogSeverity {
 ))]
 pub struct LogSeverities(u32);
 
-/// Receives a log message.
+/// The most messages that wait for a [`LogCallback`].
+#[ffi::constant]
+pub const MAX_QUEUED_MESSAGES: u32 = 1024;
+
+/// Receives a log message, of the [`MAX_QUEUED_MESSAGES`] that wait.
 ///
 /// # Threads
 ///

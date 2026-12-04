@@ -30,7 +30,7 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
             "broken_references",
             Expect::Errors(&[
                 "mod.rs:1:1: the surface's `mod.rs` declares its epoch",
-                "b.rs:5:12: `Thing` names two items: types share one namespace",
+                "b.rs:5:12: `Thing` names two items: types and constants share one namespace",
                 "a.rs:11:12: `missing` isn't a type of the binding surface",
                 "a.rs:17:12: a flags type is a set of an enumeration's values, and `point` is no enumeration",
                 "a.rs:28:12: constant `all` names `debug`, which `severity` doesn't have",
@@ -43,7 +43,7 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
         (
             "broken_names",
             Expect::Errors(&[
-                "b.rs:5:12: `Twin` names two items: types share one namespace",
+                "b.rs:5:12: `Twin` names two items: types and constants share one namespace",
                 "c.rs:7:12: the intra-doc link `reset` names a function of each of a and b: link `a::reset`",
                 "a.rs:15:12: the C count of the list `status` is named for the stem of its plural name",
                 "a.rs:24:12: the C mask of `camera_config` is named for the stem of its plural name",

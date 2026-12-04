@@ -1,8 +1,8 @@
 //! The checks that need several items, and the resolution of intra-doc
 //! links to ids.
 //!
-//! Types share one flat namespace, as most target languages have one: each
-//! one's Rust name is unique across the surface, references
+//! Types and constants share one flat namespace, as most target languages
+//! have one: each one's Rust name is unique across the surface, references
 //! resolve by the last segment of their paths, and the vocabulary's names
 //! are taken. A free function's name is unique within its module, and a
 //! link that names one bare resolves in the linking item's module first,
@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use mln_ffi_model::c::Overrides;
 use mln_ffi_model::frontend::Lowered;
 use mln_ffi_model::naming::snake;
-use mln_ffi_model::schema::{Api, Bit, Doc, Field, Function, Phases, Role, TypeDef, TypeKind, TypeRef};
+use mln_ffi_model::schema::{Api, Bit, Constant, Doc, Field, Function, Phases, Role, TypeDef, TypeKind, TypeRef};
 
 use super::Location;
 
@@ -24,7 +24,7 @@ pub(super) struct Resolved {
     pub(super) api: Api,
     /// The C names that the items give.
     pub(super) overrides: Overrides,
-    /// Where each type and function is, by id.
+    /// Where each type, function and constant is, by id.
     pub(super) locations: BTreeMap<String, Location>,
 }
 
@@ -53,17 +53,23 @@ pub(super) fn resolve(
 ) -> Resolved {
     let mut types: Vec<(Location, TypeDef)> = Vec::new();
     let mut functions: Vec<(Location, Function)> = Vec::new();
+    let mut constants: Vec<(Location, Constant)> = Vec::new();
     let mut overrides = Overrides::default();
     for (at, lowered) in items {
         types.extend(lowered.types.into_iter().map(|def| (at.clone(), def)));
         functions.extend(lowered.functions.into_iter().map(|function| (at.clone(), function)));
+        constants.extend(lowered.constants.into_iter().map(|constant| (at.clone(), constant)));
         overrides.extend(lowered.overrides);
     }
 
     // Two Rust names can have one id, as `HttpRequest` and `HTTPRequest` do.
     let mut names = Names::default();
     let mut ids = BTreeSet::new();
-    for (at, ident, id) in types.iter().map(|(at, def)| (at, rust_ident(&def.rust), &def.id)) {
+    let flat = types
+        .iter()
+        .map(|(at, def)| (at, rust_ident(&def.rust), &def.id))
+        .chain(constants.iter().map(|(at, constant)| (at, rust_ident(&constant.rust), &constant.id)));
+    for (at, ident, id) in flat {
         if names.add(at, ident, errors) && !ids.insert(id.clone()) {
             errors.push(format!("{at}: `{id}` names two items of the binding surface"));
         }
@@ -116,7 +122,7 @@ pub(super) fn resolve(
         check.function(at, function, errors);
     }
 
-    let resolver = Resolver::new(&types, &functions);
+    let resolver = Resolver::new(&types, &functions, &constants);
     for (module, at) in api.modules.iter_mut().zip(module_locations) {
         let name = module.name.clone();
         resolver.doc(&mut module.doc, &name, at, errors);
@@ -131,15 +137,23 @@ pub(super) fn resolve(
             error.doc = resolver.text(&error.doc, &module, at, errors);
         }
     }
+    for (at, constant) in &mut constants {
+        let module = constant.module.clone();
+        resolver.doc(&mut constant.doc, &module, at, errors);
+    }
 
     let mut locations = BTreeMap::new();
-    for (at, id) in
-        types.iter().map(|(at, def)| (at, &def.id)).chain(functions.iter().map(|(at, function)| (at, &function.id)))
+    for (at, id) in types
+        .iter()
+        .map(|(at, def)| (at, &def.id))
+        .chain(functions.iter().map(|(at, function)| (at, &function.id)))
+        .chain(constants.iter().map(|(at, constant)| (at, &constant.id)))
     {
         locations.entry(id.clone()).or_insert_with(|| at.clone());
     }
     api.types = types.into_iter().map(|(_, def)| def).collect();
     api.functions = functions.into_iter().map(|(_, function)| function).collect();
+    api.constants = constants.into_iter().map(|(_, constant)| constant).collect();
     Resolved { api, overrides, locations }
 }
 
@@ -148,7 +162,7 @@ fn rust_ident(path: &str) -> &str {
     path.rsplit("::").next().unwrap_or(path)
 }
 
-/// The flat namespace of the Rust names of types.
+/// The flat namespace of the Rust names of types and constants.
 #[derive(Default)]
 struct Names(BTreeSet<String>);
 
@@ -159,8 +173,9 @@ impl Names {
             errors.push(format!("{at}: `{ident}` is a name of the binding vocabulary"));
             false
         } else if !self.0.insert(ident.to_owned()) {
-            errors
-                .push(format!("{at}: `{ident}` names two items: types share one namespace across the binding surface"));
+            errors.push(format!(
+                "{at}: `{ident}` names two items: types and constants share one namespace across the binding surface"
+            ));
             false
         } else {
             true
@@ -316,7 +331,7 @@ impl Check<'_> {
 
 /// Resolves `[[RustPath]]` links to `[[id]]`.
 struct Resolver {
-    /// Each type's Rust name, and its id.
+    /// Each type's and constant's Rust name, and its id.
     items: BTreeMap<String, String>,
     /// Each free function's Rust name, and its module and id in each module
     /// that has one so named.
@@ -328,7 +343,11 @@ struct Resolver {
 }
 
 impl Resolver {
-    fn new(types: &[(Location, TypeDef)], functions: &[(Location, Function)]) -> Self {
+    fn new(
+        types: &[(Location, TypeDef)],
+        functions: &[(Location, Function)],
+        constants: &[(Location, Constant)],
+    ) -> Self {
         let mut items = BTreeMap::new();
         let mut members: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
         for (_, def) in types {
@@ -347,6 +366,9 @@ impl Resolver {
             for name in names {
                 entry.insert(name.to_owned(), format!("{}.{name}", def.id));
             }
+        }
+        for (_, constant) in constants {
+            items.insert(rust_ident(&constant.rust).to_owned(), constant.id.clone());
         }
         let mut free: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
         for (_, function) in functions {

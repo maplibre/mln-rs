@@ -75,6 +75,7 @@ fn link(target: Target<'_>) -> String {
     match target {
         Target::Function(function) => format!("{}()", function.c),
         Target::Type(def) => def.c.name.clone(),
+        Target::Constant(constant) => constant.c.clone(),
         Target::Field { owner, field } => format!("{}.{}", owner.c.name, field.name),
         Target::EnumValue { value, .. } => value.c.clone(),
         Target::FlagConstant { constant, .. } => constant.c.clone(),

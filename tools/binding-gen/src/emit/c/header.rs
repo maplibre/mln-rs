@@ -1,7 +1,8 @@
 //! A module's C header: an include guard and `extern "C"`, the headers it
-//! needs, and its declarations, each type after the types it names and
-//! otherwise in source order, then its functions in source order, with each
-//! single-phase object's release after its last constructor. Docs come
+//! needs, and its declarations: its constants as `#define`s, each type after
+//! the types it names and otherwise in source order, then its functions in
+//! source order, with each single-phase object's release after its last
+//! constructor. Docs come
 //! from the model: an intra-doc link names the C item, `# Errors` becomes
 //! `Returns:` and `# Completion errors` `Completes with:`.
 //!
@@ -11,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use mln_ffi_model::index::Index as Model;
-use mln_ffi_model::schema::{Doc, ErrorDoc, Field, Function, Module, TypeDef, TypeKind, TypeRef};
+use mln_ffi_model::schema::{Constant, Doc, ErrorDoc, Field, Function, Module, Prim, TypeDef, TypeKind, TypeRef};
 
 use super::lower::{self, CType, Member, Place, Returns, Signature};
 use super::{reflow, status, text};
@@ -26,6 +27,9 @@ const WIDTH: usize = 80;
 /// When an item has no C form.
 pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<String, String> {
     let mut header = Header { model, module: &module.name, body: String::new(), used: BTreeSet::new() };
+    for constant in model.api.constants.iter().filter(|constant| constant.module == module.name) {
+        header.constant(constant);
+    }
     for def in ordered_types(model, &module.name) {
         header.type_def(def)?;
     }
@@ -128,6 +132,17 @@ fn c_name<'a>(name: Option<&'a String>, def: &TypeDef, what: &str) -> Result<&'a
 }
 
 impl Header<'_> {
+    /// `#define NAME value`, with the suffix of the value's C type.
+    fn constant(&mut self, constant: &Constant) {
+        let suffix = match constant.ty {
+            Prim::U64 => "ull",
+            Prim::U8 | Prim::U16 | Prim::U32 | Prim::Usize => "u",
+            _ => "",
+        };
+        self.doc(&constant.doc, &[], &[], "");
+        let _ = writeln!(self.body, "#define {} {}{suffix}\n", constant.c, constant.value);
+    }
+
     fn type_def(&mut self, def: &TypeDef) -> Result<(), String> {
         let name = def.c.name.as_str();
         match &def.kind {

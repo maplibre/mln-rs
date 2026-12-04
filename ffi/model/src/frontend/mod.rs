@@ -26,7 +26,7 @@ use quote::ToTokens;
 use syn::{Attribute, Item};
 
 use crate::c::Overrides;
-use crate::schema::{CNames, Doc, Function, TypeDef, TypeKind};
+use crate::schema::{CNames, Constant, Doc, Function, TypeDef, TypeKind};
 
 /// The item attributes, `#[ffi::<kind>]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,11 +53,13 @@ pub enum ItemKind {
     Registration,
     /// A mirror of another crate's type.
     Remote,
+    /// `pub const NAME: <integer> = <literal>;`.
+    Constant,
 }
 
 impl ItemKind {
     /// Every kind, with its attribute's name.
-    pub const ALL: [(&'static str, Self); 11] = [
+    pub const ALL: [(&'static str, Self); 12] = [
         ("object", Self::Object),
         ("export", Self::Export),
         ("record", Self::Record),
@@ -69,6 +71,7 @@ impl ItemKind {
         ("callback", Self::Callback),
         ("registration", Self::Registration),
         ("remote", Self::Remote),
+        ("constant", Self::Constant),
     ];
 
     /// The kind whose attribute is `name`.
@@ -117,6 +120,7 @@ pub fn attr_args(attr: &Attribute) -> TokenStream {
 pub struct Lowered {
     pub types: Vec<TypeDef>,
     pub functions: Vec<Function>,
+    pub constants: Vec<Constant>,
     /// The C names that the item gives instead of the rules' own.
     pub overrides: Overrides,
 }
@@ -151,6 +155,7 @@ pub fn lower(kind: ItemKind, args: TokenStream, item: &Item, module: &str) -> sy
         ItemKind::Callback => callbacks::callback(&cx, args, item, &mut errors),
         ItemKind::Registration => callbacks::registration(&cx, args, item, &mut errors),
         ItemKind::Remote => items::remote(&cx, args, item, &mut errors),
+        ItemKind::Constant => items::constant(&cx, args, item, &mut errors),
     };
     errors.finish(lowered.unwrap_or_default())
 }
@@ -215,6 +220,7 @@ pub fn strip_helpers(item: &mut Item) {
             strip(&mut item.attrs);
             strip_sig(&mut item.sig);
         }
+        Item::Const(item) => strip(&mut item.attrs),
         _ => {}
     }
 }
@@ -282,6 +288,7 @@ fn item_attrs(item: &Item) -> Option<&[Attribute]> {
         Item::Impl(item) => Some(&item.attrs),
         Item::Trait(item) => Some(&item.attrs),
         Item::Fn(item) => Some(&item.attrs),
+        Item::Const(item) => Some(&item.attrs),
         _ => None,
     }
 }

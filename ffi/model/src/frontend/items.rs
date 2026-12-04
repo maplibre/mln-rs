@@ -1,10 +1,11 @@
 //! The data items: objects, records, options, enumerations, flags, unions,
-//! newtypes and remote mirrors.
+//! newtypes, remote mirrors and constants.
 
 use std::collections::BTreeMap;
 
 use proc_macro2::TokenStream;
-use syn::{Attribute, Expr, ExprLit, Item, ItemEnum, ItemStruct, Lit};
+use quote::ToTokens;
+use syn::{Attribute, Expr, ExprLit, ExprUnary, Item, ItemEnum, ItemStruct, Lit, UnOp};
 
 use super::attrs::{self, FlagsArgs, Key, ObjectArgs, OptionsArgs, RecordArgs, RemoteArgs};
 use super::docs::{self, Allowed};
@@ -12,7 +13,9 @@ use super::types::{self, TypeCx};
 use super::{Context, Errors, ItemKind, Lowered, forbid_cfg, no_args, no_generics, require_pub};
 use crate::c::Overrides;
 use crate::naming::snake;
-use crate::schema::{Bit, Doc, EnumValue, Field, FlagConstant, Phases, Repr, TypeDef, TypeKind, TypeRef, Variant};
+use crate::schema::{
+    Bit, Constant, Doc, EnumValue, Field, FlagConstant, Phases, Prim, Repr, TypeDef, TypeKind, TypeRef, Variant,
+};
 
 pub(super) fn object(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
     let args = ObjectArgs::parse(args).map_err(|error| errors.push(error)).unwrap_or_default();
@@ -43,6 +46,57 @@ pub(super) fn options(cx: &Context<'_>, args: TokenStream, item: &Item, errors: 
         lowered.overrides.masks.insert(lowered.types[0].id.clone(), mask);
     }
     Some(lowered)
+}
+
+pub(super) fn constant(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
+    no_args(ItemKind::Constant, args, errors);
+    let Item::Const(item) = item else {
+        errors.at(item, "`#[ffi::constant]` is on `pub const NAME: <integer> = <literal>;`");
+        return None;
+    };
+    forbid_cfg(&item.attrs, errors);
+    no_generics(&item.generics, errors);
+    require_pub(&item.vis, &item.ident, "an item of the binding surface", errors);
+    attrs::helpers(&item.attrs, &[], "a constant", errors);
+    let name = item.ident.to_string();
+    if !name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
+        errors.at(&item.ident, "a constant's name is in upper snake case");
+    }
+    let doc = type_doc(&item.attrs, &item.ident, errors);
+    let ty = match &*item.ty {
+        syn::Type::Path(path) => path.path.get_ident().and_then(|ident| Prim::from_rust(&ident.to_string())),
+        _ => None,
+    };
+    let Some((ty, (min, max))) = ty.and_then(|ty| Some((ty, ty.range()?))) else {
+        errors.at(&item.ty, "a constant of the binding surface is an integer: `u32`, `i64` and the like");
+        return None;
+    };
+    let value = match &*item.expr {
+        Expr::Lit(ExprLit { lit: Lit::Int(value), .. }) => value.base10_parse::<i128>().ok(),
+        Expr::Unary(ExprUnary { op: UnOp::Neg(_), expr, .. }) => match &**expr {
+            Expr::Lit(ExprLit { lit: Lit::Int(value), .. }) => value.base10_parse::<i128>().ok().map(|value| -value),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some(value) = value else {
+        errors.at(&item.expr, "a constant's value is an integer literal, which every language can spell");
+        return None;
+    };
+    if !(min..=max).contains(&value) {
+        errors.at(&item.expr, format!("{value} doesn't fit a `{}`", item.ty.to_token_stream()));
+        return None;
+    }
+    let constant = Constant {
+        id: snake(&name),
+        module: cx.module.to_owned(),
+        rust: cx.rust(&name),
+        ty,
+        value,
+        c: String::new(),
+        doc,
+    };
+    Some(Lowered { constants: vec![constant], ..Lowered::default() })
 }
 
 pub(super) fn enumeration(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {

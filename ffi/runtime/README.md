@@ -32,6 +32,7 @@ each item as the crate compiles, with the rules that the extractor reads it by
 | `#[ffi::callback(..)]`                    | A `Send + Sync` trait of one `&self` method                |
 | `#[ffi::registration]`                    | A struct of a `Box<dyn Callback>` and its settings         |
 | `#[ffi::remote(path)]`                    | A mirror of another crate's enum or struct                 |
+| `#[ffi::constant]`                        | `pub const NAME: <integer> = <literal>;`                   |
 
 Helpers follow the item attribute: `#[ffi(bit = n)]` on an options field,
 `#[ffi(platforms(..))]` on a function or a union variant,
@@ -40,12 +41,12 @@ names below.
 
 ## Names
 
-Types share one flat namespace, as most of the bindings' languages have one:
-each one's Rust name is unique across the surface. A free function is scoped by
-its module, as `logging::set_callback`, and a method by its object, so their
-names need only be unique there. A doc links a free function of its own module
-by its bare name, and one of another module as `module::name` where the bare
-name is ambiguous.
+Types and constants share one flat namespace, as most of the bindings' languages
+have one: each one's Rust name is unique across the surface. A free function is
+scoped by its module, as `logging::set_callback`, and a method by its object, so
+their names need only be unique there. A doc links a free function of its own
+module by its bare name, and one of another module as `module::name` where the
+bare name is ambiguous.
 
 Each binding projects the Rust names into its language. Only the C projection is
 part of the model, as api.json's `c` keys, which `mln_ffi_model::c` computes as
