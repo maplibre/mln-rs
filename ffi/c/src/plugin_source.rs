@@ -19,6 +19,9 @@ use mln_engine::storage::Data;
 use mln_engine::storage::chrono::Timestamp;
 use mln_engine::tile::tile_range::TileRange;
 use mln_engine::tile::{MltTile, MvtTile, OverscaledTileID, TileData};
+use mln_ffi_runtime::custom_source::{
+    self, DEFAULT_MAX_ZOOM, InstanceConfig, SourceTypeConfig, TileOptions, resolve_instance_config,
+};
 use mln_style::Source;
 use mln_style::crs::{WorldBox, WorldMapping};
 use mln_style::error::{Error as StyleError, ErrorKind};
@@ -59,9 +62,6 @@ use crate::generated::types::{
 };
 use crate::handles::{HandleKind, HandleTable};
 use crate::{log_target, map, registry, style};
-use mln_ffi_runtime::custom_source::{
-    self, DEFAULT_MAX_ZOOM, InstanceConfig, SourceTypeConfig, TileOptions, resolve_instance_config,
-};
 
 fn to_plugin_source_kind(kind: mln_plugin_source_kind) -> Result<SourceKind, Error> {
     match kind {

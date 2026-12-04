@@ -131,7 +131,7 @@ pub fn buffer(buffer: u32, tile_size: u16) -> Result<u16, Error> {
 
 /// The GeoJSON that a host answers a geometry tile with: a
 /// `FeatureCollection`, a `Feature` or a `Geometry`, as a
-/// `FeatureCollection`. It parses on the caller's thread: serde_json's
+/// `FeatureCollection`. It parses on the caller's thread: `serde_json`'s
 /// recursion limit bounds the stack it takes.
 ///
 /// # Errors
