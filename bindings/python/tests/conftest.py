@@ -2,7 +2,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from mln import logging
+from mln import log
 
 
 @pytest.fixture
@@ -19,7 +19,7 @@ def synchronous_logs() -> Iterator[None]:
     """Logs every message on the thread that logs it, so that a callback has
     it by the time the call that logs it returns, and leaves no callback
     behind."""
-    logging.set_async_severity_mask(logging.LogSeverities(0))
+    log.set_async_severity_mask(log.LogSeverities(0))
     yield
-    logging.clear_callback()
-    logging.set_async_severity_mask(logging.LogSeverities.DEFAULT)
+    log.clear_callback()
+    log.set_async_severity_mask(log.LogSeverities.DEFAULT)

@@ -7,12 +7,12 @@ directly.
 ```python
 import asyncio
 
-from mln import logging, runtime, style_expression
+from mln import log, runtime, style_expression
 
 
 async def main() -> None:
-    messages = logging.set_callback(
-        platform_severities=logging.LogSeverities(0)
+    messages = log.set_callback(
+        platform_severities=log.LogSeverities(0)
     )
     async with runtime.Runtime() as rt:
         await rt.run_cache_database_operation(
@@ -20,7 +20,7 @@ async def main() -> None:
         )
     expression = style_expression.StyleExpression(["+", ["zoom"], 1])
     print(expression.evaluate(zoom=3))  # 4.0
-    logging.clear_callback()
+    log.clear_callback()
     async for message in messages:
         print(message.severity.name, message.message)
 
@@ -42,17 +42,24 @@ tools/binding-gen generates the binding from ffi/runtime/api.json
 
 `src/runtime` is the handwritten part of the extension module: calls into the
 library with the GIL released, the thread that hands what the library's threads
-deliver to Python, completions as coroutines, callbacks as async iterators, and
+deliver to Python, completions as coroutines, callbacks as `mln.Stream`s, and
 objects' identity.
+
+A module takes the surface's name unless Python's builtins or standard library
+have it: `logging` is `mln.log` and `map` is `mln.maps`. Each kind of error is
+an exception of `mln.errors`, which is also the builtin exception that it means,
+as `InvalidArgumentError` is a `ValueError`.
 
 ## How it behaves
 
 The package is asyncio's: a function whose work completes later is a coroutine,
-and a callback's calls are an async iterator, bounded as the surface's stream
-says. Library threads never run Python code or wait for the GIL, and stop
-handing anything to Python when the interpreter exits. An object compares by
-identity, and a two-phase object is an async context manager that releases it;
-dropping one never blocks.
+and a callback's calls are an `mln.Stream`, an async iterator bounded as the
+surface's stream says, which counts what it drops. Closing a stream, or dropping
+it, revokes its callback. Library threads never run Python code or wait for the
+GIL, and stop handing anything to Python when the interpreter exits; a forked
+child starts its own thread to hand them over. An object compares by identity,
+and a two-phase object is an async context manager that releases it unless it
+was released already; dropping one never blocks.
 
 ## Build and test
 

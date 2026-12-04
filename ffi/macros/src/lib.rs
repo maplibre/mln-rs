@@ -98,7 +98,9 @@ pub fn callback(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(ItemKind::Callback, args.into(), item.into()).into()
 }
 
-/// A struct of one `Box<dyn Callback>` and its settings.
+/// A struct of one `Box<dyn Callback>` and its settings:
+/// `registration(revoke = f)`, where `f` names the function that revokes it,
+/// a free function of the module or `Object::method`, or `registration`.
 #[proc_macro_attribute]
 pub fn registration(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(ItemKind::Registration, args.into(), item.into()).into()

@@ -229,6 +229,7 @@ fn data_items_lower_to_their_kinds() {
             TypeKind::Registration {
                 callback: "log_callback".to_owned(),
                 fields: vec![field("platform_severities", r("log_severities"), Bit::Absent)],
+                revoke: None,
             },
         ),
         (

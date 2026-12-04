@@ -130,6 +130,26 @@ pub(super) fn resolve(
     }
     for (at, function) in &functions {
         check.function(at, function, errors);
+        check.flattened_names(at, function, errors);
+    }
+    // A registration's revocation is a function of no parameters, without a
+    // value, that a binding can call once its consumer is gone.
+    for (at, def) in &types {
+        let TypeKind::Registration { revoke: Some(revoke), .. } = &def.kind else { continue };
+        let found = functions.iter().find(|(_, function)| &function.id == revoke).map(|(_, function)| function);
+        let fits = found.is_some_and(|function| {
+            function.params.is_empty()
+                && matches!(function.role, Role::Free | Role::Method)
+                && !function.consumes
+                && matches!(function.result, None | Some(TypeRef::Completion(None)))
+        });
+        if !fits {
+            errors.push(format!(
+                "{at}: `{}`'s `revoke` names a function of the surface that takes no parameters and returns no \
+                 value, and `{revoke}` isn't one",
+                def.id
+            ));
+        }
     }
     // A stream's item becomes a record of the bindings that hide the
     // library's threads, in the namespace of types and constants.
@@ -221,11 +241,34 @@ struct Check<'a> {
 }
 
 impl Check<'_> {
+    /// Rejects a doc that names a parameter of options or a registration,
+    /// which some bindings replace by the fields' own arguments.
+    fn flattened_names(&self, at: &Location, function: &Function, errors: &mut Vec<String>) {
+        let texts: Vec<&str> = [function.doc.summary.as_str(), function.doc.body.as_str()]
+            .into_iter()
+            .chain(function.errors.iter().chain(&function.completion_errors).map(|error| error.doc.as_str()))
+            .collect();
+        for param in &function.params {
+            let TypeRef::Ref(id) = &param.ty else { continue };
+            if !matches!(self.kinds.get(id), Some(TypeKind::Options { .. } | TypeKind::Registration { .. })) {
+                continue;
+            }
+            let span = format!("`{}`", param.name);
+            if texts.iter().any(|text| text.contains(&span)) {
+                errors.push(format!(
+                    "{at}: `{}`'s doc names {span}, whose fields some bindings take as arguments of their own: link \
+                     the field instead, e.g. [`RuntimeOptions::cache_path`]",
+                    function.id
+                ));
+            }
+        }
+    }
+
     fn type_def(&self, at: &Location, def: &TypeDef, errors: &mut Vec<String>) {
         match &def.kind {
             TypeKind::Record { fields, .. } => self.fields(at, fields, false, errors),
             TypeKind::Options { fields } => self.fields(at, fields, true, errors),
-            TypeKind::Registration { callback, fields } => {
+            TypeKind::Registration { callback, fields, .. } => {
                 if !matches!(self.kinds.get(callback), Some(TypeKind::Callback { .. })) {
                     errors.push(format!(
                         "{at}: a registration's callback is a `#[ffi::callback]` trait, and `{callback}` isn't"

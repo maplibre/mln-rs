@@ -11,8 +11,17 @@ from mln import errors, registry, runtime, style_expression
 async def test_leaving_the_context_releases_the_object() -> None:
     async with runtime.Runtime() as rt:
         assert isinstance(rt, runtime.Runtime)
-    with pytest.raises(errors.InvalidStateError):
+    with pytest.raises(errors.StateError):
         rt.dispose()
+
+
+async def test_leaving_the_context_after_a_teardown_does_nothing() -> None:
+    async with runtime.Runtime() as released:
+        await released.release()
+    async with runtime.Runtime() as disposed:
+        disposed.dispose()
+    with pytest.raises(errors.StateError):
+        await released.release()
 
 
 async def test_teardown_happens_once() -> None:
@@ -32,7 +41,7 @@ async def test_teardown_happens_once() -> None:
     for first, second in cases:
         rt = runtime.Runtime()
         await call(rt, first)
-        with pytest.raises(errors.InvalidStateError):
+        with pytest.raises(errors.StateError):
             await call(rt, second)
 
 

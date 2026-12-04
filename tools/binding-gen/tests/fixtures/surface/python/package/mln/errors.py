@@ -9,11 +9,11 @@ class Error(Exception):
     """
 
 
-class InvalidArgumentError(Error):
+class InvalidArgumentError(Error, ValueError):
     """An argument is invalid, such as malformed JSON or a value out of range."""
 
 
-class InvalidStateError(Error):
+class StateError(Error, RuntimeError):
     """The call doesn't fit the current state, such as adding a layer to a style that
     hasn't loaded.
     """
@@ -29,7 +29,7 @@ class FailedError(Error):
     """
 
 
-class CancelledError(Error):
+class OperationCancelledError(Error):
     """The work stopped before it finished, such as when its owner went away."""
 
 
@@ -41,7 +41,7 @@ class TargetLostError(Error):
     """The render target can't be drawn to anymore."""
 
 
-class NotFoundError(Error):
+class NotFoundError(Error, LookupError):
     """Nothing has the given ID."""
 
 
@@ -52,10 +52,10 @@ class AlreadyExistsError(Error):
 __all__ = [
     "Error",
     "InvalidArgumentError",
-    "InvalidStateError",
+    "StateError",
     "UnsupportedError",
     "FailedError",
-    "CancelledError",
+    "OperationCancelledError",
     "BusyError",
     "TargetLostError",
     "NotFoundError",

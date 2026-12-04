@@ -29,23 +29,19 @@ class LogSeverity(enum.IntEnum):
 
 
 class LogSeverities(enum.IntFlag):
-    """A set of :class:`~mln.logging.LogSeverity` values."""
+    """A set of :class:`~mln.log.LogSeverity` values."""
 
     INFO = 1 << 1
     WARNING = 1 << 2
     ERROR = 1 << 3
     DEFAULT = INFO | WARNING
-    """The severities that :func:`~mln.logging.set_callback` logs on a background
-    thread.
-    """
+    """The severities that :func:`~mln.log.set_callback` logs on a background thread."""
     ALL = INFO | WARNING | ERROR
 
 
 @dataclass(frozen=True, slots=True)
 class LogMessage:
-    """Receives a log message, of the :data:`~mln.logging.MAX_QUEUED_MESSAGES` that
-    wait.
-    """
+    """Receives a log message, of the :data:`~mln.log.MAX_QUEUED_MESSAGES` that wait."""
 
     severity: LogSeverity
     code: int
@@ -53,10 +49,10 @@ class LogMessage:
 
 
 MAX_QUEUED_MESSAGES: Final = 1024
-"""The most messages that wait for a :func:`LogCallback <mln.logging.set_callback>`."""
+"""The most messages that wait for a :func:`LogCallback <mln.log.set_callback>`."""
 
 
-set_callback = _native.logging.set_callback
+set_callback = _native.log.set_callback
 
 
-reset = _native.logging.reset
+reset = _native.log.reset

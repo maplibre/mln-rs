@@ -62,6 +62,9 @@ pub(crate) enum Returns<'a> {
     Stream {
         callback: &'a TypeDef,
         stream: &'a Stream,
+        /// What revokes the registration once its consumer ends the
+        /// stream.
+        revoke: Option<&'a Function>,
     },
 }
 
@@ -147,6 +150,9 @@ impl<'a> Plan<'a> {
             encoded: BTreeSet::new(),
             consumed: BTreeSet::new(),
         };
+        for module in &index.api.modules {
+            names::check_module(&module.name)?;
+        }
         for function in &index.api.functions {
             let function = plan.function(function)?;
             plan.functions.push(function);
@@ -242,7 +248,7 @@ impl<'a> Plan<'a> {
                         .collect();
                     params.push(PendingParam::Options { name: &param.name, def, fields });
                 }
-                Some((def, TypeKind::Registration { callback, fields })) => {
+                Some((def, TypeKind::Registration { callback, fields, .. })) => {
                     let callback = index.ty(callback)?;
                     let TypeKind::Callback { stream: callback_stream, rules, params: callback_params, returns, .. } =
                         &callback.kind
@@ -256,7 +262,22 @@ impl<'a> Plan<'a> {
                         if returns.is_some() {
                             return Err(fail("a stream callback with a result"));
                         }
-                        stream = Some((callback, callback_stream));
+                        let revoke = match &def.kind {
+                            TypeKind::Registration { revoke: Some(revoke), .. } => {
+                                let revoke =
+                                    index.api.functions.iter().find(|function| &function.id == revoke).ok_or_else(
+                                        || format!("`{}`'s `revoke` `{revoke}` isn't a function", def.id),
+                                    )?;
+                                if revoke.owner.is_some()
+                                    && (revoke.owner != function.owner || function.role != Role::Method)
+                                {
+                                    return Err(fail("a revocation that is a method of another object"));
+                                }
+                                Some(revoke)
+                            }
+                            _ => None,
+                        };
+                        stream = Some((callback, callback_stream, revoke));
                         for callback_param in callback_params {
                             self.encode(&callback_param.ty)?;
                         }
@@ -302,7 +323,7 @@ impl<'a> Plan<'a> {
             }
         }
         let returns = match (&function.result, stream) {
-            (None, Some((callback, stream))) => Returns::Stream { callback, stream },
+            (None, Some((callback, stream, revoke))) => Returns::Stream { callback, stream, revoke },
             (Some(_), Some(_)) => return Err(fail("a stream callback with a result")),
             (None, None) => Returns::Nothing,
             (Some(TypeRef::Completion(value)), None) => Returns::Completion(value.as_deref()),
@@ -340,6 +361,12 @@ impl<'a> Plan<'a> {
         for arg in &args {
             if !seen.insert(arg.name.as_str()) {
                 return Err(format!("`{}` takes two arguments named `{}` in Python", function.id, arg.name));
+            }
+            if ADAPTER_NAMES.contains(&arg.name.as_str()) || arg.name.starts_with("param_") {
+                return Err(format!(
+                    "`{}`: the Python binding declares `{}` itself, so no argument can take its name",
+                    function.id, arg.name
+                ));
             }
             self.decode(&arg.ty)?;
             if arg.pass == Pass::Consumed
@@ -423,6 +450,12 @@ impl<'a> Plan<'a> {
         }
     }
 }
+
+/// The names that a method declares beside its arguments, in Python or in
+/// the adapter's Rust, which also declares `param_<name>` for each options
+/// or registration parameter.
+const ADAPTER_NAMES: &[&str] =
+    &["self", "slf", "py", "object", "started", "result", "created", "sender", "stream", "revoked", "value"];
 
 /// Whether `def` is an object torn down in two phases.
 pub(crate) fn two_phase(def: &TypeDef) -> bool {

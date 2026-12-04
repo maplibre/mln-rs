@@ -176,8 +176,10 @@ const Header = struct {
 };
 
 /// The user data that carries `value`, a callback struct with `context`
-/// and an optional `deinit`, through the C API. `releaseUserData` releases it
-/// and calls `deinit` once.
+/// and an optional `deinit`, through the C API, in memory of
+/// `std.heap.c_allocator`'s: the C API releases it from any thread, where no
+/// allocator of the host's is at hand. `releaseUserData` releases it and
+/// calls `deinit` once.
 pub fn userData(value: anytype) Allocator.Error!*anyopaque {
     const Box = UserData(@TypeOf(value));
     const box = try std.heap.c_allocator.create(Box);
@@ -236,7 +238,7 @@ pub const DeliveryQueue = struct {
             .size = @sizeOf(c.mln_delivery_queue_options),
             .release_abandoned_user_data = releaseUserData,
         };
-        if (wake) |value| options.wake = try value.toC();
+        if (wake) |value| options.wake = try value.intoC();
         errdefer releaseUserData(options.wake.user_data);
         var handle: c.mln_delivery_queue = 0;
         try call(c.mln_delivery_queue_create, .{ &options, &handle }, diagnostic);
@@ -270,7 +272,8 @@ pub const DeliveryQueue = struct {
     }
 };
 
-/// Tells the host that a delivery queue has calls to dispatch.
+/// Tells the host that a delivery queue has calls to dispatch. The queue
+/// holds it in memory of `std.heap.c_allocator`'s until its `deinit` runs.
 ///
 /// Threads:
 /// Runs on any thread, including the host's own during a library call.
@@ -306,7 +309,7 @@ pub const Wake = struct {
         };
     }
 
-    fn toC(self: Wake) Allocator.Error!c.mln_wake {
+    fn intoC(self: Wake) Allocator.Error!c.mln_wake {
         return .{
             .callback = trampoline,
             .user_data = try userData(self),
@@ -321,74 +324,106 @@ pub const Wake = struct {
     }
 };
 
-/// Receives the result of an asynchronous function.
+/// Receives the result of an asynchronous function: its value, of type `T`,
+/// or its error. `Completion(void)` receives no value.
 ///
 /// The function takes the completion only when it succeeds: then
 /// `complete` runs once, perhaps before the function returns. When the
 /// function fails, `complete` never runs. Either way, `deinit` runs once,
 /// last.
-pub const Completion = struct {
-    context: ?*anyopaque,
-    complete: *const fn (context: ?*anyopaque, result: Result) void,
-    deinit: ?*const fn (context: ?*anyopaque) void = null,
-    /// The queue whose dispatch runs `complete` and `deinit`, or null to run
-    /// them on the library's threads.
-    queue: ?DeliveryQueue = null,
+///
+/// The binding holds the completion in memory of `std.heap.c_allocator`'s
+/// until `deinit` runs, which is why a function that takes one can fail with
+/// `error.OutOfMemory`.
+pub fn Completion(comptime T: type) type {
+    return struct {
+        context: ?*anyopaque,
+        complete: *const fn (context: ?*anyopaque, result: Result) void,
+        deinit: ?*const fn (context: ?*anyopaque) void = null,
+        /// The queue whose dispatch runs `complete` and `deinit`, or null to
+        /// run them on the library's threads. When the function that takes
+        /// the completion fails, `deinit` runs before it returns instead, on
+        /// the calling thread.
+        queue: ?DeliveryQueue = null,
 
-    /// How the asynchronous work ended.
-    pub const Result = struct {
-        /// The work's error, or none when it succeeded.
-        status: Error!void,
-        /// The message that explains a failure, valid only until `complete`
-        /// returns. Empty on success.
-        message: []const u8,
+        const Self = @This();
+
+        /// How the asynchronous work ended.
+        pub const Result = struct {
+            /// The work's value, or its error. Text and lists that the value
+            /// holds are valid only until `complete` returns.
+            value: Error!T,
+            /// The message that explains a failure, valid only until
+            /// `complete` returns. Empty on success.
+            message: []const u8,
+        };
+
+        /// The completion that calls `complete(context, result)` and, once
+        /// last, `deinit(context)`.
+        pub fn init(
+            context: anytype,
+            comptime complete: fn (@TypeOf(context), Result) void,
+            comptime deinit: ?fn (@TypeOf(context)) void,
+        ) Self {
+            const Context = @TypeOf(context);
+            const Erased = struct {
+                fn erasedComplete(ptr: ?*anyopaque, result: Result) void {
+                    complete(unerase(Context, ptr), result);
+                }
+
+                fn erasedDeinit(ptr: ?*anyopaque) void {
+                    if (deinit) |function| function(unerase(Context, ptr));
+                }
+            };
+            return .{
+                .context = erase(context),
+                .complete = Erased.erasedComplete,
+                .deinit = if (deinit == null) null else Erased.erasedDeinit,
+            };
+        }
+
+        /// Moves the completion into a C completion for the generated
+        /// binding's call. Its user data owns the completion from then on:
+        /// the C API releases it, or the caller with `releaseUserData` when
+        /// the function that takes it fails.
+        pub fn intoC(self: Self) Allocator.Error!c.mln_completion {
+            return .{
+                .size = @sizeOf(c.mln_completion),
+                .callback = trampoline,
+                .user_data = try userData(self),
+                .release_user_data = releaseUserData,
+                .queue = DeliveryQueue.handleOf(self.queue),
+            };
+        }
+
+        fn trampoline(user_data: ?*anyopaque, raw: [*c]const c.mln_completion_result) callconv(.c) void {
+            const self = callback(Self, user_data);
+            const result: *const c.mln_completion_result = raw;
+            self.complete(self.context, .{
+                .value = if (errorOf(result.status)) |err| err else completionValue(T, result),
+                .message = slice(result.diagnostic),
+            });
+        }
     };
+}
 
-    /// The completion that calls `complete(context, result)` and, once
-    /// last, `deinit(context)`.
-    pub fn init(
-        context: anytype,
-        comptime complete: fn (@TypeOf(context), Result) void,
-        comptime deinit: ?fn (@TypeOf(context)) void,
-    ) Completion {
-        const Context = @TypeOf(context);
-        const Erased = struct {
-            fn erasedComplete(ptr: ?*anyopaque, result: Result) void {
-                complete(unerase(Context, ptr), result);
-            }
-
-            fn erasedDeinit(ptr: ?*anyopaque) void {
-                if (deinit) |function| function(unerase(Context, ptr));
-            }
-        };
-        return .{
-            .context = erase(context),
-            .complete = Erased.erasedComplete,
-            .deinit = if (deinit == null) null else Erased.erasedDeinit,
-        };
+/// The value of a completion that succeeded: nothing for `void`, the value
+/// of a type that decodes its C form with `fromC`, or else a value whose Zig
+/// form is its C one. A result without the value that the function promises
+/// is `error.Failed`.
+fn completionValue(comptime T: type, result: *const c.mln_completion_result) Error!T {
+    if (T == void) return {};
+    const data = result.value orelse return error.Failed;
+    if (result.value_count < 1) return error.Failed;
+    switch (@typeInfo(T)) {
+        .@"struct", .@"enum", .@"union" => if (@hasDecl(T, "fromC")) {
+            const Raw = @typeInfo(@TypeOf(T.fromC)).@"fn".param_types[0].?;
+            return T.fromC(@as(*const Raw, @ptrCast(@alignCast(data))).*);
+        },
+        else => {},
     }
-
-    /// The C completion, whose user data the caller releases when the
-    /// function that takes it fails.
-    pub fn toC(self: Completion) Allocator.Error!c.mln_completion {
-        return .{
-            .size = @sizeOf(c.mln_completion),
-            .callback = trampoline,
-            .user_data = try userData(self),
-            .release_user_data = releaseUserData,
-            .queue = DeliveryQueue.handleOf(self.queue),
-        };
-    }
-
-    fn trampoline(user_data: ?*anyopaque, raw: [*c]const c.mln_completion_result) callconv(.c) void {
-        const self = callback(Completion, user_data);
-        const result: *const c.mln_completion_result = raw;
-        self.complete(self.context, .{
-            .status = if (errorOf(result.status)) |err| err else {},
-            .message = slice(result.diagnostic),
-        });
-    }
-};
+    return @as(*const T, @ptrCast(@alignCast(data))).*;
+}
 
 /// A handle to a JavaScript object of a browser's, which only the browser
 /// build of the library takes.

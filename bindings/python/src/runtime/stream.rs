@@ -3,11 +3,18 @@
 //! The generated callback sends each call, with its lent values copied, as
 //! an [`Item`] through its [`Sender`], on the library's thread and without
 //! the GIL. The queue holds at most the stream's capacity, and a full queue
-//! drops the item that the stream's overflow names. Only a send that finds a
-//! consumer waiting wakes it: through the dispatcher, which schedules the
-//! delivery on the consumer's loop with `call_soon_threadsafe`, where the
-//! item becomes a Python object. The sender's drop, when the library drops
-//! the callback, ends the iteration once the queue is empty.
+//! drops the item that the stream's overflow names and counts it. Only a
+//! send that finds a consumer waiting wakes it: through the dispatcher,
+//! which schedules the delivery on the consumer's loop with
+//! `call_soon_threadsafe`, where the item becomes a Python object. The
+//! sender's drop, when the library drops the callback, ends the iteration
+//! once the queue is empty.
+//!
+//! The consumer ends a stream with `aclose`, or by dropping it: the queue
+//! empties, later calls are dropped uncopied, and the registration's
+//! revocation runs, unless the library dropped the callback already.
+//! [`register`] and the revocation exclude each other, so a revocation
+//! never removes a registration that replaced its own.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -15,7 +22,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use pyo3::exceptions::{PyRuntimeError, PyStopAsyncIteration};
 use pyo3::prelude::*;
-use pyo3::types::{PyCFunction, PyDict, PyTuple};
+use pyo3::types::{PyCFunction, PyDict, PyTuple, PyType};
 
 use super::dispatch;
 
@@ -39,6 +46,10 @@ struct Queue {
     items: VecDeque<Box<dyn Item>>,
     /// Whether the sender dropped.
     closed: bool,
+    /// Whether the consumer ended the stream.
+    ended: bool,
+    /// How many items a full queue dropped.
+    dropped: u64,
     /// The future of the consumer's pending `__anext__`, on its loop.
     waiter: Option<Waiter>,
 }
@@ -54,25 +65,50 @@ struct Shared {
     overflow: Overflow,
 }
 
+/// What revokes a stream's registration.
+type Revoke = Box<dyn FnOnce() + Send>;
+
+/// Held by each call that registers a stream's callback and by each
+/// revocation, so that a revocation that finds its callback registered
+/// removes it before another registration can replace it.
+static REGISTRATIONS: Mutex<()> = Mutex::new(());
+
+/// Runs `call`, which hands a stream's callback to the library, with no
+/// revocation running.
+pub(crate) fn register<T>(call: impl FnOnce() -> T) -> T {
+    let _registering = REGISTRATIONS.lock();
+    call()
+}
+
 /// The sending side of a stream, which the generated callback holds.
 pub(crate) struct Sender(Arc<Shared>);
 
 /// A new stream of at most `capacity` waiting items, and its sender.
 pub(crate) fn channel(capacity: usize, overflow: Overflow) -> (Sender, Stream) {
     let shared = Arc::new(Shared {
-        queue: Mutex::new(Queue { items: VecDeque::new(), closed: false, waiter: None }),
+        queue: Mutex::new(Queue { items: VecDeque::new(), closed: false, ended: false, dropped: 0, waiter: None }),
         capacity,
         overflow,
     });
-    (Sender(Arc::clone(&shared)), Stream(shared))
+    (Sender(Arc::clone(&shared)), Stream { shared, revoke: Mutex::new(None) })
 }
 
 impl Sender {
+    /// Whether the consumer still reads the stream, so that a call is worth
+    /// copying.
+    pub(crate) fn is_open(&self) -> bool {
+        !self.0.queue.lock().ended
+    }
+
     /// Queues `item`, without the GIL.
     pub(crate) fn send(&self, item: impl Item) {
         let waiter = {
             let mut queue = self.0.queue.lock();
+            if queue.ended {
+                return;
+            }
             if queue.items.len() >= self.0.capacity {
+                queue.dropped += 1;
                 match self.0.overflow {
                     Overflow::DropOldest => drop(queue.items.pop_front()),
                     Overflow::DropNewest => return,
@@ -116,45 +152,114 @@ fn wake(shared: &Arc<Shared>, waiter: Option<Waiter>) {
     });
 }
 
+/// What a consumer's wait gets: an item, the end of the stream, or nothing
+/// yet, when it waits.
+enum Next {
+    Item(Box<dyn Item>),
+    End,
+    Wait,
+}
+
+/// The next item for `future`, or the end, or else `future` as the waiter.
+fn next(queue: &mut Queue, event_loop: &Bound<'_, PyAny>, future: &Bound<'_, PyAny>) -> Next {
+    match queue.items.pop_front() {
+        Some(item) => Next::Item(item),
+        None if queue.closed || queue.ended => Next::End,
+        None => {
+            queue.waiter = Some(Waiter { event_loop: event_loop.clone().unbind(), future: future.clone().unbind() });
+            Next::Wait
+        }
+    }
+}
+
 /// Settles `future` on its loop's thread with the next item, the end of the
 /// stream, or, when another call took the item first, a wait for the next.
 fn deliver(shared: &Shared, py: Python<'_>, future: &Bound<'_, PyAny>, event_loop: &Bound<'_, PyAny>) -> PyResult<()> {
-    if future.call_method0("done")?.is_truthy()? {
+    if is_done(future) {
         return Ok(());
     }
-    let next = {
-        let mut queue = shared.queue.lock();
-        match queue.items.pop_front() {
-            Some(item) => Some(Ok(item)),
-            None if queue.closed => Some(Err(())),
-            None => {
-                queue.waiter =
-                    Some(Waiter { event_loop: event_loop.clone().unbind(), future: future.clone().unbind() });
-                None
-            }
-        }
-    };
+    let next = next(&mut shared.queue.lock(), event_loop, future);
     settle(py, future, next)
 }
 
 /// Settles `future` with `next`: an item, or the end of the stream.
-fn settle(py: Python<'_>, future: &Bound<'_, PyAny>, next: Option<Result<Box<dyn Item>, ()>>) -> PyResult<()> {
+fn settle(py: Python<'_>, future: &Bound<'_, PyAny>, next: Next) -> PyResult<()> {
     match next {
-        Some(Ok(item)) => match item.into_py(py) {
+        Next::Item(item) => match item.into_py(py) {
             Ok(item) => future.call_method1("set_result", (item,)).map(drop),
             Err(error) => future.call_method1("set_exception", (error.value(py),)).map(drop),
         },
-        Some(Err(())) => future.call_method1("set_exception", (PyStopAsyncIteration::new_err(()).value(py),)).map(drop),
-        None => Ok(()),
+        Next::End => future.call_method1("set_exception", (PyStopAsyncIteration::new_err(()).value(py),)).map(drop),
+        Next::Wait => Ok(()),
     }
 }
 
+/// Whether a consumer stopped waiting on `future`, as when its task was
+/// cancelled.
+fn is_done(future: &Bound<'_, PyAny>) -> bool {
+    future.call_method0("done").and_then(|done| done.is_truthy()).unwrap_or(true)
+}
+
 /// The calls of a callback, as an async iterator of its stream's items.
-#[pyclass(frozen, module = "mln._native")]
-pub(crate) struct Stream(Arc<Shared>);
+#[pyclass(frozen, module = "mln")]
+pub(crate) struct Stream {
+    shared: Arc<Shared>,
+    revoke: Mutex<Option<Revoke>>,
+}
+
+impl Stream {
+    /// The stream, with `revoke` as what ends its registration when the
+    /// consumer ends the stream.
+    pub(crate) fn revoked_by(self, revoke: impl FnOnce() + Send + 'static) -> Self {
+        *self.revoke.lock() = Some(Box::new(revoke));
+        self
+    }
+
+    /// Ends the stream for its consumer: drops what waits, and revokes the
+    /// registration unless the library dropped the callback already.
+    /// Returns the pending wait, which a delivery ends. Later calls do
+    /// nothing.
+    fn end(&self) -> Option<Waiter> {
+        let (items, waiter) = {
+            let mut queue = self.shared.queue.lock();
+            queue.ended = true;
+            (core::mem::take(&mut queue.items), queue.waiter.take())
+        };
+        // Outside the lock: the revocation drops the callback, whose sender
+        // takes it.
+        drop(items);
+        let revoke = self.revoke.lock().take();
+        if let Some(revoke) = revoke {
+            let _revoking = REGISTRATIONS.lock();
+            // A sender that dropped was replaced or released: revoking now
+            // could remove the registration that took its place.
+            let registered = !self.shared.queue.lock().closed;
+            if registered {
+                // The revocation is the module's own call; one that panics
+                // leaves the callback registered, and its calls dropped.
+                let _ = mln_engine::exec::panic::catch(revoke);
+            }
+        }
+        waiter
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        let waiter = self.end();
+        wake(&self.shared, waiter);
+    }
+}
 
 #[pymethods]
 impl Stream {
+    /// `Stream[T]`, for annotations.
+    #[classmethod]
+    fn __class_getitem__(cls: &Bound<'_, PyType>, item: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let py = cls.py();
+        Ok(py.import("types")?.getattr("GenericAlias")?.call1((cls, item))?.unbind())
+    }
+
     fn __aiter__(slf: Py<Self>) -> Py<Self> {
         slf
     }
@@ -163,32 +268,54 @@ impl Stream {
     fn __anext__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let event_loop = py.import("asyncio")?.call_method0("get_running_loop")?;
         let future = event_loop.call_method0("create_future")?;
-        // Checked without the lock, which Python code must never wait for.
-        let previous = self.0.queue.lock().waiter.take();
-        if let Some(previous) = previous
-            && !waiter_done(py, &previous)
-        {
-            self.0.queue.lock().waiter = Some(previous);
-            return Err(PyRuntimeError::new_err("another call is already waiting for the stream's next item"));
-        }
-        let next = {
-            let mut queue = self.0.queue.lock();
-            match queue.items.pop_front() {
-                Some(item) => Some(Ok(item)),
-                None if queue.closed => Some(Err(())),
-                None => {
-                    queue.waiter =
-                        Some(Waiter { event_loop: event_loop.clone().unbind(), future: future.clone().unbind() });
-                    None
-                }
+        loop {
+            // The waiter stays in place while it is checked, so that a send
+            // meanwhile finds and wakes it; Python code never runs with the
+            // lock held.
+            let previous = self.shared.queue.lock().waiter.as_ref().map(|waiter| waiter.future.clone_ref(py));
+            if let Some(previous) = &previous
+                && !is_done(previous.bind(py))
+            {
+                return Err(PyRuntimeError::new_err("another call is already waiting for the stream's next item"));
             }
-        };
-        settle(py, &future, next)?;
-        Ok(future)
+            let next = {
+                let mut queue = self.shared.queue.lock();
+                let current = queue.waiter.as_ref().map(|waiter| waiter.future.as_ptr());
+                if current != previous.as_ref().map(Py::as_ptr) {
+                    // A delivery replaced the waiter meanwhile: check again.
+                    continue;
+                }
+                queue.waiter = None;
+                next(&mut queue, &event_loop, &future)
+            };
+            settle(py, &future, next)?;
+            return Ok(future);
+        }
     }
-}
 
-/// Whether the consumer stopped waiting, as when its task was cancelled.
-fn waiter_done(py: Python<'_>, waiter: &Waiter) -> bool {
-    waiter.future.call_method0(py, "done").and_then(|done| done.is_truthy(py)).unwrap_or(true)
+    /// Ends the stream, and revokes its registration: later calls of the
+    /// callback are dropped, and a pending wait ends.
+    #[expect(clippy::unused_async, reason = "Python awaits `aclose`")]
+    async fn aclose(slf: Py<Self>) {
+        let stream = slf.get();
+        let waiter = stream.end();
+        wake(&stream.shared, waiter);
+    }
+
+    /// Returns the stream.
+    #[expect(clippy::unused_async, clippy::unused_async_trait_impl, reason = "Python awaits `__aenter__`")]
+    async fn __aenter__(slf: Py<Self>) -> Py<Self> {
+        slf
+    }
+
+    /// Ends the stream, as `aclose` does.
+    async fn __aexit__(slf: Py<Self>, _exc_type: Py<PyAny>, _exc: Py<PyAny>, _traceback: Py<PyAny>) {
+        Self::aclose(slf).await;
+    }
+
+    /// How many items the stream dropped because it was full.
+    #[getter]
+    fn dropped(&self) -> u64 {
+        self.shared.queue.lock().dropped
+    }
 }

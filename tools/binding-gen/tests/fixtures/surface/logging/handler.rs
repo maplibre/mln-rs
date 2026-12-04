@@ -1,7 +1,7 @@
 use crate::ffi;
 
-/// A log callback, for [`set_callback`].
-#[ffi::registration]
+/// A log handler, for [`set_callback`].
+#[ffi::registration(revoke = reset)]
 pub struct LogHandler {
     pub callback: Box<dyn LogCallback>,
     /// The severities that also go to the platform's log; none sends
@@ -9,12 +9,12 @@ pub struct LogHandler {
     pub platform_severities: LogSeverities,
 }
 
-/// Sends log messages to a callback.
+/// Sends log messages to a handler.
 ///
 /// # Errors
 ///
-/// - [`ErrorKind::InvalidArgument`] when `handler`'s severities name unknown
-///   bits.
+/// - [`ErrorKind::InvalidArgument`] when [`LogHandler::platform_severities`]
+///   names unknown bits.
 #[ffi::export]
 #[ffi(c_name = "log_set_callback")]
 pub fn set_callback(handler: LogHandler) -> Result<(), Error> {

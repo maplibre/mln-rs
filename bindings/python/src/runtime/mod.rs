@@ -23,12 +23,20 @@ use core::fmt;
 use mln_style::error::Error;
 use pyo3::prelude::*;
 
-/// Sets the module up: its stream type, and the dispatcher's stop when the
-/// interpreter exits.
+/// Sets the module up: its stream type, the dispatcher's stop when the
+/// interpreter exits, and a new dispatcher in a forked child.
 pub(crate) fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    let py = module.py();
     module.add_class::<stream::Stream>()?;
     let stop = wrap_pyfunction!(dispatch::stop, module)?;
-    module.py().import("atexit")?.call_method1("register", (stop,))?;
+    py.import("atexit")?.call_method1("register", (stop,))?;
+    // Windows has no fork.
+    let os = py.import("os")?;
+    if os.hasattr("register_at_fork")? {
+        let kwargs = pyo3::types::PyDict::new(py);
+        kwargs.set_item("after_in_child", wrap_pyfunction!(dispatch::forget, module)?)?;
+        os.call_method("register_at_fork", (), Some(&kwargs))?;
+    }
     Ok(())
 }
 

@@ -6,6 +6,7 @@ use mln_ffi_runtime::api;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyTuple, PyType};
+
 use crate::runtime::{self, Name};
 
 /// The class `mln.style_expression.StyleExpressionType`.
@@ -195,9 +196,9 @@ impl PyStyleExpression {
         encode_style_expression_info(py, result)
     }
 
-    /// Evaluates a style expression and writes its result as JSON.
+    /// Evaluates a style expression, and returns its result as a JSON value.
     ///
-    /// A number in the result that isn't finite becomes null. An sRGB color is ``["rgba", r, g, b,
+    /// A number in the result that isn't finite has no value. An sRGB color is ``["rgba", r, g, b,
     /// a]``, with red, green, and blue from 0 to 255 and alpha from 0 to 1, and a wide-gamut color is
     /// ``["to-color", "color(display-p3 …)"]``, each exact only to single precision. Formatted text
     /// is a ``["format", …]`` expression, an image is ``{"name": …, "available": …}``, padding is
@@ -213,7 +214,7 @@ impl PyStyleExpression {
     /// :param available_images: The IDs of the images that ``image`` treats as available.
     /// :param camera: Camera state read by custom ``CAMERA`` expression functions.
     /// :raises ~mln.errors.InvalidArgumentError: when the expression fails to evaluate, such as when it
-    ///     reads an input that ``inputs`` doesn't set.
+    ///     reads an input that isn't set.
     #[pyo3(
         signature = (
             *,

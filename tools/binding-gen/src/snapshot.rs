@@ -16,6 +16,13 @@ pub(crate) fn surface() -> mln_ffi_model::schema::Api {
     serde_json::from_str(&json).unwrap()
 }
 
+/// The Zig binding's handwritten runtime, whose declarations its API dump
+/// lists.
+pub(crate) fn zig_support() -> String {
+    let repo = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
+    std::fs::read_to_string(repo.join(crate::emit::zig::SUPPORT)).unwrap()
+}
+
 fn blessing() -> bool {
     std::env::var_os("BINDING_GEN_BLESS").is_some()
 }

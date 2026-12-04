@@ -206,6 +206,40 @@ impl ObjectArgs {
     }
 }
 
+/// `#[ffi::registration]`'s arguments: `revoke = path` or nothing.
+#[derive(Clone, Default)]
+pub struct RegistrationArgs {
+    /// The function that revokes the registration: `name`, a free function
+    /// of the module, or `Object::name`, a method.
+    pub revoke: Option<syn::Path>,
+}
+
+impl RegistrationArgs {
+    /// # Errors
+    ///
+    /// When `args` aren't a registration's arguments.
+    pub fn parse(args: TokenStream) -> syn::Result<Self> {
+        let mut parsed = Self::default();
+        syn::meta::parser(|meta| {
+            if meta.path.is_ident("revoke") {
+                let path: syn::Path = meta.value()?.parse()?;
+                if path.segments.is_empty() || path.segments.len() > 2 || path.leading_colon.is_some() {
+                    return Err(syn::Error::new_spanned(
+                        path,
+                        "`revoke` names a function of the module, `name`, or a method, `Object::name`",
+                    ));
+                }
+                parsed.revoke = Some(path);
+                Ok(())
+            } else {
+                Err(meta.error("`#[ffi::registration]` takes `revoke` or nothing"))
+            }
+        })
+        .parse2(args)?;
+        Ok(parsed)
+    }
+}
+
 /// `#[ffi::options]`'s arguments: `c_mask = ".."` or nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OptionsArgs {

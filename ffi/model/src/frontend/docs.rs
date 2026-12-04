@@ -3,7 +3,7 @@
 //! The summary is the first paragraph. The body is the paragraphs after it
 //! and before the first `# Heading`. The sections are `# Errors` and
 //! `# Completion errors`, whose bullets each start with the
-//! [`ErrorKind`] they describe, and `# Threads`. How long a value stays
+//! [`ErrorKind`] they describe, `# Threads` and `# Web`. How long a value stays
 //! valid is a fact of its type, such as a borrowed parameter's, rather than
 //! a section.
 //! Intra-doc links become `[[RustPath]]`, or `[[RustPath|text]]`.
@@ -70,6 +70,7 @@ pub(crate) fn item(
                 }
             }
             "Threads" => parsed.doc.sections.threads = Some(rewrite_links(&join(&content), owner)),
+            "Web" => parsed.doc.sections.web = Some(rewrite_links(&join(&content), owner)),
             "Errors" | "Completion errors" => {
                 errors.at(&at, format!("only a function's doc has a `# {name}` section"));
             }
@@ -79,7 +80,8 @@ pub(crate) fn item(
             _ => errors.at(
                 &at,
                 format!(
-                    "unknown doc section `# {name}`: the binding surface's are Errors, Completion errors and Threads"
+                    "unknown doc section `# {name}`: the binding surface's are Errors, Completion errors, Threads and \
+                     Web"
                 ),
             ),
         }
@@ -126,11 +128,31 @@ pub(crate) fn module(attrs: &[Attribute], at: proc_macro2::Span) -> syn::Result<
     Ok(Doc { summary, body, sections: Sections::default() })
 }
 
-/// Rejects the C names among `lines`.
+/// Rejects the C names among `lines`, and the words of one binding's
+/// representation of none.
 fn lint(lines: &[String], at: &impl ToTokens, errors: &mut Errors) {
     for name in c_names(lines) {
         errors.at(at, c_name_message(name));
     }
+    for word in null_words(lines) {
+        errors.at(
+            at,
+            format!(
+                "`{word}` is how some bindings write none: say what the value means instead, such as \"none\", \
+                 \"empty\" or \"without one\""
+            ),
+        );
+    }
+}
+
+/// The words for a null value among `lines`, outside code spans.
+fn null_words(lines: &[String]) -> impl Iterator<Item = &str> {
+    lines.iter().flat_map(|line| {
+        line.split('`')
+            .step_by(2)
+            .flat_map(|prose| prose.split(|c: char| !c.is_ascii_alphanumeric() && c != '_'))
+            .filter(|word| matches!(*word, "null" | "Null" | "NULL" | "nullptr" | "nil"))
+    })
 }
 
 /// The C names among `lines`, outside URLs.
@@ -367,7 +389,7 @@ mod tests {
 
     #[test]
     fn a_doc_splits_into_summary_body_and_sections() {
-        let doc = "Evaluates a style expression\nand writes its result.\n\nA number that isn't finite\nbecomes null.\n\n\
+        let doc = "Evaluates a style expression\nand writes its result.\n\nA number that isn't finite\nhas no value.\n\n\
                    # Errors\n\n- [`ErrorKind::InvalidArgument`] when the expression fails,\n  such as on a missing \
                    input.\n- [`ErrorKind::Busy`] when [`Self::release`] runs.\n\n# Threads\n\nAny thread.";
         let mut errors = Errors::default();
@@ -375,7 +397,7 @@ mod tests {
             item(&attrs(doc), quote::quote!(x), Some("StyleExpression"), Allowed { errors: true }, &mut errors);
         assert_eq!(errors.len(), 0);
         assert_eq!(parsed.doc.summary, "Evaluates a style expression and writes its result.");
-        assert_eq!(parsed.doc.body, "A number that isn't finite\nbecomes null.");
+        assert_eq!(parsed.doc.body, "A number that isn't finite\nhas no value.");
         assert_eq!(parsed.doc.sections.threads.as_deref(), Some("Any thread."));
         assert_eq!(
             parsed.errors,
@@ -438,6 +460,18 @@ mod tests {
         item(&attrs("Reads mln_runtime_options."), quote::quote!(x), None, Allowed { errors: false }, &mut errors);
         let error = errors.finish(()).unwrap_err().to_string();
         assert!(error.contains("link the item instead, e.g. [`RuntimeOptions::cache_path`]"), "{error}");
+    }
+
+    #[test]
+    fn docs_name_no_null() {
+        let cases = [
+            ("A number that isn't finite becomes null.", Some("null")),
+            ("Pass NULL for none.", Some("NULL")),
+            ("The `null` literal of JSON, and nullable text.", None),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(null_words(&[text.to_owned()]).next(), expected, "{text}");
+        }
     }
 
     #[test]

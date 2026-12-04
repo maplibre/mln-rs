@@ -6,6 +6,7 @@ use mln_ffi_runtime::api;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyTuple, PyType};
+
 use crate::runtime::{self, Name};
 
 /// The class `mln.runtime.RuntimeInfo`.
@@ -166,12 +167,14 @@ impl PyRuntime {
 
     /// Releases the runtime once its maps are gone.
     ///
-    /// :raises ~mln.errors.InvalidStateError: when the runtime still has maps.
+    /// :raises ~mln.errors.StateError: when the runtime still has maps.
     #[pyo3(signature = ())]
     async fn release(&self) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let object = self.0.get(py)?;
-            runtime::call(py, move || object.release())
+            let started = runtime::call(py, move || object.release())?;
+            self.0.release();
+            Ok(started)
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
@@ -184,7 +187,9 @@ impl PyRuntime {
     #[pyo3(signature = ())]
     fn dispose(&self, py: Python<'_>) -> PyResult<()> {
         let object = self.0.get(py)?;
-        runtime::call(py, move || object.dispose())
+        runtime::call(py, move || object.dispose())?;
+        self.0.release();
+        Ok(())
     }
 
     /// Runs a :class:`~mln.runtime.CacheDatabaseOperation` on the runtime's database.
@@ -237,7 +242,7 @@ impl PyRuntime {
 
     /// Reads the runtime's info once its pending commands have run.
     ///
-    /// :raises ~mln.errors.CancelledError: when the runtime is released first.
+    /// :raises ~mln.errors.OperationCancelledError: when the runtime is released first.
     #[pyo3(signature = ())]
     async fn read_info(&self) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
@@ -279,10 +284,9 @@ impl PyRuntime {
 
     /// Hands the runtime's maps to ``other`` and releases the runtime.
     ///
-    /// The call consumes the runtime: a later call on it raises :class:`~mln.errors.InvalidStateError`.
+    /// The call consumes the runtime: a later call on it raises :class:`~mln.errors.StateError`.
     ///
-    /// :param other: The call consumes it: a later call on it raises
-    ///     :class:`~mln.errors.InvalidStateError`.
+    /// :param other: The call consumes it: a later call on it raises :class:`~mln.errors.StateError`.
     #[pyo3(signature = (other))]
     fn merge_into<'py>(
         &self,
@@ -322,14 +326,28 @@ impl PyRuntime {
         slf
     }
 
-    /// Releases the runtime, as `release` does.
+    /// Releases the runtime, as `release` does, unless it was released already. When the
+    /// block raised, a release that fails disposes of the runtime instead, so that the
+    /// block's exception propagates.
     async fn __aexit__(
         &self,
         _exc_type: Py<PyAny>,
-        _exc: Py<PyAny>,
+        exc: Py<PyAny>,
         _traceback: Py<PyAny>,
     ) -> PyResult<Py<PyAny>> {
-        self.release().await
+        if !self.0.is_live() {
+            return Python::attach(|py| Ok(py.None()));
+        }
+
+        let released = self.release().await;
+        Python::attach(|py| match released {
+            Err(_) if !exc.is_none(py) => {
+                let _ = self.dispose(py);
+                Ok(py.None())
+            }
+
+            released => released,
+        })
     }
 }
 
@@ -354,7 +372,7 @@ pub(crate) fn decode_request_rules(
     })
 }
 
-/// Resets every runtime, unlike :func:`~mln.logging.reset`; see :func:`~mln.runtime.reset`.
+/// Resets every runtime, unlike :func:`~mln.log.reset`; see :func:`~mln.runtime.reset`.
 #[pyfunction]
 #[pyo3(signature = ())]
 fn reset(py: Python<'_>) -> PyResult<()> {

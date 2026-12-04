@@ -116,7 +116,7 @@ pub const LogCallback = struct {
     }
 };
 
-/// A log callback, for `logging.setCallback()`.
+/// A log handler, for `logging.setCallback()`.
 ///
 /// C: `mln_log_handler`
 pub const LogHandler = struct {
@@ -129,9 +129,11 @@ pub const LogHandler = struct {
     /// `LogSeverities.all` nowhere else.
     platform_severities: LogSeverities,
 
-    /// The C registration. Its user data is the caller's to release when the
-    /// function that takes it fails.
-    pub fn toC(self: LogHandler) Allocator.Error!c.mln_log_handler {
+    /// Moves the registration into a C registration for a call. Its user data,
+    /// in memory of `std.heap.c_allocator`'s, owns the callback from then on:
+    /// the C API releases it, or the caller with `support.releaseUserData`
+    /// when the function that takes it fails.
+    pub fn intoC(self: LogHandler) Allocator.Error!c.mln_log_handler {
         var raw = std.mem.zeroes(c.mln_log_handler);
         raw.size = @sizeOf(c.mln_log_handler);
         raw.platform_severities = @bitCast(self.platform_severities);
@@ -145,15 +147,16 @@ pub const LogHandler = struct {
 
 /// Log messages from the library.
 pub const logging = struct {
-    /// Sends log messages to a callback.
+    /// Sends log messages to a handler.
     ///
     /// Errors:
-    /// - `error.InvalidArgument` when `handler`'s severities name unknown bits.
+    /// - `error.InvalidArgument` when `LogHandler.platform_severities` names
+    ///   unknown bits.
     /// - `error.InvalidState` when `handler`'s queue was released.
     ///
     /// C: `mln_log_set_callback`
     pub fn setCallback(handler: LogHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
-        const raw_handler = try handler.toC();
+        const raw_handler = try handler.intoC();
         errdefer support.releaseUserData(raw_handler.user_data);
         try support.call(c.mln_log_set_callback, .{&raw_handler}, diagnostic);
     }
@@ -250,8 +253,8 @@ pub const Runtime = struct {
     /// - `error.InvalidState` when the runtime still has maps.
     ///
     /// C: `mln_runtime_release`
-    pub fn release(self: Runtime, completion: Completion, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
-        const raw_completion = try completion.toC();
+    pub fn release(self: Runtime, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        const raw_completion = try completion.intoC();
         errdefer support.releaseUserData(raw_completion.user_data);
         try support.call(c.mln_runtime_release, .{ self.handle, &raw_completion }, diagnostic);
     }
@@ -270,10 +273,19 @@ pub const Runtime = struct {
     ///   `RuntimeOptions.cache_path`.
     ///
     /// C: `mln_runtime_run_cache_database_operation`
-    pub fn runCacheDatabaseOperation(self: Runtime, operation: CacheDatabaseOperation, completion: Completion, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
-        const raw_completion = try completion.toC();
+    pub fn runCacheDatabaseOperation(self: Runtime, operation: CacheDatabaseOperation, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        const raw_completion = try completion.intoC();
         errdefer support.releaseUserData(raw_completion.user_data);
         try support.call(c.mln_runtime_run_cache_database_operation, .{ self.handle, @backingInt(operation), &raw_completion }, diagnostic);
+    }
+
+    /// Measures the runtime's cache database, in bytes.
+    ///
+    /// C: `mln_runtime_get_cache_size`
+    pub fn getCacheSize(self: Runtime, completion: Completion(u64), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        const raw_completion = try completion.intoC();
+        errdefer support.releaseUserData(raw_completion.user_data);
+        try support.call(c.mln_runtime_get_cache_size, .{ self.handle, &raw_completion }, diagnostic);
     }
 
     /// Replaces the runtime's cache database with a `RuntimeInfo.snapshot`.
@@ -294,7 +306,7 @@ pub const Runtime = struct {
     ///
     /// C: `mln_runtime_set_request_filter`
     pub fn setRequestFilter(self: Runtime, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
-        const raw_handler = try handler.toC();
+        const raw_handler = try handler.intoC();
         errdefer support.releaseUserData(raw_handler.user_data);
         try support.call(c.mln_runtime_set_request_filter, .{ self.handle, &raw_handler }, diagnostic);
     }
@@ -404,9 +416,11 @@ pub const RequestHandler = struct {
     /// The callback that the library calls.
     callback: RequestFilter,
 
-    /// The C registration. Its user data is the caller's to release when the
-    /// function that takes it fails.
-    pub fn toC(self: RequestHandler) Allocator.Error!c.mln_request_handler {
+    /// Moves the registration into a C registration for a call. Its user data,
+    /// in memory of `std.heap.c_allocator`'s, owns the callback from then on:
+    /// the C API releases it, or the caller with `support.releaseUserData`
+    /// when the function that takes it fails.
+    pub fn intoC(self: RequestHandler) Allocator.Error!c.mln_request_handler {
         var raw = std.mem.zeroes(c.mln_request_handler);
         raw.size = @sizeOf(c.mln_request_handler);
         raw.callback = RequestFilter.trampoline;

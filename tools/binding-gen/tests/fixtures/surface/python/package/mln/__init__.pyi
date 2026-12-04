@@ -6,19 +6,53 @@ Each module of the package is one module of mln-rs's binding surface.
 """
 
 from collections.abc import Mapping, Sequence
+from types import TracebackType
+from typing import Self, final
 
 from mln import (
     errors,
-    logging,
+    log,
     runtime,
 )
 
 type Json = None | bool | int | float | str | Sequence[Json] | Mapping[str, Json]
 """A JSON value, as :func:`json.dumps` writes it and :func:`json.loads` reads it."""
 
+@final
+class Stream[T]:
+    """The items that the library sends, in order, as an async iterator.
+
+    A stream ends when the library stops sending, or once you close it with
+    :meth:`aclose`, leave its ``async with`` block, or drop it, which revokes
+    what sends to it. It holds a bounded number of items that wait: a full
+    stream drops one, as the function that returns it says, and counts it in
+    :attr:`dropped`. One consumer waits for its next item at a time.
+    """
+
+    def __aiter__(self) -> Self: ...
+    async def __anext__(self) -> T: ...
+    async def aclose(self) -> None:
+        """Ends the stream, and revokes what sends to it."""
+
+    async def __aenter__(self) -> Self:
+        """Returns the stream."""
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Ends the stream, as :meth:`aclose` does."""
+
+    @property
+    def dropped(self) -> int:
+        """How many items the stream dropped because it was full."""
+
 __all__ = [
     "Json",
+    "Stream",
     "errors",
-    "logging",
+    "log",
     "runtime",
 ]

@@ -9,10 +9,10 @@ use pyo3::prelude::*;
 pub(crate) fn exception(py: Python<'_>, error: Error) -> PyErr {
     let class = match error.kind {
         ErrorKind::InvalidArgument => "InvalidArgumentError",
-        ErrorKind::InvalidState => "InvalidStateError",
+        ErrorKind::InvalidState => "StateError",
         ErrorKind::Unsupported => "UnsupportedError",
         ErrorKind::Failed => "FailedError",
-        ErrorKind::Cancelled => "CancelledError",
+        ErrorKind::Cancelled => "OperationCancelledError",
         ErrorKind::Busy => "BusyError",
         ErrorKind::TargetLost => "TargetLostError",
         ErrorKind::NotFound => "NotFoundError",

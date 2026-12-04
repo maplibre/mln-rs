@@ -300,9 +300,9 @@ pub(crate) unsafe extern "C" fn mln_style_expression_get_info(
     })
 }
 
-/// Evaluates a style expression and writes its result as JSON.
+/// Evaluates a style expression, and returns its result as a JSON value.
 ///
-/// A number in the result that isn't finite becomes null. An sRGB color is `["rgba", r, g, b, a]`,
+/// A number in the result that isn't finite has no value. An sRGB color is `["rgba", r, g, b, a]`,
 /// with red, green, and blue from 0 to 255 and alpha from 0 to 1, and a wide-gamut color is
 /// `["to-color", "color(display-p3 …)"]`, each exact only to single precision. Formatted text is
 /// a `["format", …]` expression, an image is `{"name": …, "available": …}`, padding is

@@ -65,6 +65,10 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
                 "a.rs:30:11: `other_code_callback`'s stream item `code_message` names another item",
                 "a.rs:36:11: a callback's `rules` is a record or options type that implements the callback, and `mode` \
                  isn't",
+                "a.rs:42:12: `code_handler`'s `revoke` names a function of the surface that takes no parameters and \
+                 returns no value, and `a::set_code_handler` isn't one",
+                "a.rs:49:8: `a::set_code_handler`'s doc names `handler`, whose fields some bindings take as arguments",
+                "a.rs:53:8: `null` is how some bindings write none",
             ]),
         ),
     ];

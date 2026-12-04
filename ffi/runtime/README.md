@@ -30,7 +30,7 @@ each item as the crate compiles, with the rules that the extractor reads it by
 | `#[ffi::union]`                           | A `#[repr(u32)]` enum whose variants each hold one payload |
 | `#[ffi::newtype]`                         | A tuple struct of one primitive                            |
 | `#[ffi::callback(..)]`                    | A `Send + Sync` trait of one `&self` method                |
-| `#[ffi::registration]`                    | A struct of a `Box<dyn Callback>` and its settings         |
+| `#[ffi::registration(revoke)]`            | A struct of a `Box<dyn Callback>` and its settings         |
 | `#[ffi::remote(path)]`                    | A mirror of another crate's enum or struct                 |
 | `#[ffi::constant]`                        | `pub const NAME: <integer> = <literal>;`                   |
 
@@ -90,9 +90,9 @@ The rest comes from types and names:
   any other field is required.
 - Rustdoc is the bindings' documentation. An item's doc starts with a summary,
   and may end with the sections `# Errors` and `# Completion errors` (bullets of
-  ``[`ErrorKind::X`] when ..``) and `# Threads`. Intra-doc links name items of
-  the surface. A module whose code doesn't use `ErrorKind` imports it under
-  `#[cfg(doc)]` for those links.
+  ``[`ErrorKind::X`] when ..``), `# Threads` and `# Web`. Intra-doc links name
+  items of the surface. A module whose code doesn't use `ErrorKind` imports it
+  under `#[cfg(doc)]` for those links.
 - The surface checks what every binding would: finite numbers, ranges, empty
   text and expressions, and a render target's sizes and rings, with the errors
   that name what is wrong. An adapter checks only what its language's form adds,
@@ -130,6 +130,10 @@ fails, it drops the callback without calling it. The library drops a callback
 after its last call, on any thread, a library thread included. C accepts and
 revokes the host's user data in ffi/c, and a managed adapter releases its
 reference to the host's callback and ends its stream when it drops the callback.
+`revoke = f` names the function that revokes the registration, of no parameters:
+a free function of the module, or a method of the object whose method takes it.
+A binding that hides the library's threads calls it when the consumer ends the
+callback's stream, unless the library dropped the callback already.
 
 A callback is delivered in one of two ways:
 
@@ -146,7 +150,14 @@ A callback is delivered in one of two ways:
 
 `# Threads` says on which threads a callback runs or a function may be called.
 Only the bindings that expose the library's threads, C, C++ and Zig, render it;
-the others deliver on threads of their own.
+the others deliver on threads of their own. `# Web` says how an item behaves in
+a browser, which only the bindings that run there render.
+
+A doc is every binding's, so it words values by what they mean: "none", "empty"
+or "without one" rather than null or 0, and the fields of an options or
+registration parameter by links rather than the parameter's name, which some
+bindings replace by the fields' own arguments. The extractor rejects null and
+such a parameter's name.
 
 Every item exists on every platform. Each emitter declares every item on every
 target and decodes it everywhere, and the code that acts on it fails with

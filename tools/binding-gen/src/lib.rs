@@ -59,12 +59,14 @@ pub fn api_json(api: &Api) -> String {
 /// The sources' errors, each with its file and line, or an emitter's.
 pub fn generate(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
     let api = extract(repo)?;
+    let support = std::fs::read_to_string(repo.join(emit::zig::SUPPORT))
+        .map_err(|error| extract::Errors(vec![format!("{}: {error}", emit::zig::SUPPORT)]))?;
     let mut outputs = vec![Output { path: PathBuf::from(API_JSON), contents: api_json(&api) }];
     let emitted = || -> Result<Vec<Output>, String> {
         let mut outputs = emit::c::exports(&api)?;
         outputs.extend(emit::python::adapter(&api)?);
         outputs.push(emit::python::api_dump(&api)?);
-        outputs.push(emit::zig::api_dump(&api)?);
+        outputs.push(emit::zig::api_dump(&api, &support)?);
         Ok(outputs)
     };
     outputs.extend(emitted().map_err(|error| extract::Errors(vec![error]))?);

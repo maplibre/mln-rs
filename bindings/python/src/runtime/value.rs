@@ -2,8 +2,9 @@
 //! the generated conversions share.
 //!
 //! A value of the wrong Python type raises `TypeError`, and a value that the
-//! surface can't take, such as a null pointer or an unknown enum value,
-//! `mln.errors.InvalidArgumentError`, each naming the value. JSON crosses as
+//! surface can't take, such as an integer out of its type's range, a null
+//! pointer or an unknown enum value, `mln.errors.InvalidArgumentError`, a
+//! `ValueError`, each naming the value. JSON crosses as
 //! Python values through the `json` module, bytes as `bytes`, lists as
 //! tuples from any iterable but text, a platform object as its nonzero
 //! integer, and a web object not at all: it exists only in a browser.
@@ -19,7 +20,7 @@ use core::ffi::c_void;
 use mln_ffi_runtime::vocab::{Enumeration, Json, NativeId, NativePointer, WebObject};
 use mln_style::error::Error;
 use pyo3::BoundObject;
-use pyo3::exceptions::PyTypeError;
+use pyo3::exceptions::{PyOverflowError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::pybacked::{PyBackedBytes, PyBackedStr};
 use pyo3::types::{IntoPyDict, PyByteArray, PyBytes, PyString, PyTuple, PyType};
@@ -40,12 +41,18 @@ pub(crate) fn type_error(value: &Bound<'_, PyAny>, name: Name<'_>, expected: &st
     PyTypeError::new_err(format!("{name} must be {expected}, not {actual}"))
 }
 
-/// `value` as a `T`, with an error that names it.
+/// `value` as a `T`, with an error that names it: an integer out of `T`'s
+/// range is an invalid argument rather than Python's `OverflowError`.
 pub(crate) fn extract<'py, T: FromPyObjectOwned<'py>>(value: &Bound<'py, PyAny>, name: Name<'_>) -> PyResult<T> {
     value.extract::<T>().map_err(|error| {
         let py = value.py();
         let error: PyErr = error.into();
-        PyErr::from_type(error.get_type(py), format!("{name}: {}", error.value(py)))
+        let message = format!("{name}: {}", error.value(py));
+        if error.is_instance_of::<PyOverflowError>(py) {
+            raise(py, Error::invalid_argument(message))
+        } else {
+            PyErr::from_type(error.get_type(py), message)
+        }
     })
 }
 

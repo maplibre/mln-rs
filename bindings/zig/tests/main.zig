@@ -5,6 +5,7 @@
 const std = @import("std");
 const testing = std.testing;
 
+const c = @import("c");
 const mln = @import("maplibre_native");
 
 /// References every public declaration of `T` and its containers, so that
@@ -172,10 +173,10 @@ const Outcome = struct {
     thread: ?std.Thread.Id = null,
     deinits: u32 = 0,
 
-    fn complete(self: *Outcome, result: mln.Completion.Result) void {
+    fn complete(self: *Outcome, result: mln.Completion(void).Result) void {
         self.completions += 1;
         self.thread = std.Thread.getCurrentId();
-        result.status catch |err| {
+        result.value catch |err| {
             self.status = err;
         };
     }
@@ -184,8 +185,8 @@ const Outcome = struct {
         self.deinits += 1;
     }
 
-    fn completion(self: *Outcome, queue: ?mln.DeliveryQueue) mln.Completion {
-        var value = mln.Completion.init(self, complete, deinit);
+    fn completion(self: *Outcome, queue: ?mln.DeliveryQueue) mln.Completion(void) {
+        var value = mln.Completion(void).init(self, complete, deinit);
         value.queue = queue;
         return value;
     }
@@ -241,7 +242,7 @@ test "a completion without a queue runs on a library thread" {
         event: std.Io.Event = .unset,
         outcome: Outcome = .{},
 
-        fn complete(self: *@This(), result: mln.Completion.Result) void {
+        fn complete(self: *@This(), result: mln.Completion(void).Result) void {
             self.outcome.complete(result);
         }
 
@@ -351,7 +352,7 @@ test "a log callback receives the library's arguments as Zig values" {
         .platform_severities = .{ .@"error" = true },
     };
     // The C registration, called as the library calls it.
-    const raw = try handler.toC();
+    const raw = try handler.intoC();
     try testing.expectEqual(@as(u32, 0b1000), raw.platform_severities);
     const text = "tile parsed";
     raw.callback.?(raw.user_data, 2, 4, 17, .{ .data = text, .size = text.len });
@@ -367,4 +368,56 @@ test "a log callback receives the library's arguments as Zig values" {
     try testing.expectEqual(@as(u32, 0), seen.deinits);
     raw.release_user_data.?(raw.user_data);
     try testing.expectEqual(@as(u32, 1), seen.deinits);
+}
+
+test "a completion's value arrives as its Zig value, and a failure as its error" {
+    const Seen = struct {
+        info: ?mln.StyleExpressionInfo = null,
+        size: ?u64 = null,
+        status: ?mln.Error = null,
+        message: [32]u8 = undefined,
+        length: usize = 0,
+
+        fn completeInfo(self: *@This(), result: mln.Completion(mln.StyleExpressionInfo).Result) void {
+            self.info = result.value catch null;
+        }
+
+        fn completeSize(self: *@This(), result: mln.Completion(u64).Result) void {
+            self.size = result.value catch |err| {
+                self.status = err;
+                // The message is lent until the callback returns.
+                @memcpy(self.message[0..result.message.len], result.message);
+                self.length = result.message.len;
+                return;
+            };
+        }
+    };
+    var seen: Seen = .{};
+    // The C completions, called as the library calls them.
+    const info_completion = try mln.Completion(mln.StyleExpressionInfo).init(&seen, Seen.completeInfo, null).intoC();
+    defer info_completion.release_user_data.?(info_completion.user_data);
+    var info = std.mem.zeroes(c.mln_style_expression_info);
+    info.size = @sizeOf(c.mln_style_expression_info);
+    info.is_zoom_constant = true;
+    var result = std.mem.zeroes(c.mln_completion_result);
+    result.size = @sizeOf(c.mln_completion_result);
+    result.status = c.MLN_STATUS_OK;
+    result.value = &info;
+    result.value_size = @sizeOf(c.mln_style_expression_info);
+    result.value_count = 1;
+    info_completion.callback.?(info_completion.user_data, &result);
+    try testing.expect(seen.info.?.is_zoom_constant);
+    try testing.expect(!seen.info.?.is_feature_constant);
+
+    const size_completion = try mln.Completion(u64).init(&seen, Seen.completeSize, null).intoC();
+    defer size_completion.release_user_data.?(size_completion.user_data);
+    const failure = "the runtime was released";
+    result = std.mem.zeroes(c.mln_completion_result);
+    result.size = @sizeOf(c.mln_completion_result);
+    result.status = c.MLN_STATUS_CANCELLED;
+    result.diagnostic = .{ .data = failure, .size = failure.len };
+    size_completion.callback.?(size_completion.user_data, &result);
+    try testing.expectEqual(@as(?u64, null), seen.size);
+    try testing.expectEqual(@as(?mln.Error, error.Cancelled), seen.status);
+    try testing.expectEqualStrings(failure, seen.message[0..seen.length]);
 }

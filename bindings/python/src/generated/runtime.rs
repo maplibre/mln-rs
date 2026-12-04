@@ -5,6 +5,7 @@
 use mln_ffi_runtime::api;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
+
 use crate::runtime::{self, Name};
 
 /// A runtime: maps, and the resource loading, cache, and offline regions that they share.
@@ -13,13 +14,6 @@ use crate::runtime::{self, Name};
 ///
 /// A runtime holds maps and the resource loading, cache, and offline regions that they share.
 ///
-/// In a browser, the library runs on the thread that loaded its module and never blocks it:
-/// commands, render sessions, completions, wakes and callbacks all run on that thread, in tasks of
-/// the library's own after the call that started them returns. Wait for a completion with a
-/// callback, or yield to the event loop; a blocking wait can't end. Load the module on a dedicated
-/// Web Worker, so that the map's work doesn't delay the page. On the page's thread it works too,
-/// but every frame and style parse runs there.
-///
 /// :param asset_path: The directory that ``asset://`` URLs load from. Without one, they load from
 ///     the working directory, or the app's assets on Android.
 /// :param cache_path: The path of the cache database file, which holds the ambient cache and
@@ -27,8 +21,8 @@ use crate::runtime::{self, Name};
 /// :param registry: A registry of layer types, source types, and expression functions. Without one,
 ///     the runtime uses the library's default registry (the MapLibre Style Spec built-ins plus
 ///     bundled layer plugins such as ``org.maplibre.location-puck``).
-/// :raises ~mln.errors.InvalidArgumentError: when the cache database file that ``options`` names
-///     can't be opened or created.
+/// :raises ~mln.errors.InvalidArgumentError: when the cache database file that :class:`cache_path
+///     <mln.runtime.Runtime>` names can't be opened or created.
 /// :raises ~mln.errors.UnsupportedError: in a browser for a cache path: the browser caches the
 ///     runtime's requests.
 #[pyclass(frozen, weakref, module = "mln.runtime", name = "Runtime")]
@@ -87,7 +81,7 @@ impl PyRuntime {
 
     /// Runs a maintenance action on the runtime's cache database.
     ///
-    /// :raises ~mln.errors.InvalidStateError: when the runtime was released.
+    /// :raises ~mln.errors.StateError: when the runtime was released.
     /// :raises ~mln.errors.UnsupportedError: without a cache database: in a browser, or in a build
     ///     without SQLite.
     #[pyo3(signature = (operation))]
@@ -115,13 +109,14 @@ impl PyRuntime {
     ///
     /// Release the runtime's maps first.
     ///
-    /// :raises ~mln.errors.InvalidStateError: when the runtime has maps that aren't released, or was
-    ///     released.
+    /// :raises ~mln.errors.StateError: when the runtime has maps that aren't released, or was released.
     #[pyo3(signature = ())]
     async fn release(&self) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let object = self.0.get(py)?;
-            runtime::call(py, move || object.release())
+            let started = runtime::call(py, move || object.release())?;
+            self.0.release();
+            Ok(started)
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
@@ -134,11 +129,13 @@ impl PyRuntime {
     ///
     /// The runtime finishes its teardown after its maps are released.
     ///
-    /// :raises ~mln.errors.InvalidStateError: when the runtime was released.
+    /// :raises ~mln.errors.StateError: when the runtime was released.
     #[pyo3(signature = ())]
     fn dispose(&self, py: Python<'_>) -> PyResult<()> {
         let object = self.0.get(py)?;
-        runtime::call(py, move || object.dispose())
+        runtime::call(py, move || object.dispose())?;
+        self.0.release();
+        Ok(())
     }
 
     /// Returns the runtime.
@@ -151,14 +148,28 @@ impl PyRuntime {
         slf
     }
 
-    /// Releases the runtime, as `release` does.
+    /// Releases the runtime, as `release` does, unless it was released already. When the
+    /// block raised, a release that fails disposes of the runtime instead, so that the
+    /// block's exception propagates.
     async fn __aexit__(
         &self,
         _exc_type: Py<PyAny>,
-        _exc: Py<PyAny>,
+        exc: Py<PyAny>,
         _traceback: Py<PyAny>,
     ) -> PyResult<Py<PyAny>> {
-        self.release().await
+        if !self.0.is_live() {
+            return Python::attach(|py| Ok(py.None()));
+        }
+
+        let released = self.release().await;
+        Python::attach(|py| match released {
+            Err(_) if !exc.is_none(py) => {
+                let _ = self.dispose(py);
+                Ok(py.None())
+            }
+
+            released => released,
+        })
     }
 }
 

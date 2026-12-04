@@ -94,12 +94,16 @@ pub struct Sections {
     /// Zig); the others deliver on threads of their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threads: Option<String>,
+    /// `# Web`: how the item behaves in a browser. Only the bindings that
+    /// run there render it (C, and the browser's own).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web: Option<String>,
 }
 
 impl Sections {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.threads.is_none()
+        self.threads.is_none() && self.web.is_none()
     }
 }
 
@@ -366,6 +370,12 @@ pub enum TypeKind {
         /// The id of the callback.
         callback: String,
         fields: Vec<Field>,
+        /// The id of the function that revokes the registration: a free
+        /// function, or a method of the object whose method takes it, of no
+        /// parameters. A binding that hides the library's threads calls it
+        /// when its consumer ends the callback's stream.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revoke: Option<String>,
     },
 }
 

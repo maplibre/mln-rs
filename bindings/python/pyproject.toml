@@ -41,7 +41,7 @@ module-name = "mln._native"
 line-length = 88
 
 [tool.ruff.lint]
-select = ["B", "E", "F", "I", "PYI", "UP", "W"]
+select = ["A", "B", "E", "F", "I", "PYI", "UP", "W"]
 # The stubs carry the docs of the extension module's classes, which have no
 # Python source.
 ignore = ["PYI021"]

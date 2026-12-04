@@ -7,9 +7,10 @@ terms.
 - `maplibre_native.zig`, the binding's types and functions, is generated at
   build time from the binding model (`ffi/runtime/api.json`) by
   `binding-gen emit zig` (tools/binding-gen). It isn't committed: `api.txt` is
-  its public API, which `mise run generate:bindings` writes and binding-gen's
-  tests check, and tools/binding-gen/tests/fixtures/surface/zig holds the
-  emitter's output for the shapes that the C API's surface lacks so far.
+  its public API, after the handwritten runtime's, which
+  `mise run generate:bindings` writes and binding-gen's tests check, and
+  tools/binding-gen/tests/fixtures/surface/zig holds the emitter's output for
+  the shapes that the C API's surface lacks so far.
 - `src/support.zig` is the handwritten runtime that the generated source imports
   as `support`: errors and diagnostics, delivery queues, completions, and the
   user data that carries a callback through the C API.
@@ -41,15 +42,19 @@ defer allocator.free(json);
   bit in the C mask. Enums are open to values that a newer library adds, flags
   are `packed struct(u32)`s with their named sets, and a union, such as
   `RenderTarget`, is a tagged union over the C kinds. Each record, option and
-  union has `toC`.
+  union has `toC`, and each registration `intoC`, which moves its callback into
+  the C registration.
 - Text, JSON and bytes are `[]const u8`, and lists are slices. A function that
   converts a list, or returns text, takes an `std.mem.Allocator`; the caller
   frees returned text.
 - A callback is a struct of a context, a function for each call and a `deinit`
   that runs once, after the last call or when the function that takes the
   callback fails; `init` builds one from a typed context. A registration or
-  `mln.Completion` names an `mln.DeliveryQueue`, whose `dispatch` runs its calls
-  on a thread of yours, or none, to run them on the library's threads.
+  `mln.Completion(T)`, which receives a value of `T` or an error, names an
+  `mln.DeliveryQueue`, whose `dispatch` runs its calls on a thread of yours, or
+  none, to run them on the library's threads. The binding holds each callback in
+  memory of `std.heap.c_allocator`'s until its `deinit` runs, as the library
+  releases it from any thread.
 - The model's items that this binding has no form for yet are left out, and
   `api.txt` lists them.
 

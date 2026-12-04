@@ -1,7 +1,8 @@
 //! Docstrings: the model's Markdown docs as reStructuredText, with intra-doc
 //! links as Sphinx cross-references to the Python names of their targets.
 //!
-//! `# Threads` isn't rendered: Python never runs on the library's threads.
+//! `# Threads` and `# Web` aren't rendered: Python never runs on the
+//! library's threads, nor in a browser.
 
 use std::fmt::Write as _;
 
@@ -25,9 +26,8 @@ pub(crate) struct Item {
 }
 
 /// The exception class of `kind`, as `mln.errors` names it.
-pub(crate) fn exception(kind: ErrorKind) -> String {
-    let rust = ErrorKind::ALL.iter().find(|(_, known)| *known == kind).map_or("", |(rust, _)| rust);
-    format!("{rust}Error")
+pub(crate) fn exception(kind: ErrorKind) -> &'static str {
+    names::exception(kind).0
 }
 
 /// The `:raises:` items of `errors`.
@@ -51,31 +51,49 @@ pub(crate) fn platforms(platforms: &[Platform]) -> String {
 pub(crate) fn function(plan: &Plan<'_>, function: &PyFunction<'_>, width: usize) -> Vec<String> {
     let model = function.model;
     let mut extra = Vec::new();
-    if let Returns::Stream { stream, .. } = function.returns {
+    if let Returns::Stream { stream, revoke, .. } = function.returns {
         let item = names::pascal(&stream.item);
         let dropped = match stream.overflow {
             Overflow::DropOldest => "the oldest",
             Overflow::DropNewest => "the newest",
         };
         extra.push(format!(
-            "Returns an async iterator of the callback's calls, as :class:`~{PACKAGE}.{}.{item}` items, which ends \
-             once the library drops the callback, as when another call replaces it. At most {} items wait, and a \
-             full iterator drops {dropped}.",
-            model.module, stream.capacity
+            "Returns a :class:`~{PACKAGE}.Stream` of :class:`~{PACKAGE}.{}.{item}` items, which ends when the library \
+             stops sending them, as when another call takes its place.",
+            names::module(&model.module)
+        ));
+        if let Some(reference) = revoke.and_then(|revoke| plan.function_of(revoke)).and_then(|revoke| {
+            function_reference(
+                revoke.shape,
+                def_of(plan, revoke.model.owner.as_deref()),
+                &revoke.model.module,
+                &revoke.name,
+            )
+        }) {
+            extra.push(format!(
+                "Closing the stream, or dropping it, ends it too, and calls :{}:`~{}` unless it ended already.",
+                reference.0, reference.1
+            ));
+        }
+        extra.push(format!(
+            "At most {} items wait: a full stream drops {dropped}, and counts it in :attr:`~{PACKAGE}.Stream.dropped`.",
+            stream.capacity
         ));
     }
     if model.consumes
         && let Some(owner) = &model.owner
     {
         extra.push(format!(
-            "The call consumes the {}: a later call on it raises :class:`~{PACKAGE}.errors.InvalidStateError`.",
-            words(owner)
+            "The call consumes the {}: a later call on it raises :class:`~{PACKAGE}.errors.{}`.",
+            words(owner),
+            exception(ErrorKind::InvalidState)
         ));
     }
     if let Some(platforms) = &model.platforms {
         extra.push(format!(
-            "{} Elsewhere, it raises :class:`~{PACKAGE}.errors.UnsupportedError`.",
-            self::platforms(platforms)
+            "{} Elsewhere, it raises :class:`~{PACKAGE}.errors.{}`.",
+            self::platforms(platforms),
+            exception(ErrorKind::Unsupported)
         ));
     }
     let mut items: Vec<Item> = function
@@ -91,7 +109,7 @@ pub(crate) fn function(plan: &Plan<'_>, function: &PyFunction<'_>, width: usize)
                 .collect();
             if arg.pass == Pass::Consumed {
                 text.push("The call consumes it: a later call on it raises".to_owned());
-                text.push(format!(":class:`~{PACKAGE}.errors.InvalidStateError`."));
+                text.push(format!(":class:`~{PACKAGE}.errors.{}`.", exception(ErrorKind::InvalidState)));
             }
             (!text.is_empty()).then(|| Item { field: format!(":param {}:", arg.name), text: text.join(" ") })
         })
@@ -215,13 +233,18 @@ fn link(plan: &Plan<'_>, target: Target<'_>, label: Option<&str>) -> String {
             None => None,
         },
         Target::Constant(constant) => {
-            Some(("data", format!("{PACKAGE}.{}.{}", constant.module, names::constant(&constant.id))))
+            Some(("data", format!("{PACKAGE}.{}.{}", names::module(&constant.module), names::constant(&constant.id))))
         }
         Target::Field { owner, field } => {
             if let TypeKind::Record { .. } = owner.kind {
                 Some((
                     "attr",
-                    format!("{PACKAGE}.{}.{}.{}", owner.module, names::pascal(&owner.id), names::snake(&field.name)),
+                    format!(
+                        "{PACKAGE}.{}.{}.{}",
+                        names::module(&owner.module),
+                        names::pascal(&owner.id),
+                        names::snake(&field.name)
+                    ),
                 ))
             } else {
                 // An argument of the function that takes the options or
@@ -236,16 +259,26 @@ fn link(plan: &Plan<'_>, target: Target<'_>, label: Option<&str>) -> String {
         }
         Target::EnumValue { owner, value } => Some((
             "attr",
-            format!("{PACKAGE}.{}.{}.{}", owner.module, names::pascal(&owner.id), names::constant(&value.name)),
+            format!(
+                "{PACKAGE}.{}.{}.{}",
+                names::module(&owner.module),
+                names::pascal(&owner.id),
+                names::constant(&value.name)
+            ),
         )),
         Target::FlagConstant { owner, constant } => Some((
             "attr",
-            format!("{PACKAGE}.{}.{}.{}", owner.module, names::pascal(&owner.id), names::constant(&constant.name)),
+            format!(
+                "{PACKAGE}.{}.{}.{}",
+                names::module(&owner.module),
+                names::pascal(&owner.id),
+                names::constant(&constant.name)
+            ),
         )),
         Target::Variant { owner, variant } => plan
             .variant_class(owner, variant)
             .ok()
-            .map(|class| ("class", format!("{PACKAGE}.{}.{}", owner.module, class.name))),
+            .map(|class| ("class", format!("{PACKAGE}.{}.{}", names::module(&owner.module), class.name))),
     };
     // Options, registrations and callbacks have no class: a link to one
     // names it, and leads to the function that takes it.
@@ -278,7 +311,7 @@ fn def_of<'a>(plan: &Plan<'a>, owner: Option<&str>) -> Option<&'a TypeDef> {
 /// The role and path of a type: options, registrations and callbacks are
 /// the function's that takes them.
 fn type_reference(plan: &Plan<'_>, def: &TypeDef) -> Option<(&'static str, String)> {
-    let path = format!("{PACKAGE}.{}.{}", def.module, names::pascal(&def.id));
+    let path = format!("{PACKAGE}.{}.{}", names::module(&def.module), names::pascal(&def.id));
     match def.kind {
         TypeKind::Union { .. } => Some(("data", path)),
         TypeKind::Options { .. } | TypeKind::Registration { .. } | TypeKind::Callback { .. } => {
@@ -302,12 +335,12 @@ fn function_reference(
 ) -> Option<(&'static str, String)> {
     match (shape, owner) {
         (Shape::Class, Some(owner)) => {
-            Some(("class", format!("{PACKAGE}.{}.{}", owner.module, names::pascal(&owner.id))))
+            Some(("class", format!("{PACKAGE}.{}.{}", names::module(&owner.module), names::pascal(&owner.id))))
         }
         (Shape::Static | Shape::Method, Some(owner)) => {
-            Some(("meth", format!("{PACKAGE}.{}.{}.{name}", owner.module, names::pascal(&owner.id))))
+            Some(("meth", format!("{PACKAGE}.{}.{}.{name}", names::module(&owner.module), names::pascal(&owner.id))))
         }
-        (Shape::Free, _) => Some(("func", format!("{PACKAGE}.{module}.{name}"))),
+        (Shape::Free, _) => Some(("func", format!("{PACKAGE}.{}.{name}", names::module(module)))),
         _ => None,
     }
 }

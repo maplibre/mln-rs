@@ -53,26 +53,74 @@ pub(crate) fn module(plan: &Plan<'_>, module: &Module, stub: bool) -> Result<Str
     Ok(writer.finish(&module.doc))
 }
 
-/// The package's `__init__`: its modules, and `Json`.
-pub(crate) fn init(plan: &Plan<'_>) -> String {
+/// The package's `__init__`, its `.py` or its `.pyi` when `stub` is set: its
+/// modules, `Json`, and the extension module's `Stream`, which its stub
+/// declares.
+pub(crate) fn init(plan: &Plan<'_>, stub: bool) -> String {
     let mut out = String::from(BANNER);
     out.push_str("\n\"\"\"mln-rs's MapLibre map renderer, for Python.\n\nEach module of the package is one module of mln-rs's binding surface.\n\"\"\"\n\n");
-    let mut modules: Vec<&str> = plan.index.api.modules.iter().map(|module| module.name.as_str()).collect();
-    modules.push("errors");
+    let mut modules: Vec<String> = plan.index.api.modules.iter().map(|module| names::module(&module.name)).collect();
+    modules.push("errors".to_owned());
     modules.sort_unstable();
-    out.push_str("from collections.abc import Mapping, Sequence\n\n");
+    if stub {
+        out.push_str("from collections.abc import Mapping, Sequence\nfrom types import TracebackType\nfrom typing import Self, final\n\n");
+    } else {
+        out.push_str("from collections.abc import Mapping, Sequence\n\n");
+    }
     let _ = writeln!(out, "from {PACKAGE} import (");
     for module in &modules {
         let _ = writeln!(out, "    {module},");
     }
-    out.push_str(")\n\n");
+    out.push_str(")\n");
+    if !stub {
+        let _ = writeln!(out, "from {PACKAGE}._native import Stream");
+    }
+    out.push('\n');
     out.push_str("type Json = None | bool | int | float | str | Sequence[Json] | Mapping[str, Json]\n");
     out.push_str("\"\"\"A JSON value, as :func:`json.dumps` writes it and :func:`json.loads` reads it.\"\"\"\n\n");
-    let mut all = vec!["Json".to_owned()];
-    all.extend(modules.iter().map(|module| (*module).to_owned()));
+    if stub {
+        out.push_str(STREAM_STUB);
+        out.push('\n');
+    }
+    let mut all = vec!["Json".to_owned(), "Stream".to_owned()];
+    all.extend(modules.iter().cloned());
     out.push_str(&all_list(&all));
     out
 }
+
+/// The declaration of the extension module's handwritten `Stream`
+/// (bindings/python/src/runtime/stream.rs).
+const STREAM_STUB: &str = r#"@final
+class Stream[T]:
+    """The items that the library sends, in order, as an async iterator.
+
+    A stream ends when the library stops sending, or once you close it with
+    :meth:`aclose`, leave its ``async with`` block, or drop it, which revokes
+    what sends to it. It holds a bounded number of items that wait: a full
+    stream drops one, as the function that returns it says, and counts it in
+    :attr:`dropped`. One consumer waits for its next item at a time.
+    """
+
+    def __aiter__(self) -> Self: ...
+    async def __anext__(self) -> T: ...
+    async def aclose(self) -> None:
+        """Ends the stream, and revokes what sends to it."""
+
+    async def __aenter__(self) -> Self:
+        """Returns the stream."""
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Ends the stream, as :meth:`aclose` does."""
+
+    @property
+    def dropped(self) -> int:
+        """How many items the stream dropped because it was full."""
+"#;
 
 /// `mln.errors`: an exception class for each kind of error.
 pub(crate) fn errors(stub: bool) -> String {
@@ -84,10 +132,11 @@ pub(crate) fn errors(stub: bool) -> String {
     let doc = "A call of the library failed: an instance of a subclass for each kind of failure.";
     docstring(&mut out, 1, &wrap_plain(doc, doc_width(1)));
     for (_, kind) in ErrorKind::ALL {
-        let name = docs::exception(kind);
-        let _ = writeln!(out, "{gap}class {name}(Error):");
+        let (name, builtin) = names::exception(kind);
+        let bases = builtin.map_or_else(|| "Error".to_owned(), |builtin| format!("Error, {builtin}"));
+        let _ = writeln!(out, "{gap}class {name}({bases}):");
         docstring(&mut out, 1, &wrap_plain(kind.summary(), doc_width(1)));
-        all.push(name);
+        all.push(name.to_owned());
     }
     out.push_str(gap);
     out.push_str(&all_list(&all));
@@ -335,7 +384,7 @@ impl Writer<'_, '_> {
         self.all.push(name.clone());
         if !self.stub {
             self.imports.native = true;
-            let _ = writeln!(self.body, "{}{name} = _native.{}.{name}", self.gap(), def.module);
+            let _ = writeln!(self.body, "{}{name} = _native.{}.{name}", self.gap(), names::module(&def.module));
             return Ok(());
         }
         self.imports.typing.insert("final");
@@ -366,7 +415,12 @@ impl Writer<'_, '_> {
                 "traceback: TracebackType | None".to_owned(),
             ];
             signature(&mut self.body, 1, "async def __aexit__", &params, "None");
-            docstring(&mut self.body, 2, &[format!("Releases the {words}, as :meth:`{release}` does.")]);
+            let doc = format!(
+                "Releases the {words}, as :meth:`{release}` does, unless it was released already. When the block \
+                 raised, a release that fails disposes of the {words} instead, so that the block's exception \
+                 propagates."
+            );
+            docstring(&mut self.body, 2, &wrap_plain(&doc, doc_width(2)));
         }
         Ok(())
     }
@@ -376,7 +430,8 @@ impl Writer<'_, '_> {
         self.all.push(function.name.clone());
         if !self.stub {
             self.imports.native = true;
-            let _ = writeln!(self.body, "{}{} = _native.{}.{}", self.gap(), function.name, self.module, function.name);
+            let module = names::module(self.module);
+            let _ = writeln!(self.body, "{}{} = _native.{module}.{}", self.gap(), function.name, function.name);
             return;
         }
         self.body.push_str(self.gap());
@@ -408,8 +463,8 @@ impl Writer<'_, '_> {
             Returns::Nothing | Returns::Completion(None) => "None".to_owned(),
             Returns::Value(ty) | Returns::Completion(Some(ty)) => self.py_type(ty),
             Returns::Stream { stream, .. } => {
-                self.imports.abc.insert("AsyncIterator");
-                format!("AsyncIterator[{}]", names::pascal(&stream.item))
+                self.imports.package.entry(String::new()).or_default().insert("Stream".to_owned());
+                format!("Stream[{}]", names::pascal(&stream.item))
             }
         };
         if function.shape == Shape::Static {
@@ -445,7 +500,7 @@ impl Writer<'_, '_> {
                 let Ok(def) = self.plan.index.ty(id) else { return names::pascal(id) };
                 let name = names::pascal(&def.id);
                 if def.module != self.module {
-                    self.imports.package.entry(def.module.clone()).or_default().insert(name.clone());
+                    self.imports.package.entry(names::module(&def.module)).or_default().insert(name.clone());
                 }
                 name
             }

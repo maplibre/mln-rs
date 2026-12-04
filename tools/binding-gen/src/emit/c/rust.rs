@@ -415,9 +415,6 @@ impl Generator<'_> {
             let ty = self.ctype(&member.ty);
             params.push(quote!(#ident: #ty));
         }
-        if let Some(TypeRef::Completion(Some(value))) = &function.result {
-            return Err(format!("`{}`: the C emitter doesn't generate a completion with a {value:?} yet", function.id));
-        }
 
         let mut body = Vec::new();
         let (check, write) = self.output(function)?;
@@ -612,9 +609,25 @@ impl Generator<'_> {
         } else {
             quote!(Some(pending.accept()))
         };
+        // A value crosses as one C item, which the result lends until the
+        // callback returns (`c_abi::completion_value`).
+        let value = match &function.result {
+            Some(TypeRef::Completion(Some(value))) => {
+                c_abi::completion_value(self.model, value)?;
+                let plain = self.krate("completion", "Plain");
+                if let TypeRef::Ref(id) = &**value {
+                    self.request(Helper::Encode(id.clone()));
+                    let encode = format_ident!("encode_{id}");
+                    quote!(.map(|value| #plain(#encode(value))))
+                } else {
+                    quote!(.map(#plain))
+                }
+            }
+            _ => quote!(),
+        };
         if function.role != Role::Release {
             return Ok(vec![quote! {
-                #completion::forward(#started, #sink, |result| (result.map_err(#error::from), #generations::default()));
+                #completion::forward(#started, #sink, |result| (result #value .map_err(#error::from), #generations::default()));
             }]);
         }
         let Some(owner) = &function.owner else { return Err(format!("`{}`: a release has no owner", function.id)) };
@@ -630,7 +643,7 @@ impl Generator<'_> {
             #completion::forward(#started, #sink, move |result| {
                 #lives
                 drop(entry);
-                (result.map_err(#error::from), #generations::default())
+                (result #value .map_err(#error::from), #generations::default())
             });
         }])
     }
@@ -1310,7 +1323,7 @@ impl Generator<'_> {
     /// becomes.
     fn registration(&mut self, id: &str) -> Result<TokenStream, String> {
         let def = self.model.ty(id)?;
-        let TypeKind::Registration { callback: callback_id, fields } = &def.kind else {
+        let TypeKind::Registration { callback: callback_id, fields, .. } = &def.kind else {
             return Err(format!("`{id}` is no registration"));
         };
         let callback_def = self.model.ty(callback_id)?;

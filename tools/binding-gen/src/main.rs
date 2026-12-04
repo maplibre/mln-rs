@@ -4,7 +4,7 @@
 //! `binding-gen emit c --headers <dir>` writes the C headers under
 //! `<dir>/maplibre_native_c` from api.json;
 //! `binding-gen emit python --out <dir>` writes the Python package's modules
-//! and stubs under `<dir>/mln`; and
+//! and stubs under `<dir>/mln`, and removes the ones it no longer writes; and
 //! `binding-gen emit zig --out <dir>` writes the Zig binding's generated
 //! source and API dump to `<dir>`, from api.json or from the model that
 //! `--model <path>` names.
@@ -45,14 +45,17 @@ fn main() -> ExitCode {
         ["emit", "c", "--headers", dir] => {
             (read_api(&repo.join(API_JSON)).and_then(|api| binding_gen::emit::c::headers(&api)), PathBuf::from(dir))
         }
-        ["emit", "zig", "--out", dir] => {
-            (read_api(&repo.join(API_JSON)).and_then(|api| binding_gen::emit::zig::emit(&api)), PathBuf::from(dir))
-        }
-        ["emit", "zig", "--out", dir, "--model", model] => {
-            (read_api(Path::new(model)).and_then(|api| binding_gen::emit::zig::emit(&api)), PathBuf::from(dir))
-        }
+        ["emit", "zig", "--out", dir] => (emit_zig(&repo, &repo.join(API_JSON)), PathBuf::from(dir)),
+        ["emit", "zig", "--out", dir, "--model", model] => (emit_zig(&repo, Path::new(model)), PathBuf::from(dir)),
         ["emit", "python", "--out", dir] => {
-            (read_api(&repo.join(API_JSON)).and_then(|api| binding_gen::emit::python::emit(&api)), PathBuf::from(dir))
+            let outputs = read_api(&repo.join(API_JSON)).and_then(|api| binding_gen::emit::python::emit(&api));
+            if let Ok(outputs) = &outputs
+                && let Err(error) = remove_stale_python(Path::new(dir), outputs)
+            {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+            (outputs, PathBuf::from(dir))
         }
         _ => {
             eprintln!("{USAGE}");
@@ -76,6 +79,33 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// The Zig binding of the model at `model`, with the repository's
+/// handwritten runtime in its API dump.
+fn emit_zig(repo: &Path, model: &Path) -> Result<Vec<Output>, String> {
+    let support = repo.join(binding_gen::emit::zig::SUPPORT);
+    let support = std::fs::read_to_string(&support).map_err(|error| format!("{}: {error}", support.display()))?;
+    let api = read_api(model)?;
+    binding_gen::emit::zig::emit(&api, &support)
+}
+
+/// Removes the Python files under `dir` that `outputs` no longer has, such
+/// as a module that the model renamed, which the package would still ship.
+/// The extension module that maturin builds there stays.
+fn remove_stale_python(dir: &Path, outputs: &[Output]) -> Result<(), String> {
+    let package = dir.join(binding_gen::emit::python::PACKAGE);
+    let Ok(entries) = std::fs::read_dir(&package) else { return Ok(()) };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let python = path.extension().is_some_and(|extension| extension == "py" || extension == "pyi")
+            || path.file_name().is_some_and(|name| name == "py.typed");
+        let written = outputs.iter().any(|output| dir.join(&output.path) == path);
+        if python && !written {
+            std::fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// The model at `path`, such as the committed api.json, which emitters read.

@@ -24,7 +24,7 @@
 //! | text, JSON, bytes | `[]const u8` |
 //! | list | `[]const T` |
 //! | returned text | `[]u8` that the caller frees |
-//! | completion | a `Completion` parameter |
+//! | completion | a `Completion(T)` parameter, `T` its value or `void` |
 //! | constant | `pub const` |
 
 mod docs;
@@ -87,15 +87,20 @@ const LOCALS: &[&str] = &[
     "payload",
 ];
 
+/// The handwritten runtime, relative to the repository, whose public
+/// declarations the API dump lists first.
+pub const SUPPORT: &str = "bindings/zig/src/support.zig";
+
 /// The generated source, `maplibre_native.zig`, and its public API dump,
-/// `api.txt`.
+/// `api.txt`, which lists `support`'s public declarations, the text of
+/// [`SUPPORT`], first.
 ///
 /// # Errors
 ///
 /// When the model holds a name that Zig can't declare where it must, such
 /// as a parameter named like a module.
-pub fn emit(api: &Api) -> Result<Vec<Output>, String> {
-    let (source, dump) = render(api)?;
+pub fn emit(api: &Api, support: &str) -> Result<Vec<Output>, String> {
+    let (source, dump) = render(api, support)?;
     Ok(vec![
         Output { path: PathBuf::from(SOURCE), contents: source },
         Output { path: PathBuf::from("api.txt"), contents: dump },
@@ -107,16 +112,148 @@ pub fn emit(api: &Api) -> Result<Vec<Output>, String> {
 /// # Errors
 ///
 /// As [`emit`].
-pub fn api_dump(api: &Api) -> Result<Output, String> {
-    let (_, dump) = render(api)?;
+pub fn api_dump(api: &Api, support: &str) -> Result<Output, String> {
+    let (_, dump) = render(api, support)?;
     Ok(Output { path: PathBuf::from(API_DUMP), contents: dump })
 }
 
-fn render(api: &Api) -> Result<(String, String), String> {
+fn render(api: &Api, support: &str) -> Result<(String, String), String> {
     let model = Model::new(api);
     let mut emitter = Emitter::new(&model);
     emitter.plan()?;
-    emitter.file()
+    let (source, generated) = emitter.file()?;
+    let mut dump = String::from(DUMP_HEADER);
+    dump.push_str("\n// The handwritten runtime, src/support.zig.\n\n");
+    for line in support_api(support) {
+        dump.push_str(&line);
+        dump.push('\n');
+    }
+    dump.push_str("\n// The generated source.\n\n");
+    dump.push_str(&generated);
+    Ok((source, dump))
+}
+
+/// The public declarations of a Zig file as `zig fmt` writes it, without
+/// their bodies or docs: each public constant, each public function's
+/// signature, and each public container's fields and public declarations.
+/// A public function that returns a type shows the struct that it returns.
+fn support_api(source: &str) -> Vec<String> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut out = Vec::new();
+    let mut at = 0;
+    support_members(&lines, &mut at, "", true, &mut out);
+    out
+}
+
+/// The members of the container whose body starts at `lines[*at]`, at
+/// `pad`, up to its closing line, which it consumes unless `top`.
+fn support_members(lines: &[&str], at: &mut usize, pad: &str, top: bool, out: &mut Vec<String>) {
+    while *at < lines.len() {
+        let trimmed = lines[*at].trim();
+        if !top && trimmed.starts_with('}') {
+            *at += 1;
+            return;
+        }
+        if trimmed.is_empty() || trimmed.starts_with("//") {
+            *at += 1;
+            continue;
+        }
+        let declaration =
+            ["pub ", "const ", "var ", "fn ", "comptime ", "test "].iter().any(|keyword| trimmed.starts_with(keyword))
+                || trimmed == "comptime {";
+        if !declaration {
+            // A field, or a member of an error set or enum.
+            if !top {
+                out.push(format!("{pad}{trimmed}"));
+            }
+            *at += 1;
+            continue;
+        }
+        // The declaration's head: its lines up to one that opens a body or
+        // ends it.
+        let mut head = String::new();
+        let mut depth = 0;
+        while *at < lines.len() {
+            let line = lines[*at].trim();
+            *at += 1;
+            depth += braces(line);
+            if !head.is_empty() && !head.ends_with('(') && !line.starts_with(')') {
+                head.push(' ');
+            }
+            head.push_str(line);
+            if line.ends_with(['{', '}', ';']) {
+                break;
+            }
+        }
+        let head = head.replace(",)", ")");
+        let public = head.starts_with("pub ");
+        if depth <= 0 {
+            if public {
+                out.push(format!("{pad}{head}"));
+            }
+            continue;
+        }
+        if !public {
+            skip_body(lines, at, depth);
+        } else if head.starts_with("pub fn ") && head.ends_with(") type {") {
+            out.push(format!("{pad}{head}"));
+            let inner = format!("{pad}        ");
+            let mut depth = depth;
+            while *at < lines.len() && depth > 0 {
+                let line = lines[*at].trim();
+                if line == "return struct {" {
+                    out.push(format!("{pad}    return struct {{"));
+                    *at += 1;
+                    support_members(lines, at, &inner, false, out);
+                    out.push(format!("{pad}    }};"));
+                    continue;
+                }
+                depth += braces(line);
+                *at += 1;
+            }
+            out.push(format!("{pad}}}"));
+        } else if head.starts_with("pub fn ") {
+            out.push(format!("{pad}{};", head.trim_end_matches('{').trim_end()));
+            skip_body(lines, at, depth);
+        } else {
+            out.push(format!("{pad}{head}"));
+            support_members(lines, at, &format!("{pad}    "), false, out);
+            out.push(format!("{pad}}};"));
+        }
+    }
+}
+
+/// Skips the rest of a body that `depth` braces open.
+fn skip_body(lines: &[&str], at: &mut usize, mut depth: i32) {
+    while *at < lines.len() && depth > 0 {
+        depth += braces(lines[*at]);
+        *at += 1;
+    }
+}
+
+/// How many more braces `line` opens than it closes, outside strings,
+/// characters and comments.
+fn braces(line: &str) -> i32 {
+    let mut count = 0;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' => count += 1,
+            '}' => count -= 1,
+            '"' | '\'' => {
+                while let Some(inner) = chars.next() {
+                    if inner == '\\' {
+                        chars.next();
+                    } else if inner == c {
+                        break;
+                    }
+                }
+            }
+            '/' if chars.clone().next() == Some('/') => break,
+            _ => {}
+        }
+    }
+    count
 }
 
 /// A declaration of the generated source, and its lines in the API dump.
@@ -223,7 +360,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
             }
         }
         let check = |owner: &str, name: &str| {
-            if TOP_LEVEL.contains(&name) || LOCALS.contains(&name) || modules.contains(name) {
+            // A parameter's C form is a local `raw_<name>`.
+            if TOP_LEVEL.contains(&name) || LOCALS.contains(&name) || modules.contains(name) || name.starts_with("raw_")
+            {
                 Err(format!("`{owner}`: the Zig binding declares `{name}` itself, so no parameter can take its name"))
             } else {
                 Ok(())
@@ -244,10 +383,10 @@ impl<'m, 'a> Emitter<'m, 'a> {
         Ok(())
     }
 
-    /// The whole source and the API dump.
+    /// The whole source and the generated part of the API dump.
     fn file(&self) -> Result<(String, String), String> {
         let mut source = String::from(HEADER);
-        let mut dump = String::from(DUMP_HEADER);
+        let mut dump = String::new();
         let mut push = |item: Item| {
             source.push('\n');
             source.push_str(&item.source);
@@ -318,7 +457,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
             TypeKind::Callback { method, method_doc, params, returns, synchronous, .. } => {
                 self.callback(def, (method, method_doc), params, returns.as_ref(), *synchronous)
             }
-            TypeKind::Registration { callback, fields } => self.registration(def, callback, fields),
+            TypeKind::Registration { callback, fields, .. } => self.registration(def, callback, fields),
             TypeKind::Object { phases } => self.object(def, *phases),
         }
     }
@@ -917,9 +1056,11 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let params = if arena { format!("self: {name}, arena: Allocator") } else { format!("self: {name}") };
         let _ = writeln!(
             source,
-            "\n    /// The C registration. Its user data is the caller's to release when the\n    /// function that \
-             takes it fails.\n    pub fn toC({params}) Allocator.Error!{c_type} {{\n        var raw = \
-             std.mem.zeroes({c_type});\n        raw.size = @sizeOf({c_type});"
+            "\n    /// Moves the registration into a C registration for a call. Its user data,\n    /// in memory of \
+             `std.heap.c_allocator`'s, owns the callback from then on:\n    /// the C API releases it, or the caller \
+             with `support.releaseUserData`\n    /// when the function that takes it fails.\n    pub fn \
+             intoC({params}) Allocator.Error!{c_type} {{\n        var raw = std.mem.zeroes({c_type});\n        \
+             raw.size = @sizeOf({c_type});"
         );
         for field in fields {
             self.field_to_c(def, field, &mut source)?;
@@ -933,7 +1074,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
             source.push_str("        raw.queue = DeliveryQueue.handleOf(self.queue);\n");
         }
         source.push_str("        return raw;\n    }\n};\n");
-        dump.push(format!("    pub fn toC({params}) Allocator.Error!{c_type};"));
+        dump.push(format!("    pub fn intoC({params}) Allocator.Error!{c_type};"));
         dump.push("};".to_owned());
         Ok(Item { source, dump })
     }
@@ -1050,7 +1191,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
                             } else {
                                 ""
                             };
-                            statements.push(format!("const {raw} = try {ident}.toC({with});"));
+                            statements.push(format!("const {raw} = try {ident}.intoC({with});"));
                             if fallible {
                                 statements.push(format!("errdefer support.releaseUserData({raw}.user_data);"));
                             }
@@ -1078,13 +1219,17 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let mut text = false;
         match &function.result {
             None => {}
-            Some(TypeRef::Completion(None)) => {
+            Some(TypeRef::Completion(value)) => {
                 if function.execution == Execution::Command {
                     return Err("the Zig emitter takes no optional completion of a command yet".to_owned());
                 }
+                let value = match value {
+                    Some(value) => self.zig_type(value)?,
+                    None => "void".to_owned(),
+                };
                 allocates = true;
-                params.push("completion: Completion".to_owned());
-                statements.push("const raw_completion = try completion.toC();".to_owned());
+                params.push(format!("completion: Completion({value})"));
+                statements.push("const raw_completion = try completion.intoC();".to_owned());
                 if fallible {
                     statements.push("errdefer support.releaseUserData(raw_completion.user_data);".to_owned());
                 }
@@ -1263,10 +1408,10 @@ pub const WebObject = support.WebObject;
 pub const checkVersion = support.checkVersion;
 ";
 
-const DUMP_HEADER: &str = "// The public API of the Zig binding's generated source, from
-// `binding-gen emit zig`: its declarations without their bodies. The
-// handwritten runtime (src/support.zig) adds Error, Diagnostic,
-// DeliveryQueue, Wake, Completion, WebObject and checkVersion.
+const DUMP_HEADER: &str = "// The public API of the Zig binding, from `binding-gen emit zig`: the
+// declarations of its handwritten runtime, which the generated source
+// re-exports as Error, Diagnostic, DeliveryQueue, Wake, Completion, WebObject
+// and checkVersion, and of its generated source, without their bodies.
 ";
 
 #[cfg(test)]
@@ -1282,9 +1427,41 @@ mod tests {
         ignore = "reads the fixtures, which the device's copy of this package lacks"
     )]
     fn the_fixture_surface_emits_its_snapshot() {
-        let outputs: Vec<(PathBuf, String)> =
-            emit(&snapshot::surface()).unwrap().into_iter().map(|output| (output.path, output.contents)).collect();
+        let outputs: Vec<(PathBuf, String)> = emit(&snapshot::surface(), &snapshot::zig_support())
+            .unwrap()
+            .into_iter()
+            .map(|output| (output.path, output.contents))
+            .collect();
         snapshot::check_dir(&snapshot::fixtures().join("surface/zig"), &outputs);
+    }
+
+    #[test]
+    fn the_support_dump_lists_public_declarations_without_bodies() {
+        let source = "//! A file.\n\nconst std = @import(\"std\");\n\n/// An error.\npub const Error = error{\n    \
+                      /// A doc.\n    Bad,\n};\n\npub fn call(\n    a: u32,\n    b: u32,\n) Error!void {\n    \
+                      if (a == b) return error.Bad;\n    std.debug.print(\"{s}\", .{\"}\"});\n}\n\nfn hidden() void \
+                      {}\n\npub const Box = struct {\n    value: u32 = 0,\n\n    pub fn get(self: Box) u32 {\n        \
+                      return self.value;\n    }\n\n    fn private() void {}\n};\n\npub fn Of(comptime T: type) type \
+                      {\n    return struct {\n        item: T,\n\n        pub const Self = @This();\n    };\n}\n";
+        assert_eq!(
+            support_api(source),
+            [
+                "pub const Error = error{",
+                "    Bad,",
+                "};",
+                "pub fn call(a: u32, b: u32) Error!void;",
+                "pub const Box = struct {",
+                "    value: u32 = 0,",
+                "    pub fn get(self: Box) u32;",
+                "};",
+                "pub fn Of(comptime T: type) type {",
+                "    return struct {",
+                "        item: T,",
+                "        pub const Self = @This();",
+                "    };",
+                "}",
+            ]
+        );
     }
 
     #[test]

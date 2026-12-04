@@ -86,7 +86,10 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("tests/main.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{.{ .name = "maplibre_native", .module = maplibre_native }},
+            .imports = &.{
+                .{ .name = "c", .module = c },
+                .{ .name = "maplibre_native", .module = maplibre_native },
+            },
         }),
     });
     test_step.dependOn(&b.addRunArtifact(binding_tests).step);

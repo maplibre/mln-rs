@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 import mln
 import pytest
-from mln import errors, logging, map, render_target, style, style_expression
+from mln import errors, log, maps, render_target, style, style_expression
 
 StyleExpression = style_expression.StyleExpression
 Kind = style_expression.StyleExpressionTypeKind
@@ -29,7 +29,7 @@ def test_options_and_inputs_are_keyword_arguments() -> None:
         pitch=0.0,
         roll=0.0,
         field_of_view=36.87,
-        center=map.LatLng(latitude=10.0, longitude=20.0),
+        center=maps.LatLng(latitude=10.0, longitude=20.0),
         center_altitude=0.0,
         viewport_width=512.0,
         viewport_height=512.0,
@@ -59,7 +59,7 @@ def test_records_are_frozen_dataclasses() -> None:
 
 def test_bad_values_raise_errors_that_name_them() -> None:
     expression = StyleExpression(1)
-    center = map.LatLng(latitude=91.0, longitude=0.0)
+    center = maps.LatLng(latitude=91.0, longitude=0.0)
     camera = style_expression.StyleExpressionCamera(
         2, 0, 0, 0, 36.87, center, 0, 512, 512, 1, False
     )
@@ -106,10 +106,10 @@ def test_bad_values_raise_errors_that_name_them() -> None:
 def test_each_error_kind_is_an_exception_class() -> None:
     kinds = [
         errors.InvalidArgumentError,
-        errors.InvalidStateError,
+        errors.StateError,
         errors.UnsupportedError,
         errors.FailedError,
-        errors.CancelledError,
+        errors.OperationCancelledError,
         errors.BusyError,
         errors.TargetLostError,
         errors.NotFoundError,
@@ -118,13 +118,15 @@ def test_each_error_kind_is_an_exception_class() -> None:
     for kind in kinds:
         assert issubclass(kind, errors.Error)
         assert kind.__doc__
+    assert issubclass(errors.InvalidArgumentError, ValueError)
+    assert issubclass(errors.StateError, RuntimeError)
+    assert issubclass(errors.NotFoundError, LookupError)
 
 
 def test_flags_have_a_bit_for_each_value_past_their_offset() -> None:
-    assert logging.LogSeverities.INFO == 1 << 1
+    assert log.LogSeverities.INFO == 1 << 1
     assert (
-        logging.LogSeverities.DEFAULT
-        == logging.LogSeverities.INFO | logging.LogSeverities.WARNING
+        log.LogSeverities.DEFAULT == log.LogSeverities.INFO | log.LogSeverities.WARNING
     )
     assert int(render_target.GpuExportKinds.IO_SURFACE) == 1
     assert "NONE" not in render_target.GpuExportKinds.__members__
@@ -136,7 +138,7 @@ def test_a_union_is_an_alias_of_its_variant_classes() -> None:
     assert render_target.MetalLayerTarget in variants
     assert len(variants) == len(set(variants)) == 18
     target = render_target.OffscreenTarget(
-        logical_size=map.LogicalSize(width=256, height=256)
+        logical_size=maps.LogicalSize(width=256, height=256)
     )
     assert isinstance(target, variants)
 
@@ -144,8 +146,8 @@ def test_a_union_is_an_alias_of_its_variant_classes() -> None:
 def test_every_module_declares_its_names() -> None:
     for module in [
         errors,
-        logging,
-        map,
+        log,
+        maps,
         render_target,
         style,
         style_expression,

@@ -91,9 +91,9 @@ unsafe fn read_log_handler(
     Ok((handler, registration))
 }
 
-/// Sends the log messages of every runtime in the process to a callback.
+/// Sends the log messages of every runtime in the process to a handler.
 ///
-/// The callback replaces the one set before.
+/// The handler replaces the one set before.
 ///
 /// # Safety
 ///
@@ -114,7 +114,7 @@ pub(crate) unsafe extern "C" fn mln_log_set_callback(
     })
 }
 
-/// Sends log messages to the platform's log again, instead of a callback.
+/// Sends log messages to the platform's log again, instead of to a handler.
 ///
 /// # Safety
 ///

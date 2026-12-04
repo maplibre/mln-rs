@@ -9,11 +9,13 @@ Each module of the package is one module of mln-rs's binding surface.
 """
 
 from collections.abc import Mapping, Sequence
+from types import TracebackType
+from typing import Self, final
 
 from mln import (
     errors,
-    logging,
-    map,
+    log,
+    maps,
     registry,
     render_target,
     runtime,
@@ -24,11 +26,43 @@ from mln import (
 type Json = None | bool | int | float | str | Sequence[Json] | Mapping[str, Json]
 """A JSON value, as :func:`json.dumps` writes it and :func:`json.loads` reads it."""
 
+@final
+class Stream[T]:
+    """The items that the library sends, in order, as an async iterator.
+
+    A stream ends when the library stops sending, or once you close it with
+    :meth:`aclose`, leave its ``async with`` block, or drop it, which revokes
+    what sends to it. It holds a bounded number of items that wait: a full
+    stream drops one, as the function that returns it says, and counts it in
+    :attr:`dropped`. One consumer waits for its next item at a time.
+    """
+
+    def __aiter__(self) -> Self: ...
+    async def __anext__(self) -> T: ...
+    async def aclose(self) -> None:
+        """Ends the stream, and revokes what sends to it."""
+
+    async def __aenter__(self) -> Self:
+        """Returns the stream."""
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Ends the stream, as :meth:`aclose` does."""
+
+    @property
+    def dropped(self) -> int:
+        """How many items the stream dropped because it was full."""
+
 __all__ = [
     "Json",
+    "Stream",
     "errors",
-    "logging",
-    "map",
+    "log",
+    "maps",
     "registry",
     "render_target",
     "runtime",
@@ -45,10 +79,10 @@ class Error(Exception):
     failure.
     """
 
-class InvalidArgumentError(Error):
+class InvalidArgumentError(Error, ValueError):
     """An argument is invalid, such as malformed JSON or a value out of range."""
 
-class InvalidStateError(Error):
+class StateError(Error, RuntimeError):
     """The call doesn't fit the current state, such as adding a layer to a style that
     hasn't loaded.
     """
@@ -61,7 +95,7 @@ class FailedError(Error):
     graphics driver call.
     """
 
-class CancelledError(Error):
+class OperationCancelledError(Error):
     """The work stopped before it finished, such as when its owner went away."""
 
 class BusyError(Error):
@@ -70,7 +104,7 @@ class BusyError(Error):
 class TargetLostError(Error):
     """The render target can't be drawn to anymore."""
 
-class NotFoundError(Error):
+class NotFoundError(Error, LookupError):
     """Nothing has the given ID."""
 
 class AlreadyExistsError(Error):
@@ -79,23 +113,24 @@ class AlreadyExistsError(Error):
 __all__ = [
     "Error",
     "InvalidArgumentError",
-    "InvalidStateError",
+    "StateError",
     "UnsupportedError",
     "FailedError",
-    "CancelledError",
+    "OperationCancelledError",
     "BusyError",
     "TargetLostError",
     "NotFoundError",
     "AlreadyExistsError",
 ]
 
-# ---- mln.logging ----
+# ---- mln.log ----
 
 """Log messages from the library."""
 
 import enum
-from collections.abc import AsyncIterator
 from dataclasses import dataclass
+
+from mln import Stream
 
 __all__ = [
     "LogEvent",
@@ -122,7 +157,7 @@ class LogSeverities(enum.IntFlag):
     ERROR = 8
     DEFAULT = 6
     """The severities logged on a background thread until
-    :func:`~mln.logging.set_async_severity_mask` changes them.
+    :func:`~mln.log.set_async_severity_mask` changes them.
     """
     ALL = 14
 
@@ -153,23 +188,29 @@ class LogMessage:
     code: int
     message: str
 
-def set_callback(*, platform_severities: LogSeverities) -> AsyncIterator[LogMessage]:
-    """Sends the log messages of every runtime in the process to a callback.
+def set_callback(*, platform_severities: LogSeverities) -> Stream[LogMessage]:
+    """Sends the log messages of every runtime in the process to a handler.
 
-    The callback replaces the one set before.
+    The handler replaces the one set before.
 
-    Returns an async iterator of the callback's calls, as
-    :class:`~mln.logging.LogMessage` items, which ends once the library drops the
-    callback, as when another call replaces it. At most 1024 items wait, and a
-    full iterator drops the oldest.
+    Returns a :class:`~mln.Stream` of :class:`~mln.log.LogMessage` items, which
+    ends when the library stops sending them, as when another call takes its
+    place.
 
-    :param platform_severities: The severities that also go to the platform's log,
-        as they do without a callback. 0 sends none. A message of these severities
-        goes to the platform's log even when the handler's queue can't accept it.
+    Closing the stream, or dropping it, ends it too, and calls
+    :func:`~mln.log.clear_callback` unless it ended already.
+
+    At most 1024 items wait: a full stream drops the oldest, and counts it in
+    :attr:`~mln.Stream.dropped`.
+
+    :param platform_severities: The severities whose messages also go to the
+        platform's log, as every message does while no handler is set. They reach
+        the platform's log even when the handler never receives them. An empty set
+        sends the handler's messages nowhere else.
     """
 
 def clear_callback() -> None:
-    """Sends log messages to the platform's log again, instead of a callback."""
+    """Sends log messages to the platform's log again, instead of to a handler."""
 
 def set_async_severity_mask(mask: LogSeverities) -> None:
     """Selects the severities that the library logs on a background thread.
@@ -178,7 +219,7 @@ def set_async_severity_mask(mask: LogSeverities) -> None:
     applies to every runtime in the process.
     """
 
-# ---- mln.map ----
+# ---- mln.maps ----
 
 """Maps, the types that describe their camera and view, and offline regions."""
 
@@ -232,7 +273,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, NewType
 
-from mln.map import LogicalSize
+from mln.maps import LogicalSize
 
 __all__ = [
     "AndroidWindowTarget",
@@ -940,15 +981,6 @@ class Runtime:
         A runtime holds maps and the resource loading, cache, and offline regions
         that they share.
 
-        In a browser, the library runs on the thread that loaded its module and
-        never blocks it: commands, render sessions, completions, wakes and
-        callbacks all run on that thread, in tasks of the library's own after the
-        call that started them returns. Wait for a completion with a callback, or
-        yield to the event loop; a blocking wait can't end. Load the module on a
-        dedicated Web Worker, so that the map's work doesn't delay the page. On
-        the page's thread it works too, but every frame and style parse runs
-        there.
-
         :param asset_path: The directory that ``asset://`` URLs load from. Without
             one, they load from the working directory, or the app's assets on
             Android.
@@ -960,7 +992,8 @@ class Runtime:
             registry (the MapLibre Style Spec built-ins plus bundled layer plugins
             such as ``org.maplibre.location-puck``).
         :raises ~mln.errors.InvalidArgumentError: when the cache database file
-            that ``options`` names can't be opened or created.
+            that :class:`cache_path <mln.runtime.Runtime>` names can't be opened
+            or created.
         :raises ~mln.errors.UnsupportedError: in a browser for a cache path: the
             browser caches the runtime's requests.
         """
@@ -971,7 +1004,7 @@ class Runtime:
     ) -> None:
         """Runs a maintenance action on the runtime's cache database.
 
-        :raises ~mln.errors.InvalidStateError: when the runtime was released.
+        :raises ~mln.errors.StateError: when the runtime was released.
         :raises ~mln.errors.UnsupportedError: without a cache database: in a
             browser, or in a build without SQLite.
         """
@@ -981,8 +1014,8 @@ class Runtime:
 
         Release the runtime's maps first.
 
-        :raises ~mln.errors.InvalidStateError: when the runtime has maps that
-            aren't released, or was released.
+        :raises ~mln.errors.StateError: when the runtime has maps that aren't
+            released, or was released.
         """
 
     def dispose(self) -> None:
@@ -990,7 +1023,7 @@ class Runtime:
 
         The runtime finishes its teardown after its maps are released.
 
-        :raises ~mln.errors.InvalidStateError: when the runtime was released.
+        :raises ~mln.errors.StateError: when the runtime was released.
         """
 
     async def __aenter__(self) -> Self:
@@ -1002,7 +1035,10 @@ class Runtime:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        """Releases the runtime, as :meth:`release` does."""
+        """Releases the runtime, as :meth:`release` does, unless it was released
+        already. When the block raised, a release that fails disposes of the
+        runtime instead, so that the block's exception propagates.
+        """
 
 # ---- mln.style ----
 
@@ -1034,7 +1070,7 @@ from dataclasses import dataclass
 from typing import final
 
 from mln import Json
-from mln.map import LatLng
+from mln.maps import LatLng
 from mln.registry import Registry
 from mln.style import CanonicalTileId
 
@@ -1148,9 +1184,9 @@ class StyleExpression:
         available_images: Sequence[str] = (),
         camera: StyleExpressionCamera | None = None,
     ) -> Json:
-        """Evaluates a style expression and writes its result as JSON.
+        """Evaluates a style expression, and returns its result as a JSON value.
 
-        A number in the result that isn't finite becomes null. An sRGB color is
+        A number in the result that isn't finite has no value. An sRGB color is
         ``["rgba", r, g, b, a]``, with red, green, and blue from 0 to 255 and
         alpha from 0 to 1, and a wide-gamut color is ``["to-color",
         "color(display-p3 …)"]``, each exact only to single precision. Formatted
@@ -1172,5 +1208,5 @@ class StyleExpression:
         :param camera: Camera state read by custom ``CAMERA`` expression
             functions.
         :raises ~mln.errors.InvalidArgumentError: when the expression fails to
-            evaluate, such as when it reads an input that ``inputs`` doesn't set.
+            evaluate, such as when it reads an input that isn't set.
         """

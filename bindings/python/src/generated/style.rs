@@ -6,6 +6,7 @@ use mln_ffi_runtime::api;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::PyType;
+
 use crate::runtime::{self, Name};
 
 /// The class `mln.style.CanonicalTileId`.

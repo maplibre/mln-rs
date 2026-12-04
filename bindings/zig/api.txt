@@ -1,7 +1,75 @@
-// The public API of the Zig binding's generated source, from
-// `binding-gen emit zig`: its declarations without their bodies. The
-// handwritten runtime (src/support.zig) adds Error, Diagnostic,
-// DeliveryQueue, Wake, Completion, WebObject and checkVersion.
+// The public API of the Zig binding, from `binding-gen emit zig`: the
+// declarations of its handwritten runtime, which the generated source
+// re-exports as Error, Diagnostic, DeliveryQueue, Wake, Completion, WebObject
+// and checkVersion, and of its generated source, without their bodies.
+
+// The handwritten runtime, src/support.zig.
+
+pub const Error = error{
+    InvalidArgument,
+    InvalidState,
+    WrongThread,
+    Unsupported,
+    Failed,
+    Cancelled,
+    Busy,
+    TargetLost,
+    NotFound,
+    AlreadyExists,
+};
+pub fn errorOf(status: c.mln_status) ?Error;
+pub const Diagnostic = struct {
+    raw: c.mln_diagnostic = .{ .size = @sizeOf(c.mln_diagnostic), .message = @splat(0) },
+    pub fn message(self: *const Diagnostic) []const u8;
+};
+pub fn checkVersion() error{Unsupported}!void;
+pub fn call(comptime function: anytype, args: anytype, diagnostic: ?*Diagnostic) Error!void;
+pub fn callInfallible(comptime symbol: []const u8, comptime function: anytype, args: anytype) void;
+pub fn readText(allocator: Allocator, comptime function: anytype, args: anytype, diagnostic: ?*Diagnostic) (Error || Allocator.Error)![]u8;
+pub fn view(text: []const u8) c.mln_buffer_view;
+pub fn optionalView(text: ?[]const u8) c.mln_buffer_view;
+pub fn slice(raw: c.mln_buffer_view) []const u8;
+pub fn optionalSlice(raw: c.mln_buffer_view) ?[]const u8;
+pub fn items(comptime T: type, raw: anytype, count: usize) []const T;
+pub fn erase(context: anytype) ?*anyopaque;
+pub fn unerase(comptime Context: type, context: ?*anyopaque) Context;
+pub fn userData(value: anytype) Allocator.Error!*anyopaque;
+pub fn callback(comptime Callback: type, user_data: ?*anyopaque) *const Callback;
+pub fn releaseUserData(user_data: ?*anyopaque) callconv(.c) void;
+pub const DeliveryQueue = struct {
+    handle: c.mln_delivery_queue,
+    pub fn create(wake: ?Wake, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!DeliveryQueue;
+    pub fn deinit(self: DeliveryQueue) void;
+    pub fn dispatch(self: DeliveryQueue, diagnostic: ?*Diagnostic) Error!void;
+    pub fn handleOf(queue: ?DeliveryQueue) c.mln_delivery_queue;
+};
+pub const Wake = struct {
+    context: ?*anyopaque,
+    wake: *const fn (context: ?*anyopaque) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime wake: fn (@TypeOf(context)) void, comptime deinit: ?fn (@TypeOf(context)) void) Wake;
+};
+pub fn Completion(comptime T: type) type {
+    return struct {
+        context: ?*anyopaque,
+        complete: *const fn (context: ?*anyopaque, result: Result) void,
+        deinit: ?*const fn (context: ?*anyopaque) void = null,
+        queue: ?DeliveryQueue = null,
+        pub const Result = struct {
+            value: Error!T,
+            message: []const u8,
+        };
+        pub fn init(context: anytype, comptime complete: fn (@TypeOf(context), Result) void, comptime deinit: ?fn (@TypeOf(context)) void) Self;
+        pub fn intoC(self: Self) Allocator.Error!c.mln_completion;
+    };
+}
+pub const WebObject = enum(c.mln_web_object) {
+    none = 0,
+    _,
+};
+
+// The generated source.
+
 pub const LogSeverity = enum(u32) {
     info = 1,
     warning = 2,
@@ -42,7 +110,7 @@ pub const LogHandler = struct {
     callback: LogCallback,
     queue: ?DeliveryQueue = null,
     platform_severities: LogSeverities,
-    pub fn toC(self: LogHandler) Allocator.Error!c.mln_log_handler;
+    pub fn intoC(self: LogHandler) Allocator.Error!c.mln_log_handler;
 };
 pub const logging = struct {
     pub fn setCallback(handler: LogHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
@@ -303,8 +371,8 @@ pub const RuntimeOptions = struct {
 pub const Runtime = struct {
     handle: c.mln_runtime,
     pub fn create(options: RuntimeOptions, diagnostic: ?*Diagnostic) Error!Runtime;
-    pub fn runCacheDatabaseOperation(self: Runtime, operation: CacheDatabaseOperation, completion: Completion, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
-    pub fn release(self: Runtime, completion: Completion, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn runCacheDatabaseOperation(self: Runtime, operation: CacheDatabaseOperation, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn release(self: Runtime, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn dispose(self: Runtime, diagnostic: ?*Diagnostic) Error!void;
 };
 pub const CanonicalTileId = struct {

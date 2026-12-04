@@ -36,3 +36,18 @@ pub trait OtherCodeCallback: Send + Sync {
 pub trait ModePicker: Send + Sync {
     fn pick(&self) -> Mode;
 }
+
+/// A code handler, which a function of a parameter would revoke.
+#[ffi::registration(revoke = set_code_handler)]
+pub struct CodeHandler {
+    pub callback: Box<dyn CodeCallback>,
+    pub mode: Mode,
+}
+
+/// Sends codes to a handler, as `handler` says.
+#[ffi::export]
+pub fn set_code_handler(handler: CodeHandler) {}
+
+/// Returns a code, or null.
+#[ffi::export]
+pub fn code() -> i64 {}

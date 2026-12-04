@@ -59,7 +59,7 @@ class Runtime:
     async def release(self) -> None:
         """Releases the runtime once its maps are gone.
 
-        :raises ~mln.errors.InvalidStateError: when the runtime still has maps.
+        :raises ~mln.errors.StateError: when the runtime still has maps.
         """
 
     def dispose(self) -> None:
@@ -87,7 +87,8 @@ class Runtime:
     async def read_info(self) -> RuntimeInfo:
         """Reads the runtime's info once its pending commands have run.
 
-        :raises ~mln.errors.CancelledError: when the runtime is released first.
+        :raises ~mln.errors.OperationCancelledError: when the runtime is released
+            first.
         """
 
     def restore(self, snapshot: bytes) -> None:
@@ -102,10 +103,10 @@ class Runtime:
         """Hands the runtime's maps to ``other`` and releases the runtime.
 
         The call consumes the runtime: a later call on it raises
-        :class:`~mln.errors.InvalidStateError`.
+        :class:`~mln.errors.StateError`.
 
         :param other: The call consumes it: a later call on it raises
-            :class:`~mln.errors.InvalidStateError`.
+            :class:`~mln.errors.StateError`.
         """
 
     def set_request_filter(self, rules: RequestRules) -> None:
@@ -125,7 +126,10 @@ class Runtime:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        """Releases the runtime, as :meth:`release` does."""
+        """Releases the runtime, as :meth:`release` does, unless it was released
+        already. When the block raised, a release that fails disposes of the
+        runtime instead, so that the block's exception propagates.
+        """
 
 @dataclass(frozen=True, slots=True)
 class RequestRules:
@@ -137,6 +141,6 @@ class RequestRules:
     allowed_hosts: Sequence[str]
 
 def reset() -> None:
-    """Resets every runtime, unlike :func:`~mln.logging.reset`; see
+    """Resets every runtime, unlike :func:`~mln.log.reset`; see
     :func:`~mln.runtime.reset`.
     """

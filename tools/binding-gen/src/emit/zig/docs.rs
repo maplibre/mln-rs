@@ -1,6 +1,7 @@
 //! Doc comments: the model's docs in Zig's terms, with each intra-doc link
 //! as the Zig name it stands for, the `# Threads` section, the errors, the
-//! platforms and the C symbol.
+//! platforms and the C symbol. `# Web` isn't rendered: the binding links the
+//! native library.
 
 use mln_ffi_model::index::{Index as Model, Segment, Target};
 use mln_ffi_model::schema::{Doc, ErrorDoc, ErrorKind, Platform};

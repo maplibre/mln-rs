@@ -236,9 +236,9 @@ impl StyleExpression {
         }
     }
 
-    /// Evaluates a style expression and writes its result as JSON.
+    /// Evaluates a style expression, and returns its result as a JSON value.
     ///
-    /// A number in the result that isn't finite becomes null. An sRGB color is
+    /// A number in the result that isn't finite has no value. An sRGB color is
     /// `["rgba", r, g, b, a]`, with red, green, and blue from 0 to 255 and alpha
     /// from 0 to 1, and a wide-gamut color is `["to-color", "color(display-p3 …)"]`,
     /// each exact only to single precision. Formatted text is a
@@ -249,7 +249,7 @@ impl StyleExpression {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when the expression fails to evaluate,
-    ///   such as when it reads an input that `inputs` doesn't set.
+    ///   such as when it reads an input that isn't set.
     pub fn evaluate(&self, inputs: StyleExpressionInputs) -> Result<Json, Error> {
         let inputs = ExpressionInputs::try_from(inputs)?;
         style_expression::evaluate_json(Arc::clone(&self.0), inputs).map(Json)

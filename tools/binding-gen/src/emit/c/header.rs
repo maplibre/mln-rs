@@ -95,7 +95,7 @@ fn dependencies(def: &TypeDef) -> Vec<String> {
                 refs(&field.ty, &mut out);
             }
         }
-        TypeKind::Registration { callback, fields } => {
+        TypeKind::Registration { callback, fields, .. } => {
             out.push(callback.clone());
             for field in fields {
                 refs(&field.ty, &mut out);
@@ -270,7 +270,7 @@ impl Header<'_> {
                 let declaration = call_like(&format!("typedef {returns} (*{name})"), &params, ";");
                 let _ = writeln!(self.body, "{declaration}\n");
             }
-            TypeKind::Registration { callback, fields } => {
+            TypeKind::Registration { callback, fields, .. } => {
                 let TypeKind::Callback { synchronous, .. } = self.model.ty(callback)?.kind else {
                     return Err(format!("`{}` registers `{callback}`, which is no callback", def.id));
                 };
@@ -290,6 +290,15 @@ impl Header<'_> {
         }
         if let Some(word) = c_abi::returned_text(function) {
             lifetimes.push(c_abi::returned_text_lifetimes(word));
+        }
+        if let Some(TypeRef::Completion(Some(value))) = &function.result {
+            let item = c_abi::completion_value(self.model, value)?;
+            self.note(&item);
+            lifetimes.push(format!(
+                "On success, the completion result's `value` points to one `{}`, which stays valid until the callback \
+                 returns.",
+                item.c()
+            ));
         }
         self.doc_with(&function.doc, &function.errors, &function.completion_errors, &lifetimes, "");
         self.declare_function(&function.c, &signature);
@@ -409,6 +418,9 @@ impl Header<'_> {
         };
         if let Some(threads) = &doc.sections.threads {
             section("Threads", &text(self.model, threads));
+        }
+        if let Some(web) = &doc.sections.web {
+            section("Web", &text(self.model, web));
         }
         let bullets = |errors: &[ErrorDoc]| {
             let lines: Vec<String> = errors

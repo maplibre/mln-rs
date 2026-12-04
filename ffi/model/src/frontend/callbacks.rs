@@ -3,10 +3,10 @@
 use proc_macro2::TokenStream;
 use syn::{FnArg, Item, Pat, TraitItem, TypeParamBound};
 
-use super::attrs::{self, CallbackArgs, Key};
+use super::attrs::{self, CallbackArgs, Key, RegistrationArgs};
 use super::items::{self, FieldsOf, counted, fields, type_doc};
 use super::types::{self, TypeCx};
-use super::{Context, Errors, ItemKind, Lowered, docs, forbid_cfg, no_args, no_generics, require_pub};
+use super::{Context, Errors, Lowered, docs, forbid_cfg, no_generics, require_pub};
 use crate::naming::snake;
 use crate::schema::{Param, Pass, REGISTRATION_CALLBACK, TypeKind, TypeRef};
 
@@ -109,7 +109,7 @@ pub(super) fn callback(cx: &Context<'_>, args: TokenStream, item: &Item, errors:
 }
 
 pub(super) fn registration(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
-    no_args(ItemKind::Registration, args, errors);
+    let args = RegistrationArgs::parse(args).map_err(|error| errors.push(error)).unwrap_or_default();
     let Item::Struct(item) = item else {
         errors.at(item, "`#[ffi::registration]` is on a struct");
         return None;
@@ -129,6 +129,14 @@ pub(super) fn registration(cx: &Context<'_>, args: TokenStream, item: &Item, err
         errors.at(field, "a registration's callback field is named `callback`");
     }
     let (fields, counts) = fields(item, FieldsOf::Registration, errors);
-    let kind = TypeKind::Registration { callback: snake(&callback.to_string()), fields };
+    let revoke = args.revoke.map(|path| {
+        let segments: Vec<String> = path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+        match segments.as_slice() {
+            [owner, method] => format!("{}.{method}", snake(owner)),
+            [function] => format!("{}::{function}", cx.module),
+            _ => String::new(),
+        }
+    });
+    let kind = TypeKind::Registration { callback: snake(&callback.to_string()), fields, revoke };
     Some(counted(cx.type_def(&item.ident, doc, kind), counts))
 }

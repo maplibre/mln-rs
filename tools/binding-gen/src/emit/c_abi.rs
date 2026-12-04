@@ -426,8 +426,10 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
     match &function.result {
         None => {}
         Some(TypeRef::Optional(_)) => return not_yet("an optional result"),
-        Some(TypeRef::Completion(Some(_))) => return not_yet("a completion with a value"),
-        Some(TypeRef::Completion(None)) => {
+        Some(TypeRef::Completion(value)) => {
+            if let Some(value) = value {
+                completion_value(model, value).map_err(|error| format!("`{}`: {error}", function.id))?;
+            }
             params.push(Member::new("completion", CType::pointer(CType::named("mln_completion"), false)));
         }
         Some(TypeRef::String | TypeRef::Json) => {
@@ -452,6 +454,30 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
     }
     params.push(Member::new("out_diagnostic", CType::pointer(CType::named("mln_diagnostic"), true)));
     Ok(Signature { returns: Returns::Status, params })
+}
+
+/// The C type of the one item that a completion's result points to on
+/// success, `mln_completion_result.value`, for a completion of `ty`.
+///
+/// # Errors
+///
+/// When `ty` has no C form there yet: only a primitive or a record that
+/// holds no memory of its own has one, as the result lends what it points to
+/// only until the callback returns.
+pub(crate) fn completion_value(model: &Model<'_>, ty: &TypeRef) -> Result<CType, String> {
+    match ty {
+        TypeRef::Prim(prim) => Ok(scalar(*prim)),
+        TypeRef::Ref(id) => {
+            let def = model.ty(id)?;
+            match &def.kind {
+                TypeKind::Record { fields, .. } if !fields.iter().any(|field| holds_memory(&field.ty)) => {
+                    Ok(CType::named(def.c.name.clone()))
+                }
+                _ => Err(format!("no C form for a completion with a `{id}` yet")),
+            }
+        }
+        other => Err(format!("no C form for a completion with a {other:?} yet")),
+    }
 }
 
 /// Whether a value of `ty` points to memory of its own.
@@ -704,6 +730,16 @@ mod tests {
             ),
             (
                 function(None, "run", Vec::new(), Some(TypeRef::Completion(None))),
+                Returns::Status,
+                vec!["const mln_completion* completion", "mln_diagnostic* out_diagnostic"],
+            ),
+            (
+                function(
+                    None,
+                    "count",
+                    Vec::new(),
+                    Some(TypeRef::Completion(Some(Box::new(TypeRef::Prim(Prim::U64))))),
+                ),
                 Returns::Status,
                 vec!["const mln_completion* completion", "mln_diagnostic* out_diagnostic"],
             ),

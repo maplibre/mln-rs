@@ -263,7 +263,7 @@
         "receiver": "handler"
       },
       "doc": {
-        "summary": "A log callback, for [[logging::set_callback]]."
+        "summary": "A log handler, for [[logging::set_callback]]."
       },
       "kind": "registration",
       "callback": "log_callback",
@@ -274,10 +274,11 @@
             "ref": "log_severities"
           },
           "doc": {
-            "summary": "The severities that also go to the platform's log, as they do without a callback. 0 sends none. A message of these severities goes to the platform's log even when the handler's queue can't accept it."
+            "summary": "The severities whose messages also go to the platform's log, as every message does while no handler is set. They reach the platform's log even when the handler never receives them. An empty set sends the handler's messages nowhere else."
           }
         }
-      ]
+      ],
+      "revoke": "logging::clear_callback"
     },
     {
       "id": "logical_size",
@@ -2404,8 +2405,8 @@
       "result": null,
       "fallible": false,
       "doc": {
-        "summary": "Sends the log messages of every runtime in the process to a callback.",
-        "body": "The callback replaces the one set before."
+        "summary": "Sends the log messages of every runtime in the process to a handler.",
+        "body": "The handler replaces the one set before."
       }
     },
     {
@@ -2420,7 +2421,7 @@
       "result": null,
       "fallible": false,
       "doc": {
-        "summary": "Sends log messages to the platform's log again, instead of a callback."
+        "summary": "Sends log messages to the platform's log again, instead of to a handler."
       }
     },
     {
@@ -2470,7 +2471,7 @@
       "errors": [
         {
           "kind": "invalid_argument",
-          "doc": "when the cache database file that `options` names can't be opened or created."
+          "doc": "when the cache database file that [[runtime_options.cache_path]] names can't be opened or created."
         },
         {
           "kind": "unsupported",
@@ -2479,7 +2480,10 @@
       ],
       "doc": {
         "summary": "Creates a runtime.",
-        "body": "A runtime holds maps and the resource loading, cache, and offline\nregions that they share.\n\nIn a browser, the library runs on the thread that loaded its module and\nnever blocks it: commands, render sessions, completions, wakes and\ncallbacks all run on that thread, in tasks of the library's own after\nthe call that started them returns. Wait for a completion with a\ncallback, or yield to the event loop; a blocking wait can't end. Load\nthe module on a dedicated Web Worker, so that the map's work doesn't\ndelay the page. On the page's thread it works too, but every frame and\nstyle parse runs there."
+        "body": "A runtime holds maps and the resource loading, cache, and offline\nregions that they share.",
+        "sections": {
+          "web": "The library runs on the thread that loaded its module and never blocks\nit: commands, render sessions, completions, wakes and callbacks all run\non that thread, in tasks of the library's own after the call that\nstarted them returns. Wait for a completion with a callback, or yield to\nthe event loop; a blocking wait can't end. Load the module on a\ndedicated Web Worker, so that the map's work doesn't delay the page. On\nthe page's thread it works too, but every frame and style parse runs\nthere."
+        }
       }
     },
     {
@@ -2640,12 +2644,12 @@
       "errors": [
         {
           "kind": "invalid_argument",
-          "doc": "when the expression fails to evaluate, such as when it reads an input that `inputs` doesn't set."
+          "doc": "when the expression fails to evaluate, such as when it reads an input that isn't set."
         }
       ],
       "doc": {
-        "summary": "Evaluates a style expression and writes its result as JSON.",
-        "body": "A number in the result that isn't finite becomes null. An sRGB color is\n`[\"rgba\", r, g, b, a]`, with red, green, and blue from 0 to 255 and alpha\nfrom 0 to 1, and a wide-gamut color is `[\"to-color\", \"color(display-p3 …)\"]`,\neach exact only to single precision. Formatted text is a\n`[\"format\", …]` expression, an image is `{\"name\": …, \"available\": …}`,\npadding is `[top, right, bottom, left]`, and a variable anchor offset is\n`[anchor, [x, y], …]`."
+        "summary": "Evaluates a style expression, and returns its result as a JSON value.",
+        "body": "A number in the result that isn't finite has no value. An sRGB color is\n`[\"rgba\", r, g, b, a]`, with red, green, and blue from 0 to 255 and alpha\nfrom 0 to 1, and a wide-gamut color is `[\"to-color\", \"color(display-p3 …)\"]`,\neach exact only to single precision. Formatted text is a\n`[\"format\", …]` expression, an image is `{\"name\": …, \"available\": …}`,\npadding is `[top, right, bottom, left]`, and a variable anchor offset is\n`[anchor, [x, y], …]`."
       }
     }
   ],

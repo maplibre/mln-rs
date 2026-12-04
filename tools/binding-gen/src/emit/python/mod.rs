@@ -34,6 +34,9 @@ use crate::Output;
 /// repository.
 pub const ADAPTER_DIR: &str = "bindings/python/src/generated";
 
+/// The package that [`emit`] writes, under the directory that holds it.
+pub const PACKAGE: &str = docs::PACKAGE;
+
 /// The binding's public API dump, relative to the repository: its stubs.
 pub const API_DUMP: &str = "bindings/python/api.pyi";
 
@@ -52,13 +55,13 @@ pub fn emit(api: &Api) -> Result<Vec<Output>, String> {
     for module in &api.modules {
         for (stub, extension) in [(false, "py"), (true, "pyi")] {
             outputs.push(Output {
-                path: package.join(format!("{}.{extension}", module.name)),
+                path: package.join(format!("{}.{extension}", names::module(&module.name))),
                 contents: py::module(&plan, module, stub)?,
             });
         }
     }
     for (stub, extension) in [(false, "py"), (true, "pyi")] {
-        outputs.push(Output { path: package.join(format!("__init__.{extension}")), contents: py::init(&plan) });
+        outputs.push(Output { path: package.join(format!("__init__.{extension}")), contents: py::init(&plan, stub) });
         outputs.push(Output { path: package.join(format!("errors.{extension}")), contents: py::errors(stub) });
     }
     outputs.push(Output { path: package.join("py.typed"), contents: String::new() });

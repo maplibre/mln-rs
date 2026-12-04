@@ -139,7 +139,7 @@
         "receiver": "handler"
       },
       "doc": {
-        "summary": "A log callback, for [[logging::set_callback]]."
+        "summary": "A log handler, for [[logging::set_callback]]."
       },
       "kind": "registration",
       "callback": "log_callback",
@@ -153,7 +153,8 @@
             "summary": "The severities that also go to the platform's log; none sends [[log_severities.all]] nowhere else."
           }
         }
-      ]
+      ],
+      "revoke": "logging::reset"
     },
     {
       "id": "runtime_info",
@@ -424,11 +425,11 @@
       "errors": [
         {
           "kind": "invalid_argument",
-          "doc": "when `handler`'s severities name unknown bits."
+          "doc": "when [[log_handler.platform_severities]] names unknown bits."
         }
       ],
       "doc": {
-        "summary": "Sends log messages to a callback."
+        "summary": "Sends log messages to a handler."
       }
     },
     {

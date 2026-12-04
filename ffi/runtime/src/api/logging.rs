@@ -56,19 +56,20 @@ pub trait LogCallback: Send + Sync {
     fn log(&self, severity: LogSeverity, event: LogEvent, code: i64, message: &str);
 }
 
-/// A log callback, for [`set_callback`].
-#[ffi::registration]
+/// A log handler, for [`set_callback`].
+#[ffi::registration(revoke = clear_callback)]
 pub struct LogHandler {
     pub callback: Box<dyn LogCallback>,
-    /// The severities that also go to the platform's log, as they do without a
-    /// callback. 0 sends none. A message of these severities goes to the
-    /// platform's log even when the handler's queue can't accept it.
+    /// The severities whose messages also go to the platform's log, as every
+    /// message does while no handler is set. They reach the platform's log
+    /// even when the handler never receives them. An empty set sends the
+    /// handler's messages nowhere else.
     pub platform_severities: LogSeverities,
 }
 
-/// Sends the log messages of every runtime in the process to a callback.
+/// Sends the log messages of every runtime in the process to a handler.
 ///
-/// The callback replaces the one set before.
+/// The handler replaces the one set before.
 #[ffi::export]
 #[ffi(c_name = "log_set_callback")]
 pub fn set_callback(handler: LogHandler) {
@@ -77,7 +78,7 @@ pub fn set_callback(handler: LogHandler) {
     drop(replaced);
 }
 
-/// Sends log messages to the platform's log again, instead of a callback.
+/// Sends log messages to the platform's log again, instead of to a handler.
 #[ffi::export]
 #[ffi(c_name = "log_clear_callback")]
 pub fn clear_callback() {

@@ -12,17 +12,23 @@
 //!   `runtime::completion::settle`.
 //! - A stream callback is a struct that copies each call into an item and
 //!   sends it through a `runtime::stream::Sender`; a synchronous callback's
-//!   rules take its place.
+//!   rules take its place. The call that registers a stream callback runs
+//!   within `runtime::stream::register`, and its stream holds the
+//!   registration's revocation.
+//! - A release or dispose that succeeds retires the object's handle, so
+//!   that leaving a two-phase object's `async with` block after one does
+//!   nothing.
 //! - Each type that crosses gets `decode_<id>` from a Python value, which
 //!   names the value in its errors, and `encode_<id>` into one, as
 //!   [`Plan::decoded`] and [`Plan::encoded`] list. A record, item or variant
 //!   class is imported from its Python module once, by `<id>_class`.
 //!
-//! The code is formatted with prettyplease.
+//! The code is formatted with prettyplease, with the crate's own `use`s
+//! apart, as rustfmt groups them.
 
 use mln_ffi_model::naming::upper;
 use mln_ffi_model::schema::{
-    ErrorKind, Field, IdWidth, Overflow, Pass, Prim, REGISTRATION_CALLBACK, Role, TypeDef, TypeKind, TypeRef,
+    ErrorKind, Field, Function, IdWidth, Overflow, Pass, Prim, REGISTRATION_CALLBACK, Role, TypeDef, TypeKind, TypeRef,
 };
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
@@ -122,18 +128,23 @@ pub(crate) fn module(plan: &Plan<'_>, module: &str) -> Result<Option<(String, bo
     }
     let registers = !classes.is_empty() || !functions.is_empty();
     if registers {
-        let qualified = format!("{PACKAGE}.{module}");
+        let python = names::module(module);
+        let qualified = format!("{PACKAGE}.{python}");
         generator.items.push(quote! {
             /// Adds the module's classes and functions to the extension module.
             pub(crate) fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
                 let module = PyModule::new(parent.py(), #qualified)?;
                 #(module.add_class::<#classes>()?;)*
                 #(module.add_function(wrap_pyfunction!(#functions, &module)?)?;)*
-                parent.add(#module, module)
+                parent.add(#python, module)
             }
         });
     }
-    let doc = format!(" `{PACKAGE}.{module}`: {}", lower_first(&docs::text(plan, &module_doc(plan, module))));
+    let doc = format!(
+        " `{PACKAGE}.{}`: {}",
+        names::module(module),
+        lower_first(&docs::text(plan, &module_doc(plan, module)))
+    );
     let items = &generator.items;
     let body = quote!(#(#items)*);
     let text = body.to_string();
@@ -391,7 +402,9 @@ impl Generator<'_, '_> {
 
                     impl #rust for #sender {
                         fn #method(&self, #(#fields: #param_types),*) {
-                            self.0.send(#item_ident { #(#members),* });
+                            if self.0.is_open() {
+                                self.0.send(#item_ident { #(#members),* });
+                            }
                         }
                     }
 
@@ -420,7 +433,7 @@ impl Generator<'_, '_> {
 
     fn class_fn_named(&mut self, id: &str, class: &str) {
         let function = format_ident!("{id}_class");
-        let module = format!("{PACKAGE}.{}", self.module);
+        let module = format!("{PACKAGE}.{}", names::module(self.module));
         let doc = doc_attrs(&format!("The class `{module}.{class}`."));
         self.items.push(quote! {
             #doc
@@ -439,7 +452,7 @@ impl Generator<'_, '_> {
         let class = format_ident!("Py{python}");
         let table = format_ident!("{}_OBJECTS", upper(id));
         let words = text::words(id);
-        let qualified = format!("{PACKAGE}.{}", def.module);
+        let qualified = format!("{PACKAGE}.{}", names::module(&def.module));
         let functions: Vec<&PyFunction<'_>> = self.plan.functions_of(Some(id), &def.module).collect();
         let constructor = functions.iter().find(|function| function.shape == Shape::Class);
         let mut doc_lines = docs::lines(self.plan, &def.doc, &[], &[], DOC_WIDTH);
@@ -499,13 +512,21 @@ impl Generator<'_, '_> {
             methods.push(self.method(def, function)?);
         }
         if two_phase(def) {
-            let release = functions
-                .iter()
-                .find(|function| function.model.role == Role::Release)
-                .map(|function| ident(&function.name))
-                .ok_or_else(|| format!("`{id}` has two phases and no release"))?;
+            let teardown = |role: Role| {
+                functions
+                    .iter()
+                    .find(|function| function.model.role == role)
+                    .map(|function| ident(&function.name))
+                    .ok_or_else(|| format!("`{id}` has two phases and no {role:?}"))
+            };
+            let release = teardown(Role::Release)?;
+            let dispose = teardown(Role::Dispose)?;
             let enter = doc_attrs(&format!("Returns the {words}."));
-            let exit = doc_attrs(&format!("Releases the {words}, as `release` does."));
+            let exit = doc_lines_attrs(&[
+                format!("Releases the {words}, as `{release}` does, unless it was released already. When the"),
+                format!("block raised, a release that fails disposes of the {words} instead, so that the"),
+                "block's exception propagates.".to_owned(),
+            ]);
             methods.push(quote! {
                 #enter
                 #[expect(clippy::unused_async, clippy::unused_async_trait_impl, reason = "Python awaits `__aenter__`")]
@@ -514,8 +535,18 @@ impl Generator<'_, '_> {
                 }
 
                 #exit
-                async fn __aexit__(&self, _exc_type: Py<PyAny>, _exc: Py<PyAny>, _traceback: Py<PyAny>) -> PyResult<Py<PyAny>> {
-                    self.#release().await
+                async fn __aexit__(&self, _exc_type: Py<PyAny>, exc: Py<PyAny>, _traceback: Py<PyAny>) -> PyResult<Py<PyAny>> {
+                    if !self.0.is_live() {
+                        return Python::attach(|py| Ok(py.None()));
+                    }
+                    let released = self.#release().await;
+                    Python::attach(|py| match released {
+                        Err(_) if !exc.is_none(py) => {
+                            let _ = self.#dispose(py);
+                            Ok(py.None())
+                        }
+                        released => released,
+                    })
                 }
             });
         }
@@ -571,6 +602,15 @@ impl Generator<'_, '_> {
             let binds = async_binds(function);
             let settle = self.settle(function);
             let this = if function.shape == Shape::Method { quote!(&self,) } else { quote!() };
+            let start = if function.model.role == Role::Release {
+                quote! {
+                    let started = runtime::call(py, move || #call)?;
+                    self.0.release();
+                    Ok(started)
+                }
+            } else {
+                quote!(runtime::call(py, move || #call))
+            };
             return Ok(quote! {
                 #doc
                 #statics
@@ -580,7 +620,7 @@ impl Generator<'_, '_> {
                         #(#binds)*
                         #(#decodes)*
                         #receiver
-                        runtime::call(py, move || #call)
+                        #start
                     })?;
                     #settle
                 }
@@ -588,7 +628,14 @@ impl Generator<'_, '_> {
         }
         let params = sync_params(function);
         let this = if function.shape == Shape::Method { quote!(&self,) } else { quote!() };
-        let (returns, finish) = self.finish(function, &call)?;
+        let (returns, mut finish) = self.finish(function, &call)?;
+        if function.model.role == Role::Dispose {
+            finish = quote! {
+                runtime::call(py, move || #call)?;
+                self.0.release();
+                Ok(())
+            };
+        }
         let (generics, py) = lifetime(function);
         let many = many_arguments(function.args.len() + 2);
         Ok(quote! {
@@ -756,17 +803,7 @@ impl Generator<'_, '_> {
     /// The call of the surface's function, as a `Result<_, Error>`.
     fn call(function: &PyFunction<'_>, values: &[TokenStream]) -> Result<TokenStream, String> {
         let model = function.model;
-        let call = match function.shape {
-            Shape::Method => {
-                let name = ident(&model.name);
-                quote!(object.#name(#(#values),*))
-            }
-            Shape::Class | Shape::Static | Shape::Free => {
-                let path: syn::Path = syn::parse_str(&format!("api::{}", model.rust))
-                    .map_err(|error| format!("`{}`'s Rust path: {error}", model.id))?;
-                quote!(#path(#(#values),*))
-            }
-        };
+        let call = Self::call_of(model, values, &quote!(object))?;
         Ok(match (model.fallible, &model.result) {
             (true, _) => call,
             (false, None) => quote!({
@@ -775,6 +812,17 @@ impl Generator<'_, '_> {
             }),
             (false, Some(_)) => quote!(Ok(#call)),
         })
+    }
+
+    /// The bare call of `function` with `values`, on `receiver` if it is a
+    /// method.
+    fn call_of(function: &Function, values: &[TokenStream], receiver: &TokenStream) -> Result<TokenStream, String> {
+        if function.owner.is_some() && function.role != Role::Constructor {
+            let name = ident(&function.name);
+            return Ok(quote!(#receiver.#name(#(#values),*)));
+        }
+        let path = function_path(function)?;
+        Ok(quote!(#path(#(#values),*)))
     }
 
     /// A synchronous function's return type, and the statements that call
@@ -792,13 +840,35 @@ impl Generator<'_, '_> {
                     },
                 )
             }
-            Returns::Stream { .. } => (
-                quote!(PyResult<Bound<'py, PyAny>>),
-                quote! {
-                    runtime::call(py, move || #call)?;
-                    Ok(Bound::new(py, stream)?.into_any())
-                },
-            ),
+            Returns::Stream { revoke, .. } => {
+                let (hold, revoked) = match revoke {
+                    Some(revoke) => {
+                        let infallible = !revoke.fallible && revoke.result.is_none();
+                        let revoking = if revoke.owner.is_some() {
+                            let call = Self::call_of(revoke, &[], &quote!(revoked))?;
+                            if infallible { quote!(move || #call) } else { quote!(move || drop(#call)) }
+                        } else if infallible {
+                            function_path(revoke)?
+                        } else {
+                            let call = Self::call_of(revoke, &[], &quote!())?;
+                            quote!(|| drop(#call))
+                        };
+                        let hold =
+                            if revoke.owner.is_some() { quote!(let revoked = object.clone();) } else { quote!() };
+                        (hold, quote!(let stream = stream.revoked_by(#revoking);))
+                    }
+                    None => (quote!(), quote!()),
+                };
+                (
+                    quote!(PyResult<Bound<'py, PyAny>>),
+                    quote! {
+                        #hold
+                        runtime::call(py, move || runtime::stream::register(|| #call))?;
+                        #revoked
+                        Ok(Bound::new(py, stream)?.into_any())
+                    },
+                )
+            }
             Returns::Completion(_) => return Err(format!("`{}` is a coroutine", function.model.id)),
         })
     }
@@ -955,6 +1025,13 @@ impl Generator<'_, '_> {
             quote!(crate::generated::#module::#name)
         }
     }
+}
+
+/// The surface's path of a function that isn't a method.
+fn function_path(function: &Function) -> Result<TokenStream, String> {
+    let path: syn::Path = syn::parse_str(&format!("api::{}", function.rust))
+        .map_err(|error| format!("`{}`'s Rust path: {error}", function.id))?;
+    Ok(quote!(#path))
 }
 
 /// `#[pyo3(signature = ..)]`: the positional arguments, then the keyword-only
@@ -1130,7 +1207,9 @@ fn format(tokens: &TokenStream) -> String {
     out.push_str(&prettyplease::unparse(&syn::File { shebang: None, attrs: file.attrs, items: Vec::new() }));
     let mut previous = None;
     for item in file.items {
-        let group = match item {
+        // rustfmt's groups: other crates' `use`s, then the crate's own.
+        let group = match &item {
+            syn::Item::Use(item) if matches!(&item.tree, syn::UseTree::Path(path) if path.ident == "crate") => Some(2),
             syn::Item::Use(_) => Some(0),
             syn::Item::Mod(_) => Some(1),
             _ => None,

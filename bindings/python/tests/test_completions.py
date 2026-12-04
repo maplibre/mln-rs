@@ -30,7 +30,7 @@ async def test_a_failed_start_raises_when_awaited() -> None:
     rt = runtime.Runtime()
     await rt.release()
     operation = rt.run_cache_database_operation(runtime.CacheDatabaseOperation.CLEAR)
-    with pytest.raises(errors.InvalidStateError, match="released"):
+    with pytest.raises(errors.StateError, match="released"):
         await operation
 
 
@@ -42,7 +42,7 @@ async def test_a_cancelled_coroutine_drops_its_result() -> None:
     with pytest.raises(asyncio.CancelledError):
         await task
     # The release went ahead: the runtime is gone.
-    with pytest.raises(errors.InvalidStateError):
+    with pytest.raises(errors.StateError):
         await rt.release()
 
 

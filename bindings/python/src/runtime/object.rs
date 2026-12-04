@@ -1,7 +1,7 @@
 //! Objects of the binding surface as Python objects.
 //!
 //! A generated class holds its object in a [`Handle`], which a call that
-//! consumes the object retires. Each object has one Python object at a time:
+//! consumes the object retires, as does a release or dispose that succeeds. Each object has one Python object at a time:
 //! its class's [`Identity`] maps the surface's object, which compares by
 //! identity, to a weak reference to the Python object, so that a result or
 //! an event that names an object gives the host's own. The entry goes when
@@ -18,33 +18,70 @@ use pyo3::prelude::*;
 use pyo3::types::{PyCFunction, PyDict, PyTuple, PyWeakrefReference};
 use pyo3::{PyClass, PyTypeInfo};
 
-/// The object that a Python object holds, until a call consumes it.
+/// The object that a Python object holds, until a call consumes it or
+/// tears it down.
 pub(crate) struct Handle<T> {
-    object: Mutex<Option<T>>,
+    object: Mutex<Slot<T>>,
     /// What errors call the object, such as "runtime".
     what: &'static str,
 }
 
+enum Slot<T> {
+    Live(T),
+    /// A call took the object.
+    Consumed,
+    /// A release or dispose of the object succeeded.
+    Released,
+}
+
 impl<T: Clone> Handle<T> {
     pub(crate) fn new(object: T, what: &'static str) -> Self {
-        Self { object: Mutex::new(Some(object)), what }
+        Self { object: Mutex::new(Slot::Live(object)), what }
     }
 
     /// The object, for a call.
     pub(crate) fn get(&self, py: Python<'_>) -> PyResult<T> {
-        self.object.lock().clone().ok_or_else(|| self.consumed(py))
+        match &*self.object.lock() {
+            Slot::Live(object) => Ok(object.clone()),
+            retired => Err(self.retired(py, retired)),
+        }
     }
 
     /// The object, for a call that consumes it: the handle is retired
     /// whatever the call returns.
     #[expect(dead_code, reason = "no function of the surface consumes an object yet")]
     pub(crate) fn take(&self, py: Python<'_>) -> PyResult<T> {
-        let taken = self.object.lock().take();
-        taken.ok_or_else(|| self.consumed(py))
+        let taken = core::mem::replace(&mut *self.object.lock(), Slot::Consumed);
+        match taken {
+            Slot::Live(object) => Ok(object),
+            retired => {
+                let error = self.retired(py, &retired);
+                *self.object.lock() = retired;
+                Err(error)
+            }
+        }
     }
 
-    fn consumed(&self, py: Python<'_>) -> PyErr {
-        super::raise(py, Error::invalid_state(format!("the {} was consumed by an earlier call", self.what)))
+    /// Retires the handle once a release or dispose of its object succeeds,
+    /// so that later calls fail, and a context's exit has nothing left to
+    /// release.
+    pub(crate) fn release(&self) {
+        let released = core::mem::replace(&mut *self.object.lock(), Slot::Released);
+        // Outside the lock: the object's drop may run its teardown.
+        drop(released);
+    }
+
+    /// Whether the object is still the handle's.
+    pub(crate) fn is_live(&self) -> bool {
+        matches!(*self.object.lock(), Slot::Live(_))
+    }
+
+    fn retired(&self, py: Python<'_>, slot: &Slot<T>) -> PyErr {
+        let message = match slot {
+            Slot::Released => format!("the {} was released", self.what),
+            _ => format!("the {} was consumed by an earlier call", self.what),
+        };
+        super::raise(py, Error::invalid_state(message))
     }
 }
 

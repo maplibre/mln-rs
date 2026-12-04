@@ -9,16 +9,18 @@ from collections.abc import Mapping, Sequence
 
 from mln import (
     errors,
-    logging,
+    log,
     runtime,
 )
+from mln._native import Stream
 
 type Json = None | bool | int | float | str | Sequence[Json] | Mapping[str, Json]
 """A JSON value, as :func:`json.dumps` writes it and :func:`json.loads` reads it."""
 
 __all__ = [
     "Json",
+    "Stream",
     "errors",
-    "logging",
+    "log",
     "runtime",
 ]
