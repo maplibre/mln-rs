@@ -52,8 +52,9 @@ pub enum LogEvent {
 /// call the library.
 #[ffi::callback(reentrant = false, stream(capacity = 1024, overflow = drop_oldest, item = LogMessage))]
 pub trait LogCallback: Send + Sync {
-    /// A message: its severity, event, code (`-1` for none) and text.
-    fn log(&self, severity: LogSeverity, event: LogEvent, code: i64, message: &str);
+    /// A message: its severity, event, code, or none when the event has
+    /// none, and text.
+    fn log(&self, severity: LogSeverity, event: LogEvent, code: Option<i64>, message: &str);
 }
 
 /// A log handler, for [`set_callback`].

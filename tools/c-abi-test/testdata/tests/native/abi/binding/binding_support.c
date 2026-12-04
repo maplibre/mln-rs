@@ -134,7 +134,7 @@ typedef struct finalization_failure_probe {
 } finalization_failure_probe;
 
 static void record_finalization_failure(
-  void* user_data, mln_log_severity severity, mln_log_event event, int64_t code,
+  void* user_data, mln_log_severity severity, mln_log_event event, const int64_t* code,
   mln_buffer_view message
 ) {
   (void)code;

@@ -219,7 +219,7 @@
       "kind": "callback",
       "method": "log",
       "method_doc": {
-        "summary": "A message: its severity, event, code (`-1` for none) and text."
+        "summary": "A message: its severity, event, code, or none when the event has none, and text."
       },
       "params": [
         {
@@ -237,7 +237,9 @@
         {
           "name": "code",
           "type": {
-            "prim": "i64"
+            "optional": {
+              "prim": "i64"
+            }
           }
         },
         {

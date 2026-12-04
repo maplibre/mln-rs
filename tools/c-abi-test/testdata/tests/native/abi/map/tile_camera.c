@@ -161,7 +161,7 @@ static mln_test_provided_resource tile_resource[1];
 static atomic_bool several_tiles_logged;
 
 static void record_several_tiles_warning(
-  void* user_data, uint32_t severity, uint32_t event, int64_t code,
+  void* user_data, uint32_t severity, uint32_t event, const int64_t* code,
   mln_buffer_view message_view
 ) {
   const char* message = message_view.data;

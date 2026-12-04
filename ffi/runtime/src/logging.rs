@@ -96,7 +96,7 @@ const EVENTS: [(&str, LogEvent); 14] = [
 struct Record {
     severity: LogSeverity,
     event: LogEvent,
-    code: i64,
+    code: Option<i64>,
     message: String,
 }
 
@@ -167,7 +167,7 @@ fn deliver_later(record: Record) -> Result<(), Record> {
 
 /// Hands a record to the host's handler, if there is one, now or on the log
 /// thread. Returns whether the record stays out of the platform's log.
-fn forward(severity: LogSeverity, event: LogEvent, code: i64, message: &str) -> bool {
+fn forward(severity: LogSeverity, event: LogEvent, code: Option<i64>, message: &str) -> bool {
     if IN_CALLBACK.get() {
         return false;
     }
@@ -191,12 +191,12 @@ fn forward(severity: LogSeverity, event: LogEvent, code: i64, message: &str) -> 
 
 /// Writes a record to the platform's log, stderr.
 #[cfg_attr(not(test), expect(clippy::print_stderr, reason = "the platform log fallback writes to stderr"))]
-fn platform_record(level: Level, event: &str, code: i64, message: &str) {
+fn platform_record(level: Level, event: &str, code: Option<i64>, message: &str) {
     eprintln!("{}", platform_line(level, event, code, message));
 }
 
 /// A record's line in the platform's log.
-fn platform_line(level: Level, event: &str, code: i64, message: &str) -> String {
+fn platform_line(level: Level, event: &str, code: Option<i64>, message: &str) -> String {
     let severity = match level {
         Level::ERROR => "ERROR",
         Level::WARN => "WARNING",
@@ -205,7 +205,7 @@ fn platform_line(level: Level, event: &str, code: i64, message: &str) -> String 
     };
     let thread = std::thread::current();
     let thread = thread.name().unwrap_or_default();
-    let code = if code >= 0 { format!("({code})") } else { String::new() };
+    let code = code.map(|code| format!("({code})")).unwrap_or_default();
     let separator = if message.is_empty() { "" } else { ": " };
     format!("[{severity}] {{{thread}}}[{event}]{code}{separator}{message}")
 }
@@ -269,23 +269,18 @@ impl Subscriber for Bridge {
 ///
 /// The fields `tracing-log` adds to a `log` record's event, which are named
 /// `log.`, are the record's metadata, and are left out.
+#[derive(Default)]
 struct EventFields {
     message: String,
-    code: i64,
+    code: Option<i64>,
     /// The ` name=value` text of the fields other than the message and the
     /// code, in the order the event lists them.
     fields: String,
 }
 
-impl Default for EventFields {
-    fn default() -> Self {
-        EventFields { message: String::new(), code: -1, fields: String::new() }
-    }
-}
-
 impl EventFields {
     /// The text that goes to the host's callback and the platform's log.
-    fn text(mut self) -> (i64, String) {
+    fn text(mut self) -> (Option<i64>, String) {
         self.message.push_str(&self.fields);
         (self.code, self.message)
     }
@@ -303,7 +298,7 @@ impl EventFields {
 impl Visit for EventFields {
     fn record_i64(&mut self, field: &Field, value: i64) {
         if field.name() == "code" {
-            self.code = value;
+            self.code = Some(value);
         } else {
             self.push(field, value);
         }
@@ -311,7 +306,7 @@ impl Visit for EventFields {
 
     fn record_u64(&mut self, field: &Field, value: u64) {
         if field.name() == "code" {
-            self.code = i64::try_from(value).unwrap_or(i64::MAX);
+            self.code = Some(i64::try_from(value).unwrap_or(i64::MAX));
         } else {
             self.push(field, value);
         }
@@ -415,7 +410,7 @@ mod tests {
 
     use super::*;
 
-    type Records = Arc<Mutex<Vec<(LogSeverity, LogEvent, i64, String)>>>;
+    type Records = Arc<Mutex<Vec<(LogSeverity, LogEvent, Option<i64>, String)>>>;
 
     /// A handler that keeps the records with its marker.
     struct Probe {
@@ -424,7 +419,7 @@ mod tests {
     }
 
     impl LogCallback for Probe {
-        fn log(&self, severity: LogSeverity, event: LogEvent, code: i64, message: &str) {
+        fn log(&self, severity: LogSeverity, event: LogEvent, code: Option<i64>, message: &str) {
             if message.contains(self.marker) {
                 self.records.lock().push((severity, event, code, message.to_owned()));
             }
@@ -440,7 +435,7 @@ mod tests {
         let platform = [LogSeverity::Error, LogSeverity::Info].into_iter().collect();
         assert!(set_handler(Box::new(probe), platform).is_none());
         // The bridge prints the records that `forward` doesn't keep out.
-        let kept_out = |severity| forward(severity, LogEvent::General, -1, "platform");
+        let kept_out = |severity| forward(severity, LogEvent::General, None, "platform");
         assert!(!kept_out(LogSeverity::Info));
         assert!(kept_out(LogSeverity::Warning));
         assert!(!kept_out(LogSeverity::Error));
@@ -450,9 +445,12 @@ mod tests {
         set_async_severities(LogSeverities::DEFAULT);
     }
 
+    /// An event's code and text.
+    type Line = (Option<i64>, String);
+
     /// The code and text that the bridge would send for each event that `log`
     /// emits under a subscriber of this kind.
-    struct Rendered(Arc<Mutex<Vec<(i64, String)>>>);
+    struct Rendered(Arc<Mutex<Vec<Line>>>);
 
     impl Subscriber for Rendered {
         fn enabled(&self, _: &Metadata<'_>) -> bool {
@@ -479,7 +477,7 @@ mod tests {
     }
 
     /// What the bridge renders for the events that `emit` logs.
-    fn rendered(emit: impl FnOnce()) -> Vec<(i64, String)> {
+    fn rendered(emit: impl FnOnce()) -> Vec<Line> {
         let seen = Arc::new(Mutex::new(Vec::new()));
         tracing::subscriber::with_default(Rendered(Arc::clone(&seen)), emit);
         seen.lock().clone()
@@ -529,7 +527,11 @@ mod tests {
         });
         assert_eq!(
             lines,
-            [(11, "open failed path=a.db".to_owned()), (5, "busy".to_owned()), (-1, "no code".to_owned())]
+            [
+                (Some(11), "open failed path=a.db".to_owned()),
+                (Some(5), "busy".to_owned()),
+                (None, "no code".to_owned())
+            ]
         );
     }
 
@@ -546,7 +548,7 @@ mod tests {
                 .build();
             tracing_log::format_trace(&record).unwrap();
         });
-        assert_eq!(lines, [(-1, "adapter lost".to_owned())]);
+        assert_eq!(lines, [(None, "adapter lost".to_owned())]);
     }
 
     #[test]
@@ -555,8 +557,8 @@ mod tests {
             .name("logger".to_owned())
             .spawn(|| {
                 [
-                    platform_line(Level::ERROR, "Database", 11, "Can't open"),
-                    platform_line(Level::WARN, "General", -1, ""),
+                    platform_line(Level::ERROR, "Database", Some(11), "Can't open"),
+                    platform_line(Level::WARN, "General", None, ""),
                 ]
             })
             .unwrap()

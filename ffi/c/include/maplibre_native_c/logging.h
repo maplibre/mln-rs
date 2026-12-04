@@ -66,11 +66,11 @@ typedef enum mln_log_event : uint32_t {
  * call the library.
  *
  * Lifetimes:
- * `message` stays valid until the callback returns.
+ * `code` and `message` stay valid until the callback returns.
  */
 typedef void (*mln_log_callback)(
-  void* user_data, mln_log_severity severity, mln_log_event event, int64_t code,
-  mln_buffer_view message
+  void* user_data, mln_log_severity severity, mln_log_event event,
+  const int64_t* code, mln_buffer_view message
 );
 
 /** A log callback, for mln_log_set_callback(). */

@@ -1230,7 +1230,7 @@ static void wakes_may_call_back_into_the_session(void) {
 static atomic_bool render_warning_logged;
 
 static void record_render_warning(
-  void* user_data, uint32_t severity, uint32_t event, int64_t code,
+  void* user_data, uint32_t severity, uint32_t event, const int64_t* code,
   mln_buffer_view message
 ) {
   (void)user_data;

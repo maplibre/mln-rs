@@ -46,7 +46,7 @@ impl api::logging::LogCallback for LogCallbackStream {
         &self,
         severity: api::logging::LogSeverity,
         event: api::logging::LogEvent,
-        code: i64,
+        code: Option<i64>,
         message: &str,
     ) {
         if self.0.is_open() {
@@ -65,7 +65,7 @@ impl api::logging::LogCallback for LogCallbackStream {
 struct LogMessage {
     severity: api::logging::LogSeverity,
     event: api::logging::LogEvent,
-    code: i64,
+    code: Option<i64>,
     message: String,
 }
 
@@ -74,7 +74,7 @@ impl runtime::stream::Item for LogMessage {
         let fields = [
             runtime::value::encode_enumeration(log_severity_class(py)?, self.severity)?,
             runtime::value::encode_enumeration(log_event_class(py)?, self.event)?,
-            runtime::value::encode(py, self.code)?,
+            runtime::value::encode_optional(py, self.code, runtime::value::encode)?,
             runtime::value::encode(py, self.message)?,
         ];
         Ok(log_message_class(py)?.call1(PyTuple::new(py, fields)?)?.unbind())

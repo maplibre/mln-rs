@@ -51,7 +51,7 @@ pub(crate) mod tests {
     pub(crate) struct Seen {
         pub(crate) severity: mln_log_severity,
         pub(crate) event: mln_log_event,
-        pub(crate) code: i64,
+        pub(crate) code: Option<i64>,
         pub(crate) message: String,
         pub(crate) thread: ThreadId,
     }
@@ -77,11 +77,13 @@ pub(crate) mod tests {
         user_data: *mut c_void,
         severity: mln_log_severity,
         event: mln_log_event,
-        code: i64,
+        code: *const i64,
         message: mln_buffer_view,
     ) {
         // SAFETY: every test's user data is a `Probe` from `handler`.
         let probe = unsafe { &*user_data.cast::<Probe>() };
+        // SAFETY: the library's code, if any, lives until the callback returns.
+        let code = unsafe { code.as_ref() }.copied();
         // SAFETY: the library's message lives until the callback returns.
         let bytes = unsafe { core::slice::from_raw_parts(message.data.cast::<u8>(), message.size) };
         let message = String::from_utf8_lossy(bytes).into_owned();
@@ -176,13 +178,13 @@ pub(crate) mod tests {
         assert_eq!(
             records,
             [
-                (MLN_LOG_SEVERITY_INFO, MLN_LOG_EVENT_RENDER, -1, "bridge: render".to_owned()),
-                (MLN_LOG_SEVERITY_ERROR, MLN_LOG_EVENT_GRAPHICS_BACKEND, -1, "bridge kind=backend".to_owned()),
-                (MLN_LOG_SEVERITY_WARNING, MLN_LOG_EVENT_PARSE_STYLE, -1, "bridge: style".to_owned()),
-                (MLN_LOG_SEVERITY_ERROR, MLN_LOG_EVENT_DATABASE, 11, "bridge: database".to_owned()),
-                (MLN_LOG_SEVERITY_INFO, MLN_LOG_EVENT_GENERAL, -1, "bridge: general".to_owned()),
-                (MLN_LOG_SEVERITY_WARNING, MLN_LOG_EVENT_GRAPHICS_BACKEND, -1, "bridge: wgpu".to_owned()),
-                (MLN_LOG_SEVERITY_ERROR, MLN_LOG_EVENT_GENERAL, -1, "bridge: other".to_owned()),
+                (MLN_LOG_SEVERITY_INFO, MLN_LOG_EVENT_RENDER, None, "bridge: render".to_owned()),
+                (MLN_LOG_SEVERITY_ERROR, MLN_LOG_EVENT_GRAPHICS_BACKEND, None, "bridge kind=backend".to_owned()),
+                (MLN_LOG_SEVERITY_WARNING, MLN_LOG_EVENT_PARSE_STYLE, None, "bridge: style".to_owned()),
+                (MLN_LOG_SEVERITY_ERROR, MLN_LOG_EVENT_DATABASE, Some(11), "bridge: database".to_owned()),
+                (MLN_LOG_SEVERITY_INFO, MLN_LOG_EVENT_GENERAL, None, "bridge: general".to_owned()),
+                (MLN_LOG_SEVERITY_WARNING, MLN_LOG_EVENT_GRAPHICS_BACKEND, None, "bridge: wgpu".to_owned()),
+                (MLN_LOG_SEVERITY_ERROR, MLN_LOG_EVENT_GENERAL, None, "bridge: other".to_owned()),
             ]
         );
     }
@@ -206,7 +208,7 @@ pub(crate) mod tests {
         assert_eq!(records.len(), 1, "{records:?}");
         assert_eq!(
             (records[0].severity, records[0].event, records[0].code),
-            (MLN_LOG_SEVERITY_INFO, MLN_LOG_EVENT_RENDER, -1)
+            (MLN_LOG_SEVERITY_INFO, MLN_LOG_EVENT_RENDER, None)
         );
     }
 }

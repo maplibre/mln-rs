@@ -55,14 +55,14 @@ typedef struct seen_calls {
   void* user_data[max_seen];
   mln_log_severity severities[max_seen];
   mln_log_event events[max_seen];
-  int64_t codes[max_seen];
+  bool has_codes[max_seen];
   char messages[max_seen][96];
 } seen_calls;
 
 static seen_calls seen;
 
 static void record_log(
-  void* user_data, mln_log_severity severity, mln_log_event event, int64_t code,
+  void* user_data, mln_log_severity severity, mln_log_event event, const int64_t* code,
   mln_buffer_view message
 ) {
   if (!mln_test_lent_text_is_terminated(message)) seen.unterminated = true;
@@ -72,7 +72,7 @@ static void record_log(
   seen.user_data[slot] = user_data;
   seen.severities[slot] = severity;
   seen.events[slot] = event;
-  seen.codes[slot] = code;
+  seen.has_codes[slot] = code != NULL;
   strncpy(seen.messages[slot], message.data, sizeof(seen.messages[slot]) - 1);
 }
 
@@ -126,7 +126,7 @@ LOG_STATE_CASE(a_queue_handler_copies_each_record) {
     TEST_ASSERT_EQUAL_PTR(&tag, seen.user_data[index]);
     TEST_ASSERT_EQUAL_UINT32(MLN_LOG_SEVERITY_INFO, seen.severities[index]);
     TEST_ASSERT_EQUAL_UINT32(MLN_LOG_EVENT_GENERAL, seen.events[index]);
-    TEST_ASSERT_EQUAL_INT64(-1, seen.codes[index]);
+    TEST_ASSERT_FALSE(seen.has_codes[index]);
     TEST_ASSERT_EQUAL_STRING(expected[index], seen.messages[index]);
   }
   TEST_ASSERT_EQUAL_CHAR('r', seen.kinds[3]);
@@ -201,7 +201,7 @@ static MLN_TEST_THREAD_LOCAL bool dispatching_logs;
 // Calls a status-returning function, which a log callback on a native thread
 // may not.
 static void record_dispatched_log(
-  void* user_data, mln_log_severity severity, mln_log_event event, int64_t code,
+  void* user_data, mln_log_severity severity, mln_log_event event, const int64_t* code,
   mln_buffer_view message
 ) {
   (void)severity;

@@ -272,7 +272,7 @@ const Logs = struct {
     messages: u32 = 0,
     deinits: u32 = 0,
 
-    fn log(self: *Logs, severity: mln.LogSeverity, event: mln.LogEvent, code: i64, message: []const u8) void {
+    fn log(self: *Logs, severity: mln.LogSeverity, event: mln.LogEvent, code: ?i64, message: []const u8) void {
         _ = severity;
         _ = event;
         _ = code;
@@ -328,12 +328,12 @@ test "a log callback receives the library's arguments as Zig values" {
     const Seen = struct {
         severity: mln.LogSeverity = .info,
         event: mln.LogEvent = .general,
-        code: i64 = 0,
+        code: ?i64 = null,
         message: [32]u8 = undefined,
         length: usize = 0,
         deinits: u32 = 0,
 
-        fn log(self: *@This(), severity: mln.LogSeverity, event: mln.LogEvent, code: i64, message: []const u8) void {
+        fn log(self: *@This(), severity: mln.LogSeverity, event: mln.LogEvent, code: ?i64, message: []const u8) void {
             self.severity = severity;
             self.event = event;
             self.code = code;
@@ -355,14 +355,17 @@ test "a log callback receives the library's arguments as Zig values" {
     const raw = try handler.intoC();
     try testing.expectEqual(@as(u32, 0b1000), raw.platform_severities);
     const text = "tile parsed";
-    raw.callback.?(raw.user_data, 2, 4, 17, .{ .data = text, .size = text.len });
-    raw.callback.?(raw.user_data, 3, 99, -1, .{ .data = null, .size = 0 });
+    const code: i64 = 17;
+    raw.callback.?(raw.user_data, 2, 4, &code, .{ .data = text, .size = text.len });
+    try testing.expectEqual(@as(?i64, 17), seen.code);
+    // A null code is none.
+    raw.callback.?(raw.user_data, 3, 99, null, .{ .data = null, .size = 0 });
     try testing.expectEqual(mln.LogSeverity.@"error", seen.severity);
     // A value that this binding doesn't name still arrives.
     try testing.expectEqual(@as(u32, 99), @backingInt(seen.event));
-    try testing.expectEqual(@as(i64, -1), seen.code);
+    try testing.expectEqual(@as(?i64, null), seen.code);
     try testing.expectEqual(@as(usize, 0), seen.length);
-    raw.callback.?(raw.user_data, 2, 4, 17, .{ .data = text, .size = text.len });
+    raw.callback.?(raw.user_data, 2, 4, &code, .{ .data = text, .size = text.len });
     try testing.expectEqual(mln.LogEvent.parse_tile, seen.event);
     try testing.expectEqualStrings(text, seen.message[0..seen.length]);
     try testing.expectEqual(@as(u32, 0), seen.deinits);

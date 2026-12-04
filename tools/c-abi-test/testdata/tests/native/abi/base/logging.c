@@ -25,7 +25,7 @@ static void restoring_log_state(void (*body)(void)) {
   static void name##_body(void)
 
 static void ignore_log_record(
-  void* user_data, uint32_t severity, uint32_t event, int64_t code,
+  void* user_data, uint32_t severity, uint32_t event, const int64_t* code,
   mln_buffer_view message
 ) {
   (void)user_data;
@@ -141,7 +141,7 @@ typedef struct discarded_failure_probe {
 } discarded_failure_probe;
 
 static void record_discarded_failure(
-  void* user_data, uint32_t severity, uint32_t event, int64_t code,
+  void* user_data, uint32_t severity, uint32_t event, const int64_t* code,
   mln_buffer_view message_view
 ) {
   const char* message = message_view.data;
@@ -188,7 +188,7 @@ typedef struct reentry_probe {
 } reentry_probe;
 
 static void clear_from_log_callback(
-  void* user_data, uint32_t severity, uint32_t event, int64_t code,
+  void* user_data, uint32_t severity, uint32_t event, const int64_t* code,
   mln_buffer_view message_view
 ) {
   const char* message = message_view.data;
@@ -255,7 +255,7 @@ static MLN_TEST_THREAD_LOCAL char thread_marker;
 typedef struct dump_record {
   uint32_t severity;
   uint32_t event;
-  int64_t code;
+  bool has_code;
   char message[96];
   const void* thread;
 } dump_record;
@@ -286,7 +286,7 @@ static bool is_dump_record(const char* message) {
 }
 
 static void record_dump(
-  void* user_data, uint32_t severity, uint32_t event, int64_t code,
+  void* user_data, uint32_t severity, uint32_t event, const int64_t* code,
   mln_buffer_view message_view
 ) {
   const char* message = message_view.data;
@@ -301,7 +301,7 @@ static void record_dump(
     dump_record* record = &probe->records[index];
     record->severity = severity;
     record->event = event;
-    record->code = code;
+    record->has_code = code != NULL;
     record->thread = &thread_marker;
     const size_t length = strlen(message) < sizeof(record->message) - 1
                             ? strlen(message)
@@ -372,8 +372,6 @@ static void dump_debug_logs(dump_probe* probe) {
     const dump_record* record = &probe->records[index];
     TEST_ASSERT_EQUAL_UINT32(MLN_LOG_SEVERITY_INFO, record->severity);
     TEST_ASSERT_EQUAL_UINT32(MLN_LOG_EVENT_GENERAL, record->event);
-    // MapLibre's Log::Info carries no code, which it reports as -1.
-    TEST_ASSERT_EQUAL_INT64(-1, record->code);
     TEST_ASSERT_EQUAL_STRING(expected[index], record->message);
   }
 }
@@ -421,6 +419,75 @@ LOG_STATE_CASE(a_cleared_callback_receives_no_more_records) {
   TEST_ASSERT_EQUAL_INT(DUMP_RECORD_COUNT, atomic_load(&probe.count));
 }
 
+// The dump's records are of events that carry no code, so the callback's code
+// points to none.
+LOG_STATE_CASE(a_record_without_a_code_passes_none) {
+  MLN_TEST_OK(mln_log_set_async_severity_mask(0, NULL));
+  static dump_probe probe;
+  dump_debug_logs(&probe);
+  for (size_t index = 0; index < DUMP_RECORD_COUNT; index += 1) {
+    TEST_ASSERT_FALSE(probe.records[index].has_code);
+  }
+}
+
+// What a callback saw of the first record of the database event: whether it
+// arrived, and its code, if any.
+typedef struct database_code_probe {
+  atomic_int records;
+  bool has_code;
+  int64_t code;
+} database_code_probe;
+
+static void record_database_code(
+  void* user_data, uint32_t severity, uint32_t event, const int64_t* code,
+  mln_buffer_view message
+) {
+  (void)severity;
+  (void)message;
+  database_code_probe* probe = user_data;
+  if (event != MLN_LOG_EVENT_DATABASE || atomic_load(&probe->records) > 0) {
+    return;
+  }
+  probe->has_code = code != NULL;
+  if (code != NULL) {
+    probe->code = *code;
+  }
+  atomic_fetch_add(&probe->records, 1);
+}
+
+// A runtime whose cache file isn't a database logs SQLite's error, with its
+// code, before it starts an empty database.
+LOG_STATE_CASE(a_database_error_passes_its_code) {
+  static database_code_probe probe;
+  memset(&probe, 0, sizeof(probe));
+  atomic_init(&probe.records, 0);
+  MLN_TEST_OK(mln_log_set_async_severity_mask(0, NULL));
+  char path[1024];
+  mln_test_temp_path("not-a-database.db", path, sizeof(path));
+  FILE* file = fopen(path, "wb");
+  TEST_ASSERT_NOT_NULL(file);
+  for (int index = 0; index < 100; index += 1) {
+    fputs("not a database", file);
+  }
+  fclose(file);
+  const mln_log_handler handler =
+    log_handler(record_database_code, &probe, NULL);
+  MLN_TEST_OK(mln_log_set_callback(&handler, NULL));
+  mln_runtime_options options = {.size = sizeof(mln_runtime_options)};
+  options.cache_path = mln_buffer_view_from_cstr(path);
+  mln_runtime runtime = mln_test_create_runtime_with_options(options);
+  MLN_TEST_AWAIT_OK(mln_runtime_run_cache_database_operation(
+    runtime, MLN_CACHE_DATABASE_OPERATION_PACK, &completion.descriptor, NULL
+  ));
+  MLN_TEST_OK(mln_log_clear_callback(NULL));
+  mln_test_destroy_runtime(runtime);
+  (void)remove(path);
+  TEST_ASSERT_EQUAL_INT(1, atomic_load(&probe.records));
+  TEST_ASSERT_TRUE(probe.has_code);
+  // SQLITE_NOTADB.
+  TEST_ASSERT_EQUAL_INT64(26, probe.code);
+}
+
 MLN_TEST_GROUP {
   RUN_TEST(log_callback_releases_owned_user_data);
   RUN_TEST(a_rejected_handler_keeps_the_installed_one);
@@ -430,4 +497,6 @@ MLN_TEST_GROUP {
   RUN_TEST(a_synchronous_record_arrives_on_the_logging_thread);
   RUN_TEST(an_asynchronous_record_arrives_on_the_log_thread);
   RUN_TEST(a_cleared_callback_receives_no_more_records);
+  RUN_TEST(a_record_without_a_code_passes_none);
+  RUN_TEST(a_database_error_passes_its_code);
 }

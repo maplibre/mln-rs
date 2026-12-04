@@ -3,6 +3,7 @@
 //! `logging.h`: log messages from the library.
 
 use core::ffi::c_void;
+use core::ptr::{from_ref, null};
 use std::sync::Arc;
 
 use mln_ffi_runtime::api::logging::{
@@ -26,14 +27,20 @@ struct CLogCallback {
         *mut c_void,
         mln_log_severity,
         mln_log_event,
-        i64,
+        *const i64,
         mln_buffer_view,
     ),
     registration: Option<Arc<Registration>>,
 }
 
 impl LogCallback for CLogCallback {
-    fn log(&self, severity: LogSeverity, event: LogEvent, code: i64, message: &str) {
+    fn log(
+        &self,
+        severity: LogSeverity,
+        event: LogEvent,
+        code: Option<i64>,
+        message: &str,
+    ) {
         let _forbid = ForbidReentry::enter(REENTRY);
         let Some(registration) = &self.registration else { return };
         let callback = self.callback;
@@ -46,7 +53,13 @@ impl LogCallback for CLogCallback {
                 // SAFETY: the host's callback, with its user data, and arguments that live until it
                 // returns.
                 unsafe {
-                    callback(user_data.get(), severity, event, code, message.view());
+                    callback(
+                        user_data.get(),
+                        severity,
+                        event,
+                        code.as_ref().map_or(null(), from_ref),
+                        message.view(),
+                    );
                 }
             });
     }

@@ -181,11 +181,13 @@ class LogEvent(enum.IntEnum):
 
 @dataclass(frozen=True, slots=True)
 class LogMessage:
-    """A message: its severity, event, code (``-1`` for none) and text."""
+    """A message: its severity, event, code, or none when the event has none, and
+    text.
+    """
 
     severity: LogSeverity
     event: LogEvent
-    code: int
+    code: int | None
     message: str
 
 def set_callback(*, platform_severities: LogSeverities) -> Stream[LogMessage]:

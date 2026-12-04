@@ -4003,13 +4003,13 @@ pub type mln_log_event = u32;
  call the library.
 
  Lifetimes:
- `message` stays valid until the callback returns.*/
+ `code` and `message` stay valid until the callback returns.*/
 pub type mln_log_callback = ::core::option::Option<
     unsafe extern "C" fn(
         user_data: *mut ::core::ffi::c_void,
         severity: mln_log_severity,
         event: mln_log_event,
-        code: i64,
+        code: *const i64,
         message: mln_buffer_view,
     ),
 >;

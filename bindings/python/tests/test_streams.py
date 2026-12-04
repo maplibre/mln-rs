@@ -31,6 +31,8 @@ async def test_calls_arrive_in_order_as_items(corrupt_cache: Path) -> None:
     assert isinstance(database[0], log.LogMessage)
     assert isinstance(database[0].event, log.LogEvent)
     assert "file is not a database" in database[0].message
+    # A database error's code is SQLite's: SQLITE_NOTADB.
+    assert database[0].code == 26
 
 
 async def test_a_waiting_consumer_wakes_for_the_next_item(corrupt_cache: Path) -> None:

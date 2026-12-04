@@ -658,7 +658,7 @@ static atomic_bool tile_error_logged;
 static char tile_error_fragment[64];
 
 static void record_tile_error(
-  void* user_data, uint32_t severity, uint32_t event, int64_t code,
+  void* user_data, uint32_t severity, uint32_t event, const int64_t* code,
   mln_buffer_view message_view
 ) {
   const char* message = message_view.data;

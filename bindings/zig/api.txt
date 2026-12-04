@@ -103,9 +103,9 @@ pub const LogEvent = enum(u32) {
 };
 pub const LogCallback = struct {
     context: ?*anyopaque,
-    log: *const fn (context: ?*anyopaque, severity: LogSeverity, event: LogEvent, code: i64, message: []const u8) void,
+    log: *const fn (context: ?*anyopaque, severity: LogSeverity, event: LogEvent, code: ?i64, message: []const u8) void,
     deinit: ?*const fn (context: ?*anyopaque) void = null,
-    pub fn init(context: anytype, comptime log: fn (@TypeOf(context), LogSeverity, LogEvent, i64, []const u8) void, comptime deinit: ?fn (@TypeOf(context)) void) LogCallback;
+    pub fn init(context: anytype, comptime log: fn (@TypeOf(context), LogSeverity, LogEvent, ?i64, []const u8) void, comptime deinit: ?fn (@TypeOf(context)) void) LogCallback;
 };
 pub const LogHandler = struct {
     callback: LogCallback,

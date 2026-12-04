@@ -214,7 +214,7 @@ typedef struct lent_logs {
 } lent_logs;
 
 static void read_lent_log(
-  void* user_data, mln_log_severity severity, mln_log_event event, int64_t code,
+  void* user_data, mln_log_severity severity, mln_log_event event, const int64_t* code,
   mln_buffer_view message
 ) {
   (void)severity;

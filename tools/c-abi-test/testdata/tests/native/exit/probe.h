@@ -127,7 +127,7 @@ static const mln_completion probe_discarding_completion = {
 };
 
 static inline void probe_consume_log(
-  void* user_data, uint32_t severity, uint32_t event, int64_t code,
+  void* user_data, uint32_t severity, uint32_t event, const int64_t* code,
   mln_buffer_view message
 ) {
   (void)user_data;

@@ -113,7 +113,7 @@ unsafe extern "C" fn mln_log_callback(
     user_data: *mut ::core::ffi::c_void,
     severity: mln_log_severity,
     event: mln_log_event,
-    code: i64,
+    code: *const i64,
     message: mln_buffer_view,
 ) {
     let _ = dispatch(
@@ -122,7 +122,7 @@ unsafe extern "C" fn mln_log_callback(
             JsValue::from(user_data as usize),
             JsValue::from(severity),
             JsValue::from(event),
-            JsValue::from(code),
+            JsValue::from(code as usize),
             JsValue::from(&raw const message as usize),
         ],
     );
