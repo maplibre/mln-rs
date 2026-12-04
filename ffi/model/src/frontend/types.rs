@@ -178,6 +178,12 @@ fn optional(item: TypeRef, at: &Type, errors: &mut Errors) -> Option<TypeRef> {
 /// every binding can leave out: a primitive, text, JSON or a type of the
 /// surface, which the extractor checks. A list's none is the empty list,
 /// and a platform object is never none.
+///
+/// JSON's none is a binding's null, which is also what JSON `null` decodes
+/// to, so a binding can't tell the two apart: `Option<Json>` belongs where
+/// `null` means none, and a function whose `null` differs from none fails
+/// with `ErrorKind::NotFound` for none instead. The rule is the surface's,
+/// as only its docs say what `null` means.
 fn optional_rule(ty: &TypeRef, at: &Type, what: &str, errors: &mut Errors) -> bool {
     let TypeRef::Optional(inner) = ty else { return true };
     match &**inner {

@@ -126,9 +126,9 @@ The rest comes from types and names:
   something failed; C holds it as a status, whose OK is none.
 - Rustdoc is the bindings' documentation. An item's doc starts with a summary,
   and may end with the sections `# Errors` and `# Completion errors` (bullets of
-  ``[`ErrorKind::X`] when ..``), `# Threads` and `# Web`. Intra-doc links name
-  items of the surface. A module whose code doesn't use `ErrorKind` imports it
-  under `#[cfg(doc)]` for those links.
+  ``[`ErrorKind::X`] when ..``, [below](#errors)), `# Threads` and `# Web`.
+  Intra-doc links name items of the surface. A module whose code doesn't use
+  `ErrorKind` imports it under `#[cfg(doc)]` for those links.
 - The surface checks what every binding would: finite numbers, ranges, empty
   text and expressions, and a render target's sizes and rings, with the errors
   that name what is wrong. An adapter checks only what its language's form adds,
@@ -164,7 +164,10 @@ own terms:
   null handle and text's or JSON's is empty; any other optional parameter is a
   pointer to its value, null for none, and an optional result adds
   `bool* out_has_<word>`. Zig takes `?T`, and Python `T | None`, as a
-  keyword-only argument that defaults to `None`.
+  keyword-only argument that defaults to `None`. JSON's none is a binding's
+  null, which is also what JSON `null` decodes to, so `Option<Json>` is only for
+  a value whose `null` means none; a function whose `null` means something else
+  returns `Json` and fails with `ErrorKind::NotFound` when there is none.
 - C passes a record that has no size by value, and a sized record, options, a
   union and a registration by pointer. Options with `unsized` have no size of
   their own, so they cross only inside what holds them, as a field or a union's
@@ -252,6 +255,15 @@ A callback is delivered in one of two ways:
   `mln_<callback>_response_push`. C and Zig flatten the rules' fields into the
   registration, whose callback a host leaves null to give the rules instead.
 
+A callback trait has one method, which every binding's streams, rule tables and
+C registrations assume. What would need a second method takes another form: a
+cancellation that the host must hear of is a method of the object that the
+callback passes, which returns a `Completion<()>` that resolves once the library
+cancels it, and a lock that the library takes and gives back is one method that
+takes a `bool`. A callback that would run once, when something that a function
+starts ends, is that function's `Completion` instead, never a registration in
+its options.
+
 `# Threads` says on which threads a callback runs or a function may be called.
 Only the bindings that expose the library's threads, C, C++ and Zig, render it;
 the others deliver on threads of their own. `# Web` says how an item behaves in
@@ -269,3 +281,33 @@ target and decodes it everywhere, and the code that acts on it fails with
 on a declaration. A function or union variant with `#[ffi(platforms(..))]` is
 useful only on those platforms, which an emitter may note in its docs, but it
 never omits, stubs or voids a declaration for them.
+
+## Errors
+
+A function fails with `mln_style::error::Error`, whose `ErrorKind` every binding
+maps to an error type of its own, such as an exception class. Its `# Errors`
+lists every kind that the surface raises when it is called, and
+`# Completion errors` every kind that its completion fails with, each with when:
+the lists are complete for the surface, so no flag marks them complete. A
+binding adds the failures of its own form, which the surface can't raise, and
+documents them in its own terms: C adds `MLN_STATUS_INVALID_STATE` for a
+released handle or delivery queue, `MLN_STATUS_INVALID_ARGUMENT` for a struct
+size, a `fields` bit or an enum value that it doesn't know, and
+`MLN_STATUS_WRONG_THREAD` for a call from a thread that can't make it.
+
+C's statuses are `mln_ffi_model::c::Status`: one for each kind, and
+`WRONG_THREAD`, which only C's projection has, as the bindings that hide the
+library's threads make each call on the right thread themselves. The bindings
+that call C directly take their errors from that table, as Zig's `Error` does.
+
+Each kind has a category, `ErrorKind::category()`: an argument, a state, a
+lookup, an unsupported feature, a cancellation or a failure. A binding's error
+of a kind is also its language's error of the category where the language has
+one, which tools/binding-gen keeps in one table for every emitter: Python's
+`ValueError`, `RuntimeError` and `LookupError`, Java's and Kotlin's
+`IllegalArgumentException`, `IllegalStateException`, `NoSuchElementException`,
+`UnsupportedOperationException` and `CancellationException`, and .NET's
+`ArgumentException`, `InvalidOperationException`, `KeyNotFoundException`,
+`NotSupportedException` and `OperationCanceledException`. A stream that fails on
+overflow ends with the binding's error of its own for it, such as Python's
+`StreamOverflowError`, which isn't a kind of the surface.

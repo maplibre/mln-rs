@@ -792,7 +792,9 @@ pub enum TypeRef {
     Prim(Prim),
     /// UTF-8 text.
     String,
-    /// Text that holds a JSON value.
+    /// Text that holds a JSON value. Its none, in an `Option`, is a
+    /// binding's null, the value that a decoded JSON `null` is too, so
+    /// `Option<Json>` means only where JSON `null` and none mean the same.
     Json,
     /// Bytes, `Vec<u8>` or `&[u8]`.
     Bytes,

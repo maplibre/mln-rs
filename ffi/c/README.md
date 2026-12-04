@@ -35,6 +35,38 @@ platform, and generates bindings for other languages from the headers here.
   against the library.
 - Follow the guidelines below when you design or review a change to the headers.
 
+## The binding model and the headers
+
+The functions and types of the binding surface get their C form from the binding
+model's rules (ffi/runtime/README.md, and the lowering in tools/binding-gen's
+`emit::c_abi`). A header that the model generates follows them, and a
+handwritten header changes to follow them when the model starts to generate it:
+
+- A union is a struct of its `size`, when it can grow, its `kind`, and its
+  `data`, the union of its payloads. The tag is named `kind`, and a separate
+  tag, such as a payload's type, is one more kind of the union.
+- An optional member of a record or options struct is a bit of its `fields`
+  mask, not a `has_` bool.
+- A struct without `size` passes by value, and a struct with `size`, an options
+  struct, a union or a registration by `const T*`.
+- A function returns one value, through `out_<word>`: two values are a struct
+  that holds both, such as a width and a height.
+- A list that the library returns is an `mln_<item>_list` view of its stride and
+  count, lent until the next call of the function on the same handle or until
+  the handle is released, and so is a batch of results or events.
+- A callback type has one function. A callback that runs once, when work that a
+  function starts ends, is that function's completion.
+- A scope that a function begins is a handle, which a function of its own ends.
+- A struct has no reserved members: its `size` versions it.
+
+Some of the API stays outside the model and handwritten: the native-only plugin
+headers (`plugin_layer.h`, `plugin_projection.h`, and the registration and
+evaluation API of `plugin_expression.h`), and C's own primitives, which every
+generated header uses: `mln_status`, whose values `mln_ffi_model::c::Status`
+lists, `mln_diagnostic`, `mln_buffer_view`, `MLN_HANDLE_NULL`, completions,
+delivery queues, `mln_wake`, `binding_support.h`, the web glue, Android's
+`mln_android_init`, and the inline helpers.
+
 ## API guidelines
 
 If a rule doesn't fit a case, change the rule in the same PR instead of making

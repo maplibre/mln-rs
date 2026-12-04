@@ -11,7 +11,14 @@ from that model:
   and its public API dump (`bindings/python/api.pyi`), committed, and its Python
   modules and stubs (`emit python --out <dir>`), which each build writes.
 - Zig: the binding's public API dump (`bindings/zig/api.txt`), committed, and
-  its source (`emit zig --out <dir>`), which each build writes.
+  its source and errors (`emit zig --out <dir>`), which each build writes.
+
+The model's contracts, how each value, object and callback crosses, are
+ffi/runtime/README.md's. Every binding that calls the C API directly lowers them
+as `emit::c_abi` does, and `emit::text` holds what every emitter writes alike,
+such as the error types of each language that each category of error maps to. An
+emitter never fails on a shape that it can't project yet: it leaves the item out
+and lists it with why in its binding's API dump.
 
 `mise run generate:bindings` writes the committed files. The tests compare the
 model of the fixture surface (`tests/fixtures/surface/expected.json`) and each
