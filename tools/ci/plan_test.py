@@ -103,6 +103,7 @@ class PlanTest(unittest.TestCase):
             ["android-device-farm", "ios-device-farm"],
             ["web", "package"],
             ["bench"],
+            ["native-package"],
             ["linux-x64"],
         ):
             with self.subTest(units=units):

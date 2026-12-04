@@ -58,6 +58,7 @@ jobs:
       backend: ${{ steps.plan.outputs.backend }}
       target: ${{ steps.plan.outputs.target }}
       prepare-device-tests: ${{ steps.plan.outputs.prepare-device-tests }}
+      native-package: ${{ steps.plan.outputs.native-package }}
     steps:
       - name: Plan coverage
         id: rubberstamp
@@ -464,6 +465,46 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  # The C library's archive for each platform (`mise run package:native`,
+  # tools/package/README.md): the release build, checked to make exactly the C
+  # API's functions visible, with its headers, licenses and manifest. Linux's
+  # links against glibc 2.17.
+  native-package:
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'native-package') }}
+    name: native-package (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.native-package) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          llvm-tools: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Package
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run:
+          mise run package:native "$PLATFORM" --out
+          "$RUNNER_TEMP/native-package"
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-package-${{ matrix.platform }}
+          path: ${{ runner.temp }}/native-package
+          retention-days: 7
+          # The archive is compressed already.
+          compression-level: 0
+          if-no-files-found: error
+
   # The browser build in headless Chromium (`mise run web:check --profile
   # release`, examples/web/README.md): views of the render suite, served offline from
   # its cache database to the page with its tile workers in Web Workers, each
@@ -812,6 +853,7 @@ jobs:
         backend,
         target,
         prepare-device-tests,
+        native-package,
         web,
         web-preview,
         bench,

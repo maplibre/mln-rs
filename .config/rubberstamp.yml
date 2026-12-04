@@ -244,6 +244,21 @@ ci:
               - ffi/c/web-check/**
               - examples/web/**
           then: apply
+    native-package:
+      covers: >-
+        Builds the C library's release archives for Linux x64 (linked against
+        glibc 2.17) and macOS ARM64 (`mise run package:native`), checks that
+        each library makes exactly the C API's functions visible, and uploads
+        them. Catches breakage in the packaging tool, the C library's release
+        build, link flags or symbol exports, and the archives' layout.
+      rules:
+        - if:
+            files:
+              - tools/package/**
+              - ffi/c/Cargo.toml
+              - ffi/c/build.rs
+              - ffi/c/include/**
+          then: apply
     package:
       covers: >-
         Runs `cargo package --locked` for every publishable crate and builds all

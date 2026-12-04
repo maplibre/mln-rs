@@ -200,6 +200,20 @@
     "runner": "blacksmith-6vcpu-macos-26",
     "mise_env": "target-apple"
   },
+  {
+    "job": "native-package",
+    "variant": "linux-x64",
+    "unit": "native-package",
+    "platform": "linux-x64",
+    "runner": "blacksmith-4vcpu-ubuntu-2604"
+  },
+  {
+    "job": "native-package",
+    "variant": "macos-arm64",
+    "unit": "native-package",
+    "platform": "macos-arm64",
+    "runner": "blacksmith-6vcpu-macos-26"
+  },
   { "job": "web", "unit": "web" },
   { "job": "bench", "unit": "bench" }
 ]
