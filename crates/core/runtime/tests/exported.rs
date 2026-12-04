@@ -4,7 +4,18 @@
 // cases: Mesa's software drivers export dmabufs only through the kernel's
 // udmabuf module.
 
-#![expect(unsafe_code, reason = "the tests import the exported images through each backend's API")]
+// A build with none of the backends that export images, such as macOS's with
+// only GL, imports none.
+#![cfg_attr(
+    any(
+        target_os = "linux",
+        target_os = "android",
+        has_vulkan,
+        has_metal,
+        all(windows, any(feature = "vulkan", feature = "d3d12"))
+    ),
+    expect(unsafe_code, reason = "the tests import the exported images through each backend's API")
+)]
 
 use mln_engine::map::MapMode;
 use mln_runtime::{
