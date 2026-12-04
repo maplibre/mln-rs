@@ -121,6 +121,37 @@ pub struct RequestHandler {
 impl Runtime {
     /// Filters the runtime's requests.
     pub fn set_request_filter(&self, handler: RequestHandler) -> Result<(), Error> {}
+
+    /// Adds headers to the runtime's requests.
+    pub fn set_header_source(&self, source: HeaderSourcing) -> Result<(), Error> {}
+}
+
+/// Adds headers to a request before it goes out.
+#[ffi::callback(synchronous, rules = HeaderRules)]
+pub trait HeaderSource: Send + Sync {
+    /// A request's URL; the result is the headers to add.
+    fn headers(&self, url: &str) -> Vec<RequestHeader>;
+}
+
+/// A header of a request.
+#[ffi::record]
+pub struct RequestHeader {
+    pub name: String,
+    pub value: String,
+}
+
+/// The headers that every request gets, which decide for a
+/// [`HeaderSource`] where a host's own code can't.
+#[ffi::record]
+pub struct HeaderRules {
+    /// The headers, in order.
+    pub headers: Vec<RequestHeader>,
+}
+
+/// A header source, for [`Runtime::set_header_source`].
+#[ffi::registration]
+pub struct HeaderSourcing {
+    pub callback: Box<dyn HeaderSource>,
 }
 
 /// A question about a request, which its host answers, or drops for the

@@ -74,6 +74,10 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
                 "a.rs:49:8: `a::set_code_handler` takes a stream callback's registration, so it names the stream",
                 "a.rs:53:8: `null` is how some bindings write none",
                 "a.rs:58:8: `a::clear_codes` takes no stream callback's registration, so it has no stream to name",
+                "a.rs:75:12: `limiter_handler` holds the fields of `limiter`'s rules beside its own and those of \
+                 every registration, and `queue` is one of those already",
+                "a.rs:75:12: `limiter_handler` holds the fields of `limiter`'s rules beside its own and those of \
+                 every registration, and `mode` is one of those already",
             ]),
         ),
         (

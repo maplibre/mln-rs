@@ -233,7 +233,12 @@ A callback is delivered in one of two ways:
 - A `synchronous` callback runs while the library waits for it, so it names
   `rules = Type`: a record or options type that the surface implements the
   callback for, as a table of rules. A host that can't safely run its code
-  synchronously on a library thread gives the rules in the callback's place.
+  synchronously on a library thread gives the rules in the callback's place. Its
+  result type implements `Default`, the answer when the host's callback fails or
+  can't run. In C the callback returns `mln_status` and writes its result to
+  `out_result`, or adds the items of a list of records to `out_response` with
+  `mln_<callback>_response_push`. C and Zig flatten the rules' fields into the
+  registration, whose callback a host leaves null to give the rules instead.
 
 `# Threads` says on which threads a callback runs or a function may be called.
 Only the bindings that expose the library's threads, C, C++ and Zig, render it;

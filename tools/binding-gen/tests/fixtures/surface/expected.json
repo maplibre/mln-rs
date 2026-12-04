@@ -557,6 +557,106 @@
       "fields": []
     },
     {
+      "id": "header_source",
+      "module": "runtime",
+      "rust": "runtime::HeaderSource",
+      "c": {
+        "name": "mln_header_source"
+      },
+      "doc": {
+        "summary": "Adds headers to a request before it goes out."
+      },
+      "kind": "callback",
+      "method": "headers",
+      "method_doc": {
+        "summary": "A request's URL; the result is the headers to add."
+      },
+      "params": [
+        {
+          "name": "url",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "returns": {
+        "list": {
+          "ref": "request_header"
+        }
+      },
+      "reentrant": true,
+      "synchronous": true,
+      "rules": "header_rules"
+    },
+    {
+      "id": "request_header",
+      "module": "runtime",
+      "rust": "runtime::RequestHeader",
+      "c": {
+        "name": "mln_request_header",
+        "receiver": "header"
+      },
+      "doc": {
+        "summary": "A header of a request."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "value",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "id": "header_rules",
+      "module": "runtime",
+      "rust": "runtime::HeaderRules",
+      "c": {
+        "name": "mln_header_rules",
+        "receiver": "rules"
+      },
+      "doc": {
+        "summary": "The headers that every request gets, which decide for a [[header_source]] where a host's own code can't."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "headers",
+          "type": {
+            "list": {
+              "ref": "request_header"
+            }
+          },
+          "c": {
+            "count": "header_count"
+          },
+          "doc": {
+            "summary": "The headers, in order."
+          }
+        }
+      ]
+    },
+    {
+      "id": "header_sourcing",
+      "module": "runtime",
+      "rust": "runtime::HeaderSourcing",
+      "c": {
+        "name": "mln_header_sourcing",
+        "receiver": "sourcing"
+      },
+      "doc": {
+        "summary": "A header source, for [[runtime.set_header_source]]."
+      },
+      "kind": "registration",
+      "callback": "header_source",
+      "fields": []
+    },
+    {
       "id": "request_question",
       "module": "runtime",
       "rust": "runtime::RequestQuestion",
@@ -1380,6 +1480,29 @@
       "fallible": true,
       "doc": {
         "summary": "Filters the runtime's requests."
+      }
+    },
+    {
+      "id": "runtime.set_header_source",
+      "name": "set_header_source",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_header_source",
+      "c": "mln_runtime_set_header_source",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "source",
+          "type": {
+            "ref": "header_sourcing"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Adds headers to the runtime's requests."
       }
     },
     {

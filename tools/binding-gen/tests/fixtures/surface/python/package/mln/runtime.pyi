@@ -14,11 +14,13 @@ from mln.log import LogSeverity
 __all__ = [
     "CacheDatabaseOperation",
     "CacheView",
+    "HeaderRules",
     "MAX_ZOOM_LEVELS",
     "Region",
     "RegionBatch",
     "Registry",
     "RequestAsked",
+    "RequestHeader",
     "RequestQuestion",
     "RequestRules",
     "Runtime",
@@ -172,6 +174,14 @@ class Runtime:
             host's own code can't.
         """
 
+    def set_header_source(self, rules: HeaderRules) -> None:
+        """Adds headers to the runtime's requests.
+
+        :param rules: The headers that every request gets, which decide for a
+            :meth:`HeaderSource <mln.runtime.Runtime.set_header_source>` where a
+            host's own code can't.
+        """
+
     def requests(self) -> Stream[RequestAsked]:
         """Asks about each of the runtime's requests.
 
@@ -262,6 +272,23 @@ class RequestRules:
     """
 
     allowed_hosts: Sequence[str]
+
+@dataclass(frozen=True, slots=True)
+class RequestHeader:
+    """A header of a request."""
+
+    name: str
+    value: str
+
+@dataclass(frozen=True, slots=True)
+class HeaderRules:
+    """The headers that every request gets, which decide for a
+    :meth:`HeaderSource <mln.runtime.Runtime.set_header_source>` where a host's
+    own code can't.
+    """
+
+    headers: Sequence[RequestHeader]
+    """The headers, in order."""
 
 @final
 class RequestQuestion:

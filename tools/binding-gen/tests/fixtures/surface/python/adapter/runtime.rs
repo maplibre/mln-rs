@@ -472,6 +472,24 @@ impl PyRuntime {
         runtime::call(py, move || object.set_request_filter(param_handler))
     }
 
+    /// Adds headers to the runtime's requests.
+    ///
+    /// :param rules: The headers that every request gets, which decide for a :meth:`HeaderSource
+    ///     <mln.runtime.Runtime.set_header_source>` where a host's own code can't.
+    #[pyo3(signature = (rules))]
+    fn set_header_source<'py>(
+        &self,
+        py: Python<'py>,
+        rules: &Bound<'py, PyAny>,
+    ) -> PyResult<()> {
+        let rules = decode_header_rules(rules, Name::Arg("rules"))?;
+        let param_source = api::runtime::HeaderSourcing {
+            callback: Box::new(rules),
+        };
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.set_header_source(param_source))
+    }
+
     /// Asks about each of the runtime's requests.
     ///
     /// Returns a :class:`~mln.Stream` of :class:`~mln.runtime.RequestAsked` items, which ends when the
@@ -721,6 +739,51 @@ pub(crate) fn decode_request_rules(
             &runtime::value::field(value, "allowed_hosts")?,
             name.field("allowed_hosts"),
             |item, name| runtime::value::text(item, name),
+        )?,
+    })
+}
+
+/// The class `mln.runtime.RequestHeader`.
+pub(crate) fn request_header_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RequestHeader")
+}
+
+/// `value`, an instance of `RequestHeader`.
+pub(crate) fn decode_request_header(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::RequestHeader> {
+    runtime::value::instance(value, request_header_class(value.py())?, name)?;
+    Ok(api::runtime::RequestHeader {
+        name: runtime::value::text(
+            &runtime::value::field(value, "name")?,
+            name.field("name"),
+        )?,
+        value: runtime::value::text(
+            &runtime::value::field(value, "value")?,
+            name.field("value"),
+        )?,
+    })
+}
+
+/// The class `mln.runtime.HeaderRules`.
+pub(crate) fn header_rules_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "HeaderRules")
+}
+
+/// `value`, an instance of `HeaderRules`.
+pub(crate) fn decode_header_rules(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::HeaderRules> {
+    runtime::value::instance(value, header_rules_class(value.py())?, name)?;
+    Ok(api::runtime::HeaderRules {
+        headers: runtime::value::list(
+            &runtime::value::field(value, "headers")?,
+            name.field("headers"),
+            |item, name| decode_request_header(item, name),
         )?,
     })
 }

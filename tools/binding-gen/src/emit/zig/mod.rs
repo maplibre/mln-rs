@@ -411,7 +411,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
             }
             for def in self.api().types.iter().filter(|def| def.module == module.name) {
                 // C calls a stream's callback with its items' fields.
-                if !self.skipped_types.contains_key(&def.id) && !c_abi::stream_item_only(self.model, def) {
+                if !self.skipped_types.contains_key(&def.id) && !c_abi::flattened_only(self.model, def) {
                     push(self.ty(def)?);
                 }
             }
@@ -888,11 +888,14 @@ impl<'m, 'a> Emitter<'m, 'a> {
             TypeRef::List(item) => !self.same_layout(item).unwrap_or(false),
             TypeRef::Optional(inner) => self.needs_arena(inner),
             TypeRef::Ref(id) => match self.model.ty(id).map(|def| &def.kind) {
-                Ok(
-                    TypeKind::Record { fields, .. }
-                    | TypeKind::Options { fields, .. }
-                    | TypeKind::Registration { fields, .. },
-                ) => fields.iter().any(|field| self.needs_arena(&field.ty)),
+                Ok(TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. }) => {
+                    fields.iter().any(|field| self.needs_arena(&field.ty))
+                }
+                // A registration holds its callback's rules too.
+                Ok(TypeKind::Registration { callback, fields, .. }) => {
+                    let rules = c_abi::rules_fields(self.model, callback).unwrap_or_default();
+                    rules.iter().chain(fields).any(|field| self.needs_arena(&field.ty))
+                }
                 Ok(TypeKind::Union { variants, .. }) => variants
                     .iter()
                     .filter_map(|variant| variant.payload.as_ref())
@@ -1021,11 +1024,14 @@ impl<'m, 'a> Emitter<'m, 'a> {
         synchronous: bool,
     ) -> Result<Item, String> {
         let name = names::ty(&def.id);
-        let c_params = c_abi::callback_params(self.model, params)?;
-        let c_returns = match returns {
-            Some(ty) => ctype(&c_abi::value(self.model, ty, Place::Field)?),
-            None => "void".to_owned(),
-        };
+        if let Some(TypeRef::List(_)) = returns {
+            return Err("the Zig emitter doesn't answer a synchronous callback with a list yet".to_owned());
+        }
+        let mut c_params = c_abi::callback_params(self.model, params)?;
+        let out = c_abi::callback_out(self.model, def)?;
+        c_params.extend(out.clone());
+        // A synchronous callback returns its status, and writes its result.
+        let c_returns = if synchronous { "c.mln_status".to_owned() } else { "void".to_owned() };
         let returns_zig = match returns {
             Some(ty) => self.zig_type(ty)?,
             None => "void".to_owned(),
@@ -1096,9 +1102,12 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let mut args = vec!["self.context".to_owned()];
         args.extend(converted);
         let call = format!("self.{method_ident}({})", args.join(", "));
-        let body = match returns {
-            Some(ty) => format!("return {};", self.to_c(ty, &call)?),
-            None => format!("{call};"),
+        let body = match (returns, &out) {
+            (Some(ty), Some(out)) => {
+                format!("{}.* = {};\n        return c.MLN_STATUS_OK;", names::ident(&out.name), self.to_c(ty, &call)?)
+            }
+            _ if synchronous => format!("{call};\n        return c.MLN_STATUS_OK;"),
+            _ => format!("{call};"),
         };
         let _ = write!(
             source,
@@ -1131,15 +1140,25 @@ impl<'m, 'a> Emitter<'m, 'a> {
             return Err(format!("`{callback}` is left out: {reason}"));
         }
         c_abi::registration_members(self.model, callback, synchronous, fields)?;
+        let rules = c_abi::rules_fields(self.model, callback)?;
         let callback_type = names::ty(callback);
         let field = names::ident(REGISTRATION_CALLBACK);
         let mut source = self.doc(&def.doc, &def.c.name, 0);
         let mut dump = vec![format!("pub const {name} = struct {{")];
-        let _ = writeln!(
-            source,
-            "pub const {name} = struct {{\n    /// The callback that the library calls.\n    {field}: {callback_type},"
-        );
-        dump.push(format!("    {field}: {callback_type},"));
+        if rules.is_empty() {
+            let _ = writeln!(
+                source,
+                "pub const {name} = struct {{\n    /// The callback that the library calls.\n    {field}: {callback_type},"
+            );
+            dump.push(format!("    {field}: {callback_type},"));
+        } else {
+            let _ = writeln!(
+                source,
+                "pub const {name} = struct {{\n    /// The callback that the library calls, or null for the rules that \
+                 follow,\n    /// which stand in for it.\n    {field}: ?{callback_type} = null,"
+            );
+            dump.push(format!("    {field}: ?{callback_type} = null,"));
+        }
         if !synchronous {
             source.push_str(
                 "    /// The queue whose dispatch runs the callback and its `deinit`, or null to\n    /// run them on \
@@ -1147,15 +1166,18 @@ impl<'m, 'a> Emitter<'m, 'a> {
             );
             dump.push("    queue: ?DeliveryQueue = null,".to_owned());
         }
-        for field in fields {
+        // The rules have defaults, as a registration with a callback ignores
+        // them.
+        for (field, rule) in rules.iter().map(|field| (field, true)).chain(fields.iter().map(|field| (field, false))) {
             source.push_str(&docs::comment(self.model, &field.doc, &Extra::default(), 4));
             let ident = names::ident(&field.name);
             let ty = self.zig_type(&field.ty)?;
-            let default = self.default(&field.ty, false)?;
+            let default =
+                if rule { self.default(&field.ty, true).unwrap_or("") } else { self.default(&field.ty, false)? };
             let _ = writeln!(source, "    {ident}: {ty}{default},");
             dump.push(format!("    {ident}: {ty}{default},"));
         }
-        let arena = fields.iter().any(|field| self.needs_arena(&field.ty));
+        let arena = self.needs_arena(&TypeRef::Ref(def.id.clone()));
         let params = if arena { format!("self: {name}, arena: Allocator") } else { format!("self: {name}") };
         let _ = writeln!(
             source,
@@ -1168,11 +1190,23 @@ impl<'m, 'a> Emitter<'m, 'a> {
         for field in fields {
             self.field_to_c(def, field, &mut source)?;
         }
-        let _ = writeln!(
-            source,
-            "        raw.{field} = {callback_type}.trampoline;\n        raw.user_data = try \
-             support.userData(self.{field});\n        raw.release_user_data = support.releaseUserData;"
-        );
+        if rules.is_empty() {
+            let _ = writeln!(
+                source,
+                "        raw.{field} = {callback_type}.trampoline;\n        raw.user_data = try \
+                 support.userData(self.{field});\n        raw.release_user_data = support.releaseUserData;"
+            );
+        } else {
+            let _ = writeln!(
+                source,
+                "        if (self.{field}) |{field}| {{\n            raw.{field} = {callback_type}.trampoline;\n            \
+                 raw.user_data = try support.userData({field});\n            raw.release_user_data = \
+                 support.releaseUserData;\n            return raw;\n        }}"
+            );
+            for rule in &rules {
+                self.field_to_c(def, rule, &mut source)?;
+            }
+        }
         if !synchronous {
             source.push_str("        raw.queue = DeliveryQueue.handleOf(self.queue);\n");
         }

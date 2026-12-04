@@ -87,11 +87,12 @@ unsafe fn read_log_handler(
     let registration = Arc::new(
         Registration::new(handler.user_data, handler.release_user_data, handler.queue)?,
     );
+    let callback = Box::new(CLogCallback {
+        callback,
+        registration: Some(Arc::clone(&registration)),
+    });
     let handler = LogHandler {
-        callback: Box::new(CLogCallback {
-            callback,
-            registration: Some(Arc::clone(&registration)),
-        }),
+        callback,
         platform_severities,
     };
     Ok((handler, registration))

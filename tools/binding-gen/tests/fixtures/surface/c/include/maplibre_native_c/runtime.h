@@ -6,6 +6,7 @@
 #ifndef MAPLIBRE_NATIVE_C_RUNTIME_H
 #define MAPLIBRE_NATIVE_C_RUNTIME_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -96,27 +97,88 @@ typedef struct mln_runtime_options {
 /**
  * Decides whether a request may go to the network.
  *
+ * On a status other than MLN_STATUS_OK, the library ignores `out_result`: the
+ * answer is false.
+ *
  * Lifetimes:
- * `url` stays valid until the callback returns.
+ * `url` and `out_result` stay valid until the callback returns.
  */
-typedef bool (*mln_request_filter)(void* user_data, mln_buffer_view url);
+typedef mln_status (*mln_request_filter)(
+  void* user_data, mln_buffer_view url, bool* out_result
+);
 
 /**
- * The hosts that requests may go to, which decide for a mln_request_filter
- * where a host's own code can't.
+ * A request filter, for mln_runtime_set_request_filter().
+ *
+ * Set `callback`, or leave it null and set the rules that follow
+ * `release_user_data`, which stand in for a mln_request_filter and carry no
+ * user data. A registration with a callback ignores the rules.
  */
-typedef struct mln_request_rules {
-  const mln_buffer_view* allowed_hosts;
-  size_t allowed_host_count;
-} mln_request_rules;
-
-/** A request filter, for mln_runtime_set_request_filter(). */
 typedef struct mln_request_handler {
   uint32_t size;
   mln_request_filter callback;
   void* user_data;
   mln_user_data_release release_user_data;
+  const mln_buffer_view* allowed_hosts;
+  size_t allowed_host_count;
 } mln_request_handler;
+
+/** A header of a request. */
+typedef struct mln_request_header {
+  mln_buffer_view name;
+  mln_buffer_view value;
+} mln_request_header;
+
+/**
+ * The answer that a mln_header_source fills with
+ * mln_header_source_response_push().
+ */
+typedef struct mln_header_source_response {
+  uint32_t size;
+  void* context;
+} mln_header_source_response;
+
+/**
+ * Adds a copy of `item` to the answer of the mln_header_source that wrote
+ * `out_response`.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_STATE when that callback has returned.
+ */
+MLN_API mln_status mln_header_source_response_push(
+  mln_header_source_response* response, const mln_request_header* item,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Adds headers to a request before it goes out.
+ *
+ * On a status other than MLN_STATUS_OK, the library ignores `out_response`: the
+ * answer has no items.
+ *
+ * Lifetimes:
+ * `url` and `out_response` stay valid until the callback returns.
+ */
+typedef mln_status (*mln_header_source)(
+  void* user_data, mln_buffer_view url, mln_header_source_response* out_response
+);
+
+/**
+ * A header source, for mln_runtime_set_header_source().
+ *
+ * Set `callback`, or leave it null and set the rules that follow
+ * `release_user_data`, which stand in for a mln_header_source and carry no user
+ * data. A registration with a callback ignores the rules.
+ */
+typedef struct mln_header_sourcing {
+  uint32_t size;
+  mln_header_source callback;
+  void* user_data;
+  mln_user_data_release release_user_data;
+  /** The headers, in order. */
+  const mln_request_header* headers;
+  size_t header_count;
+} mln_header_sourcing;
 
 /**
  * Asks about each request before it goes out.
@@ -275,6 +337,18 @@ MLN_API mln_status mln_runtime_reset(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
+/** Filters the runtime's requests. */
+MLN_API mln_status mln_runtime_set_request_filter(
+  mln_runtime runtime, const mln_request_handler* handler,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** Adds headers to the runtime's requests. */
+MLN_API mln_status mln_runtime_set_header_source(
+  mln_runtime runtime, const mln_header_sourcing* source,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
 /** Stops the request. */
 MLN_API mln_status mln_request_question_block(
   mln_request_question question, mln_diagnostic* out_diagnostic
@@ -422,8 +496,6 @@ MLN_API void mln_request_question_release(
  *   callback's parameter
  * - mln_runtime_event_handler: names `runtime_event_callback`, which is left
  *   out
- * - mln_runtime_set_request_filter(): `request_filter`: the C emitter doesn't
- *   generate synchronous callbacks yet
  * - mln_runtime_set_event_handler(): no C form for List(Ref("runtime_event"))
  *   in a callback's parameter
  */

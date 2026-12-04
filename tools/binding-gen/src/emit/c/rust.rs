@@ -1914,14 +1914,12 @@ impl<'a> Generator<'a> {
             return Err(format!("`{id}` is no registration"));
         };
         let callback_def = self.model.ty(callback_id)?;
-        let TypeKind::Callback { method, params, returns, reentrant, synchronous, .. } = &callback_def.kind else {
+        let TypeKind::Callback { method, params, reentrant, synchronous, rules, .. } = &callback_def.kind else {
             return Err(format!("`{id}` registers `{callback_id}`, which is no callback"));
         };
-        if returns.is_some() || *synchronous {
-            return Err(format!("`{callback_id}`: the C emitter doesn't generate synchronous callbacks yet"));
-        }
         let c_callback = callback_struct(callback_def);
         let host = self.callback(callback_def, method, params, *reentrant)?;
+        let push = self.response_push(callback_def)?;
 
         let c_name = def.c.name.as_str();
         let c_type = self.c(c_name);
@@ -1933,6 +1931,7 @@ impl<'a> Generator<'a> {
         let registration_type = self.krate("callback", "Registration");
         let param = format_ident!("{}", receiver(def)?);
         let callback = format_ident!("{REGISTRATION_CALLBACK}");
+        let callback_trait = self.api(&callback_def.rust);
         let source = Source::Value(param.clone());
         let mut checks = Vec::new();
         let mut values = Vec::new();
@@ -1946,28 +1945,134 @@ impl<'a> Generator<'a> {
         let arc = self.std("std::sync", "Arc");
         let shared = quote!(#arc::clone(&registration));
         let registration = if *reentrant { quote!(registration: #shared) } else { quote!(registration: Some(#shared)) };
-        let requires = format!("{label} requires a callback");
         let doc = doc_attrs(&format!(
             "Reads a caller's `{c_name}`, and the registration of its user data, which stays the caller's until the call that takes it accepts it.\n\n# Safety\n\n`{param}` is null or points to a readable `{c_name}` of the size it declares."
         ));
         let read_comment = self.comment("SAFETY: the caller's contract.");
+        // A synchronous callback runs on the library's thread: its
+        // registration has no queue.
+        let queue = if *synchronous {
+            let handles = self.krate_module("handles");
+            quote!(#handles::NULL)
+        } else {
+            quote!(#param.queue)
+        };
+        let host_callback = quote!(Box::new(#c_callback { callback, #registration }));
+        let (require_callback, take_callback) = if let Some(rules_id) = rules {
+            // A host that leaves the callback null gives the rules, which the
+            // surface implements the callback for.
+            let rules_def = self.model.ty(rules_id)?;
+            let rules_type = self.api(&rules_def.rust);
+            let mut rule_checks = Vec::new();
+            let mut rule_values = Vec::new();
+            for field in c_abi::rules_fields(self.model, callback_id)? {
+                let var = format_ident!("{}", field.name);
+                let binding =
+                    self.bind(&var, &field.ty, None, &source, Member::of(&field), &format!("{c_name}.{}", field.name))?;
+                rule_checks.extend(binding.statements.iter().cloned());
+                rule_values.push(binding.field(&var));
+            }
+            let carries = format!("{label} without a callback carries no user data");
+            let take = quote! {
+                let #callback: Box<dyn #callback_trait> = if let Some(callback) = #param.#callback {
+                    #host_callback
+                } else {
+                    if !#param.user_data.is_null() || #param.release_user_data.is_some() {
+                        return Err(#error::invalid_argument(#carries));
+                    }
+                    #(#rule_checks)*
+                    Box::new(#rules_type { #(#rule_values),* })
+                };
+            };
+            (TokenStream::new(), take)
+        } else {
+            let requires = format!("{label} requires a callback");
+            let require = quote! {
+                let Some(callback) = #param.#callback else {
+                    return Err(#error::invalid_argument(#requires));
+                };
+            };
+            (require, quote!(let #callback = #host_callback;))
+        };
         Ok(quote! {
             #host
+
+            #push
 
             #doc
             unsafe fn #read(#param: *const #c_type) -> Result<(#rust_type, #arc<#registration_type>), #error> {
                 #read_comment
                 let #param = unsafe { #abi::read_sized(#param) }?;
-                let Some(callback) = #param.#callback else {
-                    return Err(#error::invalid_argument(#requires));
-                };
+                #require_callback
                 #(#checks)*
-                let registration = #arc::new(#registration_type::new(#param.user_data, #param.release_user_data, #param.queue)?);
+                let registration = #arc::new(#registration_type::new(#param.user_data, #param.release_user_data, #queue)?);
+                #take_callback
                 let #param = #rust_type {
-                    #callback: Box::new(#c_callback { callback, #registration }),
+                    #callback,
                     #(#values),*
                 };
                 Ok((#param, registration))
+            }
+        })
+    }
+
+    /// The function that adds an item to the response of synchronous
+    /// callback `def`, when its result is a list: nothing otherwise.
+    fn response_push(&mut self, def: &TypeDef) -> Result<TokenStream, String> {
+        let TypeKind::Callback { returns: Some(TypeRef::List(item)), .. } = &def.kind else {
+            return Ok(TokenStream::new());
+        };
+        let (name, signature) = c_abi::response_push(self.model, def, item)?;
+        let TypeRef::Ref(item_id) = &**item else { return Err(format!("`{}` answers with no records", def.id)) };
+        let item_def = self.model.ty(item_id)?;
+        let TypeKind::Record { sized, .. } = item_def.kind else {
+            return Err(format!("`{}` answers with no records", def.id));
+        };
+        let mut params = Vec::new();
+        for member in &signature.params {
+            let ident = format_ident!("{}", member.name);
+            let ty = self.ctype(&member.ty);
+            params.push(quote!(#ident: #ty));
+        }
+        let error = self.error();
+        let item_ident = format_ident!("item");
+        let read_comment = self.comment("SAFETY: the caller's contract.");
+        let read = if sized {
+            let abi = self.krate_module("abi");
+            quote! { #read_comment let item = unsafe { #abi::read_sized(item) }?; }
+        } else {
+            quote! {
+                if item.is_null() {
+                    return Err(#error::invalid_argument("item must not be null"));
+                }
+                #read_comment
+                let item = unsafe { item.read() };
+            }
+        };
+        let member = Member { name: "item", count: None, lent: false };
+        let binding = self.bind(&item_ident, item, None, &Source::Params, member, "item")?;
+        let decode = binding.into_statements(&item_ident);
+        let answer = self.krate("callback", "Answer");
+        let response_comment = self.comment("SAFETY: the caller's contract.");
+        let status = self.c("mln_status");
+        let ident = format_ident!("{name}");
+        let doc = doc_attrs(&format!(
+            "Adds a copy of `item` to the answer of the `{}` that wrote `out_response`.\n\n# Safety\n\n`response`, `item` and `out_diagnostic` are null or valid for the header's use of them.",
+            def.c.name
+        ));
+        Ok(quote! {
+            #doc
+            #[unsafe(no_mangle)]
+            pub(crate) unsafe extern "C" fn #ident(#(#params),*) -> #status {
+                __export({
+                    #response_comment
+                    let Some(response) = (unsafe { response.as_ref() }) else {
+                        return Err(#error::invalid_argument("response must not be null"));
+                    };
+                    #read
+                    #(#decode)*
+                    #answer::push(response.context, item)
+                })
             }
         })
     }
@@ -1985,7 +2090,12 @@ impl<'a> Generator<'a> {
         let ident = callback_struct(def);
         let trait_path = self.api(&def.rust);
         let method = format_ident!("{method}");
-        let c_params = c_abi::callback_params(self.model, params)?;
+        let TypeKind::Callback { returns, synchronous, .. } = &def.kind else {
+            return Err(format!("`{}` is no callback", def.id));
+        };
+        let mut c_params = c_abi::callback_params(self.model, params)?;
+        let out = c_abi::callback_out(self.model, def)?;
+        c_params.extend(out.clone());
         let fn_params: Vec<TokenStream> = c_params.iter().map(|param| self.ctype(&param.ty)).collect();
         let registration_type = self.krate("callback", "Registration");
         let mut rust_params = Vec::new();
@@ -2011,6 +2121,14 @@ impl<'a> Generator<'a> {
             }
         }
         let arc = self.std("std::sync", "Arc");
+        let (result_type, absent) = match returns {
+            Some(returns) => {
+                let ty = self.rust_type(returns)?;
+                let default = self.default_answer(returns)?;
+                (quote!(-> #ty), quote!(return #default))
+            }
+            None => (quote!(), quote!(return)),
+        };
         let (registration_field, registration, forbid, drop_impl) = if reentrant {
             (
                 quote!(registration: #arc<#registration_type>),
@@ -2024,7 +2142,7 @@ impl<'a> Generator<'a> {
             let comment = self.comment("The release of the host's user data can't call the library either.");
             (
                 quote!(registration: Option<#arc<#registration_type>>),
-                quote!(let Some(registration) = &self.registration else { return };),
+                quote!(let Some(registration) = &self.registration else { #absent };),
                 quote!(let _forbid = #forbid_reentry::enter(#reentry);),
                 quote! {
                     impl Drop for #ident {
@@ -2037,6 +2155,25 @@ impl<'a> Generator<'a> {
                 },
             )
         };
+        if *synchronous {
+            return self.synchronous_callback(&SynchronousCallback {
+                def,
+                ident: &ident,
+                trait_path: &trait_path,
+                method: &method,
+                fn_params: &fn_params,
+                rust_params: &rust_params,
+                result_type: &result_type,
+                registration_field: &registration_field,
+                registration: &registration,
+                forbid: &forbid,
+                drop_impl: &drop_impl,
+                converts: &converts,
+                arguments: &arguments,
+                given: &given,
+                out: out.as_ref(),
+            });
+        }
         let doc = doc_attrs(&format!("A host's `{c_name}`, with its user data and queue."));
         let refused = if given.is_empty() {
             self.comment("A call that the registration's released queue refuses is dropped.")
@@ -2082,6 +2219,178 @@ impl<'a> Generator<'a> {
 
             #drop_impl
         })
+    }
+
+    /// The struct of a host's synchronous callback, which calls the host on
+    /// the library's thread and waits for its answer: the default when the
+    /// host fails or the call can't run.
+    fn synchronous_callback(&mut self, parts: &SynchronousCallback<'_>) -> Result<TokenStream, String> {
+        let SynchronousCallback {
+            def,
+            ident,
+            trait_path,
+            method,
+            fn_params,
+            rust_params,
+            result_type,
+            registration_field,
+            registration,
+            forbid,
+            drop_impl,
+            converts,
+            arguments,
+            given,
+            out,
+        } = *parts;
+        let TypeKind::Callback { returns, .. } = &def.kind else {
+            return Err(format!("`{}` is no callback", def.id));
+        };
+        let status = self.c("mln_status");
+        let ok = self.c("MLN_STATUS_OK");
+        let absent = if let Some(returns) = returns {
+            let default = self.default_answer(returns)?;
+            quote!(return #default)
+        } else { quote!(return) };
+        let mut arguments = arguments.to_vec();
+        let (prepare, answer) = match (returns, out) {
+            (Some(TypeRef::List(item)), Some(_)) => {
+                let item_type = self.rust_type(item)?;
+                let answer_type = self.krate("callback", "Answer");
+                let response_type = self.c(&c_abi::response(def));
+                arguments.push(quote!(&raw mut response));
+                (
+                    quote! {
+                        let answer = #answer_type::<#item_type>::start();
+                        let mut response = #response_type {
+                            size: size_of::<#response_type>() as u32,
+                            context: answer.context(),
+                        };
+                    },
+                    quote!(answer.finish()),
+                )
+            }
+            (Some(returns), Some(_)) => {
+                let result = format_ident!("result");
+                let none = self.none(returns, &def.id)?;
+                arguments.push(quote!(&raw mut result));
+                let member = Member { name: "result", count: None, lent: false };
+                let fallible = self.fallible(returns)?;
+                let binding = self.bind(&result, returns, None, &Source::Params, member, "out_result")?;
+                let statements = binding.into_statements(&result);
+                let answer = if fallible {
+                    let error = self.error();
+                    let ty = self.rust_type(returns)?;
+                    let comment = self.comment("A result that doesn't decode is the default answer.");
+                    quote! {
+                        #comment
+                        let decode = || -> Result<#ty, #error> {
+                            #(#statements)*
+                            Ok(#result)
+                        };
+                        decode().unwrap_or_default()
+                    }
+                } else {
+                    quote! { #(#statements)* #result }
+                };
+                (quote!(let mut result = #none;), answer)
+            }
+            _ => (quote!(), quote!()),
+        };
+        let check = match (returns.is_some(), given.is_empty()) {
+            (false, true) => quote!(let _ = status;),
+            (true, true) => {
+                let comment = self.comment(
+                    "A call that fails, or that doesn't run once the process is exiting, has the default answer.",
+                );
+                quote! {
+                    #comment
+                    if status != Some(#ok) {
+                        #absent;
+                    }
+                }
+            }
+            (_, false) => {
+                let comment = self
+                    .comment("A call that doesn't run once the process is exiting retires the handles it would give.");
+                let failed = if returns.is_some() {
+                    let comment = self.comment("A call that fails has the default answer.");
+                    quote! {
+                        #comment
+                        if status != #ok {
+                            #absent;
+                        }
+                    }
+                } else {
+                    quote!(let _ = status;)
+                };
+                quote! {
+                    #comment
+                    let Some(status) = status else {
+                        #(#given)*
+                        #absent;
+                    };
+                    #failed
+                }
+            }
+        };
+        let safety =
+            self.comment("SAFETY: the host's callback, with its user data, and arguments that live until it returns.");
+        let doc = doc_attrs(&format!("A host's `{}`, with its user data.", def.c.name));
+        Ok(quote! {
+            #doc
+            struct #ident {
+                callback: unsafe extern "C" fn(#(#fn_params),*) -> #status,
+                #registration_field,
+            }
+
+            impl #trait_path for #ident {
+                fn #method(&self, #(#rust_params),*) #result_type {
+                    #forbid
+                    #registration
+                    let callback = self.callback;
+                    #(#converts)*
+                    #prepare
+                    let status = registration.call(|user_data| {
+                        #safety
+                        unsafe { callback(user_data.get(), #(#arguments),*) }
+                    });
+                    #check
+                    #answer
+                }
+            }
+
+            #drop_impl
+        })
+    }
+
+    /// The answer that a synchronous callback's result of `ty` defaults to.
+    fn default_answer(&mut self, ty: &TypeRef) -> Result<TokenStream, String> {
+        Ok(match ty {
+            TypeRef::Prim(Prim::Bool) => quote!(false),
+            TypeRef::Prim(Prim::F32 | Prim::F64) => quote!(0.0),
+            TypeRef::Prim(_) => quote!(0),
+            TypeRef::List(_) => quote!(Vec::new()),
+            ty => {
+                let ty = self.rust_type(ty)?;
+                quote!(<#ty>::default())
+            }
+        })
+    }
+
+    /// The surface's Rust type of a value of `ty` that a callback returns.
+    fn rust_type(&mut self, ty: &TypeRef) -> Result<TokenStream, String> {
+        match ty {
+            TypeRef::Prim(prim) => Ok(c_abi::scalar(*prim).rust()),
+            TypeRef::Ref(id) => {
+                let def = self.model.ty(id)?;
+                Ok(self.api(&def.rust))
+            }
+            TypeRef::List(item) => {
+                let item = self.rust_type(item)?;
+                Ok(quote!(Vec<#item>))
+            }
+            ty => Err(format!("the C emitter doesn't return a {ty:?} from a callback yet")),
+        }
     }
 
     /// A callback parameter's Rust type, the statement that converts it to
@@ -2184,6 +2493,26 @@ impl<'a> Generator<'a> {
         }
         out
     }
+}
+
+/// The parts of a synchronous callback's struct that
+/// [`Generator::callback`] makes for [`Generator::synchronous_callback`].
+struct SynchronousCallback<'a> {
+    def: &'a TypeDef,
+    ident: &'a TokenStream,
+    trait_path: &'a TokenStream,
+    method: &'a syn::Ident,
+    fn_params: &'a [TokenStream],
+    rust_params: &'a [TokenStream],
+    result_type: &'a TokenStream,
+    registration_field: &'a TokenStream,
+    registration: &'a TokenStream,
+    forbid: &'a TokenStream,
+    drop_impl: &'a TokenStream,
+    converts: &'a [TokenStream],
+    arguments: &'a [TokenStream],
+    given: &'a [TokenStream],
+    out: Option<&'a c_abi::Member>,
 }
 
 /// A C member or parameter that a value decodes from: its name, its list's

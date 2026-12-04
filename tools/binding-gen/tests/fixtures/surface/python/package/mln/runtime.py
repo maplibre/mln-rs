@@ -14,11 +14,13 @@ from mln import _native
 __all__ = [
     "CacheDatabaseOperation",
     "CacheView",
+    "HeaderRules",
     "MAX_ZOOM_LEVELS",
     "Region",
     "RegionBatch",
     "Registry",
     "RequestAsked",
+    "RequestHeader",
     "RequestQuestion",
     "RequestRules",
     "Runtime",
@@ -88,6 +90,25 @@ class RequestRules:
     """
 
     allowed_hosts: Sequence[str]
+
+
+@dataclass(frozen=True, slots=True)
+class RequestHeader:
+    """A header of a request."""
+
+    name: str
+    value: str
+
+
+@dataclass(frozen=True, slots=True)
+class HeaderRules:
+    """The headers that every request gets, which decide for a
+    :meth:`HeaderSource <mln.runtime.Runtime.set_header_source>` where a host's
+    own code can't.
+    """
+
+    headers: Sequence[RequestHeader]
+    """The headers, in order."""
 
 
 RequestQuestion = _native.runtime.RequestQuestion

@@ -437,8 +437,11 @@ pub const Runtime = struct {
     /// Filters the runtime's requests.
     ///
     /// C: `mln_runtime_set_request_filter`
-    pub fn setRequestFilter(self: Runtime, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
-        const raw_handler = try handler.intoC();
+    pub fn setRequestFilter(self: Runtime, allocator: Allocator, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        var arena_state: std.heap.ArenaAllocator = .init(allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const raw_handler = try handler.intoC(arena);
         errdefer support.releaseUserData(raw_handler.user_data);
         try support.call(c.mln_runtime_set_request_filter, .{ self.handle, &raw_handler }, diagnostic);
     }
@@ -617,22 +620,35 @@ pub const RequestFilter = struct {
         };
     }
 
-    fn trampoline(user_data: ?*anyopaque, url: c.mln_buffer_view) callconv(.c) bool {
+    fn trampoline(user_data: ?*anyopaque, url: c.mln_buffer_view, out_result: [*c]bool) callconv(.c) c.mln_status {
         const self = support.callback(RequestFilter, user_data);
-        return self.allows(self.context, support.slice(url));
+        out_result.* = self.allows(self.context, support.slice(url));
+        return c.MLN_STATUS_OK;
     }
 };
 
-/// The hosts that requests may go to, which decide for a `RequestFilter` where
-/// a host's own code can't.
+/// A request filter, for `Runtime.setRequestFilter()`.
 ///
-/// C: `mln_request_rules`
-pub const RequestRules = struct {
-    allowed_hosts: []const []const u8,
+/// C: `mln_request_handler`
+pub const RequestHandler = struct {
+    /// The callback that the library calls, or null for the rules that follow,
+    /// which stand in for it.
+    callback: ?RequestFilter = null,
+    allowed_hosts: []const []const u8 = &.{},
 
-    /// The C value of `self`, whose lists are in memory of `arena`'s.
-    pub fn toC(self: RequestRules, arena: Allocator) Allocator.Error!c.mln_request_rules {
-        var raw = std.mem.zeroes(c.mln_request_rules);
+    /// Moves the registration into a C registration for a call. Its user data,
+    /// in memory of `std.heap.c_allocator`'s, owns the callback from then on:
+    /// the C API releases it, or the caller with `support.releaseUserData`
+    /// when the function that takes it fails.
+    pub fn intoC(self: RequestHandler, arena: Allocator) Allocator.Error!c.mln_request_handler {
+        var raw = std.mem.zeroes(c.mln_request_handler);
+        raw.size = @sizeOf(c.mln_request_handler);
+        if (self.callback) |callback| {
+            raw.callback = RequestFilter.trampoline;
+            raw.user_data = try support.userData(callback);
+            raw.release_user_data = support.releaseUserData;
+            return raw;
+        }
         const c_allowed_hosts = try arena.alloc(c.mln_buffer_view, self.allowed_hosts.len);
         for (self.allowed_hosts, c_allowed_hosts) |item, *out| out.* = support.view(item);
         raw.allowed_hosts = c_allowed_hosts.ptr;
@@ -641,23 +657,18 @@ pub const RequestRules = struct {
     }
 };
 
-/// A request filter, for `Runtime.setRequestFilter()`.
+/// A header of a request.
 ///
-/// C: `mln_request_handler`
-pub const RequestHandler = struct {
-    /// The callback that the library calls.
-    callback: RequestFilter,
+/// C: `mln_request_header`
+pub const RequestHeader = struct {
+    name: []const u8,
+    value: []const u8,
 
-    /// Moves the registration into a C registration for a call. Its user data,
-    /// in memory of `std.heap.c_allocator`'s, owns the callback from then on:
-    /// the C API releases it, or the caller with `support.releaseUserData`
-    /// when the function that takes it fails.
-    pub fn intoC(self: RequestHandler) Allocator.Error!c.mln_request_handler {
-        var raw = std.mem.zeroes(c.mln_request_handler);
-        raw.size = @sizeOf(c.mln_request_handler);
-        raw.callback = RequestFilter.trampoline;
-        raw.user_data = try support.userData(self.callback);
-        raw.release_user_data = support.releaseUserData;
+    /// The C value of `self`.
+    pub fn toC(self: RequestHeader) c.mln_request_header {
+        var raw = std.mem.zeroes(c.mln_request_header);
+        raw.name = support.view(self.name);
+        raw.value = support.view(self.value);
         return raw;
     }
 };

@@ -6,28 +6,231 @@ use core::ffi::c_void;
 use std::sync::Arc;
 
 use mln_ffi_runtime::api::runtime::{
-    self, CacheView, Region, RegionBatch, Registry, RequestCallback, RequestQuestion,
-    RequestQuestioner, Runtime, RuntimeInfo, RuntimeOptions, ZoomLevels,
+    self, CacheView, HeaderRules, HeaderSource, HeaderSourcing, Region, RegionBatch,
+    Registry, RequestCallback, RequestFilter, RequestHandler, RequestHeader,
+    RequestQuestion, RequestQuestioner, RequestRules, Runtime, RuntimeInfo,
+    RuntimeOptions, ZoomLevels,
 };
 
 use crate::abi::{self, Fields};
 use crate::buffer::{self, LentText};
-use crate::callback::Registration;
+use crate::callback::{Answer, Registration};
 use crate::completion::{self, Lending, PendingCompletion, Plain};
 use crate::error::Error;
 use crate::export::catch_and_log;
 use crate::generated::types::{
-    MLN_MAX_ZOOM_LEVELS, MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE, mln_buffer_view,
-    mln_cache_database_operation, mln_cache_view, mln_completion, mln_diagnostic,
-    mln_region, mln_region_batch, mln_region_list, mln_registry, mln_request_question,
-    mln_request_questioner, mln_runtime, mln_runtime_info, mln_runtime_option_fields,
-    mln_runtime_options, mln_status, mln_zoom_levels,
+    MLN_MAX_ZOOM_LEVELS, MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE, MLN_STATUS_OK,
+    mln_buffer_view, mln_cache_database_operation, mln_cache_view, mln_completion,
+    mln_diagnostic, mln_header_source_response, mln_header_sourcing, mln_region,
+    mln_region_batch, mln_region_list, mln_registry, mln_request_handler,
+    mln_request_header, mln_request_question, mln_request_questioner, mln_runtime,
+    mln_runtime_info, mln_runtime_option_fields, mln_runtime_options, mln_status,
+    mln_zoom_levels,
 };
 use crate::handles;
 use crate::lend::{self, Memory};
 
 /// The bits of `mln_runtime_option_fields` that name a field.
 const KNOWN_RUNTIME_OPTION_FIELDS: mln_runtime_option_fields = MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE;
+
+/// A host's `mln_request_filter`, with its user data.
+struct CRequestFilter {
+    callback: unsafe extern "C" fn(
+        *mut c_void,
+        mln_buffer_view,
+        *mut bool,
+    ) -> mln_status,
+    registration: Arc<Registration>,
+}
+
+impl RequestFilter for CRequestFilter {
+    fn allows(&self, url: &str) -> bool {
+        let registration = &self.registration;
+        let callback = self.callback;
+        let url = LentText::new(url);
+        let mut result = false;
+        let status = registration
+            .call(|user_data| {
+                // SAFETY: the host's callback, with its user data, and arguments that live until it
+                // returns.
+                unsafe { callback(user_data.get(), url.view(), &raw mut result) }
+            });
+        // A call that fails, or that doesn't run once the process is exiting, has the default
+        // answer.
+        if status != Some(MLN_STATUS_OK) {
+            return false;
+        }
+        result
+    }
+}
+
+/// Reads a caller's `mln_request_handler`, and the registration of its user data, which stays the
+/// caller's until the call that takes it accepts it.
+///
+/// # Safety
+///
+/// `handler` is null or points to a readable `mln_request_handler` of the size it declares.
+unsafe fn read_request_handler(
+    handler: *const mln_request_handler,
+) -> Result<(RequestHandler, Arc<Registration>), Error> {
+    // SAFETY: the caller's contract.
+    let handler = unsafe { abi::read_sized(handler) }?;
+    let registration = Arc::new(
+        Registration::new(handler.user_data, handler.release_user_data, handles::NULL)?,
+    );
+    let callback: Box<dyn RequestFilter> = if let Some(callback) = handler.callback {
+        Box::new(CRequestFilter {
+            callback,
+            registration: Arc::clone(&registration),
+        })
+    } else {
+        if !handler.user_data.is_null() || handler.release_user_data.is_some() {
+            return Err(
+                Error::invalid_argument(
+                    "request handler without a callback carries no user data",
+                ),
+            );
+        }
+        let allowed_hosts = {
+            // SAFETY: the caller's array.
+            let items = unsafe {
+                buffer::items(
+                    handler.allowed_hosts,
+                    handler.allowed_host_count,
+                    (
+                        "mln_request_handler.allowed_hosts",
+                        "mln_request_handler.allowed_host_count",
+                    ),
+                )
+            }?;
+            let mut list = Vec::with_capacity(items.len());
+            for item in items {
+                // SAFETY: the caller's view.
+                let item = unsafe {
+                    buffer::text(*item, "mln_request_handler.allowed_hosts")
+                }?
+                    .to_owned();
+                list.push(item);
+            }
+            list
+        };
+        Box::new(RequestRules { allowed_hosts })
+    };
+    let handler = RequestHandler { callback };
+    Ok((handler, registration))
+}
+
+/// A host's `mln_header_source`, with its user data.
+struct CHeaderSource {
+    callback: unsafe extern "C" fn(
+        *mut c_void,
+        mln_buffer_view,
+        *mut mln_header_source_response,
+    ) -> mln_status,
+    registration: Arc<Registration>,
+}
+
+impl HeaderSource for CHeaderSource {
+    fn headers(&self, url: &str) -> Vec<RequestHeader> {
+        let registration = &self.registration;
+        let callback = self.callback;
+        let url = LentText::new(url);
+        let answer = Answer::<RequestHeader>::start();
+        let mut response = mln_header_source_response {
+            size: size_of::<mln_header_source_response>() as u32,
+            context: answer.context(),
+        };
+        let status = registration
+            .call(|user_data| {
+                // SAFETY: the host's callback, with its user data, and arguments that live until it
+                // returns.
+                unsafe { callback(user_data.get(), url.view(), &raw mut response) }
+            });
+        // A call that fails, or that doesn't run once the process is exiting, has the default
+        // answer.
+        if status != Some(MLN_STATUS_OK) {
+            return Vec::new();
+        }
+        answer.finish()
+    }
+}
+
+/// Adds a copy of `item` to the answer of the `mln_header_source` that wrote `out_response`.
+///
+/// # Safety
+///
+/// `response`, `item` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_header_source_response_push(
+    response: *mut mln_header_source_response,
+    item: *const mln_request_header,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let Some(response) = (unsafe { response.as_ref() }) else {
+            return Err(Error::invalid_argument("response must not be null"));
+        };
+        if item.is_null() {
+            return Err(Error::invalid_argument("item must not be null"));
+        }
+        // SAFETY: the caller's contract.
+        let item = unsafe { item.read() };
+        // SAFETY: the caller's contract: its views and arrays are valid.
+        let item = unsafe { decode_request_header(item) }?;
+        Answer::push(response.context, item)
+    })
+}
+
+/// Reads a caller's `mln_header_sourcing`, and the registration of its user data, which stays the
+/// caller's until the call that takes it accepts it.
+///
+/// # Safety
+///
+/// `sourcing` is null or points to a readable `mln_header_sourcing` of the size it declares.
+unsafe fn read_header_sourcing(
+    sourcing: *const mln_header_sourcing,
+) -> Result<(HeaderSourcing, Arc<Registration>), Error> {
+    // SAFETY: the caller's contract.
+    let sourcing = unsafe { abi::read_sized(sourcing) }?;
+    let registration = Arc::new(
+        Registration::new(sourcing.user_data, sourcing.release_user_data, handles::NULL)?,
+    );
+    let callback: Box<dyn HeaderSource> = if let Some(callback) = sourcing.callback {
+        Box::new(CHeaderSource {
+            callback,
+            registration: Arc::clone(&registration),
+        })
+    } else {
+        if !sourcing.user_data.is_null() || sourcing.release_user_data.is_some() {
+            return Err(
+                Error::invalid_argument(
+                    "header sourcing without a callback carries no user data",
+                ),
+            );
+        }
+        let headers = {
+            // SAFETY: the caller's array.
+            let items = unsafe {
+                buffer::items(
+                    sourcing.headers,
+                    sourcing.header_count,
+                    ("mln_header_sourcing.headers", "mln_header_sourcing.header_count"),
+                )
+            }?;
+            let mut list = Vec::with_capacity(items.len());
+            for item in items {
+                // SAFETY: the caller's contract: its views and arrays are valid.
+                let item = unsafe { decode_request_header(*item) }?;
+                list.push(item);
+            }
+            list
+        };
+        Box::new(HeaderRules { headers })
+    };
+    let sourcing = HeaderSourcing { callback };
+    Ok((sourcing, registration))
+}
 
 /// A host's `mln_request_callback`, with its user data and queue.
 struct CRequestCallback {
@@ -85,12 +288,11 @@ unsafe fn read_request_questioner(
             questioner.queue,
         )?,
     );
-    let questioner = RequestQuestioner {
-        callback: Box::new(CRequestCallback {
-            callback,
-            registration: Arc::clone(&registration),
-        }),
-    };
+    let callback = Box::new(CRequestCallback {
+        callback,
+        registration: Arc::clone(&registration),
+    });
+    let questioner = RequestQuestioner { callback };
     Ok((questioner, registration))
 }
 
@@ -175,6 +377,23 @@ unsafe fn read_runtime_options(
         statuses,
         stretch_x,
     })
+}
+
+/// Decodes a caller's `mln_request_header`.
+///
+/// # Safety
+///
+/// The views and arrays of `value` are valid for the header's use of them.
+unsafe fn decode_request_header(
+    value: mln_request_header,
+) -> Result<RequestHeader, Error> {
+    // SAFETY: the caller's view.
+    let name = unsafe { buffer::text(value.name, "mln_request_header.name") }?
+        .to_owned();
+    // SAFETY: the caller's view.
+    let value = unsafe { buffer::text(value.value, "mln_request_header.value") }?
+        .to_owned();
+    Ok(RequestHeader { name, value })
 }
 
 /// Encodes a `mln_runtime_info` for the caller, copying what it points to into `memory`. Its `size`
@@ -538,6 +757,62 @@ pub(crate) unsafe extern "C" fn mln_runtime_reset(
 ) -> mln_status {
     export!(out_diagnostic, {
         runtime::reset();
+        Ok(())
+    })
+}
+
+/// Filters the runtime's requests.
+///
+/// # Safety
+///
+/// `handler` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_set_request_filter(
+    runtime: mln_runtime,
+    handler: *const mln_request_handler,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let (handler, registration) = unsafe { read_request_handler(handler) }?;
+        // The library owns the user data from before the call, which may drop the registration
+        // before it returns.
+        registration.accept();
+        let result = runtime.set_request_filter(handler);
+        if result.is_err() {
+            // A call that fails leaves the user data with the caller.
+            registration.revoke();
+        }
+        result?;
+        Ok(())
+    })
+}
+
+/// Adds headers to the runtime's requests.
+///
+/// # Safety
+///
+/// `source` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_set_header_source(
+    runtime: mln_runtime,
+    source: *const mln_header_sourcing,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let (source, registration) = unsafe { read_header_sourcing(source) }?;
+        // The library owns the user data from before the call, which may drop the registration
+        // before it returns.
+        registration.accept();
+        let result = runtime.set_header_source(source);
+        if result.is_err() {
+            // A call that fails leaves the user data with the caller.
+            registration.revoke();
+        }
+        result?;
         Ok(())
     })
 }

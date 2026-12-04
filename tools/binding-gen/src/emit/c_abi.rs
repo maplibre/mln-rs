@@ -397,7 +397,8 @@ pub(crate) fn members(model: &Model<'_>, name: &str, ty: &TypeRef, count: Option
 
 /// The members of a registration's struct: its size, callback, user data,
 /// the user data's release, its delivery queue unless the callback is
-/// synchronous, and then its fields.
+/// synchronous, the fields of the callback's rules ([`rules_fields`]), and
+/// then its own fields.
 ///
 /// # Errors
 ///
@@ -417,10 +418,84 @@ pub(crate) fn registration_members(
     if !synchronous {
         members.push(Member::new("queue", CType::named("mln_delivery_queue")));
     }
-    for field in fields {
+    for field in rules_fields(model, callback_id)?.iter().chain(fields) {
         members.extend(field_members(model, field)?);
     }
     Ok(members)
+}
+
+/// The fields of the rules that synchronous callback `callback_id` names,
+/// which a registration of it holds in place of a nested struct: a host
+/// that leaves the callback null gives the rules instead. None for a
+/// callback without rules.
+///
+/// # Errors
+///
+/// When the rules aren't a record without a presence mask, which C doesn't
+/// flatten yet.
+pub(crate) fn rules_fields(model: &Model<'_>, callback_id: &str) -> Result<Vec<Field>, String> {
+    let TypeKind::Callback { rules, .. } = &model.ty(callback_id)?.kind else {
+        return Err(format!("`{callback_id}` is no callback"));
+    };
+    let Some(rules) = rules else { return Ok(Vec::new()) };
+    let def = model.ty(rules)?;
+    match &def.kind {
+        TypeKind::Record { fields, .. } if def.c.fields.is_none() => Ok(fields.clone()),
+        _ => {
+            Err(format!("no C form for `{rules}`, the rules of `{callback_id}`, which aren't a record without a mask"))
+        }
+    }
+}
+
+/// Where a synchronous callback `def` writes its result: `out_result`, or
+/// for a list of records, `out_response`, which the host fills with
+/// [`response_push`]'s function. None for a callback without a result.
+///
+/// # Errors
+///
+/// When the result has no C form in a callback: a list of other items, or
+/// a value that holds text, bytes or lists, which the callback's memory
+/// would have to outlive it for.
+pub(crate) fn callback_out(model: &Model<'_>, def: &TypeDef) -> Result<Option<Member>, String> {
+    let TypeKind::Callback { returns: Some(returns), .. } = &def.kind else { return Ok(None) };
+    if let TypeRef::List(item) = returns {
+        if !matches!(&**item, TypeRef::Ref(id) if matches!(model.ty(id)?.kind, TypeKind::Record { .. })) {
+            return Err(format!("no C form for a callback's result {returns:?} yet"));
+        }
+        return Ok(Some(Member::new("out_response", CType::pointer(CType::named(response(def)), true))));
+    }
+    if holds_memory(model, returns) {
+        return Err(format!("no C form for a callback's result {returns:?} yet"));
+    }
+    Ok(Some(Member::new("out_result", CType::pointer(value(model, returns, Place::Field)?, true))))
+}
+
+/// The C name of the answer that synchronous callback `def` fills, when its
+/// result is a list: `mln_<callback>_response`.
+pub(crate) fn response(def: &TypeDef) -> String {
+    format!("{}_response", def.c.name)
+}
+
+/// The members of [`response`]'s struct: its size, and the library's
+/// context, which names the call that it answers.
+pub(crate) fn response_members() -> Vec<Member> {
+    vec![Member::new("size", size()), Member::new("context", CType::pointer(CType::Void, true))]
+}
+
+/// The name and signature of the function that adds an item of type `item`
+/// to synchronous callback `def`'s [`response`]:
+/// `mln_<callback>_response_push(response, const T* item)`.
+///
+/// # Errors
+///
+/// When the item has no C form.
+pub(crate) fn response_push(model: &Model<'_>, def: &TypeDef, item: &TypeRef) -> Result<(String, Signature), String> {
+    let params = vec![
+        Member::new("response", CType::pointer(CType::named(response(def)), true)),
+        Member::new("item", CType::pointer(value(model, item, Place::Field)?, false)),
+        Member::new("out_diagnostic", CType::pointer(CType::named("mln_diagnostic"), true)),
+    ];
+    Ok((format!("{}_push", response(def)), Signature { returns: Returns::Status, params }))
 }
 
 /// A callback typedef's parameters: the user data, then the callback's.
@@ -744,10 +819,11 @@ pub(crate) enum ModuleFunction<'a> {
     Release(&'a TypeDef),
 }
 
-/// Whether `def` is a record that only a stream's items are, which no
-/// other item names: C calls the stream's callback with each item's fields
-/// as its parameters, so the record has no C form.
-pub(crate) fn stream_item_only(model: &Model<'_>, def: &TypeDef) -> bool {
+/// Whether `def` is a record that C flattens wherever it appears, and no
+/// other item names, so that it has no C form: a stream's item, as C calls
+/// the stream's callback with each item's fields as its parameters, or a
+/// synchronous callback's rules, whose fields its registrations hold.
+pub(crate) fn flattened_only(model: &Model<'_>, def: &TypeDef) -> bool {
     fn names(ty: &TypeRef, id: &str) -> bool {
         match ty {
             TypeRef::Ref(other) => other == id,
@@ -757,8 +833,10 @@ pub(crate) fn stream_item_only(model: &Model<'_>, def: &TypeDef) -> bool {
         }
     }
     let id = def.id.as_str();
-    let item = model.api.types.iter().any(|other| {
-        matches!(&other.kind, TypeKind::Callback { stream: Some(stream), .. } if stream.item == id && !stream.batch)
+    let item = model.api.types.iter().any(|other| match &other.kind {
+        TypeKind::Callback { stream: Some(stream), .. } => stream.item == id && !stream.batch,
+        TypeKind::Callback { rules, .. } => rules.as_deref() == Some(id),
+        _ => false,
     });
     if !item || !matches!(def.kind, TypeKind::Record { .. }) {
         return false;
@@ -771,10 +849,8 @@ pub(crate) fn stream_item_only(model: &Model<'_>, def: &TypeDef) -> bool {
             variants.iter().filter_map(|variant| variant.payload.as_ref()).any(|ty| names(ty, id))
         }
         TypeKind::Newtype { inner } => names(inner, id),
-        TypeKind::Callback { params, returns, rules, .. } => {
-            params.iter().any(|param| names(&param.ty, id))
-                || returns.as_ref().is_some_and(|ty| names(ty, id))
-                || rules.as_deref() == Some(id)
+        TypeKind::Callback { params, returns, .. } => {
+            params.iter().any(|param| names(&param.ty, id)) || returns.as_ref().is_some_and(|ty| names(ty, id))
         }
         TypeKind::Object { .. } | TypeKind::Enum { .. } | TypeKind::Flags { .. } => false,
     });

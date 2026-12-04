@@ -6,10 +6,18 @@
 //! A registration is created unaccepted: dropping it then releases nothing,
 //! because the function that took it failed and the caller still owns its
 //! `user_data`. Accepting it hands that ownership to the library.
+//!
+//! A synchronous callback whose result is a list fills a response, whose
+//! context names an [`Answer`].
 
+use core::any::Any;
 use core::ffi::c_void;
+use core::marker::PhantomData;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use mln_style::hash::HashMap;
+use parking_lot::Mutex;
 
 use crate::delivery::{self, Call, Hold, Queue};
 use crate::error::Error;
@@ -126,6 +134,16 @@ impl Registration {
     }
 }
 
+impl Registration {
+    /// Runs `call` with the user data on this thread now, for a synchronous
+    /// callback, whose registration has no queue. Returns none once the
+    /// process is exiting, when `call` doesn't run.
+    #[expect(dead_code, reason = "the exports of synchronous callbacks call it, and the surface has none yet")]
+    pub(crate) fn call<R>(&self, call: impl FnOnce(UserData) -> R) -> Option<R> {
+        (!process_exit::exiting()).then(|| call(self.user_data))
+    }
+}
+
 impl Drop for Registration {
     fn drop(&mut self) {
         if *self.accepted.get_mut() {
@@ -231,6 +249,78 @@ impl Drop for Wake {
     }
 }
 
+/// The items that synchronous callbacks are answering with now, by the
+/// `context` of the response that each fills: an ID rather than a pointer,
+/// so that a response kept past its callback names nothing.
+static ANSWERS: Mutex<Option<HashMap<usize, Box<dyn Any + Send>>>> = Mutex::new(None);
+static NEXT_ANSWER: AtomicUsize = AtomicUsize::new(1);
+
+/// The items that one call of a synchronous callback answers with, from its
+/// start until [`Answer::finish`]. Dropping it forgets them.
+pub(crate) struct Answer<T>(usize, PhantomData<fn() -> T>);
+
+impl<T: Send + 'static> Answer<T> {
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the exports of synchronous callbacks call it, and the surface has none yet")
+    )]
+    pub(crate) fn start() -> Self {
+        let id = NEXT_ANSWER.fetch_add(1, Ordering::Relaxed);
+        ANSWERS.lock().get_or_insert_with(HashMap::default).insert(id, Box::new(Vec::<T>::new()));
+        Self(id, PhantomData)
+    }
+
+    /// The context of the response that the callback fills.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the exports of synchronous callbacks call it, and the surface has none yet")
+    )]
+    pub(crate) fn context(&self) -> *mut c_void {
+        self.0 as *mut c_void
+    }
+
+    /// The items that the callback added, in order.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the exports of synchronous callbacks call it, and the surface has none yet")
+    )]
+    pub(crate) fn finish(self) -> Vec<T> {
+        let items = ANSWERS.lock().as_mut().and_then(|answers| answers.remove(&self.0));
+        items.and_then(|items| items.downcast::<Vec<T>>().ok()).map(|items| *items).unwrap_or_default()
+    }
+
+    /// Adds `item` to the answer that a response's `context` names.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidState` when the context names no answer of `T`'s, as when
+    /// its callback has returned.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the exports of synchronous callbacks call it, and the surface has none yet")
+    )]
+    pub(crate) fn push(context: *mut c_void, item: T) -> Result<(), Error> {
+        let mut answers = ANSWERS.lock();
+        let items = answers
+            .as_mut()
+            .and_then(|answers| answers.get_mut(&(context as usize)))
+            .and_then(|items| items.downcast_mut::<Vec<T>>());
+        let Some(items) = items else {
+            return Err(Error::invalid_state("the response's callback has returned"));
+        };
+        items.push(item);
+        Ok(())
+    }
+}
+
+impl<T> Drop for Answer<T> {
+    fn drop(&mut self) {
+        if let Some(answers) = ANSWERS.lock().as_mut() {
+            answers.remove(&self.0);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,6 +331,21 @@ mod tests {
     fn dispatch(queue: mln_delivery_queue) {
         // SAFETY: a null diagnostic.
         assert_eq!(unsafe { mln_delivery_queue_dispatch(queue, core::ptr::null_mut()) }, MLN_STATUS_OK);
+    }
+
+    #[test]
+    fn an_answer_takes_items_until_it_finishes() {
+        let numbers = Answer::<u32>::start();
+        let context = numbers.context();
+        Answer::<u32>::push(context, 1).unwrap();
+        Answer::<u32>::push(context, 2).unwrap();
+        assert!(Answer::<u8>::push(context, 3).is_err());
+        assert_eq!(numbers.finish(), [1, 2]);
+        assert!(Answer::<u32>::push(context, 4).is_err());
+        let dropped = Answer::<u32>::start();
+        let context = dropped.context();
+        drop(dropped);
+        assert!(Answer::<u32>::push(context, 5).is_err());
     }
 
     #[test]

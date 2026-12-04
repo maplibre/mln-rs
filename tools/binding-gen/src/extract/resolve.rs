@@ -15,7 +15,8 @@ use mln_ffi_model::c::Overrides;
 use mln_ffi_model::frontend::Lowered;
 use mln_ffi_model::naming::snake;
 use mln_ffi_model::schema::{
-    Api, Bit, Constant, Doc, Field, Function, Param, Pass, Phases, Role, TypeDef, TypeKind, TypeRef,
+    Api, Bit, Constant, Doc, Field, Function, Param, Pass, Phases, REGISTRATION_CALLBACK, Role, TypeDef, TypeKind,
+    TypeRef,
 };
 
 use super::Location;
@@ -346,10 +347,29 @@ impl Check<'_> {
         match &def.kind {
             TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } => self.fields(at, fields, true, errors),
             TypeKind::Registration { callback, fields, .. } => {
-                if !matches!(self.kinds.get(callback), Some(TypeKind::Callback { .. })) {
-                    errors.push(format!(
+                match self.kinds.get(callback) {
+                    Some(TypeKind::Callback { rules, .. }) => {
+                        // C flattens the rules into the registration, after
+                        // the members that every registration has.
+                        let rules = rules.as_ref().and_then(|rules| match self.kinds.get(rules) {
+                            Some(TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. }) => Some(fields),
+                            _ => None,
+                        });
+                        let fixed = ["size", REGISTRATION_CALLBACK, "user_data", "release_user_data", "queue"];
+                        for rule in rules.into_iter().flatten() {
+                            if fixed.contains(&rule.name.as_str()) || fields.iter().any(|field| field.name == rule.name)
+                            {
+                                errors.push(format!(
+                                    "{at}: `{}` holds the fields of `{callback}`'s rules beside its own and those of \
+                                     every registration, and `{}` is one of those already",
+                                    def.id, rule.name
+                                ));
+                            }
+                        }
+                    }
+                    _ => errors.push(format!(
                         "{at}: a registration's callback is a `#[ffi::callback]` trait, and `{callback}` isn't"
-                    ));
+                    )),
                 }
                 self.fields(at, fields, false, errors);
             }

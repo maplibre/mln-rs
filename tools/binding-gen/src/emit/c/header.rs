@@ -18,7 +18,8 @@ use std::fmt::Write as _;
 
 use mln_ffi_model::index::Index as Model;
 use mln_ffi_model::schema::{
-    Constant, Doc, ErrorDoc, Field, Function, Module, Param, Pass, Phases, Prim, Repr, TypeDef, TypeKind, TypeRef,
+    Constant, Doc, ErrorDoc, ErrorKind, Field, Function, Module, Param, Pass, Phases, Prim, Repr, TypeDef, TypeKind,
+    TypeRef,
 };
 
 use super::text;
@@ -104,7 +105,7 @@ fn ordered_types<'a>(model: &Model<'a>, module: &str) -> Vec<&'a TypeDef> {
         .types
         .iter()
         .filter(|def| def.module == module && !matches!(def.kind, TypeKind::Object { .. }))
-        .filter(|def| !c_abi::stream_item_only(model, def))
+        .filter(|def| !c_abi::flattened_only(model, def))
         .map(|def| (def.id.as_str(), def))
         .collect();
     let mut ordered = Vec::new();
@@ -291,9 +292,14 @@ impl Header<'_> {
                 self.doc(&def.doc, "");
                 let _ = writeln!(self.body, "typedef {};\n", inner.declare(name));
             }
-            TypeKind::Callback { params, returns, .. } => {
+            TypeKind::Callback { params, returns, synchronous, .. } => {
+                let out = c_abi::callback_out(self.model, def)?;
+                if let (Some(out), Some(TypeRef::List(item))) = (&out, returns) {
+                    self.response(def, &out.name, item)?;
+                }
                 // An optional value that C passes as a pointer points to the
-                // library's memory, as a lent view does.
+                // library's memory, as a lent view does, and so does the
+                // place for a synchronous callback's result.
                 let mut pointed = Vec::new();
                 for param in params {
                     pointed.push(match &param.ty {
@@ -301,8 +307,18 @@ impl Header<'_> {
                         _ => false,
                     });
                 }
+                let mut all = params.clone();
+                if let Some(out) = &out {
+                    pointed.push(true);
+                    all.push(Param {
+                        name: out.name.clone(),
+                        ty: TypeRef::Prim(Prim::Bool),
+                        pass: Pass::Lent,
+                        c_count: None,
+                    });
+                }
                 let mut lifetimes: Vec<String> =
-                    lent_where(params, |index, param| param.pass == Pass::Lent || pointed[index])
+                    lent_where(&all, |index, param| param.pass == Pass::Lent || pointed[index])
                         .map(|(names, several)| {
                             let verb = if several { "stay" } else { "stays" };
                             format!("{names} {verb} valid until the callback returns.")
@@ -325,12 +341,24 @@ impl Header<'_> {
                         ));
                     }
                 }
-                let params = c_abi::callback_params(self.model, params)?;
-                let returns = match returns {
-                    Some(returns) => c_abi::value(self.model, returns, Place::Field)?.c(),
-                    None => "void".to_owned(),
+                let mut params = c_abi::callback_params(self.model, params)?;
+                params.extend(out.clone());
+                let mut doc = def.doc.clone();
+                let returns = if *synchronous {
+                    let failure = match (&out, returns) {
+                        (Some(out), Some(returns)) => format!(
+                            "On a status other than MLN_STATUS_OK, the library ignores `{}`: {}.",
+                            out.name,
+                            default_answer(returns)
+                        ),
+                        _ => "The library waits for the callback to return.".to_owned(),
+                    };
+                    doc.body = if doc.body.is_empty() { failure } else { format!("{}\n\n{failure}", doc.body) };
+                    "mln_status".to_owned()
+                } else {
+                    "void".to_owned()
                 };
-                self.doc_with(&def.doc, &[], &[], &lifetimes, "");
+                self.doc_with(&doc, &[], &[], &lifetimes, "");
                 let params = self.declare_all(&params);
                 let declaration = call_like(&format!("typedef {returns} (*{name})"), &params, ";");
                 let _ = writeln!(self.body, "{declaration}\n");
@@ -340,8 +368,20 @@ impl Header<'_> {
                     return Err(format!("`{}` registers `{callback}`, which is no callback", def.id));
                 };
                 let members = c_abi::registration_members(self.model, callback, synchronous, fields)?;
-                self.doc(&def.doc, "");
-                self.structure(name, &members, fields)?;
+                let rules = c_abi::rules_fields(self.model, callback)?;
+                let mut doc = def.doc.clone();
+                if !rules.is_empty() {
+                    let callback = &self.model.ty(callback)?.c.name;
+                    let note = format!(
+                        "Set `callback`, or leave it null and set the rules that follow `release_user_data`, which \
+                         stand in for a {callback} and carry no user data. A registration with a callback ignores the \
+                         rules."
+                    );
+                    doc.body = if doc.body.is_empty() { note } else { format!("{}\n\n{note}", doc.body) };
+                }
+                self.doc(&doc, "");
+                let fields: Vec<Field> = rules.into_iter().chain(fields.iter().cloned()).collect();
+                self.structure(name, &members, &fields)?;
             }
         }
         Ok(())
@@ -437,6 +477,22 @@ impl Header<'_> {
         }
         self.doc_with(&function.doc, &function.errors, &function.completion_errors, &lifetimes, "");
         self.declare_function(&function.c, &signature);
+        Ok(())
+    }
+
+    /// The answer that synchronous callback `def` fills through `out`, with
+    /// the items of its list result, and the function that adds one.
+    fn response(&mut self, def: &TypeDef, out: &str, item: &TypeRef) -> Result<(), String> {
+        let response = c_abi::response(def);
+        let (push, signature) = c_abi::response_push(self.model, def, item)?;
+        let summary = format!("The answer that a {} fills with {push}().", def.c.name);
+        self.doc(&Doc { summary, ..Doc::default() }, "");
+        self.aggregate("struct", &response, &c_abi::response_members(), &[]);
+        let summary = format!("Adds a copy of `item` to the answer of the {} that wrote `{out}`.", def.c.name);
+        let returns =
+            vec![ErrorDoc { kind: ErrorKind::InvalidState, doc: "when that callback has returned.".to_owned() }];
+        self.doc_with(&Doc { summary, ..Doc::default() }, &returns, &[], &[], "");
+        self.declare_function(&push, &signature);
         Ok(())
     }
 
@@ -709,6 +765,17 @@ fn lent_where(params: &[Param], lends: impl Fn(usize, &Param) -> bool) -> Option
     let (last, others) = names.split_last()?;
     let list = if others.is_empty() { last.clone() } else { format!("{} and {last}", others.join(", ")) };
     Some((list, !others.is_empty()))
+}
+
+/// The answer that a synchronous callback's result of `ty` defaults to,
+/// in words.
+fn default_answer(ty: &TypeRef) -> &'static str {
+    match ty {
+        TypeRef::Prim(Prim::Bool) => "the answer is false",
+        TypeRef::Prim(_) => "the answer is zero",
+        TypeRef::List(_) => "the answer has no items",
+        _ => "the answer is the result's default",
+    }
 }
 
 /// `prefix(params)suffix` on one line when it fits, and otherwise with the

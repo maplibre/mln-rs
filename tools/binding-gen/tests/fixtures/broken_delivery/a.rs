@@ -56,3 +56,27 @@ pub fn code() -> i64 {}
 #[ffi::export]
 #[ffi(stream = "codes")]
 pub fn clear_codes() {}
+
+/// Limits for a [`Limiter`].
+#[ffi::record]
+pub struct Limits {
+    pub queue: u32,
+    pub mode: Mode,
+}
+
+/// Limits a code, with rules that name members of a registration.
+#[ffi::callback(synchronous, rules = Limits)]
+pub trait Limiter: Send + Sync {
+    fn limit(&self, code: i64) -> bool;
+}
+
+/// A limiter, for [`set_limiter`].
+#[ffi::registration]
+pub struct LimiterHandler {
+    pub callback: Box<dyn Limiter>,
+    pub mode: Mode,
+}
+
+/// Limits codes.
+#[ffi::export]
+pub fn set_limiter(limiter: LimiterHandler) {}
