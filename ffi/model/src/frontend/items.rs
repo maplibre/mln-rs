@@ -321,17 +321,17 @@ pub(super) fn fields(item: &ItemStruct, of: FieldsOf, errors: &mut Errors) -> (V
 }
 
 /// The C count that a field or parameter of type `ty` gives, which only a
-/// list may.
+/// list or bytes may.
 pub(super) fn count(ty: &TypeRef, count: Option<(String, proc_macro2::Span)>, errors: &mut Errors) -> Option<String> {
     let (count, span) = count?;
     let list = match ty {
-        TypeRef::Optional(inner) => matches!(**inner, TypeRef::List(_)),
-        ty => matches!(ty, TypeRef::List(_)),
+        TypeRef::Optional(inner) => &**inner,
+        ty => ty,
     };
-    if list {
+    if matches!(list, TypeRef::List(_) | TypeRef::Bytes) {
         Some(count)
     } else {
-        errors.push(syn::Error::new(span, "only a list has a C count"));
+        errors.push(syn::Error::new(span, "only a list or bytes have a C count"));
         None
     }
 }

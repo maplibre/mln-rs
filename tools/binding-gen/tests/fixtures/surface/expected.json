@@ -98,8 +98,7 @@
       "doc": {
         "summary": "Receives a log message, of the [[max_queued_messages]] that wait.",
         "sections": {
-          "threads": "Runs on the thread that logged the message.",
-          "lifetimes": "`message` stays valid until the callback returns."
+          "threads": "Runs on the thread that logged the message."
         }
       },
       "kind": "callback",
@@ -119,7 +118,8 @@
         },
         {
           "name": "message",
-          "type": "string"
+          "type": "string",
+          "pass": "lent"
         }
       ],
       "reentrant": false,
@@ -178,6 +178,16 @@
           "name": "cache_path",
           "type": {
             "optional": "string"
+          }
+        },
+        {
+          "name": "snapshot",
+          "type": "bytes",
+          "c": {
+            "count": "snapshot_size"
+          },
+          "doc": {
+            "summary": "The runtime's cache database, as it is on disk."
           }
         }
       ]
@@ -479,6 +489,60 @@
       "fallible": false,
       "doc": {
         "summary": "Reads the runtime's [[runtime_info|info]]; see [[runtime.dispose]]."
+      }
+    },
+    {
+      "id": "runtime.set_label",
+      "name": "set_label",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_label",
+      "c": "mln_runtime_set_label",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "label",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "registry",
+          "type": {
+            "ref": "registry"
+          },
+          "pass": "lent"
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Names the runtime in its log messages, and shares `registry`'s plugins."
+      }
+    },
+    {
+      "id": "runtime.merge_into",
+      "name": "merge_into",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::merge_into",
+      "c": "mln_runtime_merge_into",
+      "role": "method",
+      "execution": "immediate",
+      "consumes": true,
+      "params": [
+        {
+          "name": "other",
+          "type": {
+            "ref": "runtime"
+          },
+          "pass": "consumed"
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Hands the runtime's maps to `other` and releases the runtime."
       }
     },
     {

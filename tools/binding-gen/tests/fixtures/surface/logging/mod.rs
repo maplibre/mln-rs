@@ -28,10 +28,6 @@ pub const MAX_QUEUED_MESSAGES: u32 = 1024;
 /// # Threads
 ///
 /// Runs on the thread that logged the message.
-///
-/// # Lifetimes
-///
-/// `message` stays valid until the callback returns.
 #[ffi::callback(reentrant = false, stream(capacity = 1024, overflow = drop_oldest))]
 pub trait LogCallback: Send + Sync {
     fn log(&self, severity: LogSeverity, code: i64, message: &str);

@@ -3,7 +3,7 @@ use syn::parse_quote;
 
 use super::*;
 use crate::schema::{
-    Bit, EnumValue, Execution, Field, FlagConstant, Overflow, Param, Phases, Platform, Prim, Repr, Role, Stream,
+    Bit, EnumValue, Execution, Field, FlagConstant, Overflow, Param, Pass, Phases, Platform, Prim, Repr, Role, Stream,
     TypeRef, Variant,
 };
 
@@ -200,9 +200,9 @@ fn data_items_lower_to_their_kinds() {
             TypeKind::Callback {
                 method: "log".to_owned(),
                 params: vec![
-                    Param { name: "severity".to_owned(), ty: r("log_severity"), c_count: None },
-                    Param { name: "code".to_owned(), ty: TypeRef::Prim(Prim::I64), c_count: None },
-                    Param { name: "message".to_owned(), ty: TypeRef::String, c_count: None },
+                    Param { name: "severity".to_owned(), ty: r("log_severity"), pass: Pass::Owned, c_count: None },
+                    Param { name: "code".to_owned(), ty: TypeRef::Prim(Prim::I64), pass: Pass::Owned, c_count: None },
+                    Param { name: "message".to_owned(), ty: TypeRef::String, pass: Pass::Lent, c_count: None },
                 ],
                 returns: None,
                 reentrant: false,
@@ -311,10 +311,22 @@ fn exported_functions_take_their_roles_from_their_shapes() {
     assert_eq!(functions[0].result, Some(r("runtime")));
     assert_eq!(
         functions[3].params,
-        [Param { name: "operation".to_owned(), ty: r("cache_database_operation"), c_count: None }]
+        [Param { name: "operation".to_owned(), ty: r("cache_database_operation"), pass: Pass::Owned, c_count: None }]
     );
     assert_eq!(functions[3].completion_errors.len(), 1);
     assert_eq!(functions[3].rust, "m::Runtime::run_cache_database_operation");
+    assert!(functions.iter().all(|function| !function.consumes));
+
+    let item: Item = parse_quote! {
+        impl Session {
+            /// Ends the session and merges it into `other`.
+            pub fn merge_into(self, other: &Session, label: &str) -> Result<(), Error> {}
+        }
+    };
+    let function = lowered(ItemKind::Export, quote!(), &item).functions.remove(0);
+    assert_eq!((function.role, function.consumes), (Role::Method, true));
+    let passes: Vec<_> = function.params.iter().map(|param| (param.ty.clone(), param.pass)).collect();
+    assert_eq!(passes, [(r("session"), Pass::Lent), (TypeRef::String, Pass::Lent)]);
 
     let item: Item = parse_quote! {
         /// Sends log messages to a handler.
@@ -327,7 +339,8 @@ fn exported_functions_take_their_roles_from_their_shapes() {
         (function.id.as_str(), function.name.as_str(), function.rust.as_str(), function.role),
         ("m::set_callback", "set_callback", "m::set_callback", Role::Free)
     );
-    assert_eq!(function.params[1].name, "levels");
+    assert_eq!((function.params[1].name.as_str(), function.params[1].pass), ("levels", Pass::Lent));
+    assert_eq!(function.params[0].pass, Pass::Owned);
     assert_eq!(free.overrides.symbols.get("m::set_callback").map(String::as_str), Some("log_set_callback"));
     let count = ("m::set_callback".to_owned(), "levels".to_owned());
     assert_eq!(free.overrides.counts.get(&count).map(String::as_str), Some("level_count"));
@@ -662,14 +675,14 @@ fn items_that_break_a_rule_are_errors() {
             quote!(),
             parse_quote! { /// Sets.
             pub fn set(#[ffi(c_count = "x_count")] x: u32) {} },
-            "only a list has a C count",
+            "only a list or bytes have a C count",
         ),
         (
             ItemKind::Record,
             quote!(),
             parse_quote! { /// R.
             pub struct R { #[ffi(c_count = "a_count")] pub a: u32 } },
-            "only a list has a C count",
+            "only a list or bytes have a C count",
         ),
         (
             ItemKind::Constant,
@@ -755,6 +768,56 @@ fn items_that_break_a_rule_are_errors() {
             parse_quote! { /// R.
             pub struct R { pub a: u32 } },
             "one `Box<dyn Callback>` field",
+        ),
+        (
+            ItemKind::Callback,
+            quote!(stream(capacity = 8, overflow = drop_newest)),
+            parse_quote! { /// C.
+            pub trait C: Send + Sync { fn call(&self, message: String); } },
+            "a callback borrows its text, lists and bytes",
+        ),
+        (
+            ItemKind::Callback,
+            quote!(stream(capacity = 8, overflow = drop_newest)),
+            parse_quote! { /// C.
+            pub trait C: Send + Sync { fn call(&self, data: Vec<u8>); } },
+            "take `&str` or `&[T]`",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { impl R {
+                /// Releases.
+                pub fn release(self) -> Result<Completion<()>, Error> {}
+                /// Disposes.
+                pub fn dispose(&self) -> Result<(), Error> {}
+            } },
+            "`release` is `pub fn release(&self)",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { /// Sets.
+            pub fn set(zoom: Option<f64>) {} },
+            "use an options struct",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { /// Reads.
+            pub fn read() -> Option<Vec<String>> {} },
+            "an empty list is none",
+        ),
+        (
+            ItemKind::Record,
+            quote!(),
+            parse_quote! { /// Has lifetimes.
+            ///
+            /// # Lifetimes
+            ///
+            /// Forever.
+            pub struct R { pub a: u32 } },
+            "a lifetime is a type fact",
         ),
         (
             ItemKind::Object,

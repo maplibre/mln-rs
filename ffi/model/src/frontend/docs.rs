@@ -3,7 +3,9 @@
 //! The summary is the first paragraph. The body is the paragraphs after it
 //! and before the first `# Heading`. The sections are `# Errors` and
 //! `# Completion errors`, whose bullets each start with the
-//! [`ErrorKind`] they describe, and `# Threads` and `# Lifetimes`.
+//! [`ErrorKind`] they describe, and `# Threads`. How long a value stays
+//! valid is a fact of its type, such as a borrowed parameter's, rather than
+//! a section.
 //! Intra-doc links become `[[RustPath]]`, or `[[RustPath|text]]`.
 //!
 //! A doc names the surface's items by intra-doc links, which each binding
@@ -68,15 +70,16 @@ pub(crate) fn item(
                 }
             }
             "Threads" => parsed.doc.sections.threads = Some(rewrite_links(&join(&content), owner)),
-            "Lifetimes" => parsed.doc.sections.lifetimes = Some(rewrite_links(&join(&content), owner)),
             "Errors" | "Completion errors" => {
                 errors.at(&at, format!("only a function's doc has a `# {name}` section"));
+            }
+            "Lifetimes" => {
+                errors.at(&at, "a lifetime is a type fact: borrow the parameter (`&str`), or say it in the body");
             }
             _ => errors.at(
                 &at,
                 format!(
-                    "unknown doc section `# {name}`: the binding surface's are Errors, Completion errors, Threads and \
-                     Lifetimes"
+                    "unknown doc section `# {name}`: the binding surface's are Errors, Completion errors and Threads"
                 ),
             ),
         }
@@ -366,8 +369,7 @@ mod tests {
     fn a_doc_splits_into_summary_body_and_sections() {
         let doc = "Evaluates a style expression\nand writes its result.\n\nA number that isn't finite\nbecomes null.\n\n\
                    # Errors\n\n- [`ErrorKind::InvalidArgument`] when the expression fails,\n  such as on a missing \
-                   input.\n- [`ErrorKind::Busy`] when [`Self::release`] runs.\n\n# Threads\n\nAny thread.\n\n\
-                   # Lifetimes\n\n`json` stays valid.";
+                   input.\n- [`ErrorKind::Busy`] when [`Self::release`] runs.\n\n# Threads\n\nAny thread.";
         let mut errors = Errors::default();
         let parsed =
             item(&attrs(doc), quote::quote!(x), Some("StyleExpression"), Allowed { errors: true }, &mut errors);
@@ -375,7 +377,6 @@ mod tests {
         assert_eq!(parsed.doc.summary, "Evaluates a style expression and writes its result.");
         assert_eq!(parsed.doc.body, "A number that isn't finite\nbecomes null.");
         assert_eq!(parsed.doc.sections.threads.as_deref(), Some("Any thread."));
-        assert_eq!(parsed.doc.sections.lifetimes.as_deref(), Some("`json` stays valid."));
         assert_eq!(
             parsed.errors,
             [
@@ -397,6 +398,7 @@ mod tests {
             ("Summary.\n\n# Errors\n\n- when it fails.", "starts with the error's kind"),
             ("Summary.\n\n# Errors\n\n- [`ErrorKind::Oops`] when.", "`ErrorKind::Oops` isn't an error kind"),
             ("Summary.\n\n# Threads\n\nA.\n\n# Threads\n\nB.", "two `# Threads` sections"),
+            ("Summary.\n\n# Lifetimes\n\n`json` stays valid.", "a lifetime is a type fact"),
         ];
         for (doc, message) in cases {
             let mut errors = Errors::default();

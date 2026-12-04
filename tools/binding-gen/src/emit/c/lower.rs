@@ -14,6 +14,7 @@
 //! | record, union or registration parameter | `const T*`, never null |
 //! | options parameter | `const T*`, where null means the defaults |
 //! | list parameter or field | `const T*` and its C count |
+//! | bytes parameter or field | `const uint8_t*` and its C size |
 //! | `&self` | the owner's handle, named for its C receiver |
 //! | returned object or record | `T* out_<receiver>` |
 //! | returned text or JSON | `char* out_x`, `x_capacity`, `out_x_length` |
@@ -24,7 +25,7 @@
 //! which returns nothing.
 
 use mln_ffi_model::index::Index as Model;
-use mln_ffi_model::schema::{Field, Function, IdWidth, Param, Phases, Prim, Role, TypeDef, TypeKind, TypeRef};
+use mln_ffi_model::schema::{Field, Function, IdWidth, Param, Pass, Phases, Prim, Role, TypeDef, TypeKind, TypeRef};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
@@ -176,12 +177,13 @@ pub(crate) fn value(model: &Model<'_>, ty: &TypeRef, place: Place) -> Result<CTy
             }
         }
         TypeRef::Optional(inner) => {
-            // A field's own form is its bit's, or the record's rule's.
+            // A field's own form is its bit's, or the record's rule's, and an
+            // object's none is the null handle wherever it is.
             let object = matches!(&**inner, TypeRef::Ref(id) if matches!(model.ty(id)?.kind, TypeKind::Object { .. }));
-            if object || (place == Place::Param && holds_none(model, inner)?) {
+            if object && place == Place::Field {
                 value(model, inner, place)
             } else {
-                Err(format!("the C emitter has no form for an optional {inner:?} in a {}", place.what()))
+                Err(format!("the C emitter generates no form for an optional {inner:?} in a {} yet", place.what()))
             }
         }
         _ => Err(format!("the C emitter has no form for {ty:?} in a {}", place.what())),
@@ -206,21 +208,6 @@ pub(crate) fn returned_text_lifetimes(word: &str) -> String {
         "The function writes the result and a terminating NUL to `out_{word}` only when `{word}_capacity` is greater \
          than the result's length. It always sets `out_{word}_length` to the length without the NUL."
     )
-}
-
-/// Whether `ty`'s own C form holds none, so that an `Option` of it needs no
-/// presence bit: text and JSON as an empty view, and an object as the null
-/// handle.
-///
-/// # Errors
-///
-/// When `ty` names no type of the model.
-pub(crate) fn holds_none(model: &Model<'_>, ty: &TypeRef) -> Result<bool, String> {
-    Ok(match ty {
-        TypeRef::String | TypeRef::Json => true,
-        TypeRef::Ref(id) => matches!(model.ty(id)?.kind, TypeKind::Object { .. }),
-        _ => false,
-    })
 }
 
 impl Place {
@@ -276,6 +263,7 @@ pub(crate) fn members(model: &Model<'_>, name: &str, ty: &TypeRef, count: Option
                 Member::new(count, scalar(Prim::Usize)),
             ])
         }
+        TypeRef::Bytes => members(model, name, &TypeRef::List(Box::new(TypeRef::Prim(Prim::U8))), count),
         TypeRef::Optional(inner) => members(model, name, inner, count),
         ty => Ok(vec![Member::new(name, value(model, ty, Place::Field)?)]),
     }
@@ -343,6 +331,10 @@ pub(crate) struct Signature {
 ///
 /// When a parameter or the result has no C form.
 pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signature, String> {
+    let not_yet = |what: &str| Err(format!("`{}`: the C emitter generates no C form for {what} yet", function.id));
+    if function.consumes {
+        return not_yet("a consuming receiver");
+    }
     let mut params = Vec::new();
     if let Some(owner) = &function.owner
         && function.role != Role::Constructor
@@ -351,15 +343,20 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
         params.push(Member::new(receiver(owner)?, CType::named(owner.c.name.clone())));
     }
     for param in &function.params {
-        if let TypeRef::List(_) = &param.ty {
-            params.extend(members(model, &param.name, &param.ty, param.c_count.as_deref())?);
-        } else {
-            params.push(Member::new(&param.name, value(model, &param.ty, Place::Param)?));
+        match (&param.ty, param.pass) {
+            (_, Pass::Consumed) => return not_yet(&format!("the consumed `{}`", param.name)),
+            (TypeRef::Optional(_), _) => return not_yet(&format!("the optional `{}`", param.name)),
+            (TypeRef::List(_) | TypeRef::Bytes, _) => {
+                params.extend(members(model, &param.name, &param.ty, param.c_count.as_deref())?);
+            }
+            _ => params.push(Member::new(&param.name, value(model, &param.ty, Place::Param)?)),
         }
     }
     match &function.result {
         None => {}
-        Some(TypeRef::Completion(_)) => {
+        Some(TypeRef::Optional(_)) => return not_yet("an optional result"),
+        Some(TypeRef::Completion(Some(_))) => return not_yet("a completion with a value"),
+        Some(TypeRef::Completion(None)) => {
             params.push(Member::new("completion", CType::pointer(CType::named("mln_completion"), false)));
         }
         Some(TypeRef::String | TypeRef::Json) => {
@@ -505,6 +502,7 @@ mod tests {
             c: String::new(),
             role: if owner.is_some() { Role::Method } else { Role::Free },
             execution: Execution::Immediate,
+            consumes: false,
             params,
             result,
             fallible: true,
@@ -542,14 +540,20 @@ mod tests {
             assert_eq!(value(&model, &ty, place).map(|ty| ty.c()), Ok(expected.to_owned()), "{ty:?} {place:?}");
         }
         assert!(value(&model, &r("log_callback"), Place::Param).is_err());
-        // An optional parameter is its value's form only where that holds none.
+        // An optional object is its handle, which is null for none, and an
+        // optional parameter has no form yet.
         let optional = |ty| TypeRef::Optional(Box::new(ty));
         assert_eq!(
-            value(&model, &optional(TypeRef::String), Place::Param).map(|ty| ty.c()),
-            Ok("mln_buffer_view".into())
+            value(&model, &optional(r("style_expression")), Place::Field).map(|ty| ty.c()),
+            Ok("mln_style_expression".into())
         );
-        for inner in [TypeRef::Prim(Prim::F64), r("log_severity"), TypeRef::List(Box::new(TypeRef::String))] {
-            assert!(value(&model, &optional(inner.clone()), Place::Param).is_err(), "{inner:?}");
+        for (inner, place) in [
+            (r("style_expression"), Place::Param),
+            (TypeRef::String, Place::Param),
+            (TypeRef::Prim(Prim::F64), Place::Field),
+            (r("log_severity"), Place::Field),
+        ] {
+            assert!(value(&model, &optional(inner.clone()), place).is_err(), "{inner:?} {place:?}");
         }
     }
 
@@ -557,7 +561,7 @@ mod tests {
     fn functions_take_their_receiver_values_outputs_and_diagnostic() {
         let api = api();
         let model = Model::new(&api);
-        let param = |name: &str, ty| Param { name: name.to_owned(), ty, c_count: None };
+        let param = |name: &str, ty| Param { name: name.to_owned(), ty, pass: Pass::Owned, c_count: None };
         let cases = [
             (
                 function(
@@ -584,10 +588,14 @@ mod tests {
                 function(
                     Some("style_expression"),
                     "get_size",
-                    vec![Param {
-                        c_count: Some("id_count".to_owned()),
-                        ..param("ids", TypeRef::List(Box::new(TypeRef::Prim(Prim::U32))))
-                    }],
+                    vec![
+                        Param {
+                            c_count: Some("id_count".to_owned()),
+                            pass: Pass::Lent,
+                            ..param("ids", TypeRef::List(Box::new(TypeRef::Prim(Prim::U32))))
+                        },
+                        Param { c_count: Some("pixels_size".to_owned()), ..param("pixels", TypeRef::Bytes) },
+                    ],
                     Some(TypeRef::Ref("logical_size".to_owned())),
                 ),
                 Returns::Status,
@@ -595,6 +603,8 @@ mod tests {
                     "mln_style_expression expression",
                     "const uint32_t* ids",
                     "size_t id_count",
+                    "const uint8_t* pixels",
+                    "size_t pixels_size",
                     "mln_logical_size* out_size",
                     "mln_diagnostic* out_diagnostic",
                 ],
@@ -609,6 +619,25 @@ mod tests {
             let signature = signature(&model, &function).unwrap();
             assert_eq!(signature.returns, returns, "{}", function.id);
             assert_eq!(declared(&signature), params, "{}", function.id);
+        }
+        let not_yet = [
+            Function { consumes: true, ..function(Some("style_expression"), "merge", Vec::new(), None) },
+            function(
+                None,
+                "take",
+                vec![Param {
+                    pass: Pass::Consumed,
+                    ..param("expression", TypeRef::Ref("style_expression".to_owned()))
+                }],
+                None,
+            ),
+            function(None, "set", vec![param("name", TypeRef::Optional(Box::new(TypeRef::String)))], None),
+            function(None, "get", Vec::new(), Some(TypeRef::Optional(Box::new(TypeRef::String)))),
+            function(None, "read", Vec::new(), Some(TypeRef::Completion(Some(Box::new(TypeRef::Json))))),
+        ];
+        for function in not_yet {
+            let error = signature(&model, &function).err().unwrap_or_default();
+            assert!(error.contains("no C form for"), "{}: {error}", function.id);
         }
         let release = single_phase_release(model.ty("style_expression").unwrap()).unwrap();
         assert_eq!(
@@ -631,9 +660,14 @@ mod tests {
             ("feature", TypeRef::Optional(Box::new(TypeRef::Json)), vec!["mln_buffer_view feature"]),
             ("expression", TypeRef::Optional(Box::new(r("style_expression"))), vec!["mln_style_expression expression"]),
             ("size", TypeRef::Optional(Box::new(r("logical_size"))), vec!["mln_logical_size size"]),
+            ("pixels", TypeRef::Bytes, vec!["const uint8_t* pixels", "size_t pixels_size"]),
         ];
         for (name, ty, expected) in cases {
-            let count = matches!(ty, TypeRef::List(_)).then(|| "available_image_count".to_owned());
+            let count = match ty {
+                TypeRef::List(_) => Some("available_image_count".to_owned()),
+                TypeRef::Bytes => Some("pixels_size".to_owned()),
+                _ => None,
+            };
             let field = Field {
                 name: name.to_owned(),
                 ty,

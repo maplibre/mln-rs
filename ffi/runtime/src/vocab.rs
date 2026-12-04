@@ -4,10 +4,12 @@
 //! A field, parameter or result of the surface has a type that implements
 //! [`FfiType`]: a primitive, `String` (or `&str` in a parameter), [`Json`],
 //! the platform objects [`NativePointer`], [`NativeId`] and [`WebObject`],
-//! `Option` and `Vec` of such types, `Result<_, Error>` and
-//! [`Completion`] in a returned result, and the surface's annotated items,
-//! whose attribute macros implement it. The trait is sealed, and the macros
-//! check every type against it as the crate compiles.
+//! `Option` and `Vec` of such types (`&[T]` in a parameter, and `Vec<u8>`
+//! or `&[u8]` for bytes), `Result<_, Error>` and [`Completion`] in a
+//! returned result, and the surface's annotated items, whose attribute
+//! macros implement it, an object also as `&Object` in a parameter. The
+//! trait is sealed, and the macros check every type against it as the crate
+//! compiles.
 
 use core::ffi::c_void;
 use core::num::NonZeroU32;

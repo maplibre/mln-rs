@@ -50,10 +50,6 @@ pub enum LogEvent {
 /// Runs on the thread that logged the message, or on a background thread for
 /// the severities that [`set_async_severity_mask`] selects. The callback can't
 /// call the library.
-///
-/// # Lifetimes
-///
-/// `message` stays valid until the callback returns.
 #[ffi::callback(reentrant = false, stream(capacity = 1024, overflow = drop_oldest))]
 pub trait LogCallback: Send + Sync {
     /// Takes a message: its severity, event, code (`-1` for none) and text.

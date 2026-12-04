@@ -4,41 +4,24 @@ use syn::{GenericArgument, PathArguments, ReturnType, Type, TypeParamBound};
 
 use super::Errors;
 use crate::naming::snake;
-use crate::schema::{IdWidth, Prim, TypeRef};
+use crate::schema::{IdWidth, Pass, Prim, TypeRef};
 
 /// Where a type is.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TypeCx<'a> {
     /// The impl's type, which `Self` names.
     pub(crate) owner: Option<&'a syn::Ident>,
-    /// Whether `&str` and `&[T]` may appear: in parameters, which are
-    /// borrowed for the call.
-    pub(crate) borrowed: bool,
 }
 
-/// The type reference of `ty`, or `None` after reporting why it has none.
+/// The type reference of `ty`, an owned value's type, or `None` after
+/// reporting why it has none.
 pub(crate) fn lower(ty: &Type, cx: TypeCx<'_>, errors: &mut Errors) -> Option<TypeRef> {
     match ty {
         Type::Paren(inner) => lower(&inner.elem, cx, errors),
         Type::Group(inner) => lower(&inner.elem, cx, errors),
-        Type::Reference(reference) => {
-            if !cx.borrowed {
-                errors.at(ty, "only a parameter is borrowed: use an owned type");
-                return None;
-            }
-            if reference.mutability.is_some() {
-                errors.at(ty, "a parameter is borrowed shared, never `&mut`");
-                return None;
-            }
-            match &*reference.elem {
-                Type::Path(path) if path.path.is_ident("str") => Some(TypeRef::String),
-                Type::Slice(slice) => lower(&slice.elem, TypeCx { borrowed: false, ..cx }, errors)
-                    .map(|item| TypeRef::List(Box::new(item))),
-                _ => {
-                    errors.at(ty, "a borrowed parameter is `&str` or `&[T]`");
-                    None
-                }
-            }
+        Type::Reference(_) => {
+            errors.at(ty, "only a parameter is borrowed: use an owned type");
+            None
         }
         Type::Path(path) if path.qself.is_none() => {
             let Some(segment) = path.path.segments.last() else {
@@ -47,7 +30,6 @@ pub(crate) fn lower(ty: &Type, cx: TypeCx<'_>, errors: &mut Errors) -> Option<Ty
             };
             let name = segment.ident.to_string();
             let args = generic_types(&segment.arguments);
-            let inner = cx_owned(cx);
             if let Some(prim) = Prim::from_rust(&name) {
                 return no_args(ty, &args, errors).then_some(TypeRef::Prim(prim));
             }
@@ -65,14 +47,13 @@ pub(crate) fn lower(ty: &Type, cx: TypeCx<'_>, errors: &mut Errors) -> Option<Ty
                     }
                 },
                 "Option" => {
-                    let item = lower(one_arg(ty, &args, errors)?, inner, errors)?;
-                    if matches!(item, TypeRef::Optional(_)) {
-                        errors.at(ty, "`Option<Option<_>>` has no meaning in other languages");
-                        return None;
-                    }
-                    Some(TypeRef::Optional(Box::new(item)))
+                    let item = lower(one_arg(ty, &args, errors)?, cx, errors)?;
+                    optional(item, ty, errors)
                 }
-                "Vec" => Some(TypeRef::List(Box::new(lower(one_arg(ty, &args, errors)?, inner, errors)?))),
+                "Vec" => match one_arg(ty, &args, errors)? {
+                    item if is_u8(item) => Some(TypeRef::Bytes),
+                    item => Some(TypeRef::List(Box::new(lower(item, cx, errors)?))),
+                },
                 "Box" => {
                     errors.at(ty, "a `Box<dyn Callback>` is a registration's callback field, and nothing else");
                     None
@@ -114,6 +95,92 @@ pub(crate) fn lower(ty: &Type, cx: TypeCx<'_>, errors: &mut Errors) -> Option<Ty
     }
 }
 
+/// The type reference of a parameter's type `ty`, and how it passes: a
+/// reference, `&str`, `&[T]` or `&Object`, or an `Option` of one, lends its
+/// value, and another type is owned. The extractor, which knows which types
+/// are objects, tells a consumed object from an owned value.
+pub(crate) fn param(ty: &Type, cx: TypeCx<'_>, errors: &mut Errors) -> Option<(TypeRef, Pass)> {
+    let lowered = match ty {
+        Type::Paren(inner) => return param(&inner.elem, cx, errors),
+        Type::Group(inner) => return param(&inner.elem, cx, errors),
+        Type::Reference(reference) => (borrowed(reference, cx, errors)?, Pass::Lent),
+        _ => match path_named(ty, "Option").map(generic_types).as_deref() {
+            Some([Type::Reference(reference)]) => (optional(borrowed(reference, cx, errors)?, ty, errors)?, Pass::Lent),
+            _ => (lower(ty, cx, errors)?, Pass::Owned),
+        },
+    };
+    optional_rule(&lowered.0, ty, "parameter", errors).then_some(lowered)
+}
+
+/// The type reference of the value that `reference` lends.
+fn borrowed(reference: &syn::TypeReference, cx: TypeCx<'_>, errors: &mut Errors) -> Option<TypeRef> {
+    if reference.mutability.is_some() {
+        errors.at(reference, "a parameter is borrowed shared, never `&mut`");
+        return None;
+    }
+    match &*reference.elem {
+        Type::Path(path) if path.path.is_ident("str") => Some(TypeRef::String),
+        Type::Slice(slice) if is_u8(&slice.elem) => Some(TypeRef::Bytes),
+        Type::Slice(slice) => lower(&slice.elem, cx, errors).map(|item| TypeRef::List(Box::new(item))),
+        elem @ Type::Path(_) => {
+            let ty = lower(elem, cx, errors)?;
+            if matches!(ty, TypeRef::Ref(_)) {
+                return Some(ty);
+            }
+            errors.at(reference, BORROWED);
+            None
+        }
+        _ => {
+            errors.at(reference, BORROWED);
+            None
+        }
+    }
+}
+
+const BORROWED: &str = "a borrowed parameter is `&str`, `&[T]` or an object's `&Object`";
+
+/// `Option<item>`, which can't nest.
+fn optional(item: TypeRef, at: &Type, errors: &mut Errors) -> Option<TypeRef> {
+    if matches!(item, TypeRef::Optional(_)) {
+        errors.at(at, "`Option<Option<_>>` has no meaning in other languages");
+        return None;
+    }
+    Some(TypeRef::Optional(Box::new(item)))
+}
+
+/// Checks that an optional parameter or result, `what`, holds a value whose
+/// none every language can spell: an object's null handle, empty text or
+/// JSON, or a record's null pointer. The extractor checks which types of the
+/// surface those are.
+fn optional_rule(ty: &TypeRef, at: &Type, what: &str, errors: &mut Errors) -> bool {
+    let TypeRef::Optional(inner) = ty else { return true };
+    match &**inner {
+        TypeRef::String | TypeRef::Json | TypeRef::Ref(_) => true,
+        TypeRef::List(_) | TypeRef::Bytes => {
+            errors.at(at, format!("an empty list is none: take the list itself as the {what}, not `Option<Vec<_>>`"));
+            false
+        }
+        TypeRef::Prim(_) => {
+            errors.at(
+                at,
+                format!(
+                    "an optional primitive has no none of its own: use an options struct instead of an `Option` {what}"
+                ),
+            );
+            false
+        }
+        _ => {
+            errors.at(at, format!("an `Option` {what} holds an object, text, JSON or a record"));
+            false
+        }
+    }
+}
+
+/// Whether `ty` is `u8`.
+fn is_u8(ty: &Type) -> bool {
+    matches!(ty, Type::Path(path) if path.path.is_ident("u8"))
+}
+
 /// What a function returns, and whether it is fallible, from its return
 /// type. A `Completion` is returned only inside `Result<_, Error>`.
 pub(crate) fn lower_return(
@@ -122,7 +189,10 @@ pub(crate) fn lower_return(
     errors: &mut Errors,
 ) -> Option<(Option<TypeRef>, bool)> {
     let ReturnType::Type(_, ty) = output else { return Some((None, false)) };
-    let cx = cx_owned(cx);
+    let result = |ty: &Type, errors: &mut Errors| {
+        let lowered = lower(ty, cx, errors)?;
+        optional_rule(&lowered, ty, "result", errors).then_some(lowered)
+    };
     if let Some(args) = path_named(ty, "Result") {
         let args = generic_types(args);
         let [ok, error] = args.as_slice() else {
@@ -136,7 +206,7 @@ pub(crate) fn lower_return(
         if let Some(args) = path_named(ok, "Completion") {
             let value = match generic_types(args).as_slice() {
                 [value] if is_unit(value) => None,
-                [value] => Some(Box::new(lower(value, cx, errors)?)),
+                [value] => Some(Box::new(result(value, errors)?)),
                 _ => {
                     errors.at(ok, "a completion is `Completion<T>`");
                     return None;
@@ -147,12 +217,12 @@ pub(crate) fn lower_return(
         if is_unit(ok) {
             return Some((None, true));
         }
-        return Some((Some(lower(ok, cx, errors)?), true));
+        return Some((Some(result(ok, errors)?), true));
     }
     if is_unit(ty) {
         return Some((None, false));
     }
-    Some((Some(lower(ty, cx, errors)?), false))
+    Some((Some(result(ty, errors)?), false))
 }
 
 /// The trait of `Box<dyn Trait>`.
@@ -187,10 +257,6 @@ pub(crate) fn path_named<'a>(ty: &'a Type, name: &str) -> Option<&'a PathArgumen
     let Type::Path(path) = ty else { return None };
     let segment = path.path.segments.last()?;
     (path.qself.is_none() && segment.ident == name).then_some(&segment.arguments)
-}
-
-fn cx_owned(cx: TypeCx<'_>) -> TypeCx<'_> {
-    TypeCx { borrowed: false, ..cx }
 }
 
 fn generic_types(arguments: &PathArguments) -> Vec<&Type> {
@@ -232,17 +298,16 @@ mod tests {
     #[test]
     fn rust_types_become_type_references() {
         let owner: syn::Ident = parse_quote!(StyleExpression);
-        let cx = TypeCx { owner: Some(&owner), borrowed: true };
+        let cx = TypeCx { owner: Some(&owner) };
         let r = |id: &str| TypeRef::Ref(id.to_owned());
-        let cases: [(Type, TypeRef); 11] = [
+        let cases: [(Type, TypeRef); 10] = [
             (parse_quote!(u32), TypeRef::Prim(Prim::U32)),
             (parse_quote!(f64), TypeRef::Prim(Prim::F64)),
             (parse_quote!(String), TypeRef::String),
-            (parse_quote!(&str), TypeRef::String),
             (parse_quote!(Json), TypeRef::Json),
             (parse_quote!(Option<Json>), TypeRef::Optional(Box::new(TypeRef::Json))),
             (parse_quote!(Vec<String>), TypeRef::List(Box::new(TypeRef::String))),
-            (parse_quote!(&[LatLng]), TypeRef::List(Box::new(r("lat_lng")))),
+            (parse_quote!(Vec<u8>), TypeRef::Bytes),
             (parse_quote!(Self), r("style_expression")),
             (parse_quote!(crate::api::map::LogicalSize), r("logical_size")),
             (parse_quote!(NativeId<u64>), TypeRef::NativeId(IdWidth::U64)),
@@ -255,8 +320,32 @@ mod tests {
     }
 
     #[test]
+    fn parameters_pass_owned_or_lent() {
+        let owner: syn::Ident = parse_quote!(StyleExpression);
+        let cx = TypeCx { owner: Some(&owner) };
+        let r = |id: &str| TypeRef::Ref(id.to_owned());
+        let optional = |ty| TypeRef::Optional(Box::new(ty));
+        let cases: [(Type, TypeRef, Pass); 9] = [
+            (parse_quote!(u32), TypeRef::Prim(Prim::U32), Pass::Owned),
+            (parse_quote!(String), TypeRef::String, Pass::Owned),
+            (parse_quote!(&str), TypeRef::String, Pass::Lent),
+            (parse_quote!(&[LatLng]), TypeRef::List(Box::new(r("lat_lng"))), Pass::Lent),
+            (parse_quote!(&[u8]), TypeRef::Bytes, Pass::Lent),
+            (parse_quote!(&Self), r("style_expression"), Pass::Lent),
+            (parse_quote!(Registry), r("registry"), Pass::Owned),
+            (parse_quote!(Option<&Registry>), optional(r("registry")), Pass::Lent),
+            (parse_quote!(Option<Json>), optional(TypeRef::Json), Pass::Owned),
+        ];
+        for (ty, expected, pass) in cases {
+            let mut errors = Errors::default();
+            assert_eq!(param(&ty, cx, &mut errors), Some((expected, pass)), "{}", quote::quote!(#ty));
+            assert_eq!(errors.len(), 0);
+        }
+    }
+
+    #[test]
     fn types_outside_the_vocabulary_are_errors() {
-        let cases: [(Type, &str); 9] = [
+        let cases: [(Type, &str); 8] = [
             (parse_quote!(&str), "only a parameter is borrowed"),
             (parse_quote!(Completion<()>), "only returned"),
             (parse_quote!(Result<u32, Error>), "only a function returns"),
@@ -265,7 +354,6 @@ mod tests {
             (parse_quote!(Box<dyn LogCallback>), "registration's callback field"),
             (parse_quote!((u32, u32)), "unsupported type"),
             (parse_quote!(NativeId<u16>), "NativeId<u32>"),
-            (parse_quote!(Self), "names an impl's type"),
         ];
         for (ty, message) in cases {
             let mut errors = Errors::default();
@@ -273,11 +361,27 @@ mod tests {
             let error = errors.finish(()).unwrap_err().to_string();
             assert!(error.contains(message), "{}: {error}", quote::quote!(#ty));
         }
+        let cases: [(Type, &str); 8] = [
+            (parse_quote!(&mut String), "never `&mut`"),
+            (parse_quote!(&Json), "`&str`, `&[T]` or an object's `&Object`"),
+            (parse_quote!(Option<u32>), "use an options struct"),
+            (parse_quote!(Option<Vec<String>>), "an empty list is none"),
+            (parse_quote!(Option<&[u8]>), "an empty list is none"),
+            (parse_quote!(Option<NativePointer>), "holds an object, text, JSON or a record"),
+            (parse_quote!(Option<&Option<Registry>>), "or an object's `&Object`"),
+            (parse_quote!(Self), "names an impl's type"),
+        ];
+        for (ty, message) in cases {
+            let mut errors = Errors::default();
+            assert_eq!(param(&ty, TypeCx::default(), &mut errors), None);
+            let error = errors.finish(()).unwrap_err().to_string();
+            assert!(error.contains(message), "{}: {error}", quote::quote!(#ty));
+        }
     }
 
     #[test]
     fn returns_lower_with_their_fallibility() {
-        let cases: [(ReturnType, Option<TypeRef>, bool); 5] = [
+        let cases: [(ReturnType, Option<TypeRef>, bool); 6] = [
             (parse_quote!(), None, false),
             (parse_quote!(-> u32), Some(TypeRef::Prim(Prim::U32)), false),
             (parse_quote!(-> Result<(), Error>), None, true),
@@ -287,14 +391,23 @@ mod tests {
                 Some(TypeRef::Completion(Some(Box::new(TypeRef::Json)))),
                 true,
             ),
+            (parse_quote!(-> Option<String>), Some(TypeRef::Optional(Box::new(TypeRef::String))), false),
         ];
         for (output, result, fallible) in cases {
             let mut errors = Errors::default();
             assert_eq!(lower_return(&output, TypeCx::default(), &mut errors), Some((result, fallible)));
             assert_eq!(errors.len(), 0);
         }
-        let mut errors = Errors::default();
-        assert_eq!(lower_return(&parse_quote!(-> Result<u32, String>), TypeCx::default(), &mut errors), None);
-        assert!(errors.finish(()).unwrap_err().to_string().contains("fails with `mln_style::error::Error`"));
+        let cases: [(ReturnType, &str); 3] = [
+            (parse_quote!(-> Result<u32, String>), "fails with `mln_style::error::Error`"),
+            (parse_quote!(-> Option<f64>), "use an options struct"),
+            (parse_quote!(-> Result<Option<Vec<u32>>, Error>), "an empty list is none"),
+        ];
+        for (output, message) in cases {
+            let mut errors = Errors::default();
+            assert_eq!(lower_return(&output, TypeCx::default(), &mut errors), None);
+            let error = errors.finish(()).unwrap_err().to_string();
+            assert!(error.contains(message), "{error}");
+        }
     }
 }

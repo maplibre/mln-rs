@@ -51,6 +51,15 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
                 "a.rs:42:6: `expression` is named like the C receiver of `expression`'s functions, `expression`",
             ]),
         ),
+        (
+            "broken_passes",
+            Expect::Errors(&[
+                "a.rs:22:8: `point`: only an object is lent as `&Object`: pass a record by value",
+                "a.rs:26:8: an `Option<mode>` parameter has no none of its own: use an options struct",
+                "a.rs:30:8: an `Option<mode>` result has no none of its own: use an options struct",
+                "a.rs:34:11: `session`: a callback borrows its objects",
+            ]),
+        ),
     ];
     for (fixture, expect) in cases {
         let dir = fixtures().join(fixture);

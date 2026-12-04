@@ -213,8 +213,7 @@
       "doc": {
         "summary": "Receives a log message.",
         "sections": {
-          "threads": "Runs on the thread that logged the message, or on a background thread for\nthe severities that [[logging::set_async_severity_mask]] selects. The callback can't\ncall the library.",
-          "lifetimes": "`message` stays valid until the callback returns."
+          "threads": "Runs on the thread that logged the message, or on a background thread for\nthe severities that [[logging::set_async_severity_mask]] selects. The callback can't\ncall the library."
         }
       },
       "kind": "callback",
@@ -240,7 +239,8 @@
         },
         {
           "name": "message",
-          "type": "string"
+          "type": "string",
+          "pass": "lent"
         }
       ],
       "reentrant": false,

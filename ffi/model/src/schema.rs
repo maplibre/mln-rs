@@ -84,21 +84,22 @@ pub struct Doc {
 
 /// The sections of a doc comment that emitters place themselves. A
 /// function's `# Errors` and `# Completion errors` are its
-/// [`Function::errors`] and [`Function::completion_errors`].
+/// [`Function::errors`] and [`Function::completion_errors`]. How long a
+/// value stays valid is no section but a fact of the model, such as
+/// [`Param::pass`], which each emitter words itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sections {
-    /// `# Threads`: where a callback runs, or which threads may call.
+    /// `# Threads`: where a callback runs, or which threads may call. Only
+    /// the bindings that expose the library's threads render it (C, C++ and
+    /// Zig); the others deliver on threads of their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threads: Option<String>,
-    /// `# Lifetimes`: how long pointers stay valid. Only C renders it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lifetimes: Option<String>,
 }
 
 impl Sections {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.threads.is_none() && self.lifetimes.is_none()
+        self.threads.is_none()
     }
 }
 
@@ -373,7 +374,8 @@ pub struct CField {
     /// An options field's bit in the mask, `MLN_<STEM>_<FIELD>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bit: Option<String>,
-    /// The member that holds a list's length, `<stem>_count`.
+    /// The member that holds the length of a list, `<stem>_count`, or of
+    /// bytes, `<name>_size`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<String>,
 }
@@ -490,6 +492,10 @@ pub struct Function {
     pub c: String,
     pub role: Role,
     pub execution: Execution,
+    /// Whether the method takes `self` by value, which retires the host's
+    /// handle to the receiver whatever the call returns.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub consumes: bool,
     /// The parameters after the receiver.
     pub params: Vec<Param>,
     /// What a successful call returns, or `None` for nothing.
@@ -547,9 +553,38 @@ pub struct Param {
     pub name: String,
     #[serde(rename = "type")]
     pub ty: TypeRef,
-    /// The C parameter that holds a list's length, `<stem>_count`.
+    /// How the value crosses: given, lent or consumed.
+    #[serde(default, skip_serializing_if = "Pass::is_owned")]
+    pub pass: Pass,
+    /// The C parameter that holds the length of a list, `<stem>_count`, or of
+    /// bytes, `<name>_size`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub c_count: Option<String>,
+}
+
+/// How a parameter's value crosses from its caller.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pass {
+    /// The callee gets a value of its own, which it may keep: a primitive, a
+    /// record, or text, a list or bytes that it copies.
+    #[default]
+    Owned,
+    /// The caller lends the value until the call returns (`&str`, `&[T]`,
+    /// `&Object`): the callee keeps nothing that points into it. A
+    /// callback's text, list, bytes and object parameters are lent.
+    Lent,
+    /// An object that the call takes: the host's handle to it is retired
+    /// whatever the call returns.
+    Consumed,
+}
+
+impl Pass {
+    #[must_use]
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if passes a reference")]
+    pub fn is_owned(&self) -> bool {
+        matches!(self, Self::Owned)
+    }
 }
 
 /// A reference to a type.
@@ -561,7 +596,14 @@ pub enum TypeRef {
     String,
     /// Text that holds a JSON value.
     Json,
+    /// Bytes, `Vec<u8>` or `&[u8]`.
+    Bytes,
     List(Box<TypeRef>),
+    /// A value or none. A parameter or a result is optional only when it is
+    /// an object, where none is the null handle, text or JSON, where none is
+    /// empty, or a record, where none is a null pointer; an empty list is
+    /// none of a list. An options field is optional by its bit, or as its
+    /// value's own none.
     Optional(Box<TypeRef>),
     /// A type of the binding surface, by id.
     Ref(String),
@@ -572,7 +614,8 @@ pub enum TypeRef {
     /// A JavaScript object of the browser's.
     WebObject,
     /// The completion of asynchronous work, with the value it completes with,
-    /// or `None` for none.
+    /// or `None` for none. The host owns the value once the completion
+    /// resolves.
     Completion(Option<Box<TypeRef>>),
 }
 
@@ -717,6 +760,20 @@ mod tests {
     }
 
     #[test]
+    fn passes_other_than_owned_and_consuming_receivers_are_written() {
+        let param = |pass| Param { name: "data".to_owned(), ty: TypeRef::Bytes, pass, c_count: None };
+        let cases = [
+            (Pass::Owned, r#"{"name":"data","type":"bytes"}"#),
+            (Pass::Lent, r#"{"name":"data","type":"bytes","pass":"lent"}"#),
+            (Pass::Consumed, r#"{"name":"data","type":"bytes","pass":"consumed"}"#),
+        ];
+        for (pass, json) in cases {
+            assert_eq!(serde_json::to_string(&param(pass)).unwrap(), json);
+            assert_eq!(serde_json::from_str::<Param>(json).unwrap(), param(pass));
+        }
+    }
+
+    #[test]
     fn functions_params_and_constants_carry_their_c_names() {
         let function = Function {
             id: "logging::set_callback".to_owned(),
@@ -727,9 +784,11 @@ mod tests {
             c: "mln_log_set_callback".to_owned(),
             role: Role::Free,
             execution: Execution::Immediate,
+            consumes: false,
             params: vec![Param {
                 name: "ids".to_owned(),
                 ty: TypeRef::List(Box::new(TypeRef::Prim(Prim::U32))),
+                pass: Pass::Lent,
                 c_count: Some("id_count".to_owned()),
             }],
             result: None,
@@ -742,7 +801,7 @@ mod tests {
         let json = serde_json::to_string(&function).unwrap();
         assert_eq!(
             json,
-            r#"{"id":"logging::set_callback","name":"set_callback","module":"logging","rust":"logging::set_callback","c":"mln_log_set_callback","role":"free","execution":"immediate","params":[{"name":"ids","type":{"list":{"prim":"u32"}},"c_count":"id_count"}],"result":null,"fallible":false,"doc":{"summary":"Sets."}}"#
+            r#"{"id":"logging::set_callback","name":"set_callback","module":"logging","rust":"logging::set_callback","c":"mln_log_set_callback","role":"free","execution":"immediate","params":[{"name":"ids","type":{"list":{"prim":"u32"}},"pass":"lent","c_count":"id_count"}],"result":null,"fallible":false,"doc":{"summary":"Sets."}}"#
         );
         assert_eq!(serde_json::from_str::<Function>(&json).unwrap(), function);
 

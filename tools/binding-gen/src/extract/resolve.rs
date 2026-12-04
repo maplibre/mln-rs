@@ -14,7 +14,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use mln_ffi_model::c::Overrides;
 use mln_ffi_model::frontend::Lowered;
 use mln_ffi_model::naming::snake;
-use mln_ffi_model::schema::{Api, Bit, Constant, Doc, Field, Function, Phases, Role, TypeDef, TypeKind, TypeRef};
+use mln_ffi_model::schema::{
+    Api, Bit, Constant, Doc, Field, Function, Param, Pass, Phases, Role, TypeDef, TypeKind, TypeRef,
+};
 
 use super::Location;
 
@@ -114,6 +116,14 @@ pub(super) fn resolve(
             *phases = Phases::Two;
         }
     }
+    // A function takes the object that it takes by value.
+    for (_, function) in &mut functions {
+        for param in &mut function.params {
+            if param.pass == Pass::Owned && check.object(unoptional(&param.ty)) {
+                param.pass = Pass::Consumed;
+            }
+        }
+    }
 
     for (at, def) in &types {
         check.type_def(at, def, errors);
@@ -155,6 +165,14 @@ pub(super) fn resolve(
     api.functions = functions.into_iter().map(|(_, function)| function).collect();
     api.constants = constants.into_iter().map(|(_, constant)| constant).collect();
     Resolved { api, overrides, locations }
+}
+
+/// The value of an optional type, or the type.
+fn unoptional(ty: &TypeRef) -> &TypeRef {
+    match ty {
+        TypeRef::Optional(inner) => inner,
+        ty => ty,
+    }
 }
 
 /// The last segment of a Rust path.
@@ -211,9 +229,18 @@ impl Check<'_> {
             TypeKind::Callback { params, returns, .. } => {
                 for param in params {
                     self.type_ref(at, &param.ty, errors);
+                    self.param(at, param, errors);
+                    if param.pass == Pass::Owned && self.object(unoptional(&param.ty)) {
+                        errors.push(format!(
+                            "{at}: `{}`: a callback borrows its objects, which stay valid until it returns: take \
+                             `&Object`",
+                            param.name
+                        ));
+                    }
                 }
                 if let Some(returns) = returns {
                     self.type_ref(at, returns, errors);
+                    self.optional(at, "result", returns, errors);
                 }
             }
             TypeKind::Flags { of, offset, constants } => self.flags(at, of, *offset, constants, errors),
@@ -286,6 +313,16 @@ impl Check<'_> {
     }
 
     fn function(&self, at: &Location, function: &Function, errors: &mut Vec<String>) {
+        for param in &function.params {
+            self.param(at, param, errors);
+        }
+        if let Some(result) = &function.result {
+            let value = match result {
+                TypeRef::Completion(Some(value)) => value,
+                result => result,
+            };
+            self.optional(at, "result", value, errors);
+        }
         let mut direct = function.params.iter().map(|param| &param.ty).collect::<Vec<_>>();
         direct.extend(&function.result);
         for ty in direct {
@@ -305,6 +342,45 @@ impl Check<'_> {
         }
     }
 
+    /// Whether `ty` is an object.
+    fn object(&self, ty: &TypeRef) -> bool {
+        matches!(ty, TypeRef::Ref(id) if matches!(self.kinds.get(id), Some(TypeKind::Object { .. })))
+    }
+
+    /// Checks a parameter's pass and option: only an object is lent by
+    /// reference.
+    fn param(&self, at: &Location, param: &Param, errors: &mut Vec<String>) {
+        if param.pass == Pass::Lent
+            && let TypeRef::Ref(id) = unoptional(&param.ty)
+            && let Some(kind) = self.kinds.get(id)
+            && !matches!(kind, TypeKind::Object { .. })
+        {
+            let what =
+                if matches!(kind, TypeKind::Record { .. }) { "a record".to_owned() } else { format!("a `{id}`") };
+            errors.push(format!("{at}: `{}`: only an object is lent as `&Object`: pass {what} by value", param.name));
+        }
+        self.optional(at, "parameter", &param.ty, errors);
+    }
+
+    /// Checks that an optional parameter or result, `what`, of a type of the
+    /// surface holds an object or a record, whose none is a null handle or
+    /// pointer. The front-end checks the vocabulary's types.
+    fn optional(&self, at: &Location, what: &str, ty: &TypeRef, errors: &mut Vec<String>) {
+        let TypeRef::Optional(inner) = ty else { return };
+        let TypeRef::Ref(id) = &**inner else { return };
+        let fix = match self.kinds.get(id) {
+            None | Some(TypeKind::Object { .. } | TypeKind::Record { .. }) => return,
+            Some(
+                TypeKind::Enum { .. } | TypeKind::Flags { .. } | TypeKind::Union { .. } | TypeKind::Newtype { .. },
+            ) => "use an options struct",
+            Some(TypeKind::Options { .. }) => "options are their defaults when none is given: take them as they are",
+            Some(TypeKind::Callback { .. } | TypeKind::Registration { .. }) => {
+                "an `Option` holds an object, text, JSON or a record"
+            }
+        };
+        errors.push(format!("{at}: an `Option<{id}>` {what} has no none of its own: {fix}"));
+    }
+
     fn type_ref(&self, at: &Location, ty: &TypeRef, errors: &mut Vec<String>) {
         match ty {
             TypeRef::Ref(id) => match self.kinds.get(id) {
@@ -321,6 +397,7 @@ impl Check<'_> {
             TypeRef::Prim(_)
             | TypeRef::String
             | TypeRef::Json
+            | TypeRef::Bytes
             | TypeRef::NativePointer
             | TypeRef::NativeId(_)
             | TypeRef::WebObject
@@ -415,8 +492,8 @@ impl Resolver {
     fn doc(&self, doc: &mut Doc, module: &str, at: &Location, errors: &mut Vec<String>) {
         doc.summary = self.text(&doc.summary, module, at, errors);
         doc.body = self.text(&doc.body, module, at, errors);
-        for section in [&mut doc.sections.threads, &mut doc.sections.lifetimes].into_iter().flatten() {
-            *section = self.text(section, module, at, errors);
+        if let Some(threads) = &mut doc.sections.threads {
+            *threads = self.text(threads, module, at, errors);
         }
     }
 

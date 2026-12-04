@@ -52,6 +52,13 @@ impl Runtime {
 
     /// Reads the runtime's [info](RuntimeInfo); see [`Self::dispose`].
     pub fn get_info(&self) -> RuntimeInfo {}
+
+    /// Names the runtime in its log messages, and shares `registry`'s
+    /// plugins.
+    pub fn set_label(&self, label: &str, registry: &Registry) -> Result<(), Error> {}
+
+    /// Hands the runtime's maps to `other` and releases the runtime.
+    pub fn merge_into(self, other: Runtime) -> Result<(), Error> {}
 }
 
 impl Runtime {

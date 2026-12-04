@@ -5,7 +5,8 @@
 //! `release(&self) -> Result<Completion<()>, Error>` and
 //! `dispose(&self) -> Result<(), Error>` together make the object
 //! two-phase; one without the other is an error. A function that takes
-//! `&self` is a method.
+//! `&self` is a method, and one that takes `self` a method that consumes
+//! its receiver.
 
 use proc_macro2::TokenStream;
 use syn::ext::IdentExt as _;
@@ -106,15 +107,17 @@ fn lower_fn(
     let doc = docs::item(attrs, &sig.ident, owner_name.as_deref(), Allowed { errors: true }, errors);
 
     let mut receiver = false;
+    let mut consumes = false;
     let mut params = Vec::new();
     let mut counts = Vec::new();
     for input in &sig.inputs {
         match input {
             FnArg::Receiver(this) => {
-                if this.reference.is_none() || this.mutability.is_some() || this.colon_token.is_some() {
-                    errors.at(this, "an exported method takes `&self`");
+                if this.mutability.is_some() || this.colon_token.is_some() {
+                    errors.at(this, "an exported method takes `&self`, or `self` when it consumes the object");
                 }
                 receiver = true;
+                consumes = this.reference.is_none();
             }
             FnArg::Typed(typed) => {
                 let Pat::Ident(name) = &*typed.pat else {
@@ -122,13 +125,12 @@ fn lower_fn(
                     continue;
                 };
                 let param_helpers = attrs::helpers(&typed.attrs, &[Key::CCount], "a parameter", errors);
-                let ty = types::lower(&typed.ty, TypeCx { owner, borrowed: true }, errors);
-                if let Some(ty) = ty {
+                if let Some((ty, pass)) = types::param(&typed.ty, TypeCx { owner }, errors) {
                     let name = name.ident.unraw().to_string();
                     if let Some(count) = items::count(&ty, param_helpers.c_count, errors) {
                         counts.push((name.clone(), count));
                     }
-                    params.push(Param { name, ty, c_count: None });
+                    params.push(Param { name, ty, pass, c_count: None });
                 }
             }
         }
@@ -137,7 +139,7 @@ fn lower_fn(
         // syn parses `self` in a free function; rustc rejects it.
         return None;
     }
-    let (result, fallible) = types::lower_return(&sig.output, TypeCx { owner, borrowed: false }, errors)?;
+    let (result, fallible) = types::lower_return(&sig.output, TypeCx { owner }, errors)?;
     let name = sig.ident.unraw().to_string();
     let completes = matches!(result, Some(TypeRef::Completion(_)));
 
@@ -145,13 +147,13 @@ fn lower_fn(
     let role = match (&owner_id, receiver) {
         (None, _) => Role::Free,
         (Some(_), true) if name == "release" => {
-            if !params.is_empty() || result != Some(TypeRef::Completion(None)) || !fallible {
+            if consumes || !params.is_empty() || result != Some(TypeRef::Completion(None)) || !fallible {
                 errors.at(sig, "`release` is `pub fn release(&self) -> Result<Completion<()>, Error>`");
             }
             Role::Release
         }
         (Some(_), true) if name == "dispose" => {
-            if !params.is_empty() || result.is_some() || !fallible {
+            if consumes || !params.is_empty() || result.is_some() || !fallible {
                 errors.at(sig, "`dispose` is `pub fn dispose(&self) -> Result<(), Error>`");
             }
             Role::Dispose
@@ -221,6 +223,7 @@ fn lower_fn(
         c: String::new(),
         role,
         execution,
+        consumes,
         params,
         result,
         fallible,

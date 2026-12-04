@@ -16,8 +16,8 @@
 //!   `#[ffi::options(c_mask = "stem")]`.
 //! - A union `u` holds a `mln_<u>_kind`, whose values are
 //!   `MLN_<U>_KIND_<VARIANT>`, and a `mln_<u>_data`.
-//! - A list's length is `<stem>_count`, from the list's name, or
-//!   `#[ffi(c_count = "name")]`.
+//! - A list's length is `<stem>_count`, from the list's name, and the
+//!   length of bytes `<name>_size`, or either is `#[ffi(c_count = "name")]`.
 //! - A function of an object is `mln_<owner>_<name>`, a free function
 //!   `mln_<module>_<name>`, and either is `mln_<c_name>` with
 //!   `#[ffi(c_name = "c_name")]`. A single-phase object gains the release
@@ -127,6 +127,12 @@ pub fn release(id: &str) -> String {
 #[must_use]
 pub fn count(stem: &str) -> String {
     format!("{stem}_count")
+}
+
+/// The member or parameter that holds the length of bytes `name`.
+#[must_use]
+pub fn size(name: &str) -> String {
+    format!("{name}_size")
 }
 
 /// The symbol of `function`: `mln_<c_name>` with a `c_name`, and otherwise
@@ -367,17 +373,20 @@ fn params(id: &str, params: &mut [Param], overrides: &Overrides, errors: &mut Ve
 }
 
 /// The count of the field or parameter `name` of item `id`, when it is a
-/// list.
+/// list or bytes.
 fn list_count(id: &str, name: &str, ty: &TypeRef, overrides: &Overrides, errors: &mut Vec<Error>) -> Option<String> {
-    let list = match ty {
-        TypeRef::Optional(inner) => matches!(**inner, TypeRef::List(_)),
-        ty => matches!(ty, TypeRef::List(_)),
+    let ty = match ty {
+        TypeRef::Optional(inner) => inner,
+        ty => ty,
     };
-    if !list {
+    if !matches!(ty, TypeRef::List(_) | TypeRef::Bytes) {
         return None;
     }
     if let Some(count) = overrides.counts.get(&(id.to_owned(), name.to_owned())) {
         return Some(count.clone());
+    }
+    if *ty == TypeRef::Bytes {
+        return Some(size(name));
     }
     let stem = count_stem(name);
     if stem.is_none() {
@@ -457,6 +466,7 @@ mod tests {
             (union_data("render_target"), "mln_render_target_data"),
             (release("registry"), "mln_registry_release"),
             (count("available_image"), "available_image_count"),
+            (size("pixels"), "pixels_size"),
             (receiver("style_expression").to_owned(), "expression"),
             (constant("texture_ring_max_depth"), "MLN_TEXTURE_RING_MAX_DEPTH"),
         ];

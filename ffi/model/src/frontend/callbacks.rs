@@ -8,7 +8,7 @@ use super::items::{self, FieldsOf, counted, fields, type_doc};
 use super::types::{self, TypeCx};
 use super::{Context, Errors, ItemKind, Lowered, forbid_cfg, no_args, no_generics, require_pub};
 use crate::naming::snake;
-use crate::schema::{Param, TypeKind};
+use crate::schema::{Param, Pass, TypeKind, TypeRef};
 
 pub(super) fn callback(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
     let args = CallbackArgs::parse(args).map_err(|error| errors.push(error)).ok();
@@ -62,12 +62,23 @@ pub(super) fn callback(cx: &Context<'_>, args: TokenStream, item: &Item, errors:
                     continue;
                 };
                 let helpers = attrs::helpers(&typed.attrs, &[Key::CCount], "a parameter", errors);
-                if let Some(ty) = types::lower(&typed.ty, TypeCx { owner: None, borrowed: true }, errors) {
+                if let Some((ty, pass)) = types::param(&typed.ty, TypeCx::default(), errors) {
                     let name = name.ident.to_string();
                     if let Some(count) = items::count(&ty, helpers.c_count, errors) {
                         counts.push((name.clone(), count));
                     }
-                    params.push(Param { name, ty, c_count: None });
+                    let unwrapped = match &ty {
+                        TypeRef::Optional(inner) => inner,
+                        ty => ty,
+                    };
+                    if pass == Pass::Owned && matches!(unwrapped, TypeRef::String | TypeRef::List(_) | TypeRef::Bytes) {
+                        errors.at(
+                            &typed.ty,
+                            "a callback borrows its text, lists and bytes, which stay valid until it returns: take \
+                             `&str` or `&[T]`",
+                        );
+                    }
+                    params.push(Param { name, ty, pass, c_count: None });
                 }
             }
         }

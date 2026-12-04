@@ -8,7 +8,9 @@
 //! Values decode by type:
 //!
 //! - text and JSON are read from views through `buffer::text`, and a list
-//!   from its pointer and count through `buffer::items`;
+//!   or bytes from its pointer and count through `buffer::items`, which the
+//!   export copies unless the surface borrows the parameter; a lent object
+//!   or list of other values is passed by reference;
 //! - an enumeration is checked through `abi::enumeration`, and flags
 //!   through their type's `from_bits`;
 //! - an object is resolved from its handle through `handles::resolve`, with
@@ -57,7 +59,9 @@ use std::fmt::Write as _;
 
 use mln_ffi_model::index::Index as Model;
 use mln_ffi_model::naming::upper;
-use mln_ffi_model::schema::{Doc, Execution, Field, Function, Module, Param, Role, TypeDef, TypeKind, TypeRef};
+use mln_ffi_model::schema::{
+    Doc, Execution, Field, Function, Module, Param, Pass, Prim, Role, TypeDef, TypeKind, TypeRef,
+};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
@@ -445,11 +449,19 @@ impl Generator<'_> {
                 let read = format_ident!("read_{id}");
                 let comment = self.comment("SAFETY: the caller's contract.");
                 body.push(quote! { #comment let (#var, #registration) = unsafe { #read(#var) }?; });
+                arguments.push(quote!(#var));
             } else {
                 let binding = self.param(function, param)?;
                 body.extend(binding.into_statements(&var));
+                // Lent text and lists of primitives decode to borrows already.
+                let borrowed = matches!(&param.ty, TypeRef::String | TypeRef::Bytes)
+                    || matches!(&param.ty, TypeRef::List(item) if matches!(**item, TypeRef::Prim(_)));
+                if param.pass == Pass::Lent && !borrowed {
+                    arguments.push(quote!(&#var));
+                } else {
+                    arguments.push(quote!(#var));
+                }
             }
-            arguments.push(var);
         }
         let completes = matches!(function.result, Some(TypeRef::Completion(_)));
         if completes {
@@ -723,7 +735,7 @@ impl Generator<'_> {
                 _ => {}
             }
         }
-        let member = Member { name: &param.name, count: param.c_count.as_deref() };
+        let member = Member { name: &param.name, count: param.c_count.as_deref(), lent: param.pass == Pass::Lent };
         self.bind(&ident, &param.ty, None, &Source::Params, member, &param.name)
             .map_err(|error| format!("`{}`: {error}", function.id))
     }
@@ -789,7 +801,7 @@ impl Generator<'_> {
     /// the views of text and JSON, and the arrays of lists.
     fn reads(&self, ty: &TypeRef) -> Result<bool, String> {
         Ok(match ty {
-            TypeRef::String | TypeRef::Json | TypeRef::List(_) => true,
+            TypeRef::String | TypeRef::Json | TypeRef::List(_) | TypeRef::Bytes => true,
             TypeRef::Optional(inner) => self.reads(inner)?,
             TypeRef::Ref(id) => match &self.model.ty(id)?.kind {
                 TypeKind::Record { fields, .. } => {
@@ -837,11 +849,15 @@ impl Generator<'_> {
         member: Member<'_>,
         name: &str,
     ) -> Result<Binding, String> {
-        let Member { name: member, count } = member;
+        let Member { name: member, count, lent } = member;
         let read = source.read(member);
         let unsafe_read = source.is_unsafe();
         let member_comment = "SAFETY: the caller's contract: a member without a bit is initialized.";
         match ty {
+            TypeRef::Bytes => {
+                let bytes = TypeRef::List(Box::new(TypeRef::Prim(Prim::U8)));
+                self.bind(var, &bytes, bit, source, Member { name: member, count, lent }, name)
+            }
             TypeRef::List(item) => {
                 let count_member = count.ok_or_else(|| format!("the list `{name}` has no C count"))?;
                 let count = source.read(count_member);
@@ -859,7 +875,8 @@ impl Generator<'_> {
                 let items = quote!(unsafe { #buffer::items(#read, #count, (#name, #count_name)) }?);
                 let item_var = format_ident!("item");
                 if let TypeRef::Prim(_) = **item {
-                    return Ok(Binding::bound(vec![quote! { #comment let #var = #items.to_vec(); }]));
+                    let items = if lent { items } else { quote!(#items.to_vec()) };
+                    return Ok(Binding::bound(vec![quote! { #comment let #var = #items; }]));
                 }
                 let item = self.bind(&item_var, item, None, &Source::Expr(quote!(*item)), Member::NONE, name)?;
                 let statements = item.into_statements(&item_var);
@@ -944,7 +961,9 @@ impl Generator<'_> {
                     } else {
                         "SAFETY: the caller's view."
                     });
-                    let text = self.text_value(json, &quote!(unsafe { #buffer::text(#read, #name) }?));
+                    let text = quote!(unsafe { #buffer::text(#read, #name) }?);
+                    // Lent text is the caller's.
+                    let text = if lent && !json { text } else { self.text_value(json, &text) };
                     Ok(Binding::bound(vec![quote! { #comment let #var = #text; }]))
                 }
                 Decode::Same => {
@@ -1477,21 +1496,23 @@ impl Generator<'_> {
     }
 }
 
-/// A C member or parameter that a value decodes from: its name, and its
-/// list's count.
+/// A C member or parameter that a value decodes from: its name, its list's
+/// count, and whether the surface borrows the value, so that its text and
+/// lists of primitives decode to borrows of the caller's memory.
 #[derive(Clone, Copy)]
 struct Member<'a> {
     name: &'a str,
     count: Option<&'a str>,
+    lent: bool,
 }
 
 impl<'a> Member<'a> {
     /// The value that its source holds whole.
-    const NONE: Self = Self { name: "", count: None };
+    const NONE: Self = Self { name: "", count: None, lent: false };
 
     /// The member of `field`.
     fn of(field: &'a Field) -> Self {
-        Self { name: &field.name, count: field.c.as_ref().and_then(|c| c.count.as_deref()) }
+        Self { name: &field.name, count: field.c.as_ref().and_then(|c| c.count.as_deref()), lent: false }
     }
 }
 

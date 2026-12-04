@@ -137,9 +137,12 @@ fn generate(kind: ItemKind, args: TokenStream2, item: &Item) -> TokenStream2 {
     match (kind, item) {
         (ItemKind::Object, Item::Struct(item)) => {
             let ident = &item.ident;
+            // A parameter borrows an object as `&Object`.
+            let lent = ffi_type(quote!(&#ident), true);
             let ffi_type = ffi_type(ident, true);
             quote! {
                 #ffi_type
+                #lent
                 const _: () = crate::vocab::assert_object::<#ident>();
             }
         }

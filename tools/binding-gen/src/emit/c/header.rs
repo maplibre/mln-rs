@@ -12,7 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use mln_ffi_model::index::Index as Model;
-use mln_ffi_model::schema::{Constant, Doc, ErrorDoc, Field, Function, Module, Prim, TypeDef, TypeKind, TypeRef};
+use mln_ffi_model::schema::{
+    Constant, Doc, ErrorDoc, Field, Function, Module, Param, Pass, Prim, TypeDef, TypeKind, TypeRef,
+};
 
 use super::lower::{self, CType, Member, Place, Returns, Signature};
 use super::{reflow, status, text};
@@ -139,7 +141,7 @@ impl Header<'_> {
             Prim::U8 | Prim::U16 | Prim::U32 | Prim::Usize => "u",
             _ => "",
         };
-        self.doc(&constant.doc, &[], &[], "");
+        self.doc(&constant.doc, "");
         let _ = writeln!(self.body, "#define {} {}{suffix}\n", constant.c, constant.value);
     }
 
@@ -152,7 +154,7 @@ impl Header<'_> {
                     .iter()
                     .map(|value| (&value.doc, format!("{} = {}", value.c, value.value)))
                     .collect::<Vec<_>>();
-                self.doc(&def.doc, &[], &[], "");
+                self.doc(&def.doc, "");
                 self.enumeration(name, &constants);
             }
             TypeKind::Flags { of, offset, constants } => {
@@ -179,14 +181,14 @@ impl Header<'_> {
                 }
                 let flag_type = c_name(def.c.flag.as_ref(), def, "bit enum")?;
                 let summary = format!("A bit of {name}: one {}.", of_def.c.name);
-                self.doc(&Doc { summary, ..Doc::default() }, &[], &[], "");
+                self.doc(&Doc { summary, ..Doc::default() }, "");
                 self.enumeration(flag_type, &items);
-                self.doc(&def.doc, &[], &[], "");
+                self.doc(&def.doc, "");
                 let _ = writeln!(self.body, "typedef uint32_t {name};\n");
             }
             TypeKind::Record { sized, fields } => {
                 let members = lower::record_members(self.model, *sized, fields)?;
-                self.doc(&def.doc, &[], &[], "");
+                self.doc(&def.doc, "");
                 self.structure(name, &members, fields)?;
             }
             TypeKind::Options { fields } => {
@@ -203,17 +205,17 @@ impl Header<'_> {
                     let field_type = c_name(def.c.field.as_ref(), def, "mask bit enum")?;
                     let fields_type = c_name(def.c.fields.as_ref(), def, "mask")?;
                     let summary = format!("The fields that {name} sets.");
-                    self.doc(&Doc { summary, ..Doc::default() }, &[], &[], "");
+                    self.doc(&Doc { summary, ..Doc::default() }, "");
                     self.enumeration(field_type, &constants);
                     let summary = format!("A set of {field_type} bits.");
-                    self.doc(&Doc { summary, ..Doc::default() }, &[], &[], "");
+                    self.doc(&Doc { summary, ..Doc::default() }, "");
                     let _ = writeln!(self.body, "typedef uint32_t {fields_type};\n");
                     members.push(Member { name: "fields".to_owned(), ty: CType::named(fields_type) });
                 }
                 for field in fields {
                     members.extend(lower::field_members(self.model, field)?);
                 }
-                self.doc(&def.doc, &[], &[], "");
+                self.doc(&def.doc, "");
                 self.structure(name, &members, fields)?;
             }
             TypeKind::Union { variants, .. } => {
@@ -224,7 +226,7 @@ impl Header<'_> {
                 let kind = c_name(def.c.kind.as_ref(), def, "kind enum")?;
                 let data = c_name(def.c.data.as_ref(), def, "data union")?;
                 let summary = format!("The kind of a {name}.");
-                self.doc(&Doc { summary, ..Doc::default() }, &[], &[], "");
+                self.doc(&Doc { summary, ..Doc::default() }, "");
                 self.enumeration(kind, &kinds);
                 let mut members = Vec::new();
                 for variant in variants {
@@ -234,28 +236,35 @@ impl Header<'_> {
                     });
                 }
                 let summary = format!("The data of a {name}, which its kind selects.");
-                self.doc(&Doc { summary, ..Doc::default() }, &[], &[], "");
+                self.doc(&Doc { summary, ..Doc::default() }, "");
                 self.aggregate("union", data, &members, &[]);
                 let members = [
                     Member { name: "size".to_owned(), ty: lower::size() },
                     Member { name: "kind".to_owned(), ty: CType::named(kind) },
                     Member { name: "data".to_owned(), ty: CType::named(data) },
                 ];
-                self.doc(&def.doc, &[], &[], "");
+                self.doc(&def.doc, "");
                 self.aggregate("struct", name, &members, &[]);
             }
             TypeKind::Newtype { inner } => {
                 let inner = lower::value(self.model, inner, Place::Field)?;
-                self.doc(&def.doc, &[], &[], "");
+                self.doc(&def.doc, "");
                 let _ = writeln!(self.body, "typedef {};\n", inner.declare(name));
             }
             TypeKind::Callback { params, returns, .. } => {
+                let lifetimes: Vec<String> = lent(params)
+                    .map(|(names, several)| {
+                        let verb = if several { "stay" } else { "stays" };
+                        format!("{names} {verb} valid until the callback returns.")
+                    })
+                    .into_iter()
+                    .collect();
                 let params = lower::callback_params(self.model, params)?;
                 let returns = match returns {
                     Some(returns) => lower::value(self.model, returns, Place::Field)?.c(),
                     None => "void".to_owned(),
                 };
-                self.doc(&def.doc, &[], &[], "");
+                self.doc_with(&def.doc, &[], &[], &lifetimes, "");
                 let params = self.declare_all(&params);
                 let declaration = call_like(&format!("typedef {returns} (*{name})"), &params, ";");
                 let _ = writeln!(self.body, "{declaration}\n");
@@ -265,7 +274,7 @@ impl Header<'_> {
                     return Err(format!("`{}` registers `{callback}`, which is no callback", def.id));
                 };
                 let members = lower::registration_members(self.model, callback, synchronous, fields)?;
-                self.doc(&def.doc, &[], &[], "");
+                self.doc(&def.doc, "");
                 self.structure(name, &members, fields)?;
             }
         }
@@ -274,15 +283,14 @@ impl Header<'_> {
 
     fn function(&mut self, function: &Function) -> Result<(), String> {
         let signature = lower::signature(self.model, function)?;
-        let mut doc = function.doc.clone();
-        if let Some(word) = lower::returned_text(function) {
-            let lifetimes = doc.sections.lifetimes.get_or_insert_default();
-            if !lifetimes.is_empty() {
-                lifetimes.push_str("\n\n");
-            }
-            lifetimes.push_str(&lower::returned_text_lifetimes(word));
+        let mut lifetimes = Vec::new();
+        if let Some((names, _)) = lent(&function.params) {
+            lifetimes.push(format!("The library uses {names} only until the function returns."));
         }
-        self.doc(&doc, &function.errors, &function.completion_errors, "");
+        if let Some(word) = lower::returned_text(function) {
+            lifetimes.push(lower::returned_text_lifetimes(word));
+        }
+        self.doc_with(&function.doc, &function.errors, &function.completion_errors, &lifetimes, "");
         self.declare_function(&function.c, &signature);
         Ok(())
     }
@@ -290,7 +298,7 @@ impl Header<'_> {
     fn single_phase_release(&mut self, owner: &TypeDef) -> Result<(), String> {
         let summary = format!("Releases a {}.", owner.c.name);
         let release = c_name(owner.c.release.as_ref(), owner, "release")?;
-        self.doc(&Doc { summary, ..Doc::default() }, &[], &[], "");
+        self.doc(&Doc { summary, ..Doc::default() }, "");
         self.declare_function(release, &lower::single_phase_release(owner)?);
         Ok(())
     }
@@ -333,7 +341,7 @@ impl Header<'_> {
     fn enumeration(&mut self, name: &str, constants: &[(&Doc, String)]) {
         let _ = writeln!(self.body, "typedef enum {name} : uint32_t {{");
         for (doc, constant) in constants {
-            self.doc(doc, &[], &[], "  ");
+            self.doc(doc, "  ");
             let _ = writeln!(self.body, "{},", wrap_terms(&format!("  {constant}")));
         }
         let _ = writeln!(self.body, "}} {name};\n");
@@ -358,7 +366,7 @@ impl Header<'_> {
         let _ = writeln!(self.body, "typedef {keyword} {name} {{");
         for (index, member) in members.iter().enumerate() {
             if let Some(Some(doc)) = docs.get(index) {
-                self.doc(doc, &[], &[], "  ");
+                self.doc(doc, "  ");
             }
             self.note(&member.ty);
             let _ = writeln!(self.body, "  {};", member.ty.declare(&member.name));
@@ -366,9 +374,23 @@ impl Header<'_> {
         let _ = writeln!(self.body, "}} {name};\n");
     }
 
+    /// A doc comment at `indent`: the summary and the body. An empty doc
+    /// writes nothing.
+    fn doc(&mut self, doc: &Doc, indent: &str) {
+        self.doc_with(doc, &[], &[], &[], indent);
+    }
+
     /// A doc comment at `indent`: the summary, the body, and the sections in
-    /// their order. An empty doc writes nothing.
-    fn doc(&mut self, doc: &Doc, errors: &[ErrorDoc], completion_errors: &[ErrorDoc], indent: &str) {
+    /// their order, with the paragraphs `lifetimes` last. An empty doc
+    /// writes nothing.
+    fn doc_with(
+        &mut self,
+        doc: &Doc,
+        errors: &[ErrorDoc],
+        completion_errors: &[ErrorDoc],
+        lifetimes: &[String],
+        indent: &str,
+    ) {
         let width = WIDTH - indent.len() - 3;
         let mut paragraphs = Vec::new();
         for part in [&doc.summary, &doc.body] {
@@ -400,8 +422,8 @@ impl Header<'_> {
         if !completion_errors.is_empty() {
             section("Completes with", &bullets(completion_errors));
         }
-        if let Some(lifetimes) = &doc.sections.lifetimes {
-            section("Lifetimes", &text(self.model, lifetimes));
+        if !lifetimes.is_empty() {
+            section("Lifetimes", &lifetimes.join("\n\n"));
         }
         match paragraphs.as_slice() {
             [] => {}
@@ -488,6 +510,16 @@ impl Header<'_> {
         includes.extend(others.into_iter().map(|module| format!("{module}.h")));
         includes
     }
+}
+
+/// The lent parameters among `params`, as a list of their names in code
+/// spans, and whether there are several, or `None` when none is lent.
+fn lent(params: &[Param]) -> Option<(String, bool)> {
+    let names: Vec<String> =
+        params.iter().filter(|param| param.pass == Pass::Lent).map(|param| format!("`{}`", param.name)).collect();
+    let (last, others) = names.split_last()?;
+    let list = if others.is_empty() { last.clone() } else { format!("{} and {last}", others.join(", ")) };
+    Some((list, !others.is_empty()))
 }
 
 /// `prefix(params)suffix` on one line when it fits, and otherwise with the
