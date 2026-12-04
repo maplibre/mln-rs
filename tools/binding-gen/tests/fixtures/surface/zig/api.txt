@@ -28,6 +28,7 @@ pub fn Strided(comptime T: type) type {
         item_size: usize = 0,
         len: usize = 0,
         pub fn fromList(raw: anytype) Self;
+        pub fn fromItems(raw: anytype, count: usize) Self;
         pub fn at(self: Self, index: usize) T;
     };
 }
@@ -176,6 +177,7 @@ pub const Runtime = struct {
     pub fn take(self: Runtime, registry: ?Registry, diagnostic: ?*Diagnostic) Error!void;
     pub fn setRequestFilter(self: Runtime, allocator: Allocator, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setRequestCallback(self: Runtime, questioner: RequestQuestioner, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setEventHandler(self: Runtime, handler: RuntimeEventHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn clearEventHandler(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setCacheLimit(self: Runtime, bytes: u64, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn findRegion(self: Runtime, name: []const u8, completion: Completion(?Region), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
@@ -244,6 +246,17 @@ pub const RuntimeEvent = struct {
     pub fn toC(self: RuntimeEvent) c.mln_runtime_event;
     pub fn fromC(raw: c.mln_runtime_event) RuntimeEvent;
 };
+pub const RuntimeEventCallback = struct {
+    context: ?*anyopaque,
+    events: *const fn (context: ?*anyopaque, events: support.Strided(RuntimeEvent)) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime events: fn (@TypeOf(context), support.Strided(RuntimeEvent)) void, comptime deinit: ?fn (@TypeOf(context)) void) RuntimeEventCallback;
+};
+pub const RuntimeEventHandler = struct {
+    callback: RuntimeEventCallback,
+    queue: ?DeliveryQueue = null,
+    pub fn intoC(self: RuntimeEventHandler) Allocator.Error!c.mln_runtime_event_handler;
+};
 pub const runtime = struct {
     pub fn reset() void;
 };
@@ -305,11 +318,8 @@ pub const values = struct {
 // header_sourcing: `header_source` is left out: the Zig emitter doesn't answer a synchronous callback with a list yet
 // prefetch_options: no C form for a `priority_picking` in a field
 // region_batch: the Zig emitter decodes no list of Ref("region")
-// runtime_event_callback: no C form for List(Ref("runtime_event")) in a callback's parameter
-// runtime_event_handler: `runtime_event_callback` is left out: no C form for List(Ref("runtime_event")) in a callback's parameter
 // watch_options: the Zig emitter doesn't pass a wake yet
 // runtime.get_last_batch: `region_batch` is left out: the Zig emitter decodes no list of Ref("region")
 // runtime.prefetch: `prefetch_options` is left out: no C form for a `priority_picking` in a field
-// runtime.set_event_handler: `runtime_event_handler` is left out: `runtime_event_callback` is left out: no C form for List(Ref("runtime_event")) in a callback's parameter
 // runtime.set_header_source: `header_sourcing` is left out: `header_source` is left out: the Zig emitter doesn't answer a synchronous callback with a list yet
 // runtime.watch: `watch_options` is left out: the Zig emitter doesn't pass a wake yet

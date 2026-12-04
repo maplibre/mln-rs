@@ -26,3 +26,22 @@ fn referenceAll(comptime T: type) void {
 test "every declaration of the fixture binding compiles" {
     referenceAll(mln);
 }
+
+/// The type of the list that a callback of type `Callback` takes as its
+/// method's last parameter.
+fn ListOf(comptime Callback: type, comptime method: []const u8) type {
+    const function = @typeInfo(@typeInfo(@FieldType(Callback, method)).pointer.child).@"fn";
+    return function.param_types[function.param_types.len - 1].?;
+}
+
+test "a callback that takes a list of records compiles" {
+    const Events = ListOf(mln.RuntimeEventCallback, "events");
+    const Count = struct {
+        fn events(count: *usize, list: Events) void {
+            for (0..list.len) |index| count.* += list.at(index).message.len;
+        }
+    };
+    var count: usize = 0;
+    const callback = mln.RuntimeEventCallback.init(&count, Count.events, null);
+    _ = &callback;
+}

@@ -10,7 +10,7 @@ use core::ptr::{null, null_mut};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use mln_binding_fixture::api::runtime::{Region, Runtime};
+use mln_binding_fixture::api::runtime::{Region, Runtime, RuntimeEvent};
 use mln_binding_fixture::testing;
 use mln_binding_fixture::generated::types::*;
 use parking_lot::Mutex;
@@ -82,6 +82,11 @@ unsafe extern "C" {
     fn mln_delivery_queue_create(
         options: *const mln_delivery_queue_options,
         out: *mut mln_delivery_queue,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
+    fn mln_runtime_set_event_handler(
+        runtime: mln_runtime,
+        handler: *const mln_runtime_event_handler,
         d: *mut mln_diagnostic,
     ) -> mln_status;
     fn mln_delivery_queue_dispatch(queue: mln_delivery_queue, d: *mut mln_diagnostic) -> mln_status;
@@ -330,6 +335,45 @@ fn an_object_that_a_callback_gives_is_the_hosts_and_an_undelivered_one_drops() {
         // SAFETY: valid arguments.
         assert_eq!(unsafe { mln_runtime_dispose(handle, null_mut()) }, MLN_STATUS_OK);
     }
+}
+
+#[test]
+fn a_callbacks_list_of_records_lives_until_its_queued_call_returns() {
+    unsafe extern "C" fn events(user_data: *mut c_void, events: *const mln_runtime_event, count: usize) {
+        // SAFETY: the test's batches, and `count` events valid until the callback returns.
+        let (batches, events) = unsafe {
+            (
+                &*user_data.cast::<Mutex<Vec<Vec<(i64, String)>>>>(),
+                if count == 0 { &[][..] } else { core::slice::from_raw_parts(events, count) },
+            )
+        };
+        // SAFETY: each event's message is valid until the callback returns.
+        let batch = events.iter().map(|event| (event.region, unsafe { text(event.message) })).collect();
+        batches.lock().push(batch);
+    }
+
+    let (handle, runtime) = runtime();
+    let batches: Mutex<Vec<Vec<(i64, String)>>> = Mutex::new(Vec::new());
+    let queue = queue();
+    let handler = mln_runtime_event_handler {
+        size: size_of::<mln_runtime_event_handler>() as u32,
+        callback: Some(events),
+        user_data: core::ptr::from_ref(&batches).cast_mut().cast(),
+        release_user_data: None,
+        queue,
+    };
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_set_event_handler(handle, &raw const handler, null_mut()) }, MLN_STATUS_OK);
+    let event = |region, message: &str| RuntimeEvent { region, message: message.to_owned() };
+    runtime.send_events(&[event(1, "loaded"), event(2, "")]);
+    runtime.send_events(&[]);
+    // SAFETY: valid arguments; the calls run after the events they copied are gone.
+    assert_eq!(unsafe { mln_delivery_queue_dispatch(queue, null_mut()) }, MLN_STATUS_OK);
+    assert_eq!(*batches.lock(), [vec![(1, "loaded".to_owned()), (2, String::new())], vec![]]);
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_dispose(handle, null_mut()) }, MLN_STATUS_OK);
+    // SAFETY: the test's queue.
+    unsafe { mln_delivery_queue_release(queue) };
 }
 
 #[test]

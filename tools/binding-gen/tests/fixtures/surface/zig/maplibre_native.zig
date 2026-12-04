@@ -456,6 +456,18 @@ pub const Runtime = struct {
         try support.call(c.mln_runtime_set_request_callback, .{ self.handle, &raw_questioner }, diagnostic);
     }
 
+    /// Sends the runtime's events to a handler.
+    ///
+    /// Errors:
+    /// - `error.InvalidState` when `handler`'s queue was released.
+    ///
+    /// C: `mln_runtime_set_event_handler`
+    pub fn setEventHandler(self: Runtime, handler: RuntimeEventHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        const raw_handler = try handler.intoC();
+        errdefer support.releaseUserData(raw_handler.user_data);
+        try support.call(c.mln_runtime_set_event_handler, .{ self.handle, &raw_handler }, diagnostic);
+    }
+
     /// Stops sending the runtime's events.
     ///
     /// `completion` may be null when the caller doesn't need the result.
@@ -869,6 +881,73 @@ pub const RuntimeEvent = struct {
             .region = raw.region,
             .message = support.slice(raw.message),
         };
+    }
+};
+
+/// Receives a runtime's events, each batch in the order they happened.
+///
+/// `events` is valid only until the callback returns.
+///
+/// C: `mln_runtime_event_callback`
+pub const RuntimeEventCallback = struct {
+    context: ?*anyopaque,
+    events: *const fn (context: ?*anyopaque, events: support.Strided(RuntimeEvent)) void,
+    /// Runs once, after the library's last call, or when the function that
+    /// takes the callback fails.
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+
+    /// The callback that calls `events` with `context` and, once last,
+    /// `deinit(context)`.
+    pub fn init(
+        context: anytype,
+        comptime events: fn (@TypeOf(context), support.Strided(RuntimeEvent)) void,
+        comptime deinit: ?fn (@TypeOf(context)) void,
+    ) RuntimeEventCallback {
+        const Context = @TypeOf(context);
+        const Erased = struct {
+            fn erasedCall(ptr: ?*anyopaque, events_arg: support.Strided(RuntimeEvent)) void {
+                return events(support.unerase(Context, ptr), events_arg);
+            }
+
+            fn erasedDeinit(ptr: ?*anyopaque) void {
+                if (deinit) |function| function(support.unerase(Context, ptr));
+            }
+        };
+        return .{
+            .context = support.erase(context),
+            .events = Erased.erasedCall,
+            .deinit = if (deinit == null) null else Erased.erasedDeinit,
+        };
+    }
+
+    fn trampoline(user_data: ?*anyopaque, events: [*c]const c.mln_runtime_event, event_count: usize) callconv(.c) void {
+        const self = support.callback(RuntimeEventCallback, user_data);
+        self.events(self.context, support.Strided(RuntimeEvent).fromItems(events, event_count));
+    }
+};
+
+/// A runtime's event handler, for `Runtime.setEventHandler()`.
+///
+/// C: `mln_runtime_event_handler`
+pub const RuntimeEventHandler = struct {
+    /// The callback that the library calls.
+    callback: RuntimeEventCallback,
+    /// The queue whose dispatch runs the callback and its `deinit`, or null to
+    /// run them on the library's threads.
+    queue: ?DeliveryQueue = null,
+
+    /// Moves the registration into a C registration for a call. Its user data,
+    /// in memory of `std.heap.c_allocator`'s, owns the callback from then on:
+    /// the C API releases it, or the caller with `support.releaseUserData`
+    /// when the function that takes it fails.
+    pub fn intoC(self: RuntimeEventHandler) Allocator.Error!c.mln_runtime_event_handler {
+        var raw = std.mem.zeroes(c.mln_runtime_event_handler);
+        raw.size = @sizeOf(c.mln_runtime_event_handler);
+        raw.callback = RuntimeEventCallback.trampoline;
+        raw.user_data = try support.userData(self.callback);
+        raw.release_user_data = support.releaseUserData;
+        raw.queue = DeliveryQueue.handleOf(self.queue);
+        return raw;
     }
 };
 

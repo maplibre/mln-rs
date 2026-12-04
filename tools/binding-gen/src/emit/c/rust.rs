@@ -1067,9 +1067,16 @@ impl<'a> Generator<'a> {
     }
 
     /// The closure that encodes each item of a list of `item` into the
-    /// memory it's given, for `Memory::list` and `Lending`.
+    /// memory it's given, for `Memory::list` and `Lending`, or the encoder
+    /// itself when the closure would only call it.
     fn item_encoder(&mut self, item: &TypeRef, name: &str) -> Result<TokenStream, String> {
         let encoded = self.encode_field(item, &quote!(value), name)?;
+        if let TypeRef::Ref(id) = item {
+            let encode = format_ident!("encode_{id}");
+            if encoded.to_string() == quote!(#encode(value, memory)).to_string() {
+                return Ok(quote!(#encode));
+            }
+        }
         let memory = if c_abi::holds_memory(self.model, item) { quote!(memory) } else { quote!(_) };
         Ok(quote!(|value, #memory| #encoded))
     }
@@ -2601,6 +2608,18 @@ impl<'a> Generator<'a> {
                     }
                     _ => Err(format!("`{callback}`: the C emitter doesn't pass a `{id}` to a callback yet")),
                 }
+            }
+            // The items and their count, in memory that the closure that
+            // calls the host holds.
+            TypeRef::List(item) => {
+                let item_type = self.rust_type(item)?;
+                let lent = self.krate("lend", "LentList");
+                let encode = self.item_encoder(item, callback)?;
+                Ok((
+                    quote!(&[#item_type]),
+                    Some(quote!(let #name = #lent::new(#name.to_vec(), #encode);)),
+                    quote!(#name.items(), #name.count()),
+                ))
             }
             // Text's none is empty text, and another value's a null pointer
             // to it, which the closure that calls the host holds.

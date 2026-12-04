@@ -257,6 +257,25 @@ typedef struct mln_runtime_event {
   mln_buffer_view message;
 } mln_runtime_event;
 
+/**
+ * Receives a runtime's events, each batch in the order they happened.
+ *
+ * Lifetimes:
+ * `events` stays valid until the callback returns.
+ */
+typedef void (*mln_runtime_event_callback)(
+  void* user_data, const mln_runtime_event* events, size_t event_count
+);
+
+/** A runtime's event handler, for mln_runtime_set_event_handler(). */
+typedef struct mln_runtime_event_handler {
+  uint32_t size;
+  mln_runtime_event_callback callback;
+  void* user_data;
+  mln_user_data_release release_user_data;
+  mln_delivery_queue queue;
+} mln_runtime_event_handler;
+
 /** Creates a runtime. */
 MLN_API mln_status mln_runtime_new(
   const mln_runtime_options* options, mln_runtime* out_runtime,
@@ -420,6 +439,12 @@ MLN_API mln_status mln_runtime_set_request_callback(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
+/** Sends the runtime's events to a handler. */
+MLN_API mln_status mln_runtime_set_event_handler(
+  mln_runtime runtime, const mln_runtime_event_handler* handler,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
 /**
  * Stops sending the runtime's events.
  *
@@ -570,14 +595,8 @@ MLN_API void mln_request_question_release(
 /*
  * Left out, with no C form yet:
  * - mln_prefetch_options: no C form for a `priority_picking` in a field
- * - mln_runtime_event_callback: no C form for List(Ref("runtime_event")) in a
- *   callback's parameter
- * - mln_runtime_event_handler: names `runtime_event_callback`, which is left
- *   out
  * - mln_runtime_prefetch(): `mln_prefetch_options.picker`: an optional
  *   Ref("priority_picking") without a bit has no C form
- * - mln_runtime_set_event_handler(): no C form for List(Ref("runtime_event"))
- *   in a callback's parameter
  */
 
 #ifdef __cplusplus

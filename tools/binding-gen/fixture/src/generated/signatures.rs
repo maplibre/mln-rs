@@ -132,6 +132,11 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::exports::runtime::mln_runtime_set_cache_limit;
 const _: unsafe extern "C" fn(
     mln_runtime,
+    *const mln_runtime_event_handler,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::runtime::mln_runtime_set_event_handler;
+const _: unsafe extern "C" fn(
+    mln_runtime,
     *const mln_header_sourcing,
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::runtime::mln_runtime_set_header_source;

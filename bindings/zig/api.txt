@@ -28,6 +28,7 @@ pub fn Strided(comptime T: type) type {
         item_size: usize = 0,
         len: usize = 0,
         pub fn fromList(raw: anytype) Self;
+        pub fn fromItems(raw: anytype, count: usize) Self;
         pub fn at(self: Self, index: usize) T;
     };
 }

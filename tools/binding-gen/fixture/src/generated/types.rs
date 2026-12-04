@@ -465,6 +465,27 @@ pub struct mln_runtime_event {
     pub region: i64,
     pub message: mln_buffer_view,
 }
+/** Receives a runtime's events, each batch in the order they happened.
+
+ Lifetimes:
+ `events` stays valid until the callback returns.*/
+pub type mln_runtime_event_callback = ::core::option::Option<
+    unsafe extern "C" fn(
+        user_data: *mut ::core::ffi::c_void,
+        events: *const mln_runtime_event,
+        event_count: usize,
+    ),
+>;
+/// A runtime's event handler, for mln_runtime_set_event_handler().
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_runtime_event_handler {
+    pub size: u32,
+    pub callback: mln_runtime_event_callback,
+    pub user_data: *mut ::core::ffi::c_void,
+    pub release_user_data: mln_user_data_release,
+    pub queue: mln_delivery_queue,
+}
 /// A point on the map.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

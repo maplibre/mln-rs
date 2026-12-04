@@ -8,8 +8,9 @@ use std::sync::Arc;
 use mln_ffi_runtime::api::runtime::{
     self, CacheView, HeaderRules, HeaderSource, HeaderSourcing, Region, RegionBatch,
     Registry, RequestCallback, RequestFilter, RequestHandler, RequestHeader,
-    RequestQuestion, RequestQuestioner, RequestRules, Runtime, RuntimeInfo,
-    RuntimeOptions, WatchOptions, ZoomLevels,
+    RequestQuestion, RequestQuestioner, RequestRules, Runtime, RuntimeEvent,
+    RuntimeEventCallback, RuntimeEventHandler, RuntimeInfo, RuntimeOptions, WatchOptions,
+    ZoomLevels,
 };
 
 use crate::abi::{self, Fields};
@@ -24,12 +25,12 @@ use crate::generated::types::{
     mln_cache_view, mln_completion, mln_diagnostic, mln_header_source_response,
     mln_header_sourcing, mln_region, mln_region_batch, mln_region_list, mln_registry,
     mln_request_handler, mln_request_header, mln_request_question,
-    mln_request_questioner, mln_runtime, mln_runtime_info, mln_runtime_option_fields,
-    mln_runtime_options, mln_status, mln_watch_option_fields, mln_watch_options,
-    mln_zoom_levels,
+    mln_request_questioner, mln_runtime, mln_runtime_event, mln_runtime_event_handler,
+    mln_runtime_info, mln_runtime_option_fields, mln_runtime_options, mln_status,
+    mln_watch_option_fields, mln_watch_options, mln_zoom_levels,
 };
 use crate::handles;
-use crate::lend::{self, Memory};
+use crate::lend::{self, LentList, Memory};
 
 /// The bits of `mln_runtime_option_fields` that name a field.
 const KNOWN_RUNTIME_OPTION_FIELDS: mln_runtime_option_fields = MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE;
@@ -311,6 +312,54 @@ unsafe fn read_request_questioner(
     Ok((questioner, registration))
 }
 
+/// A host's `mln_runtime_event_callback`, with its user data and queue.
+struct CRuntimeEventCallback {
+    callback: unsafe extern "C" fn(*mut c_void, *const mln_runtime_event, usize),
+    registration: Arc<Registration>,
+}
+
+impl RuntimeEventCallback for CRuntimeEventCallback {
+    fn events(&self, events: &[RuntimeEvent]) {
+        let registration = &self.registration;
+        let callback = self.callback;
+        let events = LentList::new(events.to_vec(), encode_runtime_event);
+        // A call that the registration's released queue refuses is dropped.
+        let _ = registration
+            .deliver(move |user_data| {
+                // SAFETY: the host's callback, with its user data, and arguments that live until it
+                // returns.
+                unsafe {
+                    callback(user_data.get(), events.items(), events.count());
+                }
+            });
+    }
+}
+
+/// Reads a caller's `mln_runtime_event_handler`, and the registration of its user data, which stays
+/// the caller's until the call that takes it accepts it.
+///
+/// # Safety
+///
+/// `handler` is null or points to a readable `mln_runtime_event_handler` of the size it declares.
+unsafe fn read_runtime_event_handler(
+    handler: *const mln_runtime_event_handler,
+) -> Result<(RuntimeEventHandler, Arc<Registration>), Error> {
+    // SAFETY: the caller's contract.
+    let handler = unsafe { abi::read_sized(handler) }?;
+    let Some(callback) = handler.callback else {
+        return Err(Error::invalid_argument("runtime event handler requires a callback"));
+    };
+    let registration = Arc::new(
+        Registration::new(handler.user_data, handler.release_user_data, handler.queue)?,
+    );
+    let callback = Box::new(CRuntimeEventCallback {
+        callback,
+        registration: Arc::clone(&registration),
+    });
+    let handler = RuntimeEventHandler { callback };
+    Ok((handler, registration))
+}
+
 /// Reads a caller's `mln_runtime_options`, where null means the defaults.
 ///
 /// # Safety
@@ -496,6 +545,14 @@ fn encode_zoom_levels(value: ZoomLevels) -> mln_zoom_levels {
     mln_zoom_levels {
         levels,
         level_count,
+    }
+}
+
+/// Encodes a `mln_runtime_event` for the caller, copying what it points to into `memory`.
+fn encode_runtime_event(value: RuntimeEvent, memory: &mut Memory) -> mln_runtime_event {
+    mln_runtime_event {
+        region: value.region,
+        message: memory.text(&value.message),
     }
 }
 
@@ -947,6 +1004,34 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_request_callback(
         // before it returns.
         registration.accept();
         let result = runtime.set_request_callback(questioner);
+        if result.is_err() {
+            // A call that fails leaves the user data with the caller.
+            registration.revoke();
+        }
+        result?;
+        Ok(())
+    })
+}
+
+/// Sends the runtime's events to a handler.
+///
+/// # Safety
+///
+/// `handler` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_set_event_handler(
+    runtime: mln_runtime,
+    handler: *const mln_runtime_event_handler,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let (handler, registration) = unsafe { read_runtime_event_handler(handler) }?;
+        // The library owns the user data from before the call, which may drop the registration
+        // before it returns.
+        registration.accept();
+        let result = runtime.set_event_handler(handler);
         if result.is_err() {
             // A call that fails leaves the user data with the caller.
             registration.revoke();

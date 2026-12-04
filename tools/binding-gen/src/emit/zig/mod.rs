@@ -27,6 +27,7 @@
 //! | list of a fixed capacity | `support.Fixed(T, capacity)` |
 //! | returned text | `[]u8` that the caller frees |
 //! | returned list | `support.Strided(T)`, or the caller's `[]T` as long as a parameter |
+//! | callback's list | `support.Strided(T)` of the library's items, or `[]const T` of a `T` whose Zig form is its C one |
 //! | completion | a `Completion(T)` parameter, `T` its value or `void`; a command's `?Completion(T)` |
 //! | started object | the object, with a `Completion(void)` of its readiness |
 //!
@@ -1073,14 +1074,35 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let mut zig_params = Vec::new();
         let mut types = Vec::new();
         let mut forwarded = Vec::new();
+        let mut erased_params = Vec::new();
         let mut converted = Vec::new();
         for param in params {
             let ident = names::ident(&param.name);
-            let ty = self.zig_type(&param.ty)?;
+            let (ty, value) = match &param.ty {
+                // A list is its items and their count, which a list of
+                // values that decode the library's reads as it's read.
+                TypeRef::List(item_ty) => {
+                    let count = param.c_count.as_deref().ok_or_else(|| format!("`{}` has no C count", param.name))?;
+                    let count = names::ident(count);
+                    let item = self.zig_type(item_ty)?;
+                    if self.same_layout(item_ty)? {
+                        (format!("[]const {item}"), format!("support.items({item}, {ident}, {count})"))
+                    } else {
+                        let ty = format!("support.Strided({item})");
+                        let value = format!("{ty}.fromItems({ident}, {count})");
+                        (ty, value)
+                    }
+                }
+                ty => (self.zig_type(ty)?, self.callback_value(ty, &ident)?),
+            };
+            // The erased call's parameter can't take the name of the
+            // function that it calls.
+            let erased = if ident == method_ident { format!("{ident}_arg") } else { ident.clone() };
             zig_params.push(format!("{ident}: {ty}"));
+            erased_params.push(format!("{erased}: {ty}"));
             types.push(ty);
-            forwarded.push(ident.clone());
-            converted.push(self.callback_value(&param.ty, &ident)?);
+            forwarded.push(erased);
+            converted.push(value);
         }
         let lent: Vec<String> =
             params.iter().filter(|param| param.pass == Pass::Lent).map(|param| format!("`{}`", param.name)).collect();
@@ -1125,7 +1147,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
             typed.join(", "),
             {
                 let mut all = vec!["ptr: ?*anyopaque".to_owned()];
-                all.extend(zig_params.iter().cloned());
+                all.extend(erased_params.iter().cloned());
                 all.join(", ")
             },
             call_args.join(", "),

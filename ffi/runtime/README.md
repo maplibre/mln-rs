@@ -152,12 +152,14 @@ own terms:
   tears nothing down. A method that consumes its receiver has no receiver to
   lend its result from (below), so it returns no value that lends memory. A
   callback lends its text, lists, bytes and `&Object`s, which stay valid until
-  it returns, and gives records by value. An object that a callback takes by
-  value, such as a question that the host answers, becomes the host's own: a new
-  handle in C, which the host releases, and the host's object in Python.
-  Dropping it gives the object's default answer, so the object's doc says what
-  that is. An object inside a record that a callback passes is lent, as a C
-  callback finds the host's handle of an object, or lends one until it returns.
+  it returns, and gives records by value. C passes a callback's list as a
+  pointer to its items and their count, so its items can't be sized records,
+  whose size a newer library can grow. An object that a callback takes by value,
+  such as a question that the host answers, becomes the host's own: a new handle
+  in C, which the host releases, and the host's object in Python. Dropping it
+  gives the object's default answer, so the object's doc says what that is. An
+  object inside a record that a callback passes is lent, as a C callback finds
+  the host's handle of an object, or lends one until it returns.
 - `Option` holds a primitive, an enum, flags, a record, a union, an object, text
   or JSON, as a parameter, a result or a callback's parameter. An empty list is
   a list's none, so `Option<Vec<_>>` is an error. In C, an object's none is the
@@ -171,10 +173,10 @@ own terms:
 - C passes a record that has no size by value, and a sized record, options, a
   union and a registration by pointer. A record of plain values, such as
   numbers, enums and flags, derives `Copy`, as the bindings that encode it read
-  it by value. Options with `unsized` have no size of
-  their own, so they cross only inside what holds them, as a field or a union's
-  payload. A union is sized when it can grow; its kind enum selects the member
-  of its data, which a variant without a payload leaves out.
+  it by value. Options with `unsized` have no size of their own, so they cross
+  only inside what holds them, as a field or a union's payload. A union is sized
+  when it can grow; its kind enum selects the member of its data, which a
+  variant without a payload leaves out.
 - A result of a primitive, enum, flags or newtype goes to C's `T* out_<word>`.
   An infallible free function of no parameters returns it directly.
 - Bytes are `Vec<u8>`, or `&[u8]` in a parameter. C passes them as a pointer and
@@ -182,10 +184,10 @@ own terms:
 - A method's result that holds text, bytes or lists lends them: in C, what
   `out_<word>` points to stays valid until the calling thread's next call of the
   same function on the same handle, or until the handle is released, and Zig
-  borrows it as long. Calls on other threads leave it alone.
-  A free function has no receiver to lend from, so it returns such a value only
-  as text itself, which C writes to the caller's buffer. Python and other
-  managed bindings copy every value into their own.
+  borrows it as long. Calls on other threads leave it alone. A free function has
+  no receiver to lend from, so it returns such a value only as text itself,
+  which C writes to the caller's buffer. Python and other managed bindings copy
+  every value into their own.
 - A returned `Vec` of records is a view in C, `mln_<item>_list`, of its size,
   its items' stride `item_size`, its items and their count, lent as above. Every
   list that the library lends of sized records carries its stride, which a newer

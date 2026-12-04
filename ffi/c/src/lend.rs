@@ -92,6 +92,50 @@ pub(crate) fn encode<T>(encode: impl FnOnce(&mut Memory) -> T) -> (T, Memory) {
     (value, memory)
 }
 
+/// A list that the library lends a callback, with the memory that its items
+/// point to: valid while the `LentList` is, however it moves.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the generated callbacks that take a list call it, as the surface's callbacks migrate"
+    )
+)]
+pub(crate) struct LentList<T> {
+    items: *const T,
+    count: usize,
+    _memory: Memory,
+}
+
+// SAFETY: as for `Memory`, which owns the items and what they point to.
+unsafe impl<T> Send for LentList<T> {}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the generated callbacks that take a list call it, as the surface's callbacks migrate"
+    )
+)]
+impl<T: 'static> LentList<T> {
+    /// The items that `encode` turns `values` into, as [`Memory::list`].
+    pub(crate) fn new<V>(values: Vec<V>, encode: impl FnMut(V, &mut Memory) -> T) -> Self {
+        let mut memory = Memory::default();
+        let (items, count) = memory.list(values, encode);
+        Self { items, count, _memory: memory }
+    }
+
+    /// The first item, or null for none.
+    pub(crate) const fn items(&self) -> *const T {
+        self.items
+    }
+
+    /// How many items there are.
+    pub(crate) const fn count(&self) -> usize {
+        self.count
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,6 +167,19 @@ mod tests {
             unsafe { core::slice::from_raw_parts(list.0, list.1) }.iter().map(|view| view.size).collect();
         assert_eq!(sizes, [1, 2]);
         drop(memory);
+    }
+
+    #[test]
+    fn a_lent_list_holds_its_items_as_it_moves() {
+        let list = Box::new(LentList::new(vec!["a", "bc"], |text, memory| memory.text(text)));
+        // SAFETY: views into the list's memory, which it still holds.
+        let views = unsafe { core::slice::from_raw_parts(list.items(), list.count()) };
+        let texts: Vec<&[u8]> = views
+            .iter()
+            // SAFETY: as for the views themselves.
+            .map(|view| unsafe { core::slice::from_raw_parts(view.data.cast::<u8>(), view.size) })
+            .collect();
+        assert_eq!(texts, [&b"a"[..], &b"bc"[..]]);
     }
 
     #[test]
