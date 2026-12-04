@@ -488,6 +488,13 @@ pub const Runtime = struct {
         if (sizes.len != ids.len) return error.InvalidArgument;
         try support.call(c.mln_runtime_measure_regions, .{ self.handle, @as([*c]const i64, @ptrCast(ids.ptr)), ids.len, @as([*c]u64, @ptrCast(sizes.ptr)) }, diagnostic);
     }
+
+    /// Sets the least severity that the runtime's maps log.
+    ///
+    /// C: `mln_runtime_set_log_severity`
+    pub fn setLogSeverity(self: Runtime, severity: LogSeverity, diagnostic: ?*Diagnostic) Error!void {
+        try support.call(c.mln_runtime_set_log_severity, .{ self.handle, @backingInt(severity) }, diagnostic);
+    }
 };
 
 /// The settings of a new runtime.

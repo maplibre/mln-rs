@@ -220,11 +220,18 @@ impl<'a> Plan<'a> {
         Ok(plan)
     }
 
-    /// The functions of `module`'s module, or of the object `owner`.
+    /// The free functions of `module`, or the functions of the object
+    /// `owner` of `module`: those of its own module first, then those of
+    /// impls in other modules, which its class gathers.
     pub(crate) fn functions_of(&self, owner: Option<&str>, module: &str) -> impl Iterator<Item = &PyFunction<'a>> {
-        self.functions
+        let ours = move |function: &&PyFunction<'a>| function.model.owner.as_deref() == owner;
+        let own = self.functions.iter().filter(ours).filter(move |function| function.model.module == module);
+        let extensions = self
+            .functions
             .iter()
-            .filter(move |function| function.model.owner.as_deref() == owner && function.model.module == module)
+            .filter(ours)
+            .filter(move |function| owner.is_some() && function.model.module != module);
+        own.chain(extensions)
     }
 
     /// The function that Python calls for `function`.

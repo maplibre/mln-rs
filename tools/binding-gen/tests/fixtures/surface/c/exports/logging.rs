@@ -9,6 +9,7 @@ use std::sync::Arc;
 use mln_ffi_runtime::api::logging::{
     self, LogCallback, LogHandler, LogSeverities, LogSeverity,
 };
+use mln_ffi_runtime::api::runtime::Runtime;
 use mln_ffi_runtime::vocab::Enumeration;
 
 use crate::abi;
@@ -17,8 +18,10 @@ use crate::callback::Registration;
 use crate::error::Error;
 use crate::export::{ForbidReentry, REENTRY};
 use crate::generated::types::{
-    mln_buffer_view, mln_diagnostic, mln_log_handler, mln_log_severity, mln_status,
+    mln_buffer_view, mln_diagnostic, mln_log_handler, mln_log_severity, mln_runtime,
+    mln_status,
 };
+use crate::handles;
 
 /// A host's `mln_log_callback`, with its user data and queue.
 struct CLogCallback {
@@ -131,6 +134,25 @@ pub(crate) unsafe extern "C" fn mln_logging_reset(
 ) -> mln_status {
     export!(out_diagnostic, {
         logging::reset();
+        Ok(())
+    })
+}
+
+/// Sets the least severity that the runtime's maps log.
+///
+/// # Safety
+///
+/// `out_diagnostic` is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_set_log_severity(
+    runtime: mln_runtime,
+    severity: mln_log_severity,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        let severity = abi::enumeration(severity, "severity")?;
+        runtime.set_log_severity(severity)?;
         Ok(())
     })
 }

@@ -86,6 +86,11 @@ MLN_API mln_status mln_logging_reset(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
+/** Sets the least severity that the runtime's maps log. */
+MLN_API mln_status mln_runtime_set_log_severity(
+  mln_runtime runtime, mln_log_severity severity, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
 #ifdef __cplusplus
 }
 #endif

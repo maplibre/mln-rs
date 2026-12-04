@@ -13,7 +13,10 @@ binding presents. `mise run generate:bindings` extracts it into `api.json`, the
 language-neutral model that the bindings are generated from, and writes the C
 library's exports of its functions (ffi/c/src/exports) from that model; CI
 checks that both are up to date. Each module of `src/api` is one module of the
-bindings, such as a C header, and the crate's other modules implement it.
+bindings, such as a C header, and the crate's other modules implement it. An
+`#[ffi::export]` impl of an object may sit in another module than the object:
+its functions are the object's methods, which C declares in the impl's module's
+header, and the bindings with classes gather into the object's class.
 
 Its items carry the attribute macros of [ffi/macros](../macros), which check
 each item as the crate compiles, with the rules that the extractor reads it by

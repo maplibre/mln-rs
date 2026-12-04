@@ -119,6 +119,17 @@ pub(super) fn resolve(
             *phases = Phases::Two;
         }
     }
+    // A function of an impl in another module than its object's has the
+    // object's path, which the impl extends.
+    let paths: BTreeMap<&str, &str> = types.iter().map(|(_, def)| (def.id.as_str(), def.rust.as_str())).collect();
+    for (_, function) in &mut functions {
+        if let Some(owner) = &function.owner
+            && let Some(path) = paths.get(owner.as_str())
+            && let Some(name) = function.rust.rsplit("::").next()
+        {
+            function.rust = format!("{path}::{name}");
+        }
+    }
     // A function takes the object that it takes by value.
     for (_, function) in &mut functions {
         for param in &mut function.params {

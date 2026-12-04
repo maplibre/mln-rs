@@ -790,6 +790,29 @@
       }
     },
     {
+      "id": "runtime.set_log_severity",
+      "name": "set_log_severity",
+      "module": "logging",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_log_severity",
+      "c": "mln_runtime_set_log_severity",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "severity",
+          "type": {
+            "ref": "log_severity"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Sets the least [[log_severity|severity]] that the runtime's maps log."
+      }
+    },
+    {
       "id": "runtime.new",
       "name": "new",
       "module": "runtime",

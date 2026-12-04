@@ -170,6 +170,7 @@ pub const Runtime = struct {
     pub fn regions(self: Runtime) support.Strided(Region);
     pub fn getZoomLevels(self: Runtime) ZoomLevels;
     pub fn measureRegions(self: Runtime, ids: []const i64, sizes: []u64, diagnostic: ?*Diagnostic) Error!void;
+    pub fn setLogSeverity(self: Runtime, severity: LogSeverity, diagnostic: ?*Diagnostic) Error!void;
 };
 pub const RuntimeOptions = struct {
     cache_path: ?[]const u8 = null,

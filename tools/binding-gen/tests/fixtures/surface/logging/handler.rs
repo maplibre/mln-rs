@@ -29,3 +29,9 @@ pub fn reset() {}
 
 /// Not part of the surface.
 pub fn helper() {}
+
+#[ffi::export]
+impl Runtime {
+    /// Sets the least [severity](LogSeverity) that the runtime's maps log.
+    pub fn set_log_severity(&self, severity: LogSeverity) -> Result<(), Error> {}
+}

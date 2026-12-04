@@ -1182,7 +1182,16 @@ impl<'m, 'a> Emitter<'m, 'a> {
             def.c.name
         );
         dump.push(format!("    handle: c.{},", def.c.name));
-        for entry in c_abi::module_functions(self.model, &def.module) {
+        // The object's own module's functions, then those of impls in other
+        // modules.
+        let extensions = self
+            .model
+            .api
+            .functions
+            .iter()
+            .filter(|function| function.owner.as_deref() == Some(def.id.as_str()) && function.module != def.module)
+            .map(ModuleFunction::Function);
+        for entry in c_abi::module_functions(self.model, &def.module).into_iter().chain(extensions) {
             let item = match entry {
                 ModuleFunction::Function(function) if function.owner.as_deref() == Some(def.id.as_str()) => {
                     // A method that the binding leaves out leaves its object

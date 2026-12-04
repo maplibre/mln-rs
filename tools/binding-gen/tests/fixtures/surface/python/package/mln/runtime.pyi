@@ -9,6 +9,7 @@ from types import TracebackType
 from typing import Final, Self, final
 
 from mln import Json
+from mln.log import LogSeverity
 
 __all__ = [
     "CacheDatabaseOperation",
@@ -187,6 +188,11 @@ class Runtime:
 
     def measure_regions(self, ids: Sequence[int]) -> Sequence[int]:
         """The size of each region of ``ids`` in the cache database, in bytes."""
+
+    def set_log_severity(self, severity: LogSeverity) -> None:
+        """Sets the least :class:`severity <mln.log.LogSeverity>` that the runtime's
+        maps log.
+        """
 
     async def __aenter__(self) -> Self:
         """Returns the runtime."""

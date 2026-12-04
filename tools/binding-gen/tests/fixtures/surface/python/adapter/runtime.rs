@@ -548,6 +548,18 @@ impl PyRuntime {
         )
     }
 
+    /// Sets the least :class:`severity <mln.log.LogSeverity>` that the runtime's maps log.
+    #[pyo3(signature = (severity))]
+    fn set_log_severity<'py>(
+        &self,
+        py: Python<'py>,
+        severity: &Bound<'py, PyAny>,
+    ) -> PyResult<()> {
+        let severity = runtime::value::enumeration(severity, Name::Arg("severity"))?;
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.set_log_severity(severity))
+    }
+
     /// Returns the runtime.
     #[expect(
         clippy::unused_async,
