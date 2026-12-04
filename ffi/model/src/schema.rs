@@ -445,7 +445,11 @@ pub enum Bit {
 
 impl Bit {
     #[must_use]
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if passes a reference")]
+    // The lint fires only where a `Bit` is no bigger than a pointer.
+    #[cfg_attr(
+        target_pointer_width = "64",
+        expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if passes a reference")
+    )]
     pub fn is_absent(&self) -> bool {
         matches!(self, Self::Absent)
     }
