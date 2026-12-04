@@ -1,7 +1,16 @@
 //! Create runtimes, control how they load and cache resources, and receive
 //! their events.
 
-use crate::ffi;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use mln_style::error::Error;
+#[cfg(any(doc, test))]
+use mln_style::error::ErrorKind;
+
+use crate::api::registry::Registry;
+use crate::vocab::Completion;
+use crate::{ffi, network, process_exit};
 
 /// A maintenance action on a runtime's cache database.
 ///
@@ -25,4 +34,241 @@ pub enum CacheDatabaseOperation {
     /// Deletes the whole database, offline regions included, and starts an empty
     /// one.
     Reset = 4,
+}
+
+/// Options for `Runtime::create`.
+#[ffi::options]
+#[derive(Clone, Debug, Default)]
+pub struct RuntimeOptions {
+    /// The directory that `asset://` URLs load from. None uses the working
+    /// directory, or the app's assets on Android.
+    pub asset_path: Option<String>,
+    /// The path of the cache database file, which holds the ambient cache and
+    /// offline regions. Its directory must be writable. None keeps the cache in
+    /// memory.
+    pub cache_path: Option<String>,
+    /// An optional registry of layer types, source types, and expression
+    /// functions. None uses the library's default registry (the MapLibre Style
+    /// Spec built-ins plus bundled layer plugins such as
+    /// `org.maplibre.location-puck`).
+    pub registry: Option<Registry>,
+}
+
+/// A runtime: maps, and the resource loading, cache, and offline regions that
+/// they share.
+#[derive(Clone)]
+pub struct Runtime(Arc<RuntimeInner>);
+
+struct RuntimeInner {
+    runtime: mln_runtime::Runtime,
+    registry: Registry,
+}
+
+/// Disposes of the runtime unless it was released or disposed, so that
+/// dropping the last handle never waits for the runtime's threads, whichever
+/// thread drops it.
+impl Drop for RuntimeInner {
+    fn drop(&mut self) {
+        // The only error is that the runtime was released or disposed
+        // already.
+        let _ = self.runtime.dispose();
+    }
+}
+
+impl Runtime {
+    /// Creates a runtime.
+    ///
+    /// A runtime holds maps and the resource loading, cache, and offline
+    /// regions that they share.
+    ///
+    /// In a browser, the library runs on the thread that loaded its module and
+    /// never blocks it: commands, render sessions, completions, wakes and
+    /// callbacks all run on that thread, in tasks of the library's own after
+    /// the call that started them returns. Wait for a completion with a
+    /// callback, or yield to the event loop; a blocking wait can't end. Load
+    /// the module on a dedicated Web Worker, so that the map's work doesn't
+    /// delay the page. On the page's thread it works too, but every frame and
+    /// style parse runs there.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidArgument`] when the cache database file that
+    ///   `options` names can't be opened or created.
+    /// - [`ErrorKind::Unsupported`] in a browser for a cache path: the browser
+    ///   caches the runtime's requests.
+    pub fn create(options: RuntimeOptions) -> Result<Self, Error> {
+        let path = |path: Option<String>| path.filter(|path| !path.is_empty()).map(PathBuf::from);
+        let runtime_options = mln_runtime::RuntimeOptions {
+            asset_path: path(options.asset_path),
+            cache_path: path(options.cache_path),
+            network_status: Some(network::status()),
+            #[cfg(target_family = "wasm")]
+            fetch_preloads: None,
+        };
+        let registry = options.registry.unwrap_or_default();
+        // Before the runtime's threads can call the host.
+        process_exit::watch();
+        let runtime = mln_runtime::Runtime::with_registry(&runtime_options, Arc::clone(registry.registry()))?;
+        Ok(Self(Arc::new(RuntimeInner { runtime, registry })))
+    }
+
+    /// Runs a maintenance action on the runtime's cache database.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when the runtime was released.
+    /// - [`ErrorKind::Unsupported`] without a cache database: in a browser, or
+    ///   in a build without SQLite.
+    pub fn run_cache_database_operation(&self, operation: CacheDatabaseOperation) -> Result<Completion<()>, Error> {
+        self.0.runtime.run_cache_database_operation(operation)
+    }
+
+    /// Releases a runtime.
+    ///
+    /// Release the runtime's maps first.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when the runtime has maps that aren't
+    ///   released, or was released.
+    pub fn release(&self) -> Result<Completion<()>, Error> {
+        self.0.runtime.release()
+    }
+
+    /// Releases a runtime in any state, without waiting.
+    ///
+    /// The runtime finishes its teardown after its maps are released.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when the runtime was released.
+    pub fn dispose(&self) -> Result<(), Error> {
+        self.0.runtime.dispose()
+    }
+}
+
+impl Runtime {
+    /// The runtime of mln-rs's Rust API that this one wraps, for the parts
+    /// of a binding that the binding surface doesn't cover yet.
+    #[must_use]
+    pub fn inner(&self) -> &mln_runtime::Runtime {
+        &self.0.runtime
+    }
+
+    /// The registry that the runtime's maps use.
+    #[must_use]
+    pub fn registry(&self) -> &Registry {
+        &self.0.registry
+    }
+}
+
+impl std::fmt::Debug for Runtime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Runtime").field(&self.0.runtime).finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use mln_runtime::{MapOptions, RuntimeEvent};
+    use mln_style::size::Size;
+    use parking_lot::Mutex;
+
+    use super::*;
+
+    fn runtime() -> Runtime {
+        Runtime::create(RuntimeOptions::default()).unwrap()
+    }
+
+    /// Runs its function when it drops. The lock makes it `Sync`, as an
+    /// event handler is.
+    struct OnDrop<F: FnOnce()>(Mutex<Option<F>>);
+
+    impl<F: FnOnce()> Drop for OnDrop<F> {
+        fn drop(&mut self) {
+            if let Some(f) = self.0.get_mut().take() {
+                f();
+            }
+        }
+    }
+
+    /// Runs `f` on the runtime's thread: there, the runtime drops the event
+    /// handler that clearing it replaces.
+    fn on_runtime_thread(runtime: &Runtime, f: impl FnOnce() + Send + 'static) {
+        let on_drop = OnDrop(Mutex::new(Some(f)));
+        let set = runtime.inner().set_event_handler(move |_: &[RuntimeEvent]| {
+            let _ = &on_drop;
+        });
+        // Commands run in order, so neither completion needs waiting for.
+        drop(set.unwrap());
+        drop(runtime.inner().clear_event_handler().unwrap());
+    }
+
+    #[test]
+    fn calls_after_teardown_fail_as_invalid_state() {
+        type Teardown = fn(&Runtime);
+        type Call = fn(&Runtime) -> Result<(), Error>;
+        let teardowns: [(&str, Teardown); 2] = [
+            ("release", |runtime| runtime.release().unwrap().wait().unwrap()),
+            ("dispose", |runtime| runtime.dispose().unwrap()),
+        ];
+        let calls: [(&str, Call); 2] =
+            [("release", |runtime| runtime.release().map(drop)), ("dispose", Runtime::dispose)];
+        for (teardown_name, teardown) in teardowns {
+            for (call_name, call) in calls {
+                let runtime = runtime();
+                teardown(&runtime);
+                let error = call(&runtime).unwrap_err();
+                assert_eq!(error.kind, ErrorKind::InvalidState, "{call_name} after {teardown_name}: {error}");
+            }
+        }
+    }
+
+    #[test]
+    fn dropping_the_last_handle_on_the_runtimes_thread_returns() {
+        let runtime = runtime();
+        let (dropped, done) = mpsc::channel();
+        let last = runtime.clone();
+        on_runtime_thread(&runtime, move || {
+            drop(last);
+            let _ = dropped.send(());
+        });
+        drop(runtime);
+        done.recv().unwrap();
+    }
+
+    #[test]
+    fn dropping_the_last_handle_never_waits_for_the_runtimes_thread() {
+        let runtime = runtime();
+        let (entered, on_thread) = mpsc::channel();
+        let (resume, resumed) = mpsc::channel::<()>();
+        on_runtime_thread(&runtime, move || {
+            let _ = entered.send(());
+            let _ = resumed.recv();
+        });
+        // The runtime's thread now waits for this one, so a drop that waited
+        // for it would never return.
+        on_thread.recv().unwrap();
+        drop(runtime);
+        resume.send(()).unwrap();
+    }
+
+    #[test]
+    fn a_release_with_a_live_map_fails_and_keeps_the_runtime() {
+        let runtime = runtime();
+        let options = MapOptions {
+            map: mln_engine::map::MapOptions { size: Size::new(256, 256), ..Default::default() },
+            ..Default::default()
+        };
+        let (map, created) = runtime.inner().create_map(options).unwrap();
+        created.wait().unwrap();
+
+        let error = runtime.release().unwrap_err();
+        assert_eq!(error.kind, ErrorKind::InvalidState, "{error}");
+
+        map.release().unwrap().wait().unwrap();
+        runtime.release().unwrap().wait().unwrap();
+    }
 }

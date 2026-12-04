@@ -330,6 +330,49 @@
       ]
     },
     {
+      "id": "runtime_options",
+      "module": "runtime",
+      "rust": "runtime::RuntimeOptions",
+      "doc": {
+        "summary": "Options for `Runtime::create`."
+      },
+      "kind": "options",
+      "fields": [
+        {
+          "name": "asset_path",
+          "type": {
+            "optional": "string"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "The directory that `asset://` URLs load from. None uses the working directory, or the app's assets on Android."
+          }
+        },
+        {
+          "name": "cache_path",
+          "type": {
+            "optional": "string"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "The path of the cache database file, which holds the ambient cache and offline regions. Its directory must be writable. None keeps the cache in memory."
+          }
+        },
+        {
+          "name": "registry",
+          "type": {
+            "optional": {
+              "ref": "registry"
+            }
+          },
+          "bit": null,
+          "doc": {
+            "summary": "An optional registry of layer types, source types, and expression functions. None uses the library's default registry (the MapLibre Style Spec built-ins plus bundled layer plugins such as `org.maplibre.location-puck`)."
+          }
+        }
+      ]
+    },
+    {
       "id": "canonical_tile_id",
       "module": "style",
       "rust": "style::CanonicalTileId",

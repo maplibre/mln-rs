@@ -46,7 +46,9 @@ The rest comes from types and names:
 - An associated function that returns `Self` or `Result<Self, Error>` is a
   constructor. An object with `release(&self) -> Result<Completion<()>, Error>`
   and `dispose(&self) -> Result<(), Error>` is torn down in two phases; one with
-  neither is released by dropping it.
+  neither is released by dropping it. Dropping an object never blocks, so an
+  adapter may drop one on any thread: a two-phase object disposes of itself when
+  its last clone drops unless it was released or disposed.
 - An options field of type `Option<T>` has a bit unless `T` can hold "none"
   itself, as text, JSON, a list or an object can. A `Vec` field defaults to
   empty, and any other field is required.
