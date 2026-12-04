@@ -21,6 +21,7 @@ members = [
   "tools/c-abi-test",
   "tools/expression-test",
   "tools/image-diff",
+  "tools/package",
   "tools/render-test",
   "tools/style-codegen",
   "tools/unicode-tables",

@@ -184,6 +184,24 @@ run = [
 description = "Run what CI's package job runs when a change can change the packages"
 run = ["mise run package", "mise run ci:assert-clean"]
 
+# The C library's archive for one target (tools/package/README.md). Linux's
+# links against glibc 2.17 through cargo-zigbuild, and the static library's
+# merge needs the Rust toolchain's llvm-tools. Cross targets build in their
+# mise environment, as in `mise -E target-apple run package:native ios-arm64`.
+[tasks."package:native"]
+description = "Build the C library's archive for a target, by default this host"
+usage = 'arg "[args]..." var=#true help="The target and options, as `cargo run -p mln-rs-package -- --help` lists them"'
+tools = { "core:zig" = "0.17.1", "github:rust-cross/cargo-zigbuild" = "0.24.1" }
+run = [
+  "rustup component add llvm-tools",
+  'eval "set -- ${usage_args:-}"; cargo run -q --locked -p mln-rs-package -- "$@"',
+]
+# Windows runs tasks with cmd, which has no eval.
+run_windows = [
+  "rustup component add llvm-tools",
+  "cargo run -q --locked -p mln-rs-package -- {{ usage.args | default(value=[]) | join(sep=' ') }}",
+]
+
 [tasks.docs]
 description = "Build the API docs as docs.rs does; `--open` opens them"
 usage = 'arg "[args]..." var=#true help="Arguments to `cargo doc`, such as `--open`"'

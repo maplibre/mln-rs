@@ -1,0 +1,31 @@
+[package]
+name = "mln-rs-package"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+include.workspace = true
+# Builds the C library's per-target native archives (`mise run package:native`);
+# a dev tool.
+publish = false
+
+[dependencies]
+flate2.workspace = true
+# Reads the exported and global symbols of every native object format.
+object = { version = "0.39.1", default-features = false, features = [
+  "read",
+  "std",
+] }
+serde.workspace = true
+serde_json.workspace = true
+# Writes the archives, with fixed owners and times. Without its default
+# features, which read and write extended attributes.
+tar = { version = "0.4.46", default-features = false }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
