@@ -343,6 +343,7 @@ pub const RuntimeOptions = struct {
 /// C: `mln_request_filter`
 pub const RequestFilter = struct {
     context: ?*anyopaque,
+    /// A request's URL; the result is whether the request may go.
     allows: *const fn (context: ?*anyopaque, url: []const u8) bool,
     /// Runs once, after the library's last call, or when the function that
     /// takes the callback fails.

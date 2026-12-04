@@ -6,7 +6,7 @@ use syn::{FnArg, Item, Pat, TraitItem, TypeParamBound};
 use super::attrs::{self, CallbackArgs, Key};
 use super::items::{self, FieldsOf, counted, fields, type_doc};
 use super::types::{self, TypeCx};
-use super::{Context, Errors, ItemKind, Lowered, forbid_cfg, no_args, no_generics, require_pub};
+use super::{Context, Errors, ItemKind, Lowered, docs, forbid_cfg, no_args, no_generics, require_pub};
 use crate::naming::snake;
 use crate::schema::{Param, Pass, REGISTRATION_CALLBACK, TypeKind, TypeRef};
 
@@ -46,6 +46,7 @@ pub(super) fn callback(cx: &Context<'_>, args: TokenStream, item: &Item, errors:
         return None;
     };
     forbid_cfg(&method.attrs, errors);
+    let method_doc = docs::member(&method.attrs, &method.sig.ident, errors);
     attrs::helpers(&method.attrs, &[], "a callback's method", errors);
     no_generics(&method.sig.generics, errors);
     let mut receiver = false;
@@ -96,6 +97,7 @@ pub(super) fn callback(cx: &Context<'_>, args: TokenStream, item: &Item, errors:
     }
     let kind = TypeKind::Callback {
         method: method.sig.ident.to_string(),
+        method_doc,
         params,
         returns,
         reentrant: args.reentrant,

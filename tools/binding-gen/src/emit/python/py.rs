@@ -274,12 +274,14 @@ impl Writer<'_, '_> {
                 docstring(&mut self.body, 0, &docs::lines(self.plan, &def.doc, &[], &[], doc_width(0)));
                 self.all.push(name);
             }
-            TypeKind::Callback { params, stream: Some(stream), .. } => {
+            TypeKind::Callback { method_doc, params, stream: Some(stream), .. } => {
                 let item = names::pascal(&stream.item);
                 let none = Doc::default();
                 let fields: Vec<(String, &TypeRef, &Doc)> =
                     params.iter().map(|param| (names::snake(&param.name), &param.ty, &none)).collect();
-                let lines = docs::lines(self.plan, &def.doc, &[], &[], doc_width(1));
+                // An item is one call, which the method's doc describes.
+                let doc = if method_doc.is_empty() { &def.doc } else { method_doc };
+                let lines = docs::lines(self.plan, doc, &[], &[], doc_width(1));
                 self.dataclass(&item, &lines, &fields);
             }
             TypeKind::Options { .. } | TypeKind::Registration { .. } | TypeKind::Callback { .. } => {}

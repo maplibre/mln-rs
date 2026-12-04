@@ -345,6 +345,9 @@
       },
       "kind": "callback",
       "method": "allows",
+      "method_doc": {
+        "summary": "A request's URL; the result is whether the request may go."
+      },
       "params": [
         {
           "name": "url",

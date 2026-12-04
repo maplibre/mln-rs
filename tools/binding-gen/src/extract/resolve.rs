@@ -505,7 +505,8 @@ impl Resolver {
                     self.doc(&mut variant.doc, &module, at, errors);
                 }
             }
-            TypeKind::Object { .. } | TypeKind::Newtype { .. } | TypeKind::Callback { .. } => {}
+            TypeKind::Callback { method_doc, .. } => self.doc(method_doc, &module, at, errors),
+            TypeKind::Object { .. } | TypeKind::Newtype { .. } => {}
         }
     }
 

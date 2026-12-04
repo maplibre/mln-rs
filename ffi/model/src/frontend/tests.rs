@@ -194,11 +194,16 @@ fn data_items_lower_to_their_kinds() {
             parse_quote! {
                 /// Receives a log message.
                 pub trait LogCallback: Send + Sync {
+                    /// A message: its severity, code (`-1` for none) and text.
                     fn log(&self, severity: LogSeverity, code: i64, message: &str);
                 }
             },
             TypeKind::Callback {
                 method: "log".to_owned(),
+                method_doc: Doc {
+                    summary: "A message: its severity, code (`-1` for none) and text.".to_owned(),
+                    ..Doc::default()
+                },
                 params: vec![
                     Param { name: "severity".to_owned(), ty: r("log_severity"), pass: Pass::Owned, c_count: None },
                     Param { name: "code".to_owned(), ty: TypeRef::Prim(Prim::I64), pass: Pass::Owned, c_count: None },
@@ -237,6 +242,7 @@ fn data_items_lower_to_their_kinds() {
             },
             TypeKind::Callback {
                 method: "allows".to_owned(),
+                method_doc: Doc::default(),
                 params: vec![Param { name: "url".to_owned(), ty: TypeRef::String, pass: Pass::Lent, c_count: None }],
                 returns: Some(TypeRef::Prim(Prim::Bool)),
                 reentrant: true,

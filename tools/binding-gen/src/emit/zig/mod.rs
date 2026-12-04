@@ -314,8 +314,8 @@ impl<'m, 'a> Emitter<'m, 'a> {
             TypeKind::Options { fields } => self.record(def, true, fields, true),
             TypeKind::Union { variants, .. } => self.union(def, variants),
             TypeKind::Newtype { inner } => self.newtype(def, inner),
-            TypeKind::Callback { method, params, returns, synchronous, .. } => {
-                self.callback(def, method, params, returns.as_ref(), *synchronous)
+            TypeKind::Callback { method, method_doc, params, returns, synchronous, .. } => {
+                self.callback(def, (method, method_doc), params, returns.as_ref(), *synchronous)
             }
             TypeKind::Registration { callback, fields } => self.registration(def, callback, fields),
             TypeKind::Object { phases } => self.object(def, *phases),
@@ -781,7 +781,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
     fn callback(
         &self,
         def: &TypeDef,
-        method: &str,
+        (method, method_doc): (&str, &Doc),
         params: &[Param],
         returns: Option<&TypeRef>,
         synchronous: bool,
@@ -827,7 +827,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
             all.join(", ")
         };
         let field = format!("{method_ident}: *const fn ({}) {returns_zig}", context_params(&zig_params));
-        let _ = writeln!(source, "pub const {name} = struct {{\n    context: ?*anyopaque,\n    {field},");
+        let _ = writeln!(source, "pub const {name} = struct {{\n    context: ?*anyopaque,");
+        source.push_str(&docs::comment(self.model, method_doc, &Extra::default(), 4));
+        let _ = writeln!(source, "    {field},");
         source.push_str(
             "    /// Runs once, after the library's last call, or when the function that\n    /// takes the \
              callback fails.\n    deinit: ?*const fn (context: ?*anyopaque) void = null,\n",

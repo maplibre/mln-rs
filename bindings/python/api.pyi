@@ -146,7 +146,7 @@ class LogEvent(enum.IntEnum):
 
 @dataclass(frozen=True, slots=True)
 class LogMessage:
-    """Receives a log message."""
+    """A message: its severity, event, code (``-1`` for none) and text."""
 
     severity: LogSeverity
     event: LogEvent

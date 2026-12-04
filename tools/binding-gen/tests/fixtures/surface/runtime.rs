@@ -88,6 +88,7 @@ pub fn reset() {}
 /// Decides whether a request may go to the network.
 #[ffi::callback(synchronous, rules = RequestRules)]
 pub trait RequestFilter: Send + Sync {
+    /// A request's URL; the result is whether the request may go.
     fn allows(&self, url: &str) -> bool;
 }
 

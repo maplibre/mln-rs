@@ -218,6 +218,9 @@
       },
       "kind": "callback",
       "method": "log",
+      "method_doc": {
+        "summary": "A message: its severity, event, code (`-1` for none) and text."
+      },
       "params": [
         {
           "name": "severity",

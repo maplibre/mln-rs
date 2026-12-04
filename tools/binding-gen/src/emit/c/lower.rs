@@ -481,6 +481,7 @@ mod tests {
                     "log_callback",
                     TypeKind::Callback {
                         method: "log".to_owned(),
+                        method_doc: Doc::default(),
                         params: Vec::new(),
                         returns: None,
                         reentrant: false,

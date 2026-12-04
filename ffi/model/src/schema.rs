@@ -336,6 +336,12 @@ pub enum TypeKind {
     Callback {
         /// The trait method's name.
         method: String,
+        /// The trait method's doc: what a call carries, such as what a
+        /// parameter's values mean, and what a synchronous callback returns.
+        /// A binding that turns calls into stream items documents an item by
+        /// it. Optional, as a member's doc is.
+        #[serde(default, skip_serializing_if = "Doc::is_empty")]
+        method_doc: Doc,
         params: Vec<Param>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         returns: Option<TypeRef>,
