@@ -26,10 +26,10 @@ use mln_gfx::{Rgba, Size};
 use mln_plugin::backend::{
     DrawGroupBackend, DrawsBackend, EvaluateCxBackend, EvaluatedLayerBackend, FrameBackend, FrameQueryCxMutBackend,
     FrameQueryCxReadBackend, GroundHeightsHandle, HitCxBackend, HostBackend, IndexBufferHandle, LoadedResourceHandle,
-    MeshHandle, PaintAttributesHandle, PrepareCxMutBackend, PrepareCxReadBackend, ResourceBuilderBackend,
-    ResourceDecodeCxBackend, ResourcesBackend, TargetHandle, TextureHandle, TileBackend, TileBuildCxBackend,
-    TileGeometryBackend, TileGeometryBuilderBackend, UpdateCxMutBackend, UpdateCxReadBackend, VertexBufferHandle,
-    ViewBackend, WeakResourceHandle,
+    MeshHandle, PaintAttributesHandle, PaintResourcesBackend, PrepareCxMutBackend, PrepareCxReadBackend,
+    ResourceBuilderBackend, ResourceDecodeCxBackend, ResourcesBackend, TargetHandle, TextureHandle, TileBackend,
+    TileBuildCxBackend, TileGeometryBackend, TileGeometryBuilderBackend, UpdateCxMutBackend, UpdateCxReadBackend,
+    VertexBufferHandle, ViewBackend, WeakResourceHandle,
 };
 use mln_plugin::{
     Alignment, CollisionShape, CollisionShapeKind, Color as PluginColor, ColorMode, Composite as PluginComposite,
@@ -86,7 +86,7 @@ use crate::layer::dynamic::{
     DynamicPrepareCx, DynamicTileCx, DynamicTileData, DynamicUpdateCx,
 };
 use crate::layer::layer_drawing::TileMap;
-use crate::layer::layer_resource::{DecodedResource, ResourceDecodeBuilder, SubResourceBytes};
+use crate::layer::layer_resource::{DecodedResource, PaintResources, ResourceDecodeBuilder, SubResourceBytes};
 use crate::layer::render_layer::{Evaluation, OnTerrain};
 use crate::map::MapMode;
 use crate::placement::{Shape, TestedShape};
@@ -1376,6 +1376,10 @@ impl UpdateCxMutBackend for EngineUpdateCxRw<'_, '_, '_> {
         self.cx.pick_tiles(parsed?);
         Ok(())
     }
+
+    fn request_resource(&mut self, kind: u32, url: &str) -> PluginResult<Option<u32>> {
+        Ok(self.cx.request_resource(kind, url))
+    }
 }
 
 struct EngineResources<'r, 'a> {
@@ -1610,9 +1614,34 @@ impl ResourcesBackend for EngineResources<'_, '_> {
     }
 }
 
+struct EnginePaintResources<'a>(&'a PaintResources);
+
+impl PaintResourcesBackend for EnginePaintResources<'_> {
+    fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource> {
+        let (id, inner) = self.0.get(paint_slot)?.loaded()?;
+        Some(LoadedResource::from_handle(Box::new(EngineLoadedResource { id: ResourceId(id), inner })))
+    }
+
+    fn layer_resource(&self, index: usize) -> Option<LoadedResource> {
+        let (id, inner) = self.0.requested(index)?.loaded()?;
+        Some(LoadedResource::from_handle(Box::new(EngineLoadedResource { id: ResourceId(id), inner })))
+    }
+}
+
 struct EnginePrepareCxRo<'a, 't> {
     tiles: Vec<EngineTile<'t>>,
     picked: &'a [OverscaledTileID],
+    paint_resources: &'a PaintResources,
+}
+
+impl PaintResourcesBackend for EnginePrepareCxRo<'_, '_> {
+    fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource> {
+        EnginePaintResources(self.paint_resources).paint_resource(paint_slot)
+    }
+
+    fn layer_resource(&self, index: usize) -> Option<LoadedResource> {
+        EnginePaintResources(self.paint_resources).layer_resource(index)
+    }
 }
 
 impl PrepareCxReadBackend for EnginePrepareCxRo<'_, '_> {
@@ -2636,6 +2665,7 @@ impl<I: LayerInstance> DynamicLayerInstance for PluginLayerInstance<I> {
         let frame = EngineFrame::new(cx.frame);
         let tile_backend = EngineTile::new(*tile);
         let projection_variant = from_projection_variant(cx.projection_variant());
+        let paint_resources = EnginePaintResources(cx.paint_resources);
         let mut res = EngineResources { inner: &mut cx.res };
         let mut api_cx = TileCx::new(
             EvaluatedLayer::from_backend(&evaluated),
@@ -2643,6 +2673,7 @@ impl<I: LayerInstance> DynamicLayerInstance for PluginLayerInstance<I> {
             PluginFrame::from_backend(&frame),
             Tile::from_backend(&tile_backend),
             &mut res,
+            &paint_resources,
         );
         let mut prev = previous.and_then(|b| b.downcast::<I::TileResources>().ok());
         match self.instance.create_tile_resources(&mut api_cx, prev.as_deref_mut()) {
@@ -2664,7 +2695,11 @@ impl<I: LayerInstance> DynamicLayerInstance for PluginLayerInstance<I> {
         let frame = EngineFrame::new(cx.frame);
         let projection_variant = from_projection_variant(cx.projection_variant());
         let layer_id = cx.base.style.base().id.as_str();
-        let ro = EnginePrepareCxRo { tiles: tiles.iter().copied().map(EngineTile::new).collect(), picked: cx.picked };
+        let ro = EnginePrepareCxRo {
+            tiles: tiles.iter().copied().map(EngineTile::new).collect(),
+            picked: cx.picked,
+            paint_resources: cx.paint_resources,
+        };
         let mut rw = EnginePrepareCxRw {
             layer_id,
             tiles: cx.tiles,

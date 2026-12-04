@@ -1145,8 +1145,13 @@ pub const MLN_PLUGIN_PROPERTY_TYPE_ROTATION: mln_plugin_property_type = 5;
 pub const MLN_PLUGIN_PROPERTY_TYPE_STRING: mln_plugin_property_type = 6;
 pub const MLN_PLUGIN_PROPERTY_TYPE_ENUM: mln_plugin_property_type = 7;
 /** The URL of a file the layer loads, which the layer type's decode_resource
- callback decodes on a worker. A data-driven layout property of a
- MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES layer; an empty URL names no file.*/
+ callback decodes on a worker. An empty URL names no file.
+
+ - In layout scope (MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES, data-driven):
+   names a file per feature.
+ - In paint scope (any input, not data-driven,
+ MLN_PLUGIN_RESOURCE_USE_DRAW): names one file for the layer, switching URLs
+ without a transition.*/
 pub const MLN_PLUGIN_PROPERTY_TYPE_RESOURCE: mln_plugin_property_type = 8;
 /// Runtime type of a dynamic layer style property.
 pub type mln_plugin_property_type = u32;
@@ -2550,6 +2555,20 @@ unsafe extern "C" {
         tiles: *const mln_tile_id,
         tile_count: usize,
     ) -> mln_status;
+    /** Requests a layer-level resource (`kind`, `url`) for this frame's drawing
+ during update().
+
+ Writes `true` to `*out_has_index` and the resource's index (for
+ mln_plugin_tile_cx_get_layer_resource() and
+ mln_plugin_prepare_cx_get_layer_resource()) to `*out_index`, or `false` if
+ `url` is empty.*/
+    pub fn mln_plugin_update_cx_request_resource(
+        cx: *mut mln_plugin_update_cx,
+        kind: u32,
+        url: mln_buffer_view,
+        out_has_index: *mut bool,
+        out_index: *mut u32,
+    ) -> mln_status;
     /// Returns the evaluated layer values inside create_tile_resources().
     pub fn mln_plugin_tile_cx_evaluated(
         cx: *const mln_plugin_tile_cx,
@@ -2570,6 +2589,21 @@ unsafe extern "C" {
     pub fn mln_plugin_tile_cx_tile(
         cx: *const mln_plugin_tile_cx,
     ) -> *const mln_plugin_tile;
+    /** Returns an owned handle to the loaded paint resource at `paint_slot` inside
+ create_tile_resources(), or null if it has not loaded, failed, or the URL
+ is empty. Release with mln_plugin_loaded_resource_release().*/
+    pub fn mln_plugin_tile_cx_get_paint_resource(
+        cx: *const mln_plugin_tile_cx,
+        paint_slot: u32,
+    ) -> *mut mln_plugin_loaded_resource;
+    /** Returns an owned handle to the layer-level resource at `index` requested
+ during update() (mln_plugin_update_cx_request_resource()), or null if it has
+ not loaded, failed, or is out of range. Release with
+ mln_plugin_loaded_resource_release().*/
+    pub fn mln_plugin_tile_cx_get_layer_resource(
+        cx: *const mln_plugin_tile_cx,
+        index: usize,
+    ) -> *mut mln_plugin_loaded_resource;
     /// Returns the evaluated layer values inside prepare().
     pub fn mln_plugin_prepare_cx_evaluated(
         cx: *const mln_plugin_prepare_cx,
@@ -2598,6 +2632,21 @@ unsafe extern "C" {
         cx: *const mln_plugin_prepare_cx,
         tile_id: mln_tile_id,
     ) -> *mut ::core::ffi::c_void;
+    /** Returns an owned handle to the loaded paint resource at `paint_slot` inside
+ prepare(), or null if it has not loaded, failed, or the URL is empty.
+ Release with mln_plugin_loaded_resource_release().*/
+    pub fn mln_plugin_prepare_cx_get_paint_resource(
+        cx: *const mln_plugin_prepare_cx,
+        paint_slot: u32,
+    ) -> *mut mln_plugin_loaded_resource;
+    /** Returns an owned handle to the layer-level resource at `index` requested
+ during update() (mln_plugin_update_cx_request_resource()), or null if it has
+ not loaded, failed, or is out of range. Release with
+ mln_plugin_loaded_resource_release().*/
+    pub fn mln_plugin_prepare_cx_get_layer_resource(
+        cx: *const mln_plugin_prepare_cx,
+        index: usize,
+    ) -> *mut mln_plugin_loaded_resource;
     /// Takes and clears pending tile change flags for `tile_id`.
     pub fn mln_plugin_prepare_cx_take_tile_changes(
         cx: *mut mln_plugin_prepare_cx,

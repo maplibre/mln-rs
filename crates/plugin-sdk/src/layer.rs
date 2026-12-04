@@ -9,9 +9,9 @@ use std::sync::Arc;
 use crate::backend::{
     AfterGpuHandle, AfterGpuRefBackend, DrawGroupBackend, DrawsBackend, EvaluateCxBackend, EvaluatedLayerBackend,
     FrameBackend, FrameQueryCxMutBackend, FrameQueryCxReadBackend, GroundHeightsHandle, HitCxBackend, HostBackend,
-    IndexBufferHandle, LoadedResourceHandle, MeshHandle, PaintAttributesHandle, PrepareCxMutBackend,
-    PrepareCxReadBackend, ResourceBuilderBackend, ResourceDecodeCxBackend, ResourcesBackend, TargetHandle,
-    TextureHandle, TileBackend, TileBuildCxBackend, TileGeometryBackend, TileGeometryBuilderBackend,
+    IndexBufferHandle, LoadedResourceHandle, MeshHandle, PaintAttributesHandle, PaintResourcesBackend,
+    PrepareCxMutBackend, PrepareCxReadBackend, ResourceBuilderBackend, ResourceDecodeCxBackend, ResourcesBackend,
+    TargetHandle, TextureHandle, TileBackend, TileBuildCxBackend, TileGeometryBackend, TileGeometryBuilderBackend,
     UpdateCxMutBackend, UpdateCxReadBackend, VertexBufferHandle, ViewBackend, WeakResourceHandle,
 };
 use crate::error::Result;
@@ -203,6 +203,28 @@ impl<'a> PropertyDesc<'a> {
             paint_lays_out: false,
             attribute_name: "",
             default: PropertyDefault::Resource { default_url, usage, kind },
+        }
+    }
+
+    /// Paint resource property: a non-data-driven paint property whose value is
+    /// the URL of one file the layer draws with, for a layer of any
+    /// [`LayerInput`], with resource format `kind` = 0.
+    #[must_use]
+    pub const fn paint_resource(name: &'a str, default_url: &'a str) -> Self {
+        Self::paint_resource_kind(name, default_url, 0)
+    }
+
+    /// Paint resource property with an explicit plugin-defined format `kind`
+    /// tag passed to [`LayerPlugin::decode_resource`].
+    #[must_use]
+    pub const fn paint_resource_kind(name: &'a str, default_url: &'a str, kind: u32) -> Self {
+        Self {
+            name,
+            scope: PropertyScope::Paint,
+            data_driven: false,
+            paint_lays_out: false,
+            attribute_name: "",
+            default: PropertyDefault::Resource { default_url, usage: ResourceUse::DRAW, kind },
         }
     }
 
@@ -688,6 +710,13 @@ impl<'a> UpdateCx<'a> {
     pub fn pick_tiles(&mut self, tiles: &[TileId]) -> Result<()> {
         self.rw.pick_tiles(tiles)
     }
+
+    /// Requests a layer-level resource `(kind, url)` for this frame's drawing
+    /// and returns its index for [`TileCx::layer_resource`] and
+    /// [`PrepareCx::layer_resource`]. Empty URLs return `Ok(None)`.
+    pub fn request_resource(&mut self, kind: u32, url: &str) -> Result<Option<u32>> {
+        self.rw.request_resource(kind, url)
+    }
 }
 
 /// Alpha representation for host-decoded images in [`ResourceBuilder::add_encoded_image`].
@@ -923,6 +952,7 @@ pub struct TileCx<'a> {
     frame: Frame<'a>,
     tile: Tile<'a>,
     resources: &'a mut dyn ResourcesBackend,
+    paint_resources: &'a dyn PaintResourcesBackend,
 }
 
 impl<'a> TileCx<'a> {
@@ -934,8 +964,9 @@ impl<'a> TileCx<'a> {
         frame: Frame<'a>,
         tile: Tile<'a>,
         resources: &'a mut dyn ResourcesBackend,
+        paint_resources: &'a dyn PaintResourcesBackend,
     ) -> Self {
-        Self { evaluated, projection_variant, frame, tile, resources }
+        Self { evaluated, projection_variant, frame, tile, resources, paint_resources }
     }
 
     /// The draw resource at `index` among those the tile's layout added
@@ -947,6 +978,22 @@ impl<'a> TileCx<'a> {
     #[must_use]
     pub fn resource(&self, index: u32) -> Option<LoadedResource> {
         self.tile.resource(index)
+    }
+
+    /// The resource named by the paint resource property at `paint_slot`, once
+    /// its file has loaded and decoded. `None` while it loads, after it failed,
+    /// or when the property's URL is empty.
+    #[must_use]
+    pub fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource> {
+        self.paint_resources.paint_resource(paint_slot)
+    }
+
+    /// The layer-level resource at `index` requested during
+    /// [`LayerInstance::update`] via [`UpdateCx::request_resource`], once its
+    /// file has loaded and decoded.
+    #[must_use]
+    pub fn layer_resource(&self, index: u32) -> Option<LoadedResource> {
+        self.paint_resources.layer_resource(index as usize)
     }
 
     #[must_use]
@@ -1011,6 +1058,22 @@ impl<'a, T: 'static> PrepareCx<'a, T> {
     #[must_use]
     pub fn projection_variant(&self) -> ProjectionVariant {
         self.projection_variant
+    }
+
+    /// The resource named by the paint resource property at `paint_slot`, once
+    /// its file has loaded and decoded. `None` while it loads, after it failed,
+    /// or when the property's URL is empty.
+    #[must_use]
+    pub fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource> {
+        self.ro.paint_resource(paint_slot)
+    }
+
+    /// The layer-level resource at `index` requested during
+    /// [`LayerInstance::update`] via [`UpdateCx::request_resource`], once its
+    /// file has loaded and decoded.
+    #[must_use]
+    pub fn layer_resource(&self, index: u32) -> Option<LoadedResource> {
+        self.ro.layer_resource(index as usize)
     }
 
     #[must_use]

@@ -432,14 +432,17 @@ fn validate_resource(desc: &DynamicLayerDesc, prop: &DynamicPropertyDesc) -> Res
     let Some(spec) = prop.resource else {
         return Ok(());
     };
+    let paint = prop.scope == PropertyScope::Paint;
     let reason = if spec.usage.is_empty() {
         "resource properties must name at least one stage"
     } else if !matches!(prop.default, DynamicDefault::String(_)) {
         "resource properties hold a URL string"
-    } else if prop.scope != PropertyScope::Layout {
-        "resource properties are layout properties"
-    } else if desc.info.source != SourceKind::Geometry {
-        "resource properties need a geometry layer"
+    } else if paint && spec.usage != ResourceUse::DRAW {
+        "only drawing reads a paint resource property"
+    } else if paint && prop.data_driven {
+        "paint resource properties name one file for the layer"
+    } else if !paint && desc.info.source != SourceKind::Geometry {
+        "layout resource properties need a geometry layer"
     } else if prop.attribute.is_some() || prop.paint_lays_out {
         "resource properties take no attribute and don't lay out paint"
     } else {
@@ -1217,9 +1220,11 @@ impl DynamicLayerStyle {
         let values = self
             .paint
             .iter()
-            .map(|prop| match prior_iter.next() {
-                Some(p) => prop.transitioned(parameters, p),
-                None => prop.untransitioned(),
+            .zip(self.dynamic_type().paint_properties())
+            .map(|(prop, desc)| match prior_iter.next() {
+                // A file doesn't fade into another: a URL switches at once.
+                Some(p) if desc.resource.is_none() => prop.transitioned(parameters, p),
+                Some(_) | None => prop.untransitioned(),
             })
             .collect();
         DynamicUnevaluatedPaint { values }
@@ -1555,7 +1560,7 @@ mod tests {
         };
         let invalid_resource = |reason| DynamicLayerError::InvalidResource { property: "model".to_owned(), reason };
 
-        let cases: [(&str, DynamicLayerDesc, DynamicLayerError); 18] = [
+        let cases: [(&str, DynamicLayerDesc, DynamicLayerError); 19] = [
             (
                 "empty layer name",
                 DynamicLayerDesc {
@@ -1683,9 +1688,18 @@ mod tests {
                 invalid_resource("resource properties hold a URL string"),
             ),
             (
-                "resource in paint",
+                "data-driven resource in paint",
                 base_desc(vec![resource(PropertyScope::Paint, DynamicDefault::String(""))]),
-                invalid_resource("resource properties are layout properties"),
+                invalid_resource("paint resource properties name one file for the layer"),
+            ),
+            (
+                "resource in paint that layout reads",
+                base_desc(vec![DynamicPropertyDesc {
+                    data_driven: false,
+                    resource: Some(ResourceSpec { usage: ResourceUse::LAYOUT.union(ResourceUse::DRAW), kind: 0 }),
+                    ..resource(PropertyScope::Paint, DynamicDefault::String(""))
+                }]),
+                invalid_resource("only drawing reads a paint resource property"),
             ),
             (
                 "resource on a layer without geometry",
@@ -1693,7 +1707,7 @@ mod tests {
                     info: LayerTypeInfo { name: "test:dynamic", source: SourceKind::Raster, from_json: true },
                     properties: vec![resource(PropertyScope::Layout, DynamicDefault::String(""))],
                 },
-                invalid_resource("resource properties need a geometry layer"),
+                invalid_resource("layout resource properties need a geometry layer"),
             ),
             (
                 "resource with an attribute",
@@ -1854,6 +1868,50 @@ mod tests {
 
     fn eval_params(now: Instant) -> PropertyEvaluationParameters {
         PropertyEvaluationParameters { now: Some(now), ..PropertyEvaluationParameters::new(0.0) }
+    }
+
+    #[test]
+    fn a_paint_resource_switches_urls_at_once_and_cant_follow_the_camera() {
+        let layer_type = DynamicStyleLayerType::leak(DynamicLayerDesc {
+            info: LayerTypeInfo { name: "test:paint-resource", source: SourceKind::None, from_json: true },
+            properties: vec![DynamicPropertyDesc {
+                resource: Some(ResourceSpec { usage: ResourceUse::DRAW, kind: 3 }),
+                ..prop("model", PropertyScope::Paint, DynamicDefault::String(""))
+            }],
+        })
+        .unwrap();
+        let registry = registry_with(layer_type);
+        let style_of = |model: &str| {
+            let json = format!(
+                r#"{{"version": 8, "sources": {{}}, "transition": {{"duration": 1000}},
+                    "layers": [{{"id": "l", "type": "test:paint-resource", "paint": {{"model": {model}}}}}]}}"#
+            );
+            DynamicLayerStyle::recover(Style::from_json(&registry, &json).unwrap().layer("l").unwrap().style()).unwrap()
+        };
+
+        let t0 = Instant::now();
+        let parameters = TransitionParameters {
+            now: Some(t0),
+            transition: TransitionOptions::with_duration(Duration::from_millis(1000)),
+            global_state_change: None,
+        };
+        let car = style_of(r#""car.glb""#);
+        let truck = style_of(r#"["step", ["zoom"], "truck.glb", 10, "car.glb"]"#);
+        let mut transitioned = truck.transitioned_paint(&parameters, car.untransitioned_paint());
+        assert!(!transitioned.has_transition(), "the URL switches at once");
+        let evaluated = transitioned.evaluate_with_previous(
+            layer_type,
+            &eval_params(t0 + Duration::from_millis(1)),
+            &layer_type.default_evaluated_paint(),
+        );
+        assert_eq!(evaluated.get(0).and_then(DynamicEvaluated::uniform_str), Some("truck.glb"));
+
+        let pitched = style_of(r#"["case", [">", ["pitch"], 30], "car.glb", "truck.glb"]"#);
+        assert_eq!(
+            pitched.paint[0],
+            DynamicTransitionable::String(Transitionable::default()),
+            "camera URLs are refused"
+        );
     }
 
     #[test]

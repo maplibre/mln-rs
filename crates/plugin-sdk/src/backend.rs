@@ -204,9 +204,18 @@ pub trait UpdateCxReadBackend {
 
 pub trait UpdateCxMutBackend {
     fn pick_tiles(&mut self, tiles: &[TileId]) -> Result<()>;
+    fn request_resource(&mut self, kind: u32, url: &str) -> Result<Option<u32>>;
 }
 
-pub trait PrepareCxReadBackend {
+/// Layer-level resources held by a layer: declarative paint resource
+/// properties (by paint slot) and computed resources requested during
+/// `update()` (by index).
+pub trait PaintResourcesBackend {
+    fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource>;
+    fn layer_resource(&self, index: usize) -> Option<LoadedResource>;
+}
+
+pub trait PrepareCxReadBackend: PaintResourcesBackend {
     fn tile_count(&self) -> usize;
     fn tile(&self, index: usize) -> Option<Tile<'_>>;
     fn picked_tiles(&self) -> Vec<TileId>;

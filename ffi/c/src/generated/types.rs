@@ -4760,8 +4760,13 @@ pub const MLN_PLUGIN_PROPERTY_TYPE_ROTATION: mln_plugin_property_type = 5;
 pub const MLN_PLUGIN_PROPERTY_TYPE_STRING: mln_plugin_property_type = 6;
 pub const MLN_PLUGIN_PROPERTY_TYPE_ENUM: mln_plugin_property_type = 7;
 /** The URL of a file the layer loads, which the layer type's decode_resource
- callback decodes on a worker. A data-driven layout property of a
- MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES layer; an empty URL names no file.*/
+ callback decodes on a worker. An empty URL names no file.
+
+ - In layout scope (MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES, data-driven):
+   names a file per feature.
+ - In paint scope (any input, not data-driven,
+ MLN_PLUGIN_RESOURCE_USE_DRAW): names one file for the layer, switching URLs
+ without a transition.*/
 pub const MLN_PLUGIN_PROPERTY_TYPE_RESOURCE: mln_plugin_property_type = 8;
 /// Runtime type of a dynamic layer style property.
 pub type mln_plugin_property_type = u32;

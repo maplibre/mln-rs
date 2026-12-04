@@ -50,7 +50,8 @@ use crate::layer::bucket_geometry::{BucketGeometry, GeometryVec};
 use crate::layer::bucket_parameters::BucketParameters;
 use crate::layer::layer_drawing::{BucketChanges, ChangedBuckets, MadeFrom, TileMap};
 use crate::layer::layer_resource::{
-    DrawResourceRef, HeldResources, LayoutResource, LayoutResourceKey, ResourceDecodeBuilder, SubResourceBytes,
+    DrawResourceRef, HeldResources, LayoutResource, LayoutResourceKey, PaintResources, ResourceDecodeBuilder,
+    SubResourceBytes,
 };
 use crate::layer::layer_type::{ErasedEvaluatedLayer, ErasedLayerType, ErasedLayout};
 use crate::layer::layout::{LayoutParameters, source_layer};
@@ -611,6 +612,7 @@ pub struct DynamicUpdateCx<'a, 'p> {
     pub parameters: &'a mut LayerUpdateParameters<'p>,
     picked: &'a mut Vec<OverscaledTileID>,
     picks_tiles: bool,
+    requested_resources: &'a mut Vec<DrawResourceRef>,
 }
 
 impl DynamicUpdateCx<'_, '_> {
@@ -628,6 +630,22 @@ impl DynamicUpdateCx<'_, '_> {
         self.picked.sort();
         self.picked.dedup();
     }
+
+    /// Requests a layer-level resource `(kind, url)` for this frame's drawing
+    /// and returns its index in `layer_resource(index)` on `TileCx` and
+    /// `PrepareCx`. Empty URLs return `None`.
+    pub fn request_resource(&mut self, kind: u32, url: &str) -> Option<u32> {
+        if url.is_empty() {
+            return None;
+        }
+        let reference = DrawResourceRef { kind, url: url.to_owned(), from_tile_data: false };
+        if let Some(pos) = self.requested_resources.iter().position(|existing| *existing == reference) {
+            return u32::try_from(pos).ok();
+        }
+        let index = u32::try_from(self.requested_resources.len()).ok()?;
+        self.requested_resources.push(reference);
+        Some(index)
+    }
 }
 
 /// Context passed to [`DynamicLayerInstance::tile`].
@@ -636,6 +654,9 @@ pub struct DynamicTileCx<'a, 'f> {
     pub values: &'a DynamicLayerValues,
     pub res: Resources<'a>,
     pub frame: &'a LayerFrame<'f>,
+    /// The layer-level files held for this layer (paint properties and
+    /// `update()` requests).
+    pub paint_resources: &'a PaintResources,
 }
 
 impl DynamicTileCx<'_, '_> {
@@ -654,6 +675,9 @@ pub struct DynamicPrepareCx<'a, 'f> {
     pub res: Resources<'a>,
     pub frame: &'a LayerFrame<'f>,
     pub(crate) targets: Option<&'a mut SharedTargets>,
+    /// The layer-level files held for this layer (paint properties and
+    /// `update()` requests).
+    pub paint_resources: &'a PaintResources,
 }
 
 impl DynamicPrepareCx<'_, '_> {
@@ -1378,6 +1402,11 @@ pub(crate) struct DynamicHosted {
     picked: Vec<OverscaledTileID>,
     draws: Draws,
     instance: Box<dyn DynamicLayerInstance>,
+    paint_resources: PaintResources,
+    requested_resources: Vec<DrawResourceRef>,
+    /// The revision of `paint_resources` that the tiles' values were made
+    /// with.
+    paint_revision: (u64, u64, u64),
 }
 
 impl DynamicHosted {
@@ -1392,6 +1421,9 @@ impl DynamicHosted {
             picked: Vec::new(),
             draws: Draws::default(),
             instance,
+            paint_resources: PaintResources::default(),
+            requested_resources: Vec::new(),
+            paint_revision: (0, 0, 0),
         }
     }
 
@@ -1418,7 +1450,14 @@ impl DynamicHosted {
         frame: &LayerFrame<'_>,
         tiles: &[DynamicFrameTile<'_>],
     ) {
-        let DynamicHosted { layer_type, base, values, tiles: map, instance, .. } = self;
+        let DynamicHosted { layer_type, base, values, tiles: map, instance, paint_resources, paint_revision, .. } =
+            self;
+        // A tile's value may hold what the layer made of its layer-level
+        // resources, which the tile makes again once they change.
+        if paint_resources.revision() != *paint_revision {
+            *paint_revision = paint_resources.revision();
+            map.retire();
+        }
         if !layer_type.has_tiles() {
             for (_, mut entry) in map.entries() {
                 if entry.value.as_ref().is_some_and(|value| !instance.keeps(values, value.as_ref())) {
@@ -1437,7 +1476,7 @@ impl DynamicHosted {
                 entry.take_changes();
                 let previous = entry.take_previous();
                 let res = Resources::new(&mut *gpu, &mut *context);
-                let mut cx = DynamicTileCx { base, values, res, frame };
+                let mut cx = DynamicTileCx { base, values, res, frame, paint_resources };
                 *entry.value = instance.tile(&mut cx, tile, previous);
             }
         }
@@ -1459,14 +1498,15 @@ impl DynamicHosted {
         }
         let frame = parameters.frame();
         self.ready_tiles(gpu, parameters.context, &frame, tiles);
-        let DynamicHosted { base, values, tiles: map, picked, draws, instance, .. } = self;
+        let DynamicHosted { base, values, tiles: map, picked, draws, instance, paint_resources, .. } = self;
         let (draws, picked, targets) = match into {
             DynamicDrawsFor::Map(targets) => (draws, &picked[..], Some(targets)),
             DynamicDrawsFor::Drape(draws, tile) => (draws, std::slice::from_ref(tile), None),
         };
         draws.begin();
         let res = Resources::new(&mut *gpu, &mut *parameters.context);
-        let mut cx = DynamicPrepareCx { base, values, tiles: map, picked, res, frame: &frame, targets };
+        let mut cx =
+            DynamicPrepareCx { base, values, tiles: map, picked, res, frame: &frame, targets, paint_resources };
         instance.prepare(&mut cx, tiles, draws);
         let paint_params = parameters.own_paint_params();
         let clip_tiles = tiles.iter().map(|tile| tile.draw_id().to_unwrapped());
@@ -1540,10 +1580,11 @@ impl RenderLayer for DynamicHosted {
     }
 
     fn update(&mut self, parameters: &mut LayerUpdateParameters<'_>) {
-        let DynamicHosted { layer_type, base, values, tiles: map, picked, instance, .. } = self;
+        let DynamicHosted { layer_type, base, values, tiles: map, picked, instance, requested_resources, .. } = self;
+        requested_resources.clear();
         let picks_tiles = layer_type.config.picks_tiles;
         if !layer_type.has_tiles() {
-            let mut cx = DynamicUpdateCx { values, parameters, picked, picks_tiles };
+            let mut cx = DynamicUpdateCx { values, parameters, picked, picks_tiles, requested_resources };
             instance.update(&mut cx, &[]);
             return;
         }
@@ -1566,7 +1607,7 @@ impl RenderLayer for DynamicHosted {
             }
         }
         base.set_found(start..parameters.found.len());
-        let mut cx = DynamicUpdateCx { values, parameters, picked, picks_tiles };
+        let mut cx = DynamicUpdateCx { values, parameters, picked, picks_tiles, requested_resources };
         instance.update(&mut cx, &frame_tiles);
         map.set_tiles(frame_tiles.iter().map(DynamicFrameTile::id));
     }
@@ -1696,6 +1737,44 @@ impl RenderLayer for DynamicHosted {
 
     fn handle_wrap_jump(&mut self, wrap_delta: i16) {
         self.tiles.shift_wraps(wrap_delta);
+    }
+
+    fn update_paint_resources(
+        &mut self,
+        drawn: bool,
+        hold: &mut dyn FnMut(&'static DynamicLayerType, &[DrawResourceRef]) -> HeldResources,
+    ) {
+        if !drawn {
+            self.requested_resources.clear();
+            self.paint_resources.clear();
+            return;
+        }
+        let style_type = self.layer_type.config.style;
+        let mut wanted = Vec::new();
+        for (slot, desc) in style_type.paint_properties().iter().enumerate() {
+            let Some(spec) = desc.resource else {
+                continue;
+            };
+            let url = self.values.evaluated.paint.get(slot).and_then(DynamicEvaluated::uniform_str);
+            if let (Some(url), Ok(slot)) = (url.filter(|url| !url.is_empty()), u32::try_from(slot)) {
+                wanted.push((slot, DrawResourceRef { kind: spec.kind, url: url.to_owned(), from_tile_data: false }));
+            }
+        }
+        let layer_type = self.layer_type;
+        self.paint_resources.update_paint(wanted, |refs| hold(layer_type, refs));
+    }
+
+    fn update_requested_resources(
+        &mut self,
+        hold: &mut dyn FnMut(&'static DynamicLayerType, &[DrawResourceRef]) -> HeldResources,
+    ) {
+        let wanted = std::mem::take(&mut self.requested_resources);
+        let layer_type = self.layer_type;
+        self.paint_resources.update_requested(wanted, |refs| hold(layer_type, refs));
+    }
+
+    fn paint_resources_settled(&self) -> bool {
+        self.paint_resources.are_settled()
     }
 
     fn set_renderable(&mut self, renderable: bool) {

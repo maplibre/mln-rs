@@ -27,7 +27,9 @@ use crate::draw::resources::Resources;
 use crate::draw::store::Texture;
 use crate::geo::ScreenCoordinate;
 use crate::layer::bucket::ErasedBucket;
+use crate::layer::dynamic::DynamicLayerType;
 use crate::layer::layer_drawing::{ChangedBuckets, TileMap};
+use crate::layer::layer_resource::{DrawResourceRef, HeldResources};
 use crate::layer::layer_type::{ErasedEvaluatedLayer, EvaluatedLayer, entry};
 use crate::layer::tile_input::input::Find;
 use crate::layer::tile_input::{TileData, TileInput};
@@ -1062,6 +1064,30 @@ pub trait RenderLayer {
     /// ones too: its updates don't run until it is included again, and they
     /// then rebuild everything from the source's tiles.
     fn set_renderable(&mut self, renderable: bool);
+
+    /// Holds the files that the layer's paint resource properties name, of
+    /// its dynamic layer type, through `hold`, when the frame draws the
+    /// layer (`drawn`), and lets go of all layer-level resources otherwise.
+    fn update_paint_resources(
+        &mut self,
+        _drawn: bool,
+        _hold: &mut dyn FnMut(&'static DynamicLayerType, &[DrawResourceRef]) -> HeldResources,
+    ) {
+    }
+
+    /// Holds any computed layer resources requested during `update()` through
+    /// `hold`.
+    fn update_requested_resources(
+        &mut self,
+        _hold: &mut dyn FnMut(&'static DynamicLayerType, &[DrawResourceRef]) -> HeldResources,
+    ) {
+    }
+
+    /// Whether every file that the layer holds (from paint properties or
+    /// `update()`) has loaded or failed.
+    fn paint_resources_settled(&self) -> bool {
+        true
+    }
 
     /// Drops the layer's tile values, previous ones too, and the frame's
     /// draws of the layer, which then let go of what they kept for the

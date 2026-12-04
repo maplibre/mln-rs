@@ -935,3 +935,155 @@ fn layout_resources_wait_for_decode_once_and_support_computed_discovery() {
     assert_eq!(comp_probe.lock().seen_in_layout, [Some("bbox:pine".to_owned())]);
     assert_eq!(comp_probe.lock().seen_in_draw.last(), Some(&Some("mesh:pine".to_owned())));
 }
+
+#[derive(Default)]
+struct PaintResourceProbe {
+    decoded: Vec<(u32, String)>,
+    seen_paint: Vec<Option<String>>,
+    seen_computed: Vec<Option<String>>,
+    computed_url: String,
+}
+
+struct PaintResourcePlugin {
+    probe: Arc<Mutex<PaintResourceProbe>>,
+}
+
+struct PaintResourceInstance {
+    probe: Arc<Mutex<PaintResourceProbe>>,
+    requested_index: Option<u32>,
+}
+
+const PAINT_RESOURCE_PROPS: &[mln_plugin::PropertyDesc<'static>] =
+    &[mln_plugin::PropertyDesc::paint_resource_kind("model", "", 13)];
+
+impl mln_plugin::LayerPlugin for PaintResourcePlugin {
+    type Instance = PaintResourceInstance;
+
+    fn desc(&self) -> mln_plugin::LayerDesc<'_> {
+        mln_plugin::LayerDesc {
+            name: "test:paint-resource-layer",
+            input: mln_plugin::LayerInput::Frame,
+            tile_order: mln_plugin::TileOrder::ById,
+            terrain_mode: mln_plugin::TerrainMode::Flat,
+            is_volume: false,
+            properties: PAINT_RESOURCE_PROPS,
+        }
+    }
+
+    fn create_instance(&self, _evaluated: mln_plugin::EvaluatedLayer<'_>) -> mln_plugin::Result<Self::Instance> {
+        Ok(PaintResourceInstance { probe: Arc::clone(&self.probe), requested_index: None })
+    }
+
+    fn decode_resource(
+        &self,
+        cx: &mln_plugin::ResourceDecodeCx<'_>,
+        out: &mut mln_plugin::ResourceBuilder<'_>,
+    ) -> mln_plugin::Result<()> {
+        self.probe.lock().decoded.push((cx.kind(), cx.url().to_owned()));
+        let text = std::str::from_utf8(cx.bytes()).map_err(|_| mln_plugin::Error::invalid_argument("not utf8"))?;
+        out.set_metadata(format!("p:{text}").as_bytes())?;
+        Ok(())
+    }
+}
+
+impl mln_plugin::LayerInstance for PaintResourceInstance {
+    type TileResources = ();
+
+    fn evaluate(&mut self, _cx: mln_plugin::EvaluateCx<'_>) -> mln_plugin::Evaluation {
+        mln_plugin::Evaluation::passes(mln_plugin::RenderPasses::TRANSLUCENT)
+    }
+
+    fn update(&mut self, cx: &mut mln_plugin::UpdateCx<'_>) {
+        let url = self.probe.lock().computed_url.clone();
+        self.requested_index = cx.request_resource(14, &url).unwrap();
+    }
+
+    fn prepare(&mut self, cx: &mut mln_plugin::PrepareCx<'_, ()>, _out: &mut mln_plugin::Draws<'_>) {
+        let paint = cx.paint_resource(0).map(|r| String::from_utf8(r.metadata().to_vec()).unwrap());
+        let computed = self
+            .requested_index
+            .and_then(|idx| cx.layer_resource(idx))
+            .map(|r| String::from_utf8(r.metadata().to_vec()).unwrap());
+        let mut probe = self.probe.lock();
+        probe.seen_paint.push(paint);
+        probe.seen_computed.push(computed);
+    }
+}
+
+#[test]
+fn paint_and_computed_layer_resources_load_switch_and_hide() {
+    use crate::render::events::RenderMode;
+    use crate::storage::stub_file_source::{ResponseType, StubFileSource};
+
+    let probe = Arc::new(Mutex::new(PaintResourceProbe {
+        computed_url: "https://example.com/arrow.glb".to_owned(),
+        ..PaintResourceProbe::default()
+    }));
+    let mut builder = RegistryBuilder::new();
+    mln_style::expression::functions::register_builtin_functions(builder.functions_mut()).unwrap();
+    builder.add_layer_plugin(PaintResourcePlugin { probe: Arc::clone(&probe) }).unwrap();
+    let registry = builder.build();
+
+    let style_with = |visibility: &str, model: &str| {
+        Arc::new(
+            Style::from_json(
+                registry.style(),
+                &format!(
+                    r#"{{
+                        "version": 8,
+                        "sources": {{}},
+                        "layers": [{{
+                            "id": "puck",
+                            "type": "test:paint-resource-layer",
+                            "layout": {{ "visibility": "{visibility}" }},
+                            "paint": {{ "model": "{model}" }}
+                        }}]
+                    }}"#
+                ),
+            )
+            .unwrap(),
+        )
+    };
+
+    let stub = Arc::new(StubFileSource::new(ResponseType::Manual));
+    stub.set_response(crate::storage::Kind::Plugin, |resource| {
+        let mut response = crate::storage::Response::new();
+        let body = if resource.url.contains("puck") {
+            b"puck".to_vec()
+        } else if resource.url.contains("ring") {
+            b"ring".to_vec()
+        } else {
+            b"arrow".to_vec()
+        };
+        response.data = Some(Arc::new(body));
+        Some(response)
+    });
+    let file_source: Arc<dyn crate::storage::FileSource> = Arc::<StubFileSource>::clone(&stub);
+    let pool = crate::exec::pool::Pool::local();
+    let mut renderer = TestRenderer::with_registry(Size::new(64, 64), Arc::clone(&registry), &pool);
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
+    transform.resize(Size::new(64, 64)).unwrap();
+    transform.jump_to(&CameraOptions::default());
+
+    // Hidden layer fetches nothing and renders Full immediately.
+    let hidden = style_with("none", "https://example.com/puck.glb");
+    assert_eq!(render_until_settled(&mut renderer, &pool, &hidden, &transform, &file_source), RenderMode::Full);
+    assert!(probe.lock().decoded.is_empty(), "hidden layer loads nothing");
+
+    // Visible layer starts fetching both its declarative paint resource and its
+    // update()-computed layer resource, staying Partial until both settle.
+    let visible = style_with("visible", "https://example.com/puck.glb");
+    assert_eq!(render_until_settled(&mut renderer, &pool, &visible, &transform, &file_source), RenderMode::Partial);
+    stub.respond_to_all();
+    assert_eq!(render_until_settled(&mut renderer, &pool, &visible, &transform, &file_source), RenderMode::Full);
+    assert_eq!(probe.lock().seen_paint.last(), Some(&Some("p:puck".to_owned())));
+    assert_eq!(probe.lock().seen_computed.last(), Some(&Some("p:arrow".to_owned())));
+
+    // Switching the paint URL loads the new file without a transition.
+    let switched = style_with("visible", "https://example.com/ring.glb");
+    assert_eq!(render_until_settled(&mut renderer, &pool, &switched, &transform, &file_source), RenderMode::Partial);
+    stub.respond_to_all();
+    assert_eq!(render_until_settled(&mut renderer, &pool, &switched, &transform, &file_source), RenderMode::Full);
+    assert_eq!(probe.lock().seen_paint.last(), Some(&Some("p:ring".to_owned())));
+    assert_eq!(probe.lock().seen_computed.last(), Some(&Some("p:arrow".to_owned())));
+}

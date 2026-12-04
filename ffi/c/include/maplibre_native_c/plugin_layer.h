@@ -659,8 +659,13 @@ typedef enum MLN_BINDING(
   MLN_PLUGIN_PROPERTY_TYPE_ENUM = 7,
   /**
    * The URL of a file the layer loads, which the layer type's decode_resource
-   * callback decodes on a worker. A data-driven layout property of a
-   * MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES layer; an empty URL names no file.
+   * callback decodes on a worker. An empty URL names no file.
+   *
+   * - In layout scope (MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES, data-driven):
+   *   names a file per feature.
+   * - In paint scope (any input, not data-driven,
+   * MLN_PLUGIN_RESOURCE_USE_DRAW): names one file for the layer, switching URLs
+   * without a transition.
    */
   MLN_PLUGIN_PROPERTY_TYPE_RESOURCE = 8,
 } mln_plugin_property_type;
@@ -1543,6 +1548,22 @@ MLN_API mln_status mln_plugin_update_cx_pick_tiles(
   const mln_tile_id* tiles MLN_BINDING("length=tile_count"), size_t tile_count
 ) MLN_NOEXCEPT;
 
+/**
+ * Requests a layer-level resource (`kind`, `url`) for this frame's drawing
+ * during update().
+ *
+ * Writes `true` to `*out_has_index` and the resource's index (for
+ * mln_plugin_tile_cx_get_layer_resource() and
+ * mln_plugin_prepare_cx_get_layer_resource()) to `*out_index`, or `false` if
+ * `url` is empty.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_update_cx_request_resource(
+  mln_plugin_update_cx* cx, uint32_t kind, mln_buffer_view url,
+  bool* out_has_index MLN_BINDING("direction=out"),
+  uint32_t* out_index MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
 /** Returns the evaluated layer values inside create_tile_resources(). */
 MLN_BINDING("native_only=true")
 MLN_API const mln_plugin_evaluated_layer* mln_plugin_tile_cx_evaluated(
@@ -1571,6 +1592,27 @@ MLN_API const mln_plugin_frame* mln_plugin_tile_cx_frame(
 MLN_BINDING("native_only=true")
 MLN_API const mln_plugin_tile* mln_plugin_tile_cx_tile(
   const mln_plugin_tile_cx* cx
+) MLN_NOEXCEPT;
+
+/**
+ * Returns an owned handle to the loaded paint resource at `paint_slot` inside
+ * create_tile_resources(), or null if it has not loaded, failed, or the URL
+ * is empty. Release with mln_plugin_loaded_resource_release().
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_plugin_loaded_resource* mln_plugin_tile_cx_get_paint_resource(
+  const mln_plugin_tile_cx* cx, uint32_t paint_slot
+) MLN_NOEXCEPT;
+
+/**
+ * Returns an owned handle to the layer-level resource at `index` requested
+ * during update() (mln_plugin_update_cx_request_resource()), or null if it has
+ * not loaded, failed, or is out of range. Release with
+ * mln_plugin_loaded_resource_release().
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_plugin_loaded_resource* mln_plugin_tile_cx_get_layer_resource(
+  const mln_plugin_tile_cx* cx, size_t index
 ) MLN_NOEXCEPT;
 
 /** Returns the evaluated layer values inside prepare(). */
@@ -1612,6 +1654,27 @@ MLN_API const mln_plugin_tile* mln_plugin_prepare_cx_tile(
 MLN_BINDING("native_only=true")
 MLN_API void* mln_plugin_prepare_cx_tile_resources(
   const mln_plugin_prepare_cx* cx, mln_tile_id tile_id
+) MLN_NOEXCEPT;
+
+/**
+ * Returns an owned handle to the loaded paint resource at `paint_slot` inside
+ * prepare(), or null if it has not loaded, failed, or the URL is empty.
+ * Release with mln_plugin_loaded_resource_release().
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_plugin_loaded_resource* mln_plugin_prepare_cx_get_paint_resource(
+  const mln_plugin_prepare_cx* cx, uint32_t paint_slot
+) MLN_NOEXCEPT;
+
+/**
+ * Returns an owned handle to the layer-level resource at `index` requested
+ * during update() (mln_plugin_update_cx_request_resource()), or null if it has
+ * not loaded, failed, or is out of range. Release with
+ * mln_plugin_loaded_resource_release().
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_plugin_loaded_resource* mln_plugin_prepare_cx_get_layer_resource(
+  const mln_plugin_prepare_cx* cx, size_t index
 ) MLN_NOEXCEPT;
 
 /** Takes and clears pending tile change flags for `tile_id`. */

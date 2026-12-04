@@ -301,3 +301,103 @@ fn layout_and_discovered_resources_cross_the_c_abi() {
     assert_eq!(record.layout_bytes.lock().last(), Some(&Some("lay:car+lay:wheel".to_owned())));
     assert_eq!(record.draw_meta.lock().last(), Some(&Some("drw:car".to_owned())));
 }
+
+#[derive(Default)]
+struct PaintRecord {
+    decoded: Mutex<Vec<(u32, String)>>,
+    seen_paint: Mutex<Vec<Option<String>>>,
+    seen_layer: Mutex<Vec<Option<String>>>,
+}
+
+struct PaintResourcePlugin {
+    record: Arc<PaintRecord>,
+}
+
+struct PaintResourceInstance {
+    record: Arc<PaintRecord>,
+    computed_index: Option<u32>,
+}
+
+const PAINT_PROPERTIES: &[PropertyDesc<'static>] = &[PropertyDesc::paint_resource_kind("model", "", 21)];
+
+impl LayerPlugin for PaintResourcePlugin {
+    type Instance = PaintResourceInstance;
+
+    fn desc(&self) -> LayerDesc<'_> {
+        LayerDesc {
+            name: "org.maplibre.test-paint-resource-layer",
+            input: LayerInput::Frame,
+            tile_order: TileOrder::ById,
+            terrain_mode: TerrainMode::Flat,
+            is_volume: false,
+            properties: PAINT_PROPERTIES,
+        }
+    }
+
+    fn create_instance(&self, _evaluated: EvaluatedLayer<'_>) -> Result<PaintResourceInstance> {
+        Ok(PaintResourceInstance { record: Arc::clone(&self.record), computed_index: None })
+    }
+
+    fn decode_resource(&self, cx: &ResourceDecodeCx<'_>, out: &mut ResourceBuilder<'_>) -> Result<()> {
+        self.record.decoded.lock().push((cx.kind(), cx.url().to_owned()));
+        let text = std::str::from_utf8(cx.bytes()).map_err(|_| mln_plugin::Error::invalid_argument("not UTF-8"))?;
+        out.set_metadata(format!("paint:{text}").as_bytes())?;
+        Ok(())
+    }
+}
+
+impl LayerInstance for PaintResourceInstance {
+    type TileResources = ();
+
+    fn evaluate(&mut self, _cx: EvaluateCx<'_>) -> Evaluation {
+        Evaluation::passes(RenderPasses::TRANSLUCENT)
+    }
+
+    fn update(&mut self, cx: &mut mln_plugin::UpdateCx<'_>) {
+        self.computed_index = cx.request_resource(22, "asset://halo.txt").expect("request_resource");
+    }
+
+    fn prepare(&mut self, cx: &mut mln_plugin::PrepareCx<'_, ()>, _out: &mut mln_plugin::Draws<'_>) {
+        let paint = cx.paint_resource(0).map(|r| String::from_utf8(r.metadata().to_vec()).unwrap());
+        let layer = self
+            .computed_index
+            .and_then(|idx| cx.layer_resource(idx))
+            .map(|r| String::from_utf8(r.metadata().to_vec()).unwrap());
+        self.record.seen_paint.lock().push(paint);
+        self.record.seen_layer.lock().push(layer);
+    }
+}
+
+#[test]
+fn paint_and_computed_layer_resources_cross_the_c_abi() {
+    let assets = tempfile::tempdir().expect("tempdir");
+    std::fs::write(assets.path().join("puck.txt"), "puck").expect("write puck");
+    std::fs::write(assets.path().join("halo.txt"), "halo").expect("write halo");
+
+    let record = Arc::new(PaintRecord::default());
+    let mut builder = RegistryBuilder::new().expect("RegistryBuilder::new");
+    builder.register_builtins().expect("register_builtins");
+    builder.register_layer(PaintResourcePlugin { record: Arc::clone(&record) }).expect("register_layer");
+    let registry = builder.build().expect("build registry");
+
+    let host = CMapHost::with_asset_path(&registry, 64, 64, assets.path().to_str().expect("UTF-8 path"));
+    host.set_style_json(
+        r#"{
+  "version": 8,
+  "center": [0, 0],
+  "zoom": 0,
+  "sources": {},
+  "layers": [
+    { "id": "puck", "type": "org.maplibre.test-paint-resource-layer",
+      "paint": { "model": "asset://puck.txt" } }
+  ]
+}"#,
+    );
+
+    host.render_still();
+    let decoded = record.decoded.lock().clone();
+    assert!(decoded.contains(&(21, "asset://puck.txt".to_owned())));
+    assert!(decoded.contains(&(22, "asset://halo.txt".to_owned())));
+    assert_eq!(record.seen_paint.lock().last(), Some(&Some("paint:puck".to_owned())));
+    assert_eq!(record.seen_layer.lock().last(), Some(&Some("paint:halo".to_owned())));
+}

@@ -1039,6 +1039,14 @@ const _: unsafe extern "C" fn(*const mln_plugin_prepare_cx) -> *const mln_plugin
 const _: unsafe extern "C" fn(
     *const mln_plugin_prepare_cx,
     usize,
+) -> *mut mln_plugin_loaded_resource = crate::plugin_layer::context::mln_plugin_prepare_cx_get_layer_resource;
+const _: unsafe extern "C" fn(
+    *const mln_plugin_prepare_cx,
+    u32,
+) -> *mut mln_plugin_loaded_resource = crate::plugin_layer::context::mln_plugin_prepare_cx_get_paint_resource;
+const _: unsafe extern "C" fn(
+    *const mln_plugin_prepare_cx,
+    usize,
     *mut mln_tile_id,
 ) -> mln_status = crate::plugin_layer::context::mln_plugin_prepare_cx_picked_tile;
 const _: unsafe extern "C" fn(*const mln_plugin_prepare_cx) -> usize = crate::plugin_layer::context::mln_plugin_prepare_cx_picked_tile_count;
@@ -1308,6 +1316,14 @@ const _: unsafe extern "C" fn(
 const _: unsafe extern "C" fn(*const mln_plugin_tile_cx) -> *const mln_plugin_frame = crate::plugin_layer::context::mln_plugin_tile_cx_frame;
 const _: unsafe extern "C" fn(
     *const mln_plugin_tile_cx,
+    usize,
+) -> *mut mln_plugin_loaded_resource = crate::plugin_layer::context::mln_plugin_tile_cx_get_layer_resource;
+const _: unsafe extern "C" fn(
+    *const mln_plugin_tile_cx,
+    u32,
+) -> *mut mln_plugin_loaded_resource = crate::plugin_layer::context::mln_plugin_tile_cx_get_paint_resource;
+const _: unsafe extern "C" fn(
+    *const mln_plugin_tile_cx,
 ) -> mln_plugin_projection_variant = crate::plugin_layer::context::mln_plugin_tile_cx_projection_variant;
 const _: unsafe extern "C" fn(*mut mln_plugin_tile_cx) -> *mut mln_plugin_resources = crate::plugin_layer::context::mln_plugin_tile_cx_resources;
 const _: unsafe extern "C" fn(*const mln_plugin_tile_cx) -> *const mln_plugin_tile = crate::plugin_layer::context::mln_plugin_tile_cx_tile;
@@ -1404,6 +1420,13 @@ const _: unsafe extern "C" fn(
     *const mln_tile_id,
     usize,
 ) -> mln_status = crate::plugin_layer::context::mln_plugin_update_cx_pick_tiles;
+const _: unsafe extern "C" fn(
+    *mut mln_plugin_update_cx,
+    u32,
+    mln_buffer_view,
+    *mut bool,
+    *mut u32,
+) -> mln_status = crate::plugin_layer::context::mln_plugin_update_cx_request_resource;
 const _: unsafe extern "C" fn(
     *const mln_plugin_update_cx,
     *mut bool,

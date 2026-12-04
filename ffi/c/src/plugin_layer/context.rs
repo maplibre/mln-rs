@@ -15,7 +15,9 @@ use mln_engine::layer::dynamic::{
     DynamicBucket, DynamicBuildCx, DynamicEvaluatedLayer, DynamicFrameTile, DynamicPrepareCx, DynamicTileCx,
     DynamicTileData, DynamicUpdateCx,
 };
-use mln_engine::layer::layer_resource::{DecodedResource, DrawResourceRef, ResourceDecodeBuilder, SubResourceBytes};
+use mln_engine::layer::layer_resource::{
+    DecodedResource, DrawResourceRef, PaintResources, ResourceDecodeBuilder, SubResourceBytes,
+};
 use mln_engine::layer::{GeometryVec, bucket_indexes, bucket_vertices, paint_vertices};
 use mln_engine::placement::Shape;
 use mln_engine::tile::{OverscaledTileID, TileLayer};
@@ -176,6 +178,7 @@ pub(crate) struct CTileCx<'a, 'f, 't> {
     pub(crate) tile: CTile<'t>,
     pub(crate) projection_variant: ProjectionVariant,
     pub(crate) res: CResources,
+    pub(crate) paint_resources: &'a PaintResources,
 }
 
 impl<'a, 'f, 't> CTileCx<'a, 'f, 't> {
@@ -183,6 +186,7 @@ impl<'a, 'f, 't> CTileCx<'a, 'f, 't> {
         let evaluated_ref: &'a DynamicEvaluatedLayer = cx.values.evaluated.as_ref();
         let frame = CFrame::new(cx.frame);
         let projection_variant = cx.projection_variant();
+        let paint_resources = cx.paint_resources;
         let res = CResources::from_tile_cx(core::ptr::from_mut(cx));
         Self {
             evaluated: CEvaluatedLayer { inner: evaluated_ref },
@@ -190,6 +194,7 @@ impl<'a, 'f, 't> CTileCx<'a, 'f, 't> {
             tile: CTile::new(*tile),
             projection_variant,
             res,
+            paint_resources,
         }
     }
 }
@@ -201,6 +206,7 @@ pub(crate) struct CPrepareCx<'a, 'f, 't> {
     pub(crate) projection_variant: ProjectionVariant,
     pub(crate) picked: &'a [OverscaledTileID],
     pub(crate) res: CResources,
+    pub(crate) paint_resources: &'a PaintResources,
     /// Raw `SharedReadWrite` pointer derived once from `&mut DynamicPrepareCx`
     /// and shared with `res`. Every host call accesses `CPrepareCx` only via
     /// `&Self` so cached `res`/`frame`/`evaluated`/`tile` pointers stay valid.
@@ -213,6 +219,7 @@ impl<'a, 'f, 't> CPrepareCx<'a, 'f, 't> {
         let frame = CFrame::new(cx.frame);
         let projection_variant = cx.projection_variant();
         let picked = cx.picked;
+        let paint_resources = cx.paint_resources;
         let tiles = tiles.iter().copied().map(CTile::new).collect();
         let raw_cx = core::ptr::from_mut(cx);
         let res = CResources::from_prepare_cx(raw_cx);
@@ -223,6 +230,7 @@ impl<'a, 'f, 't> CPrepareCx<'a, 'f, 't> {
             projection_variant,
             picked,
             res,
+            paint_resources,
             raw_cx,
         }
     }
@@ -845,6 +853,46 @@ pub(crate) unsafe extern "C" fn mln_plugin_update_cx_pick_tiles(
     })
 }
 
+/// `mln_plugin_update_cx_request_resource()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_update_cx_request_resource(
+    cx: *mut mln_plugin_update_cx,
+    kind: u32,
+    url: mln_buffer_view,
+    out_has_index: *mut bool,
+    out_index: *mut u32,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CUpdateCx<'_, '_, '_>>(cx, "cx must not be null") }?;
+        if out_has_index.is_null() {
+            return Err(Error::invalid_argument("out_has_index must not be null"));
+        }
+        if out_index.is_null() {
+            return Err(Error::invalid_argument("out_index must not be null"));
+        }
+        // SAFETY: caller's contract.
+        let url = unsafe { buffer::text(url, "url") }?;
+        // SAFETY: `cx.raw_cx` lives for the enclosing synchronous `update` call.
+        let index = unsafe { (*cx.raw_cx).request_resource(kind, url) };
+        // SAFETY: non-null, checked above.
+        unsafe {
+            if let Some(index) = index {
+                *out_has_index = true;
+                *out_index = index;
+            } else {
+                *out_has_index = false;
+                *out_index = 0;
+            }
+        }
+        Ok(())
+    })
+}
+
 /// `mln_plugin_tile_cx_evaluated()`.
 ///
 /// # Safety
@@ -926,6 +974,50 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_cx_tile(cx: *const mln_plugin_ti
             return core::ptr::null();
         };
         (&raw const cx.tile).cast()
+    })
+}
+
+/// `mln_plugin_tile_cx_get_paint_resource()`.
+///
+/// # Safety
+///
+/// `cx` is null or a valid borrowed pointer.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_cx_get_paint_resource(
+    cx: *const mln_plugin_tile_cx,
+    paint_slot: u32,
+) -> *mut mln_plugin_loaded_resource {
+    value_call(core::ptr::null_mut(), || {
+        // SAFETY: caller's contract.
+        let Some(cx) = (unsafe { cx.cast::<CTileCx<'_, '_, '_>>().as_ref() }) else {
+            return core::ptr::null_mut();
+        };
+        let Some((id, inner)) = cx.paint_resources.get(paint_slot).and_then(|r| r.loaded()) else {
+            return core::ptr::null_mut();
+        };
+        Box::into_raw(Box::new(CLoadedResource { id, inner })).cast()
+    })
+}
+
+/// `mln_plugin_tile_cx_get_layer_resource()`.
+///
+/// # Safety
+///
+/// `cx` is null or a valid borrowed pointer.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_cx_get_layer_resource(
+    cx: *const mln_plugin_tile_cx,
+    index: usize,
+) -> *mut mln_plugin_loaded_resource {
+    value_call(core::ptr::null_mut(), || {
+        // SAFETY: caller's contract.
+        let Some(cx) = (unsafe { cx.cast::<CTileCx<'_, '_, '_>>().as_ref() }) else {
+            return core::ptr::null_mut();
+        };
+        let Some((id, inner)) = cx.paint_resources.requested(index).and_then(|r| r.loaded()) else {
+            return core::ptr::null_mut();
+        };
+        Box::into_raw(Box::new(CLoadedResource { id, inner })).cast()
     })
 }
 
@@ -1030,6 +1122,50 @@ pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_tile(
             return core::ptr::null();
         };
         cx.tiles.get(index).map_or(core::ptr::null(), |t| core::ptr::from_ref(t).cast())
+    })
+}
+
+/// `mln_plugin_prepare_cx_get_paint_resource()`.
+///
+/// # Safety
+///
+/// `cx` is null or a valid borrowed pointer.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_get_paint_resource(
+    cx: *const mln_plugin_prepare_cx,
+    paint_slot: u32,
+) -> *mut mln_plugin_loaded_resource {
+    value_call(core::ptr::null_mut(), || {
+        // SAFETY: caller's contract.
+        let Some(cx) = (unsafe { cx.cast::<CPrepareCx<'_, '_, '_>>().as_ref() }) else {
+            return core::ptr::null_mut();
+        };
+        let Some((id, inner)) = cx.paint_resources.get(paint_slot).and_then(|r| r.loaded()) else {
+            return core::ptr::null_mut();
+        };
+        Box::into_raw(Box::new(CLoadedResource { id, inner })).cast()
+    })
+}
+
+/// `mln_plugin_prepare_cx_get_layer_resource()`.
+///
+/// # Safety
+///
+/// `cx` is null or a valid borrowed pointer.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_get_layer_resource(
+    cx: *const mln_plugin_prepare_cx,
+    index: usize,
+) -> *mut mln_plugin_loaded_resource {
+    value_call(core::ptr::null_mut(), || {
+        // SAFETY: caller's contract.
+        let Some(cx) = (unsafe { cx.cast::<CPrepareCx<'_, '_, '_>>().as_ref() }) else {
+            return core::ptr::null_mut();
+        };
+        let Some((id, inner)) = cx.paint_resources.requested(index).and_then(|r| r.loaded()) else {
+            return core::ptr::null_mut();
+        };
+        Box::into_raw(Box::new(CLoadedResource { id, inner })).cast()
     })
 }
 

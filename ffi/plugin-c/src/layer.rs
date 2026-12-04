@@ -11,9 +11,9 @@ use std::sync::Arc;
 use mln_plugin::backend::{
     AfterGpuHandle, AfterGpuRefBackend, DrawGroupBackend, DrawsBackend, EvaluateCxBackend, EvaluatedLayerBackend,
     FrameBackend, FrameQueryCxMutBackend, FrameQueryCxReadBackend, GroundHeightsHandle, HitCxBackend, HostBackend,
-    IndexBufferHandle, LoadedResourceHandle, MeshHandle, PaintAttributesHandle, PrepareCxMutBackend,
-    PrepareCxReadBackend, ResourceBuilderBackend, ResourceDecodeCxBackend, ResourcesBackend, TargetHandle,
-    TextureHandle, TileBackend, TileBuildCxBackend, TileGeometryBackend, TileGeometryBuilderBackend,
+    IndexBufferHandle, LoadedResourceHandle, MeshHandle, PaintAttributesHandle, PaintResourcesBackend,
+    PrepareCxMutBackend, PrepareCxReadBackend, ResourceBuilderBackend, ResourceDecodeCxBackend, ResourcesBackend,
+    TargetHandle, TextureHandle, TileBackend, TileBuildCxBackend, TileGeometryBackend, TileGeometryBuilderBackend,
     UpdateCxMutBackend, UpdateCxReadBackend, VertexBufferHandle, ViewBackend, WeakResourceHandle,
 };
 use mln_plugin::{
@@ -1240,6 +1240,22 @@ impl UpdateCxMutBackend for CUpdateCxRw {
         // SAFETY: `self.ptr` is valid and `raw` lives through this call.
         check_status(unsafe { sys::mln_plugin_update_cx_pick_tiles(self.ptr, ptr, raw.len()) })
     }
+
+    fn request_resource(&mut self, kind: u32, url: &str) -> Result<Option<u32>> {
+        let mut has = false;
+        let mut index = 0u32;
+        // SAFETY: `self.ptr` is valid and `url` lives through this call.
+        check_status(unsafe {
+            sys::mln_plugin_update_cx_request_resource(
+                self.ptr,
+                kind,
+                sys::mln_buffer_view::from_str(url),
+                &raw mut has,
+                &raw mut index,
+            )
+        })?;
+        Ok(has.then_some(index))
+    }
 }
 
 struct CResources {
@@ -1632,9 +1648,53 @@ impl DrawsBackend for CDraws {
     }
 }
 
+struct CTilePaintResources {
+    ptr: *const sys::mln_plugin_tile_cx,
+}
+
+impl PaintResourcesBackend for CTilePaintResources {
+    fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource> {
+        // SAFETY: `self.ptr` is valid for `create_tile_resources`.
+        let raw = unsafe { sys::mln_plugin_tile_cx_get_paint_resource(self.ptr, paint_slot) };
+        if raw.is_null() {
+            return None;
+        }
+        Some(LoadedResource::from_handle(Box::new(CLoadedResource { raw })))
+    }
+
+    fn layer_resource(&self, index: usize) -> Option<LoadedResource> {
+        // SAFETY: `self.ptr` is valid for `create_tile_resources`.
+        let raw = unsafe { sys::mln_plugin_tile_cx_get_layer_resource(self.ptr, index) };
+        if raw.is_null() {
+            return None;
+        }
+        Some(LoadedResource::from_handle(Box::new(CLoadedResource { raw })))
+    }
+}
+
 struct CPrepareCxRo {
     ptr: *const sys::mln_plugin_prepare_cx,
     tiles: Vec<CTile>,
+}
+
+impl PaintResourcesBackend for CPrepareCxRo {
+    fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource> {
+        // SAFETY: `self.ptr` is valid for `prepare`.
+        let raw = unsafe { sys::mln_plugin_prepare_cx_get_paint_resource(self.ptr, paint_slot) };
+        if raw.is_null() {
+            return None;
+        }
+        Some(LoadedResource::from_handle(Box::new(CLoadedResource { raw })))
+    }
+
+    fn layer_resource(&self, index: usize) -> Option<LoadedResource> {
+        // SAFETY: `self.ptr` is valid for `prepare`.
+        let raw = unsafe { sys::mln_plugin_prepare_cx_get_layer_resource(self.ptr, index) };
+        if raw.is_null() {
+            return None;
+        }
+        Some(LoadedResource::from_handle(Box::new(CLoadedResource { raw })))
+    }
 }
 
 impl CPrepareCxRo {
@@ -2677,12 +2737,14 @@ unsafe extern "C" fn trampoline_create_tile_resources<P: LayerPlugin>(
         let frame = unsafe { CFrame::new(sys::mln_plugin_tile_cx_frame(cx)) };
         let tile = unsafe { CTile::new(sys::mln_plugin_tile_cx_tile(cx)) };
         let mut res = CResources { ptr: unsafe { sys::mln_plugin_tile_cx_resources(cx) } };
+        let paint_resources = CTilePaintResources { ptr: cx };
         let mut tile_cx = TileCx::new(
             EvaluatedLayer::from_backend(&eval),
             variant,
             Frame::from_backend(&frame),
             Tile::from_backend(&tile),
             &mut res,
+            &paint_resources,
         );
         let prev = if previous_tile_resources.is_null() {
             None

@@ -24,6 +24,8 @@ use crate::draw::identity::SimpleIdentity;
 use crate::exec::pool::TaskGroup;
 use crate::image::image_store::ImageStore;
 use crate::layer::bucket::ErasedBucket;
+use crate::layer::dynamic::DynamicLayerType;
+use crate::layer::layer_resource::{DrawResourceRef, HeldResources};
 use crate::layer::tile_layout::{LayoutParams, Resolved};
 use crate::placement::{BucketKey, LaidBuckets};
 use crate::render::events::RendererEvent;
@@ -103,9 +105,21 @@ impl StoreContext {
         self.resource_events.extend(self.layer_resources.take_events());
     }
 
+    /// The resources of `refs`, files of `layer_type`, at the same indexes.
+    pub(crate) fn hold_resources(
+        &mut self,
+        layer_type: &'static DynamicLayerType,
+        refs: &[DrawResourceRef],
+    ) -> HeldResources {
+        let cx = LoadCx { file_source: self.file_source.as_ref(), inbox: &self.inbox };
+        let held = self.layer_resources.hold(layer_type, refs, &cx);
+        self.collect_resource_events();
+        held
+    }
+
     /// The resources of the draw resources of the dynamic buckets in
     /// `contents`, which a tile is about to show.
-    pub(crate) fn hold_resources(&mut self, contents: &mut Contents) {
+    pub(crate) fn hold_contents_resources(&mut self, contents: &mut Contents) {
         let Some(geometry) = contents.geometry_mut() else { return };
         let cx = LoadCx { file_source: self.file_source.as_ref(), inbox: &self.inbox };
         geometry
@@ -291,6 +305,16 @@ impl TileStore {
 
     pub(crate) fn images_mut(&mut self) -> &mut ImageStore {
         &mut self.ctx.images
+    }
+
+    /// The resources of `refs`, files held by a layer of `layer_type`, at the
+    /// same indexes.
+    pub(crate) fn hold_resources(
+        &mut self,
+        layer_type: &'static DynamicLayerType,
+        refs: &[DrawResourceRef],
+    ) -> HeldResources {
+        self.ctx.hold_resources(layer_type, refs)
     }
 
     pub(crate) fn atlas(&mut self) -> &mut DynamicTextureAtlas {

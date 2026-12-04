@@ -427,6 +427,95 @@ fn normalize_path(path: &str) -> String {
     out
 }
 
+/// The layer-level resources held by a render layer: both the files named by
+/// its declarative paint resource properties (keyed by paint slot) and any
+/// computed files requested from `update()` (keyed by index).
+#[derive(Debug, Default)]
+pub struct PaintResources {
+    /// The paint slots that name a file, at the indexes of their refs and
+    /// resources.
+    slots: Vec<u32>,
+    paint_refs: Vec<DrawResourceRef>,
+    paint_held: HeldResources,
+    /// Computed resources requested during `update()`, at the indexes returned
+    /// by `request_resource`.
+    requested_refs: Vec<DrawResourceRef>,
+    requested_held: HeldResources,
+    /// Counts the changes of the files the layer holds.
+    changes: u64,
+}
+
+impl PaintResources {
+    /// The resource of the file that the paint property at `slot` names.
+    #[must_use]
+    pub fn get(&self, slot: u32) -> Option<&Arc<LayerResource>> {
+        self.paint_held.get(self.slots.iter().position(|&held| held == slot)?)
+    }
+
+    /// The resource at `index` requested during `update()`.
+    #[must_use]
+    pub fn requested(&self, index: usize) -> Option<&Arc<LayerResource>> {
+        self.requested_held.get(index)
+    }
+
+    /// Holds the files `wanted` names, by paint slot, through `hold`, unless
+    /// they are those it holds already.
+    pub(crate) fn update_paint(
+        &mut self,
+        wanted: Vec<(u32, DrawResourceRef)>,
+        hold: impl FnOnce(&[DrawResourceRef]) -> HeldResources,
+    ) {
+        let (slots, refs): (Vec<u32>, Vec<DrawResourceRef>) = wanted.into_iter().unzip();
+        if slots == self.slots && refs == self.paint_refs {
+            return;
+        }
+        self.paint_held = if refs.is_empty() { HeldResources::default() } else { hold(&refs) };
+        self.slots = slots;
+        self.paint_refs = refs;
+        self.changes += 1;
+    }
+
+    /// Holds the computed layer resources `wanted` requested during `update()`
+    /// through `hold`, unless they are those it holds already.
+    pub(crate) fn update_requested(
+        &mut self,
+        wanted: Vec<DrawResourceRef>,
+        hold: impl FnOnce(&[DrawResourceRef]) -> HeldResources,
+    ) {
+        if wanted == self.requested_refs {
+            return;
+        }
+        self.requested_held = if wanted.is_empty() { HeldResources::default() } else { hold(&wanted) };
+        self.requested_refs = wanted;
+        self.changes += 1;
+    }
+
+    /// Releases every layer-level resource held for a hidden layer.
+    pub(crate) fn clear(&mut self) {
+        if self.slots.is_empty() && self.requested_refs.is_empty() {
+            return;
+        }
+        self.slots.clear();
+        self.paint_refs.clear();
+        self.paint_held = HeldResources::default();
+        self.requested_refs.clear();
+        self.requested_held = HeldResources::default();
+        self.changes += 1;
+    }
+
+    /// Whether every file held by this layer has loaded or failed.
+    #[must_use]
+    pub fn are_settled(&self) -> bool {
+        self.paint_held.are_settled() && self.requested_held.are_settled()
+    }
+
+    /// Changes whenever the files change, or one of them loads or fails.
+    #[must_use]
+    pub fn revision(&self) -> (u64, u64, u64) {
+        (self.changes, self.paint_held.revision(), self.requested_held.revision())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::resolve_sub_resource_url;

@@ -787,6 +787,28 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
             mln_registry_builder_register_layer_type(builder, &raw const both_resource_layer, NO_DIAG),
             MLN_STATUS_OK
         );
+        let paint_resource =
+            mln_plugin_property_desc { scope: MLN_PLUGIN_PROPERTY_SCOPE_PAINT, flags: 0, ..draw_resource };
+        let paint_resource_layer = mln_plugin_layer_type_desc {
+            name: bv("test.paint-resource-layer"),
+            input: MLN_PLUGIN_LAYER_INPUT_FRAME,
+            properties: &raw const paint_resource,
+            ..resource_layer
+        };
+        assert_eq!(
+            mln_registry_builder_register_layer_type(builder, &raw const paint_resource_layer, NO_DIAG),
+            MLN_STATUS_OK
+        );
+        let bad_dd_paint = mln_plugin_property_desc { flags: MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN, ..paint_resource };
+        let bad_dd_paint_layer = mln_plugin_layer_type_desc {
+            name: bv("test.bad-dd-paint-resource"),
+            properties: &raw const bad_dd_paint,
+            ..paint_resource_layer
+        };
+        assert_eq!(
+            mln_registry_builder_register_layer_type(builder, &raw const bad_dd_paint_layer, NO_DIAG),
+            MLN_STATUS_INVALID_ARGUMENT
+        );
 
         // Valid layer registers; duplicate returns ALREADY_EXISTS.
         assert_eq!(mln_registry_builder_register_layer_type(builder, &raw const valid_layer, NO_DIAG), MLN_STATUS_OK);

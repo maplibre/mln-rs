@@ -327,6 +327,7 @@ impl RenderOrchestrator {
         if wrap_delta != 0 {
             self.terrain.handle_wrap_jump();
         }
+        let tile_store = &mut self.tile_store;
         for (layer, will_render) in self.layers.iter_mut().zip(will_render) {
             if wrap_delta != 0 {
                 layer.handle_wrap_jump(wrap_delta);
@@ -334,7 +335,11 @@ impl RenderOrchestrator {
             if layer.is_renderable() != will_render {
                 layer.set_renderable(will_render);
             }
+            layer.update_paint_resources(will_render, &mut |layer_type, refs| {
+                tile_store.hold_resources(layer_type, refs)
+            });
         }
+        self.forward_store_events();
 
         // A frame whose camera would move on the terrain's current ground
         // isn't complete: the map answers the new ground with an update, and
@@ -349,6 +354,18 @@ impl RenderOrchestrator {
         let mut changed_buckets = ChangedBuckets::default();
         self.update_render_tiles(&frame, &mut changed_buckets);
         self.update_layer_tiles(update_parameters, &frame);
+        let tile_store = &mut self.tile_store;
+        for &index in &frame.layers {
+            self.layers[index as usize]
+                .update_requested_resources(&mut |layer_type, refs| tile_store.hold_resources(layer_type, refs));
+        }
+        self.forward_store_events();
+        if !self.layers.iter().all(|layer| layer.paint_resources_settled()) {
+            frame.loaded = false;
+            if !clock.continuous {
+                return None;
+            }
+        }
 
         frame.symbols_started = Instant::now();
         let placed = self.place(update_parameters, &mut frame);

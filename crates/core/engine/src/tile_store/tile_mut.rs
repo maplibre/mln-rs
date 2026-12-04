@@ -377,7 +377,7 @@ impl<'a> TileMut<'a> {
     /// Shows `contents`, with the source's feature state applied.
     fn install(&mut self, contents: Option<Contents>) {
         let shown = contents.map(|mut contents| {
-            self.store.hold_resources(&mut contents);
+            self.store.hold_contents_resources(&mut contents);
             let mut version = 0;
             if let Some(geometry) = contents.geometry_mut() {
                 // Layout-only resources can drop once `hold_resources` has

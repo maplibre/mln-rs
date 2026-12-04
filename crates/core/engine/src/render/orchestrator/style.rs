@@ -801,6 +801,6 @@ impl RenderOrchestrator {
             }
         }
 
-        true
+        self.layers.iter().all(|layer| layer.paint_resources_settled())
     }
 }
