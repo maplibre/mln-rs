@@ -27,7 +27,7 @@ use crate::generated::types::{
     mln_resource_transform_error, mln_resource_transform_request, mln_runtime, mln_status,
 };
 use crate::handles::{self, HandleKind, HandleTable};
-use crate::url_rules::{self, HeaderRules, QueryRules, abi_kind};
+use crate::url_rules::{self, abi_kind};
 use crate::{abi, resources, runtime};
 
 /// A transform's request that waits for the host's answer.
@@ -124,7 +124,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_transform(
                 ));
             }
             // SAFETY: the caller's contract.
-            let rules = unsafe { QueryRules::copy(transform.rules, transform.rule_count) }?;
+            let rules = unsafe { url_rules::query_rules(transform.rules, transform.rule_count) }?;
             // SAFETY: the caller's contract.
             let pending = unsafe { PendingCompletion::optional(completion) }?;
             let command = object.runtime.set_resource_transform(move |kind, url: &str, finished: FinishedCallback| {
@@ -347,7 +347,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_http_header_transform(
                 ));
             }
             // SAFETY: the caller's contract.
-            let rules = unsafe { HeaderRules::copy(transform.rules, transform.rule_count) }?;
+            let rules = unsafe { url_rules::header_rules(transform.rules, transform.rule_count) }?;
             // SAFETY: the caller's contract.
             let pending = unsafe { PendingCompletion::optional(completion) }?;
             let command = object.runtime.set_http_header_transform(move |kind, url| rules.headers(kind, url));

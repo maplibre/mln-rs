@@ -55,7 +55,8 @@ pub mod __private {
 }
 
 /// The `tracing` targets of this crate's events. Each names the event that
-/// `mln_c` reports it under (`mln_c::logging`).
+/// the FFI runtime's log bridge reports it under
+/// (`mln_ffi_runtime::logging`).
 mod log_target {
     pub(crate) const GENERAL: &str = "mln_engine::general";
     #[cfg_attr(not(feature = "sqlite"), expect(dead_code, reason = "only the database logs"))]

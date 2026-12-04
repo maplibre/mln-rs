@@ -24,23 +24,28 @@ doctest = false
 # (`mise run c-web:build`).
 [features]
 default = ["metal", "vulkan", "d3d12", "gl"]
-webgpu = ["mln_runtime/webgpu"]
-metal = ["mln_runtime/metal", "dep:mln_mtl", "dep:objc2"]
-vulkan = ["mln_runtime/vulkan", "dep:mln_vulkan"]
-d3d12 = ["mln_runtime/d3d12", "dep:mln_d3d12"]
-gl = ["mln_runtime/gl", "dep:mln_gl"]
+webgpu = ["mln_runtime/webgpu", "mln_ffi_runtime/webgpu"]
+metal = [
+  "mln_runtime/metal",
+  "mln_ffi_runtime/metal",
+  "dep:mln_mtl",
+  "dep:objc2",
+]
+vulkan = ["mln_runtime/vulkan", "mln_ffi_runtime/vulkan", "dep:mln_vulkan"]
+d3d12 = ["mln_runtime/d3d12", "mln_ffi_runtime/d3d12", "dep:mln_d3d12"]
+gl = ["mln_runtime/gl", "mln_ffi_runtime/gl", "dep:mln_gl"]
 
 [dependencies]
 geo-types.workspace = true
 geojson.workspace = true
 glam.workspace = true
 tracing.workspace = true
-tracing-log.workspace = true
 mln_gfx.workspace = true
 # The GeoJSON tiling of plugin sources' features.
 mln_builtins.workspace = true
 # The rules that every language binding shares: process exit, the parse
-# thread, the network status, the default registry and platform init.
+# thread, the network status, the default registry, platform init, URL rules
+# and the log bridge.
 mln_ffi_runtime.workspace = true
 # The plugin layer and source types, and the engine types that the C API names.
 mln_engine.workspace = true
@@ -102,6 +107,8 @@ windows-sys.workspace = true
 approx.workspace = true
 # The bundled layer plugin that the registry tests look for.
 mln_location_puck.workspace = true
+# The `log` records that the log tests send through the bridge.
+tracing-log.workspace = true
 
 [lints]
 workspace = true

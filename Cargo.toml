@@ -233,9 +233,9 @@ tempfile = "3.27.0"
 slotmap = { version = "1.1.1" }
 # Derives the libraries' `Display` and `std::error::Error` impls.
 thiserror = "2.0.21"
-# The library's log events; mln_c forwards them to the C API's log callback.
+# The library's log events, which mln_ffi_runtime forwards to hosts' log handlers.
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
-# mln_c and the web example: wgpu's and naga's `log` records as events.
+# mln_ffi_runtime and the web example: wgpu's and naga's `log` records as events.
 tracing-log = { version = "0.2.0", default-features = false, features = [
   "log-tracer",
   "std",

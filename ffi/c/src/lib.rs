@@ -15,8 +15,9 @@
 //! versioning (`abi`), `buffer`s, `callback` registrations, `delivery` queues
 //! and `completion`s, the event batches that handlers receive (`events`), and
 //! the headers' geometry values (`geo`). The rules that every language
-//! binding shares, such as process exit and the thread that parses for
-//! callers that wait, live in `mln_ffi_runtime` (ffi/runtime).
+//! binding shares, such as process exit, the thread that parses for callers
+//! that wait, URL rules and the log bridge, live in `mln_ffi_runtime`
+//! (ffi/runtime).
 //!
 //! In the browser, the library is a wasm-bindgen package per backend (`mise
 //! run c-web:build webgpu` or `gl`): its instance's exports are the raw
@@ -124,7 +125,8 @@ pub fn register_style_spec_builtins(builder: u64) -> Result<(), String> {
 }
 
 /// The `tracing` targets of this crate's events. Each names the event that
-/// `mln_c` reports it under (`mln_c::logging`).
+/// the FFI runtime's log bridge reports it under
+/// (`mln_ffi_runtime::logging`).
 mod log_target {
     pub(crate) const GENERAL: &str = "mln_c::general";
     pub(crate) const CRASH: &str = "mln_c::crash";

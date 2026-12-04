@@ -25,7 +25,7 @@ use crate::{diagnostic, log_target};
 /// it on success, and returns the status.
 macro_rules! export {
     ($diagnostic:ident, $(non_null($($pointer:ident),+ $(,)?),)? $body:block) => {{
-        $crate::logging::install_logger();
+        ::mln_ffi_runtime::logging::install();
         // The closure gives the body a scope for `?` and `return`.
         let result = $crate::export::refusal().map_or_else(
             || {
@@ -64,7 +64,7 @@ pub(crate) fn panicked(message: &str) -> Error {
 /// Runs the `body` of an entry point that returns nothing, such as a
 /// release, and logs a panic in it instead of unwinding into the caller.
 pub(crate) fn catch_and_log(body: impl FnOnce()) {
-    crate::logging::install_logger();
+    mln_ffi_runtime::logging::install();
     if let Err(message) = mln_engine::exec::panic::catch(body) {
         tracing::error!(target: log_target::CRASH, error = panicked(&message).message(), "A panic in the library was caught");
     }

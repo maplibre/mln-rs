@@ -14,6 +14,7 @@ use mln_engine::storage::chrono::Timestamp;
 use mln_engine::storage::resource::{Kind, Priority, Usage};
 use mln_engine::storage::response::{Caching, Reason};
 use mln_engine::storage::{LoadingMethod, Resource, ResourceError, Response, StoragePolicy};
+use mln_ffi_runtime::url_rules::Routes;
 
 use crate::buffer::LentText;
 use crate::callback::Registration;
@@ -34,7 +35,7 @@ use crate::generated::types::{
     mln_runtime, mln_status,
 };
 use crate::handles::{HandleKind, HandleTable};
-use crate::url_rules::{self, Routes, abi_kind};
+use crate::url_rules::{self, abi_kind};
 use crate::{abi, runtime};
 
 /// A request that the host holds a handle to, until it answers or releases
@@ -230,7 +231,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_provider(
             provider.queue,
         )?);
         // SAFETY: the caller's contract.
-        let routes = unsafe { Routes::copy(provider.routes, provider.route_count) }?;
+        let routes = unsafe { url_rules::routes(provider.routes, provider.route_count) }?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         // The runtime owns the user data from before the command goes out,

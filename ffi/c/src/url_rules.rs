@@ -1,31 +1,35 @@
-//! The URL patterns of resource provider routes, resource transform rules and
-//! HTTP header rules, and the checks on what those carry: text that reaches C
-//! strings, and HTTP header fields.
-//!
-//! A pattern matches the whole URL. Without `MLN_URL_MATCH_GLOB` it matches
-//! the one URL that equals it; with it, `*` matches any bytes but `/`, `**`
-//! any bytes, `?` one byte but `/`, and `\` makes the next byte match only
-//! itself. A glob compiles into a linear automaton, so matching takes time
-//! in proportion to the pattern's tokens times the URL's bytes, whatever the
-//! pattern.
-
-use std::fmt::Write as _;
+//! The C side of resource provider routes, resource transform rules and HTTP
+//! header rules: the arrays that callers pass, their kind masks and match
+//! flags, and the views of text that reaches C strings. The patterns and
+//! checks themselves are the FFI runtime's (`mln_ffi_runtime::url_rules`).
 
 use mln_engine::storage::resource::Kind;
+use mln_ffi_runtime::url_rules::{
+    self as rules, HeaderRule, HeaderRules, QueryRule, QueryRules, ResourceKinds, Routes, UrlPattern,
+};
 
 use crate::buffer;
 use crate::error::Error;
 use crate::generated::abi::{KNOWN_RESOURCE_KIND_FLAGS, KNOWN_URL_MATCH_FLAGS};
 use crate::generated::types::{
-    MLN_RESOURCE_KIND_FLAG_ALL, MLN_RESOURCE_KIND_GLYPHS, MLN_RESOURCE_KIND_IMAGE, MLN_RESOURCE_KIND_SOURCE,
-    MLN_RESOURCE_KIND_SPRITE_IMAGE, MLN_RESOURCE_KIND_SPRITE_JSON, MLN_RESOURCE_KIND_STYLE, MLN_RESOURCE_KIND_TILE,
-    MLN_RESOURCE_KIND_UNKNOWN, MLN_URL_MATCH_GLOB, mln_buffer_view, mln_http_header, mln_http_header_rule,
-    mln_resource_kind, mln_resource_route, mln_resource_transform_rule, mln_url_query_parameter,
+    MLN_RESOURCE_KIND_GLYPHS, MLN_RESOURCE_KIND_IMAGE, MLN_RESOURCE_KIND_SOURCE, MLN_RESOURCE_KIND_SPRITE_IMAGE,
+    MLN_RESOURCE_KIND_SPRITE_JSON, MLN_RESOURCE_KIND_STYLE, MLN_RESOURCE_KIND_TILE, MLN_RESOURCE_KIND_UNKNOWN,
+    MLN_URL_MATCH_GLOB, mln_buffer_view, mln_http_header, mln_http_header_rule, mln_resource_kind,
+    mln_resource_kind_flags, mln_resource_route, mln_resource_transform_rule, mln_url_match_flags,
+    mln_url_query_parameter,
 };
 
-/// The most tokens a glob may hold, which bounds the work of matching one
-/// URL. A run of `*` and an escaped byte are a token each.
-pub(crate) const MAX_GLOB_TOKENS: usize = 4096;
+/// Every resource kind, for the mask conversion.
+const KINDS: [Kind; 8] = [
+    Kind::Unknown,
+    Kind::Style,
+    Kind::Source,
+    Kind::Tile,
+    Kind::Glyphs,
+    Kind::SpriteImage,
+    Kind::SpriteJSON,
+    Kind::Image,
+];
 
 /// The header's value for a resource kind.
 pub(crate) fn abi_kind(kind: Kind) -> mln_resource_kind {
@@ -41,6 +45,15 @@ pub(crate) fn abi_kind(kind: Kind) -> mln_resource_kind {
     }
 }
 
+/// The kinds of a mask of `MLN_RESOURCE_KIND_FLAG_*` bits, in which no bits
+/// cover every kind.
+fn kinds(mask: mln_resource_kind_flags) -> ResourceKinds {
+    if mask == 0 {
+        return ResourceKinds::ALL;
+    }
+    KINDS.into_iter().filter(|&kind| (mask >> abi_kind(kind)) & 1 != 0).collect()
+}
+
 /// The bytes of a view that reaches a C string: neither null with a size nor
 /// holding a NUL, which would cut the string short.
 ///
@@ -53,10 +66,7 @@ pub(crate) unsafe fn c_bytes<'a>(view: mln_buffer_view, name: &str) -> Result<&'
     }
     // SAFETY: the caller's contract.
     let bytes = unsafe { buffer::bytes(view, name) }?;
-    if bytes.contains(&0) {
-        return Err(Error::invalid_argument(format!("{name} contains embedded NUL")));
-    }
-    Ok(bytes)
+    Ok(rules::c_string_bytes(bytes, name)?)
 }
 
 /// The UTF-8 text of a view that reaches a C string, as for [`c_bytes`].
@@ -67,150 +77,31 @@ pub(crate) unsafe fn c_bytes<'a>(view: mln_buffer_view, name: &str) -> Result<&'
 pub(crate) unsafe fn c_text<'a>(view: mln_buffer_view, name: &str) -> Result<&'a str, Error> {
     // SAFETY: the caller's contract.
     let bytes = unsafe { c_bytes(view, name) }?;
-    core::str::from_utf8(bytes).map_err(|_| Error::invalid_argument(format!("{name} is not valid UTF-8")))
+    Ok(rules::c_string_text(bytes, name)?)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Token {
-    Literal(u8),
-    /// `?`
-    Any,
-    /// `*`
-    Segment,
-    /// `**`, or a longer run of `*`.
-    Spanning,
-}
-
-/// A compiled glob.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Glob {
-    tokens: Vec<Token>,
-}
-
-impl Glob {
-    /// The tokens that `pattern` compiles into.
-    pub(crate) fn token_count(pattern: &[u8]) -> usize {
-        let mut count = 0;
-        let mut index = 0;
-        while index < pattern.len() {
-            match pattern[index] {
-                b'*' => {
-                    while pattern.get(index + 1) == Some(&b'*') {
-                        index += 1;
-                    }
-                }
-                b'\\' if index + 1 < pattern.len() => index += 1,
-                _ => {}
-            }
-            count += 1;
-            index += 1;
-        }
-        count
+/// Checks and copies the pattern of `what` `index`.
+///
+/// # Safety
+///
+/// As for [`buffer::bytes`] on `url`.
+unsafe fn pattern(
+    what: &str,
+    index: usize,
+    kind_mask: mln_resource_kind_flags,
+    flags: mln_url_match_flags,
+    url: mln_buffer_view,
+) -> Result<UrlPattern, Error> {
+    let reject = |reason: &str| Error::invalid_argument(format!("{what} {index} {reason}"));
+    // SAFETY: the caller's contract.
+    let url = unsafe { c_bytes(url, "url") }.map_err(|_| reject("has an invalid url"))?;
+    if kind_mask & !KNOWN_RESOURCE_KIND_FLAGS != 0 {
+        return Err(reject("has unknown kind bits"));
     }
-
-    pub(crate) fn new(pattern: &[u8]) -> Self {
-        let mut tokens = Vec::with_capacity(Self::token_count(pattern));
-        let mut index = 0;
-        while index < pattern.len() {
-            let token = match pattern[index] {
-                b'*' => {
-                    let start = index;
-                    while pattern.get(index + 1) == Some(&b'*') {
-                        index += 1;
-                    }
-                    if index == start { Token::Segment } else { Token::Spanning }
-                }
-                b'?' => Token::Any,
-                b'\\' if index + 1 < pattern.len() => {
-                    index += 1;
-                    Token::Literal(pattern[index])
-                }
-                byte => Token::Literal(byte),
-            };
-            tokens.push(token);
-            index += 1;
-        }
-        Self { tokens }
+    if flags & !KNOWN_URL_MATCH_FLAGS != 0 {
+        return Err(reject("has unknown flag bits"));
     }
-
-    pub(crate) fn matches(&self, candidate: &[u8]) -> bool {
-        let tokens = &self.tokens;
-        // `states[i]` says whether the first `i` tokens match the bytes seen
-        // so far.
-        let mut states = vec![false; tokens.len() + 1];
-        states[0] = true;
-        for (index, token) in tokens.iter().enumerate() {
-            states[index + 1] = matches!(token, Token::Segment | Token::Spanning) && states[index];
-        }
-        for &byte in candidate {
-            let mut before = states[0];
-            states[0] = false;
-            for (index, token) in tokens.iter().enumerate() {
-                let old = states[index + 1];
-                states[index + 1] = match token {
-                    Token::Segment => states[index] || (old && byte != b'/'),
-                    Token::Spanning => states[index] || old,
-                    Token::Any => before && byte != b'/',
-                    Token::Literal(literal) => before && byte == *literal,
-                };
-                before = old;
-            }
-        }
-        states[tokens.len()]
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Matcher {
-    Exact(Vec<u8>),
-    Glob(Glob),
-}
-
-/// The requests that a route or rule covers: kinds and a URL pattern.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct UrlPattern {
-    kinds: u32,
-    matcher: Matcher,
-}
-
-impl UrlPattern {
-    pub(crate) fn matches(&self, kind: Kind, url: &str) -> bool {
-        let kind = abi_kind(kind);
-        let kind_matches = kind < 32 && (self.kinds >> kind) & 1 != 0;
-        kind_matches
-            && match &self.matcher {
-                Matcher::Exact(exact) => exact == url.as_bytes(),
-                Matcher::Glob(glob) => glob.matches(url.as_bytes()),
-            }
-    }
-
-    /// Checks and copies the pattern of `what` `index`.
-    ///
-    /// # Safety
-    ///
-    /// As for [`buffer::bytes`] on `url`.
-    unsafe fn new(what: &str, index: usize, kinds: u32, flags: u32, url: mln_buffer_view) -> Result<Self, Error> {
-        let reject = |reason: &str| Error::invalid_argument(format!("{what} {index} {reason}"));
-        // SAFETY: the caller's contract.
-        let url = unsafe { c_bytes(url, "url") }.map_err(|_| reject("has an invalid url"))?;
-        if kinds & !KNOWN_RESOURCE_KIND_FLAGS != 0 {
-            return Err(reject("has unknown kind bits"));
-        }
-        if flags & !KNOWN_URL_MATCH_FLAGS != 0 {
-            return Err(reject("has unknown flag bits"));
-        }
-        let matcher = if flags & MLN_URL_MATCH_GLOB != 0 {
-            if Glob::token_count(url) > MAX_GLOB_TOKENS {
-                return Err(reject(&format!("exceeds the glob limit of {MAX_GLOB_TOKENS} tokens")));
-            }
-            Matcher::Glob(Glob::new(url))
-        } else {
-            Matcher::Exact(url.to_vec())
-        };
-        // Zero kinds cover every kind.
-        let kinds = if kinds == 0 { MLN_RESOURCE_KIND_FLAG_ALL } else { kinds };
-        Ok(Self { kinds, matcher })
-    }
+    Ok(UrlPattern::new(what, index, kinds(kind_mask), flags & MLN_URL_MATCH_GLOB != 0, url)?)
 }
 
 /// A struct of the headers that leads with its `size`, in an array whose
@@ -291,31 +182,21 @@ unsafe fn items<'a, T>(items: *const T, count: usize, error: impl FnOnce() -> Er
     Ok(unsafe { core::slice::from_raw_parts(items, count) })
 }
 
-/// A resource provider's routes. Without routes, it serves every request.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Routes(Vec<UrlPattern>);
-
-impl Routes {
-    /// Checks and copies a caller's routes.
-    ///
-    /// # Safety
-    ///
-    /// As for [`sized_elements`], and each route's `url` is a valid view.
-    pub(crate) unsafe fn copy(routes: *const mln_resource_route, count: usize) -> Result<Self, Error> {
+/// Checks and copies a caller's resource provider routes.
+///
+/// # Safety
+///
+/// As for [`sized_elements`], and each route's `url` is a valid view.
+pub(crate) unsafe fn routes(routes: *const mln_resource_route, count: usize) -> Result<Routes, Error> {
+    // SAFETY: the caller's contract.
+    let routes = unsafe { sized_elements(routes, count, "route", "routes", "route_count") }?;
+    let patterns = routes
+        .iter()
+        .enumerate()
         // SAFETY: the caller's contract.
-        let routes = unsafe { sized_elements(routes, count, "route", "routes", "route_count") }?;
-        let patterns = routes
-            .iter()
-            .enumerate()
-            // SAFETY: the caller's contract.
-            .map(|(index, route)| unsafe { UrlPattern::new("route", index, route.kinds, route.flags, route.url) })
-            .collect::<Result<_, _>>()?;
-        Ok(Self(patterns))
-    }
-
-    pub(crate) fn matches(&self, kind: Kind, url: &str) -> bool {
-        self.0.is_empty() || self.0.iter().any(|route| route.matches(kind, url))
-    }
+        .map(|(index, route)| unsafe { pattern("route", index, route.kinds, route.flags, route.url) })
+        .collect::<Result<_, _>>()?;
+    Ok(Routes::new(patterns))
 }
 
 /// An HTTP header's name and value, checked as
@@ -330,275 +211,165 @@ pub(crate) unsafe fn http_header(name: mln_buffer_view, value: mln_buffer_view) 
     let name = unsafe { c_bytes(name, "HTTP header name") }?;
     // SAFETY: the caller's contract.
     let value = unsafe { c_bytes(value, "HTTP header value") }?;
-    let is_token = |byte: &u8| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(byte);
-    if name.is_empty() || !name.iter().all(is_token) {
-        return Err(Error::invalid_argument("HTTP header name is not a valid field name"));
-    }
-    if !value.iter().all(|&byte| byte == b'\t' || (byte >= 0x20 && byte != 0x7F)) {
-        return Err(Error::invalid_argument("HTTP header value contains a disallowed control byte"));
-    }
-    let value =
-        core::str::from_utf8(value).map_err(|_| Error::invalid_argument("HTTP header value must be valid UTF-8"))?;
-    // A field name is ASCII.
-    let name = String::from_utf8_lossy(name).into_owned();
-    if mln_runtime::is_managed_http_header(&name) {
-        return Err(Error::invalid_argument(format!(
-            "HTTP header \"{name}\" is managed by the library or the platform transport"
-        )));
-    }
-    Ok((name, value.to_owned()))
+    Ok(rules::http_header(name, value)?)
 }
 
-/// Headers to add to the requests that a pattern covers.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct HeaderRule {
-    pattern: UrlPattern,
-    headers: Vec<(String, String)>,
-}
-
-/// An HTTP header transform's rules: the first that covers a request adds
-/// its headers, and no other.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct HeaderRules(Vec<HeaderRule>);
-
-impl HeaderRules {
-    /// Checks and copies a caller's rules.
-    ///
-    /// # Safety
-    ///
-    /// As for [`sized_elements`], and each rule's `url` and `headers` are
-    /// valid.
-    pub(crate) unsafe fn copy(rules: *const mln_http_header_rule, count: usize) -> Result<Self, Error> {
+/// Checks and copies a caller's HTTP header transform rules.
+///
+/// # Safety
+///
+/// As for [`sized_elements`], and each rule's `url` and `headers` are valid.
+pub(crate) unsafe fn header_rules(rules: *const mln_http_header_rule, count: usize) -> Result<HeaderRules, Error> {
+    // SAFETY: the caller's contract.
+    let rules = unsafe { sized_elements(rules, count, "header rule", "rules", "rule_count") }?;
+    let mut copied = Vec::with_capacity(rules.len());
+    for (index, rule) in rules.iter().enumerate() {
         // SAFETY: the caller's contract.
-        let rules = unsafe { sized_elements(rules, count, "header rule", "rules", "rule_count") }?;
-        let mut copied = Vec::with_capacity(rules.len());
-        for (index, rule) in rules.iter().enumerate() {
-            // SAFETY: the caller's contract.
-            let pattern = unsafe { UrlPattern::new("header rule", index, rule.kinds, rule.flags, rule.url) }?;
-            // SAFETY: the caller's contract.
-            let headers: &[mln_http_header] = unsafe {
-                items(rule.headers, rule.header_count, || {
-                    Error::invalid_argument(format!("header rule {index} has null headers with a nonzero header_count"))
-                })
-            }?;
-            let headers = headers
-                .iter()
-                // SAFETY: the caller's contract.
-                .map(|header| unsafe { http_header(header.name, header.value) })
-                .collect::<Result<_, _>>()
-                .map_err(|error| Error::invalid_argument(format!("header rule {index}: {}", error.message())))?;
-            copied.push(HeaderRule { pattern, headers });
-        }
-        Ok(Self(copied))
-    }
-
-    /// The headers for a request of `kind` to `url`.
-    pub(crate) fn headers(&self, kind: Kind, url: &str) -> Vec<(String, String)> {
-        self.0.iter().find(|rule| rule.pattern.matches(kind, url)).map(|rule| rule.headers.clone()).unwrap_or_default()
-    }
-}
-
-/// Query parameters to add to the URLs that a pattern covers, encoded and
-/// joined with `&`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct QueryRule {
-    pattern: UrlPattern,
-    query: String,
-}
-
-/// A resource transform's rules: the first that covers a request adds its
-/// parameters, and no other.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct QueryRules(Vec<QueryRule>);
-
-impl QueryRules {
-    /// Checks and copies a caller's rules. A failure's message names the
-    /// parameter but never its value.
-    ///
-    /// # Safety
-    ///
-    /// As for [`sized_elements`], and each rule's `url` and `parameters` are
-    /// valid.
-    pub(crate) unsafe fn copy(rules: *const mln_resource_transform_rule, count: usize) -> Result<Self, Error> {
-        const WHAT: &str = "resource transform rule";
+        let pattern = unsafe { pattern("header rule", index, rule.kinds, rule.flags, rule.url) }?;
         // SAFETY: the caller's contract.
-        let rules = unsafe { sized_elements(rules, count, WHAT, "rules", "rule_count") }?;
-        let mut copied = Vec::with_capacity(rules.len());
-        for (index, rule) in rules.iter().enumerate() {
+        let headers: &[mln_http_header] = unsafe {
+            items(rule.headers, rule.header_count, || {
+                Error::invalid_argument(format!("header rule {index} has null headers with a nonzero header_count"))
+            })
+        }?;
+        let headers = headers
+            .iter()
             // SAFETY: the caller's contract.
-            let pattern = unsafe { UrlPattern::new(WHAT, index, rule.kinds, rule.flags, rule.url) }?;
-            // SAFETY: the caller's contract.
-            let parameters: &[mln_url_query_parameter] = unsafe {
-                items(rule.parameters, rule.parameter_count, || {
-                    Error::invalid_argument(format!(
-                        "{WHAT} {index} has null parameters with a nonzero parameter_count"
-                    ))
-                })
-            }?;
-            let mut query = String::new();
-            for (number, parameter) in parameters.iter().enumerate() {
-                let reject =
-                    |reason: &str| Error::invalid_argument(format!("{WHAT} {index} parameter {number} has {reason}"));
-                if parameter.name.size == 0 {
-                    return Err(reject("an empty name"));
-                }
-                // SAFETY: the caller's contract.
-                let name = unsafe { c_text(parameter.name, "name") }.map_err(|_| reject("an invalid name"))?;
-                // SAFETY: the caller's contract.
-                let value = unsafe { c_text(parameter.value, "value") }.map_err(|_| reject("an invalid value"))?;
-                if !query.is_empty() {
-                    query.push('&');
-                }
-                percent_encode(&mut query, name);
-                query.push('=');
-                percent_encode(&mut query, value);
+            .map(|header| unsafe { http_header(header.name, header.value) })
+            .collect::<Result<_, _>>()
+            .map_err(|error| Error::invalid_argument(format!("header rule {index}: {}", error.message())))?;
+        copied.push(HeaderRule::new(pattern, headers));
+    }
+    Ok(HeaderRules::new(copied))
+}
+
+/// Checks and copies a caller's resource transform rules. A failure's message
+/// names the parameter but never its value.
+///
+/// # Safety
+///
+/// As for [`sized_elements`], and each rule's `url` and `parameters` are
+/// valid.
+pub(crate) unsafe fn query_rules(rules: *const mln_resource_transform_rule, count: usize) -> Result<QueryRules, Error> {
+    const WHAT: &str = "resource transform rule";
+    // SAFETY: the caller's contract.
+    let rules = unsafe { sized_elements(rules, count, WHAT, "rules", "rule_count") }?;
+    let mut copied = Vec::with_capacity(rules.len());
+    for (index, rule) in rules.iter().enumerate() {
+        // SAFETY: the caller's contract.
+        let pattern = unsafe { pattern(WHAT, index, rule.kinds, rule.flags, rule.url) }?;
+        // SAFETY: the caller's contract.
+        let parameters: &[mln_url_query_parameter] = unsafe {
+            items(rule.parameters, rule.parameter_count, || {
+                Error::invalid_argument(format!("{WHAT} {index} has null parameters with a nonzero parameter_count"))
+            })
+        }?;
+        let mut texts = Vec::with_capacity(parameters.len());
+        for (number, parameter) in parameters.iter().enumerate() {
+            let reject =
+                |reason: &str| Error::invalid_argument(format!("{WHAT} {index} parameter {number} has {reason}"));
+            if parameter.name.size == 0 {
+                return Err(reject("an empty name"));
             }
-            copied.push(QueryRule { pattern, query });
+            // SAFETY: the caller's contract.
+            let name = unsafe { c_text(parameter.name, "name") }.map_err(|_| reject("an invalid name"))?;
+            // SAFETY: the caller's contract.
+            let value = unsafe { c_text(parameter.value, "value") }.map_err(|_| reject("an invalid value"))?;
+            texts.push((name, value));
         }
-        Ok(Self(copied))
+        copied.push(QueryRule::new(pattern, &texts));
     }
-
-    /// `url` with the parameters of the first rule that covers it, or as it
-    /// is.
-    pub(crate) fn apply(&self, kind: Kind, url: &str) -> String {
-        match self.0.iter().find(|rule| rule.pattern.matches(kind, url)) {
-            Some(rule) => append_query(url, &rule.query),
-            None => url.to_owned(),
-        }
-    }
-}
-
-/// Percent-encodes every byte of `text` but RFC 3986's unreserved
-/// characters.
-fn percent_encode(out: &mut String, text: &str) {
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-            out.push(byte as char);
-        } else {
-            let _ = write!(out, "%{byte:02X}");
-        }
-    }
-}
-
-/// `url` with `query` at the end of its query, before any fragment.
-fn append_query(url: &str, query: &str) -> String {
-    let fragment = url.find('#').unwrap_or(url.len());
-    let (base, rest) = url.split_at(fragment);
-    let mut rewritten = String::with_capacity(url.len() + query.len() + 1);
-    rewritten.push_str(base);
-    if !query.is_empty() {
-        if !base.contains('?') {
-            rewritten.push('?');
-        } else if !base.ends_with(['?', '&']) {
-            rewritten.push('&');
-        }
-        rewritten.push_str(query);
-    }
-    rewritten.push_str(rest);
-    rewritten
+    Ok(QueryRules::new(copied))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn glob(pattern: &str, url: &str) -> bool {
-        Glob::new(pattern.as_bytes()).matches(url.as_bytes())
-    }
-
-    #[test]
-    fn globs_match_segments_trees_and_single_bytes() {
-        assert!(glob("https://*.example.com/tiles/**", "https://a.example.com/tiles/1/2/3.pbf"));
-        assert!(!glob("https://*.example.com/tiles/**", "https://a.b/c.example.com/tiles/1"));
-        assert!(glob("http://127.0.0.1:*/routed/**", "http://127.0.0.1:8080/routed/style.json"));
-        assert!(!glob("custom://*", "custom://a/b"));
-        assert!(glob("custom://**", "custom://a/b"));
-        assert!(glob("custom://?", "custom://a"));
-        assert!(!glob("custom://?", "custom:///"));
-        assert!(!glob("custom://?", "custom://ab"));
-        assert!(glob("**", ""));
-        assert!(glob("a*", "a"));
-        assert!(!glob("", "a"));
-        assert!(glob("", ""));
-    }
-
-    #[test]
-    fn an_escape_matches_its_byte_only() {
-        assert!(glob(r"a\*b", "a*b"));
-        assert!(!glob(r"a\*b", "axb"));
-        assert!(glob(r"a\?", "a?"));
-        assert!(!glob(r"a\?", "ab"));
-        // A trailing backslash is a literal one.
-        assert!(glob("a\\", "a\\"));
-    }
-
-    #[test]
-    fn tokens_count_runs_and_escapes_once() {
-        assert_eq!(Glob::token_count(b"****"), 1);
-        assert_eq!(Glob::token_count(b"\\?\\?"), 2);
-        assert_eq!(Glob::token_count(b"a?*b**"), 5);
-        // A matcher that backtracks at each star would try every way to
-        // split the bytes between the stars, and not finish.
-        let many = "a".repeat(4096 * 4);
-        assert!(!Glob::new(b"**a**a**a**a**b").matches(many.as_bytes()));
-    }
-
-    #[test]
-    fn a_query_goes_before_the_fragment() {
-        assert_eq!(append_query("http://h/a", "k=v"), "http://h/a?k=v");
-        assert_eq!(append_query("http://h/a?x=1", "k=v"), "http://h/a?x=1&k=v");
-        assert_eq!(append_query("http://h/a?", "k=v"), "http://h/a?k=v");
-        assert_eq!(append_query("http://h/a?x=1&", "k=v"), "http://h/a?x=1&k=v");
-        assert_eq!(append_query("http://h/a#top", "k=v"), "http://h/a?k=v#top");
-        assert_eq!(append_query("http://h/a", ""), "http://h/a");
-    }
-
-    #[test]
-    fn parameters_encode_all_but_unreserved_bytes() {
-        let mut out = String::new();
-        percent_encode(&mut out, "a/b \u{e9}&c=~-._+%41");
-        assert_eq!(out, "a%2Fb%20%C3%A9%26c%3D~-._%2B%2541");
-    }
+    use crate::generated::types::{
+        MLN_RESOURCE_KIND_FLAG_ALL, MLN_RESOURCE_KIND_FLAG_GLYPHS, MLN_RESOURCE_KIND_FLAG_IMAGE,
+        MLN_RESOURCE_KIND_FLAG_SOURCE, MLN_RESOURCE_KIND_FLAG_SPRITE_IMAGE, MLN_RESOURCE_KIND_FLAG_SPRITE_JSON,
+        MLN_RESOURCE_KIND_FLAG_STYLE, MLN_RESOURCE_KIND_FLAG_TILE, MLN_RESOURCE_KIND_FLAG_UNKNOWN,
+    };
 
     fn view(text: &[u8]) -> mln_buffer_view {
         mln_buffer_view { data: text.as_ptr().cast(), size: text.len() }
     }
 
     #[test]
-    fn headers_must_be_fields_the_library_does_not_manage() {
-        // SAFETY: each view names a live slice.
+    fn each_kind_has_its_value_and_flag() {
+        let table = [
+            (Kind::Unknown, MLN_RESOURCE_KIND_UNKNOWN, MLN_RESOURCE_KIND_FLAG_UNKNOWN),
+            (Kind::Style, MLN_RESOURCE_KIND_STYLE, MLN_RESOURCE_KIND_FLAG_STYLE),
+            (Kind::Source, MLN_RESOURCE_KIND_SOURCE, MLN_RESOURCE_KIND_FLAG_SOURCE),
+            (Kind::Tile, MLN_RESOURCE_KIND_TILE, MLN_RESOURCE_KIND_FLAG_TILE),
+            (Kind::Glyphs, MLN_RESOURCE_KIND_GLYPHS, MLN_RESOURCE_KIND_FLAG_GLYPHS),
+            (Kind::SpriteImage, MLN_RESOURCE_KIND_SPRITE_IMAGE, MLN_RESOURCE_KIND_FLAG_SPRITE_IMAGE),
+            (Kind::SpriteJSON, MLN_RESOURCE_KIND_SPRITE_JSON, MLN_RESOURCE_KIND_FLAG_SPRITE_JSON),
+            (Kind::Image, MLN_RESOURCE_KIND_IMAGE, MLN_RESOURCE_KIND_FLAG_IMAGE),
+        ];
+        assert_eq!(table.len(), KINDS.len());
+        for (kind, value, flag) in table {
+            assert_eq!(abi_kind(kind), value);
+            assert_eq!(kinds(flag), ResourceKinds::of(kind));
+        }
+        assert_eq!(kinds(MLN_RESOURCE_KIND_FLAG_ALL), ResourceKinds::ALL);
+        // No bits cover every kind.
+        assert_eq!(kinds(0), ResourceKinds::ALL);
+    }
+
+    #[test]
+    fn patterns_refuse_unknown_bits_and_bad_urls() {
+        // SAFETY: each view names a live slice, or is null with a size.
         unsafe {
-            assert_eq!(http_header(view(b"X-Token"), view(b"a b")).unwrap(), ("X-Token".into(), "a b".into()));
-            let refused: [(&[u8], &[u8]); 6] = [
-                (b"Bad Name", b"v"),
-                (b"", b"v"),
-                (b"X", b"bad\r\nvalue"),
-                (b"range", b"bytes=0-1"),
-                (b"X", b"\xff"),
-                (b"X", b"a\0b"),
-            ];
-            for (name, value) in refused {
-                let error = http_header(view(name), view(value)).unwrap_err();
-                assert!(!error.message().contains("value\""), "{error}");
-            }
+            let tiles = pattern("route", 0, MLN_RESOURCE_KIND_FLAG_TILE, MLN_URL_MATCH_GLOB, view(b"**")).unwrap();
+            assert!(tiles.matches(Kind::Tile, "anything"));
+            assert!(!tiles.matches(Kind::Style, "anything"));
+            let error = pattern("route", 3, 0, 1 << 31, view(b"**")).unwrap_err();
+            assert_eq!(error.message(), "route 3 has unknown flag bits");
+            let error = pattern("route", 1, 1 << 30, 0, view(b"**")).unwrap_err();
+            assert_eq!(error.message(), "route 1 has unknown kind bits");
+            // A bad url comes before bad bits.
             let null = mln_buffer_view { data: core::ptr::null(), size: 1 };
-            assert!(http_header(null, view(b"v")).is_err());
+            let error = pattern("header rule", 2, 1 << 30, 0, null).unwrap_err();
+            assert_eq!(error.message(), "header rule 2 has an invalid url");
         }
     }
 
     #[test]
-    fn patterns_cover_their_kinds() {
-        // SAFETY: the view names a live slice.
-        let pattern = unsafe { UrlPattern::new("route", 0, 0, 0, view(b"custom://a")) }.unwrap();
-        assert!(pattern.matches(Kind::Style, "custom://a"));
-        assert!(pattern.matches(Kind::Image, "custom://a"));
-        assert!(!pattern.matches(Kind::Style, "custom://b"));
-        let tiles =
-            unsafe { UrlPattern::new("route", 0, 1 << MLN_RESOURCE_KIND_TILE, MLN_URL_MATCH_GLOB, view(b"**")) }
-                .unwrap();
-        assert!(tiles.matches(Kind::Tile, "anything"));
-        assert!(!tiles.matches(Kind::Style, "anything"));
-        let error = unsafe { UrlPattern::new("route", 3, 0, 1 << 31, view(b"**")) }.unwrap_err();
-        assert_eq!(error.message(), "route 3 has unknown flag bits");
+    fn a_header_view_must_not_be_null_with_a_size() {
+        let null = mln_buffer_view { data: core::ptr::null(), size: 1 };
+        // SAFETY: each view names a live slice, or is null with a size.
+        let error = unsafe { http_header(null, view(b"v")) }.unwrap_err();
+        assert_eq!(error.message(), "HTTP header name has null data with a nonzero size");
+        // SAFETY: as above.
+        assert_eq!(unsafe { http_header(view(b"X"), view(b"v")) }.unwrap(), ("X".into(), "v".into()));
+    }
+
+    #[test]
+    fn sized_elements_step_by_their_declared_size() {
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct Larger {
+            route: mln_resource_route,
+            extra: u64,
+        }
+        let route = |url: &'static [u8]| mln_resource_route {
+            size: size_of::<Larger>() as u32,
+            kinds: 0,
+            flags: 0,
+            url: view(url),
+        };
+        let larger = [Larger { route: route(b"a"), extra: 0 }, Larger { route: route(b"b"), extra: 0 }];
+        // SAFETY: an array of elements that each declare their size.
+        let routes = unsafe { routes(larger.as_ptr().cast(), larger.len()) }.unwrap();
+        assert!(routes.matches(Kind::Style, "b"));
+        assert!(!routes.matches(Kind::Style, "c"));
+        let small = [mln_resource_route { size: 4, ..route(b"a") }];
+        // SAFETY: as above.
+        let error = unsafe { super::routes(small.as_ptr(), 1) }.unwrap_err();
+        assert_eq!(error.message(), "route 0 has an invalid size");
+        // SAFETY: null with a count.
+        let error = unsafe { super::routes(core::ptr::null(), 1) }.unwrap_err();
+        assert_eq!(error.message(), "routes must not be null with a nonzero route_count");
     }
 }

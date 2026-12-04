@@ -2921,9 +2921,12 @@ dependencies = [
  "mln-rs-builtins",
  "mln-rs-engine",
  "mln-rs-location-puck",
+ "mln-rs-runtime",
  "mln-rs-style",
  "parking_lot",
  "serde_json",
+ "tracing",
+ "tracing-log",
 ]
 
 [[package]]

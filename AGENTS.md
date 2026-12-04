@@ -38,8 +38,8 @@ API.
   never unwinds across FFI.
 - **Structured logging:** Library crates log through `tracing` with an explicit
   `target: log_target::...` and a static message string with structured fields
-  (`ffi/c/src/logging.rs` routes events to C hosts by target), never `log::*` or
-  standard output/error macros.
+  (`ffi/runtime/src/logging.rs` routes events to hosts by target), never
+  `log::*` or standard output/error macros.
 - **Portable clocks:** Crates that build for `wasm32-unknown-unknown` read
   clocks through `mln_style::time`, not `std::time::{Instant, SystemTime}`,
   which compiles on Wasm and panics at runtime.
@@ -97,8 +97,8 @@ the suite owns its own contracts:
   through its public API.
 - `mln_runtime`'s tests own threads, sessions, frame pacing and teardown.
 - `mln_ffi_runtime`'s tests own the rules that every language binding shares,
-  such as the parse thread, process exit and the default registry, and `mln_c`'s
-  own the C API's contract.
+  such as the parse thread, process exit, the default registry, URL rules and
+  log routing, and `mln_c`'s own the C API's contract.
 
 A test:
 

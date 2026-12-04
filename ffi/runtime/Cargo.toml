@@ -15,16 +15,31 @@ publish = false
 name = "mln_ffi_runtime"
 doctest = false
 
+# The runtime's backends (crates/core/runtime/Cargo.toml), by default the
+# native ones. An adapter forwards the backends that its build turns on.
+[features]
+default = ["metal", "vulkan", "d3d12", "gl"]
+webgpu = ["mln_runtime/webgpu"]
+metal = ["mln_runtime/metal"]
+vulkan = ["mln_runtime/vulkan"]
+d3d12 = ["mln_runtime/d3d12"]
+gl = ["mln_runtime/gl"]
+
 [dependencies]
 # The built-in registrations and bundled layer plugins of the default
 # registry.
 mln_builtins.workspace = true
 mln_location_puck.workspace = true
-# The registries, the network status, the parse thread's thread and panic
-# catching, and Android's platform services.
+# The registries, the network status, resource kinds, the parse and log
+# threads and their panic catching, and Android's platform services.
 mln_engine.workspace = true
 mln_style.workspace = true
+# The HTTP headers that the library manages, which a header rule can't set.
+mln_runtime.workspace = true
 parking_lot.workspace = true
+# The log bridge: the library's events, and wgpu's and naga's `log` records.
+tracing.workspace = true
+tracing-log.workspace = true
 
 # The C runtime: its atexit, which marks the start of process exit.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
