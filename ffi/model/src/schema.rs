@@ -787,6 +787,10 @@ pub enum TypeRef {
     /// The kind of an error, `mln_style::error::ErrorKind`, as a value: only
     /// as `Option<ErrorKind>`, a record's field, whose none is no error.
     ErrorKind,
+    /// A host's wake, which the library calls when it has work ready for the
+    /// host, or off: only an options field. A binding that hides the
+    /// library's threads supplies its own.
+    Wake,
 }
 
 impl TypeRef {
@@ -819,7 +823,8 @@ impl TypeRef {
             | Self::WebObject
             | Self::Completion(_)
             | Self::Started(_)
-            | Self::ErrorKind => false,
+            | Self::ErrorKind
+            | Self::Wake => false,
         }
     }
 }

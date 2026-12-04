@@ -211,6 +211,8 @@ pub(crate) fn value(model: &Model<'_>, ty: &TypeRef, place: Place) -> Result<CTy
         TypeRef::NativeId(IdWidth::U64) => Ok(scalar(Prim::U64)),
         TypeRef::WebObject => Ok(CType::named("mln_web_object")),
         TypeRef::ErrorKind => Ok(CType::named("mln_status")),
+        // A wake is only an options field.
+        TypeRef::Wake if place == Place::Field => Ok(CType::named("mln_wake")),
         TypeRef::Ref(id) => {
             let def = model.ty(id)?;
             let name = || CType::named(def.c.name.clone());

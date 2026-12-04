@@ -249,6 +249,52 @@ impl Drop for Wake {
     }
 }
 
+/// The wakes that a caller's options hold, which the function that takes
+/// them accepts and revokes together, as it does a registration.
+#[derive(Default)]
+pub(crate) struct Wakes(Vec<Arc<Wake>>);
+
+impl Wakes {
+    /// The surface's wake of a caller's `wake`, which these keep: off when
+    /// it has no callback.
+    ///
+    /// # Errors
+    ///
+    /// As [`Wake::new`].
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the exports of options with wakes call it, and the surface has none yet")
+    )]
+    pub(crate) fn take(&mut self, wake: mln_wake) -> Result<mln_ffi_runtime::vocab::Wake, Error> {
+        let wake = Wake::new(&wake)?;
+        if wake.callback.is_none() {
+            return Ok(mln_ffi_runtime::vocab::Wake::off());
+        }
+        let wake = Arc::new(wake);
+        self.0.push(Arc::clone(&wake));
+        Ok(mln_ffi_runtime::vocab::Wake::new(move || wake.notify()))
+    }
+
+    /// Takes ownership of each wake's user data, and turns it on.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the exports of options with wakes call it, and the surface has none yet")
+    )]
+    pub(crate) fn accept(&self) {
+        self.0.iter().for_each(|wake| wake.accept());
+    }
+
+    /// Gives each wake's user data back to the caller, for a call that fails
+    /// after it accepted.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the exports of options with wakes call it, and the surface has none yet")
+    )]
+    pub(crate) fn revoke(&self) {
+        self.0.iter().for_each(|wake| wake.revoke());
+    }
+}
+
 /// The items that synchronous callbacks are answering with now, by the
 /// `context` of the response that each fills: an ID rather than a pointer,
 /// so that a response kept past its callback names nothing.
@@ -411,6 +457,36 @@ mod tests {
         assert_eq!(Wake::new(&retaining).err().unwrap().message(), "a disabled wake must not retain user data");
         let queued = mln_wake { queue: queue(), ..off };
         assert_eq!(Wake::new(&queued).err().unwrap().message(), "a disabled wake must not name a queue");
+    }
+
+    #[test]
+    fn wakes_turn_on_and_release_together_once_accepted() {
+        let log = Log::new();
+        let host = |user_data| mln_wake {
+            callback: Some(Log::wake),
+            user_data,
+            release_user_data: Some(Log::release),
+            queue: 0,
+        };
+        let mut wakes = Wakes::default();
+        let off = mln_wake { callback: None, user_data: core::ptr::null_mut(), release_user_data: None, queue: 0 };
+        assert!(wakes.take(off).unwrap().is_off());
+        let wake = wakes.take(host(log.pointer('w'))).unwrap();
+        wake.notify();
+        assert_eq!(log.take(), "");
+        wakes.accept();
+        wake.notify();
+        assert_eq!(log.take(), "ww");
+        drop((wake, wakes));
+        assert_eq!(log.take(), "wr");
+
+        // A call that fails gives the user data back.
+        let mut wakes = Wakes::default();
+        let wake = wakes.take(host(log.pointer('u'))).unwrap();
+        wakes.accept();
+        wakes.revoke();
+        drop((wake, wakes));
+        assert_eq!(log.take(), "");
     }
 
     #[test]

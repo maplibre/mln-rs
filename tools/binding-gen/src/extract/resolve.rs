@@ -32,8 +32,9 @@ pub(super) struct Resolved {
 }
 
 /// The names of the vocabulary, which no item of the surface takes.
-const VOCABULARY: [&str; 13] = [
+const VOCABULARY: [&str; 14] = [
     "Json",
+    "Wake",
     "Completion",
     "Started",
     "NativePointer",
@@ -142,6 +143,15 @@ pub(super) fn resolve(
 
     for (at, def) in &types {
         check.type_def(at, def, errors);
+        wakes_in_type(at, def, errors);
+    }
+    // A wake is only an options field, which the function that takes the
+    // options accepts with its other arguments.
+    for (at, function) in &functions {
+        let types = function.params.iter().map(|param| &param.ty).chain(&function.result);
+        if types.into_iter().any(|ty| holds(ty, &|ty| *ty == TypeRef::Wake)) {
+            errors.push(format!("{at}: `{}` takes or returns a `Wake`, which is only an options field", function.id));
+        }
     }
     for (at, function) in &functions {
         check.function(at, function, errors);
@@ -292,6 +302,33 @@ pub(super) fn resolve(
     api.functions = functions.into_iter().map(|(_, function)| function).collect();
     api.constants = constants.into_iter().map(|(_, constant)| constant).collect();
     Resolved { api, overrides, locations }
+}
+
+/// Rejects a wake in `def` anywhere but as an options field of its own,
+/// without a bit: a wake is off rather than none.
+fn wakes_in_type(at: &Location, def: &TypeDef, errors: &mut Vec<String>) {
+    let wake = |ty: &TypeRef| holds(ty, &|ty| *ty == TypeRef::Wake);
+    let misplaced = match &def.kind {
+        TypeKind::Options { fields, .. } => {
+            fields.iter().any(|field| wake(&field.ty) && (field.ty != TypeRef::Wake || field.bit.get().is_some()))
+        }
+        TypeKind::Record { fields, .. } | TypeKind::Registration { fields, .. } => {
+            fields.iter().any(|field| wake(&field.ty))
+        }
+        TypeKind::Union { variants, .. } => variants.iter().filter_map(|variant| variant.payload.as_ref()).any(wake),
+        TypeKind::Newtype { inner } => wake(inner),
+        TypeKind::Callback { params, returns, .. } => {
+            params.iter().any(|param| wake(&param.ty)) || returns.as_ref().is_some_and(wake)
+        }
+        TypeKind::Object { .. } | TypeKind::Enum { .. } | TypeKind::Flags { .. } => false,
+    };
+    if misplaced {
+        errors.push(format!(
+            "{at}: `{}` holds a `Wake`, which is only an options field of its own, without a bit: a wake is off \
+             rather than none",
+            def.id
+        ));
+    }
 }
 
 /// Whether `ty`, or a type that it holds, is one that `is` picks.
@@ -715,6 +752,7 @@ impl Check<'_> {
             | TypeRef::NativeId(_)
             | TypeRef::WebObject
             | TypeRef::ErrorKind
+            | TypeRef::Wake
             | TypeRef::Completion(None) => {}
         }
     }

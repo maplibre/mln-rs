@@ -157,6 +157,23 @@ impl Runtime {
     pub fn prefetch(&self, options: PrefetchOptions) -> Result<(), Error> {}
 }
 
+/// How a runtime tells its host that its cache changed.
+#[ffi::options]
+#[derive(Default)]
+pub struct WatchOptions {
+    /// What the runtime calls once the cache changes.
+    pub wake: Wake,
+    /// The least time between two calls, in milliseconds.
+    #[ffi(bit = 0)]
+    pub interval: Option<u32>,
+}
+
+#[ffi::export]
+impl Runtime {
+    /// Watches the runtime's cache as [`WatchOptions`] say.
+    pub fn watch(&self, options: WatchOptions) -> Result<(), Error> {}
+}
+
 /// Adds headers to a request before it goes out.
 #[ffi::callback(synchronous, rules = HeaderRules)]
 pub trait HeaderSource: Send + Sync {

@@ -299,7 +299,9 @@ pub const values = struct {
 // region_batch: the Zig emitter decodes no list of Ref("region")
 // runtime_event_callback: no C form for List(Ref("runtime_event")) in a callback's parameter
 // runtime_event_handler: `runtime_event_callback` is left out: no C form for List(Ref("runtime_event")) in a callback's parameter
+// watch_options: the Zig emitter doesn't pass a wake yet
 // runtime.get_last_batch: `region_batch` is left out: the Zig emitter decodes no list of Ref("region")
 // runtime.prefetch: `prefetch_options` is left out: no C form for a `priority_picking` in a field
 // runtime.set_event_handler: `runtime_event_handler` is left out: `runtime_event_callback` is left out: no C form for List(Ref("runtime_event")) in a callback's parameter
 // runtime.set_header_source: `header_sourcing` is left out: `header_source` is left out: the Zig emitter doesn't answer a synchronous callback with a list yet
+// runtime.watch: `watch_options` is left out: the Zig emitter doesn't pass a wake yet

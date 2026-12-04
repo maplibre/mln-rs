@@ -86,6 +86,8 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
                  no rules",
                 "a.rs:112:12: `pickers.picking` holds a registration, which a function takes, or an options type's \
                  `Option<..>` field without a bit",
+                "a.rs:118:12: `watcher` holds a `Wake`, which is only an options field of its own, without a bit",
+                "a.rs:124:8: `a::watch` takes or returns a `Wake`, which is only an options field",
             ]),
         ),
         (

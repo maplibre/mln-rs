@@ -4,7 +4,8 @@
 //! A field, parameter or result of the surface has a type that implements
 //! [`FfiType`]: a primitive, `String` (or `&str` in a parameter), [`Json`],
 //! the platform objects [`NativePointer`], [`NativeId`] and [`WebObject`],
-//! [`ErrorKind`] as a record's `Option<ErrorKind>` field, `Option` and `Vec`
+//! [`ErrorKind`] as a record's `Option<ErrorKind>` field, [`Wake`] as an
+//! options field, `Option` and `Vec`
 //! of such types (`&[T]` in a parameter, and `Vec<u8>`
 //! or `&[u8]` for bytes), `Result<_, Error>`, [`Completion`] and
 //! [`Started`] in a returned result, and the surface's annotated items, whose attribute
@@ -13,8 +14,10 @@
 //! compiles.
 
 use core::ffi::c_void;
+use core::fmt;
 use core::num::NonZeroU32;
 use core::ptr::NonNull;
+use std::sync::Arc;
 
 pub use mln_runtime::Completion;
 pub use mln_style::error::{Error, ErrorKind};
@@ -122,6 +125,44 @@ impl WebObject {
     }
 }
 
+/// A host's wake: what the library calls, from any thread, when it has work
+/// ready for the host, which C calls `mln_wake`. Off by default, when it
+/// calls nothing. One call can stand for several pieces of ready work.
+#[derive(Clone, Default)]
+pub struct Wake(Option<Arc<dyn Fn() + Send + Sync>>);
+
+impl Wake {
+    /// The wake that calls `wake`, which returns quickly and doesn't block.
+    pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(Some(Arc::new(wake)))
+    }
+
+    /// The wake that calls nothing.
+    #[must_use]
+    pub const fn off() -> Self {
+        Self(None)
+    }
+
+    /// Whether the wake calls nothing.
+    #[must_use]
+    pub const fn is_off(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// Tells the host that work is ready.
+    pub fn notify(&self) {
+        if let Some(wake) = &self.0 {
+            wake();
+        }
+    }
+}
+
+impl fmt::Debug for Wake {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Wake").field("off", &self.is_off()).finish()
+    }
+}
+
 /// An enumeration of the binding surface: its values, and the ABI value of
 /// each.
 pub trait Enumeration: Copy + 'static {
@@ -155,7 +196,7 @@ macro_rules! ffi_types {
 
 ffi_types!(false: (), bool, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, usize);
 ffi_types!(true: String, &str, Json);
-ffi_types!(false: NativePointer, NativeId<u32>, NativeId<u64>, WebObject, ErrorKind);
+ffi_types!(false: NativePointer, NativeId<u32>, NativeId<u64>, WebObject, ErrorKind, Wake);
 
 impl<T: FfiType> sealed::Sealed for Option<T> {}
 impl<T: FfiType> FfiType for Option<T> {

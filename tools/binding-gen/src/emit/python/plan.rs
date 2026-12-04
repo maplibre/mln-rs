@@ -301,7 +301,7 @@ impl<'a> Plan<'a> {
                 Some((def, TypeKind::Options { fields, .. })) => {
                     let fields = fields
                         .iter()
-                        .filter(|field| !registers(index, &field.ty))
+                        .filter(|field| !supplied(index, &field.ty))
                         .map(|field| {
                             keyword.push(field_arg(index, field));
                             (field, Slot::Keyword(keyword.len() - 1))
@@ -529,6 +529,7 @@ impl<'a> Plan<'a> {
             | TypeRef::NativeId(_)
             | TypeRef::WebObject
             | TypeRef::ErrorKind
+            | TypeRef::Wake
             | TypeRef::Completion(None) => Ok(()),
         }
     }
@@ -627,11 +628,16 @@ enum PendingDelivery<'a> {
     Rules { def: &'a TypeDef, slot: Slot },
 }
 
-/// Whether `ty` is an options field's `Option<Registration>`, which the
-/// binding leaves none: a Python callback can't run on a library thread
-/// while the library waits for it, and a registration in options has no
-/// stream to return.
-pub(crate) fn registers(index: &Index<'_>, ty: &TypeRef) -> bool {
-    matches!(ty, TypeRef::Optional(inner) if matches!(&**inner, TypeRef::Ref(id)
-        if matches!(index.ty(id).map(|def| &def.kind), Ok(TypeKind::Registration { .. }))))
+/// Whether `ty` is an options field that the adapter fills itself, which
+/// the binding doesn't expose: an `Option<Registration>`, which it leaves
+/// none, as a Python callback can't run on a library thread while the
+/// library waits for it, and a registration in options has no stream to
+/// return; or a wake, which it leaves off.
+pub(crate) fn supplied(index: &Index<'_>, ty: &TypeRef) -> bool {
+    match ty {
+        TypeRef::Wake => true,
+        TypeRef::Optional(inner) => matches!(&**inner, TypeRef::Ref(id)
+            if matches!(index.ty(id).map(|def| &def.kind), Ok(TypeKind::Registration { .. }))),
+        _ => false,
+    }
 }

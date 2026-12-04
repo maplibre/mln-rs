@@ -9,22 +9,23 @@ use mln_ffi_runtime::api::runtime::{
     self, CacheView, HeaderRules, HeaderSource, HeaderSourcing, Region, RegionBatch,
     Registry, RequestCallback, RequestFilter, RequestHandler, RequestHeader,
     RequestQuestion, RequestQuestioner, RequestRules, Runtime, RuntimeInfo,
-    RuntimeOptions, ZoomLevels,
+    RuntimeOptions, WatchOptions, ZoomLevels,
 };
 
 use crate::abi::{self, Fields};
 use crate::buffer::{self, LentText};
-use crate::callback::{Answer, Registration};
+use crate::callback::{Answer, Registration, Wakes};
 use crate::completion::{self, Lending, PendingCompletion, Plain};
 use crate::error::Error;
 use crate::export::catch_and_log;
 use crate::generated::types::{
     MLN_MAX_ZOOM_LEVELS, MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE, MLN_STATUS_OK,
-    mln_buffer_view, mln_cache_database_operation, mln_cache_view, mln_completion,
-    mln_diagnostic, mln_header_source_response, mln_header_sourcing, mln_region,
-    mln_region_batch, mln_region_list, mln_registry, mln_request_handler,
-    mln_request_header, mln_request_question, mln_request_questioner, mln_runtime,
-    mln_runtime_info, mln_runtime_option_fields, mln_runtime_options, mln_status,
+    MLN_WATCH_OPTION_INTERVAL, mln_buffer_view, mln_cache_database_operation,
+    mln_cache_view, mln_completion, mln_diagnostic, mln_header_source_response,
+    mln_header_sourcing, mln_region, mln_region_batch, mln_region_list, mln_registry,
+    mln_request_handler, mln_request_header, mln_request_question,
+    mln_request_questioner, mln_runtime, mln_runtime_info, mln_runtime_option_fields,
+    mln_runtime_options, mln_status, mln_watch_option_fields, mln_watch_options,
     mln_zoom_levels,
 };
 use crate::handles;
@@ -32,6 +33,9 @@ use crate::lend::{self, Memory};
 
 /// The bits of `mln_runtime_option_fields` that name a field.
 const KNOWN_RUNTIME_OPTION_FIELDS: mln_runtime_option_fields = MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE;
+
+/// The bits of `mln_watch_option_fields` that name a field.
+const KNOWN_WATCH_OPTION_FIELDS: mln_watch_option_fields = MLN_WATCH_OPTION_INTERVAL;
 
 /// A host's `mln_request_filter`, with its user data.
 struct CRequestFilter {
@@ -391,6 +395,39 @@ unsafe fn read_runtime_options(
         statuses,
         stretch_x,
     })
+}
+
+/// Reads a caller's `mln_watch_options`, where null means the defaults, and the wakes it holds,
+/// whose user data stays the caller's until the call that takes them accepts them.
+///
+/// # Safety
+///
+/// `options` is null or points to a readable `mln_watch_options` of the size it declares, whose
+/// members are valid for the header's use of them.
+unsafe fn read_watch_options(
+    options: *const mln_watch_options,
+) -> Result<(WatchOptions, Wakes), Error> {
+    let mut wakes = Wakes::default();
+    if options.is_null() {
+        return Ok((WatchOptions::default(), wakes));
+    }
+    // SAFETY: the caller's contract.
+    let copy = unsafe { abi::read_sized_uninit(options) }?;
+    let options = copy.as_ptr();
+    // SAFETY: the caller's contract: `fields` is initialized.
+    let fields = Fields::new(
+        unsafe { (*options).fields },
+        KNOWN_WATCH_OPTION_FIELDS,
+        "mln_watch_options.fields",
+    )?;
+    // SAFETY: the caller's contract: a member without a bit is initialized.
+    let wake = unsafe { (*options).wake };
+    let wake = wakes.take(wake)?;
+    // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
+    let interval = unsafe {
+        fields.read(MLN_WATCH_OPTION_INTERVAL, &raw const (*options).interval)
+    };
+    Ok((WatchOptions { wake, interval }, wakes))
 }
 
 /// Decodes a caller's `mln_request_header`.
@@ -825,6 +862,34 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_header_source(
         if result.is_err() {
             // A call that fails leaves the user data with the caller.
             registration.revoke();
+        }
+        result?;
+        Ok(())
+    })
+}
+
+/// Watches the runtime's cache as mln_watch_options say.
+///
+/// # Safety
+///
+/// `options` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_watch(
+    runtime: mln_runtime,
+    options: *const mln_watch_options,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let (options, options_wakes) = unsafe { read_watch_options(options) }?;
+        // The library owns the user data from before the call, which may drop the registration
+        // before it returns.
+        options_wakes.accept();
+        let result = runtime.watch(options);
+        if result.is_err() {
+            // A call that fails leaves the user data with the caller.
+            options_wakes.revoke();
         }
         result?;
         Ok(())

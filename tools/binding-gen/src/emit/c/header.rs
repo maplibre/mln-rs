@@ -721,6 +721,7 @@ impl Header<'_> {
         }
         // The vocabulary's types that other headers declare.
         modules.insert("mln_web_object".to_owned(), "web");
+        modules.insert("mln_wake".to_owned(), "wake");
         let mut includes = vec!["base.h".to_owned()];
         if self.used.contains("mln_completion") {
             includes.push("completion.h".to_owned());

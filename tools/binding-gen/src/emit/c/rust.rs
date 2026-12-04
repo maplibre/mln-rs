@@ -329,6 +329,8 @@ impl Decode {
 struct Generator<'a> {
     model: &'a Model<'a>,
     uses: Uses,
+    /// Whether the options reader being made keeps the wakes it reads.
+    reading_wakes: bool,
     /// The known bits of each options mask that the exports check, by name.
     known: BTreeMap<String, TokenStream>,
     /// The helpers that the exports call, in the order of their first use.
@@ -339,7 +341,14 @@ struct Generator<'a> {
 
 impl<'a> Generator<'a> {
     fn new(model: &'a Model<'a>) -> Self {
-        Self { model, uses: Uses::default(), known: BTreeMap::new(), helpers: Vec::new(), comments: Vec::new() }
+        Self {
+            model,
+            uses: Uses::default(),
+            reading_wakes: false,
+            known: BTreeMap::new(),
+            helpers: Vec::new(),
+            comments: Vec::new(),
+        }
     }
 
     /// A comment, as a statement that [`finish`] turns into one.
@@ -492,10 +501,28 @@ impl<'a> Generator<'a> {
             _ => None,
         };
         let mut arguments = Vec::new();
-        let registrations = self.registration_params(function)?;
+        let mut registrations = self.registration_params(function)?;
+        // The options that hold wakes, which the call accepts or revokes as
+        // it does registrations.
+        let mut wakes = Vec::new();
+        for param in &function.params {
+            if let TypeRef::Ref(id) = &param.ty
+                && let TypeKind::Options { fields, .. } = &self.model.ty(id)?.kind
+                && holds_wakes(fields)
+            {
+                wakes.push((param.name.clone(), format_ident!("{}_wakes", param.name)));
+            }
+        }
         for param in &function.params {
             let var = format_ident!("{}", param.name);
-            if let Some((_, registration)) = registrations.iter().find(|(name, _)| *name == param.name) {
+            if let Some((_, param_wakes)) = wakes.iter().find(|(name, _)| *name == param.name) {
+                let TypeRef::Ref(id) = &param.ty else { return Err(format!("`{}`: options", function.id)) };
+                self.request(Helper::Options(id.clone()));
+                let read = format_ident!("read_{id}");
+                let comment = self.comment("SAFETY: the caller's contract.");
+                body.push(quote! { #comment let (#var, #param_wakes) = unsafe { #read(#var) }?; });
+                arguments.push(quote!(#var));
+            } else if let Some((_, registration)) = registrations.iter().find(|(name, _)| *name == param.name) {
                 let TypeRef::Ref(id) = &param.ty else { return Err(format!("`{}`: a registration", function.id)) };
                 self.request(Helper::Registration(id.clone()));
                 let read = format_ident!("read_{id}");
@@ -525,6 +552,7 @@ impl<'a> Generator<'a> {
         if completes {
             body.push(self.pending_completion(function));
         }
+        registrations.extend(wakes);
         if !registrations.is_empty() {
             let comment = self.comment(
                 "The library owns the user data from before the call, which may drop the registration before it \
@@ -1209,6 +1237,10 @@ impl<'a> Generator<'a> {
                 let abi = self.krate_module("abi");
                 Ok(Decode::call(quote!(#abi::web_object), vec![quote!(#name)], true))
             }
+            // The reader of a function's options keeps its wakes, which the
+            // function accepts or revokes.
+            TypeRef::Wake if self.reading_wakes => Ok(Decode::call(quote!(wakes.take), Vec::new(), true)),
+            TypeRef::Wake => Err("the C emitter reads a wake only in a function's options".to_owned()),
             ty => Err(format!("the C emitter doesn't decode a {ty:?} yet")),
         }
     }
@@ -1530,6 +1562,8 @@ impl<'a> Generator<'a> {
         }
         let source = Source::Pointer(param.clone());
         let mut values = Vec::new();
+        let wakes = !nested && holds_wakes(fields);
+        self.reading_wakes = wakes;
         for field in fields {
             let var = format_ident!("{}", field.name);
             let name = format!("{c_name}.{}", field.name);
@@ -1537,10 +1571,12 @@ impl<'a> Generator<'a> {
                 Some(_) => Some(self.c(field_bit(def, field)?)),
                 None => None,
             };
-            let binding = self.bind(&var, &field.ty, bit.as_ref(), &source, Member::of(field), &name)?;
+            let binding = self.bind(&var, &field.ty, bit.as_ref(), &source, Member::of(field), &name);
+            let binding = binding.inspect_err(|_| self.reading_wakes = false)?;
             statements.extend(binding.statements.iter().cloned());
             values.push(binding.field(&var));
         }
+        self.reading_wakes = false;
         if nested {
             let doc = doc_attrs(&format!(
                 "Decodes the `{c_name}` in a caller's struct.\n\n# Safety\n\n`{param}` points to a readable `{c_name}`, whose members are valid for the header's use of them."
@@ -1558,6 +1594,26 @@ impl<'a> Generator<'a> {
         ));
         let read_comment = self.comment("SAFETY: the caller's contract.");
         let copy = format_ident!("copy");
+        if wakes {
+            let wakes_type = self.krate("callback", "Wakes");
+            let doc = doc_attrs(&format!(
+                "Reads a caller's `{c_name}`, where null means the defaults, and the wakes it holds, whose user data stays the caller's until the call that takes them accepts them.\n\n# Safety\n\n`{param}` is null or points to a readable `{c_name}` of the size it declares, whose members are valid for the header's use of them."
+            ));
+            return Ok(quote! {
+                #doc
+                unsafe fn #read(#param: *const #c_type) -> Result<(#rust_type, #wakes_type), #error> {
+                    let mut wakes = #wakes_type::default();
+                    if #param.is_null() {
+                        return Ok((#rust_type::default(), wakes));
+                    }
+                    #read_comment
+                    let #copy = unsafe { #abi::read_sized_uninit(#param) }?;
+                    let #param = #copy.as_ptr();
+                    #(#statements)*
+                    Ok((#rust_type { #(#values),* }, wakes))
+                }
+            });
+        }
         Ok(quote! {
             #doc
             unsafe fn #read(#param: *const #c_type) -> Result<#rust_type, #error> {
@@ -2556,6 +2612,12 @@ impl<'a> Member<'a> {
     fn of(field: &'a Field) -> Self {
         Self { name: &field.name, count: field.c.as_ref().and_then(|c| c.count.as_deref()), lent: false }
     }
+}
+
+/// Whether options `fields` hold a wake, which the function that takes them
+/// accepts or revokes.
+fn holds_wakes(fields: &[Field]) -> bool {
+    fields.iter().any(|field| field.ty == TypeRef::Wake)
 }
 
 /// The C constant of `field`'s bit in options `def`'s mask.

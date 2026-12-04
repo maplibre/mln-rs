@@ -39,6 +39,7 @@ pub(crate) fn lower(ty: &Type, cx: TypeCx<'_>, errors: &mut Errors) -> Option<Ty
                 "NativePointer" => no_args(ty, &args, errors).then_some(TypeRef::NativePointer),
                 "WebObject" => no_args(ty, &args, errors).then_some(TypeRef::WebObject),
                 "ErrorKind" => no_args(ty, &args, errors).then_some(TypeRef::ErrorKind),
+                "Wake" => no_args(ty, &args, errors).then_some(TypeRef::Wake),
                 "NativeId" => match one_arg(ty, &args, errors)? {
                     Type::Path(width) if width.path.is_ident("u32") => Some(TypeRef::NativeId(IdWidth::U32)),
                     Type::Path(width) if width.path.is_ident("u64") => Some(TypeRef::NativeId(IdWidth::U64)),

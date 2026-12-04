@@ -12,6 +12,7 @@
 
 #include "base.h"
 #include "completion.h"
+#include "wake.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -144,6 +145,25 @@ typedef struct mln_priority_picking {
   void* user_data;
   mln_user_data_release release_user_data;
 } mln_priority_picking;
+
+/** The fields that mln_watch_options sets. */
+typedef enum mln_watch_option_field : uint32_t {
+  /** The least time between two calls, in milliseconds. */
+  MLN_WATCH_OPTION_INTERVAL = 1U << 0,
+} mln_watch_option_field;
+
+/** A set of mln_watch_option_field bits. */
+typedef uint32_t mln_watch_option_fields;
+
+/** How a runtime tells its host that its cache changed. */
+typedef struct mln_watch_options {
+  uint32_t size;
+  mln_watch_option_fields fields;
+  /** What the runtime calls once the cache changes. */
+  mln_wake wake;
+  /** The least time between two calls, in milliseconds. */
+  uint32_t interval;
+} mln_watch_options;
 
 /** A header of a request. */
 typedef struct mln_request_header {
@@ -373,6 +393,12 @@ MLN_API mln_status mln_runtime_set_request_filter(
 /** Adds headers to the runtime's requests. */
 MLN_API mln_status mln_runtime_set_header_source(
   mln_runtime runtime, const mln_header_sourcing* source,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** Watches the runtime's cache as mln_watch_options say. */
+MLN_API mln_status mln_runtime_watch(
+  mln_runtime runtime, const mln_watch_options* options,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 

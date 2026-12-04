@@ -511,6 +511,27 @@ impl PyRuntime {
         runtime::call(py, move || object.prefetch(param_options))
     }
 
+    /// Watches the runtime's cache as :meth:`WatchOptions <mln.runtime.Runtime.watch>` say.
+    ///
+    /// :param interval: The least time between two calls, in milliseconds.
+    #[pyo3(signature = (*, interval = None))]
+    fn watch<'py>(
+        &self,
+        py: Python<'py>,
+        interval: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<()> {
+        let interval = runtime::value::optional_arg(
+            interval,
+            |value| runtime::value::extract(value, Name::Arg("interval")),
+        )?;
+        let param_options = api::runtime::WatchOptions {
+            interval,
+            wake: mln_ffi_runtime::vocab::Wake::off(),
+        };
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.watch(param_options))
+    }
+
     /// Asks about each of the runtime's requests.
     ///
     /// Returns a :class:`~mln.Stream` of :class:`~mln.runtime.RequestAsked` items, which ends when the

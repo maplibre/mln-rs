@@ -645,6 +645,47 @@
       ]
     },
     {
+      "id": "watch_options",
+      "module": "runtime",
+      "rust": "runtime::WatchOptions",
+      "c": {
+        "name": "mln_watch_options",
+        "receiver": "options",
+        "field": "mln_watch_option_field",
+        "fields": "mln_watch_option_fields"
+      },
+      "doc": {
+        "summary": "How a runtime tells its host that its cache changed."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "wake",
+          "type": "wake",
+          "bit": null,
+          "doc": {
+            "summary": "What the runtime calls once the cache changes."
+          }
+        },
+        {
+          "name": "interval",
+          "type": {
+            "optional": {
+              "prim": "u32"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_WATCH_OPTION_INTERVAL"
+          },
+          "doc": {
+            "summary": "The least time between two calls, in milliseconds."
+          }
+        }
+      ]
+    },
+    {
       "id": "header_source",
       "module": "runtime",
       "rust": "runtime::HeaderSource",
@@ -1615,6 +1656,29 @@
       "fallible": true,
       "doc": {
         "summary": "Prefetches tiles as [[prefetch_options]] say."
+      }
+    },
+    {
+      "id": "runtime.watch",
+      "name": "watch",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::watch",
+      "c": "mln_runtime_watch",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "watch_options"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Watches the runtime's cache as [[watch_options]] say."
       }
     },
     {

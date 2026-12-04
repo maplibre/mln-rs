@@ -189,6 +189,13 @@ class Runtime:
         :param limit: The most tiles to prefetch.
         """
 
+    def watch(self, *, interval: int | None = None) -> None:
+        """Watches the runtime's cache as
+        :meth:`WatchOptions <mln.runtime.Runtime.watch>` say.
+
+        :param interval: The least time between two calls, in milliseconds.
+        """
+
     def requests(self) -> Stream[RequestAsked]:
         """Asks about each of the runtime's requests.
 

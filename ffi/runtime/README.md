@@ -99,6 +99,11 @@ The rest comes from types and names:
   `Completion` and `Started` in a returned result. A platform object is never
   null or 0: the adapter checks that as it decodes one, and vouches for what it
   points to.
+- A `Wake` is what the library calls when it has work ready for the host, or
+  off, and only an options field of its own. C reads it as an `mln_wake`, which
+  the function that takes the options accepts or revokes as it does a
+  registration's user data; Python leaves it off, and Zig doesn't generate it
+  yet.
 - A flags value's bit is `1 << (value - offset)`. A value below the offset, such
   as one that names none, has no bit. Flags with `bits(NAME = n, ..)` name their
   own bits instead, in upper snake case, each below the width of their `u32` or
@@ -214,10 +219,10 @@ calling it. The library drops a callback after its last call, on any thread, a
 library thread included. C accepts and revokes the host's user data in ffi/c,
 and a managed adapter releases its reference to the host's callback and ends its
 stream when it drops the callback. `revoke = f` names the function that revokes
-the registration, of no parameters: a free function of the module, or a method
-of the object whose method takes it. A binding that hides the library's threads
-calls it when the consumer ends the callback's stream, unless the library
-dropped the callback already.
+the registration, of no parameters and no value but a `Completion<()>`: a free
+function of the module, or a method of the object whose method takes it. A
+binding that hides the library's threads calls it when the consumer ends the
+callback's stream, unless the library dropped the callback already.
 
 A callback is delivered in one of two ways:
 

@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use mln_ffi_macros as ffi;
-use vocab::{Completion, Error, ErrorKind, Json, Started};
+use vocab::{Completion, Error, ErrorKind, Json, Started, Wake};
 
 mod external {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -273,6 +273,7 @@ pub struct ZoomPicking {
 #[derive(Default)]
 pub struct ZoomOptions {
     pub picker: Option<ZoomPicking>,
+    pub wake: Wake,
 }
 
 /// The most sessions on this platform.

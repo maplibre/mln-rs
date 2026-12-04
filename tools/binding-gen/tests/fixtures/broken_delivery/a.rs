@@ -112,3 +112,13 @@ pub fn set_code_picker(picking: CodePicking) {}
 pub struct Pickers {
     pub picking: Option<CodePicking>,
 }
+
+/// A record with a wake.
+#[ffi::record]
+pub struct Watcher {
+    pub wake: Wake,
+}
+
+/// Watches codes with `wake`.
+#[ffi::export]
+pub fn watch(wake: Wake) {}

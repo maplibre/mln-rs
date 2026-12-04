@@ -38,9 +38,7 @@ use quote::{format_ident, quote};
 
 use super::docs::{self, PACKAGE};
 use super::names;
-use super::plan::{
-    Default, Delivery, ParamPlan, Plan, PyFunction, Returns, Shape, field_default, registers, two_phase,
-};
+use super::plan::{Default, Delivery, ParamPlan, Plan, PyFunction, Returns, Shape, field_default, supplied, two_phase};
 use crate::emit::text;
 
 /// The first line of every generated file.
@@ -820,9 +818,13 @@ impl Generator<'_, '_> {
                     let rust = rust_path(def);
                     let mut members = self.fields(function, fields, &mut decodes);
                     if let TypeKind::Options { fields: all, .. } = &def.kind {
-                        for field in all.iter().filter(|field| registers(self.plan.index, &field.ty)) {
+                        for field in all.iter().filter(|field| supplied(self.plan.index, &field.ty)) {
                             let member = ident(&field.name);
-                            members.push(quote!(#member: None));
+                            if field.ty == TypeRef::Wake {
+                                members.push(quote!(#member: mln_ffi_runtime::vocab::Wake::off()));
+                            } else {
+                                members.push(quote!(#member: None));
+                            }
                         }
                     }
                     decodes.push(quote!(let #var = #rust { #(#members),* };));
@@ -1075,6 +1077,7 @@ impl Generator<'_, '_> {
             TypeRef::WebObject => quote!(runtime::value::web_object(#value, #name)),
             TypeRef::ErrorKind => quote!(crate::generated::errors::decode_kind(#value, #name)),
             TypeRef::Completion(_) | TypeRef::Started(_) => quote!(compile_error!("a completion isn't an argument")),
+            TypeRef::Wake => quote!(compile_error!("the adapter supplies a wake itself")),
         }
     }
 
@@ -1119,6 +1122,7 @@ impl Generator<'_, '_> {
             TypeRef::WebObject => quote!(runtime::value::encode_web_object(py, #value)),
             TypeRef::ErrorKind => quote!(crate::generated::errors::encode_kind(py, #value)),
             TypeRef::Completion(_) | TypeRef::Started(_) => quote!(compile_error!("a completion isn't a value")),
+            TypeRef::Wake => quote!(compile_error!("a wake is only an options field")),
         }
     }
 
@@ -1152,6 +1156,7 @@ impl Generator<'_, '_> {
             }
             TypeRef::WebObject => quote!(mln_ffi_runtime::vocab::WebObject),
             TypeRef::ErrorKind => quote!(mln_ffi_runtime::vocab::ErrorKind),
+            TypeRef::Wake => quote!(mln_ffi_runtime::vocab::Wake),
             TypeRef::Completion(value) => {
                 let value = value.as_deref().map_or_else(|| quote!(()), |value| self.rust_type(value, Pass::Owned));
                 quote!(mln_runtime::Completion<#value>)

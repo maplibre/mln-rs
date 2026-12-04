@@ -930,6 +930,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
             TypeRef::NativeId(IdWidth::U64) => "u64".to_owned(),
             TypeRef::WebObject => "WebObject".to_owned(),
             TypeRef::ErrorKind => "Error".to_owned(),
+            TypeRef::Wake => return Err("the Zig emitter doesn't pass a wake yet".to_owned()),
             TypeRef::Completion(_) => return Err("a completion is no value".to_owned()),
             TypeRef::Started(object) => self.zig_type(object)?,
         })
