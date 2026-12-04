@@ -1029,6 +1029,32 @@
       }
     },
     {
+      "id": "runtime.take",
+      "name": "take",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::take",
+      "c": "mln_runtime_take",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "registry",
+          "type": {
+            "optional": {
+              "ref": "registry"
+            }
+          },
+          "pass": "consumed"
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Takes over `registry`'s plugins, if there is one."
+      }
+    },
+    {
       "id": "runtime::reset",
       "name": "reset",
       "module": "runtime",

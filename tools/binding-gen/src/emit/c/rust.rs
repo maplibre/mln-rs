@@ -480,7 +480,13 @@ impl<'a> Generator<'a> {
                 // keep the handle's name for it.
                 let keeps_handle = function.role == Role::Release || c_abi::lent_result(self.model, function);
                 let receiver = if keeps_handle { format_ident!("object") } else { handle.clone() };
-                body.push(quote!(let #receiver = #handles::resolve::<#ty>(#handle)?;));
+                if function.consumes {
+                    let comment =
+                        self.comment("The call takes the receiver: its handle is retired whatever it returns.");
+                    body.push(quote! { #comment let #receiver = #handles::take::<#ty>(#handle)?; });
+                } else {
+                    body.push(quote!(let #receiver = #handles::resolve::<#ty>(#handle)?;));
+                }
                 Some(receiver)
             }
             _ => None,
@@ -1040,6 +1046,9 @@ impl<'a> Generator<'a> {
     /// The binding of a C parameter to the surface's value.
     fn param(&mut self, function: &Function, param: &Param) -> Result<Binding, String> {
         let ident = format_ident!("{}", param.name);
+        if param.pass == Pass::Consumed {
+            return self.consumed_param(&ident, &param.ty).map_err(|error| format!("`{}`: {error}", function.id));
+        }
         if let TypeRef::Ref(id) = &param.ty {
             let def = self.model.ty(id)?;
             match &def.kind {
@@ -1079,6 +1088,32 @@ impl<'a> Generator<'a> {
         let member = Member { name: &param.name, count: param.c_count.as_deref(), lent: param.pass == Pass::Lent };
         self.bind(&ident, &param.ty, None, &Source::Params, member, &param.name)
             .map_err(|error| format!("`{}`: {error}", function.id))
+    }
+
+    /// The binding of a consumed object `var` of `ty`, an object or an
+    /// optional one: its handle is retired as it decodes, whatever the call
+    /// returns.
+    fn consumed_param(&mut self, var: &syn::Ident, ty: &TypeRef) -> Result<Binding, String> {
+        let (id, optional) = match ty {
+            TypeRef::Ref(id) => (id, false),
+            TypeRef::Optional(inner) if let TypeRef::Ref(id) = &**inner => (id, true),
+            _ => return Err(format!("`{var}` is consumed, so it is an object")),
+        };
+        let def = self.model.ty(id)?;
+        if !matches!(def.kind, TypeKind::Object { .. }) {
+            return Err(format!("`{var}` is consumed, so it is an object"));
+        }
+        let ty = self.api(&def.rust);
+        let handles = self.krate_module("handles");
+        let comment = self.comment("The call takes the object: its handle is retired whatever the call returns.");
+        let take = if optional {
+            quote! {
+                let #var = if #var == #handles::NULL { None } else { Some(#handles::take::<#ty>(#var)?) };
+            }
+        } else {
+            quote!(let #var = #handles::take::<#ty>(#var)?;)
+        };
+        Ok(Binding::bound(vec![quote!(#comment #take)]))
     }
 
     /// The binding of an optional parameter `var` of `inner`, which C

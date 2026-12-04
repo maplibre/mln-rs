@@ -1344,6 +1344,21 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let mut ending = None;
         let mut text = false;
         let mut notes = Vec::new();
+        let mut retired: Vec<String> = Vec::new();
+        if function.consumes {
+            retired.push("`self`".to_owned());
+        }
+        retired.extend(
+            function
+                .params
+                .iter()
+                .filter(|param| param.pass == Pass::Consumed)
+                .map(|param| format!("`{}`", names::ident(&param.name))),
+        );
+        if let Some((last, others)) = retired.split_last() {
+            let names = if others.is_empty() { last.clone() } else { format!("{} and {last}", others.join(", ")) };
+            notes.push(format!("The call retires {names} whatever it returns."));
+        }
         match &function.result {
             None => {}
             Some(TypeRef::Completion(value)) => {

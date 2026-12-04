@@ -390,6 +390,51 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_label(
     })
 }
 
+/// Hands the runtime's maps to `other` and releases the runtime.
+///
+/// # Safety
+///
+/// `out_diagnostic` is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_merge_into(
+    runtime: mln_runtime,
+    other: mln_runtime,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // The call takes the receiver: its handle is retired whatever it returns.
+        let runtime = handles::take::<Runtime>(runtime)?;
+        // The call takes the object: its handle is retired whatever the call returns.
+        let other = handles::take::<Runtime>(other)?;
+        runtime.merge_into(other)?;
+        Ok(())
+    })
+}
+
+/// Takes over `registry`'s plugins, if there is one.
+///
+/// # Safety
+///
+/// `out_diagnostic` is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_take(
+    runtime: mln_runtime,
+    registry: mln_registry,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // The call takes the object: its handle is retired whatever the call returns.
+        let registry = if registry == handles::NULL {
+            None
+        } else {
+            Some(handles::take::<Registry>(registry)?)
+        };
+        runtime.take(registry)?;
+        Ok(())
+    })
+}
+
 /// Resets every runtime, unlike mln_logging_reset(); see mln_runtime_reset().
 ///
 /// # Safety

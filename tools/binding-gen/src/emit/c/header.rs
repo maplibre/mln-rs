@@ -337,6 +337,9 @@ impl Header<'_> {
         if let Some((names, _)) = lent(&function.params) {
             lifetimes.push(format!("The library uses {names} only until the function returns."));
         }
+        if let Some(names) = consumed(self.model, function)? {
+            lifetimes.push(format!("The function retires {names} whatever it returns."));
+        }
         if let Some(word) = c_abi::returned_text(function) {
             lifetimes.push(c_abi::returned_text_lifetimes(word));
         }
@@ -632,6 +635,23 @@ impl Header<'_> {
 /// spans, and whether there are several, or `None` when none is lent.
 fn lent(params: &[Param]) -> Option<(String, bool)> {
     lent_where(params, |_, param| param.pass == Pass::Lent)
+}
+
+/// The handles that `function` retires, its receiver's and its consumed
+/// parameters', as a list of their names in code spans, or `None` when it
+/// retires none.
+fn consumed(model: &Model<'_>, function: &Function) -> Result<Option<String>, String> {
+    let mut names = Vec::new();
+    if function.consumes
+        && let Some(owner) = &function.owner
+    {
+        names.push(format!("`{}`", c_abi::receiver(model.ty(owner)?)?));
+    }
+    names.extend(
+        function.params.iter().filter(|param| param.pass == Pass::Consumed).map(|param| format!("`{}`", param.name)),
+    );
+    let Some((last, others)) = names.split_last() else { return Ok(None) };
+    Ok(Some(if others.is_empty() { last.clone() } else { format!("{} and {last}", others.join(", ")) }))
 }
 
 /// The names of the `params` that `lends` picks, as [`lent`] lists them.

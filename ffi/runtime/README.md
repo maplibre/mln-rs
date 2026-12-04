@@ -133,8 +133,13 @@ own terms:
   call returns, and the callee keeps nothing that points into it. An object
   passed by value is consumed: the call takes the host's handle, which is
   retired whatever the call returns, as a method that takes `self` does with its
-  receiver (`consumes`). A callback lends its text, lists, bytes and objects, so
-  they stay valid until it returns, and takes records by value.
+  receiver (`consumes`): C retires the handles before the call, Zig's method
+  takes the value and documents what it retires, and Python marks its object
+  consumed, so that a later call raises `StateError` and dropping the object
+  tears nothing down. A method that consumes its receiver has no receiver to
+  lend its result from (below), so it returns no value that lends memory. A
+  callback lends its text, lists, bytes and objects, so they stay valid until it
+  returns, and takes records by value.
 - `Option` holds a primitive, an enum, flags, a record, a union, an object, text
   or JSON, as a parameter, a result or a callback's parameter. An empty list is
   a list's none, so `Option<Vec<_>>` is an error. In C, an object's none is the

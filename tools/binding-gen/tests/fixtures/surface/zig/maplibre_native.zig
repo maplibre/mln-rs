@@ -392,6 +392,24 @@ pub const Runtime = struct {
         try support.call(c.mln_runtime_set_label, .{ self.handle, support.view(label), registry.handle }, diagnostic);
     }
 
+    /// Hands the runtime's maps to `other` and releases the runtime.
+    ///
+    /// The call retires `self` and `other` whatever it returns.
+    ///
+    /// C: `mln_runtime_merge_into`
+    pub fn mergeInto(self: Runtime, other: Runtime, diagnostic: ?*Diagnostic) Error!void {
+        try support.call(c.mln_runtime_merge_into, .{ self.handle, other.handle }, diagnostic);
+    }
+
+    /// Takes over `registry`'s plugins, if there is one.
+    ///
+    /// The call retires `registry` whatever it returns.
+    ///
+    /// C: `mln_runtime_take`
+    pub fn take(self: Runtime, registry: ?Registry, diagnostic: ?*Diagnostic) Error!void {
+        try support.call(c.mln_runtime_take, .{ self.handle, if (registry) |value| value.handle else 0 }, diagnostic);
+    }
+
     /// Filters the runtime's requests.
     ///
     /// C: `mln_runtime_set_request_filter`

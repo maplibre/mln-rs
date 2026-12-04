@@ -75,6 +75,9 @@ impl Runtime {
 
     /// Hands the runtime's maps to `other` and releases the runtime.
     pub fn merge_into(self, other: Runtime) -> Result<(), Error> {}
+
+    /// Takes over `registry`'s plugins, if there is one.
+    pub fn take(&self, registry: Option<Registry>) -> Result<(), Error> {}
 }
 
 impl Runtime {

@@ -38,6 +38,9 @@ impl Session {
     /// The places of `ids`.
     #[ffi(result_len = ids, c_result = "places")]
     pub fn places(&self, ids: &[u64]) -> Vec<Place> {}
+
+    /// The session's last place, which ends the session.
+    pub fn finish(self) -> Place {}
 }
 
 /// The session's place, which no receiver lends.

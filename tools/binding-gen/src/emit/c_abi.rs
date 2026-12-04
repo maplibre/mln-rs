@@ -66,7 +66,7 @@
 use mln_ffi_model::c;
 use mln_ffi_model::index::Index as Model;
 use mln_ffi_model::schema::{
-    ErrorKind, Execution, Field, Function, IdWidth, Param, Pass, Phases, Prim, REGISTRATION_CALLBACK, Role, TypeDef,
+    ErrorKind, Execution, Field, Function, IdWidth, Param, Phases, Prim, REGISTRATION_CALLBACK, Role, TypeDef,
     TypeKind, TypeRef,
 };
 use proc_macro2::TokenStream;
@@ -600,13 +600,13 @@ pub(crate) struct Signature {
 /// When a parameter or the result has no C form.
 pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signature, String> {
     let not_yet = |what: &str| Err(format!("`{}`: no C form for {what} yet", function.id));
-    if function.consumes {
-        return not_yet("a consuming receiver");
-    }
     if let Some(result) = &function.result
         && returns_directly(model, function)
     {
         return Ok(Signature { returns: Returns::Value(value(model, result, Place::Field)?), params: Vec::new() });
+    }
+    if function.consumes && lent_result(model, function) {
+        return Err(format!("`{}` consumes its receiver, so it has no handle to lend its result from", function.id));
     }
     let mut params = Vec::new();
     if let Some(owner) = &function.owner
@@ -617,7 +617,6 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
     }
     for param in &function.params {
         match (&param.ty, param.pass) {
-            (_, Pass::Consumed) => return not_yet(&format!("the consumed `{}`", param.name)),
             (TypeRef::List(_) | TypeRef::Bytes, _) => {
                 params.extend(members(model, &param.name, &param.ty, param.c_count.as_deref())?);
             }
@@ -788,7 +787,7 @@ pub(crate) fn single_phase_release(owner: &TypeDef) -> Result<Signature, String>
 #[cfg(test)]
 mod tests {
     use mln_ffi_model::c::{Overrides, project};
-    use mln_ffi_model::schema::{Api, CField, CNames, Doc, FORMAT, Overflow, Repr, Stream};
+    use mln_ffi_model::schema::{Api, CField, CNames, Doc, FORMAT, Overflow, Pass, Repr, Stream};
 
     use super::*;
 
@@ -1051,21 +1050,29 @@ mod tests {
             assert_eq!(signature.returns, returns, "{}", function.id);
             assert_eq!(declared(&signature), params, "{}", function.id);
         }
-        let not_yet = [
-            Function { consumes: true, ..function(Some("style_expression"), "merge", Vec::new(), None) },
-            function(
-                None,
-                "take",
-                vec![Param {
-                    pass: Pass::Consumed,
-                    ..param("expression", TypeRef::Ref("style_expression".to_owned()))
-                }],
-                None,
+        // A consumed object crosses as its handle, as a consuming receiver
+        // does.
+        let consuming = [
+            (
+                Function { consumes: true, ..function(Some("style_expression"), "merge", Vec::new(), None) },
+                vec!["mln_style_expression expression", "mln_diagnostic* out_diagnostic"],
+            ),
+            (
+                function(
+                    None,
+                    "take",
+                    vec![Param {
+                        pass: Pass::Consumed,
+                        ..param("expression", TypeRef::Ref("style_expression".to_owned()))
+                    }],
+                    None,
+                ),
+                vec!["mln_style_expression expression", "mln_diagnostic* out_diagnostic"],
             ),
         ];
-        for function in not_yet {
-            let error = signature(&model, &function).err().unwrap_or_default();
-            assert!(error.contains("no C form for"), "{}: {error}", function.id);
+        for (function, params) in consuming {
+            let signature = signature(&model, &function).unwrap();
+            assert_eq!(declared(&signature), params, "{}", function.id);
         }
         let release = single_phase_release(model.ty("style_expression").unwrap()).unwrap();
         assert_eq!(

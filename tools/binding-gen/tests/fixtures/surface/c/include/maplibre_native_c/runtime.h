@@ -214,6 +214,26 @@ MLN_API mln_status mln_runtime_set_label(
 ) MLN_NOEXCEPT;
 
 /**
+ * Hands the runtime's maps to `other` and releases the runtime.
+ *
+ * Lifetimes:
+ * The function retires `runtime` and `other` whatever it returns.
+ */
+MLN_API mln_status mln_runtime_merge_into(
+  mln_runtime runtime, mln_runtime other, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Takes over `registry`'s plugins, if there is one.
+ *
+ * Lifetimes:
+ * The function retires `registry` whatever it returns.
+ */
+MLN_API mln_status mln_runtime_take(
+  mln_runtime runtime, mln_registry registry, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
  * Resets every runtime, unlike mln_logging_reset(); see mln_runtime_reset().
  */
 MLN_API mln_status mln_runtime_reset(
@@ -333,7 +353,6 @@ MLN_API void mln_registry_release(mln_registry plugins) MLN_NOEXCEPT;
 
 /*
  * Left out, with no C form yet:
- * - mln_runtime_merge_into(): no C form for a consuming receiver yet
  * - mln_runtime_set_request_filter(): `request_filter`: the C emitter doesn't
  *   generate synchronous callbacks yet
  */

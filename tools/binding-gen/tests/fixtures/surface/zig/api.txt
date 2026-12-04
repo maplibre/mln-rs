@@ -160,6 +160,8 @@ pub const Runtime = struct {
     pub fn readInfo(self: Runtime, completion: Completion(RuntimeInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn restore(self: Runtime, snapshot: []const u8, diagnostic: ?*Diagnostic) Error!void;
     pub fn setLabel(self: Runtime, label: []const u8, registry: Registry, diagnostic: ?*Diagnostic) Error!void;
+    pub fn mergeInto(self: Runtime, other: Runtime, diagnostic: ?*Diagnostic) Error!void;
+    pub fn take(self: Runtime, registry: ?Registry, diagnostic: ?*Diagnostic) Error!void;
     pub fn setRequestFilter(self: Runtime, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setCacheLimit(self: Runtime, bytes: u64, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn findRegion(self: Runtime, name: []const u8, completion: Completion(?Region), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
@@ -251,4 +253,3 @@ pub const values = struct {
 // Left out: the model's items that this binding has no form for yet, and why.
 // region_batch: the Zig emitter decodes no list of Ref("region")
 // runtime.get_last_batch: `region_batch` is left out: the Zig emitter decodes no list of Ref("region")
-// runtime.merge_into: `runtime.merge_into`: no C form for a consuming receiver yet

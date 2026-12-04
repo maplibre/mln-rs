@@ -393,6 +393,24 @@ impl PyRuntime {
         runtime::call(py, move || object.merge_into(other))
     }
 
+    /// Takes over ``registry``'s plugins, if there is one.
+    ///
+    /// :param registry: The call consumes it: a later call on it raises
+    ///     :class:`~mln.errors.StateError`.
+    #[pyo3(signature = (*, registry = None))]
+    fn take<'py>(
+        &self,
+        py: Python<'py>,
+        registry: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<()> {
+        let registry = runtime::value::optional_arg(
+            registry,
+            |value| take_registry(value, Name::Arg("registry")),
+        )?;
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.take(registry))
+    }
+
     /// Filters the runtime's requests.
     ///
     /// :param rules: The hosts that requests may go to, which decide for a :meth:`RequestFilter

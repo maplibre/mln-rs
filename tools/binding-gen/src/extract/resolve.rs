@@ -358,7 +358,8 @@ impl Check<'_> {
             && let Some(TypeKind::Options { sized: true, .. }) = self.kinds.get(id)
         {
             errors.push(format!(
-                "{at}: {what} holds options `{id}`, which cross inside the size of what holds them:                  `#[ffi::options(unsized)]`"
+                "{at}: {what} holds options `{id}`, which cross inside the size of what holds them: \
+                 `#[ffi::options(unsized)]`"
             ));
         }
     }
@@ -463,6 +464,13 @@ impl Check<'_> {
             errors.push(format!(
                 "{at}: `{}` returns text, bytes or lists inside a value, which a binding borrows from the receiver \
                  of a method: make it a method, or return the text itself",
+                function.id
+            ));
+        }
+        if lends && function.consumes {
+            errors.push(format!(
+                "{at}: `{}` returns text, bytes or lists inside a value, which a binding borrows from the receiver, \
+                 but it consumes its receiver: take `&self`, or return the text itself",
                 function.id
             ));
         }

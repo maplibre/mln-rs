@@ -143,6 +143,13 @@ class Runtime:
             :class:`~mln.errors.StateError`.
         """
 
+    def take(self, *, registry: Registry | None = None) -> None:
+        """Takes over ``registry``'s plugins, if there is one.
+
+        :param registry: The call consumes it: a later call on it raises
+            :class:`~mln.errors.StateError`.
+        """
+
     def set_request_filter(self, rules: RequestRules) -> None:
         """Filters the runtime's requests.
 
