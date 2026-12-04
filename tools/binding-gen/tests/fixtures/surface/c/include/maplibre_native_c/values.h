@@ -156,7 +156,13 @@ MLN_API mln_status mln_map_get_source_state(
   bool* out_has_state, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
-/** Reads the map that this one follows, if any. */
+/**
+ * Reads the map that this one follows, if any.
+ *
+ * Lifetimes:
+ * On success, `out_map`, unless 0 for none, is a new handle, which the caller
+ * releases with mln_map_release().
+ */
 MLN_API mln_status mln_map_get_leader(
   mln_map map, mln_map* out_map, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;

@@ -211,8 +211,10 @@ own terms:
 - A map's command completes with `mln_map_update` in C: the map's generation and
   render update generation once the command ran.
 - Objects compare by identity: clones of an object are equal, and objects made
-  apart differ, as do their handles in a binding. An object that a callback, an
-  event or a result names equals the host's own.
+  apart differ. An object that a callback, an event or a result names equals the
+  host's own in Python, which keeps one Python object for each object. C and Zig
+  instead get a new handle for it, which differs from the host's other handles
+  of the object and which the host releases on its own.
 
 A registration (`#[ffi::registration]`) hands a callback to the library:
 `callback: Box<dyn Callback>`, or `Option<Box<dyn Callback>>` for a registration

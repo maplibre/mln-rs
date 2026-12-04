@@ -293,7 +293,7 @@ pub const Map = struct {
     pub fn getZoom(self: Map) ?f64;
     pub fn getDebug(self: Map) DebugOverlays;
     pub fn getSourceState(self: Map, id: []const u8, diagnostic: ?*Diagnostic) Error!?SourceState;
-    pub fn getLeader(self: Map) ?Map;
+    pub fn getLeader(self: Map, diagnostic: ?*Diagnostic) Error!?Map;
     pub fn follow(self: Map, leader: ?Map, diagnostic: ?*Diagnostic) Error!void;
 };
 pub const values = struct {

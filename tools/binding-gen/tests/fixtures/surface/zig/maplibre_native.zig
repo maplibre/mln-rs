@@ -414,6 +414,8 @@ pub const Runtime = struct {
 
     /// Opens a view of the runtime's cache database.
     ///
+    /// The caller deinits the result.
+    ///
     /// C: `mln_runtime_begin_cache_view`
     pub fn beginCacheView(self: Runtime, diagnostic: ?*Diagnostic) Error!CacheView {
         var out: c.mln_cache_view = 0;
@@ -1110,10 +1112,12 @@ pub const Map = struct {
 
     /// Reads the map that this one follows, if any.
     ///
+    /// The caller deinits the result.
+    ///
     /// C: `mln_map_get_leader`
-    pub fn getLeader(self: Map) ?Map {
+    pub fn getLeader(self: Map, diagnostic: ?*Diagnostic) Error!?Map {
         var out: c.mln_map = 0;
-        support.callInfallible("mln_map_get_leader", c.mln_map_get_leader, .{ self.handle, &out });
+        try support.call(c.mln_map_get_leader, .{ self.handle, &out }, diagnostic);
         return if (out == 0) null else .{ .handle = out };
     }
 

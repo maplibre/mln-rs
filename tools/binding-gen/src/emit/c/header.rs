@@ -18,8 +18,8 @@ use std::fmt::Write as _;
 
 use mln_ffi_model::index::Index as Model;
 use mln_ffi_model::schema::{
-    Constant, Doc, ErrorDoc, ErrorKind, Field, Function, Module, Param, Pass, Phases, Prim, Repr, TypeDef, TypeKind,
-    TypeRef,
+    Constant, Doc, ErrorDoc, ErrorKind, Field, Function, Module, Param, Pass, Phases, Prim, Repr, Role, TypeDef,
+    TypeKind, TypeRef,
 };
 
 use super::text;
@@ -183,6 +183,17 @@ fn c_name<'a>(name: Option<&'a String>, def: &TypeDef, what: &str) -> Result<&'a
     name.map(String::as_str).ok_or_else(|| format!("`{}` has no C {what}", def.id))
 }
 
+/// The function that releases a handle of `ty`, when `ty` is an object.
+fn release_of(model: &Model<'_>, ty: &TypeRef) -> Result<Option<String>, String> {
+    let TypeRef::Ref(id) = ty else { return Ok(None) };
+    let object = model.ty(id)?;
+    Ok(match object.kind {
+        TypeKind::Object { phases: Phases::One } => Some(c_name(object.c.release.as_ref(), object, "release")?.to_owned()),
+        TypeKind::Object { phases: Phases::Two } => Some(format!("{}_dispose", object.c.name)),
+        _ => None,
+    })
+}
+
 impl Header<'_> {
     /// `#define NAME value`, with the suffix of the value's C type.
     fn constant(&mut self, constant: &Constant) {
@@ -327,14 +338,7 @@ impl Header<'_> {
                         .collect();
                 // An object given by value is the host's, until it releases it.
                 for param in params.iter().filter(|param| param.pass == Pass::Owned) {
-                    if let TypeRef::Ref(id) = &param.ty
-                        && let object = self.model.ty(id)?
-                        && let TypeKind::Object { phases } = object.kind
-                    {
-                        let release = match phases {
-                            Phases::One => c_name(object.c.release.as_ref(), object, "release")?.to_owned(),
-                            Phases::Two => format!("{}_dispose", object.c.name),
-                        };
+                    if let Some(release) = release_of(self.model, &param.ty)? {
                         lifetimes.push(format!(
                             "`{}` is a new handle, which the callback owns and releases with {release}().",
                             param.name
@@ -463,6 +467,23 @@ impl Header<'_> {
                 "On success, `out_{word}` holds the new handle when the function returns, and the completion runs \
                  once the object is ready."
             ));
+        }
+        // A constructor's handle is plainly the caller's; any other function's
+        // object result is a new handle too, not one that the library keeps.
+        if function.role != Role::Constructor
+            && let Some(result) = &function.result
+        {
+            let (object, optional) = match result {
+                TypeRef::Optional(inner) => (&**inner, true),
+                ty => (ty, false),
+            };
+            if let Some(release) = release_of(self.model, object)? {
+                let word = c_abi::result_word(self.model, function)?;
+                let unless = if optional { ", unless 0 for none," } else { "" };
+                lifetimes.push(format!(
+                    "On success, `out_{word}`{unless} is a new handle, which the caller releases with {release}()."
+                ));
+            }
         }
         if c_abi::completion_nullable(function) {
             lifetimes.push("`completion` may be null when the caller doesn't need the result.".to_owned());

@@ -1341,6 +1341,15 @@ impl<'m, 'a> Emitter<'m, 'a> {
         Ok(Item { source, dump })
     }
 
+    /// The phases of `ty`, when it is an object.
+    fn object_phases(&self, ty: &TypeRef) -> Result<Option<Phases>, String> {
+        let TypeRef::Ref(id) = ty else { return Ok(None) };
+        Ok(match self.model.ty(id)?.kind {
+            TypeKind::Object { phases } => Some(phases),
+            _ => None,
+        })
+    }
+
     /// The wrapper of `function`, at `indent` spaces.
     fn function(&self, function: &Function, indent: usize) -> Result<Item, String> {
         let signature = c_abi::signature(self.model, function)?;
@@ -1363,7 +1372,14 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let mut allocates = false;
         let queued: Vec<&str> =
             c_abi::queued_registrations(self.model, function)?.iter().map(|param| param.name.as_str()).collect();
-        let fallible = function.fallible || !queued.is_empty();
+        // An object result other than a constructor's is a new handle, which
+        // the library can fail to make when its table is full.
+        let new_object = match (&function.role, &function.result) {
+            (Role::Constructor, _) | (_, None) => None,
+            (_, Some(TypeRef::Optional(inner))) => self.object_phases(inner)?,
+            (_, Some(result)) => self.object_phases(result)?,
+        };
+        let fallible = function.fallible || !queued.is_empty() || new_object.is_some();
         if let Some(owner) = &function.owner
             && function.role != Role::Constructor
         {
@@ -1633,6 +1649,11 @@ impl<'m, 'a> Emitter<'m, 'a> {
         }
         if text {
             notes.push("The caller frees the result with `allocator`.".to_owned());
+        }
+        match new_object {
+            Some(Phases::One) => notes.push("The caller deinits the result.".to_owned()),
+            Some(Phases::Two) => notes.push("The caller disposes of the result.".to_owned()),
+            None => {}
         }
         if c_abi::lent_result(self.model, function) {
             notes.push(
