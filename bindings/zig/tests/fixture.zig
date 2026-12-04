@@ -45,3 +45,32 @@ test "a callback that takes a list of records compiles" {
     const callback = mln.RuntimeEventCallback.init(&count, Count.events, null);
     _ = &callback;
 }
+
+/// The type of the C value that `T.fromC` decodes.
+fn RawOf(comptime T: type) type {
+    return @typeInfo(@TypeOf(T.fromC)).@"fn".param_types[0].?;
+}
+
+test "a union of a kind that the binding doesn't know fails to decode" {
+    var raw = std.mem.zeroes(RawOf(mln.Surface));
+    raw.kind = 99;
+    try std.testing.expectError(error.Failed, mln.Surface.fromC(raw));
+    raw.kind = @backingInt(mln.Surface.Kind.anchored);
+    raw.data.anchored.latitude = 1;
+    try std.testing.expectEqual(1, (try mln.Surface.fromC(raw)).anchored.latitude);
+}
+
+test "a record's list of sized records reads each item at the library's stride" {
+    const Raw = RawOf(mln.RegionBatch);
+    const Item = @typeInfo(@FieldType(Raw, "regions")).pointer.child;
+    // A newer library's larger items.
+    const Wide = extern struct { item: Item, extra: u64 };
+    var items: [2]Wide = .{ .{ .item = std.mem.zeroes(Item), .extra = 0 }, .{ .item = std.mem.zeroes(Item), .extra = 0 } };
+    items[1].item.id = 2;
+    var raw = std.mem.zeroes(Raw);
+    raw.regions = @ptrCast(&items);
+    raw.region_count = items.len;
+    raw.region_size = @sizeOf(Wide);
+    const batch = mln.RegionBatch.fromC(raw);
+    try std.testing.expectEqual(2, batch.regions.at(1).id);
+}

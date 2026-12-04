@@ -28,7 +28,7 @@ pub fn Strided(comptime T: type) type {
         item_size: usize = 0,
         len: usize = 0,
         pub fn fromList(raw: anytype) Self;
-        pub fn at(self: Self, index: usize) T;
+        pub fn at(self: Self, index: usize) Decoded(T);
     };
 }
 pub fn Fixed(comptime T: type, comptime capacity: usize) type {

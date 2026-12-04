@@ -117,8 +117,10 @@ pub fn items(comptime T: type, raw: anytype, count: usize) []const T {
 /// for `[]const u8`, the value of a type that decodes its C form with
 /// `fromC`, or else a value whose Zig form is its C one. A C form larger
 /// than this binding's, of a newer library's, is read as far as this binding
-/// knows it, and a smaller one is read as zeros beyond its end.
-fn itemOf(comptime T: type, data: [*]const u8, size: usize) T {
+/// knows it, and a smaller one is read as zeros beyond its end. A `fromC`
+/// that can fail, as one of a value that holds a union can, makes the item
+/// `error.Failed` when it does.
+fn itemOf(comptime T: type, data: [*]const u8, size: usize) Decoded(T) {
     if (T == []const u8) return slice(rawOf(c.mln_buffer_view, data, size));
     switch (@typeInfo(T)) {
         .@"struct", .@"enum", .@"union" => if (@hasDecl(T, "fromC")) {
@@ -135,6 +137,26 @@ fn rawOf(comptime Raw: type, data: [*]const u8, size: usize) Raw {
     const known = @min(size, @sizeOf(Raw));
     @memcpy(std.mem.asBytes(&raw)[0..known], data[0..known]);
     return raw;
+}
+
+/// The item of `itemOf`, as `error{Failed}!T` whether its decoding can fail
+/// or not.
+fn decodeItem(comptime T: type, data: [*]const u8, size: usize) error{Failed}!T {
+    return itemOf(T, data, size);
+}
+
+/// `T`, or `error{Failed}!T` when decoding a `T` can fail.
+fn Decoded(comptime T: type) type {
+    return if (decodesFallibly(T)) error{Failed}!T else T;
+}
+
+/// Whether decoding the C form of a `T` can fail.
+fn decodesFallibly(comptime T: type) bool {
+    if (T == []const u8 or !decodes(T)) return false;
+    return switch (@typeInfo(T)) {
+        .@"struct", .@"enum", .@"union" => @typeInfo(@typeInfo(@TypeOf(T.fromC)).@"fn".return_type.?) == .error_union,
+        else => false,
+    };
 }
 
 /// Whether an item of type `T` decodes its C form rather than being it.
@@ -163,8 +185,9 @@ pub fn Strided(comptime T: type) type {
             return .{ .items = raw.items, .item_size = raw.item_size, .len = raw.count };
         }
 
-        /// The item at `index`, which is less than `len`.
-        pub fn at(self: Self, index: usize) T {
+        /// The item at `index`, which is less than `len`: `error.Failed`
+        /// when `T` holds a union of a kind that this binding doesn't know.
+        pub fn at(self: Self, index: usize) Decoded(T) {
             std.debug.assert(index < self.len);
             const data: [*]const u8 = @ptrCast(self.items.?);
             return itemOf(T, data + index * self.item_size, self.item_size);
@@ -489,7 +512,7 @@ fn completionValue(comptime T: type, result: *const c.mln_completion_result) Err
     switch (@typeInfo(T)) {
         .optional => |optional| {
             if (count == 0) return null;
-            return itemOf(optional.child, data orelse return error.Failed, size);
+            return try decodeItem(optional.child, data orelse return error.Failed, size);
         },
         .pointer => |pointer| if (T != []const u8 and pointer.size == .slice) {
             const Item = pointer.child;
@@ -501,13 +524,14 @@ fn completionValue(comptime T: type, result: *const c.mln_completion_result) Err
                 return @as([*]const Item, @ptrCast(@alignCast(first)))[0..count];
             }
             const decoded = std.heap.c_allocator.alloc(Item, count) catch return error.Failed;
-            for (decoded, 0..) |*item, index| item.* = itemOf(Item, first + index * size, size);
+            errdefer std.heap.c_allocator.free(decoded);
+            for (decoded, 0..) |*item, index| item.* = try decodeItem(Item, first + index * size, size);
             return decoded;
         },
         else => {},
     }
     if (count < 1) return error.Failed;
-    return itemOf(T, data orelse return error.Failed, size);
+    return decodeItem(T, data orelse return error.Failed, size);
 }
 
 /// Frees what `completionValue` decoded `value` into.

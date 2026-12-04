@@ -386,7 +386,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
                     return;
                 }
                 match &def.kind {
-                    TypeKind::Record { fields, .. } => {
+                    TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } => {
                         for field in fields {
                             self.decode(&field.ty);
                         }
@@ -647,21 +647,27 @@ impl<'m, 'a> Emitter<'m, 'a> {
         for field in fields {
             source.push_str(&docs::comment(self.model, &field.doc, &Extra::default(), 4));
             let ident = names::ident(&field.name);
-            let (ty, default) = match self.fixed_type(field)? {
-                Some(ty) => (ty, if options { " = .{}" } else { "" }),
+            let (ty, default) = match (self.fixed_type(field)?, &field.ty) {
+                (Some(ty), _) => (ty, if options { " = .{}" } else { "" }),
                 // A wake is off when null.
-                None if field.ty == TypeRef::Wake => ("?Wake".to_owned(), " = null"),
-                None => (self.zig_type(&field.ty)?, self.default(&field.ty, options)?),
+                (None, TypeRef::Wake) => ("?Wake".to_owned(), " = null"),
+                (None, TypeRef::List(item)) if self.strided(def, field)? => {
+                    (format!("support.Strided({})", self.zig_type(item)?), if options { " = .{}" } else { "" })
+                }
+                (None, ty) => (self.zig_type(ty)?, self.default(ty, options)?),
             };
             let _ = writeln!(source, "    {ident}: {ty}{default},");
             dump.push(format!("    {ident}: {ty}{default},"));
         }
+        // A record that the library lends lists of views into its memory,
+        // which a caller has no form of.
+        let lends_views = self.lends_views(&def.id)?;
         let arena = fields.iter().any(|field| self.needs_arena(&field.ty));
         let mut body = String::new();
         if sized {
             let _ = writeln!(body, "        raw.size = @sizeOf({c_type});");
         }
-        for field in fields {
+        for field in fields.iter().filter(|_| !lends_views) {
             self.field_to_c(def, field, &mut body)?;
         }
         let (params, returns, doc) = if arena {
@@ -673,36 +679,43 @@ impl<'m, 'a> Emitter<'m, 'a> {
         } else {
             (format!("self: {name}"), c_type.clone(), "The C value of `self`.")
         };
-        source.push('\n');
-        let _ = writeln!(source, "    /// {doc}");
-        let _ = writeln!(source, "    pub fn toC({params}) {returns} {{");
-        if body.is_empty() {
-            let _ = writeln!(source, "        _ = self;\n        return std.mem.zeroes({c_type});");
-        } else {
-            let _ = writeln!(source, "        var raw = std.mem.zeroes({c_type});");
-            source.push_str(&body);
-            source.push_str("        return raw;\n");
-        }
-        source.push_str("    }\n");
-        dump.push(format!("    pub fn toC({params}) {returns};"));
-        if self.decoded.contains(&def.id) {
-            if options {
-                return Err(format!("`{}`: the Zig emitter decodes no options", def.id));
+        if !lends_views {
+            source.push('\n');
+            let _ = writeln!(source, "    /// {doc}");
+            let _ = writeln!(source, "    pub fn toC({params}) {returns} {{");
+            if body.is_empty() {
+                let _ = writeln!(source, "        _ = self;\n        return std.mem.zeroes({c_type});");
+            } else {
+                let _ = writeln!(source, "        var raw = std.mem.zeroes({c_type});");
+                source.push_str(&body);
+                source.push_str("        return raw;\n");
             }
-            source.push_str("\n    /// The value of `raw`, whose text and lists stay the library's.\n");
-            let _ = writeln!(source, "    pub fn fromC(raw: {c_type}) {name} {{");
+            source.push_str("    }\n");
+            dump.push(format!("    pub fn toC({params}) {returns};"));
+        }
+        if self.decoded.contains(&def.id) {
+            let returns = if self.decode_fails(&TypeRef::Ref(def.id.clone()))? {
+                format!("error{{Failed}}!{name}")
+            } else {
+                name.clone()
+            };
+            source.push_str("\n    /// The value of `raw`, whose text, lists and handles stay the library's.\n");
+            if self.decode_fails(&TypeRef::Ref(def.id.clone()))? {
+                source.push_str("    /// A union of a kind that this binding doesn't know is `error.Failed`.\n");
+            }
+            let _ = writeln!(source, "    pub fn fromC(raw: {c_type}) {returns} {{");
             if fields.is_empty() {
                 source.push_str("        _ = raw;\n        return .{};\n");
             } else {
                 source.push_str("        return .{\n");
                 for field in fields {
-                    let value = self.field_from_c(field)?;
+                    let value = self.field_from_c(def, field)?;
                     let _ = writeln!(source, "            .{} = {value},", names::ident(&field.name));
                 }
                 source.push_str("        };\n");
             }
             source.push_str("    }\n");
-            dump.push(format!("    pub fn fromC(raw: {c_type}) {name};"));
+            dump.push(format!("    pub fn fromC(raw: {c_type}) {returns};"));
         }
         source.push_str("};\n");
         dump.push("};".to_owned());
@@ -830,6 +843,11 @@ impl<'m, 'a> Emitter<'m, 'a> {
                     TypeKind::Flags { .. } => format!("@bitCast({value})"),
                     TypeKind::Object { .. } => format!("{value}.handle"),
                     TypeKind::Record { .. } | TypeKind::Options { .. } | TypeKind::Union { .. } => {
+                        if self.lends_views(id)? {
+                            return Err(format!(
+                                "the Zig emitter passes no `{id}`, which it decodes with views of the library's lists"
+                            ));
+                        }
                         if self.needs_arena(ty) { format!("try {value}.toC(arena)") } else { format!("{value}.toC()") }
                     }
                     TypeKind::Callback { .. } | TypeKind::Registration { .. } => {
@@ -841,8 +859,8 @@ impl<'m, 'a> Emitter<'m, 'a> {
         })
     }
 
-    /// The Zig value of `field` of a C record `raw`.
-    fn field_from_c(&self, field: &Field) -> Result<String, String> {
+    /// The Zig value of `field` of a C record or options `def`, `raw`.
+    fn field_from_c(&self, def: &TypeDef, field: &Field) -> Result<String, String> {
         let member = format!("raw.{}", names::ident(&field.name));
         if let (Some(_), TypeRef::Optional(inner)) = (field.bit.get(), &field.ty) {
             let c_bit = field
@@ -862,7 +880,17 @@ impl<'m, 'a> Emitter<'m, 'a> {
             TypeRef::List(item) if self.same_layout(item)? => {
                 Ok(format!("support.items({}, {member}, raw.{})", self.zig_type(item)?, count()?))
             }
+            // A view of the items, at the stride that the library gives a
+            // list of sized records, and at their C size otherwise.
+            TypeRef::List(item) if self.strided(def, field)? => {
+                let stride = match field.c.as_ref().and_then(|c| c.stride.as_deref()) {
+                    Some(stride) => format!("raw.{stride}"),
+                    None => format!("@sizeOf({})", ctype(&c_abi::value(self.model, item, Place::Field)?)),
+                };
+                Ok(format!(".{{ .items = {member}, .item_size = {stride}, .len = raw.{} }}", count()?))
+            }
             TypeRef::List(item) => Err(format!("the Zig emitter decodes no list of {item:?}")),
+            TypeRef::Wake => Err("the Zig emitter decodes no wake".to_owned()),
             ty => self.decoded_value(ty, &member),
         }
     }
@@ -888,7 +916,10 @@ impl<'m, 'a> Emitter<'m, 'a> {
                     TypeKind::Enum { .. } | TypeKind::Newtype { .. } => format!("@fromBackingInt({value})"),
                     TypeKind::Flags { .. } => format!("@bitCast({value})"),
                     TypeKind::Object { .. } => format!(".{{ .handle = {value} }}"),
-                    TypeKind::Record { .. } => format!("{}.fromC({value})", names::ty(id)),
+                    TypeKind::Record { .. } | TypeKind::Options { .. } | TypeKind::Union { .. } => {
+                        let attempt = if self.decode_fails(ty)? { "try " } else { "" };
+                        format!("{attempt}{}.fromC({value})", names::ty(id))
+                    }
                     _ => return Err(format!("the Zig emitter decodes no `{id}`")),
                 }
             }
@@ -921,6 +952,58 @@ impl<'m, 'a> Emitter<'m, 'a> {
             }
             _ => false,
         })
+    }
+
+    /// Whether decoding a C value of `ty` can fail: a union's kind may be
+    /// one that this binding doesn't know, so a value that holds one but in
+    /// a list, which decodes its items as they're read, can fail.
+    fn decode_fails(&self, ty: &TypeRef) -> Result<bool, String> {
+        fn walk(emitter: &Emitter<'_, '_>, ty: &TypeRef, seen: &mut Vec<String>) -> Result<bool, String> {
+            Ok(match ty {
+                TypeRef::Optional(inner) => walk(emitter, inner, seen)?,
+                TypeRef::Ref(id) if !seen.contains(id) => {
+                    seen.push(id.clone());
+                    match &emitter.model.ty(id)?.kind {
+                        TypeKind::Union { .. } => true,
+                        TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } => {
+                            let mut fails = false;
+                            for field in fields {
+                                fails |= !matches!(field.ty, TypeRef::List(_)) && walk(emitter, &field.ty, seen)?;
+                            }
+                            fails
+                        }
+                        _ => false,
+                    }
+                }
+                _ => false,
+            })
+        }
+        walk(self, ty, &mut Vec::new())
+    }
+
+    /// Whether `field` of record or options `def` is a view of a list that
+    /// the library lends, `support.Strided`: a list of items whose Zig form
+    /// isn't their C form, of a type that the binding decodes.
+    fn strided(&self, def: &TypeDef, field: &Field) -> Result<bool, String> {
+        Ok(match &field.ty {
+            TypeRef::List(item) => {
+                self.decoded.contains(&def.id) && field.capacity.is_none() && !self.same_layout(item)?
+            }
+            _ => false,
+        })
+    }
+
+    /// Whether record or options `id` holds a list that the binding decodes
+    /// as a view, which leaves the type no C form of a caller's.
+    fn lends_views(&self, id: &str) -> Result<bool, String> {
+        let def = self.model.ty(id)?;
+        let (TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. }) = &def.kind else { return Ok(false) };
+        for field in fields {
+            if self.strided(def, field)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Whether `ty` is a registration.
@@ -1009,9 +1092,6 @@ impl<'m, 'a> Emitter<'m, 'a> {
     fn union(&self, def: &TypeDef, variants: &[Variant]) -> Result<Item, String> {
         let name = names::ty(&def.id);
         let c_type = format!("c.{}", def.c.name);
-        if self.decoded.contains(&def.id) {
-            return Err(format!("`{}`: the Zig emitter decodes no union", def.id));
-        }
         let mut source = self.doc(&def.doc, &def.c.name, 0);
         let mut dump = vec![format!("pub const {name} = union({name}.Kind) {{")];
         let _ = writeln!(source, "pub const {name} = union({name}.Kind) {{");
@@ -1071,8 +1151,34 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 }
             }
         }
-        source.push_str("        }\n        return raw;\n    }\n};\n");
+        source.push_str("        }\n        return raw;\n    }\n");
         dump.push(format!("    pub fn toC({params}) {returns};"));
+        if self.decoded.contains(&def.id) {
+            source.push_str(
+                "\n    /// The value of `raw`, whose text, lists and handles stay the library's. A kind\n    /// that \
+                 this binding doesn't know, of a newer library's, is `error.Failed`.\n",
+            );
+            let _ = writeln!(source, "    pub fn fromC(raw: {c_type}) error{{Failed}}!{name} {{");
+            source.push_str(
+                "        const kind = std.enums.fromInt(Kind, raw.kind) orelse return error.Failed;\n        return \
+                 switch (kind) {\n",
+            );
+            for variant in variants {
+                let ident = names::ident(&variant.name);
+                match &variant.payload {
+                    Some(payload) => {
+                        let value = self.decoded_value(payload, &format!("raw.data.{}", variant.name))?;
+                        let _ = writeln!(source, "            .{ident} => .{{ .{ident} = {value} }},");
+                    }
+                    None => {
+                        let _ = writeln!(source, "            .{ident} => .{ident},");
+                    }
+                }
+            }
+            source.push_str("        };\n    }\n");
+            dump.push(format!("    pub fn fromC(raw: {c_type}) error{{Failed}}!{name};"));
+        }
+        source.push_str("};\n");
         dump.push("};".to_owned());
         Ok(Item { source, dump })
     }
@@ -1436,7 +1542,13 @@ impl<'m, 'a> Emitter<'m, 'a> {
             (_, Some(TypeRef::Optional(inner))) => self.object_phases(inner)?,
             (_, Some(result)) => self.object_phases(result)?,
         };
-        let fallible = function.fallible || !queued.is_empty() || new_object.is_some();
+        // So is a result that holds a union, whose kind may be one that this
+        // binding doesn't know.
+        let decode_fails = match &function.result {
+            Some(TypeRef::Completion(_) | TypeRef::Started(_) | TypeRef::List(_)) | None => false,
+            Some(result) => self.decode_fails(result)?,
+        };
+        let fallible = function.fallible || !queued.is_empty() || new_object.is_some() || decode_fails;
         if let Some(owner) = &function.owner
             && function.role != Role::Constructor
         {
@@ -1673,7 +1785,12 @@ impl<'m, 'a> Emitter<'m, 'a> {
                     value => (value, false),
                 };
                 returns = self.zig_type(result)?;
-                let c_type = ctype(&c_abi::value(self.model, value, Place::Field)?);
+                let c_type = match value {
+                    TypeRef::Ref(id) if matches!(self.model.ty(id)?.kind, TypeKind::Options { .. }) => {
+                        format!("c.{}", self.model.ty(id)?.c.name)
+                    }
+                    value => ctype(&c_abi::value(self.model, value, Place::Field)?),
+                };
                 let decoded = match value {
                     TypeRef::Ref(id) => match &self.model.ty(id)?.kind {
                         TypeKind::Object { .. } => {
@@ -1684,12 +1801,14 @@ impl<'m, 'a> Emitter<'m, 'a> {
                                 ".{ .handle = out }".to_owned()
                             }
                         }
-                        TypeKind::Record { sized, .. } => {
+                        TypeKind::Record { sized, .. }
+                        | TypeKind::Options { sized, .. }
+                        | TypeKind::Union { sized, .. } => {
                             statements.push(format!("var out = std.mem.zeroes({c_type});"));
                             if *sized {
                                 statements.push(format!("out.size = @sizeOf({c_type});"));
                             }
-                            format!("{}.fromC(out)", names::ty(id))
+                            self.decoded_value(value, "out")?
                         }
                         TypeKind::Enum { .. } | TypeKind::Flags { .. } | TypeKind::Newtype { .. } => {
                             statements.push(format!("var out = std.mem.zeroes({c_type});"));
@@ -1744,6 +1863,13 @@ impl<'m, 'a> Emitter<'m, 'a> {
             errors_doc
                 .push(ErrorDoc { kind: ErrorKind::InvalidState, doc: format!("when `{name}`'s queue was released.") });
         }
+        if decode_fails {
+            errors_doc.push(ErrorDoc {
+                kind: ErrorKind::Failed,
+                doc: "when the result holds a kind of union that this binding doesn't know, of a newer library's."
+                    .to_owned(),
+            });
+        }
         if text {
             notes.push("The caller frees the result with `allocator`.".to_owned());
         }
@@ -1753,11 +1879,15 @@ impl<'m, 'a> Emitter<'m, 'a> {
             None => {}
         }
         if c_abi::lent_result(self.model, function) {
-            notes.push(
-                "The result borrows its text, bytes and lists from the library until this thread's next call of this \
-                 function on `self`, or until `self` is released; calls on other threads leave them alone."
-                    .to_owned(),
-            );
+            let what = if function.result.as_ref().is_some_and(|result| c_abi::holds_handle(self.model, result)) {
+                "text, bytes, lists and objects"
+            } else {
+                "text, bytes and lists"
+            };
+            notes.push(format!(
+                "The result borrows its {what} from the library until this thread's next call of this function on \
+                 `self`, or until `self` is released; calls on other threads leave them alone."
+            ));
         }
         let extra = Extra {
             errors: &errors_doc,

@@ -190,7 +190,7 @@ pub const RuntimeInfo = struct {
         return raw;
     }
 
-    /// The value of `raw`, whose text and lists stay the library's.
+    /// The value of `raw`, whose text, lists and handles stay the library's.
     pub fn fromC(raw: c.mln_runtime_info) RuntimeInfo {
         return .{
             .map_count = raw.map_count,
@@ -216,11 +216,25 @@ pub const Region = struct {
         return raw;
     }
 
-    /// The value of `raw`, whose text and lists stay the library's.
+    /// The value of `raw`, whose text, lists and handles stay the library's.
     pub fn fromC(raw: c.mln_region) Region {
         return .{
             .id = raw.id,
             .name = support.slice(raw.name),
+        };
+    }
+};
+
+/// The regions that one download fetched.
+///
+/// C: `mln_region_batch`
+pub const RegionBatch = struct {
+    regions: support.Strided(Region),
+
+    /// The value of `raw`, whose text, lists and handles stay the library's.
+    pub fn fromC(raw: c.mln_region_batch) RegionBatch {
+        return .{
+            .regions = .{ .items = raw.regions, .item_size = raw.region_size, .len = raw.region_count },
         };
     }
 };
@@ -239,7 +253,7 @@ pub const ZoomLevels = struct {
         return raw;
     }
 
-    /// The value of `raw`, whose text and lists stay the library's.
+    /// The value of `raw`, whose text, lists and handles stay the library's.
     pub fn fromC(raw: c.mln_zoom_levels) ZoomLevels {
         return .{
             .levels = .fromC(&raw.levels, raw.level_count),
@@ -557,6 +571,19 @@ pub const Runtime = struct {
         out.size = @sizeOf(c.mln_region_list);
         support.callInfallible("mln_runtime_regions", c.mln_runtime_regions, .{ self.handle, &out });
         return .fromList(out);
+    }
+
+    /// The regions that the runtime's last download fetched.
+    ///
+    /// The result borrows its text, bytes and lists from the library until this
+    /// thread's next call of this function on `self`, or until `self` is
+    /// released; calls on other threads leave them alone.
+    ///
+    /// C: `mln_runtime_get_last_batch`
+    pub fn getLastBatch(self: Runtime) RegionBatch {
+        var out = std.mem.zeroes(c.mln_region_batch);
+        support.callInfallible("mln_runtime_get_last_batch", c.mln_runtime_get_last_batch, .{ self.handle, &out });
+        return RegionBatch.fromC(out);
     }
 
     /// The zoom levels that the runtime downloads.
@@ -945,7 +972,7 @@ pub const RuntimeEvent = struct {
         return raw;
     }
 
-    /// The value of `raw`, whose text and lists stay the library's.
+    /// The value of `raw`, whose text, lists and handles stay the library's.
     pub fn fromC(raw: c.mln_runtime_event) RuntimeEvent {
         return .{
             .region = raw.region,
@@ -1046,7 +1073,7 @@ pub const LatLng = struct {
         return raw;
     }
 
-    /// The value of `raw`, whose text and lists stay the library's.
+    /// The value of `raw`, whose text, lists and handles stay the library's.
     pub fn fromC(raw: c.mln_lat_lng) LatLng {
         return .{
             .latitude = raw.latitude,
@@ -1096,6 +1123,43 @@ pub const Edges = struct {
         }
         return raw;
     }
+
+    /// The value of `raw`, whose text, lists and handles stay the library's.
+    pub fn fromC(raw: c.mln_edges) Edges {
+        return .{
+            .top = if (raw.fields & c.MLN_EDGE_TOP != 0) raw.top else null,
+            .bottom = if (raw.fields & c.MLN_EDGE_BOTTOM != 0) raw.bottom else null,
+        };
+    }
+};
+
+/// How the camera moves.
+///
+/// C: `mln_camera_options`
+pub const CameraOptions = struct {
+    /// Where the camera looks, or none to keep its center.
+    center: ?LatLng = null,
+    padding: Edges = .{},
+
+    /// The C value of `self`.
+    pub fn toC(self: CameraOptions) c.mln_camera_options {
+        var raw = std.mem.zeroes(c.mln_camera_options);
+        raw.size = @sizeOf(c.mln_camera_options);
+        if (self.center) |value| {
+            raw.fields |= c.MLN_CAMERA_OPTION_CENTER;
+            raw.center = value.toC();
+        }
+        raw.padding = self.padding.toC();
+        return raw;
+    }
+
+    /// The value of `raw`, whose text, lists and handles stay the library's.
+    pub fn fromC(raw: c.mln_camera_options) CameraOptions {
+        return .{
+            .center = if (raw.fields & c.MLN_CAMERA_OPTION_CENTER != 0) LatLng.fromC(raw.center) else null,
+            .padding = Edges.fromC(raw.padding),
+        };
+    }
 };
 
 /// What a source reports about itself.
@@ -1118,11 +1182,79 @@ pub const SourceState = struct {
         return raw;
     }
 
-    /// The value of `raw`, whose text and lists stay the library's.
+    /// The value of `raw`, whose text, lists and handles stay the library's.
     pub fn fromC(raw: c.mln_source_state) SourceState {
         return .{
             .zoom = if (raw.fields & c.MLN_SOURCE_STATE_ZOOM != 0) raw.zoom else null,
             .@"error" = support.errorOf(raw.@"error"),
+        };
+    }
+};
+
+/// Where a map draws.
+///
+/// C: `mln_surface`
+pub const Surface = union(Surface.Kind) {
+    /// Nowhere, until it gets a surface.
+    detached: void,
+    /// Around a point.
+    anchored: LatLng,
+
+    /// The kind of a surface.
+    ///
+    /// C: `mln_surface_kind`
+    pub const Kind = enum(u32) {
+        detached = c.MLN_SURFACE_KIND_DETACHED,
+        anchored = c.MLN_SURFACE_KIND_ANCHORED,
+    };
+
+    /// The C value of `self`.
+    pub fn toC(self: Surface) c.mln_surface {
+        var raw = std.mem.zeroes(c.mln_surface);
+        raw.size = @sizeOf(c.mln_surface);
+        raw.kind = @backingInt(std.meta.activeTag(self));
+        switch (self) {
+            .detached => {},
+            .anchored => |payload| raw.data.anchored = payload.toC(),
+        }
+        return raw;
+    }
+
+    /// The value of `raw`, whose text, lists and handles stay the library's. A kind
+    /// that this binding doesn't know, of a newer library's, is `error.Failed`.
+    pub fn fromC(raw: c.mln_surface) error{Failed}!Surface {
+        const kind = std.enums.fromInt(Kind, raw.kind) orelse return error.Failed;
+        return switch (kind) {
+            .detached => .detached,
+            .anchored => .{ .anchored = LatLng.fromC(raw.data.anchored) },
+        };
+    }
+};
+
+/// What a map shows and follows.
+///
+/// C: `mln_map_status`
+pub const MapStatus = struct {
+    /// Where the map draws.
+    surface: Surface,
+    /// The map that this one follows, if any.
+    leader: ?Map = null,
+
+    /// The C value of `self`.
+    pub fn toC(self: MapStatus) c.mln_map_status {
+        var raw = std.mem.zeroes(c.mln_map_status);
+        raw.size = @sizeOf(c.mln_map_status);
+        raw.surface = self.surface.toC();
+        raw.leader = if (self.leader) |value| value.handle else 0;
+        return raw;
+    }
+
+    /// The value of `raw`, whose text, lists and handles stay the library's.
+    /// A union of a kind that this binding doesn't know is `error.Failed`.
+    pub fn fromC(raw: c.mln_map_status) error{Failed}!MapStatus {
+        return .{
+            .surface = try Surface.fromC(raw.surface),
+            .leader = if (raw.leader == 0) null else .{ .handle = raw.leader },
         };
     }
 };
@@ -1134,11 +1266,29 @@ pub const Map = struct {
     /// The C API's handle.
     handle: c.mln_map,
 
+    /// Creates a map.
+    ///
+    /// C: `mln_map_new`
+    pub fn new(surface: Surface, diagnostic: ?*Diagnostic) Error!Map {
+        const raw_surface = surface.toC();
+        var out: c.mln_map = 0;
+        try support.call(c.mln_map_new, .{ &raw_surface, &out }, diagnostic);
+        return .{ .handle = out };
+    }
+
     /// Releases the map.
     ///
     /// C: `mln_map_release`
     pub fn deinit(self: Map) void {
         c.mln_map_release(self.handle);
+    }
+
+    /// Moves the camera.
+    ///
+    /// C: `mln_map_jump_to`
+    pub fn jumpTo(self: Map, options: CameraOptions, diagnostic: ?*Diagnostic) Error!void {
+        const raw_options = options.toC();
+        try support.call(c.mln_map_jump_to, .{ self.handle, &raw_options }, diagnostic);
     }
 
     /// Centers the map, or keeps its center for none, at a zoom, or its zoom
@@ -1188,6 +1338,48 @@ pub const Map = struct {
         var has = false;
         try support.call(c.mln_map_get_source_state, .{ self.handle, support.view(id), &out, &has }, diagnostic);
         return if (has) SourceState.fromC(out) else null;
+    }
+
+    /// Reads where the map draws.
+    ///
+    /// Errors:
+    /// - `error.Failed` when the result holds a kind of union that this binding
+    ///   doesn't know, of a newer library's.
+    ///
+    /// C: `mln_map_get_surface`
+    pub fn getSurface(self: Map, diagnostic: ?*Diagnostic) Error!Surface {
+        var out = std.mem.zeroes(c.mln_surface);
+        out.size = @sizeOf(c.mln_surface);
+        try support.call(c.mln_map_get_surface, .{ self.handle, &out }, diagnostic);
+        return try Surface.fromC(out);
+    }
+
+    /// Reads how the camera was last moved, as `Map.jumpTo()` takes it.
+    ///
+    /// C: `mln_map_get_camera`
+    pub fn getCamera(self: Map) CameraOptions {
+        var out = std.mem.zeroes(c.mln_camera_options);
+        out.size = @sizeOf(c.mln_camera_options);
+        support.callInfallible("mln_map_get_camera", c.mln_map_get_camera, .{ self.handle, &out });
+        return CameraOptions.fromC(out);
+    }
+
+    /// Reads what the map shows and follows.
+    ///
+    /// Errors:
+    /// - `error.Failed` when the result holds a kind of union that this binding
+    ///   doesn't know, of a newer library's.
+    ///
+    /// The result borrows its text, bytes, lists and objects from the library
+    /// until this thread's next call of this function on `self`, or until
+    /// `self` is released; calls on other threads leave them alone.
+    ///
+    /// C: `mln_map_get_status`
+    pub fn getStatus(self: Map, diagnostic: ?*Diagnostic) Error!MapStatus {
+        var out = std.mem.zeroes(c.mln_map_status);
+        out.size = @sizeOf(c.mln_map_status);
+        try support.call(c.mln_map_get_status, .{ self.handle, &out }, diagnostic);
+        return try MapStatus.fromC(out);
     }
 
     /// Reads the map that this one follows, if any.
