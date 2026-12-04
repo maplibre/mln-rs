@@ -147,6 +147,20 @@
   },
   {
     "job": "target",
+    "variant": "android-gl",
+    "unit": "android",
+    "target": "android",
+    "runner": "blacksmith-4vcpu-ubuntu-2604",
+    "mise_env": "target-android",
+    "device": "Android emulator",
+    "device_command": "bash tools/ci/boot-android.sh",
+    "clippy_targets": "",
+    "test_target": "x86_64-linux-android",
+    "backend": "gl",
+    "backend_only": "true"
+  },
+  {
+    "job": "target",
     "variant": "ios",
     "unit": "ios",
     "target": "ios",
@@ -173,6 +187,20 @@
   },
   {
     "job": "target",
+    "variant": "freebsd-gl",
+    "unit": "freebsd",
+    "target": "freebsd",
+    "runner": "blacksmith-4vcpu-ubuntu-2604",
+    "mise_env": "target-freebsd",
+    "device": "FreeBSD virtual machine",
+    "device_command": "bash tools/ci/boot-freebsd.sh",
+    "clippy_targets": "",
+    "test_target": "x86_64-unknown-freebsd",
+    "backend": "gl",
+    "backend_only": "true"
+  },
+  {
+    "job": "target",
     "variant": "ohos",
     "unit": "ohos",
     "target": "ohos",
@@ -183,6 +211,20 @@
     "clippy_targets": "aarch64-unknown-linux-ohos,armv7-unknown-linux-ohos,x86_64-unknown-linux-ohos",
     "test_target": "x86_64-unknown-linux-ohos",
     "backend": "gl"
+  },
+  {
+    "job": "target",
+    "variant": "ohos-vulkan",
+    "unit": "ohos",
+    "target": "ohos",
+    "runner": "blacksmith-4vcpu-ubuntu-2604",
+    "mise_env": "target-ohos",
+    "device": "OpenHarmony emulator",
+    "device_command": "devices-cli get ohos",
+    "clippy_targets": "",
+    "test_target": "x86_64-unknown-linux-ohos",
+    "backend": "vulkan",
+    "backend_only": "true"
   },
   {
     "job": "prepare-device-tests",

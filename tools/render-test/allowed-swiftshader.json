@@ -1,0 +1,82 @@
+{
+  "runtime/feature-state/promote-id-fill-extrusion": {
+    "allowed": 0.00044,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels along the extrusions' edges, which it rasterizes a fraction of a pixel apart from other GPUs: at most 0.00035."
+  },
+  "runtime/terrain-shading/default": {
+    "allowed": 0.0004,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels whose texels it samples a fraction of a texel apart from other GPUs: at most 0.00032."
+  },
+  "static/bucket-size/past-the-largest-base-vertex": {
+    "allowed": 0.0047,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), the line's edge rows, which it rasterizes a fraction of a pixel apart from other GPUs: at most 0.0037."
+  },
+  "static/fill-extrusion-base/function": {
+    "allowed": 0.0011,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels along the extrusions' edges, which it rasterizes a fraction of a pixel apart from other GPUs: at most 0.00086."
+  },
+  "static/fill-extrusion-base/literal": {
+    "allowed": 0.0011,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels along the extrusions' edges, which it rasterizes a fraction of a pixel apart from other GPUs: at most 0.00087."
+  },
+  "static/fill-extrusion-base/negative": {
+    "allowed": 0.0011,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels along the extrusions' edges, which it rasterizes a fraction of a pixel apart from other GPUs: at most 0.00085."
+  },
+  "static/fill-extrusion-base/property-function": {
+    "allowed": 0.0011,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels along the extrusions' edges, which it rasterizes a fraction of a pixel apart from other GPUs: at most 0.00086."
+  },
+  "static/fill-extrusion-color-elevation/roofs": {
+    "allowed": 0.0024,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels along the extrusions' edges, which it rasterizes a fraction of a pixel apart from other GPUs: at most 0.0019."
+  },
+  "static/fill-extrusion-opacity/default": {
+    "allowed": 0.00042,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels along the extrusions' edges, which it rasterizes a fraction of a pixel apart from other GPUs: at most 0.00033."
+  },
+  "static/fill-extrusion-opacity/function": {
+    "allowed": 0.0005,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels along the extrusions' edges, which it rasterizes a fraction of a pixel apart from other GPUs: at most 0.0004."
+  },
+  "static/fill-extrusion-opacity/literal": {
+    "allowed": 0.0005,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels along the extrusions' edges, which it rasterizes a fraction of a pixel apart from other GPUs: at most 0.0004."
+  },
+  "static/image/raster-resampling": {
+    "allowed": 0.0013,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels whose texels it samples a fraction of a texel apart from other GPUs: at most 0.00098."
+  },
+  "static/line-gradient/gradient-step-zoomed": {
+    "allowed": 0.0021,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels where the gradient steps, which it rasterizes a fraction of a pixel apart from other GPUs: at most 0.0016."
+  },
+  "static/mlt/render-layers/render-building-extrusion": {
+    "allowed": 0.00096,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels along the extrusions' edges, which it rasterizes a fraction of a pixel apart from other GPUs: at most 0.00076."
+  },
+  "static/mlt/render-layers/render-building-extrusion-untessellated": {
+    "allowed": 0.00096,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels along the extrusions' edges, which it rasterizes a fraction of a pixel apart from other GPUs: at most 0.00076."
+  },
+  "static/projection/globe/fill-grid": {
+    "allowed": 0.00071,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels along the globe's limb and its tiles' seams, which it rasterizes a fraction of a pixel apart from other GPUs: at most 0.00056."
+  },
+  "static/projection/globe/fill-grid-pitched": {
+    "allowed": 0.00062,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels along the globe's limb and its tiles' seams, which it rasterizes a fraction of a pixel apart from other GPUs: at most 0.0005."
+  },
+  "static/projection/globe/terrain/atmosphere/base": {
+    "allowed": 0.00077,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels along the globe's limb and its tiles' seams, which it rasterizes a fraction of a pixel apart from other GPUs: at most 0.00061."
+  },
+  "static/terrain/hillshade-illumination-anchor/viewport-basic": {
+    "allowed": 0.0011,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels whose texels it samples a fraction of a texel apart from other GPUs: at most 0.00085."
+  },
+  "static/terrain/hillshade-illumination-anchor/viewport-multidirectional": {
+    "allowed": 0.0011,
+    "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels whose texels it samples a fraction of a texel apart from other GPUs: at most 0.00085."
+  }
+}
