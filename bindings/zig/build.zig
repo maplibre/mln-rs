@@ -41,12 +41,21 @@ pub fn build(b: *std.Build) void {
     translate.addIncludePath(.{ .cwd_relative = include });
     const c = translate.createModule();
 
+    const errors = b.createModule(.{
+        .root_source_file = generated.path(b, "errors.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "c", .module = c }},
+    });
     const support = b.createModule(.{
         .root_source_file = b.path("src/support.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "c", .module = c }},
+        .imports = &.{
+            .{ .name = "c", .module = c },
+            .{ .name = "errors", .module = errors },
+        },
     });
     const maplibre_native = b.addModule("maplibre_native", .{
         .root_source_file = generated.path(b, "maplibre_native.zig"),
@@ -69,6 +78,7 @@ pub fn build(b: *std.Build) void {
     const fmt = b.addFmt(.{
         .paths = &.{
             generated.path(b, "maplibre_native.zig"),
+            generated.path(b, "errors.zig"),
             b.path("../../tools/binding-gen/tests/fixtures/surface/zig"),
             b.path("build.zig"),
             b.path("src"),

@@ -24,11 +24,6 @@ pub const Completion = support.Completion;
 pub const WebObject = support.WebObject;
 pub const checkVersion = support.checkVersion;
 
-comptime {
-    // `Error` has each kind of error that the docs name.
-    _ = [_]Error{ error.InvalidArgument, error.InvalidState, error.Unsupported, error.Failed, error.Cancelled, error.Busy, error.TargetLost, error.NotFound, error.AlreadyExists };
-}
-
 /// The most messages that wait for a `LogCallback`.
 ///
 /// C: `MLN_MAX_QUEUED_MESSAGES`

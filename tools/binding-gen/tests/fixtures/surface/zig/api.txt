@@ -1,24 +1,14 @@
 // The public API of the Zig binding, from `binding-gen emit zig`: the
 // declarations of its handwritten runtime, which the generated source
 // re-exports as Error, Diagnostic, DeliveryQueue, Wake, Completion, WebObject
-// and checkVersion, and of its generated source, without their bodies.
+// and checkVersion, of its generated errors, and of its generated source,
+// without their bodies.
 
 // The handwritten runtime, src/support.zig.
 
-pub const Error = error{
-    InvalidArgument,
-    InvalidState,
-    WrongThread,
-    Unsupported,
-    Failed,
-    Cancelled,
-    Busy,
-    TargetLost,
-    NotFound,
-    AlreadyExists,
-};
-pub fn errorOf(status: c.mln_status) ?Error;
-pub fn statusOf(err: ?Error) c.mln_status;
+pub const Error = errors.Error;
+pub const errorOf = errors.errorOf;
+pub const statusOf = errors.statusOf;
 pub const Diagnostic = struct {
     raw: c.mln_diagnostic = .{ .size = @sizeOf(c.mln_diagnostic), .message = @splat(0) },
     pub fn message(self: *const Diagnostic) []const u8;
@@ -87,6 +77,23 @@ pub const WebObject = enum(c.mln_web_object) {
     none = 0,
     _,
 };
+
+// The errors, errors.zig, which the runtime re-exports.
+
+pub const Error = error{
+    InvalidArgument,
+    InvalidState,
+    WrongThread,
+    Unsupported,
+    Failed,
+    Cancelled,
+    Busy,
+    TargetLost,
+    NotFound,
+    AlreadyExists,
+};
+pub fn errorOf(status: c.mln_status) ?Error;
+pub fn statusOf(err: ?Error) c.mln_status;
 
 // The generated source.
 

@@ -43,6 +43,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+use mln_ffi_model::c;
 use mln_ffi_model::index::Index as Model;
 use mln_ffi_model::schema::{
     Api, Constant, Doc, ErrorDoc, ErrorKind, Execution, Field, FlagBit, Function, IdWidth, Param, Pass, Phases, Prim,
@@ -51,7 +52,7 @@ use mln_ffi_model::schema::{
 
 use self::docs::Extra;
 use super::c_abi::{self, CType, ModuleFunction, Place};
-use super::text::{join_and, words};
+use super::text::{join_and, reflow, words};
 use crate::Output;
 
 /// The committed public API dump, relative to the repository.
@@ -59,6 +60,10 @@ pub const API_DUMP: &str = "bindings/zig/api.txt";
 
 /// The generated source, relative to the directory it's emitted to.
 pub const SOURCE: &str = "maplibre_native.zig";
+
+/// The generated errors, relative to the directory they're emitted to: the
+/// module `errors`, which `support` imports and re-exports.
+pub const ERRORS: &str = "errors.zig";
 
 /// The names that the generated source declares at its top level, besides
 /// the model's types, constants and modules.
@@ -112,6 +117,7 @@ pub fn emit(api: &Api, support: &str) -> Result<Vec<Output>, String> {
     let (source, dump) = render(api, support)?;
     Ok(vec![
         Output { path: PathBuf::from(SOURCE), contents: source },
+        Output { path: PathBuf::from(ERRORS), contents: errors() },
         Output { path: PathBuf::from("api.txt"), contents: dump },
     ])
 }
@@ -137,9 +143,45 @@ fn render(api: &Api, support: &str) -> Result<(String, String), String> {
         dump.push_str(&line);
         dump.push('\n');
     }
+    dump.push_str("\n// The errors, errors.zig, which the runtime re-exports.\n\n");
+    for line in support_api(&errors()) {
+        dump.push_str(&line);
+        dump.push('\n');
+    }
     dump.push_str("\n// The generated source.\n\n");
     dump.push_str(&generated);
     Ok((source, dump))
+}
+
+/// `errors.zig`: `Error`, an error for each failing status of the C API
+/// (`c::Status`), and `errorOf` and `statusOf` between the two. It depends
+/// on no surface, so `support` imports it too.
+fn errors() -> String {
+    let mut out = String::from(ERRORS_HEADER);
+    let failing = || c::Status::ALL.into_iter().filter(|status| *status != c::Status::Ok);
+    out.push_str("\n/// The errors of a call or of a completion, one for each failing\n/// `mln_status`.\npub const Error = error{\n");
+    for status in failing() {
+        let mut doc = status.summary().to_owned();
+        if status == c::Status::Error(ErrorKind::Failed) {
+            doc.push_str(" A status that this binding doesn't know is this error too.");
+        }
+        for paragraph in reflow(&doc, 80 - "    /// ".len()) {
+            for line in paragraph {
+                let _ = writeln!(out, "    /// {line}");
+            }
+        }
+        let _ = writeln!(out, "    {},", status.name());
+    }
+    out.push_str("};\n\n/// The error of a failing status, or null for `MLN_STATUS_OK`.\npub fn errorOf(status: c.mln_status) ?Error {\n    return switch (status) {\n        c.MLN_STATUS_OK => null,\n");
+    for status in failing() {
+        let _ = writeln!(out, "        c.{} => error.{},", status.constant(), status.name());
+    }
+    out.push_str("        else => error.Failed,\n    };\n}\n\n/// The status of an error, or `MLN_STATUS_OK` for null.\npub fn statusOf(err: ?Error) c.mln_status {\n    const value = err orelse return c.MLN_STATUS_OK;\n    return switch (value) {\n");
+    for status in failing() {
+        let _ = writeln!(out, "        error.{} => c.{},", status.name(), status.constant());
+    }
+    out.push_str("    };\n}\n");
+    out
 }
 
 /// The public declarations of a Zig file as `zig fmt` writes it, without
@@ -404,7 +446,6 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 dump.push('\n');
             }
         };
-        push(Self::error_check());
         for module in &self.api().modules {
             for constant in self.api().constants.iter().filter(|constant| constant.module == module.name) {
                 push(self.constant(constant));
@@ -434,17 +475,6 @@ impl<'m, 'a> Emitter<'m, 'a> {
             }
         }
         Ok((source, dump))
-    }
-
-    /// A check that `Error` has an error of each kind that docs name.
-    fn error_check() -> Item {
-        let errors: Vec<String> =
-            ErrorKind::ALL.iter().map(|(_, kind)| format!("error.{}", docs::error_name(*kind))).collect();
-        let source = format!(
-            "comptime {{\n    // `Error` has each kind of error that the docs name.\n    _ = [_]Error{{ {} }};\n}}\n",
-            errors.join(", ")
-        );
-        Item { source, dump: Vec::new() }
     }
 
     fn constant(&self, constant: &Constant) -> Item {
@@ -1721,10 +1751,20 @@ pub const WebObject = support.WebObject;
 pub const checkVersion = support.checkVersion;
 ";
 
+const ERRORS_HEADER: &str = "//! The errors of the Zig binding of mln-rs's C API: one for each failing
+//! status. `support` re-exports them, as the binding does.
+//!
+//! Generated from mln-rs's binding model by `binding-gen emit zig`; don't edit
+//! it.
+
+const c = @import(\"c\");
+";
+
 const DUMP_HEADER: &str = "// The public API of the Zig binding, from `binding-gen emit zig`: the
 // declarations of its handwritten runtime, which the generated source
 // re-exports as Error, Diagnostic, DeliveryQueue, Wake, Completion, WebObject
-// and checkVersion, and of its generated source, without their bodies.
+// and checkVersion, of its generated errors, and of its generated source,
+// without their bodies.
 ";
 
 #[cfg(test)]

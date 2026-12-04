@@ -3,6 +3,7 @@
 //! platforms and the C symbol. `# Web` isn't rendered: the binding links the
 //! native library.
 
+use mln_ffi_model::c::Status;
 use mln_ffi_model::index::{Index as Model, Segment, Target};
 use mln_ffi_model::schema::{Doc, ErrorDoc, ErrorKind, Platform};
 
@@ -62,9 +63,10 @@ pub(crate) fn text(model: &Model<'_>, text: &str) -> String {
     out
 }
 
-/// The Zig error of an error kind, by the kind's Rust name.
+/// The Zig error of an error kind, by its status's name, as `errors.zig`
+/// declares it.
 pub(crate) fn error_name(kind: ErrorKind) -> &'static str {
-    ErrorKind::ALL.iter().find(|(_, known)| *known == kind).map_or("Failed", |(name, _)| name)
+    Status::Error(kind).name()
 }
 
 /// The lines of the doc comment of `doc` and `extra`, at `indent` spaces,

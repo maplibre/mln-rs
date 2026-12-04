@@ -6,14 +6,15 @@ terms.
 
 - `maplibre_native.zig`, the binding's types and functions, is generated at
   build time from the binding model (`ffi/runtime/api.json`) by
-  `binding-gen emit zig` (tools/binding-gen). It isn't committed: `api.txt` is
-  its public API, after the handwritten runtime's, which
+  `binding-gen emit zig` (tools/binding-gen), with `errors.zig`, the error of
+  each failing `mln_status`, `WrongThread` included. Neither is committed:
+  `api.txt` is their public API, after the handwritten runtime's, which
   `mise run generate:bindings` writes and binding-gen's tests check, and
   tools/binding-gen/tests/fixtures/surface/zig holds the emitter's output for
   the shapes that the C API's surface lacks so far.
 - `src/support.zig` is the handwritten runtime that the generated source imports
-  as `support`: errors and diagnostics, delivery queues, completions, and the
-  user data that carries a callback through the C API.
+  as `support`: diagnostics, delivery queues, completions, and the user data
+  that carries a callback through the C API. It re-exports the errors.
 
 ```zig
 const mln = @import("maplibre_native");
