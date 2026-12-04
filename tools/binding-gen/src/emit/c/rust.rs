@@ -9,8 +9,8 @@
 //!
 //! - text and JSON are read from views through `buffer::text`, and a list
 //!   from its pointer and count through `buffer::items`;
-//! - an enumeration is checked through `abi::enumeration`, and flags against
-//!   the bits of their enum;
+//! - an enumeration is checked through `abi::enumeration`, and flags
+//!   through their type's `from_bits`;
 //! - an object is resolved from its handle through `handles::resolve`, with
 //!   the null handle as none where none is allowed;
 //! - a platform object is checked not to be null or 0 through
@@ -28,7 +28,10 @@
 //!   generated struct that calls the host's function through
 //!   `callback::Registration`, inside an `export::ForbidReentry` scope when
 //!   the callback isn't reentrant, as is its drop, which releases the host's
-//!   user data.
+//!   user data. The reader also returns the `callback::Registration` that
+//!   the callback shares, which the export accepts just before the call and
+//!   revokes when the call fails, so that the user data of a call that fails
+//!   stays the caller's.
 //!
 //! A returned object gets a new handle in its caller's null out handle, a
 //! returned record is written with `abi::write_sized`, and returned text to
@@ -127,7 +130,9 @@ pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<Option<String
     items.extend(helpers);
     items.extend(exports);
     let summary = model.text(&module.doc.summary);
-    let mut doc = format!("`{}.h`: {}{}", module.name, summary[..1].to_lowercase(), &summary[1..]);
+    let mut chars = summary.chars();
+    let first: String = chars.next().map(char::to_lowercase).into_iter().flatten().collect();
+    let mut doc = format!("`{}.h`: {first}{}", module.name, chars.as_str());
     if !module.doc.body.is_empty() {
         doc.push_str("\n\n");
         doc.push_str(&model.text(&module.doc.body));
@@ -272,9 +277,6 @@ enum Decode {
     Call { path: TokenStream, extra: Vec<TokenStream>, fallible: bool, reads: bool },
     /// Text or JSON in a view, which only unsafe code reads.
     Text { json: bool },
-    /// Flags, checked against the bits that name their enum's values,
-    /// `known`.
-    Flags { known: syn::Ident, set: TokenStream },
 }
 
 impl Decode {
@@ -287,8 +289,7 @@ impl Decode {
 struct Generator<'a> {
     model: &'a Model<'a>,
     uses: Uses,
-    /// The known bits of each flags type and options mask that the exports
-    /// check, by name.
+    /// The known bits of each options mask that the exports check, by name.
     known: BTreeMap<String, TokenStream>,
     /// The helpers that the exports call, in the order of their first use.
     helpers: Vec<Helper>,
@@ -325,6 +326,13 @@ impl Generator<'_> {
             CType::Scalar(..) => {}
         }
         ty.rust()
+    }
+
+    /// An item of `core` or `std`, at `module::name`.
+    fn std(&mut self, module: &str, name: &str) -> TokenStream {
+        self.uses.add(module, name);
+        let ident = format_ident!("{name}");
+        quote!(#ident)
     }
 
     /// One of ffi/c's own items, at `module::name`.
@@ -427,15 +435,34 @@ impl Generator<'_> {
             _ => None,
         };
         let mut arguments = Vec::new();
+        let registrations = self.registration_params(function)?;
         for param in &function.params {
             let var = format_ident!("{}", param.name);
-            let binding = self.param(function, param)?;
-            body.extend(binding.into_statements(&var));
+            if let Some((_, registration)) = registrations.iter().find(|(name, _)| *name == param.name) {
+                let TypeRef::Ref(id) = &param.ty else { return Err(format!("`{}`: a registration", function.id)) };
+                self.request(Helper::Registration(id.clone()));
+                let read = format_ident!("read_{id}");
+                let comment = self.comment("SAFETY: the caller's contract.");
+                body.push(quote! { #comment let (#var, #registration) = unsafe { #read(#var) }?; });
+            } else {
+                let binding = self.param(function, param)?;
+                body.extend(binding.into_statements(&var));
+            }
             arguments.push(var);
         }
         let completes = matches!(function.result, Some(TypeRef::Completion(_)));
         if completes {
             body.push(self.pending_completion(function));
+        }
+        if !registrations.is_empty() {
+            let comment = self.comment(
+                "The library owns the user data from before the call, which may drop the registration before it \
+                 returns.",
+            );
+            body.push(comment);
+            for (_, registration) in &registrations {
+                body.push(quote!(#registration.accept();));
+            }
         }
         let callee = match (&function.owner, &receiver) {
             (_, Some(receiver)) => {
@@ -450,20 +477,57 @@ impl Generator<'_> {
             }
             (None, None) => self.api_function(&function.rust),
         };
-        let question = function.fallible.then(|| quote!(?));
+        let mut call = quote!(#callee(#(#arguments),*));
+        if function.fallible {
+            if !registrations.is_empty() {
+                let revokes = registrations.iter().map(|(_, registration)| quote!(#registration.revoke();));
+                let comment = self.comment("A call that fails leaves the user data with the caller.");
+                body.push(quote! {
+                    let result = #call;
+                    if result.is_err() {
+                        #comment
+                        #(#revokes)*
+                    }
+                });
+                call = quote!(result);
+            }
+            call = quote!(#call?);
+        }
         match write {
             Some((result, write)) => {
-                body.push(quote!(let #result = #callee(#(#arguments),*)#question;));
+                body.push(quote!(let #result = #call;));
                 body.push(write);
             }
             None if completes => {
                 let started = format_ident!("{}", if function.role == Role::Release { "released" } else { "started" });
-                body.push(quote!(let #started = #callee(#(#arguments),*)#question;));
+                body.push(quote!(let #started = #call;));
                 body.extend(self.forward(function, &started)?);
             }
-            None => body.push(quote!(#callee(#(#arguments),*)#question;)),
+            None => body.push(quote!(#call;)),
         }
         Ok(self.export_fn(function, &signature, &params, &body))
+    }
+
+    /// The parameters of `function` that are registrations, each with the
+    /// variable of the registration of its user data: `registration` for
+    /// one, and named for its parameter among several.
+    fn registration_params(&self, function: &Function) -> Result<Vec<(String, syn::Ident)>, String> {
+        let mut names = Vec::new();
+        for param in &function.params {
+            if let TypeRef::Ref(id) = &param.ty
+                && let TypeKind::Registration { .. } = self.model.ty(id)?.kind
+            {
+                names.push(param.name.clone());
+            }
+        }
+        let single = names.len() == 1;
+        Ok(names
+            .into_iter()
+            .map(|name| {
+                let var = if single { format_ident!("registration") } else { format_ident!("{name}_registration") };
+                (name, var)
+            })
+            .collect())
     }
 
     /// The `extern "C"` function of `function`, with its C parameters,
@@ -476,13 +540,28 @@ impl Generator<'_> {
         body: &[TokenStream],
     ) -> TokenStream {
         let name = format_ident!("{}", names::function(function));
-        let pointers = signature.params.iter().filter(|member| matches!(member.ty, CType::Pointer { .. })).count();
-        let safety = if pointers > 1 {
-            "Each pointer is null or valid for the header's use of it."
-        } else {
-            "`out_diagnostic` is null or valid for the header's use of it."
+        // A view carries a pointer too.
+        let pointers: Vec<String> = signature
+            .params
+            .iter()
+            .filter(|member| match &member.ty {
+                CType::Pointer { .. } => true,
+                CType::Named(name) => name == "mln_buffer_view",
+                _ => false,
+            })
+            .map(|member| format!("`{}`", member.name))
+            .collect();
+        let safety = match pointers.as_slice() {
+            [] => String::new(),
+            [one] => format!("\n\n# Safety\n\n{one} is null or valid for the header's use of it."),
+            [rest @ .., last] => {
+                format!(
+                    "\n\n# Safety\n\n{} and {last} are null or valid for the header's use of them.",
+                    rest.join(", ")
+                )
+            }
         };
-        let doc = doc_attrs(&format!("{}\n\n# Safety\n\n{safety}", self.doc_text(&function.doc)));
+        let doc = doc_attrs(&format!("{}{safety}", self.doc_text(&function.doc)));
         let status = self.c("mln_status");
         quote! {
             #doc
@@ -638,18 +717,6 @@ impl Generator<'_> {
                     let comment = self.comment("SAFETY: the caller's contract.");
                     return Ok(Binding::bound(vec![quote! { #comment let #ident = unsafe { #read(#ident) }?; }]));
                 }
-                TypeKind::Registration { .. } => {
-                    if function.fallible {
-                        return Err(format!(
-                            "`{}`: a registration is accepted as it is read, so only an infallible function takes one",
-                            function.id
-                        ));
-                    }
-                    self.request(Helper::Registration(id.clone()));
-                    let read = format_ident!("read_{id}");
-                    let comment = self.comment("SAFETY: the caller's contract.");
-                    return Ok(Binding::bound(vec![quote! { #comment let #ident = unsafe { #read(#ident) }?; }]));
-                }
                 _ => {}
             }
         }
@@ -671,10 +738,9 @@ impl Generator<'_> {
                         let abi = self.krate_module("abi");
                         Ok(Decode::call(quote!(#abi::enumeration), vec![quote!(#name)], true))
                     }
-                    TypeKind::Flags { of, offset, .. } => {
-                        let known = self.known_flags(of, *offset)?;
+                    TypeKind::Flags { .. } => {
                         let ty = self.api(&def.rust);
-                        Ok(Decode::Flags { known, set: quote!(#ty::from_bits_truncate) })
+                        Ok(Decode::call(quote!(#ty::from_bits), vec![quote!(#name)], true))
                     }
                     TypeKind::Record { .. } => {
                         self.request(Helper::Decode(id.clone()));
@@ -896,13 +962,6 @@ impl Generator<'_> {
                         Ok(Binding { statements, value: Some(call) })
                     }
                 }
-                Decode::Flags { known, set } => {
-                    let fields = self.krate("abi", "Fields");
-                    let mut statements = Vec::new();
-                    let raw = self.raw(var, &read, unsafe_read, member_comment, &mut statements);
-                    statements.push(quote!(#fields::new(#raw, #known, #name)?;));
-                    Ok(Binding { statements, value: Some(quote!(#set(#raw))) })
-                }
             },
         }
     }
@@ -963,30 +1022,7 @@ impl Generator<'_> {
                 Ok(Some(OptionalDecode::Map(if fallible { quote!(#map.transpose()?) } else { map })))
             }
             Decode::Text { json } => Ok(Some(OptionalDecode::Text { json })),
-            Decode::Flags { .. } => Err(format!("`{name}`: the C emitter doesn't decode optional flags yet")),
         }
-    }
-
-    /// The constant of the bits of the flags type of `of` that name one of
-    /// its values.
-    fn known_flags(&mut self, of: &str, offset: u32) -> Result<syn::Ident, String> {
-        let flags = names::flags_type(of);
-        let known = format_ident!("KNOWN_{}", upper(&flags["mln_".len()..]));
-        if !self.known.contains_key(&known.to_string()) {
-            let TypeKind::Enum { values, .. } = &self.model.ty(of)?.kind else {
-                return Err(format!("flags of `{of}`, which is no enum"));
-            };
-            let ty = self.c(&flags);
-            // A value below the offset has no bit.
-            let bits: Vec<TokenStream> = values
-                .iter()
-                .filter(|value| value.value >= offset)
-                .map(|value| self.c(&names::flag_constant(of, &value.name)))
-                .collect();
-            let doc = doc_attrs(&format!("The bits of `{flags}` that name a value."));
-            self.known.insert(known.to_string(), quote! { #doc const #known: #ty = #(#bits)|*; });
-        }
-        Ok(known)
     }
 
     /// The constant of the bits of options `id`'s mask that name a field.
@@ -1275,32 +1311,31 @@ impl Generator<'_> {
             checks.extend(binding.statements.iter().cloned());
             values.push(binding.field(&var));
         }
-        let registration = if *reentrant { quote!(registration) } else { quote!(registration: Some(registration)) };
+        let arc = self.std("std::sync", "Arc");
+        let shared = quote!(#arc::clone(&registration));
+        let registration = if *reentrant { quote!(registration: #shared) } else { quote!(registration: Some(#shared)) };
         let requires = format!("{label} requires a callback");
         let doc = doc_attrs(&format!(
-            "Reads a caller's `{c_name}`.\n\n# Safety\n\n`{param}` is null or points to a readable `{c_name}` of the size it declares."
+            "Reads a caller's `{c_name}`, and the registration of its user data, which stays the caller's until the call that takes it accepts it.\n\n# Safety\n\n`{param}` is null or points to a readable `{c_name}` of the size it declares."
         ));
         let read_comment = self.comment("SAFETY: the caller's contract.");
-        let accept_comment = self
-            .comment("The functions that take a registration can't fail, so the library owns the user data from here.");
         Ok(quote! {
             #host
 
             #doc
-            unsafe fn #read(#param: *const #c_type) -> Result<#rust_type, #error> {
+            unsafe fn #read(#param: *const #c_type) -> Result<(#rust_type, #arc<#registration_type>), #error> {
                 #read_comment
                 let #param = unsafe { #abi::read_sized(#param) }?;
                 let Some(callback) = #param.callback else {
                     return Err(#error::invalid_argument(#requires));
                 };
                 #(#checks)*
-                let registration = #registration_type::new(#label, true, #param.user_data, #param.release_user_data, #param.queue)?;
-                #accept_comment
-                registration.accept();
-                Ok(#rust_type {
+                let registration = #arc::new(#registration_type::new(#param.user_data, #param.release_user_data, #param.queue)?);
+                let #param = #rust_type {
                     callback: Box::new(#c_callback { callback, #registration }),
                     #(#values),*
-                })
+                };
+                Ok((#param, registration))
             }
         })
     }
@@ -1331,9 +1366,10 @@ impl Generator<'_> {
             converts.extend(convert);
             arguments.push(argument);
         }
+        let arc = self.std("std::sync", "Arc");
         let (registration_field, registration, forbid, drop_impl) = if reentrant {
             (
-                quote!(registration: #registration_type),
+                quote!(registration: #arc<#registration_type>),
                 quote!(let registration = &self.registration;),
                 quote!(),
                 quote!(),
@@ -1343,7 +1379,7 @@ impl Generator<'_> {
             let reentry = self.krate("export", "REENTRY");
             let comment = self.comment("The release of the host's user data can't call the library either.");
             (
-                quote!(registration: Option<#registration_type>),
+                quote!(registration: Option<#arc<#registration_type>>),
                 quote!(let Some(registration) = &self.registration else { return };),
                 quote!(let _forbid = #forbid_reentry::enter(#reentry);),
                 quote! {

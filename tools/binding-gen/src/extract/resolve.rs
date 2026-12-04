@@ -186,7 +186,7 @@ impl Check<'_> {
                 let fix = if options {
                     "give it `#[ffi(bit = n)]`"
                 } else {
-                    "a record's `Option` holds text, JSON, a list or an object"
+                    "a record's `Option` holds text, JSON or an object"
                 };
                 errors.push(format!("{at}: `{}`: a `{id}` can't hold none itself: {fix}", field.name));
             }

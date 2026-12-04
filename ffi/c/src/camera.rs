@@ -178,13 +178,7 @@ impl EndHandler {
             }
             return Ok(None);
         };
-        let registration = Registration::new(
-            "camera transition handler",
-            true,
-            handler.user_data,
-            handler.release_user_data,
-            handler.queue,
-        )?;
+        let registration = Registration::new(handler.user_data, handler.release_user_data, handler.queue)?;
         Ok(Some(Self { callback, registration: Mutex::new(Some(registration)), accepted: AtomicBool::new(false) }))
     }
 

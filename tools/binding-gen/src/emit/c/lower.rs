@@ -174,13 +174,52 @@ pub(crate) fn value(model: &Model<'_>, ty: &TypeRef, place: Place) -> Result<CTy
                 _ => Err(format!("the C emitter has no form for a `{id}` in a {}", place.what())),
             }
         }
-        TypeRef::Optional(inner) => match &**inner {
-            TypeRef::Ref(id) if matches!(model.ty(id)?.kind, TypeKind::Object { .. }) => value(model, inner, place),
-            inner if place == Place::Param => value(model, inner, place),
-            _ => Err(format!("the C emitter has no form for an optional value in a {}", place.what())),
-        },
+        TypeRef::Optional(inner) => {
+            // A field's own form is its bit's, or the record's rule's.
+            let object = matches!(&**inner, TypeRef::Ref(id) if matches!(model.ty(id)?.kind, TypeKind::Object { .. }));
+            if object || (place == Place::Param && holds_none(model, inner)?) {
+                value(model, inner, place)
+            } else {
+                Err(format!("the C emitter has no form for an optional {inner:?} in a {}", place.what()))
+            }
+        }
         _ => Err(format!("the C emitter has no form for {ty:?} in a {}", place.what())),
     }
+}
+
+/// The word that names the buffer parameters of `function`'s returned text
+/// or JSON, `x` in `out_x`, `x_capacity` and `out_x_length`, if it returns
+/// either.
+pub(crate) fn returned_text(function: &Function) -> Option<&'static str> {
+    match function.result {
+        Some(TypeRef::String) => Some("text"),
+        Some(TypeRef::Json) => Some("json"),
+        _ => None,
+    }
+}
+
+/// How a function writes the returned text that [`returned_text`] names
+/// `word` to its caller's buffer.
+pub(crate) fn returned_text_lifetimes(word: &str) -> String {
+    format!(
+        "The function writes the result and a terminating NUL to `out_{word}` only when `{word}_capacity` is greater \
+         than the result's length. It always sets `out_{word}_length` to the length without the NUL."
+    )
+}
+
+/// Whether `ty`'s own C form holds none, so that an `Option` of it needs no
+/// presence bit: text and JSON as an empty view, and an object as the null
+/// handle.
+///
+/// # Errors
+///
+/// When `ty` names no type of the model.
+pub(crate) fn holds_none(model: &Model<'_>, ty: &TypeRef) -> Result<bool, String> {
+    Ok(match ty {
+        TypeRef::String | TypeRef::Json => true,
+        TypeRef::Ref(id) => matches!(model.ty(id)?.kind, TypeKind::Object { .. }),
+        _ => false,
+    })
 }
 
 impl Place {
@@ -308,10 +347,7 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
             params.push(Member::new("completion", CType::pointer(CType::named("mln_completion"), false)));
         }
         Some(TypeRef::String | TypeRef::Json) => {
-            let name = match &function.result {
-                Some(TypeRef::Json) => "json",
-                _ => "text",
-            };
+            let name = returned_text(function).unwrap_or("text");
             params.push(Member::new(format!("out_{name}"), CType::pointer(CType::Scalar("char", "c_char"), true)));
             params.push(Member::new(format!("{name}_capacity"), scalar(Prim::Usize)));
             params.push(Member::new(format!("out_{name}_length"), CType::pointer(scalar(Prim::Usize), true)));
@@ -475,6 +511,15 @@ mod tests {
             assert_eq!(value(&model, &ty, place).map(|ty| ty.c()), Ok(expected.to_owned()), "{ty:?} {place:?}");
         }
         assert!(value(&model, &r("log_callback"), Place::Param).is_err());
+        // An optional parameter is its value's form only where that holds none.
+        let optional = |ty| TypeRef::Optional(Box::new(ty));
+        assert_eq!(
+            value(&model, &optional(TypeRef::String), Place::Param).map(|ty| ty.c()),
+            Ok("mln_buffer_view".into())
+        );
+        for inner in [TypeRef::Prim(Prim::F64), r("log_severity"), TypeRef::List(Box::new(TypeRef::String))] {
+            assert!(value(&model, &optional(inner.clone()), Place::Param).is_err(), "{inner:?}");
+        }
     }
 
     #[test]

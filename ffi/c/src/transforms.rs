@@ -136,13 +136,8 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_transform(
         if transform.rule_count != 0 {
             return Err(Error::invalid_argument("a resource transform callback takes no rules"));
         }
-        let registration = Arc::new(Registration::new(
-            "resource transform",
-            true,
-            transform.user_data,
-            transform.release_user_data,
-            transform.queue,
-        )?);
+        let registration =
+            Arc::new(Registration::new(transform.user_data, transform.release_user_data, transform.queue)?);
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         // As for a resource provider, the runtime owns the user data from
@@ -358,13 +353,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_http_header_transform(
         if transform.rule_count != 0 {
             return Err(Error::invalid_argument("an HTTP header transform callback takes no rules"));
         }
-        let registration = Registration::new(
-            "HTTP header transform",
-            true,
-            transform.user_data,
-            transform.release_user_data,
-            handles::NULL,
-        )?;
+        let registration = Registration::new(transform.user_data, transform.release_user_data, handles::NULL)?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let host = Arc::new(HostHeaders { registration, user_data: UserData::new(transform.user_data), callback });

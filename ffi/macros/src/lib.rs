@@ -16,7 +16,6 @@
 
 use mln_ffi_model::frontend::attrs::{FlagsArgs, RemoteArgs};
 use mln_ffi_model::frontend::{self, ItemKind};
-use mln_ffi_model::naming::snake;
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{ToTokens, quote};
@@ -332,7 +331,6 @@ fn flags_api(ident: &syn::Ident, args: &FlagsArgs) -> TokenStream2 {
             pub const #name: Self = Self(#(Self::of(#of::#values).0)|*);
         }
     });
-    let label = snake(&ident.to_string()).replace('_', " ");
     let of_doc = format!("[`{of}`]");
     let from_bits_doc = format!(" The set of `bits`, each of which a value of {of_doc} names.");
     let ffi_type = ffi_type(ident, false);
@@ -379,14 +377,13 @@ fn flags_api(ident: &syn::Ident, args: &FlagsArgs) -> TokenStream2 {
             ///
             /// # Errors
             ///
-            /// Fails with `ErrorKind::InvalidArgument` when a bit names no
-            /// value.
-            pub fn from_bits(bits: u32) -> Result<Self, ::mln_style::error::Error> {
+            /// Fails with `ErrorKind::InvalidArgument`, whose message names the
+            /// bits `name`, when a bit names no value.
+            pub fn from_bits(bits: u32, name: &str) -> Result<Self, ::mln_style::error::Error> {
                 let unknown = bits & !Self::known_bits();
                 if unknown != 0 {
                     return Err(::mln_style::error::Error::invalid_argument(format!(
-                        "{} has unknown bits {unknown:#x}",
-                        #label,
+                        "{name} has unknown bits {unknown:#x}"
                     )));
                 }
                 Ok(Self(bits))

@@ -631,13 +631,15 @@ mod tests {
 
     #[test]
     fn export_kinds_are_bits_from_their_first_kind_and_none_has_none() {
-        let kinds = GpuExportKinds::from_bits(0b1_0001).unwrap();
+        let kinds = GpuExportKinds::from_bits(0b1_0001, "kinds").unwrap();
         assert_eq!(kinds.iter().collect::<Vec<_>>(), [GpuExportKind::IoSurface, GpuExportKind::OpaqueFd]);
         assert_eq!(GpuExportKinds::of(GpuExportKind::DmaBuf).bits(), 0b10);
         assert!(GpuExportKinds::of(GpuExportKind::None).is_empty());
         assert!(
             !GpuExportKinds::from_iter([GpuExportKind::None, GpuExportKind::IoSurface]).contains(GpuExportKind::None)
         );
-        assert!(GpuExportKinds::from_bits(0b10_0000).unwrap_err().message.contains("unknown bits 0x20"));
+        assert!(
+            GpuExportKinds::from_bits(0b10_0000, "kinds").unwrap_err().message.contains("kinds has unknown bits 0x20")
+        );
     }
 }

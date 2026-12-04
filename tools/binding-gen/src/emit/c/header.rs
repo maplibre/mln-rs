@@ -252,7 +252,15 @@ impl Header<'_> {
 
     fn function(&mut self, function: &Function) -> Result<(), String> {
         let signature = lower::signature(self.model, function)?;
-        self.doc(&function.doc, &function.errors, &function.completion_errors, "");
+        let mut doc = function.doc.clone();
+        if let Some(word) = lower::returned_text(function) {
+            let lifetimes = doc.sections.lifetimes.get_or_insert_default();
+            if !lifetimes.is_empty() {
+                lifetimes.push_str("\n\n");
+            }
+            lifetimes.push_str(&lower::returned_text_lifetimes(word));
+        }
+        self.doc(&doc, &function.errors, &function.completion_errors, "");
         self.declare_function(&names::function(function), &signature);
         Ok(())
     }

@@ -223,13 +223,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_provider(
         let Some(callback) = provider.callback else {
             return Err(Error::invalid_argument("provider requires a callback"));
         };
-        let registration = Arc::new(Registration::new(
-            "provider",
-            true,
-            provider.user_data,
-            provider.release_user_data,
-            provider.queue,
-        )?);
+        let registration = Arc::new(Registration::new(provider.user_data, provider.release_user_data, provider.queue)?);
         // SAFETY: the caller's contract.
         let routes = unsafe { url_rules::routes(provider.routes, provider.route_count) }?;
         // SAFETY: the caller's contract.
@@ -474,13 +468,7 @@ pub(crate) unsafe extern "C" fn mln_resource_request_set_cancel_callback(
         let Some(callback) = handler.callback else {
             return Err(Error::invalid_argument("cancel handler requires a callback"));
         };
-        let registration = Arc::new(Registration::new(
-            "cancel handler",
-            true,
-            handler.user_data,
-            handler.release_user_data,
-            handler.queue,
-        )?);
+        let registration = Arc::new(Registration::new(handler.user_data, handler.release_user_data, handler.queue)?);
         let object = REQUESTS.get(handle)?;
         if object.cancel_registered.swap(true, Ordering::AcqRel) {
             return Err(Error::invalid_state("the resource request has a cancel callback already"));

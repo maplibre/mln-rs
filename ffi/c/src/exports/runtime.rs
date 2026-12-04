@@ -62,7 +62,7 @@ unsafe fn read_runtime_options(
 ///
 /// # Safety
 ///
-/// Each pointer is null or valid for the header's use of it.
+/// `options`, `out_runtime` and `out_diagnostic` are null or valid for the header's use of them.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_runtime_create(
     options: *const mln_runtime_options,
@@ -84,7 +84,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
 ///
 /// # Safety
 ///
-/// Each pointer is null or valid for the header's use of it.
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_runtime_run_cache_database_operation(
     runtime: mln_runtime,
@@ -113,7 +113,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_run_cache_database_operation(
 ///
 /// # Safety
 ///
-/// Each pointer is null or valid for the header's use of it.
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_runtime_release(
     runtime: mln_runtime,

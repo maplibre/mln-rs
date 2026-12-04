@@ -165,13 +165,13 @@ pub(crate) fn callback_box(ty: &Type) -> Option<&syn::Ident> {
     })
 }
 
-/// Whether a reference's type can hold "none" itself, as empty text, an
-/// empty list or a null handle: `Some(true)` or `Some(false)` when the
+/// Whether a reference's type can hold "none" itself, as empty text or a
+/// null handle: `Some(true)` or `Some(false)` when the
 /// reference shows it, and `None` for a type of the surface, which only an
 /// object can.
 pub(crate) fn encodes_none(ty: &TypeRef) -> Option<bool> {
     match ty {
-        TypeRef::String | TypeRef::Json | TypeRef::List(_) => Some(true),
+        TypeRef::String | TypeRef::Json => Some(true),
         TypeRef::Ref(_) => None,
         _ => Some(false),
     }

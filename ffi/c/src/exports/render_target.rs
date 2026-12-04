@@ -16,13 +16,11 @@ use mln_ffi_runtime::api::render_target::{
     Win32WindowTarget, XlibWindowTarget,
 };
 
-use crate::abi::{self, Fields};
+use crate::abi;
 use crate::buffer;
 use crate::error::Error;
 use crate::generated::types::{
-    MLN_GPU_EXPORT_KIND_FLAG_ANDROID_HARDWARE_BUFFER, MLN_GPU_EXPORT_KIND_FLAG_DMA_BUF,
-    MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE, MLN_GPU_EXPORT_KIND_FLAG_IO_SURFACE,
-    MLN_GPU_EXPORT_KIND_FLAG_OPAQUE_FD, MLN_RENDER_TARGET_KIND_ANDROID_WINDOW,
+    MLN_RENDER_TARGET_KIND_ANDROID_WINDOW,
     MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES,
     MLN_RENDER_TARGET_KIND_D3D12_COMPOSITION, MLN_RENDER_TARGET_KIND_EXPORTED_RING,
     MLN_RENDER_TARGET_KIND_METAL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_METAL_LAYER,
@@ -36,21 +34,16 @@ use crate::generated::types::{
     MLN_RENDER_TARGET_KIND_WIN32_WINDOW, MLN_RENDER_TARGET_KIND_XLIB_WINDOW,
     mln_android_window_target, mln_d3d12_borrowed_texture,
     mln_d3d12_borrowed_textures_target, mln_d3d12_composition_target, mln_dma_buf_format,
-    mln_exported_ring_target, mln_gpu_export_kind_flags, mln_logical_size,
-    mln_metal_borrowed_texture, mln_metal_borrowed_textures_target,
-    mln_metal_layer_target, mln_offscreen_target, mln_ohos_window_target,
-    mln_open_gl_borrowed_texture, mln_open_gl_borrowed_textures_target,
-    mln_open_gl_surface_target, mln_render_target, mln_vulkan_borrowed_texture,
-    mln_vulkan_borrowed_textures_target, mln_vulkan_surface_target,
-    mln_wayland_surface_target, mln_web_canvas_target, mln_web_gl_borrowed_texture,
-    mln_web_gl_borrowed_textures_target, mln_web_gpu_borrowed_texture,
-    mln_web_gpu_borrowed_textures_target, mln_win32_window_target, mln_xlib_window_target,
+    mln_exported_ring_target, mln_logical_size, mln_metal_borrowed_texture,
+    mln_metal_borrowed_textures_target, mln_metal_layer_target, mln_offscreen_target,
+    mln_ohos_window_target, mln_open_gl_borrowed_texture,
+    mln_open_gl_borrowed_textures_target, mln_open_gl_surface_target, mln_render_target,
+    mln_vulkan_borrowed_texture, mln_vulkan_borrowed_textures_target,
+    mln_vulkan_surface_target, mln_wayland_surface_target, mln_web_canvas_target,
+    mln_web_gl_borrowed_texture, mln_web_gl_borrowed_textures_target,
+    mln_web_gpu_borrowed_texture, mln_web_gpu_borrowed_textures_target,
+    mln_win32_window_target, mln_xlib_window_target,
 };
-
-/// The bits of `mln_gpu_export_kind_flags` that name a value.
-const KNOWN_GPU_EXPORT_KIND_FLAGS: mln_gpu_export_kind_flags = MLN_GPU_EXPORT_KIND_FLAG_IO_SURFACE
-    | MLN_GPU_EXPORT_KIND_FLAG_DMA_BUF | MLN_GPU_EXPORT_KIND_FLAG_ANDROID_HARDWARE_BUFFER
-    | MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE | MLN_GPU_EXPORT_KIND_FLAG_OPAQUE_FD;
 
 /// Reads a caller's `mln_render_target`: the variant that its kind names.
 ///
@@ -542,9 +535,8 @@ unsafe fn decode_web_gpu_borrowed_textures_target(
 unsafe fn decode_exported_ring_target(
     value: mln_exported_ring_target,
 ) -> Result<ExportedRingTarget, Error> {
-    Fields::new(
+    let export_kinds = GpuExportKinds::from_bits(
         value.export_kinds,
-        KNOWN_GPU_EXPORT_KIND_FLAGS,
         "mln_exported_ring_target.export_kinds",
     )?;
     let dma_buf_formats = {
@@ -569,7 +561,7 @@ unsafe fn decode_exported_ring_target(
     Ok(ExportedRingTarget {
         logical_size: decode_logical_size(value.logical_size),
         texture_count: value.texture_count,
-        export_kinds: GpuExportKinds::from_bits_truncate(value.export_kinds),
+        export_kinds,
         dma_buf_formats,
         android_hardware_buffer_usage: value.android_hardware_buffer_usage,
     })

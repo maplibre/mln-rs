@@ -3,26 +3,22 @@
 //! `logging.h`: log messages from the library.
 
 use core::ffi::c_void;
+use std::sync::Arc;
 
 use mln_ffi_runtime::api::logging::{
     self, LogCallback, LogEvent, LogHandler, LogSeverities, LogSeverity,
 };
 use mln_ffi_runtime::vocab::Enumeration;
 
-use crate::abi::{self, Fields};
+use crate::abi;
 use crate::buffer::LentText;
 use crate::callback::Registration;
 use crate::error::Error;
 use crate::export::{ForbidReentry, REENTRY};
 use crate::generated::types::{
-    MLN_LOG_SEVERITY_FLAG_ERROR, MLN_LOG_SEVERITY_FLAG_INFO,
-    MLN_LOG_SEVERITY_FLAG_WARNING, mln_buffer_view, mln_diagnostic, mln_log_event,
-    mln_log_handler, mln_log_severity, mln_log_severity_flags, mln_status,
+    mln_buffer_view, mln_diagnostic, mln_log_event, mln_log_handler, mln_log_severity,
+    mln_log_severity_flags, mln_status,
 };
-
-/// The bits of `mln_log_severity_flags` that name a value.
-const KNOWN_LOG_SEVERITY_FLAGS: mln_log_severity_flags = MLN_LOG_SEVERITY_FLAG_INFO
-    | MLN_LOG_SEVERITY_FLAG_WARNING | MLN_LOG_SEVERITY_FLAG_ERROR;
 
 /// A host's `mln_log_callback`, with its user data and queue.
 struct CLogCallback {
@@ -33,7 +29,7 @@ struct CLogCallback {
         i64,
         mln_buffer_view,
     ),
-    registration: Option<Registration>,
+    registration: Option<Arc<Registration>>,
 }
 
 impl LogCallback for CLogCallback {
@@ -64,43 +60,35 @@ impl Drop for CLogCallback {
     }
 }
 
-/// Reads a caller's `mln_log_handler`.
+/// Reads a caller's `mln_log_handler`, and the registration of its user data, which stays the
+/// caller's until the call that takes it accepts it.
 ///
 /// # Safety
 ///
 /// `handler` is null or points to a readable `mln_log_handler` of the size it declares.
 unsafe fn read_log_handler(
     handler: *const mln_log_handler,
-) -> Result<LogHandler, Error> {
+) -> Result<(LogHandler, Arc<Registration>), Error> {
     // SAFETY: the caller's contract.
     let handler = unsafe { abi::read_sized(handler) }?;
     let Some(callback) = handler.callback else {
         return Err(Error::invalid_argument("log handler requires a callback"));
     };
-    Fields::new(
+    let platform_severities = LogSeverities::from_bits(
         handler.platform_severities,
-        KNOWN_LOG_SEVERITY_FLAGS,
         "mln_log_handler.platform_severities",
     )?;
-    let registration = Registration::new(
-        "log handler",
-        true,
-        handler.user_data,
-        handler.release_user_data,
-        handler.queue,
-    )?;
-    // The functions that take a registration can't fail, so the library owns the user data from
-    // here.
-    registration.accept();
-    Ok(LogHandler {
+    let registration = Arc::new(
+        Registration::new(handler.user_data, handler.release_user_data, handler.queue)?,
+    );
+    let handler = LogHandler {
         callback: Box::new(CLogCallback {
             callback,
-            registration: Some(registration),
+            registration: Some(Arc::clone(&registration)),
         }),
-        platform_severities: LogSeverities::from_bits_truncate(
-            handler.platform_severities,
-        ),
-    })
+        platform_severities,
+    };
+    Ok((handler, registration))
 }
 
 /// Sends the log messages of every runtime in the process to a callback.
@@ -109,7 +97,7 @@ unsafe fn read_log_handler(
 ///
 /// # Safety
 ///
-/// Each pointer is null or valid for the header's use of it.
+/// `handler` and `out_diagnostic` are null or valid for the header's use of them.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_log_set_callback(
     handler: *const mln_log_handler,
@@ -117,7 +105,10 @@ pub(crate) unsafe extern "C" fn mln_log_set_callback(
 ) -> mln_status {
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
-        let handler = unsafe { read_log_handler(handler) }?;
+        let (handler, registration) = unsafe { read_log_handler(handler) }?;
+        // The library owns the user data from before the call, which may drop the registration
+        // before it returns.
+        registration.accept();
         logging::set_callback(handler);
         Ok(())
     })
@@ -152,8 +143,7 @@ pub(crate) unsafe extern "C" fn mln_log_set_async_severity_mask(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        Fields::new(mask, KNOWN_LOG_SEVERITY_FLAGS, "mask")?;
-        let mask = LogSeverities::from_bits_truncate(mask);
+        let mask = LogSeverities::from_bits(mask, "mask")?;
         logging::set_async_severity_mask(mask);
         Ok(())
     })

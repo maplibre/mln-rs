@@ -58,8 +58,8 @@ The rest comes from types and names:
   adapter may drop one on any thread: a two-phase object disposes of itself when
   its last clone drops unless it was released or disposed.
 - An options field of type `Option<T>` has a bit unless `T` can hold "none"
-  itself, as text, JSON, a list or an object can. A `Vec` field defaults to
-  empty, and any other field is required.
+  itself, as text, JSON or an object can. A `Vec` field defaults to empty, and
+  any other field is required.
 - A declaration exists on every target: `#[cfg]` goes inside bodies, which fail
   with `ErrorKind::Unsupported` where something can't work.
 - Rustdoc is the bindings' documentation. An item's doc starts with a summary,

@@ -233,7 +233,7 @@ pub(super) fn fields(item: &ItemStruct, of: FieldsOf, errors: &mut Errors) -> Ve
                 {
                     errors.at(
                         &field.ty,
-                        "a record's `Option` field has a type that can hold none: text, JSON, a list or an object",
+                        "a record's `Option` field holds text, JSON or an object, which can hold none itself",
                     );
                 }
                 Bit::Absent

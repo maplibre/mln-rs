@@ -80,18 +80,14 @@ pub(crate) struct Registration {
 }
 
 impl Registration {
-    /// Checks a registration's members: `name` names it in diagnostics, and
-    /// `has_callback` says whether it sets the callback it needs.
+    /// Checks a registration's queue, and holds a place in it for the
+    /// release of the user data. The caller checks the callback that the
+    /// registration needs.
     pub(crate) fn new(
-        name: &str,
-        has_callback: bool,
         user_data: *mut c_void,
         release: mln_user_data_release,
         queue: mln_delivery_queue,
     ) -> Result<Self, Error> {
-        if !has_callback {
-            return Err(Error::invalid_argument(format!("{name} requires a callback")));
-        }
         let queue = resolve_queue(queue)?;
         let user_data = UserData::new(user_data);
         let hold = match (&queue, release) {
@@ -250,8 +246,7 @@ mod tests {
     #[test]
     fn a_direct_registration_calls_now_and_releases_once_on_drop() {
         let log = Log::new();
-        let registration =
-            Registration::new("handler", true, log.pointer('h'), Some(Log::release), handles::NULL).unwrap();
+        let registration = Registration::new(log.pointer('h'), Some(Log::release), handles::NULL).unwrap();
         registration.accept();
         assert!(registration.deliver(|user_data| Log::record(user_data, 'c')));
         assert_eq!(log.take(), "hc");
@@ -263,26 +258,24 @@ mod tests {
     fn a_rejected_registration_keeps_its_user_data_with_the_caller() {
         let log = Log::new();
         let (queue, _) = queue_with_abandon(Some(Log::abandon));
-        let registration = Registration::new("handler", true, log.pointer('h'), Some(Log::release), queue).unwrap();
+        let registration = Registration::new(log.pointer('h'), Some(Log::release), queue).unwrap();
         drop(registration);
         mln_delivery_queue_release(queue);
         assert_eq!(log.take(), "");
     }
 
     #[test]
-    fn registrations_check_their_callback_and_queue() {
-        let missing = Registration::new("provider", false, core::ptr::null_mut(), None, handles::NULL);
-        assert_eq!(missing.err().unwrap().message(), "provider requires a callback");
+    fn registrations_check_their_queue() {
         let stale = queue();
         mln_delivery_queue_release(stale);
-        assert!(Registration::new("provider", true, core::ptr::null_mut(), None, stale).is_err());
+        assert!(Registration::new(core::ptr::null_mut(), None, stale).is_err());
     }
 
     #[test]
     fn a_queued_registration_runs_its_calls_then_its_release_in_dispatch() {
         let log = Log::new();
         let queue = queue();
-        let registration = Registration::new("handler", true, log.pointer('h'), Some(Log::release), queue).unwrap();
+        let registration = Registration::new(log.pointer('h'), Some(Log::release), queue).unwrap();
         registration.accept();
         assert!(registration.deliver(|user_data| Log::record(user_data, 'c')));
         drop(registration);
@@ -296,7 +289,7 @@ mod tests {
     fn a_released_queue_reports_a_held_registration_once() {
         let log = Log::new();
         let (queue, _) = queue_with_abandon(Some(Log::abandon));
-        let registration = Registration::new("handler", true, log.pointer('h'), Some(Log::release), queue).unwrap();
+        let registration = Registration::new(log.pointer('h'), Some(Log::release), queue).unwrap();
         registration.accept();
         mln_delivery_queue_release(queue);
         assert_eq!(log.take(), "ha");

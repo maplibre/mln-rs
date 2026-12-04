@@ -246,7 +246,8 @@ fn encode_style_expression_info(
 ///
 /// # Safety
 ///
-/// Each pointer is null or valid for the header's use of it.
+/// `expression`, `options`, `out_expression` and `out_diagnostic` are null or valid for the
+/// header's use of them.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_style_expression_create(
     expression: mln_buffer_view,
@@ -281,7 +282,7 @@ pub(crate) extern "C" fn mln_style_expression_release(expression: mln_style_expr
 ///
 /// # Safety
 ///
-/// Each pointer is null or valid for the header's use of it.
+/// `out_info` and `out_diagnostic` are null or valid for the header's use of them.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_style_expression_get_info(
     expression: mln_style_expression,
@@ -309,7 +310,8 @@ pub(crate) unsafe extern "C" fn mln_style_expression_get_info(
 ///
 /// # Safety
 ///
-/// Each pointer is null or valid for the header's use of it.
+/// `inputs`, `out_json`, `out_json_length` and `out_diagnostic` are null or valid for the header's
+/// use of them.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_style_expression_evaluate(
     expression: mln_style_expression,

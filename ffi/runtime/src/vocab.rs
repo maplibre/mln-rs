@@ -18,8 +18,9 @@ use mln_style::error::Error;
 
 /// A type that the binding surface can carry across languages.
 pub trait FfiType: sealed::Sealed {
-    /// Whether the type can hold "none" itself, as empty text, an empty list
-    /// or a null handle, so that `Option<Self>` needs no presence bit.
+    /// Whether the type can hold "none" itself, as empty text or a null
+    /// handle, so that `Option<Self>` needs no presence bit. An empty list is
+    /// a list.
     const NULLABLE: bool;
 }
 
@@ -148,12 +149,12 @@ impl<T: FfiType> FfiType for Option<T> {
 
 impl<T: FfiType> sealed::Sealed for Vec<T> {}
 impl<T: FfiType> FfiType for Vec<T> {
-    const NULLABLE: bool = true;
+    const NULLABLE: bool = false;
 }
 
 impl<T: FfiType> sealed::Sealed for &[T] {}
 impl<T: FfiType> FfiType for &[T] {
-    const NULLABLE: bool = true;
+    const NULLABLE: bool = false;
 }
 
 impl<T: FfiType> sealed::Sealed for Result<T, Error> {}
