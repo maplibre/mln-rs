@@ -140,10 +140,12 @@ impl Header<'_> {
                 };
                 let bit = |value: &str| match offset {
                     0 => format!("1U << {}", names::constant(of, value)),
-                    offset => format!("1U << ({} - {offset})", names::constant(of, value)),
+                    offset => format!("1U << ({} - {offset}U)", names::constant(of, value)),
                 };
+                // A value below the offset has no bit.
                 let mut items: Vec<(&Doc, String)> = values
                     .iter()
+                    .filter(|value| value.value >= *offset)
                     .map(|value| {
                         (&value.doc, format!("{} = {}", names::flag_constant(of, &value.name), bit(&value.name)))
                     })
@@ -196,14 +198,7 @@ impl Header<'_> {
                 let kinds = variants
                     .iter()
                     .map(|variant| {
-                        (
-                            &variant.doc,
-                            format!(
-                                "{} = {}",
-                                names::constant(&names::union_kind(&def.id), &variant.name),
-                                variant.value
-                            ),
-                        )
+                        (&variant.doc, format!("{} = {}", names::union_constant(&def.id, &variant.name), variant.value))
                     })
                     .collect::<Vec<_>>();
                 let summary = format!("The kind of a {name}.");
@@ -459,6 +454,8 @@ impl Header<'_> {
                 modules.remove(&names::type_name(&def.id));
             }
         }
+        // The vocabulary's types that other headers declare.
+        modules.insert("mln_web_object".to_owned(), "web");
         let mut includes = vec!["base.h".to_owned()];
         if self.used.contains("mln_completion") {
             includes.push("completion.h".to_owned());

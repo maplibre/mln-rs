@@ -36,6 +36,7 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
                 "a.rs:32:8: `move_point` takes or returns `point` itself, so the record is `#[ffi::record(sized)]`",
                 "a.rs:36:12: `point`: a `point` can't hold none itself: give it `#[ffi(bit = n)]`",
                 "a.rs:11:12: the intra-doc link `Nowhere` names no item of the binding surface",
+                "a.rs:50:12: constant `any` names `none`, which has no bit with offset 1",
             ]),
         ),
     ];

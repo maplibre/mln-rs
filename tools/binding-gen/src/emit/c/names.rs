@@ -6,7 +6,8 @@
 //! bits are `MLN_<E>_FLAG_<VALUE>`. An options type's presence mask is
 //! `mln_<singular>_field` and `mln_<singular>_fields`, whose bits are
 //! `MLN_<SINGULAR>_<FIELD>`. A union `u` is `mln_<u>`, holding a
-//! `mln_<u>_kind` and a `mln_<u>_data`. A receiver, and a constructor's out
+//! `mln_<u>_kind`, whose values are `MLN_<U>_KIND_<VARIANT>`, and a
+//! `mln_<u>_data`. A receiver, and a constructor's out
 //! handle, take the last word of the owner's id.
 
 use mln_ffi_model::naming::{last_word, singular};
@@ -63,6 +64,11 @@ pub(crate) fn field_constant(id: &str, field: &str) -> String {
 /// The kind enum of union `id`.
 pub(crate) fn union_kind(id: &str) -> String {
     format!("mln_{id}_kind")
+}
+
+/// The constant of `variant` of union `id`'s kind enum.
+pub(crate) fn union_constant(id: &str, variant: &str) -> String {
+    constant(&format!("{id}_kind"), variant)
 }
 
 /// The data union of union `id`.
@@ -125,6 +131,7 @@ mod tests {
             (fields_type("style_expression_inputs"), "mln_style_expression_input_fields"),
             (field_constant("style_expression_options", "registry"), "MLN_STYLE_EXPRESSION_OPTION_REGISTRY"),
             (union_kind("render_target"), "mln_render_target_kind"),
+            (union_constant("render_target", "web_canvas"), "MLN_RENDER_TARGET_KIND_WEB_CANVAS"),
             (union_data("render_target"), "mln_render_target_data"),
             (receiver("style_expression").to_owned(), "expression"),
             (out("render_session"), "out_session"),

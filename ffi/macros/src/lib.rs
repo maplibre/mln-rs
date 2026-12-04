@@ -62,7 +62,7 @@ pub fn enumeration(args: TokenStream, item: TokenStream) -> TokenStream {
 
 /// A set of an enumeration's values, on `pub struct Xs(u32);`:
 /// `flags(of = E, offset = N, constants(NAME = [A, B], ..))`. A value's bit
-/// is `1 << (value - offset)`.
+/// is `1 << (value - offset)`, and a value below the offset has none.
 #[proc_macro_attribute]
 pub fn flags(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(ItemKind::Flags, args.into(), item.into()).into()
@@ -303,9 +303,25 @@ impl VisitMut for ReplaceSelf<'_> {
 /// A flags type's set API and constants.
 fn flags_api(ident: &syn::Ident, args: &FlagsArgs) -> TokenStream2 {
     let of = &args.of;
-    let shift = match args.offset {
-        0 => quote!(value as u32),
-        offset => quote!(value as u32 - #offset),
+    let of_fn = match args.offset {
+        0 => quote! {
+            /// The set of `value` alone.
+            #[must_use]
+            pub const fn of(value: #of) -> Self {
+                Self(1 << value as u32)
+            }
+        },
+        offset => quote! {
+            /// The set of `value` alone, or the empty set for a value below
+            /// the offset, which has no bit.
+            #[must_use]
+            pub const fn of(value: #of) -> Self {
+                match (value as u32).checked_sub(#offset) {
+                    Some(shift) => Self(1 << shift),
+                    None => Self::NONE,
+                }
+            }
+        },
     };
     let constants = args.constants.iter().map(|constant| {
         let docs = constant.attrs.iter().filter(|attr| attr.path().is_ident("doc"));
@@ -326,11 +342,7 @@ fn flags_api(ident: &syn::Ident, args: &FlagsArgs) -> TokenStream2 {
             pub const NONE: Self = Self(0);
             #(#constants)*
 
-            /// The set of `value` alone.
-            #[must_use]
-            pub const fn of(value: #of) -> Self {
-                Self(1 << (#shift))
-            }
+            #of_fn
 
             /// Whether the set holds `value`.
             #[must_use]

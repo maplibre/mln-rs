@@ -218,16 +218,23 @@ impl Check<'_> {
                 return;
             }
         };
+        // A value below the offset has no bit; one past the 32 bits is a
+        // mistake.
         for value in values {
-            if value.value < offset || value.value - offset >= 32 {
+            if value.value >= offset && value.value - offset >= 32 {
                 errors.push(format!("{at}: `{of}.{}` = {} has no bit with offset {offset}", value.name, value.value));
             }
         }
         for constant in constants {
             for name in &constant.values {
-                if !values.iter().any(|value| value.name == *name) {
-                    errors
-                        .push(format!("{at}: constant `{}` names `{name}`, which `{of}` doesn't have", constant.name));
+                match values.iter().find(|value| value.name == *name) {
+                    None => errors
+                        .push(format!("{at}: constant `{}` names `{name}`, which `{of}` doesn't have", constant.name)),
+                    Some(value) if value.value < offset => errors.push(format!(
+                        "{at}: constant `{}` names `{name}`, which has no bit with offset {offset}",
+                        constant.name
+                    )),
+                    Some(_) => {}
                 }
             }
         }

@@ -103,7 +103,7 @@ impl<'a> Model<'a> {
         match self.types.get(owner).map(|def| &def.kind) {
             Some(TypeKind::Enum { .. }) => names::constant(owner, member),
             Some(TypeKind::Flags { of, .. }) => names::flag_constant(of, member),
-            Some(TypeKind::Union { .. }) => names::constant(&names::union_kind(owner), member),
+            Some(TypeKind::Union { .. }) => names::union_constant(owner, member),
             _ => format!("{}.{member}", names::type_name(owner)),
         }
     }

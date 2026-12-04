@@ -183,7 +183,8 @@ pub enum TypeKind {
     Options { fields: Vec<Field> },
     /// A closed set of named values.
     Enum { repr: Repr, values: Vec<EnumValue> },
-    /// A set of an enum's values, each a bit: `1 << (value - offset)`.
+    /// A set of an enum's values, each a bit: `1 << (value - offset)`. A
+    /// value below the offset, such as one that names none, has no bit.
     Flags {
         /// The id of the enum.
         of: String,

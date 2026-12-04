@@ -3,6 +3,9 @@
 //! | Model | C |
 //! |---|---|
 //! | primitive | its `<stdint.h>` or C type: `u32` is `uint32_t`, `f64` `double` |
+//! | native pointer | `void*` |
+//! | native ID | its integer: `uint32_t` or `uint64_t` |
+//! | web object | `mln_web_object`, `web.h`'s ID of a JavaScript object |
 //! | enum, newtype, object | the type's typedef: an object is a handle |
 //! | flags of `e` | `mln_<e>_flags` |
 //! | record, union in a field | the struct by value |
@@ -21,7 +24,7 @@
 //! which returns nothing.
 
 use mln_ffi_model::naming::singular;
-use mln_ffi_model::schema::{Field, Function, Param, Phases, Prim, Role, TypeKind, TypeRef};
+use mln_ffi_model::schema::{Field, Function, IdWidth, Param, Phases, Prim, Role, TypeKind, TypeRef};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
@@ -149,6 +152,10 @@ pub(crate) fn value(model: &Model<'_>, ty: &TypeRef, place: Place) -> Result<CTy
     match ty {
         TypeRef::Prim(prim) => Ok(scalar(*prim)),
         TypeRef::String | TypeRef::Json => Ok(CType::named("mln_buffer_view")),
+        TypeRef::NativePointer => Ok(CType::pointer(CType::Void, true)),
+        TypeRef::NativeId(IdWidth::U32) => Ok(scalar(Prim::U32)),
+        TypeRef::NativeId(IdWidth::U64) => Ok(scalar(Prim::U64)),
+        TypeRef::WebObject => Ok(CType::named("mln_web_object")),
         TypeRef::Ref(id) => {
             let def = model.ty(id)?;
             match (&def.kind, place) {
@@ -460,6 +467,9 @@ mod tests {
             (r("logical_size"), Place::Field, "mln_logical_size"),
             (r("logical_size"), Place::Param, "const mln_logical_size*"),
             (r("style_expression"), Place::Param, "mln_style_expression"),
+            (TypeRef::NativePointer, Place::Field, "void*"),
+            (TypeRef::NativeId(IdWidth::U64), Place::Field, "uint64_t"),
+            (TypeRef::WebObject, Place::Field, "mln_web_object"),
         ];
         for (ty, place, expected) in cases {
             assert_eq!(value(&model, &ty, place).map(|ty| ty.c()), Ok(expected.to_owned()), "{ty:?} {place:?}");

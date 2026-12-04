@@ -63,13 +63,19 @@ pub(crate) fn run(dir: &Path, include_dir: &Path, headers: &[String]) -> Result<
     for fragment in &fragments {
         let pattern = format!(r"maplibre_native_c[/\\]{}", crate::regex_escape(fragment));
         let header = [format!("maplibre_native_c/{fragment}")];
-        let generated = items(bindgen_items(&Bindgen {
+        let fragment_bindgen = |recursive| Bindgen {
             include_dirs: vec![dir, include_dir, &own_dir],
             allowlist_root: dir,
             headers: &header,
             allowlist: &pattern,
-            recursive: false,
-        })?);
+            recursive,
+        };
+        // The fragment's own items, as bindgen writes them once it has read
+        // the types they name: only then can it tell that a union's members
+        // are `Copy`, as a union's must be.
+        let own = items(bindgen_items(&fragment_bindgen(false))?);
+        let mut all = items(bindgen_items(&fragment_bindgen(true))?);
+        let generated: Items = own.into_keys().filter_map(|name| all.remove(&name).map(|item| (name, item))).collect();
         let whole = if FULL.contains(&fragment.as_str()) {
             Some(items(bindgen_items(&Bindgen {
                 include_dirs: vec![include_dir],

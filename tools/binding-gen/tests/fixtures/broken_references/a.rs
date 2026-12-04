@@ -36,3 +36,15 @@ pub fn move_point(point: Point) {}
 pub struct Settings {
     pub point: Option<Point>,
 }
+
+/// A kind, or none.
+#[ffi::enumeration]
+#[repr(u32)]
+pub enum Kind {
+    None = 0,
+    Some = 1,
+}
+
+/// Kinds, each the bit of its value less one.
+#[ffi::flags(of = Kind, offset = 1, constants(ANY = [None, Some]))]
+pub struct Kinds(u32);

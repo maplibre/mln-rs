@@ -21,6 +21,12 @@
       }
     },
     {
+      "name": "render_target",
+      "doc": {
+        "summary": "The targets that render sessions render into, and the options, capabilities, graphics contexts, and GPU synchronization that they share."
+      }
+    },
+    {
       "name": "runtime",
       "doc": {
         "summary": "Create runtimes, control how they load and cache resources, and receive their events."
@@ -286,6 +292,1289 @@
       },
       "kind": "object",
       "phases": "one"
+    },
+    {
+      "id": "vulkan_non_dispatchable_handle",
+      "module": "render_target",
+      "rust": "render_target::VulkanNonDispatchableHandle",
+      "doc": {
+        "summary": "A Vulkan non-dispatchable handle, such as a `VkImage`, as an integer."
+      },
+      "kind": "newtype",
+      "inner": {
+        "prim": "u64"
+      }
+    },
+    {
+      "id": "gpu_export_kind",
+      "module": "render_target",
+      "rust": "render_target::GpuExportKind",
+      "doc": {
+        "summary": "A way to share a texture's memory with another API or process."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "none",
+          "value": 0,
+          "doc": {
+            "summary": "The texture isn't shared."
+          }
+        },
+        {
+          "name": "io_surface",
+          "value": 1,
+          "doc": {
+            "summary": "An `IOSurfaceRef`."
+          }
+        },
+        {
+          "name": "dma_buf",
+          "value": 2,
+          "doc": {
+            "summary": "A Linux dmabuf, as file descriptors with a DRM format and modifier."
+          }
+        },
+        {
+          "name": "android_hardware_buffer",
+          "value": 3,
+          "doc": {
+            "summary": "An `AHardwareBuffer*`."
+          }
+        },
+        {
+          "name": "dxgi_shared_handle",
+          "value": 4,
+          "doc": {
+            "summary": "A DXGI shared texture's NT handle."
+          }
+        },
+        {
+          "name": "opaque_fd",
+          "value": 5,
+          "doc": {
+            "summary": "A Vulkan or OpenGL opaque memory file descriptor."
+          }
+        }
+      ]
+    },
+    {
+      "id": "gpu_export_kinds",
+      "module": "render_target",
+      "rust": "render_target::GpuExportKinds",
+      "doc": {
+        "summary": "A set of ways to share a texture's memory."
+      },
+      "kind": "flags",
+      "of": "gpu_export_kind",
+      "offset": 1,
+      "constants": []
+    },
+    {
+      "id": "render_target",
+      "module": "render_target",
+      "rust": "render_target::RenderTarget",
+      "doc": {
+        "summary": "What a render session renders into: one kind of target, and its descriptor.",
+        "body": "Every target has a size in logical pixels, which sets the map's size. The\nsession renders it at the map's scale factor. A borrowed or exported ring\nhands each frame to you: acquire it with `mln_render_session_acquire_frame()`,\nand release it with your GPU's synchronization once you have read it.\n\nThe session uses the objects that the descriptor names until a replacement\nor release of the target completes, a detach or release of the session\ncompletes, or an abandon of it returns, except as a kind's descriptor says.\nA window target presents without waiting for the display, so demand at most\none frame per display refresh."
+      },
+      "kind": "union",
+      "repr": "u32",
+      "variants": [
+        {
+          "name": "offscreen",
+          "value": 1,
+          "payload": {
+            "ref": "offscreen_target"
+          },
+          "doc": {
+            "summary": "An image that the session allocates, and that you read back."
+          }
+        },
+        {
+          "name": "metal_layer",
+          "value": 2,
+          "payload": {
+            "ref": "metal_layer_target"
+          },
+          "platforms": [
+            "ios",
+            "macos",
+            "tvos",
+            "visionos"
+          ],
+          "doc": {
+            "summary": "A `CAMetalLayer`."
+          }
+        },
+        {
+          "name": "win32_window",
+          "value": 3,
+          "payload": {
+            "ref": "win32_window_target"
+          },
+          "platforms": [
+            "windows"
+          ],
+          "doc": {
+            "summary": "A Win32 window."
+          }
+        },
+        {
+          "name": "xlib_window",
+          "value": 4,
+          "payload": {
+            "ref": "xlib_window_target"
+          },
+          "platforms": [
+            "freebsd",
+            "linux"
+          ],
+          "doc": {
+            "summary": "An X11 window, through Xlib."
+          }
+        },
+        {
+          "name": "wayland_surface",
+          "value": 5,
+          "payload": {
+            "ref": "wayland_surface_target"
+          },
+          "platforms": [
+            "freebsd",
+            "linux"
+          ],
+          "doc": {
+            "summary": "A Wayland surface."
+          }
+        },
+        {
+          "name": "android_window",
+          "value": 6,
+          "payload": {
+            "ref": "android_window_target"
+          },
+          "platforms": [
+            "android"
+          ],
+          "doc": {
+            "summary": "An Android `ANativeWindow`."
+          }
+        },
+        {
+          "name": "ohos_window",
+          "value": 7,
+          "payload": {
+            "ref": "ohos_window_target"
+          },
+          "platforms": [
+            "ohos"
+          ],
+          "doc": {
+            "summary": "An OpenHarmony `OHNativeWindow`."
+          }
+        },
+        {
+          "name": "vulkan_surface",
+          "value": 10,
+          "payload": {
+            "ref": "vulkan_surface_target"
+          },
+          "platforms": [
+            "android",
+            "freebsd",
+            "linux",
+            "macos",
+            "ohos",
+            "windows"
+          ],
+          "doc": {
+            "summary": "A `VkSurfaceKHR` on the instance of a Vulkan device."
+          }
+        },
+        {
+          "name": "open_gl_surface",
+          "value": 11,
+          "payload": {
+            "ref": "open_gl_surface_target"
+          },
+          "doc": {
+            "summary": "An `EGLSurface` or `HDC` for the context that an OpenGL device wraps."
+          }
+        },
+        {
+          "name": "metal_borrowed_textures",
+          "value": 12,
+          "payload": {
+            "ref": "metal_borrowed_textures_target"
+          },
+          "platforms": [
+            "ios",
+            "macos",
+            "tvos",
+            "visionos"
+          ],
+          "doc": {
+            "summary": "A ring of your Metal textures."
+          }
+        },
+        {
+          "name": "vulkan_borrowed_textures",
+          "value": 13,
+          "payload": {
+            "ref": "vulkan_borrowed_textures_target"
+          },
+          "platforms": [
+            "android",
+            "freebsd",
+            "linux",
+            "macos",
+            "ohos",
+            "windows"
+          ],
+          "doc": {
+            "summary": "A ring of your Vulkan images."
+          }
+        },
+        {
+          "name": "open_gl_borrowed_textures",
+          "value": 14,
+          "payload": {
+            "ref": "open_gl_borrowed_textures_target"
+          },
+          "doc": {
+            "summary": "A ring of your OpenGL textures."
+          }
+        },
+        {
+          "name": "web_gpu_borrowed_textures",
+          "value": 15,
+          "payload": {
+            "ref": "web_gpu_borrowed_textures_target"
+          },
+          "platforms": [
+            "web"
+          ],
+          "doc": {
+            "summary": "A ring of your WebGPU textures."
+          }
+        },
+        {
+          "name": "exported_ring",
+          "value": 16,
+          "payload": {
+            "ref": "exported_ring_target"
+          },
+          "doc": {
+            "summary": "A ring of textures that the session allocates and shares with you."
+          }
+        },
+        {
+          "name": "web_canvas",
+          "value": 17,
+          "payload": {
+            "ref": "web_canvas_target"
+          },
+          "platforms": [
+            "web"
+          ],
+          "doc": {
+            "summary": "A canvas to present to, with the device's backend."
+          }
+        },
+        {
+          "name": "d3d12_borrowed_textures",
+          "value": 18,
+          "payload": {
+            "ref": "d3d12_borrowed_textures_target"
+          },
+          "platforms": [
+            "windows"
+          ],
+          "doc": {
+            "summary": "A ring of your D3D12 textures."
+          }
+        },
+        {
+          "name": "d3d12_composition",
+          "value": 19,
+          "payload": {
+            "ref": "d3d12_composition_target"
+          },
+          "platforms": [
+            "windows"
+          ],
+          "doc": {
+            "summary": "A DirectComposition visual or XAML `SwapChainPanel` that shows a D3D12 swap chain."
+          }
+        },
+        {
+          "name": "web_gl_borrowed_textures",
+          "value": 20,
+          "payload": {
+            "ref": "web_gl_borrowed_textures_target"
+          },
+          "platforms": [
+            "web"
+          ],
+          "doc": {
+            "summary": "A ring of your WebGL2 textures."
+          }
+        }
+      ]
+    },
+    {
+      "id": "offscreen_target",
+      "module": "render_target",
+      "rust": "render_target::OffscreenTarget",
+      "doc": {
+        "summary": "An image that the session allocates, renders at the map's scale factor, and reads back with `mln_render_session_read_texture()`."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal_layer_target",
+      "module": "render_target",
+      "rust": "render_target::MetalLayerTarget",
+      "doc": {
+        "summary": "A `CAMetalLayer` to present to.",
+        "body": "The session sets the layer's device, pixel format, and drawable size."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        },
+        {
+          "name": "layer",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "Your `CAMetalLayer*`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "win32_window_target",
+      "module": "render_target",
+      "rust": "render_target::Win32WindowTarget",
+      "doc": {
+        "summary": "A Win32 window to present to.",
+        "body": "On an OpenGL device, the session sets the window's pixel format, so don't\nset one yourself. While the window is minimized, frame demands finish with\n`MLN_RENDER_RESULT_TARGET_NOT_READY`."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        },
+        {
+          "name": "window",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "Your `HWND`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "xlib_window_target",
+      "module": "render_target",
+      "rust": "render_target::XlibWindowTarget",
+      "doc": {
+        "summary": "An X11 window to present to, through Xlib.",
+        "body": "Keep the display connected until the session's detach completes."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        },
+        {
+          "name": "display",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "Your `Display*`."
+          }
+        },
+        {
+          "name": "window",
+          "type": {
+            "native_id": "u64"
+          },
+          "doc": {
+            "summary": "Your `Window`, on `display`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "wayland_surface_target",
+      "module": "render_target",
+      "rust": "render_target::WaylandSurfaceTarget",
+      "doc": {
+        "summary": "A Wayland surface to present to.",
+        "body": "Keep the display connected until the session's detach completes. On an\nOpenGL device, if you also use EGL on the display, initialize it before you\nattach."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        },
+        {
+          "name": "display",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "Your `wl_display*`."
+          }
+        },
+        {
+          "name": "surface",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "Your `wl_surface*`, on `display`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "android_window_target",
+      "module": "render_target",
+      "rust": "render_target::AndroidWindowTarget",
+      "doc": {
+        "summary": "An Android window to present to.",
+        "body": "The session takes its own reference to the window, so you can release yours\nonce the call returns. When the platform destroys the window, such as in\n`SurfaceHolder.Callback.surfaceDestroyed`, release the target with\n`mln_render_session_release_target()`, or give the session another window\nwith `mln_render_session_set_target()`, without waiting for that to complete.\nA frame to the destroyed window finishes with\n`MLN_RENDER_RESULT_TARGET_NOT_READY`, or with `MLN_RENDER_RESULT_RENDERED` if\nthe window went away while the frame was presenting."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        },
+        {
+          "name": "window",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "Your `ANativeWindow*`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "ohos_window_target",
+      "module": "render_target",
+      "rust": "render_target::OhosWindowTarget",
+      "doc": {
+        "summary": "An OpenHarmony window to present to.",
+        "body": "The session takes its own reference to the window, so you can release yours\nonce the call returns. When the platform destroys the window, such as in an\n`XComponent`'s `onSurfaceDestroyed` callback, release the target or give\nthe session another window without waiting, as for an Android window."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        },
+        {
+          "name": "window",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "Your `OHNativeWindow*`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "web_canvas_target",
+      "module": "render_target",
+      "rust": "render_target::WebCanvasTarget",
+      "doc": {
+        "summary": "A canvas to present to.",
+        "body": "The session makes the canvas's \"webgpu\" or \"webgl2\" context with the\ndevice's backend, and sets the canvas's size to `logical_size` at the map's\nscale factor. Attached without a device, it renders with the build's\nbackend: a WebGPU build asks the browser for a device, and attaches once it\nhas one. For an OpenGL device that wraps your WebGL2 context, the canvas must\nbe the context's own.\n\nWhen the browser loses a WebGPU session's device, the session fails with\n`MLN_STATUS_TARGET_LOST`, and once you release it, you can attach a new session\nto the canvas. After Chromium's GPU process restarts, though, an\n`OffscreenCanvas` in a Web Worker shows no new frames, and the worker gets no\nmore animation frames: the page has to load again."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        },
+        {
+          "name": "canvas",
+          "type": "web_object",
+          "doc": {
+            "summary": "An `OffscreenCanvas`, such as one from `HTMLCanvasElement.transferControlToOffscreen()` that you posted to the library's Web Worker, or an `HTMLCanvasElement` when the library runs on the page's thread."
+          }
+        },
+        {
+          "name": "format",
+          "type": {
+            "optional": "string"
+          },
+          "doc": {
+            "summary": "For a WebGPU device, the `GPUTextureFormat` to configure the canvas with, such as `bgra8unorm`. None for a format that the device's adapter prefers."
+          }
+        }
+      ]
+    },
+    {
+      "id": "vulkan_surface_target",
+      "module": "render_target",
+      "rust": "render_target::VulkanSurfaceTarget",
+      "doc": {
+        "summary": "Your Vulkan surface to present to.",
+        "body": "Make it with the instance of the Vulkan device that you attach on. The\ndevice's queue family must support presenting to the surface. The session\ncreates the swapchain, and destroys it but not the surface."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        },
+        {
+          "name": "surface",
+          "type": {
+            "ref": "vulkan_non_dispatchable_handle"
+          },
+          "doc": {
+            "summary": "Your `VkSurfaceKHR`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "open_gl_surface_target",
+      "module": "render_target",
+      "rust": "render_target::OpenGlSurfaceTarget",
+      "doc": {
+        "summary": "Your OpenGL surface to present to, with the context that `mln_gpu_device_wrap_open_gl()` wrapped.",
+        "body": "The session makes its context current on the surface for each frame, and\nswaps the surface's buffers to present."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        },
+        {
+          "name": "surface",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "Your `EGLSurface` on the context's display, with its config, or your `HDC` with the context's pixel format."
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal_borrowed_texture",
+      "module": "render_target",
+      "rust": "render_target::MetalBorrowedTexture",
+      "doc": {
+        "summary": "A Metal texture of a borrowed ring."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "texture",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "Your `MTLTexture`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal_borrowed_textures_target",
+      "module": "render_target",
+      "rust": "render_target::MetalBorrowedTexturesTarget",
+      "doc": {
+        "summary": "A ring of your Metal textures to render into, on the Metal device that you attach on.",
+        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. The textures\nmust all have that size, the device's `MTLDevice`, one pixel format, one\nsample, and `MTLTextureUsageRenderTarget`. The ring holds up to\n`MLN_TEXTURE_RING_MAX_DEPTH` distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as `mln_frame_projection` says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, and stores them. They must have the size of\n`textures`, one pixel format of\n`mln_gpu_device_capabilities.depth_stencil_formats`, one sample,\n`MTLTextureUsageRenderTarget`, and a storage mode other than\n`MTLStorageModeMemoryless`."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        },
+        {
+          "name": "physical_width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "physical_height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "textures",
+          "type": {
+            "list": {
+              "ref": "metal_borrowed_texture"
+            }
+          }
+        },
+        {
+          "name": "depth_textures",
+          "type": {
+            "list": {
+              "ref": "metal_borrowed_texture"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "vulkan_borrowed_texture",
+      "module": "render_target",
+      "rust": "render_target::VulkanBorrowedTexture",
+      "doc": {
+        "summary": "A Vulkan image of a borrowed ring."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "image",
+          "type": {
+            "ref": "vulkan_non_dispatchable_handle"
+          },
+          "doc": {
+            "summary": "Your `VkImage`."
+          }
+        },
+        {
+          "name": "image_view",
+          "type": {
+            "ref": "vulkan_non_dispatchable_handle"
+          },
+          "doc": {
+            "summary": "A 2D `VkImageView` of `image` with one mip level and one layer."
+          }
+        }
+      ]
+    },
+    {
+      "id": "vulkan_image_owner",
+      "module": "render_target",
+      "rust": "render_target::VulkanImageOwner",
+      "doc": {
+        "summary": "The queue family that a borrowed image goes to after each frame.",
+        "body": "With [[vulkan_image_owner.external]] or [[vulkan_image_owner.foreign]],\nacquire the image on your side before you read it. You don't need to release\nit back."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "graphics_queue",
+          "value": 0,
+          "doc": {
+            "summary": "The image stays with the queue family of the device's queue."
+          }
+        },
+        {
+          "name": "external",
+          "value": 1,
+          "doc": {
+            "summary": "Each frame releases the image to `VK_QUEUE_FAMILY_EXTERNAL`."
+          }
+        },
+        {
+          "name": "foreign",
+          "value": 2,
+          "doc": {
+            "summary": "Each frame releases the image to `VK_QUEUE_FAMILY_FOREIGN_EXT`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "vulkan_borrowed_textures_target",
+      "module": "render_target",
+      "rust": "render_target::VulkanBorrowedTexturesTarget",
+      "doc": {
+        "summary": "A ring of your Vulkan images to render into, on the Vulkan device that you attach on.",
+        "body": "`physical_width` and `physical_height` give the images' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each image must\nhave that size, `format`, and `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT`, and\nbelong to the device's `VkDevice`. The ring holds up to\n`MLN_TEXTURE_RING_MAX_DEPTH` distinct images.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as `mln_frame_projection` says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, stores them, and leaves it in\n`depth_final_layout`, with `owner` as for the color image. They must have the\nsize of `textures`, `depth_format`, one sample, and\n`VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`, and their views both the\ndepth and the stencil aspect."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        },
+        {
+          "name": "physical_width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "physical_height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "textures",
+          "type": {
+            "list": {
+              "ref": "vulkan_borrowed_texture"
+            }
+          }
+        },
+        {
+          "name": "format",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The images' `VkFormat`."
+          }
+        },
+        {
+          "name": "final_layout",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The `VkImageLayout` that each frame leaves its image in."
+          }
+        },
+        {
+          "name": "owner",
+          "type": {
+            "ref": "vulkan_image_owner"
+          }
+        },
+        {
+          "name": "depth_textures",
+          "type": {
+            "list": {
+              "ref": "vulkan_borrowed_texture"
+            }
+          }
+        },
+        {
+          "name": "depth_format",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The depth images' `VkFormat`, of `mln_gpu_device_capabilities.depth_stencil_formats`."
+          }
+        },
+        {
+          "name": "depth_final_layout",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The `VkImageLayout` that each frame leaves its depth image in."
+          }
+        }
+      ]
+    },
+    {
+      "id": "open_gl_borrowed_texture",
+      "module": "render_target",
+      "rust": "render_target::OpenGlBorrowedTexture",
+      "doc": {
+        "summary": "An OpenGL texture of a borrowed ring."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "texture",
+          "type": {
+            "native_id": "u32"
+          },
+          "doc": {
+            "summary": "Your texture name."
+          }
+        }
+      ]
+    },
+    {
+      "id": "open_gl_borrowed_textures_target",
+      "module": "render_target",
+      "rust": "render_target::OpenGlBorrowedTexturesTarget",
+      "doc": {
+        "summary": "A ring of your OpenGL textures to render into, on an OpenGL device that `mln_gpu_device_wrap_open_gl()` made from your context.",
+        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be in your context's share group, with RGBA8 storage of that size. The\nring holds up to `MLN_TEXTURE_RING_MAX_DEPTH` distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as `mln_frame_projection` says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, and renders the\nmap's depth and stencil into it. They must be `GL_TEXTURE_2D` textures in the\nshare group, with storage of the size of `textures` in a format of\n`mln_gpu_device_capabilities.depth_stencil_formats`."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        },
+        {
+          "name": "physical_width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "physical_height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "textures",
+          "type": {
+            "list": {
+              "ref": "open_gl_borrowed_texture"
+            }
+          }
+        },
+        {
+          "name": "target",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The textures' target. It must be `GL_TEXTURE_2D`."
+          }
+        },
+        {
+          "name": "depth_textures",
+          "type": {
+            "list": {
+              "ref": "open_gl_borrowed_texture"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "web_gl_borrowed_texture",
+      "module": "render_target",
+      "rust": "render_target::WebGlBorrowedTexture",
+      "doc": {
+        "summary": "A WebGL2 texture of a borrowed ring."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "texture",
+          "type": "web_object",
+          "doc": {
+            "summary": "Your `WebGLTexture`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "web_gl_borrowed_textures_target",
+      "module": "render_target",
+      "rust": "render_target::WebGlBorrowedTexturesTarget",
+      "doc": {
+        "summary": "A ring of your WebGL2 textures to render into, on an OpenGL device that `mln_gpu_device_wrap_open_gl()` made from your `WebGL2RenderingContext`.",
+        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be a `GL_TEXTURE_2D` texture of your context with `RGBA8` storage of\nthat size. The ring holds up to `MLN_TEXTURE_RING_MAX_DEPTH` distinct\ntextures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as `mln_frame_projection` says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, and renders the\nmap's depth and stencil into it. They must be distinct `GL_TEXTURE_2D`\ntextures of your context, with storage of the size of `textures` in a format\nof `mln_gpu_device_capabilities.depth_stencil_formats`."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        },
+        {
+          "name": "physical_width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "physical_height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "textures",
+          "type": {
+            "list": {
+              "ref": "web_gl_borrowed_texture"
+            }
+          }
+        },
+        {
+          "name": "depth_textures",
+          "type": {
+            "list": {
+              "ref": "web_gl_borrowed_texture"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "web_gpu_borrowed_texture",
+      "module": "render_target",
+      "rust": "render_target::WebGpuBorrowedTexture",
+      "doc": {
+        "summary": "A WebGPU texture of a borrowed ring."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "texture",
+          "type": "web_object",
+          "doc": {
+            "summary": "Your `GPUTexture`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "web_gpu_borrowed_textures_target",
+      "module": "render_target",
+      "rust": "render_target::WebGpuBorrowedTexturesTarget",
+      "doc": {
+        "summary": "A ring of your WebGPU textures to render into, on a WebGPU device that wraps yours.",
+        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be 2D with that size, `format`, one layer, one mip level, one sample,\nand `GPUTextureUsage.RENDER_ATTACHMENT`. The ring holds up to\n`MLN_TEXTURE_RING_MAX_DEPTH` distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as `mln_frame_projection` says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, and stores them. They must be 2D with the\nsize of `textures`, `depth_format`, one layer, one mip level, one sample, and\n`GPUTextureUsage.RENDER_ATTACHMENT`.\n\nThe ring renders on a device from `mln_gpu_device_wrap_web_gpu()`, which no\nbuild has yet: an attach with it fails with `MLN_STATUS_UNSUPPORTED`."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        },
+        {
+          "name": "physical_width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "physical_height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "textures",
+          "type": {
+            "list": {
+              "ref": "web_gpu_borrowed_texture"
+            }
+          }
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "doc": {
+            "summary": "The textures' `GPUTextureFormat`, such as `rgba8unorm`."
+          }
+        },
+        {
+          "name": "depth_textures",
+          "type": {
+            "list": {
+              "ref": "web_gpu_borrowed_texture"
+            }
+          }
+        },
+        {
+          "name": "depth_format",
+          "type": {
+            "optional": "string"
+          },
+          "doc": {
+            "summary": "The depth textures' `GPUTextureFormat`, of `mln_gpu_device_capabilities.depth_stencil_formats`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "d3d12_borrowed_texture",
+      "module": "render_target",
+      "rust": "render_target::D3d12BorrowedTexture",
+      "doc": {
+        "summary": "A D3D12 texture of a borrowed ring."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "resource",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "Your `ID3D12Resource`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "d3d12_borrowed_textures_target",
+      "module": "render_target",
+      "rust": "render_target::D3d12BorrowedTexturesTarget",
+      "doc": {
+        "summary": "A ring of your D3D12 textures to render into, on the D3D12 device that you attach on.",
+        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be a 2D resource of the device with that size, one mip level, one array\nslice, one sample, `D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET`, and one typed\ncolor format that the device renders into, such as\n`DXGI_FORMAT_R8G8B8A8_UNORM` or `DXGI_FORMAT_B8G8R8A8_UNORM`. The ring holds up\nto `MLN_TEXTURE_RING_MAX_DEPTH` distinct textures, and references each.\n\nEach texture is in `state` when the session has it, and each frame leaves it\nthere.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as `mln_frame_projection` says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, stores them, and leaves it in\n`depth_state`. They must have the size of `textures`, one format of\n`mln_gpu_device_capabilities.depth_stencil_formats`\n(`DXGI_FORMAT_D24_UNORM_S8_UINT` or `DXGI_FORMAT_D32_FLOAT_S8X24_UINT`), one\nsample, and `D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL`."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        },
+        {
+          "name": "physical_width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "physical_height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "textures",
+          "type": {
+            "list": {
+              "ref": "d3d12_borrowed_texture"
+            }
+          }
+        },
+        {
+          "name": "state",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The textures' `D3D12_RESOURCE_STATES`."
+          }
+        },
+        {
+          "name": "depth_textures",
+          "type": {
+            "list": {
+              "ref": "d3d12_borrowed_texture"
+            }
+          }
+        },
+        {
+          "name": "depth_state",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The depth textures' `D3D12_RESOURCE_STATES`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "d3d12_composition_kind",
+      "module": "render_target",
+      "rust": "render_target::D3d12CompositionKind",
+      "doc": {
+        "summary": "What shows a D3D12 composition swap chain."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "visual",
+          "value": 1,
+          "doc": {
+            "summary": "An `IDCompositionVisual`, whose content the session sets to its swap chain."
+          }
+        },
+        {
+          "name": "swap_chain_panel",
+          "value": 2,
+          "doc": {
+            "summary": "A XAML `SwapChainPanel`'s `ISwapChainPanelNative`, of WinUI or UWP, whose swap chain the session sets."
+          }
+        }
+      ]
+    },
+    {
+      "id": "d3d12_composition_target",
+      "module": "render_target",
+      "rust": "render_target::D3d12CompositionTarget",
+      "doc": {
+        "summary": "A composition swap chain to present to, which your DirectComposition visual or XAML `SwapChainPanel` shows.",
+        "body": "The session renders on D3D12: on the D3D12 device that you attach on, or on\none that it makes without a device. It makes a flip-model swap chain for\ncomposition of `logical_size` at the map's scale factor, with premultiplied\nalpha, and sets it as the visual's content or the panel's swap chain. Commit\nyour DirectComposition device once the attach completes. A panel takes its\nswap chain only on its UI thread: attach it there with\n`MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD`, and service the session there.\nScale the visual or the panel to show the swap chain at the display's scale.\nThe session references `object` until a replacement or release of the target\ncompletes, or the session ends."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        },
+        {
+          "name": "kind",
+          "type": {
+            "ref": "d3d12_composition_kind"
+          }
+        },
+        {
+          "name": "object",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "Your `IDCompositionVisual*` or `ISwapChainPanelNative*`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "dma_buf_format",
+      "module": "render_target",
+      "rust": "render_target::DmaBufFormat",
+      "doc": {
+        "summary": "A DRM format and modifier that you can import."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "fourcc",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "A DRM fourcc code, such as `DRM_FORMAT_ABGR8888`."
+          }
+        },
+        {
+          "name": "modifier",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "A DRM format modifier, such as `DRM_FORMAT_MOD_LINEAR`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "exported_ring_target",
+      "module": "render_target",
+      "rust": "render_target::ExportedRingTarget",
+      "doc": {
+        "summary": "A ring of textures that the session allocates on its device and shares with you, in one of the ways that you can import.",
+        "body": "Each texture has the size in pixels of `logical_size` at the map's scale\nfactor. `mln_render_session_resize()` gives the ring textures of the new size,\nand a frame that you hold keeps its texture of the old size until you\nrelease or discard it.\n\nThe ring shares its textures in the first kind of `export_kinds` that the\ndevice exports, in this order, and\n`mln_render_session_capabilities.export_kind` reports it:\n\n- [[gpu_export_kind.io_surface]]: IOSurfaces of the pixel format\n  `kCVPixelFormatType_32BGRA`, which Metal names `MTLPixelFormatBGRA8Unorm`.\n  Get each frame's surface with `mln_acquired_frame_get_io_surface()`.\n- [[gpu_export_kind.android_hardware_buffer]]: hardware buffers of the\n  format `AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM`, with the usage\n  `AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT`,\n  `AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE`, and the bits of\n  `android_hardware_buffer_usage`. Get each frame's buffer with\n  `mln_acquired_frame_get_android_hardware_buffer()`.\n- [[gpu_export_kind.dxgi_shared_handle]]: textures of the format\n  `DXGI_FORMAT_B8G8R8A8_UNORM` on the device's GPU, which bind as shader\n  resources and render targets: D3D11 textures on a Vulkan device, and\n  committed D3D12 resources in a shared heap on a D3D12 device, which each\n  frame leaves in `D3D12_RESOURCE_STATE_COMMON`. Open them on a D3D11 or D3D12\n  device of the same adapter, which you pick with\n  `mln_gpu_device_options.adapter_luid`. Get each frame's texture with\n  `mln_acquired_frame_get_dxgi_shared_texture()`, and on a D3D12 device its\n  resource with `mln_acquired_frame_get_d3d12_texture()`.\n- [[gpu_export_kind.dma_buf]]: dmabufs of a format and modifier from\n  `dma_buf_formats`. Get each frame's buffer with\n  `mln_acquired_frame_get_dma_buf()`.\n- [[gpu_export_kind.opaque_fd]]: the memory of Vulkan images, which only a\n  Vulkan device or an OpenGL context with `GL_EXT_memory_object_fd` on the\n  same GPU and driver imports. To pick the GPU, create the device with\n  `mln_gpu_device_options.adapter_uuid` set to your context's\n  `GL_DEVICE_UUID_EXT`. Get each frame's memory with\n  `mln_acquired_frame_get_opaque_fd()`.\n\n`mln_gpu_device_capabilities.export_kinds` reports the kinds that a device\nexports. Attach with `MLN_RENDER_DRIVER_CORE_WORKER`. Without a device, the\nsession renders on the first of the platform's backends whose device exports\none of `export_kinds`.\n\nEach frame hands over with `MLN_GPU_SYNC_CPU_COMPLETE` or with the sync kind\nthat crosses APIs on its platform: `MLN_GPU_SYNC_METAL_SHARED_EVENT` for an\nIOSurface, `MLN_GPU_SYNC_D3D12_FENCE` for a DXGI shared texture, and\n`MLN_GPU_SYNC_SYNC_FD` for the others, where the device has them. For a reader\nthat waits on neither, such as a Wayland compositor without explicit\nsynchronization or Flutter's `copyPixelBuffer`, leave them out of\n`mln_render_session_attach_options.producer_sync_kinds`, so that each frame\nfinishes before you acquire it, and release each frame only once the\nreader is done with its texture. Give the ring 3 textures, so the session\ncan render while you hold two frames."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        },
+        {
+          "name": "texture_count",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "How many textures the ring has, from 1 to `MLN_TEXTURE_RING_MAX_DEPTH`."
+          }
+        },
+        {
+          "name": "export_kinds",
+          "type": {
+            "ref": "gpu_export_kinds"
+          },
+          "doc": {
+            "summary": "The ways of sharing a texture that you can import."
+          }
+        },
+        {
+          "name": "dma_buf_formats",
+          "type": {
+            "list": {
+              "ref": "dma_buf_format"
+            }
+          },
+          "doc": {
+            "summary": "The dmabuf formats and modifiers that you import, most preferred first, such as those that `eglQueryDmaBufModifiersEXT()` reports. A ring exports dmabufs only of one of them. The library renders only `DRM_FORMAT_ABGR8888` and `DRM_FORMAT_ARGB8888`. A modifier can give a buffer more planes than its format has, such as a plane of compression metadata, and the library takes any such modifier that its GPU can render into and share. The library takes no implicit modifier: it skips `DRM_FORMAT_MOD_INVALID`, so a list of only that one gets no dmabuf."
+          }
+        },
+        {
+          "name": "android_hardware_buffer_usage",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "More `AHARDWAREBUFFER_USAGE_*` bits that your reads of a hardware buffer need, such as `AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN`, or zero."
+          }
+        }
+      ]
     },
     {
       "id": "cache_database_operation",

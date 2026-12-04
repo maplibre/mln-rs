@@ -3,10 +3,15 @@
 //!
 //! A field, parameter or result of the surface has a type that implements
 //! [`FfiType`]: a primitive, `String` (or `&str` in a parameter), [`Json`],
+//! the platform objects [`NativePointer`], [`NativeId`] and [`WebObject`],
 //! `Option` and `Vec` of such types, `Result<_, Error>` and
 //! [`Completion`] in a returned result, and the surface's annotated items,
 //! whose attribute macros implement it. The trait is sealed, and the macros
 //! check every type against it as the crate compiles.
+
+use core::ffi::c_void;
+use core::num::NonZeroU32;
+use core::ptr::NonNull;
 
 pub use mln_runtime::Completion;
 use mln_style::error::Error;
@@ -21,6 +26,85 @@ pub trait FfiType: sealed::Sealed {
 /// Text that holds one JSON value.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Json(pub String);
+
+/// A pointer to a platform object of the host's, such as a window or a
+/// texture, which is never null.
+///
+/// The surface only carries it: the adapter that makes one vouches that it
+/// points to an object of the type that its field names, which the host
+/// keeps alive for as long as the field's docs say, and that the library may
+/// use from its own threads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NativePointer(NonNull<c_void>);
+
+// SAFETY: the pointer names a platform object that the adapter vouches the
+// library may use from any of its threads; the surface never dereferences it.
+#[expect(unsafe_code, reason = "a platform object's pointer crosses the library's threads")]
+unsafe impl Send for NativePointer {}
+// SAFETY: as for `Send`; nothing here changes the object.
+#[expect(unsafe_code, reason = "a platform object's pointer crosses the library's threads")]
+unsafe impl Sync for NativePointer {}
+
+impl NativePointer {
+    /// The pointer, or `None` for null.
+    #[must_use]
+    pub fn new(pointer: *mut c_void) -> Option<Self> {
+        NonNull::new(pointer).map(Self)
+    }
+
+    /// The pointer.
+    #[must_use]
+    pub const fn as_non_null(self) -> NonNull<c_void> {
+        self.0
+    }
+
+    /// The pointer, as a raw pointer.
+    #[must_use]
+    pub const fn as_ptr(self) -> *mut c_void {
+        self.0.as_ptr()
+    }
+}
+
+/// An integer that names a platform object, such as an X11 `Window` or an
+/// OpenGL texture name: a `u32` or a `u64`, and never 0, which names none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NativeId<T>(T);
+
+impl<T: Copy + Default + PartialEq> NativeId<T> {
+    /// The ID, or `None` for 0.
+    #[must_use]
+    pub fn new(id: T) -> Option<Self> {
+        (id != T::default()).then_some(Self(id))
+    }
+
+    /// The ID.
+    #[must_use]
+    pub const fn get(self) -> T {
+        self.0
+    }
+}
+
+/// A JavaScript object of the web host's, by the nonzero ID that the host
+/// gave it, which C calls `mln_web_object`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WebObject(NonZeroU32);
+
+impl WebObject {
+    /// The object of `id`, or `None` for 0, which names none.
+    #[must_use]
+    pub const fn new(id: u32) -> Option<Self> {
+        match NonZeroU32::new(id) {
+            Some(id) => Some(Self(id)),
+            None => None,
+        }
+    }
+
+    /// The object's ID.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+}
 
 /// An enumeration of the binding surface: its values, and the ABI value of
 /// each.
@@ -55,6 +139,7 @@ macro_rules! ffi_types {
 
 ffi_types!(false: (), bool, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, usize);
 ffi_types!(true: String, &str, Json);
+ffi_types!(false: NativePointer, NativeId<u32>, NativeId<u64>, WebObject);
 
 impl<T: FfiType> sealed::Sealed for Option<T> {}
 impl<T: FfiType> FfiType for Option<T> {
