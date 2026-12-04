@@ -1,0 +1,476 @@
+//! The model's types as C types, and functions as C parameter lists.
+//!
+//! | Model | C |
+//! |---|---|
+//! | primitive | its `<stdint.h>` or C type: `u32` is `uint32_t`, `f64` `double` |
+//! | enum, newtype, object | the type's typedef: an object is a handle |
+//! | flags of `e` | `mln_<e>_flags` |
+//! | record, union in a field | the struct by value |
+//! | text or JSON parameter, text callback parameter | `mln_buffer_view` |
+//! | record, union or registration parameter | `const T*`, never null |
+//! | options parameter | `const T*`, where null means the defaults |
+//! | list parameter | `const T*` and `<singular>_count` |
+//! | `&self` | the owner's handle, named for its last word |
+//! | returned object or record | `T* out_<last word>` |
+//! | returned text or JSON | `char* out_x`, `x_capacity`, `out_x_length` |
+//! | returned completion | `const mln_completion* completion` |
+//!
+//! Every function returns `mln_status` and takes `mln_diagnostic*
+//! out_diagnostic` last, but the release that a single-phase object gains,
+//! which returns nothing.
+
+use mln_ffi_model::naming::singular;
+use mln_ffi_model::schema::{Field, Function, Param, Prim, Role, TypeKind, TypeRef};
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+
+use super::{Model, names};
+
+/// A C type, as a header spells it and as bindgen names it in Rust.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CType {
+    /// A C or `<stdint.h>` type: its C and Rust names.
+    Scalar(&'static str, &'static str),
+    /// A typedef of the headers, such as `mln_log_severity`.
+    Named(String),
+    /// A pointer to const data, or to mutable data.
+    Pointer { to: Box<CType>, mutable: bool },
+    /// `void`, behind a pointer.
+    Void,
+}
+
+impl CType {
+    pub(crate) fn named(name: impl Into<String>) -> Self {
+        Self::Named(name.into())
+    }
+
+    fn pointer(to: Self, mutable: bool) -> Self {
+        Self::Pointer { to: Box::new(to), mutable }
+    }
+
+    /// The declaration of `name` of this type: `const mln_log_handler*
+    /// handler`.
+    pub(crate) fn declare(&self, name: &str) -> String {
+        format!("{} {name}", self.c())
+    }
+
+    /// The type as C spells it.
+    pub(crate) fn c(&self) -> String {
+        match self {
+            Self::Scalar(c, _) => (*c).to_owned(),
+            Self::Named(name) => name.clone(),
+            Self::Void => "void".to_owned(),
+            Self::Pointer { to, mutable: false } => format!("const {}*", to.c()),
+            Self::Pointer { to, mutable: true } => format!("{}*", to.c()),
+        }
+    }
+
+    /// The type as bindgen names it, where `c_void` is
+    /// `core::ffi::c_void`.
+    pub(crate) fn rust(&self) -> TokenStream {
+        match self {
+            Self::Scalar(_, rust) => {
+                let ident = format_ident!("{rust}");
+                quote!(#ident)
+            }
+            Self::Named(name) => {
+                let ident = format_ident!("{name}");
+                quote!(#ident)
+            }
+            Self::Void => quote!(c_void),
+            Self::Pointer { to, mutable: false } => {
+                let to = to.rust();
+                quote!(*const #to)
+            }
+            Self::Pointer { to, mutable: true } => {
+                let to = to.rust();
+                quote!(*mut #to)
+            }
+        }
+    }
+}
+
+/// A primitive's C and Rust names.
+pub(crate) fn scalar(prim: Prim) -> CType {
+    let (c, rust) = match prim {
+        Prim::Bool => ("bool", "bool"),
+        Prim::U8 => ("uint8_t", "u8"),
+        Prim::U16 => ("uint16_t", "u16"),
+        Prim::U32 => ("uint32_t", "u32"),
+        Prim::U64 => ("uint64_t", "u64"),
+        Prim::I8 => ("int8_t", "i8"),
+        Prim::I16 => ("int16_t", "i16"),
+        Prim::I32 => ("int32_t", "i32"),
+        Prim::I64 => ("int64_t", "i64"),
+        Prim::F32 => ("float", "f32"),
+        Prim::F64 => ("double", "f64"),
+        Prim::Usize => ("size_t", "usize"),
+    };
+    CType::Scalar(c, rust)
+}
+
+/// `uint32_t`, the size of a sized struct.
+pub(crate) fn size() -> CType {
+    scalar(Prim::U32)
+}
+
+/// Where a value is, which decides how it crosses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// A struct's field.
+    Field,
+    /// A function's parameter.
+    Param,
+    /// A callback's parameter, which the library lends.
+    CallbackParam,
+}
+
+/// A C parameter or struct member: its name and type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Member {
+    pub(crate) name: String,
+    pub(crate) ty: CType,
+}
+
+impl Member {
+    fn new(name: impl Into<String>, ty: CType) -> Self {
+        Self { name: name.into(), ty }
+    }
+}
+
+/// The C type of `ty` at `place`, as one member. A list parameter is two,
+/// so [`signature`] lowers it.
+///
+/// # Errors
+///
+/// When `ty` has no C form at `place`.
+pub(crate) fn value(model: &Model<'_>, ty: &TypeRef, place: Place) -> Result<CType, String> {
+    match ty {
+        TypeRef::Prim(prim) => Ok(scalar(*prim)),
+        TypeRef::String | TypeRef::Json if place != Place::Field => Ok(CType::named("mln_buffer_view")),
+        TypeRef::Ref(id) => {
+            let def = model.ty(id)?;
+            match (&def.kind, place) {
+                (TypeKind::Flags { of, .. }, _) => Ok(CType::named(names::flags_type(of))),
+                (
+                    TypeKind::Record { .. }
+                    | TypeKind::Union { .. }
+                    | TypeKind::Options { .. }
+                    | TypeKind::Registration { .. },
+                    Place::Param,
+                ) => Ok(CType::pointer(CType::named(names::type_name(id)), false)),
+                (TypeKind::Enum { .. } | TypeKind::Newtype { .. } | TypeKind::Object { .. }, _)
+                | (TypeKind::Record { .. } | TypeKind::Union { .. }, Place::Field | Place::CallbackParam) => {
+                    Ok(CType::named(names::type_name(id)))
+                }
+                _ => Err(format!("the C emitter has no form for a `{id}` in a {}", place.what())),
+            }
+        }
+        TypeRef::Optional(inner) => match &**inner {
+            TypeRef::Ref(id) if matches!(model.ty(id)?.kind, TypeKind::Object { .. }) => value(model, inner, place),
+            inner if place == Place::Param => value(model, inner, place),
+            _ => Err(format!("the C emitter has no form for an optional value in a {}", place.what())),
+        },
+        _ => Err(format!("the C emitter has no form for {ty:?} in a {}", place.what())),
+    }
+}
+
+impl Place {
+    fn what(self) -> &'static str {
+        match self {
+            Self::Field => "field",
+            Self::Param => "parameter",
+            Self::CallbackParam => "callback's parameter",
+        }
+    }
+}
+
+/// The members of a record's struct, in ABI order.
+///
+/// # Errors
+///
+/// When a field has no C form.
+pub(crate) fn record_members(model: &Model<'_>, sized: bool, fields: &[Field]) -> Result<Vec<Member>, String> {
+    let mut members = Vec::new();
+    if sized {
+        members.push(Member::new("size", size()));
+    }
+    for field in fields {
+        members.push(Member::new(&field.name, value(model, &field.ty, Place::Field)?));
+    }
+    Ok(members)
+}
+
+/// The members of a registration's struct: its size, callback, user data,
+/// the user data's release, its delivery queue unless the callback is
+/// synchronous, and then its fields.
+///
+/// # Errors
+///
+/// When a field has no C form.
+pub(crate) fn registration_members(
+    model: &Model<'_>,
+    callback_id: &str,
+    synchronous: bool,
+    fields: &[Field],
+) -> Result<Vec<Member>, String> {
+    let mut members = vec![
+        Member::new("size", size()),
+        Member::new("callback", CType::named(names::type_name(callback_id))),
+        Member::new("user_data", CType::pointer(CType::Void, true)),
+        Member::new("release_user_data", CType::named("mln_user_data_release")),
+    ];
+    if !synchronous {
+        members.push(Member::new("queue", CType::named("mln_delivery_queue")));
+    }
+    for field in fields {
+        members.push(Member::new(&field.name, value(model, &field.ty, Place::Field)?));
+    }
+    Ok(members)
+}
+
+/// A callback typedef's parameters: the user data, then the callback's.
+///
+/// # Errors
+///
+/// When a parameter has no C form.
+pub(crate) fn callback_params(model: &Model<'_>, params: &[Param]) -> Result<Vec<Member>, String> {
+    let mut members = vec![Member::new("user_data", CType::pointer(CType::Void, true))];
+    for param in params {
+        members.push(Member::new(&param.name, value(model, &param.ty, Place::CallbackParam)?));
+    }
+    Ok(members)
+}
+
+/// What a C function returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Returns {
+    /// `mln_status`, with `out_diagnostic` last.
+    Status,
+    /// Nothing: a single-phase object's release.
+    Void,
+}
+
+/// The C form of a function: what it returns and its parameters.
+pub(crate) struct Signature {
+    pub(crate) returns: Returns,
+    pub(crate) params: Vec<Member>,
+}
+
+/// The C signature of `function`.
+///
+/// # Errors
+///
+/// When a parameter or the result has no C form.
+pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signature, String> {
+    let mut params = Vec::new();
+    if let Some(owner) = &function.owner
+        && function.role != Role::Constructor
+    {
+        params.push(Member::new(names::receiver(owner), CType::named(names::type_name(owner))));
+    }
+    for param in &function.params {
+        if let TypeRef::List(item) = &param.ty {
+            let item = value(model, item, Place::Field)?;
+            params.push(Member::new(&param.name, CType::pointer(item, false)));
+            params.push(Member::new(format!("{}_count", singular(&param.name)), scalar(Prim::Usize)));
+        } else {
+            params.push(Member::new(&param.name, value(model, &param.ty, Place::Param)?));
+        }
+    }
+    match &function.result {
+        None => {}
+        Some(TypeRef::Completion(_)) => {
+            params.push(Member::new("completion", CType::pointer(CType::named("mln_completion"), false)));
+        }
+        Some(TypeRef::String | TypeRef::Json) => {
+            let name = match &function.result {
+                Some(TypeRef::Json) => "json",
+                _ => "text",
+            };
+            params.push(Member::new(format!("out_{name}"), CType::pointer(CType::Scalar("char", "c_char"), true)));
+            params.push(Member::new(format!("{name}_capacity"), scalar(Prim::Usize)));
+            params.push(Member::new(format!("out_{name}_length"), CType::pointer(scalar(Prim::Usize), true)));
+        }
+        Some(TypeRef::Ref(id)) => {
+            let ty = CType::named(names::type_name(id));
+            params.push(Member::new(names::out(id), CType::pointer(ty, true)));
+        }
+        Some(other) => return Err(format!("`{}`: the C emitter has no form for a returned {other:?}", function.id)),
+    }
+    params.push(Member::new("out_diagnostic", CType::pointer(CType::named("mln_diagnostic"), true)));
+    Ok(Signature { returns: Returns::Status, params })
+}
+
+/// The release of single-phase object `owner`, which takes its handle and
+/// returns nothing.
+pub(crate) fn single_phase_release(owner: &str) -> Signature {
+    Signature {
+        returns: Returns::Void,
+        params: vec![Member::new(names::receiver(owner), CType::named(names::type_name(owner)))],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mln_ffi_model::schema::{Api, Doc, Execution, FORMAT, Overflow, Phases, Repr, Stream, TypeDef};
+
+    use super::*;
+
+    fn def(id: &str, kind: TypeKind) -> TypeDef {
+        TypeDef {
+            id: id.to_owned(),
+            module: "logging".to_owned(),
+            rust: String::new(),
+            remote: None,
+            doc: Doc::default(),
+            kind,
+        }
+    }
+
+    fn api() -> Api {
+        let fields = |names: &[&str]| -> Vec<Field> {
+            names
+                .iter()
+                .map(|name| Field {
+                    name: (*name).to_owned(),
+                    ty: TypeRef::Prim(Prim::U32),
+                    bit: mln_ffi_model::schema::Bit::Absent,
+                    doc: Doc::default(),
+                })
+                .collect()
+        };
+        Api {
+            format: FORMAT,
+            epoch: 0,
+            modules: Vec::new(),
+            types: vec![
+                def("log_severity", TypeKind::Enum { repr: Repr::U32, values: Vec::new() }),
+                def(
+                    "log_severities",
+                    TypeKind::Flags { of: "log_severity".to_owned(), offset: 0, constants: Vec::new() },
+                ),
+                def("logical_size", TypeKind::Record { sized: false, fields: fields(&["width", "height"]) }),
+                def("style_expression", TypeKind::Object { phases: Phases::One }),
+                def(
+                    "log_callback",
+                    TypeKind::Callback {
+                        method: "log".to_owned(),
+                        params: Vec::new(),
+                        returns: None,
+                        reentrant: false,
+                        synchronous: false,
+                        stream: Some(Stream { capacity: 1, overflow: Overflow::DropOldest }),
+                    },
+                ),
+            ],
+            functions: Vec::new(),
+        }
+    }
+
+    fn function(owner: Option<&str>, name: &str, params: Vec<Param>, result: Option<TypeRef>) -> Function {
+        Function {
+            id: name.to_owned(),
+            name: name.to_owned(),
+            module: "logging".to_owned(),
+            owner: owner.map(ToOwned::to_owned),
+            rust: String::new(),
+            role: if owner.is_some() { Role::Method } else { Role::Free },
+            execution: Execution::Immediate,
+            params,
+            result,
+            fallible: true,
+            errors: Vec::new(),
+            completion_errors: Vec::new(),
+            platforms: None,
+            doc: Doc::default(),
+        }
+    }
+
+    fn declared(signature: &Signature) -> Vec<String> {
+        signature.params.iter().map(|param| param.ty.declare(&param.name)).collect()
+    }
+
+    #[test]
+    fn values_lower_by_where_they_are() {
+        let api = api();
+        let model = Model::new(&api);
+        let r = |id: &str| TypeRef::Ref(id.to_owned());
+        let cases = [
+            (TypeRef::Prim(Prim::I64), Place::CallbackParam, "int64_t"),
+            (TypeRef::String, Place::CallbackParam, "mln_buffer_view"),
+            (TypeRef::Json, Place::Param, "mln_buffer_view"),
+            (r("log_severity"), Place::Field, "mln_log_severity"),
+            (r("log_severities"), Place::Param, "mln_log_severity_flags"),
+            (r("logical_size"), Place::Field, "mln_logical_size"),
+            (r("logical_size"), Place::Param, "const mln_logical_size*"),
+            (r("style_expression"), Place::Param, "mln_style_expression"),
+        ];
+        for (ty, place, expected) in cases {
+            assert_eq!(value(&model, &ty, place).map(|ty| ty.c()), Ok(expected.to_owned()), "{ty:?} {place:?}");
+        }
+        assert!(value(&model, &TypeRef::String, Place::Field).is_err());
+        assert!(value(&model, &r("log_callback"), Place::Param).is_err());
+    }
+
+    #[test]
+    fn functions_take_their_receiver_values_outputs_and_diagnostic() {
+        let api = api();
+        let model = Model::new(&api);
+        let param = |name: &str, ty| Param { name: name.to_owned(), ty };
+        let cases = [
+            (
+                function(
+                    None,
+                    "log_set_async_severity_mask",
+                    vec![param("mask", TypeRef::Ref("log_severities".to_owned()))],
+                    None,
+                ),
+                Returns::Status,
+                vec!["mln_log_severity_flags mask", "mln_diagnostic* out_diagnostic"],
+            ),
+            (
+                function(Some("style_expression"), "evaluate", Vec::new(), Some(TypeRef::Json)),
+                Returns::Status,
+                vec![
+                    "mln_style_expression expression",
+                    "char* out_json",
+                    "size_t json_capacity",
+                    "size_t* out_json_length",
+                    "mln_diagnostic* out_diagnostic",
+                ],
+            ),
+            (
+                function(
+                    Some("style_expression"),
+                    "get_size",
+                    vec![param("ids", TypeRef::List(Box::new(TypeRef::Prim(Prim::U32))))],
+                    Some(TypeRef::Ref("logical_size".to_owned())),
+                ),
+                Returns::Status,
+                vec![
+                    "mln_style_expression expression",
+                    "const uint32_t* ids",
+                    "size_t id_count",
+                    "mln_logical_size* out_size",
+                    "mln_diagnostic* out_diagnostic",
+                ],
+            ),
+            (
+                function(None, "run", Vec::new(), Some(TypeRef::Completion(None))),
+                Returns::Status,
+                vec!["const mln_completion* completion", "mln_diagnostic* out_diagnostic"],
+            ),
+        ];
+        for (function, returns, params) in cases {
+            let signature = signature(&model, &function).unwrap();
+            assert_eq!(signature.returns, returns, "{}", function.id);
+            assert_eq!(declared(&signature), params, "{}", function.id);
+        }
+        let release = single_phase_release("style_expression");
+        assert_eq!(
+            (release.returns, declared(&release)),
+            (Returns::Void, vec!["mln_style_expression expression".to_owned()])
+        );
+    }
+}

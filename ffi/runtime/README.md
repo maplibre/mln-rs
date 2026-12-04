@@ -10,8 +10,9 @@ It is not published.
 
 `src/api` is the binding surface: the types and functions that every language
 binding presents. `mise run generate:bindings` extracts it into `api.json`, the
-language-neutral model that the bindings are generated from, and CI checks that
-the committed model is up to date. Each module of `src/api` is one module of the
+language-neutral model that the bindings are generated from, and writes the C
+library's exports of its functions (ffi/c/src/exports) from that model; CI
+checks that both are up to date. Each module of `src/api` is one module of the
 bindings, such as a C header, and the crate's other modules implement it.
 
 Its items carry the attribute macros of [ffi/macros](../macros), which check

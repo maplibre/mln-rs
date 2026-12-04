@@ -28,8 +28,11 @@ path = "src/generated_code_test.rs"
 
 [dependencies]
 mln_ffi_model.workspace = true
+# Formats the generated Rust.
+prettyplease = "0.2.37"
 # Line numbers of the spans that errors point at.
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+quote = "1.0.47"
 serde_json.workspace = true
 syn = { version = "2.0.119", features = ["full"] }
 

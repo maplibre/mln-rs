@@ -1,22 +1,34 @@
 //! `binding-gen extract` writes ffi/runtime/api.json from the binding
-//! surface; `binding-gen generate` writes every generated file
-//! (`mise run generate:bindings`).
+//! surface; `binding-gen generate` writes every committed generated file
+//! (`mise run generate:bindings`); `binding-gen emit c --headers <dir>`
+//! writes the C headers under `<dir>/maplibre_native_c` from api.json.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use binding_gen::{API_JSON, Output};
+use mln_ffi_model::schema::Api;
+
+const USAGE: &str = "usage: binding-gen extract | generate | emit c --headers <dir>";
 
 #[expect(clippy::print_stderr, reason = "a command-line tool reports to stderr")]
 fn main() -> ExitCode {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let command = std::env::args().nth(1).unwrap_or_default();
-    let outputs = match command.as_str() {
-        "extract" => binding_gen::extract(&repo)
-            .map(|api| vec![Output { path: API_JSON.into(), contents: binding_gen::api_json(&api) }]),
-        "generate" => binding_gen::generate(&repo),
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (outputs, root) = match args.as_slice() {
+        ["extract"] => (
+            binding_gen::extract(&repo)
+                .map(|api| vec![Output { path: API_JSON.into(), contents: binding_gen::api_json(&api) }])
+                .map_err(|errors| errors.to_string()),
+            repo,
+        ),
+        ["generate"] => (binding_gen::generate(&repo).map_err(|errors| errors.to_string()), repo),
+        ["emit", "c", "--headers", dir] => {
+            (read_api(&repo).and_then(|api| binding_gen::emit::c::headers(&api)), PathBuf::from(dir))
+        }
         _ => {
-            eprintln!("usage: binding-gen extract | generate");
+            eprintln!("{USAGE}");
             return ExitCode::FAILURE;
         }
     };
@@ -28,11 +40,19 @@ fn main() -> ExitCode {
         }
     };
     for output in outputs {
-        let path = repo.join(&output.path);
-        if let Err(error) = std::fs::write(&path, output.contents) {
-            eprintln!("{}: {error}", output.path.display());
+        let path = root.join(&output.path);
+        let written =
+            path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, output.contents));
+        if let Err(error) = written {
+            eprintln!("{}: {error}", path.display());
             return ExitCode::FAILURE;
         }
     }
     ExitCode::SUCCESS
+}
+
+/// The committed model, which emitters read.
+fn read_api(repo: &Path) -> Result<Api, String> {
+    let text = std::fs::read_to_string(repo.join(API_JSON)).map_err(|error| format!("{API_JSON}: {error}"))?;
+    serde_json::from_str(&text).map_err(|error| format!("{API_JSON}: {error}"))
 }

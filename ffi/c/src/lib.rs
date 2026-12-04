@@ -10,7 +10,11 @@
 //! signature. Tests of the API go in this crate, and maplibre-native-ffi's
 //! ABI suite also runs against the library (`mise run test:c-abi`).
 //!
-//! Each header's functions live in the module of its name, which reads the
+//! The functions of the binding surface (ffi/runtime/src/api) live in
+//! `exports`, which tools/binding-gen generates from ffi/runtime/api.json
+//! (`mise run generate:bindings`): each decodes its C arguments, calls the
+//! surface and encodes its results, over this crate's primitives. Each other
+//! header's functions live in the module of its name, which reads the
 //! caller's structs, checks their fields and views, and owns the handles. The
 //! modules the headers share hold the C-only rules: `export!` bodies,
 //! `handles`, struct versioning (`abi`), `buffer`s, `callback` registrations,
@@ -60,6 +64,9 @@ mod delivery;
 mod diagnostic;
 mod error;
 mod events;
+// As tools/binding-gen writes it.
+#[rustfmt::skip]
+mod exports;
 mod geo;
 mod gesture;
 mod gpu_device;

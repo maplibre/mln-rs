@@ -2,9 +2,12 @@
 //!
 //! [`extract()`] reads the binding surface, the annotated Rust sources in
 //! `ffi/runtime/src/api`, into the model of `mln_ffi_model::schema`, which
-//! [`generate`] writes as `ffi/runtime/api.json`. Emitters read only that
-//! model, never the Rust sources.
+//! [`generate`] writes as `ffi/runtime/api.json`, with the outputs of the
+//! emitters ([`emit`]) that are committed: the C library's exports in
+//! `ffi/c/src/exports`. Emitters read only that model, never the Rust
+//! sources.
 
+pub mod emit;
 pub mod extract;
 
 use std::path::{Path, PathBuf};
@@ -46,10 +49,12 @@ pub fn api_json(api: &Api) -> String {
 ///
 /// # Errors
 ///
-/// The sources' errors, each with its file and line.
+/// The sources' errors, each with its file and line, or an emitter's.
 pub fn generate(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
     let api = extract(repo)?;
-    Ok(vec![Output { path: PathBuf::from(API_JSON), contents: api_json(&api) }])
+    let mut outputs = vec![Output { path: PathBuf::from(API_JSON), contents: api_json(&api) }];
+    outputs.extend(emit::c::exports(&api).map_err(|error| extract::Errors(vec![error]))?);
+    Ok(outputs)
 }
 
 /// The generated files of the repository at `repo` that differ from what
@@ -57,7 +62,7 @@ pub fn generate(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
 ///
 /// # Errors
 ///
-/// The sources' errors, each with its file and line.
+/// The sources' errors, each with its file and line, or an emitter's.
 pub fn stale(repo: &Path) -> Result<Vec<PathBuf>, extract::Errors> {
     Ok(generate(repo)?
         .into_iter()
