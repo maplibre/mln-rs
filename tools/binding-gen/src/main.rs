@@ -1,6 +1,6 @@
 //! `binding-gen extract` writes ffi/runtime/api.json from the binding
 //! surface; `binding-gen generate` writes every committed generated file
-//! (`mise run generate:bindings`); `binding-gen emit c --headers <dir>`
+//! and removes the ones it no longer writes (`mise run generate:bindings`); `binding-gen emit c --headers <dir>`
 //! writes the C headers under `<dir>/maplibre_native_c` from api.json.
 
 use std::path::{Path, PathBuf};
@@ -23,7 +23,18 @@ fn main() -> ExitCode {
                 .map_err(|errors| errors.to_string()),
             repo,
         ),
-        ["generate"] => (binding_gen::generate(&repo).map_err(|errors| errors.to_string()), repo),
+        ["generate"] => {
+            let outputs = binding_gen::generate(&repo).map_err(|errors| errors.to_string());
+            if let Ok(outputs) = &outputs {
+                for orphan in binding_gen::orphans(&repo, outputs) {
+                    if let Err(error) = std::fs::remove_file(repo.join(&orphan)) {
+                        eprintln!("{}: {error}", orphan.display());
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            (outputs, repo)
+        }
         ["emit", "c", "--headers", dir] => {
             (read_api(&repo).and_then(|api| binding_gen::emit::c::headers(&api)), PathBuf::from(dir))
         }

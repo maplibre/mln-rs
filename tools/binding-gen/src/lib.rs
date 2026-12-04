@@ -19,6 +19,10 @@ pub const API_DIR: &str = "ffi/runtime/src/api";
 /// The committed model, relative to the repository.
 pub const API_JSON: &str = "ffi/runtime/api.json";
 
+/// The directories whose every file the generator writes, relative to the
+/// repository.
+const OWNED_DIRS: &[&str] = &[emit::c::EXPORTS_DIR];
+
 /// A file that the generator writes.
 #[derive(Debug)]
 pub struct Output {
@@ -57,16 +61,36 @@ pub fn generate(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
     Ok(outputs)
 }
 
+/// The files in the generator's own directories of the repository at
+/// `repo`, such as `ffi/c/src/exports`, that `outputs` leave out.
+#[must_use]
+pub fn orphans(repo: &Path, outputs: &[Output]) -> Vec<PathBuf> {
+    OWNED_DIRS
+        .iter()
+        .flat_map(|dir| {
+            std::fs::read_dir(repo.join(dir))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| Path::new(dir).join(entry.file_name()))
+        })
+        .filter(|path| !outputs.iter().any(|output| &output.path == path))
+        .collect()
+}
+
 /// The generated files of the repository at `repo` that differ from what
-/// the generator writes.
+/// the generator writes, and the [`orphans`] that it no longer writes.
 ///
 /// # Errors
 ///
 /// The sources' errors, each with its file and line, or an emitter's.
 pub fn stale(repo: &Path) -> Result<Vec<PathBuf>, extract::Errors> {
-    Ok(generate(repo)?
+    let outputs = generate(repo)?;
+    let orphans = orphans(repo, &outputs);
+    Ok(outputs
         .into_iter()
         .filter(|output| std::fs::read_to_string(repo.join(&output.path)).ok().as_deref() != Some(&output.contents))
         .map(|output| output.path)
+        .chain(orphans)
         .collect())
 }
