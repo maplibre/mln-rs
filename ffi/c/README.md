@@ -15,6 +15,8 @@ platform, and generates bindings for other languages from the headers here.
   ffi/runtime/src/api, have exports that `mise run generate:bindings` writes in
   `src/exports`. Change those functions there, not in `src/exports`, and run
   `mise run generate:bindings` and then `mise run generate:c-abi`.
+  `mise run check:c-parity` checks the headers that the binding model generates
+  against the ones in `include/`, which define the API.
 - Put logic that isn't particular to C, which other language bindings would
   share, in the internal FFI runtime (ffi/runtime) instead of this crate.
 - Wrap every non-trivial `extern "C"` entry point in `export!` (for

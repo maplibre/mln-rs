@@ -27,8 +27,13 @@
 //! name is in a file under `ffi/c/src` outside `generated/`, at the
 //! module path that the file's path names.
 //!
+//! `c-abi-gen parity <dir>` instead checks the headers that tools/binding-gen
+//! generates against the handwritten ones (`parity`).
+//!
 //! Running it needs libclang, which bindgen loads at run time
 //! (`LIBCLANG_PATH` names its directory when the default search misses it).
+
+mod parity;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -52,6 +57,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let out_dir = src_dir.join("generated");
 
     let headers = headers(&include_dir)?;
+    match std::env::args().nth(1).as_deref() {
+        None => {}
+        Some("parity") => {
+            let dir = std::env::args().nth(2).ok_or("usage: c-abi-gen [parity <dir>]")?;
+            return parity::run(&std::path::absolute(dir)?, &include_dir, &headers);
+        }
+        Some(_) => return Err("usage: c-abi-gen [parity <dir>]".into()),
+    }
     let (types, functions) = bind(&include_dir, &headers)?;
     let defined = defined_functions(&src_dir, &out_dir)?;
 
@@ -91,11 +104,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         "use super::types::*;\nuse wasm_bindgen::JsValue;\n\nuse crate::web::dispatch;\n\n",
         trampolines,
     )?;
-    let plugin_items = bindgen_items(
+    let plugin_items = bindgen_items(&Bindgen::headers(
         &include_dir,
         &headers,
         r"maplibre_native_c[/\\](registry|plugin_layer|plugin_source|plugin_expression)\.h",
-    )?;
+    ))?;
     write(&crate_dir.join("../plugin-c/src/sys/generated.rs"), "", plugin_items)?;
     println!(
         "{function_count} functions from {} headers: {} defined, {stub_count} stubs",
@@ -133,7 +146,7 @@ fn headers(include_dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
 fn bind(include_dir: &Path, headers: &[String]) -> Result<(Vec<Item>, Vec<Signature>), Box<dyn Error>> {
     let mut types = Vec::new();
     let mut functions = Vec::new();
-    for item in bindgen_items(include_dir, headers, ".*")? {
+    for item in bindgen_items(&Bindgen::headers(include_dir, headers, ".*"))? {
         match item {
             Item::ForeignMod(foreign) => {
                 for foreign_item in foreign.items {
@@ -152,23 +165,48 @@ fn bind(include_dir: &Path, headers: &[String]) -> Result<(Vec<Item>, Vec<Signat
     Ok((types, functions))
 }
 
-/// bindgen's output for the headers: the items declared in the headers whose
-/// paths under `include_dir` match the regex `allowlist`, and the types those
-/// items use.
-fn bindgen_items(include_dir: &Path, headers: &[String], allowlist: &str) -> Result<Vec<Item>, Box<dyn Error>> {
+/// What bindgen reads.
+struct Bindgen<'a> {
+    /// The include path, in order.
+    include_dirs: Vec<&'a Path>,
+    /// The directory that `headers` and `allowlist` are relative to.
+    allowlist_root: &'a Path,
+    headers: &'a [String],
+    /// A regex over the paths, under `allowlist_root`, of the headers whose
+    /// items the output holds.
+    allowlist: &'a str,
+    /// Whether the output also holds the types that those items use.
+    recursive: bool,
+}
+
+impl<'a> Bindgen<'a> {
+    /// The items of the headers under `include_dir` whose paths match
+    /// `allowlist`, and the types they use.
+    fn headers(include_dir: &'a Path, headers: &'a [String], allowlist: &'a str) -> Self {
+        Self { include_dirs: vec![include_dir], allowlist_root: include_dir, headers, allowlist, recursive: true }
+    }
+}
+
+/// bindgen's output for `bindgen.headers`.
+fn bindgen_items(bindgen: &Bindgen<'_>) -> Result<Vec<Item>, Box<dyn Error>> {
     let mut wrapper = String::new();
-    for header in headers {
+    for header in bindgen.headers {
         writeln!(wrapper, "#include <{header}>")?;
     }
-    let include = include_dir.to_str().ok_or("the include path is not UTF-8")?;
+    let root = bindgen.allowlist_root.to_str().ok_or("the include path is not UTF-8")?;
     // On Windows, clang names the headers it includes with either separator.
-    let headers_pattern = format!("{}[/\\\\]{allowlist}", regex_escape(include).replace(r"\\", r"[/\\]"));
+    let headers_pattern = format!("{}[/\\\\]{}", regex_escape(root).replace(r"\\", r"[/\\]"), bindgen.allowlist);
+    let mut clang_args = vec!["-std=c23".to_owned(), "-DMLN_BINDGEN".to_owned()];
+    for dir in &bindgen.include_dirs {
+        clang_args.push(format!("-I{}", dir.to_str().ok_or("the include path is not UTF-8")?));
+    }
     let bindings = bindgen::Builder::default()
         .header_contents("mln_c_abi_gen.h", &wrapper)
         // The headers are C23 (enums with fixed underlying types). MLN_BINDGEN
         // leaves out their inline helpers for C callers, as for every binding.
-        .clang_args(["-std=c23", "-DMLN_BINDGEN", &format!("-I{include}")])
+        .clang_args(clang_args)
         .allowlist_file(headers_pattern)
+        .allowlist_recursively(bindgen.recursive)
         // A C enum value can be any value of its underlying type, which a Rust
         // enum can't hold: constants of that type instead.
         .default_enum_style(bindgen::EnumVariation::Consts)

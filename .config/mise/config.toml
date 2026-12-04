@@ -176,6 +176,7 @@ run = [
   "mise run test:msrv",
   "mise run generate:bindings",
   "mise run generate:c-abi",
+  "mise run check:c-parity",
   "mise run ci:assert-clean",
 ]
 
@@ -202,6 +203,16 @@ run = "cargo run -q -p mln-rs-binding-gen -- generate"
 [tasks."generate:c-abi"]
 description = "Regenerate the C library's bindings (ffi/c/src/generated) and the C plugin adapter's (ffi/plugin-c/src/sys/generated.rs) from its headers"
 run = "cargo run -q -p mln-rs-c-abi-gen"
+
+# Needs libclang, as generate:c-abi does.
+[tasks."check:c-parity"]
+description = "Check the C headers that the binding model generates against the handwritten ones in ffi/c/include"
+run = """
+dir="$(mktemp -d)"
+trap 'rm -rf "$dir"' EXIT
+cargo run -q -p mln-rs-binding-gen -- emit c --headers "$dir"
+cargo run -q -p mln-rs-c-abi-gen -- parity "$dir"
+"""
 
 # From the files of deps.ucd, which it downloads first if `mise deps` hasn't.
 [tasks."generate:unicode-tables"]
