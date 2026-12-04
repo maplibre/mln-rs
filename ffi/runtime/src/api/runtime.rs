@@ -40,16 +40,16 @@ pub enum CacheDatabaseOperation {
 #[ffi::options]
 #[derive(Clone, Debug, Default)]
 pub struct RuntimeOptions {
-    /// The directory that `asset://` URLs load from. None uses the working
-    /// directory, or the app's assets on Android.
+    /// The directory that `asset://` URLs load from. Without one, they load
+    /// from the working directory, or the app's assets on Android.
     pub asset_path: Option<String>,
     /// The path of the cache database file, which holds the ambient cache and
-    /// offline regions. Its directory must be writable. None keeps the cache in
-    /// memory.
+    /// offline regions. Its directory must be writable. Without one, the cache
+    /// stays in memory.
     pub cache_path: Option<String>,
-    /// An optional registry of layer types, source types, and expression
-    /// functions. None uses the library's default registry (the MapLibre Style
-    /// Spec built-ins plus bundled layer plugins such as
+    /// A registry of layer types, source types, and expression functions.
+    /// Without one, the runtime uses the library's default registry (the
+    /// MapLibre Style Spec built-ins plus bundled layer plugins such as
     /// `org.maplibre.location-puck`).
     pub registry: Option<Registry>,
 }
@@ -151,8 +151,8 @@ impl Runtime {
 }
 
 impl Runtime {
-    /// The runtime of mln-rs's Rust API that this one wraps, for the parts
-    /// of a binding that the binding surface doesn't cover yet.
+    /// The wrapped runtime of mln-rs's Rust API, for adapter code outside
+    /// the binding surface.
     #[must_use]
     pub fn inner(&self) -> &mln_runtime::Runtime {
         &self.0.runtime

@@ -377,7 +377,7 @@
       "rust": "render_target::RenderTarget",
       "doc": {
         "summary": "What a render session renders into: one kind of target, and its descriptor.",
-        "body": "Every target has a size in logical pixels, which sets the map's size. The\nsession renders it at the map's scale factor. A borrowed or exported ring\nhands each frame to you: acquire it with `mln_render_session_acquire_frame()`,\nand release it with your GPU's synchronization once you have read it.\n\nThe session uses the objects that the descriptor names until a replacement\nor release of the target completes, a detach or release of the session\ncompletes, or an abandon of it returns, except as a kind's descriptor says.\nA window target presents without waiting for the display, so demand at most\none frame per display refresh."
+        "body": "Every target has a size in logical pixels, which sets the map's size. The\nsession renders it at the map's scale factor. A borrowed or exported ring\nhands each frame to you: acquire it from the session, and release it with\nyour GPU's synchronization once you have read it.\n\nThe session uses the objects that the descriptor names until a replacement\nor release of the target completes, a detach or release of the session\ncompletes, or an abandon of it returns, except as a kind's descriptor says.\nA window target presents without waiting for the display, so demand at most\none frame per display refresh."
       },
       "kind": "union",
       "repr": "u32",
@@ -629,7 +629,7 @@
       "module": "render_target",
       "rust": "render_target::OffscreenTarget",
       "doc": {
-        "summary": "An image that the session allocates, renders at the map's scale factor, and reads back with `mln_render_session_read_texture()`."
+        "summary": "An image that the session allocates and renders at the map's scale factor, which you read back from the session."
       },
       "kind": "record",
       "sized": false,
@@ -674,7 +674,7 @@
       "rust": "render_target::Win32WindowTarget",
       "doc": {
         "summary": "A Win32 window to present to.",
-        "body": "On an OpenGL device, the session sets the window's pixel format, so don't\nset one yourself. While the window is minimized, frame demands finish with\n`MLN_RENDER_RESULT_TARGET_NOT_READY`."
+        "body": "On an OpenGL device, the session sets the window's pixel format, so don't\nset one yourself. While the window is minimized, frame demands finish\nwithout a frame, as the target isn't ready."
       },
       "kind": "record",
       "sized": false,
@@ -768,7 +768,7 @@
       "rust": "render_target::AndroidWindowTarget",
       "doc": {
         "summary": "An Android window to present to.",
-        "body": "The session takes its own reference to the window, so you can release yours\nonce the call returns. When the platform destroys the window, such as in\n`SurfaceHolder.Callback.surfaceDestroyed`, release the target with\n`mln_render_session_release_target()`, or give the session another window\nwith `mln_render_session_set_target()`, without waiting for that to complete.\nA frame to the destroyed window finishes with\n`MLN_RENDER_RESULT_TARGET_NOT_READY`, or with `MLN_RENDER_RESULT_RENDERED` if\nthe window went away while the frame was presenting."
+        "body": "The session takes its own reference to the window, so you can release yours\nonce the call returns. When the platform destroys the window, such as in\n`SurfaceHolder.Callback.surfaceDestroyed`, release the session's target, or\ngive the session another window, without waiting for that to complete. A\nframe to the destroyed window finishes as not ready, or as rendered if the\nwindow went away while the frame was presenting."
       },
       "kind": "record",
       "sized": false,
@@ -820,7 +820,7 @@
       "rust": "render_target::WebCanvasTarget",
       "doc": {
         "summary": "A canvas to present to.",
-        "body": "The session makes the canvas's \"webgpu\" or \"webgl2\" context with the\ndevice's backend, and sets the canvas's size to `logical_size` at the map's\nscale factor. Attached without a device, it renders with the build's\nbackend: a WebGPU build asks the browser for a device, and attaches once it\nhas one. For an OpenGL device that wraps your WebGL2 context, the canvas must\nbe the context's own.\n\nWhen the browser loses a WebGPU session's device, the session fails with\n`MLN_STATUS_TARGET_LOST`, and once you release it, you can attach a new session\nto the canvas. After Chromium's GPU process restarts, though, an\n`OffscreenCanvas` in a Web Worker shows no new frames, and the worker gets no\nmore animation frames: the page has to load again."
+        "body": "The session makes the canvas's \"webgpu\" or \"webgl2\" context with the\ndevice's backend, and sets the canvas's size to `logical_size` at the map's\nscale factor. Attached without a device, it renders with the build's\nbackend: a WebGPU build asks the browser for a device, and attaches once it\nhas one. For an OpenGL device that wraps your WebGL2 context, the canvas must\nbe the context's own.\n\nWhen the browser loses a WebGPU session's device, the session fails as its\ntarget is lost, and once you release it, you can attach a new session to the\ncanvas. After Chromium's GPU process restarts, though, an\n`OffscreenCanvas` in a Web Worker shows no new frames, and the worker gets no\nmore animation frames: the page has to load again."
       },
       "kind": "record",
       "sized": false,
@@ -844,7 +844,7 @@
             "optional": "string"
           },
           "doc": {
-            "summary": "For a WebGPU device, the `GPUTextureFormat` to configure the canvas with, such as `bgra8unorm`. None for a format that the device's adapter prefers."
+            "summary": "For a WebGPU device, the `GPUTextureFormat` to configure the canvas with, such as `bgra8unorm`. Without one, the canvas takes the format that the device's adapter prefers."
           }
         }
       ]
@@ -882,7 +882,7 @@
       "module": "render_target",
       "rust": "render_target::OpenGlSurfaceTarget",
       "doc": {
-        "summary": "Your OpenGL surface to present to, with the context that `mln_gpu_device_wrap_open_gl()` wrapped.",
+        "summary": "Your OpenGL surface to present to, with the context that the OpenGL device you attach on wraps.",
         "body": "The session makes its context current on the surface for each frame, and\nswaps the surface's buffers to present."
       },
       "kind": "record",
@@ -928,7 +928,7 @@
       "rust": "render_target::MetalBorrowedTexturesTarget",
       "doc": {
         "summary": "A ring of your Metal textures to render into, on the Metal device that you attach on.",
-        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. The textures\nmust all have that size, the device's `MTLDevice`, one pixel format, one\nsample, and `MTLTextureUsageRenderTarget`. The ring holds up to\n`MLN_TEXTURE_RING_MAX_DEPTH` distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as `mln_frame_projection` says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, and stores them. They must have the size of\n`textures`, one pixel format of\n`mln_gpu_device_capabilities.depth_stencil_formats`, one sample,\n`MTLTextureUsageRenderTarget`, and a storage mode other than\n`MTLStorageModeMemoryless`."
+        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. The textures\nmust all have that size, the device's `MTLDevice`, one pixel format, one\nsample, and `MTLTextureUsageRenderTarget`. The ring holds up to 8 distinct\ntextures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, and stores them. They must have the size of\n`textures`, one of the depth and stencil pixel formats that the device's\ncapabilities report, one sample, `MTLTextureUsageRenderTarget`, and a\nstorage mode other than `MTLStorageModeMemoryless`."
       },
       "kind": "record",
       "sized": false,
@@ -1039,7 +1039,7 @@
       "rust": "render_target::VulkanBorrowedTexturesTarget",
       "doc": {
         "summary": "A ring of your Vulkan images to render into, on the Vulkan device that you attach on.",
-        "body": "`physical_width` and `physical_height` give the images' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each image must\nhave that size, `format`, and `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT`, and\nbelong to the device's `VkDevice`. The ring holds up to\n`MLN_TEXTURE_RING_MAX_DEPTH` distinct images.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as `mln_frame_projection` says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, stores them, and leaves it in\n`depth_final_layout`, with `owner` as for the color image. They must have the\nsize of `textures`, `depth_format`, one sample, and\n`VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`, and their views both the\ndepth and the stencil aspect."
+        "body": "`physical_width` and `physical_height` give the images' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each image must\nhave that size, `format`, and `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT`, and\nbelong to the device's `VkDevice`. The ring holds up to 8 distinct images.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, stores them, and leaves it in\n`depth_final_layout`, with `owner` as for the color image. They must have the\nsize of `textures`, `depth_format`, one sample, and\n`VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`, and their views both the\ndepth and the stencil aspect."
       },
       "kind": "record",
       "sized": false,
@@ -1108,7 +1108,7 @@
             "prim": "u32"
           },
           "doc": {
-            "summary": "The depth images' `VkFormat`, of `mln_gpu_device_capabilities.depth_stencil_formats`."
+            "summary": "The depth images' `VkFormat`, one of the depth and stencil formats that the device's capabilities report."
           }
         },
         {
@@ -1148,8 +1148,8 @@
       "module": "render_target",
       "rust": "render_target::OpenGlBorrowedTexturesTarget",
       "doc": {
-        "summary": "A ring of your OpenGL textures to render into, on an OpenGL device that `mln_gpu_device_wrap_open_gl()` made from your context.",
-        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be in your context's share group, with RGBA8 storage of that size. The\nring holds up to `MLN_TEXTURE_RING_MAX_DEPTH` distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as `mln_frame_projection` says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, and renders the\nmap's depth and stencil into it. They must be `GL_TEXTURE_2D` textures in the\nshare group, with storage of the size of `textures` in a format of\n`mln_gpu_device_capabilities.depth_stencil_formats`."
+        "summary": "A ring of your OpenGL textures to render into, on an OpenGL device that wraps your context.",
+        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be in your context's share group, with RGBA8 storage of that size. The\nring holds up to 8 distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, and renders the\nmap's depth and stencil into it. They must be `GL_TEXTURE_2D` textures in the\nshare group, with storage of the size of `textures` in one of the depth and\nstencil formats that the device's capabilities report."
       },
       "kind": "record",
       "sized": false,
@@ -1223,8 +1223,8 @@
       "module": "render_target",
       "rust": "render_target::WebGlBorrowedTexturesTarget",
       "doc": {
-        "summary": "A ring of your WebGL2 textures to render into, on an OpenGL device that `mln_gpu_device_wrap_open_gl()` made from your `WebGL2RenderingContext`.",
-        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be a `GL_TEXTURE_2D` texture of your context with `RGBA8` storage of\nthat size. The ring holds up to `MLN_TEXTURE_RING_MAX_DEPTH` distinct\ntextures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as `mln_frame_projection` says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, and renders the\nmap's depth and stencil into it. They must be distinct `GL_TEXTURE_2D`\ntextures of your context, with storage of the size of `textures` in a format\nof `mln_gpu_device_capabilities.depth_stencil_formats`."
+        "summary": "A ring of your WebGL2 textures to render into, on an OpenGL device that wraps your `WebGL2RenderingContext`.",
+        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be a `GL_TEXTURE_2D` texture of your context with `RGBA8` storage of\nthat size. The ring holds up to 8 distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, and renders the\nmap's depth and stencil into it. They must be distinct `GL_TEXTURE_2D`\ntextures of your context, with storage of the size of `textures` in one of\nthe depth and stencil formats that the device's capabilities report."
       },
       "kind": "record",
       "sized": false,
@@ -1290,7 +1290,7 @@
       "rust": "render_target::WebGpuBorrowedTexturesTarget",
       "doc": {
         "summary": "A ring of your WebGPU textures to render into, on a WebGPU device that wraps yours.",
-        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be 2D with that size, `format`, one layer, one mip level, one sample,\nand `GPUTextureUsage.RENDER_ATTACHMENT`. The ring holds up to\n`MLN_TEXTURE_RING_MAX_DEPTH` distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as `mln_frame_projection` says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, and stores them. They must be 2D with the\nsize of `textures`, `depth_format`, one layer, one mip level, one sample, and\n`GPUTextureUsage.RENDER_ATTACHMENT`.\n\nThe ring renders on a device from `mln_gpu_device_wrap_web_gpu()`, which no\nbuild has yet: an attach with it fails with `MLN_STATUS_UNSUPPORTED`."
+        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be 2D with that size, `format`, one layer, one mip level, one sample,\nand `GPUTextureUsage.RENDER_ATTACHMENT`. The ring holds up to 8 distinct\ntextures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, and stores them. They must be 2D with the\nsize of `textures`, `depth_format`, one layer, one mip level, one sample, and\n`GPUTextureUsage.RENDER_ATTACHMENT`.\n\nThe ring renders on a device that wraps your `GPUDevice`, which no build\nmakes yet: an attach with the ring fails as unsupported."
       },
       "kind": "record",
       "sized": false,
@@ -1342,7 +1342,7 @@
             "optional": "string"
           },
           "doc": {
-            "summary": "The depth textures' `GPUTextureFormat`, of `mln_gpu_device_capabilities.depth_stencil_formats`."
+            "summary": "The depth textures' `GPUTextureFormat`, one of the depth and stencil formats that the device's capabilities report."
           }
         }
       ]
@@ -1372,7 +1372,7 @@
       "rust": "render_target::D3d12BorrowedTexturesTarget",
       "doc": {
         "summary": "A ring of your D3D12 textures to render into, on the D3D12 device that you attach on.",
-        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be a 2D resource of the device with that size, one mip level, one array\nslice, one sample, `D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET`, and one typed\ncolor format that the device renders into, such as\n`DXGI_FORMAT_R8G8B8A8_UNORM` or `DXGI_FORMAT_B8G8R8A8_UNORM`. The ring holds up\nto `MLN_TEXTURE_RING_MAX_DEPTH` distinct textures, and references each.\n\nEach texture is in `state` when the session has it, and each frame leaves it\nthere.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as `mln_frame_projection` says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, stores them, and leaves it in\n`depth_state`. They must have the size of `textures`, one format of\n`mln_gpu_device_capabilities.depth_stencil_formats`\n(`DXGI_FORMAT_D24_UNORM_S8_UINT` or `DXGI_FORMAT_D32_FLOAT_S8X24_UINT`), one\nsample, and `D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL`."
+        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be a 2D resource of the device with that size, one mip level, one array\nslice, one sample, `D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET`, and one typed\ncolor format that the device renders into, such as\n`DXGI_FORMAT_R8G8B8A8_UNORM` or `DXGI_FORMAT_B8G8R8A8_UNORM`. The ring holds up\nto 8 distinct textures, and references each.\n\nEach texture is in `state` when the session has it, and each frame leaves it\nthere.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, stores them, and leaves it in\n`depth_state`. They must have the size of `textures`, one of the depth and\nstencil formats that the device's capabilities report\n(`DXGI_FORMAT_D24_UNORM_S8_UINT` or `DXGI_FORMAT_D32_FLOAT_S8X24_UINT`), one\nsample, and `D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL`."
       },
       "kind": "record",
       "sized": false,
@@ -1463,7 +1463,7 @@
       "rust": "render_target::D3d12CompositionTarget",
       "doc": {
         "summary": "A composition swap chain to present to, which your DirectComposition visual or XAML `SwapChainPanel` shows.",
-        "body": "The session renders on D3D12: on the D3D12 device that you attach on, or on\none that it makes without a device. It makes a flip-model swap chain for\ncomposition of `logical_size` at the map's scale factor, with premultiplied\nalpha, and sets it as the visual's content or the panel's swap chain. Commit\nyour DirectComposition device once the attach completes. A panel takes its\nswap chain only on its UI thread: attach it there with\n`MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD`, and service the session there.\nScale the visual or the panel to show the swap chain at the display's scale.\nThe session references `object` until a replacement or release of the target\ncompletes, or the session ends."
+        "body": "The session renders on D3D12: on the D3D12 device that you attach on, or on\none that it makes without a device. It makes a flip-model swap chain for\ncomposition of `logical_size` at the map's scale factor, with premultiplied\nalpha, and sets it as the visual's content or the panel's swap chain. Commit\nyour DirectComposition device once the attach completes. A panel takes its\nswap chain only on its UI thread: attach it there, with the session driven\nfrom the caller's graphics thread, and service the session there.\nScale the visual or the panel to show the swap chain at the display's scale.\nThe session references `object` until a replacement or release of the target\ncompletes, or the session ends."
       },
       "kind": "record",
       "sized": false,
@@ -1525,7 +1525,7 @@
       "rust": "render_target::ExportedRingTarget",
       "doc": {
         "summary": "A ring of textures that the session allocates on its device and shares with you, in one of the ways that you can import.",
-        "body": "Each texture has the size in pixels of `logical_size` at the map's scale\nfactor. `mln_render_session_resize()` gives the ring textures of the new size,\nand a frame that you hold keeps its texture of the old size until you\nrelease or discard it.\n\nThe ring shares its textures in the first kind of `export_kinds` that the\ndevice exports, in this order, and\n`mln_render_session_capabilities.export_kind` reports it:\n\n- [[gpu_export_kind.io_surface]]: IOSurfaces of the pixel format\n  `kCVPixelFormatType_32BGRA`, which Metal names `MTLPixelFormatBGRA8Unorm`.\n  Get each frame's surface with `mln_acquired_frame_get_io_surface()`.\n- [[gpu_export_kind.android_hardware_buffer]]: hardware buffers of the\n  format `AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM`, with the usage\n  `AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT`,\n  `AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE`, and the bits of\n  `android_hardware_buffer_usage`. Get each frame's buffer with\n  `mln_acquired_frame_get_android_hardware_buffer()`.\n- [[gpu_export_kind.dxgi_shared_handle]]: textures of the format\n  `DXGI_FORMAT_B8G8R8A8_UNORM` on the device's GPU, which bind as shader\n  resources and render targets: D3D11 textures on a Vulkan device, and\n  committed D3D12 resources in a shared heap on a D3D12 device, which each\n  frame leaves in `D3D12_RESOURCE_STATE_COMMON`. Open them on a D3D11 or D3D12\n  device of the same adapter, which you pick with\n  `mln_gpu_device_options.adapter_luid`. Get each frame's texture with\n  `mln_acquired_frame_get_dxgi_shared_texture()`, and on a D3D12 device its\n  resource with `mln_acquired_frame_get_d3d12_texture()`.\n- [[gpu_export_kind.dma_buf]]: dmabufs of a format and modifier from\n  `dma_buf_formats`. Get each frame's buffer with\n  `mln_acquired_frame_get_dma_buf()`.\n- [[gpu_export_kind.opaque_fd]]: the memory of Vulkan images, which only a\n  Vulkan device or an OpenGL context with `GL_EXT_memory_object_fd` on the\n  same GPU and driver imports. To pick the GPU, create the device with\n  `mln_gpu_device_options.adapter_uuid` set to your context's\n  `GL_DEVICE_UUID_EXT`. Get each frame's memory with\n  `mln_acquired_frame_get_opaque_fd()`.\n\n`mln_gpu_device_capabilities.export_kinds` reports the kinds that a device\nexports. Attach with `MLN_RENDER_DRIVER_CORE_WORKER`. Without a device, the\nsession renders on the first of the platform's backends whose device exports\none of `export_kinds`.\n\nEach frame hands over with `MLN_GPU_SYNC_CPU_COMPLETE` or with the sync kind\nthat crosses APIs on its platform: `MLN_GPU_SYNC_METAL_SHARED_EVENT` for an\nIOSurface, `MLN_GPU_SYNC_D3D12_FENCE` for a DXGI shared texture, and\n`MLN_GPU_SYNC_SYNC_FD` for the others, where the device has them. For a reader\nthat waits on neither, such as a Wayland compositor without explicit\nsynchronization or Flutter's `copyPixelBuffer`, leave them out of\n`mln_render_session_attach_options.producer_sync_kinds`, so that each frame\nfinishes before you acquire it, and release each frame only once the\nreader is done with its texture. Give the ring 3 textures, so the session\ncan render while you hold two frames."
+        "body": "Each texture has the size in pixels of `logical_size` at the map's scale\nfactor. A resize of the session gives the ring textures of the new size, and\na frame that you hold keeps its texture of the old size until you release or\ndiscard it.\n\nThe ring shares its textures in the first kind of `export_kinds` that the\ndevice exports, in this order, and the session's capabilities report it:\n\n- [[gpu_export_kind.io_surface]]: IOSurfaces of the pixel format\n  `kCVPixelFormatType_32BGRA`, which Metal names `MTLPixelFormatBGRA8Unorm`.\n  An acquired frame gives its surface.\n- [[gpu_export_kind.android_hardware_buffer]]: hardware buffers of the\n  format `AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM`, with the usage\n  `AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT`,\n  `AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE`, and the bits of\n  `android_hardware_buffer_usage`. An acquired frame gives its buffer.\n- [[gpu_export_kind.dxgi_shared_handle]]: textures of the format\n  `DXGI_FORMAT_B8G8R8A8_UNORM` on the device's GPU, which bind as shader\n  resources and render targets: D3D11 textures on a Vulkan device, and\n  committed D3D12 resources in a shared heap on a D3D12 device, which each\n  frame leaves in `D3D12_RESOURCE_STATE_COMMON`. Open them on a D3D11 or D3D12\n  device of the same adapter, which you pick with the device options'\n  adapter LUID. An acquired frame gives its texture, and on a D3D12 device\n  its resource.\n- [[gpu_export_kind.dma_buf]]: dmabufs of a format and modifier from\n  `dma_buf_formats`. An acquired frame gives its buffer.\n- [[gpu_export_kind.opaque_fd]]: the memory of Vulkan images, which only a\n  Vulkan device or an OpenGL context with `GL_EXT_memory_object_fd` on the\n  same GPU and driver imports. To pick the GPU, create the device with the\n  device options' adapter UUID set to your context's `GL_DEVICE_UUID_EXT`.\n  An acquired frame gives its memory.\n\nA device's capabilities report the kinds that it exports. Attach with the\nsession driven by a core worker. Without a device, the session renders on\nthe first of the platform's backends whose device exports one of\n`export_kinds`.\n\nEach frame hands over finished on the CPU, or with the GPU synchronization\nthat crosses APIs on its platform: a Metal shared event for an IOSurface, a\nD3D12 fence for a DXGI shared texture, and a sync file descriptor for the\nothers, where the device has them. For a reader that waits on neither, such\nas a Wayland compositor without explicit synchronization or Flutter's\n`copyPixelBuffer`, leave them out of the producer sync kinds of the attach\noptions, so that each frame finishes before you acquire it, and release each frame only once the\nreader is done with its texture. Give the ring 3 textures, so the session\ncan render while you hold two frames."
       },
       "kind": "record",
       "sized": false,
@@ -1542,7 +1542,7 @@
             "prim": "u32"
           },
           "doc": {
-            "summary": "How many textures the ring has, from 1 to `MLN_TEXTURE_RING_MAX_DEPTH`."
+            "summary": "How many textures the ring has, from 1 to 8."
           }
         },
         {
@@ -1634,7 +1634,7 @@
           },
           "bit": null,
           "doc": {
-            "summary": "The directory that `asset://` URLs load from. None uses the working directory, or the app's assets on Android."
+            "summary": "The directory that `asset://` URLs load from. Without one, they load from the working directory, or the app's assets on Android."
           }
         },
         {
@@ -1644,7 +1644,7 @@
           },
           "bit": null,
           "doc": {
-            "summary": "The path of the cache database file, which holds the ambient cache and offline regions. Its directory must be writable. None keeps the cache in memory."
+            "summary": "The path of the cache database file, which holds the ambient cache and offline regions. Its directory must be writable. Without one, the cache stays in memory."
           }
         },
         {
@@ -1656,7 +1656,7 @@
           },
           "bit": null,
           "doc": {
-            "summary": "An optional registry of layer types, source types, and expression functions. None uses the library's default registry (the MapLibre Style Spec built-ins plus bundled layer plugins such as `org.maplibre.location-puck`)."
+            "summary": "A registry of layer types, source types, and expression functions. Without one, the runtime uses the library's default registry (the MapLibre Style Spec built-ins plus bundled layer plugins such as `org.maplibre.location-puck`)."
           }
         }
       ]
@@ -1826,7 +1826,7 @@
           },
           "bit": 1,
           "doc": {
-            "summary": "The registry whose expression functions are available while parsing, or none to use the MapLibre Style Spec built-in functions."
+            "summary": "The registry whose expression functions are available while parsing. Without one, parsing has the MapLibre Style Spec's built-in functions."
           }
         }
       ]
@@ -2327,10 +2327,7 @@
       ],
       "doc": {
         "summary": "Evaluates a style expression and writes its result as JSON.",
-        "body": "A number in the result that isn't finite becomes null. An sRGB color is\n`[\"rgba\", r, g, b, a]`, with red, green, and blue from 0 to 255 and alpha\nfrom 0 to 1, and a wide-gamut color is `[\"to-color\", \"color(display-p3 …)\"]`,\neach exact only to single precision. Formatted text is a\n`[\"format\", …]` expression, an image is `{\"name\": …, \"available\": …}`,\npadding is `[top, right, bottom, left]`, and a variable anchor offset is\n`[anchor, [x, y], …]`.",
-        "sections": {
-          "lifetimes": "The function writes the result and a terminating NUL to `out_json` only\nwhen `json_capacity` is greater than the result's length. It always sets\n`out_json_length` to the length without the NUL."
-        }
+        "body": "A number in the result that isn't finite becomes null. An sRGB color is\n`[\"rgba\", r, g, b, a]`, with red, green, and blue from 0 to 255 and alpha\nfrom 0 to 1, and a wide-gamut color is `[\"to-color\", \"color(display-p3 …)\"]`,\neach exact only to single precision. Formatted text is a\n`[\"format\", …]` expression, an image is `{\"name\": …, \"available\": …}`,\npadding is `[top, right, bottom, left]`, and a variable anchor offset is\n`[anchor, [x, y], …]`."
       }
     }
   ]

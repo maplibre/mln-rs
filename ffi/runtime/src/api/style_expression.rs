@@ -88,8 +88,8 @@ pub struct StyleExpressionOptions {
     /// The type that the result must have.
     #[ffi(bit = 0)]
     pub expected_type: Option<StyleExpressionType>,
-    /// The registry whose expression functions are available while parsing, or
-    /// none to use the MapLibre Style Spec built-in functions.
+    /// The registry whose expression functions are available while parsing.
+    /// Without one, parsing has the MapLibre Style Spec's built-in functions.
     #[ffi(bit = 1)]
     pub registry: Option<Registry>,
 }
@@ -250,12 +250,6 @@ impl StyleExpression {
     ///
     /// - [`ErrorKind::InvalidArgument`] when the expression fails to evaluate,
     ///   such as when it reads an input that `inputs` doesn't set.
-    ///
-    /// # Lifetimes
-    ///
-    /// The function writes the result and a terminating NUL to `out_json` only
-    /// when `json_capacity` is greater than the result's length. It always sets
-    /// `out_json_length` to the length without the NUL.
     pub fn evaluate(&self, inputs: StyleExpressionInputs) -> Result<Json, Error> {
         let inputs = ExpressionInputs::try_from(inputs)?;
         style_expression::evaluate_json(Arc::clone(&self.0), inputs).map(Json)
