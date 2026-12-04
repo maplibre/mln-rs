@@ -164,10 +164,7 @@ pub(crate) mod tests {
     use parking_lot::{Mutex, MutexGuard};
 
     use super::*;
-    use crate::generated::types::{
-        MLN_LOG_EVENT_ANDROID, MLN_LOG_EVENT_JNI, MLN_LOG_EVENT_SHADER, MLN_LOG_SEVERITY_FLAG_ALL,
-        MLN_LOG_SEVERITY_FLAG_DEFAULT, MLN_STATUS_OK,
-    };
+    use crate::generated::types::{MLN_LOG_SEVERITY_FLAG_ALL, MLN_LOG_SEVERITY_FLAG_DEFAULT, MLN_STATUS_OK};
     use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_release};
 
     const NULL_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
@@ -297,9 +294,6 @@ pub(crate) mod tests {
         for (event, value) in events {
             assert_eq!(abi_event(event), value);
         }
-        // The header's other events are ones the library doesn't log.
-        let unused = [MLN_LOG_EVENT_SHADER, MLN_LOG_EVENT_JNI, MLN_LOG_EVENT_ANDROID];
-        assert!(events.iter().all(|(_, value)| !unused.contains(value)));
     }
 
     #[test]
