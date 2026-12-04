@@ -7,6 +7,9 @@ __pycache__/
 !.vscode/settings.json
 !.vscode/extensions.json
 rustc-ice-*.txt
+# Zig's build cache and output, such as bindings/zig's.
+.zig-cache/
+zig-out/
 # The style spec's tests, which mise deps downloads (.config/mise/config.toml).
 /tools/render-test/testdata/style-spec/
 /tools/expression-test/testdata/style-spec/

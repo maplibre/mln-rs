@@ -1,0 +1,370 @@
+//! The binding's tests: what it adds to the C API, which the C ABI suite
+//! covers. Its generated conversions, errors and diagnostics, and its
+//! handwritten user data, completions and delivery queues.
+
+const std = @import("std");
+const testing = std.testing;
+
+const mln = @import("maplibre_native");
+
+/// References every public declaration of `T` and its containers, so that
+/// every generated function compiles.
+fn referenceAll(comptime T: type) void {
+    inline for (comptime std.meta.declarations(T)) |name| {
+        const value = @field(T, name);
+        if (@TypeOf(value) == type) {
+            switch (@typeInfo(value)) {
+                .@"struct", .@"union", .@"enum" => referenceAll(value),
+                else => {},
+            }
+        } else {
+            _ = &value;
+        }
+    }
+}
+
+test "every declaration of the binding compiles" {
+    referenceAll(mln);
+}
+
+test "the library has the headers' epoch" {
+    try mln.checkVersion();
+}
+
+test "a style expression parses, reports what it reads and evaluates" {
+    var diagnostic: mln.Diagnostic = .{};
+    const expression = try mln.StyleExpression.create("[\"*\", [\"zoom\"], 2]", .{}, &diagnostic);
+    defer expression.deinit();
+    const info = expression.getInfo();
+    try testing.expect(info.is_feature_constant);
+    try testing.expect(!info.is_zoom_constant);
+
+    const json = try expression.evaluate(testing.allocator, .{ .zoom = 3 }, &diagnostic);
+    defer testing.allocator.free(json);
+    try testing.expectEqualStrings("6.0", json);
+}
+
+test "a failing call returns its error and the library's message" {
+    var diagnostic: mln.Diagnostic = .{};
+    try testing.expectError(error.InvalidArgument, mln.StyleExpression.create("[\"no-such-operator\"]", .{}, &diagnostic));
+    try testing.expect(std.mem.indexOf(u8, diagnostic.message(), "no-such-operator") != null);
+    try testing.expectError(error.InvalidArgument, mln.StyleExpression.create("{", .{}, null));
+
+    const expression = try mln.StyleExpression.create("[\"zoom\"]", .{}, null);
+    defer expression.deinit();
+    // An input that `inputs` leaves unset has no bit.
+    try testing.expectError(error.InvalidArgument, expression.evaluate(testing.allocator, .{}, &diagnostic));
+    try testing.expect(diagnostic.message().len > 0);
+}
+
+test "an options field sets its bit only when it holds a value" {
+    const number: mln.StyleExpressionType = .{ .kind = .number, .item_kind = .value, .item_count = 0 };
+    try testing.expectError(error.InvalidArgument, mln.StyleExpression.create("\"text\"", .{ .expected_type = number }, null));
+    const expression = try mln.StyleExpression.create("\"text\"", .{ .expected_type = null }, null);
+    expression.deinit();
+}
+
+test "inputs pass their text, JSON and lists" {
+    const image = try mln.StyleExpression.create("[\"image\", \"marker\"]", .{}, null);
+    defer image.deinit();
+    const missing = try image.evaluate(testing.allocator, .{}, null);
+    defer testing.allocator.free(missing);
+    try testing.expect(std.mem.indexOf(u8, missing, "\"available\":false") != null);
+    const available = try image.evaluate(testing.allocator, .{ .available_images = &.{ "pin", "marker" } }, null);
+    defer testing.allocator.free(available);
+    try testing.expect(std.mem.indexOf(u8, available, "\"available\":true") != null);
+
+    const get = try mln.StyleExpression.create("[\"get\", \"name\"]", .{}, null);
+    defer get.deinit();
+    const feature =
+        \\{"type": "Feature", "properties": {"name": "Zürich"}, "geometry": null}
+    ;
+    const name = try get.evaluate(testing.allocator, .{ .feature = feature }, null);
+    defer testing.allocator.free(name);
+    try testing.expectEqualStrings("\"Zürich\"", name);
+}
+
+test "returned text longer than the first buffer arrives whole" {
+    const long: [1000]u8 = @splat('a');
+    const quoted = try std.fmt.allocPrint(testing.allocator, "\"{s}\"", .{&long});
+    defer testing.allocator.free(quoted);
+    const expression = try mln.StyleExpression.create(quoted, .{}, null);
+    defer expression.deinit();
+    const json = try expression.evaluate(testing.allocator, .{}, null);
+    defer testing.allocator.free(json);
+    try testing.expectEqualStrings(quoted, json);
+}
+
+test "flags hold a bit for each value from the offset" {
+    try testing.expectEqual(@as(u32, 0b0110), @as(u32, @bitCast(mln.LogSeverities.default)));
+    try testing.expectEqual(@as(u32, 0b1110), @as(u32, @bitCast(mln.LogSeverities.all)));
+    // `none`, below the offset, has no bit; `io_surface` takes the first.
+    try testing.expectEqual(@as(u32, 0b11), @as(u32, @bitCast(mln.GpuExportKinds{ .io_surface = true, .dma_buf = true })));
+}
+
+test "a render target becomes its C kind and payload, with its lists" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const size: mln.LogicalSize = .{ .width = 256, .height = 128 };
+
+    const offscreen = try (mln.RenderTarget{ .offscreen = .{ .logical_size = size } }).toC(arena.allocator());
+    try testing.expectEqual(@as(u32, @backingInt(mln.RenderTarget.Kind.offscreen)), offscreen.kind);
+    try testing.expectEqual(@as(u32, 128), offscreen.data.offscreen.logical_size.height);
+
+    const textures = [_]mln.VulkanBorrowedTexture{
+        .{ .image = @fromBackingInt(1), .image_view = @fromBackingInt(2) },
+        .{ .image = @fromBackingInt(3), .image_view = @fromBackingInt(4) },
+    };
+    const target: mln.RenderTarget = .{ .vulkan_borrowed_textures = .{
+        .logical_size = size,
+        .physical_width = 512,
+        .physical_height = 256,
+        .textures = &textures,
+        .format = 37,
+        .final_layout = 2,
+        .owner = .external,
+        .depth_textures = &.{},
+        .depth_format = 0,
+        .depth_final_layout = 0,
+    } };
+    const raw = try target.toC(arena.allocator());
+    try testing.expectEqual(@as(u32, 13), raw.kind);
+    const vulkan = raw.data.vulkan_borrowed_textures;
+    try testing.expectEqual(@as(usize, 2), vulkan.texture_count);
+    try testing.expectEqual(@as(u64, 4), vulkan.textures[1].image_view);
+    try testing.expectEqual(@as(usize, 0), vulkan.depth_texture_count);
+    try testing.expectEqual(@as(u32, @backingInt(mln.VulkanImageOwner.external)), vulkan.owner);
+
+    const formats = [_]mln.DmaBufFormat{.{ .fourcc = 0x34324241, .modifier = 0 }};
+    const ring = try (mln.RenderTarget{ .exported_ring = .{
+        .logical_size = size,
+        .texture_count = mln.texture_ring_max_depth,
+        .export_kinds = .{ .dma_buf = true },
+        .dma_buf_formats = &formats,
+        .android_hardware_buffer_usage = 0,
+    } }).toC(arena.allocator());
+    try testing.expectEqual(@as(u32, 8), ring.data.exported_ring.texture_count);
+    try testing.expectEqual(@as(u32, 0b10), ring.data.exported_ring.export_kinds);
+    try testing.expectEqual(@as(u32, 0x34324241), ring.data.exported_ring.dma_buf_formats[0].fourcc);
+}
+
+/// A host's loop: a delivery queue whose wake sets an event, which the loop
+/// waits for before it dispatches the queue.
+const Loop = struct {
+    event: std.Io.Event = .unset,
+    queue: mln.DeliveryQueue = undefined,
+    wakes: std.atomic.Value(u32) = .init(0),
+
+    fn start(self: *Loop) !void {
+        self.queue = try mln.DeliveryQueue.create(.init(self, wake, null), null);
+    }
+
+    fn wake(self: *Loop) void {
+        _ = self.wakes.fetchAdd(1, .monotonic);
+        self.event.set(testing.io);
+    }
+};
+
+/// What a completion saw.
+const Outcome = struct {
+    completions: u32 = 0,
+    status: ?mln.Error = null,
+    thread: ?std.Thread.Id = null,
+    deinits: u32 = 0,
+
+    fn complete(self: *Outcome, result: mln.Completion.Result) void {
+        self.completions += 1;
+        self.thread = std.Thread.getCurrentId();
+        result.status catch |err| {
+            self.status = err;
+        };
+    }
+
+    fn deinit(self: *Outcome) void {
+        self.deinits += 1;
+    }
+
+    fn completion(self: *Outcome, queue: ?mln.DeliveryQueue) mln.Completion {
+        var value = mln.Completion.init(self, complete, deinit);
+        value.queue = queue;
+        return value;
+    }
+};
+
+fn runUntilReleased(loop: *Loop, outcome: *const Outcome) !void {
+    var finished = false;
+    while (!finished) {
+        try loop.event.wait(testing.io);
+        loop.event.reset();
+        try loop.queue.dispatch(null);
+        finished = outcome.deinits > 0;
+    }
+}
+
+test "a completion runs in its queue's dispatch, then its deinit" {
+    var loop: Loop = .{};
+    try loop.start();
+    defer loop.queue.deinit();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const cache_path = try std.fs.path.join(testing.allocator, &.{ ".zig-cache", "tmp", &tmp.sub_path, "cache.db" });
+    defer testing.allocator.free(cache_path);
+
+    var diagnostic: mln.Diagnostic = .{};
+    const runtime = try mln.Runtime.create(.{ .cache_path = cache_path }, &diagnostic);
+    var packed_cache: Outcome = .{};
+    try runtime.runCacheDatabaseOperation(.pack, packed_cache.completion(loop.queue), &diagnostic);
+    try runUntilReleased(&loop, &packed_cache);
+    try testing.expectEqual(@as(u32, 1), packed_cache.completions);
+    try testing.expectEqual(@as(?mln.Error, null), packed_cache.status);
+    try testing.expectEqual(std.Thread.getCurrentId(), packed_cache.thread.?);
+
+    var released: Outcome = .{};
+    try runtime.release(released.completion(loop.queue), &diagnostic);
+    try runUntilReleased(&loop, &released);
+    try testing.expectEqual(@as(u32, 1), released.completions);
+    try testing.expectEqual(@as(u32, 1), released.deinits);
+    try testing.expectEqual(@as(?mln.Error, null), released.status);
+    try testing.expect(loop.wakes.load(.monotonic) > 0);
+
+    // The runtime is gone, so a second release fails, and drops its
+    // completion before it returns, without completing it.
+    var again: Outcome = .{};
+    try testing.expectError(error.InvalidState, runtime.release(again.completion(loop.queue), &diagnostic));
+    try testing.expectEqual(@as(u32, 0), again.completions);
+    try testing.expectEqual(@as(u32, 1), again.deinits);
+    try testing.expectError(error.InvalidState, runtime.dispose(null));
+}
+
+test "a completion without a queue runs on a library thread" {
+    const Waiter = struct {
+        event: std.Io.Event = .unset,
+        outcome: Outcome = .{},
+
+        fn complete(self: *@This(), result: mln.Completion.Result) void {
+            self.outcome.complete(result);
+        }
+
+        fn deinit(self: *@This()) void {
+            self.outcome.deinit();
+            self.event.set(testing.io);
+        }
+    };
+    const runtime = try mln.Runtime.create(.{}, null);
+    var waiter: Waiter = .{};
+    try runtime.release(.init(&waiter, Waiter.complete, Waiter.deinit), null);
+    try waiter.event.wait(testing.io);
+    try testing.expectEqual(@as(u32, 1), waiter.outcome.completions);
+    try testing.expectEqual(@as(?mln.Error, null), waiter.outcome.status);
+}
+
+test "a disposed runtime fails its release" {
+    const runtime = try mln.Runtime.create(.{}, null);
+    try runtime.dispose(null);
+    var outcome: Outcome = .{};
+    try testing.expectError(error.InvalidState, runtime.release(outcome.completion(null), null));
+    try testing.expectEqual(@as(u32, 1), outcome.deinits);
+}
+
+/// What a log handler saw.
+const Logs = struct {
+    messages: u32 = 0,
+    deinits: u32 = 0,
+
+    fn log(self: *Logs, severity: mln.LogSeverity, event: mln.LogEvent, code: i64, message: []const u8) void {
+        _ = severity;
+        _ = event;
+        _ = code;
+        _ = message;
+        self.messages += 1;
+    }
+
+    fn deinit(self: *Logs) void {
+        self.deinits += 1;
+    }
+
+    fn handler(self: *Logs, queue: ?mln.DeliveryQueue) mln.LogHandler {
+        return .{
+            .callback = .init(self, log, deinit),
+            .queue = queue,
+            .platform_severities = .{},
+        };
+    }
+};
+
+test "replacing and clearing a log handler releases each once, in its queue" {
+    var loop: Loop = .{};
+    try loop.start();
+    defer loop.queue.deinit();
+    var first: Logs = .{};
+    var second: Logs = .{};
+    try mln.logging.setCallback(first.handler(loop.queue), null);
+    try mln.logging.setCallback(second.handler(loop.queue), null);
+    mln.logging.clearCallback();
+    mln.logging.clearCallback();
+    try testing.expectEqual(@as(u32, 0), first.deinits + second.deinits);
+    try loop.queue.dispatch(null);
+    try testing.expectEqual(@as(u32, 1), first.deinits);
+    try testing.expectEqual(@as(u32, 1), second.deinits);
+}
+
+test "a log handler on a released queue fails, and is dropped" {
+    const queue = try mln.DeliveryQueue.create(null, null);
+    queue.deinit();
+    var logs: Logs = .{};
+    var diagnostic: mln.Diagnostic = .{};
+    try testing.expectError(error.InvalidState, mln.logging.setCallback(logs.handler(queue), &diagnostic));
+    try testing.expectEqual(@as(u32, 1), logs.deinits);
+    try testing.expectEqual(@as(u32, 0), logs.messages);
+}
+
+test "the async severities take a flags set" {
+    mln.logging.setAsyncSeverityMask(.{ .@"error" = true });
+    mln.logging.setAsyncSeverityMask(.default);
+}
+
+test "a log callback receives the library's arguments as Zig values" {
+    const Seen = struct {
+        severity: mln.LogSeverity = .info,
+        event: mln.LogEvent = .general,
+        code: i64 = 0,
+        message: [32]u8 = undefined,
+        length: usize = 0,
+        deinits: u32 = 0,
+
+        fn log(self: *@This(), severity: mln.LogSeverity, event: mln.LogEvent, code: i64, message: []const u8) void {
+            self.severity = severity;
+            self.event = event;
+            self.code = code;
+            // The text is lent until the callback returns.
+            @memcpy(self.message[0..message.len], message);
+            self.length = message.len;
+        }
+
+        fn deinit(self: *@This()) void {
+            self.deinits += 1;
+        }
+    };
+    var seen: Seen = .{};
+    const handler: mln.LogHandler = .{
+        .callback = .init(&seen, Seen.log, Seen.deinit),
+        .platform_severities = .{ .@"error" = true },
+    };
+    // The C registration, called as the library calls it.
+    const raw = try handler.toC();
+    try testing.expectEqual(@as(u32, 0b1000), raw.platform_severities);
+    const text = "tile parsed";
+    raw.callback.?(raw.user_data, 2, 4, 17, .{ .data = text, .size = text.len });
+    raw.callback.?(raw.user_data, 3, 99, -1, .{ .data = null, .size = 0 });
+    try testing.expectEqual(mln.LogSeverity.@"error", seen.severity);
+    // A value that this binding doesn't name still arrives.
+    try testing.expectEqual(@as(u32, 99), @backingInt(seen.event));
+    try testing.expectEqual(@as(i64, -1), seen.code);
+    try testing.expectEqual(@as(usize, 0), seen.length);
+    raw.callback.?(raw.user_data, 2, 4, 17, .{ .data = text, .size = text.len });
+    try testing.expectEqual(mln.LogEvent.parse_tile, seen.event);
+    try testing.expectEqualStrings(text, seen.message[0..seen.length]);
+    try testing.expectEqual(@as(u32, 0), seen.deinits);
+    raw.release_user_data.?(raw.user_data);
+    try testing.expectEqual(@as(u32, 1), seen.deinits);
+}

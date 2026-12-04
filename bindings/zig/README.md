@@ -1,0 +1,65 @@
+# MapLibre Native for Zig
+
+The Zig binding of mln-rs's C API (`ffi/c`). It calls the C library directly:
+translate-c reads the library's headers, and the binding wraps them in Zig's
+terms.
+
+- `maplibre_native.zig`, the binding's types and functions, is generated at
+  build time from the binding model (`ffi/runtime/api.json`) by
+  `binding-gen emit zig` (tools/binding-gen). It isn't committed: `api.txt` is
+  its public API, which `mise run generate:bindings` writes and binding-gen's
+  tests check, and tools/binding-gen/tests/fixtures/surface/zig holds the
+  emitter's output for the shapes that the C API's surface lacks so far.
+- `src/support.zig` is the handwritten runtime that the generated source imports
+  as `support`: errors and diagnostics, delivery queues, completions, and the
+  user data that carries a callback through the C API.
+
+```zig
+const mln = @import("maplibre_native");
+
+var diagnostic: mln.Diagnostic = .{};
+const expression = mln.StyleExpression.create("[\"*\", [\"zoom\"], 2]", .{}, &diagnostic) catch |err| {
+    std.log.err("{t}: {s}", .{ err, diagnostic.message() });
+    return err;
+};
+defer expression.deinit();
+const json = try expression.evaluate(allocator, .{ .zoom = 3 }, &diagnostic);
+defer allocator.free(json);
+```
+
+## How the C API looks in Zig
+
+- A function that can fail returns an error of `mln.Error` and takes an optional
+  `*mln.Diagnostic` last, which holds the library's message after a failure. A
+  function that the model says can't fail returns its value; it panics if the
+  library rejects its arguments, which happens only for a handle that was
+  released.
+- An object is a struct that holds its C handle. One whose teardown is immediate
+  has `deinit`; a runtime has `release`, which completes once its teardown
+  finishes, and `dispose`.
+- Options are structs whose fields default to none, and setting a field sets its
+  bit in the C mask. Enums are open to values that a newer library adds, flags
+  are `packed struct(u32)`s with their named sets, and a union, such as
+  `RenderTarget`, is a tagged union over the C kinds. Each record, option and
+  union has `toC`.
+- Text, JSON and bytes are `[]const u8`, and lists are slices. A function that
+  converts a list, or returns text, takes an `std.mem.Allocator`; the caller
+  frees returned text.
+- A callback is a struct of a context, a function for each call and a `deinit`
+  that runs once, after the last call or when the function that takes the
+  callback fails; `init` builds one from a typed context. A registration or
+  `mln.Completion` names an `mln.DeliveryQueue`, whose `dispatch` runs its calls
+  on a thread of yours, or none, to run them on the library's threads.
+- The model's items that this binding has no form for yet are left out, and
+  `api.txt` lists them.
+
+## Building and testing
+
+`mise run zig:test` packs the C library with Cargo's dev profile, as
+`mise run package:native` packs a release, and runs `zig build test` against it:
+the binding's tests, and `zig fmt --check` of its generated and handwritten
+source. `mise run zig:build` passes its arguments to `zig build`.
+
+`zig build` takes `-Dnative=<dir>`, the absolute path of an extracted native
+archive, whose headers and shared library it builds and links against. It
+generates the binding through Cargo, so it builds in this repository.

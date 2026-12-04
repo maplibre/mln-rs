@@ -202,6 +202,12 @@ run_windows = [
   "cargo run -q --locked -p mln-rs-package -- {{ usage.args | default(value=[]) | join(sep=' ') }}",
 ]
 
+# The Zig binding's format check and tests (bindings/zig/README.md), which CI's
+# zig job runs.
+[tasks."zig:test"]
+description = "Check the Zig binding's format and run its tests against this checkout's C library"
+run = "mise run zig:build test --summary all"
+
 [tasks.docs]
 description = "Build the API docs as docs.rs does; `--open` opens them"
 usage = 'arg "[args]..." var=#true help="Arguments to `cargo doc`, such as `--open`"'
