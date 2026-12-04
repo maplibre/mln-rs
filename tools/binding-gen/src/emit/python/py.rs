@@ -54,8 +54,8 @@ pub(crate) fn module(plan: &Plan<'_>, module: &Module, stub: bool) -> Result<Str
 }
 
 /// The package's `__init__`, its `.py` or its `.pyi` when `stub` is set: its
-/// modules, `Json`, and the extension module's `Stream`, which its stub
-/// declares.
+/// modules, `Json`, and the extension module's `Stream` and `Signal`, which
+/// its stub declares.
 pub(crate) fn init(plan: &Plan<'_>, stub: bool) -> String {
     let mut out = String::from(BANNER);
     out.push_str("\n\"\"\"mln-rs's MapLibre map renderer, for Python.\n\nEach module of the package is one module of mln-rs's binding surface.\n\"\"\"\n\n");
@@ -73,7 +73,7 @@ pub(crate) fn init(plan: &Plan<'_>, stub: bool) -> String {
     }
     out.push_str(")\n");
     if !stub {
-        let _ = writeln!(out, "from {PACKAGE}._native import Stream");
+        let _ = writeln!(out, "from {PACKAGE}._native import Signal, Stream");
     }
     out.push('\n');
     out.push_str("type Json = None | bool | int | float | str | Sequence[Json] | Mapping[str, Json]\n");
@@ -81,8 +81,10 @@ pub(crate) fn init(plan: &Plan<'_>, stub: bool) -> String {
     if stub {
         out.push_str(STREAM_STUB);
         out.push('\n');
+        out.push_str(SIGNAL_STUB);
+        out.push('\n');
     }
-    let mut all = vec!["Json".to_owned(), "Stream".to_owned()];
+    let mut all = vec!["Json".to_owned(), "Signal".to_owned(), "Stream".to_owned()];
     all.extend(modules.iter().cloned());
     out.push_str(&all_list(&all));
     if stub && !plan.skipped.is_empty() {
@@ -130,6 +132,40 @@ class Stream[T]:
     @property
     def dropped(self) -> int:
         """How many items the stream dropped because it was full."""
+"#;
+
+/// The declaration of the extension module's handwritten `Signal`
+/// (bindings/python/src/runtime/wake.rs).
+const SIGNAL_STUB: &str = r#"@final
+class Signal:
+    """The times that the library has work ready for you, as an async iterator.
+
+    Pass a signal where a call takes a wake, and the library feeds it from
+    any thread. Each item is ``None`` and stands for every wake since you
+    took the last: wakes that come while one waits add none. A signal ends
+    once you close it with :meth:`aclose` or leave its ``async with`` block,
+    and wakes that come after are dropped. One consumer waits for its next
+    item at a time.
+    """
+
+    def __init__(self) -> None:
+        """A signal that no call feeds yet."""
+
+    def __aiter__(self) -> Self: ...
+    async def __anext__(self) -> None: ...
+    async def aclose(self) -> None:
+        """Ends the signal: later wakes are dropped."""
+
+    async def __aenter__(self) -> Self:
+        """Returns the signal."""
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Ends the signal, as :meth:`aclose` does."""
 "#;
 
 /// `mln.errors`: an exception class for each kind of error, and, when the
@@ -582,10 +618,10 @@ impl Writer<'_, '_> {
                 name
             }
             TypeRef::NativePointer | TypeRef::NativeId(_) | TypeRef::WebObject => "int".to_owned(),
-            // A wake is a callable that the running loop calls, or none.
+            // A wake is a signal that the library feeds, or none.
             TypeRef::Wake => {
-                self.imports.abc.insert("Callable");
-                "Callable[[], object] | None".to_owned()
+                self.imports.package.entry(String::new()).or_default().insert("Signal".to_owned());
+                "Signal | None".to_owned()
             }
             TypeRef::ErrorKind => {
                 self.imports.package.entry("errors".to_owned()).or_default().insert("ErrorKind".to_owned());

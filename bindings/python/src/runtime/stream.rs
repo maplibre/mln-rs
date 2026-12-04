@@ -344,6 +344,14 @@ impl Stream {
     }
 }
 
+impl Stream {
+    /// Ends the stream for its consumer, as `aclose` does.
+    pub(crate) fn close(&self) {
+        let waiter = self.end();
+        wake(&self.shared, waiter);
+    }
+}
+
 impl Drop for Stream {
     fn drop(&mut self) {
         let waiter = self.end();
@@ -365,7 +373,7 @@ impl Stream {
     }
 
     /// The next item, as a future on the running loop.
-    fn __anext__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    pub(crate) fn __anext__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let event_loop = py.import("asyncio")?.call_method0("get_running_loop")?;
         let future = event_loop.call_method0("create_future")?;
         loop {
@@ -397,9 +405,7 @@ impl Stream {
     /// callback are dropped, and a pending wait ends.
     #[expect(clippy::unused_async, reason = "Python awaits `aclose`")]
     async fn aclose(slf: Py<Self>) {
-        let stream = slf.get();
-        let waiter = stream.end();
-        wake(&stream.shared, waiter);
+        slf.get().close();
     }
 
     /// Returns the stream.

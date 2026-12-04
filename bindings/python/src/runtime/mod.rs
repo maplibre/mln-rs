@@ -2,16 +2,16 @@
 //!
 //! No library thread ever waits for the interpreter: a call into the library
 //! releases the GIL ([`call`]), and what the library's threads hand back, a
-//! completion's result or a stream's wake, goes through the module's one
-//! dispatcher thread ([`dispatch`]), which alone takes the GIL for them and
-//! stops before the interpreter finalizes. Values cross by copy.
+//! completion's result or a stream's or signal's wake, goes through the
+//! module's one dispatcher thread ([`dispatch`]), which alone takes the GIL
+//! for them and stops before the interpreter finalizes. Values cross by copy.
 //!
 //! - [`dispatch`]: the dispatcher thread.
 //! - [`completion`]: a completion as the future of a coroutine.
 //! - [`stream`]: a stream callback's calls as an async iterator.
 //! - [`object`]: an object's handle, and the one Python object of each.
 //! - [`value`]: the binding vocabulary's values in Python's types.
-//! - [`wake`]: a host's wake as a callable that its loop calls.
+//! - [`wake`]: a host's wake as a signal that it iterates.
 
 pub(crate) mod completion;
 pub(crate) mod dispatch;
@@ -25,12 +25,13 @@ use core::fmt;
 use mln_style::error::Error;
 use pyo3::prelude::*;
 
-/// Sets the module up: its stream type, the `_testing` submodule of the
-/// binding's own tests, the dispatcher's stop when the interpreter exits, and
-/// a new dispatcher in a forked child.
+/// Sets the module up: its stream and signal types, the `_testing` submodule
+/// of the binding's own tests, the dispatcher's stop when the interpreter
+/// exits, and a new dispatcher in a forked child.
 pub(crate) fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = module.py();
     module.add_class::<stream::Stream>()?;
+    module.add_class::<wake::Signal>()?;
     let testing = PyModule::new(py, "_testing")?;
     testing.add_function(wrap_pyfunction!(stream::synthetic, &testing)?)?;
     testing.add_function(wrap_pyfunction!(stream::registered, &testing)?)?;

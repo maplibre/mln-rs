@@ -52,8 +52,40 @@ class Stream[T]:
     def dropped(self) -> int:
         """How many items the stream dropped because it was full."""
 
+@final
+class Signal:
+    """The times that the library has work ready for you, as an async iterator.
+
+    Pass a signal where a call takes a wake, and the library feeds it from
+    any thread. Each item is ``None`` and stands for every wake since you
+    took the last: wakes that come while one waits add none. A signal ends
+    once you close it with :meth:`aclose` or leave its ``async with`` block,
+    and wakes that come after are dropped. One consumer waits for its next
+    item at a time.
+    """
+
+    def __init__(self) -> None:
+        """A signal that no call feeds yet."""
+
+    def __aiter__(self) -> Self: ...
+    async def __anext__(self) -> None: ...
+    async def aclose(self) -> None:
+        """Ends the signal: later wakes are dropped."""
+
+    async def __aenter__(self) -> Self:
+        """Returns the signal."""
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Ends the signal, as :meth:`aclose` does."""
+
 __all__ = [
     "Json",
+    "Signal",
     "Stream",
     "errors",
     "log",

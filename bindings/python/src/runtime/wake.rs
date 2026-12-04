@@ -1,72 +1,81 @@
-//! A host's wake as a Python callable.
+//! A host's wake as a signal: an async iterator of the library's wakes.
 //!
-//! A wake tells the host that the library has work ready for it, from any of
-//! the library's threads. The binding calls the host's callable with no
-//! arguments on the event loop that was running when the function that took
-//! it was called, through the dispatcher and that loop's
-//! `call_soon_threadsafe`, so that the callable runs as the loop's other
-//! callbacks do. Wakes coalesce: while a call waits to run, further wakes
-//! add none, as one call stands for all the work that's ready.
+//! The host passes a [`Signal`] where the binding surface takes a wake, and
+//! the binding gives the library a wake of its own that feeds it, from any of
+//! the library's threads and without the GIL. The signal holds at most one
+//! item, `None`, which stands for every wake that came since the consumer
+//! took the last: wakes that come while one waits add none. Its consumer
+//! wakes through the dispatcher, as a stream's does, on the loop that awaits
+//! it. A signal ends once its consumer closes it, and wakes that come after
+//! are dropped.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use mln_ffi_runtime::vocab::Wake;
-use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
-use pyo3::types::{PyCFunction, PyDict, PyTuple};
 
-use super::{Name, dispatch, value};
+use super::stream::{self, Overflow, Sender, Stream};
+use super::{Name, value};
 
-/// The loop and the callable that a wake calls.
-struct Target {
-    event_loop: Py<PyAny>,
-    callable: Py<PyAny>,
-    /// Whether a call waits to run, which later wakes join.
-    pending: AtomicBool,
+/// The wakes that the library sends a host, as an async iterator.
+#[pyclass(frozen, module = "mln")]
+pub(crate) struct Signal {
+    stream: Stream,
+    /// What each wake that feeds the signal holds. The signal holds it too,
+    /// so that the library's drop of its wakes doesn't end it.
+    sender: Arc<Sender>,
 }
 
-/// The wake that `value`, a callable or none, names: one that calls it on
-/// the running loop, or one that's off.
+/// The item of a signal.
+#[expect(clippy::unnecessary_wraps, reason = "a stream's items encode fallibly")]
+fn none(py: Python<'_>, (): ()) -> PyResult<Bound<'_, PyAny>> {
+    Ok(py.None().into_bound(py))
+}
+
+/// The wake that `value`, a [`Signal`] or none, names: one that feeds it, or
+/// one that's off.
 pub(crate) fn decode(value: Option<&Bound<'_, PyAny>>, name: Name<'_>) -> PyResult<Wake> {
     let Some(value) = value.filter(|value| !value.is_none()) else { return Ok(Wake::off()) };
-    if !value.is_callable() {
-        return Err(value::type_error(value, name, "a callable or None"));
-    }
-    let event_loop = value
-        .py()
-        .import("asyncio")?
-        .call_method0("get_running_loop")
-        .map_err(|_| PyRuntimeError::new_err(format!("{name} needs a running event loop to call it on")))?;
-    let target = Arc::new(Target {
-        event_loop: event_loop.unbind(),
-        callable: value.clone().unbind(),
-        pending: AtomicBool::new(false),
-    });
-    Ok(Wake::new(move || {
-        if target.pending.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let target = Arc::clone(&target);
-        dispatch::post(move |py| schedule(py, target));
-    }))
+    let signal = value.cast::<Signal>().map_err(|_| value::type_error(value, name, "a Signal or None"))?;
+    let sender = Arc::clone(&signal.get().sender);
+    Ok(Wake::new(move || sender.send((), none)))
 }
 
-/// Schedules `target`'s call on its loop, with the GIL.
-fn schedule(py: Python<'_>, target: Arc<Target>) {
-    let scheduler = target.event_loop.clone_ref(py);
-    let call = PyCFunction::new_closure(
-        py,
-        None,
-        None,
-        move |args: &Bound<'_, PyTuple>, _: Option<&Bound<'_, PyDict>>| -> PyResult<()> {
-            // A wake from now on calls again, after this call.
-            target.pending.store(false, Ordering::Release);
-            target.callable.call0(args.py()).map(drop)
-        },
-    );
-    // A loop that closed has no host left to wake.
-    let _ = call.and_then(|call| scheduler.call_method1(py, "call_soon_threadsafe", (call,)));
+#[pymethods]
+impl Signal {
+    /// A signal that no wake feeds yet.
+    #[new]
+    fn new() -> Self {
+        let (sender, stream) = stream::channel(1, Overflow::DropNewest);
+        Self { stream, sender: Arc::new(sender) }
+    }
+
+    fn __aiter__(slf: Py<Self>) -> Py<Self> {
+        slf
+    }
+
+    /// `None`, once a wake comes, as a future on the running loop.
+    fn __anext__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        self.stream.__anext__(py)
+    }
+
+    /// Ends the signal: later wakes are dropped, and a pending wait ends.
+    #[expect(clippy::unused_async, reason = "Python awaits `aclose`")]
+    async fn aclose(slf: Py<Self>) {
+        slf.get().stream.close();
+    }
+
+    /// Returns the signal.
+    #[expect(clippy::unused_async, clippy::unused_async_trait_impl, reason = "Python awaits `__aenter__`")]
+    async fn __aenter__(slf: Py<Self>) -> Py<Self> {
+        slf
+    }
+
+    /// Ends the signal, as `aclose` does.
+    #[expect(clippy::unused_async, reason = "Python awaits `__aexit__`")]
+    async fn __aexit__(slf: Py<Self>, _exc_type: Py<PyAny>, _exc: Py<PyAny>, _traceback: Py<PyAny>) {
+        slf.get().stream.close();
+    }
 }
 
 /// For the binding's own tests: a wake, as a function that takes one makes
@@ -82,9 +91,10 @@ impl Notifier {
     }
 }
 
-/// For the binding's own tests: the wake of `callable`, which may be none.
+/// For the binding's own tests: the wake that feeds `signal`, which may be
+/// none.
 #[pyfunction]
-#[pyo3(signature = (callable))]
-pub(crate) fn wake(callable: &Bound<'_, PyAny>) -> PyResult<Notifier> {
-    decode(Some(callable), Name::Arg("callable")).map(Notifier)
+#[pyo3(signature = (signal))]
+pub(crate) fn wake(signal: &Bound<'_, PyAny>) -> PyResult<Notifier> {
+    decode(Some(signal), Name::Arg("signal")).map(Notifier)
 }

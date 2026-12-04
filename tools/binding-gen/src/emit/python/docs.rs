@@ -132,11 +132,10 @@ pub(crate) fn function(plan: &Plan<'_>, function: &PyFunction<'_>, width: usize)
                 .map(|text| self::text(plan, text))
                 .collect();
             if arg.ty == TypeRef::Wake {
-                text.push(
-                    "The event loop that runs this call calls it with no arguments, once for all the wakes that \
-                     come while a call waits to run. ``None`` turns it off."
-                        .to_owned(),
-                );
+                text.push(format!(
+                    "The library feeds the :class:`~{PACKAGE}.Signal` once it has work ready for you. ``None`` \
+                     turns it off."
+                ));
             }
             if arg.pass == Pass::Consumed {
                 text.push("The call consumes it: a later call on it raises".to_owned());

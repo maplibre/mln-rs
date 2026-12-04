@@ -520,9 +520,8 @@ impl PyRuntime {
 
     /// Watches the runtime's cache as the keyword arguments say.
     ///
-    /// :param wake: What the runtime calls once the cache changes. The event loop that runs this call
-    ///     calls it with no arguments, once for all the wakes that come while a call waits to run.
-    ///     ``None`` turns it off.
+    /// :param wake: What the runtime calls once the cache changes. The library feeds the
+    ///     :class:`~mln.Signal` once it has work ready for you. ``None`` turns it off.
     /// :param interval: The least time between two calls, in milliseconds.
     #[pyo3(signature = (*, wake = None, interval = None))]
     fn watch<'py>(
