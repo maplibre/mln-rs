@@ -275,6 +275,11 @@ pub(crate) fn remove<T: CObject>(handle: u64) -> Result<Arc<T::Entry>, Error> {
     T::table().remove(handle)
 }
 
+/// Retires `handle` and returns the object it named.
+pub(crate) fn take<T: CObject>(handle: u64) -> Result<T, Error> {
+    remove::<T>(handle).map(|entry| T::object(&entry))
+}
+
 fn hex(handle: u64) -> String {
     let mut text = String::new();
     let _ = write!(text, "{handle:#x}");

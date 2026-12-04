@@ -36,7 +36,7 @@ pub enum CacheDatabaseOperation {
     Reset = 4,
 }
 
-/// Options for `Runtime::create`.
+/// Options for [`Runtime::create`].
 #[ffi::options]
 #[derive(Clone, Debug, Default)]
 pub struct RuntimeOptions {
@@ -56,6 +56,7 @@ pub struct RuntimeOptions {
 
 /// A runtime: maps, and the resource loading, cache, and offline regions that
 /// they share.
+#[ffi::object]
 #[derive(Clone)]
 pub struct Runtime(Arc<RuntimeInner>);
 
@@ -75,6 +76,7 @@ impl Drop for RuntimeInner {
     }
 }
 
+#[ffi::export]
 impl Runtime {
     /// Creates a runtime.
     ///
@@ -119,6 +121,7 @@ impl Runtime {
     /// - [`ErrorKind::InvalidState`] when the runtime was released.
     /// - [`ErrorKind::Unsupported`] without a cache database: in a browser, or
     ///   in a build without SQLite.
+    #[ffi(execution = operation)]
     pub fn run_cache_database_operation(&self, operation: CacheDatabaseOperation) -> Result<Completion<()>, Error> {
         self.0.runtime.run_cache_database_operation(operation)
     }

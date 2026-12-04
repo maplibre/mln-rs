@@ -910,6 +910,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::completion::tests::discard_warnings;
     use crate::diagnostic::tests::{diagnostic, message};
+    use crate::exports::runtime::mln_runtime_release;
     use crate::generated::types::{
         MLN_RENDER_TARGET_KIND_OFFSCREEN, MLN_STATUS_INVALID_ARGUMENT, mln_completion_result, mln_logical_size,
         mln_map, mln_map_snapshot, mln_offscreen_target, mln_render_target, mln_render_target_data, mln_runtime,
@@ -918,7 +919,6 @@ pub(crate) mod tests {
     use crate::map::tests::{create_map, options, release_map, view};
     use crate::map::{mln_map_dispose, mln_map_get_snapshot, mln_map_release, mln_map_set_style_json};
     use crate::render_target::mln_map_attach;
-    use crate::runtime::mln_runtime_release;
     use crate::runtime::tests::{Waiter, channel_completion, create, release};
     use crate::texture::mln_render_session_read_texture;
 

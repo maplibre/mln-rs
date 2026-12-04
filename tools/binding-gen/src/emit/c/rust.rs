@@ -25,7 +25,15 @@
 //!
 //! A returned object gets a new handle in its caller's null out handle, a
 //! returned record is written with `abi::write_sized`, and returned text to
-//! the caller's buffer with `buffer::write_text`. The exports name the
+//! the caller's buffer with `buffer::write_text`. A returned completion is
+//! the caller's `mln_completion`, checked through `PendingCompletion` after
+//! the parameters (optional for a command), accepted once the call succeeds,
+//! and given the result through `completion::forward`.
+//!
+//! A two-phase object's release retires the handle once the object's release
+//! succeeds, and its table entry lives until the completion runs. Its
+//! dispose retires the handle first, so the handle is gone even when the
+//! object's dispose fails. The exports name the
 //! header's types as tools/c-abi-gen generates them, and each item of the
 //! surface by its path, so rustc checks both.
 //!
@@ -38,7 +46,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use mln_ffi_model::naming::{last_word, singular, upper};
-use mln_ffi_model::schema::{Doc, Field, Function, Module, Param, Role, TypeDef, TypeKind, TypeRef};
+use mln_ffi_model::schema::{Doc, Execution, Field, Function, Module, Param, Role, TypeDef, TypeKind, TypeRef};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
@@ -354,32 +362,33 @@ impl Generator<'_> {
 
     fn export(&mut self, function: &Function) -> Result<TokenStream, String> {
         let signature = lower::signature(self.model, function)?;
-        let name = format_ident!("{}", names::function(function));
         let mut params = Vec::new();
         for member in &signature.params {
             let ident = format_ident!("{}", member.name);
             let ty = self.ctype(&member.ty);
             params.push(quote!(#ident: #ty));
         }
-        if matches!(function.role, Role::Release | Role::Dispose)
-            || matches!(function.result, Some(TypeRef::Completion(_)))
-        {
-            return Err(format!(
-                "`{}`: the C emitter doesn't generate two-phase teardown or completions yet",
-                function.id
-            ));
+        if let Some(TypeRef::Completion(Some(value))) = &function.result {
+            return Err(format!("`{}`: the C emitter doesn't generate a completion with a {value:?} yet", function.id));
         }
 
         let mut body = Vec::new();
         let (check, write) = self.output(function)?;
         body.extend(check);
+        if function.role == Role::Dispose {
+            body.extend(self.dispose(function)?);
+            return Ok(self.export_fn(function, &signature, &params, &body));
+        }
         let receiver = match (&function.owner, function.role) {
-            (Some(owner), Role::Method) => {
+            (Some(owner), Role::Method | Role::Release) => {
                 let def = self.model.ty(owner)?;
                 let ty = self.api(&def.rust);
                 let handles = self.krate_module("handles");
-                let receiver = format_ident!("{}", names::receiver(owner));
-                body.push(quote!(let #receiver = #handles::resolve::<#ty>(#receiver)?;));
+                let handle = format_ident!("{}", names::receiver(owner));
+                // A release retires the handle once the object agrees, so it
+                // keeps the handle's name for it.
+                let receiver = if function.role == Role::Release { format_ident!("object") } else { handle.clone() };
+                body.push(quote!(let #receiver = #handles::resolve::<#ty>(#handle)?;));
                 Some(receiver)
             }
             _ => None,
@@ -390,6 +399,10 @@ impl Generator<'_> {
             let binding = self.param(function, param)?;
             body.extend(binding.into_statements(&var));
             arguments.push(var);
+        }
+        let completes = matches!(function.result, Some(TypeRef::Completion(_)));
+        if completes {
+            body.push(self.pending_completion(function));
         }
         let callee = match (&function.owner, &receiver) {
             (_, Some(receiver)) => {
@@ -410,9 +423,26 @@ impl Generator<'_> {
                 body.push(quote!(let #result = #callee(#(#arguments),*)#question;));
                 body.push(write);
             }
+            None if completes => {
+                let started = format_ident!("{}", if function.role == Role::Release { "released" } else { "started" });
+                body.push(quote!(let #started = #callee(#(#arguments),*)#question;));
+                body.extend(self.forward(function, &started)?);
+            }
             None => body.push(quote!(#callee(#(#arguments),*)#question;)),
         }
+        Ok(self.export_fn(function, &signature, &params, &body))
+    }
 
+    /// The `extern "C"` function of `function`, with its C parameters,
+    /// `params`, whose `export!` body is `body`.
+    fn export_fn(
+        &mut self,
+        function: &Function,
+        signature: &lower::Signature,
+        params: &[TokenStream],
+        body: &[TokenStream],
+    ) -> TokenStream {
+        let name = format_ident!("{}", names::function(function));
         let pointers = signature.params.iter().filter(|member| matches!(member.ty, CType::Pointer { .. })).count();
         let safety = if pointers > 1 {
             "Each pointer is null or valid for the header's use of it."
@@ -421,7 +451,7 @@ impl Generator<'_> {
         };
         let doc = doc_attrs(&format!("{}\n\n# Safety\n\n{safety}", self.doc_text(&function.doc)));
         let status = self.c("mln_status");
-        Ok(quote! {
+        quote! {
             #doc
             #[unsafe(no_mangle)]
             pub(crate) unsafe extern "C" fn #name(#(#params),*) -> #status {
@@ -430,13 +460,72 @@ impl Generator<'_> {
                     Ok(())
                 })
             }
-        })
+        }
+    }
+
+    /// The check of a function's completion, `pending`, which runs after its
+    /// parameters' and before the call: a command's is optional.
+    fn pending_completion(&mut self, function: &Function) -> TokenStream {
+        let pending_type = self.krate("completion", "PendingCompletion");
+        let constructor = if function.execution == Execution::Command { quote!(optional) } else { quote!(new) };
+        let comment = self.comment("SAFETY: the caller's contract.");
+        quote! { #comment let pending = unsafe { #pending_type::#constructor(completion) }?; }
+    }
+
+    /// The statements that send the result of the work that `started`
+    /// stands for to the caller's completion. A release retires the handle
+    /// once it has started, and its table entry lives until the completion
+    /// runs.
+    fn forward(&mut self, function: &Function, started: &syn::Ident) -> Result<Vec<TokenStream>, String> {
+        let completion = self.krate_module("completion");
+        let generations = self.krate("completion", "Generations");
+        let error = self.error();
+        let sink = if function.execution == Execution::Command {
+            let pending_type = self.krate("completion", "PendingCompletion");
+            quote!(pending.map(#pending_type::accept))
+        } else {
+            quote!(Some(pending.accept()))
+        };
+        if function.role != Role::Release {
+            return Ok(vec![quote! {
+                #completion::forward(#started, #sink, |result| (result.map_err(#error::from), #generations::default()));
+            }]);
+        }
+        let Some(owner) = &function.owner else { return Err(format!("`{}`: a release has no owner", function.id)) };
+        let ty = self.api(&self.model.ty(owner)?.rust);
+        let handles = self.krate_module("handles");
+        let handle = format_ident!("{}", names::receiver(owner));
+        let race = self.comment("A dispose on another thread may have retired the handle since.");
+        let lives = self.comment("The entry lives until the completion runs.");
+        Ok(vec![quote! {
+            #race
+            let entry = #handles::remove::<#ty>(#handle).ok();
+            #completion::forward(#started, #sink, move |result| {
+                #lives
+                drop(entry);
+                (result.map_err(#error::from), #generations::default())
+            });
+        }])
+    }
+
+    /// The body of a two-phase object's dispose, which retires the handle
+    /// whether or not the object's dispose succeeds.
+    fn dispose(&mut self, function: &Function) -> Result<Vec<TokenStream>, String> {
+        let Some(owner) = &function.owner else { return Err(format!("`{}`: a dispose has no owner", function.id)) };
+        let ty = self.api(&self.model.ty(owner)?.rust);
+        let handles = self.krate_module("handles");
+        let handle = format_ident!("{}", names::receiver(owner));
+        let method = format_ident!("{}", function.name);
+        Ok(vec![quote!(#handles::take::<#ty>(#handle)?.#method()?;)])
     }
 
     /// The checks of a function's output pointers, which run first, and the
     /// variable of its result with the statement that writes it.
     fn output(&mut self, function: &Function) -> Result<Output, String> {
-        let Some(result) = &function.result else { return Ok((Vec::new(), None)) };
+        // A completion is checked with the parameters, as it comes after them.
+        let Some(result) = function.result.as_ref().filter(|result| !matches!(result, TypeRef::Completion(_))) else {
+            return Ok((Vec::new(), None));
+        };
         let contract = "SAFETY: the caller's contract.";
         match result {
             TypeRef::Ref(id) => {

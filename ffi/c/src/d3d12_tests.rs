@@ -37,6 +37,7 @@ use crate::acquired_frame::{
     mln_render_session_acquire_frame,
 };
 use crate::exports::registry::mln_registry_release;
+use crate::exports::runtime::mln_runtime_create;
 use crate::generated::types::{
     MLN_D3D12_COMPOSITION_KIND_SWAP_CHAIN_PANEL, MLN_D3D12_COMPOSITION_KIND_VISUAL,
     MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH24_STENCIL8, MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH32_FLOAT_STENCIL8,
@@ -74,7 +75,6 @@ use crate::render_session::tests::{
     attach_options, demand, offscreen_target, read_pixel, release_session, sized, wait_for_result,
 };
 use crate::render_target::mln_map_attach;
-use crate::runtime::mln_runtime_create;
 use crate::runtime::tests::{Waiter, create, release};
 use crate::style::mln_map_add_style_layer_json;
 

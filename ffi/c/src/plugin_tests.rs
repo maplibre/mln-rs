@@ -8,6 +8,7 @@ use parking_lot::Mutex;
 
 use crate::delivery::{mln_delivery_queue_create, mln_delivery_queue_dispatch, mln_delivery_queue_release};
 use crate::exports::registry::mln_registry_release;
+use crate::exports::runtime::mln_runtime_create;
 use crate::generated::types::{
     MLN_FRAME_DEMAND_FORCE, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, MLN_PLUGIN_ATTRIBUTE_FLOAT2, MLN_PLUGIN_ATTRIBUTE_FLOAT4,
     MLN_PLUGIN_ATTRIBUTE_SHORT2, MLN_PLUGIN_BLOCK_MEMBER_FLOAT, MLN_PLUGIN_BLOCK_MEMBER_MAT4,
@@ -108,7 +109,6 @@ use crate::render_session::tests::{
     attach_options, demand, offscreen_target, read_pixel, release_session, wait_for_result,
 };
 use crate::render_target::mln_map_attach;
-use crate::runtime::mln_runtime_create;
 use crate::runtime::tests::{Waiter, channel_completion, release as release_runtime};
 use crate::style::mln_map_remove_style_layer;
 

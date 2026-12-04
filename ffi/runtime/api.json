@@ -334,7 +334,7 @@
       "module": "runtime",
       "rust": "runtime::RuntimeOptions",
       "doc": {
-        "summary": "Options for `Runtime::create`."
+        "summary": "Options for [[runtime.create]]."
       },
       "kind": "options",
       "fields": [
@@ -371,6 +371,16 @@
           }
         }
       ]
+    },
+    {
+      "id": "runtime",
+      "module": "runtime",
+      "rust": "runtime::Runtime",
+      "doc": {
+        "summary": "A runtime: maps, and the resource loading, cache, and offline regions that they share."
+      },
+      "kind": "object",
+      "phases": "two"
     },
     {
       "id": "canonical_tile_id",
@@ -834,6 +844,121 @@
       "doc": {
         "summary": "Selects the severities that the library logs on a background thread.",
         "body": "The library logs other severities on the thread that logged them. `mask`\napplies to every runtime in the process."
+      }
+    },
+    {
+      "id": "runtime.create",
+      "name": "create",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::create",
+      "role": "constructor",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "runtime_options"
+          }
+        }
+      ],
+      "result": {
+        "ref": "runtime"
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the cache database file that `options` names can't be opened or created."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "in a browser for a cache path: the browser caches the runtime's requests."
+        }
+      ],
+      "doc": {
+        "summary": "Creates a runtime.",
+        "body": "A runtime holds maps and the resource loading, cache, and offline\nregions that they share.\n\nIn a browser, the library runs on the thread that loaded its module and\nnever blocks it: commands, render sessions, completions, wakes and\ncallbacks all run on that thread, in tasks of the library's own after\nthe call that started them returns. Wait for a completion with a\ncallback, or yield to the event loop; a blocking wait can't end. Load\nthe module on a dedicated Web Worker, so that the map's work doesn't\ndelay the page. On the page's thread it works too, but every frame and\nstyle parse runs there."
+      }
+    },
+    {
+      "id": "runtime.run_cache_database_operation",
+      "name": "run_cache_database_operation",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::run_cache_database_operation",
+      "role": "method",
+      "execution": "operation",
+      "params": [
+        {
+          "name": "operation",
+          "type": {
+            "ref": "cache_database_operation"
+          }
+        }
+      ],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "without a cache database: in a browser, or in a build without SQLite."
+        }
+      ],
+      "doc": {
+        "summary": "Runs a maintenance action on the runtime's cache database."
+      }
+    },
+    {
+      "id": "runtime.release",
+      "name": "release",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::release",
+      "role": "release",
+      "execution": "lifecycle",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime has maps that aren't released, or was released."
+        }
+      ],
+      "doc": {
+        "summary": "Releases a runtime.",
+        "body": "Release the runtime's maps first."
+      }
+    },
+    {
+      "id": "runtime.dispose",
+      "name": "dispose",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::dispose",
+      "role": "dispose",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        }
+      ],
+      "doc": {
+        "summary": "Releases a runtime in any state, without waiting.",
+        "body": "The runtime finishes its teardown after its maps are released."
       }
     },
     {

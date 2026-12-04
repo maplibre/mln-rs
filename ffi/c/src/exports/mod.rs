@@ -4,4 +4,5 @@
 
 pub(crate) mod logging;
 pub(crate) mod registry;
+pub(crate) mod runtime;
 pub(crate) mod style_expression;

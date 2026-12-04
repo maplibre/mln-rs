@@ -211,12 +211,12 @@ pub(crate) unsafe extern "C" fn mln_runtime_create_map(
             // The runtime's events find the map's handle once this lock goes,
             // including the events of its creation.
             let mut handles = runtime.maps.lock();
-            let (map, created) = runtime.runtime.create_map(options)?;
+            let (map, created) = runtime.runtime.inner().create_map(options)?;
             let id = map.id();
             let handle = MAPS.insert(Arc::new(MapObject {
                 map,
                 handles: Arc::clone(&runtime.maps),
-                keep_alive: Arc::clone(&runtime.keep_alive),
+                keep_alive: Arc::clone(runtime.runtime.registry().keep_alive()),
                 scale_factor,
             }))?;
             handles.insert(id, handle);

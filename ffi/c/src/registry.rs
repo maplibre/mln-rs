@@ -161,11 +161,12 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_build(
 mod tests {
     use super::*;
     use crate::exports::registry::mln_registry_release;
+    use crate::exports::runtime::mln_runtime_create;
     use crate::generated::types::{
         MLN_STATUS_ALREADY_EXISTS, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK,
         mln_buffer_view, mln_runtime, mln_runtime_options,
     };
-    use crate::runtime::{mln_runtime_create, tests as runtime_tests};
+    use crate::runtime::tests as runtime_tests;
 
     const NO_DIAG: *mut mln_diagnostic = core::ptr::null_mut();
 

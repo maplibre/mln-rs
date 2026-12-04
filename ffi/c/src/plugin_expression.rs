@@ -656,6 +656,7 @@ mod tests {
 
     use super::*;
     use crate::exports::registry::mln_registry_release;
+    use crate::exports::runtime::{mln_runtime_create, mln_runtime_release};
     use crate::exports::style_expression::{
         mln_style_expression_create, mln_style_expression_evaluate, mln_style_expression_release,
     };
@@ -671,7 +672,6 @@ mod tests {
         mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
         mln_registry_builder_release,
     };
-    use crate::runtime::{mln_runtime_create, mln_runtime_release};
 
     fn view(text: &str) -> mln_buffer_view {
         mln_buffer_view { data: text.as_ptr().cast(), size: text.len() }
