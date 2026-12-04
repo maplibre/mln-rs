@@ -31,14 +31,15 @@ geo-types.workspace = true
 geojson.workspace = true
 serde_json.workspace = true
 # The built-in registrations and bundled layer plugins of the default
-# registry.
+# registry, and the tile cutting of custom sources' GeoJSON.
 mln_builtins.workspace = true
 mln_location_puck.workspace = true
 # The registries, the network status, resource kinds, the parse and log
 # threads and their panic catching, and Android's platform services.
 mln_engine.workspace = true
 mln_style.workspace = true
-# The HTTP headers that the library manages, which a header rule can't set.
+# The HTTP headers that the library manages, which a header rule can't set,
+# and the feature state and GeoJSON source options that callers pass.
 mln_runtime.workspace = true
 parking_lot.workspace = true
 # The log bridge: the library's events, and wgpu's and naga's `log` records.

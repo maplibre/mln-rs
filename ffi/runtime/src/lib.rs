@@ -11,6 +11,11 @@
 //! - `style_expression`: style expressions parsed and evaluated without a
 //!   map;
 //! - `geometry`: the GeoJSON geometries that callers pass as text;
+//! - `query`: the filters of feature queries;
+//! - `map`: a map's fallback font faces and the state of its features;
+//! - `geojson_source`: the cluster properties of a GeoJSON source;
+//! - `custom_source`: the options of custom sources, whose tiles a host
+//!   supplies, and the GeoJSON it answers a tile with;
 //! - `offline`: the checks on an offline region's definition;
 //! - the process-wide services: what happens at process exit
 //!   (`process_exit`), the thread that parses for callers that wait
@@ -26,9 +31,12 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
 
+pub mod custom_source;
+pub mod geojson_source;
 pub mod geometry;
 pub mod gesture;
 pub mod logging;
+pub mod map;
 pub mod network;
 pub mod offline;
 pub mod parse_thread;
@@ -36,11 +44,17 @@ pub mod parse_thread;
 pub mod platform;
 #[cfg_attr(not(target_family = "wasm"), expect(unsafe_code, reason = "registers an atexit handler"))]
 pub mod process_exit;
+pub mod query;
 pub mod registry;
 pub mod style_expression;
 pub mod url_rules;
 
 use mln_style::error::Error;
+
+/// The `tracing` targets of this crate's events.
+mod log_target {
+    pub(crate) const GENERAL: &str = "mln_ffi_runtime::general";
+}
 
 /// The failure of a call that a panic with `message` stopped.
 #[must_use]

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use ::mln_engine::map::{MapMode, MapSnapshot, TerrainOptions, TerrainSkirtLength};
-use ::mln_runtime::{Applied, EventMask, FeatureState, FeatureStateSelector, MapOptions};
+use ::mln_runtime::{Applied, EventMask, FeatureStateSelector, MapOptions};
 use mln_style::feature::{Identifier, Value};
 use mln_style::geo::LatLngBounds;
 use mln_style::size::Size;
@@ -26,7 +26,7 @@ use crate::generated::types::{
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::runtime::{self, MapHandles};
-use crate::{abi, buffer, events, geo, parse_thread, projection};
+use crate::{abi, buffer, events, geo, projection};
 
 pub(crate) struct MapObject {
     pub(crate) map: ::mln_runtime::Map,
@@ -163,12 +163,8 @@ unsafe fn map_options(options: *const mln_map_options) -> Result<(MapOptions, f6
         None
     } else {
         // Checked here, so that the call fails rather than the map's
-        // creation, and on the parse thread, which has the stack for it.
-        let json = faces.to_owned();
-        let parsed = parse_thread::run(move || mln_style::parse_fallback_font_faces(&json).map(drop))?;
-        parsed.map_err(|error| {
-            Error::invalid_argument(format!("mln_map_options.fallback_font_faces is invalid: {}", error.message))
-        })?;
+        // creation.
+        mln_ffi_runtime::map::check_fallback_font_faces(faces, "mln_map_options.fallback_font_faces")?;
         Some(faces.to_owned())
     };
     let options = MapOptions {
@@ -622,22 +618,6 @@ unsafe fn selector(selector: *const mln_feature_state_selector) -> Result<Featur
     })
 }
 
-/// The state that the JSON object `json` holds, parsed on the parse thread.
-fn feature_state(json: &str) -> Result<FeatureState, Error> {
-    if json.is_empty() {
-        return Err(Error::invalid_argument("feature state must not be empty"));
-    }
-    let json = json.to_owned();
-    parse_thread::run(move || match serde_json::from_str(&json) {
-        Ok(serde_json::Value::Object(members)) => Ok(members
-            .iter()
-            .map(|(key, member)| (key.clone(), mln_style::conversion::json_to_value(member)))
-            .collect()),
-        Ok(_) => Err(Error::invalid_argument("feature state must be a JSON object")),
-        Err(error) => Err(Error::invalid_argument(format!("feature state isn't valid JSON: {error}"))),
-    })?
-}
-
 /// `mln_map_set_feature_state()`.
 ///
 /// # Safety
@@ -655,7 +635,7 @@ pub(crate) unsafe extern "C" fn mln_map_set_feature_state(
         // SAFETY: the caller's contract.
         let selector = unsafe { self::selector(selector) }?;
         // SAFETY: the caller's contract.
-        let state = feature_state(unsafe { buffer::text(state, "feature state") }?)?;
+        let state = mln_ffi_runtime::map::feature_state(unsafe { buffer::text(state, "feature state") }?)?;
         // SAFETY: the caller's contract.
         unsafe { command(map, completion, |map| map.set_feature_state(&selector, state)) }
     })

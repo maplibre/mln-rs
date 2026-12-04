@@ -46,7 +46,7 @@ use crate::generated::types::{
     mln_style_transition_options, mln_style_vector_tile_encoding, mln_unit_bezier,
 };
 use crate::map::{self, command, query};
-use crate::{abi, buffer, geo, parse_thread};
+use crate::{abi, buffer, geo};
 
 // MARK: - Inputs
 
@@ -317,23 +317,6 @@ unsafe fn style_image(
     Ok(image)
 }
 
-/// A whole zoom level from 0 to `maximum`.
-pub(crate) fn whole_zoom(zoom: f64, maximum: u8, name: &str) -> Result<u8, Error> {
-    if zoom.is_finite() && (0.0..=f64::from(maximum)).contains(&zoom) && zoom.fract() == 0.0 {
-        Ok(zoom as u8)
-    } else {
-        Err(Error::invalid_argument(format!("{name} must be an integer within [0, {maximum}]")))
-    }
-}
-
-pub(crate) fn tolerance(tolerance: f64) -> Result<f64, Error> {
-    if tolerance.is_finite() && tolerance >= 0.0 {
-        Ok(tolerance)
-    } else {
-        Err(Error::invalid_argument("tolerance must be finite and non-negative"))
-    }
-}
-
 /// A zoom level as a whole number, which saturates at the largest `u8`, so
 /// that the runtime reports a level past its limit.
 fn whole_zoom_level(zoom: f64, name: &str) -> Result<u8, Error> {
@@ -393,9 +376,8 @@ unsafe fn geojson_options(
     if !properties.is_empty() {
         result.cluster_properties = Some(properties.to_owned());
         // The header rejects malformed cluster properties from the call
-        // itself, so they parse here first, on the parse thread.
-        let (checked, functions) = (result.clone(), Arc::clone(functions));
-        parse_thread::run(move || checked.check_cluster_properties(&functions))??;
+        // itself, so they parse here first.
+        mln_ffi_runtime::geojson_source::check_cluster_properties(&result, functions)?;
     }
     Ok(result)
 }

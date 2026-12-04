@@ -20,7 +20,7 @@ use crate::generated::types::{
     mln_render_session, mln_rendered_feature, mln_rendered_feature_query_options, mln_rendered_query_geometry,
     mln_screen_point, mln_source_feature, mln_source_feature_query_options, mln_status,
 };
-use crate::{buffer, parse_thread, render_session};
+use crate::{buffer, render_session};
 
 fn point(point: mln_screen_point) -> ScreenCoordinate {
     ScreenCoordinate::new(point.x, point.y)
@@ -88,8 +88,8 @@ unsafe fn texts(views: *const mln_buffer_view, count: usize, name: &str) -> Resu
         .collect()
 }
 
-/// The filter that a caller's JSON names, parsed against `functions` on the
-/// parse thread, or none for an empty view.
+/// The filter that a caller's JSON names, parsed against `functions`, or
+/// none for an empty view.
 ///
 /// # Safety
 ///
@@ -97,18 +97,7 @@ unsafe fn texts(views: *const mln_buffer_view, count: usize, name: &str) -> Resu
 unsafe fn filter(view: mln_buffer_view, functions: &Arc<Functions>) -> Result<Option<Filter>, Error> {
     // SAFETY: the caller's contract.
     let json = unsafe { buffer::text(view, "query filter") }?;
-    if json.is_empty() {
-        return Ok(None);
-    }
-    let (json, functions) = (json.to_owned(), Arc::clone(functions));
-    parse_thread::run(move || {
-        let document: serde_json::Value = serde_json::from_str(&json)
-            .map_err(|error| Error::invalid_argument(format!("query filter is not valid JSON: {error}")))?;
-        let mut error = mln_style::conversion::Error::default();
-        mln_style::filter::convert_filter(&mln_style::conversion::Convertible::from(&document), &functions, &mut error)
-            .map(Some)
-            .ok_or_else(|| Error::invalid_argument(format!("query filter is invalid: {}", error.message)))
-    })?
+    Ok(mln_ffi_runtime::query::filter(json, functions)?)
 }
 
 /// The options that `options` names, its filter parsed against `functions`.

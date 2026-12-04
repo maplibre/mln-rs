@@ -89,7 +89,7 @@ mod web;
 #[cfg(windows)]
 mod wgl_tests;
 
-pub(crate) use mln_ffi_runtime::{parse_thread, process_exit};
+pub(crate) use mln_ffi_runtime::process_exit;
 
 /// Extracted engine [`mln_engine::Registry`] paired with the C registry
 /// entry's keep-alive ownership (such as registered plugin source callbacks).
