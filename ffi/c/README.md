@@ -66,7 +66,12 @@ evaluation API of `plugin_expression.h`), and C's own primitives, which every
 generated header uses: `mln_status`, whose values `mln_ffi_model::c::Status`
 lists, `mln_diagnostic`, `mln_buffer_view`, `MLN_HANDLE_NULL`, completions,
 delivery queues, `mln_wake`, `binding_support.h`, the web glue, Android's
-`mln_android_init`, and the inline helpers.
+`mln_android_init`, and the inline helpers. So do functions that the model has
+no form for because they are bound to a thread or outlive a handle's release: a
+function that returns `MLN_STATUS_WRONG_THREAD`, which no error kind of the
+surface maps to, and one that a handle accepts while its release is pending,
+such as `mln_render_session_service_driver_work()`, as a generated release
+retires the handle at once.
 
 ## API guidelines
 

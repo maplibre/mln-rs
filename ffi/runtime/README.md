@@ -198,6 +198,9 @@ own terms:
   list that the library lends of sized records carries its stride, which a newer
   library's larger records make greater than the caller's size of them: a
   record's list field adds `<stem>_size`, and a completion's value `value_size`.
+  A record's list of sized records that the caller gives carries its stride the
+  same way, and the library reads each item at it, up to the size the item
+  declares.
 - `#[ffi(capacity = CONSTANT)]` on a `Vec` field holds at most that many items
   inside the struct, as C's `T name[CAPACITY]` and its count, so the list lends
   no memory. The surface keeps the list within the capacity, a constant from 1
@@ -271,6 +274,10 @@ A callback is delivered in one of two ways:
   or adds the items of a list of records to `out_response` with
   `mln_<callback>_response_push`. C and Zig flatten the rules' fields into the
   registration, whose callback a host leaves null to give the rules instead.
+  Only a synchronous callback names rules: a callback that answers a question
+  with a value, such as a request's rewritten URL, is synchronous, so that a
+  table of rules can stand in for it, rather than an asynchronous callback with
+  rules beside it.
 
 A callback trait has one method, which every binding's streams, rule tables and
 C registrations assume. What would need a second method takes another form: a
