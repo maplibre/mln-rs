@@ -695,8 +695,9 @@ fn strides(api: &mut Api) {
         .map(|def| def.id.clone())
         .collect();
     for def in &mut api.types {
-        let (TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } | TypeKind::Registration { fields, .. }) =
-            &mut def.kind
+        let (TypeKind::Record { fields, .. }
+        | TypeKind::Options { fields, .. }
+        | TypeKind::Registration { fields, .. }) = &mut def.kind
         else {
             continue;
         };

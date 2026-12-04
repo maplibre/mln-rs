@@ -180,7 +180,13 @@ impl<T> HandleTable<T> {
             drop(table);
             return Err(Error::failed(format!("the {} handle table is full", self.kind.name())));
         }
-        table.slots.push(Slot { generation: 1, object: Some(object), lent: Vec::new(), thread: None, releasing: false });
+        table.slots.push(Slot {
+            generation: 1,
+            object: Some(object),
+            lent: Vec::new(),
+            thread: None,
+            releasing: false,
+        });
         Ok(encode(self.kind, index, 1))
     }
 

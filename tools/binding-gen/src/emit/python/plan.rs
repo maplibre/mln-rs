@@ -541,13 +541,11 @@ impl<'a> Plan<'a> {
                         Ok(())
                     }
                     TypeKind::Flags { of: None, .. } | TypeKind::Object { .. } | TypeKind::Enum { .. } => Ok(()),
-                    TypeKind::Registration { .. } | TypeKind::Callback { .. } => {
-                        Err(format!(
-                            "`{}`: the Python emitter generates no form for a value of the {} kind yet",
-                            def.id,
-                            kind_name(&def.kind)
-                        ))
-                    }
+                    TypeKind::Registration { .. } | TypeKind::Callback { .. } => Err(format!(
+                        "`{}`: the Python emitter generates no form for a value of the {} kind yet",
+                        def.id,
+                        kind_name(&def.kind)
+                    )),
                 }
             }
             TypeRef::Prim(_)

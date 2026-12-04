@@ -137,11 +137,7 @@ unsafe extern "C" {
         d: *mut mln_diagnostic,
     ) -> mln_status;
     fn mln_host_work_service(work: mln_host_work, out_count: *mut u32, d: *mut mln_diagnostic) -> mln_status;
-    fn mln_host_work_get_service_count(
-        work: mln_host_work,
-        out_count: *mut u32,
-        d: *mut mln_diagnostic,
-    ) -> mln_status;
+    fn mln_host_work_get_service_count(work: mln_host_work, out_count: *mut u32, d: *mut mln_diagnostic) -> mln_status;
 }
 
 fn view(text: &str) -> mln_buffer_view {

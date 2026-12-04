@@ -856,7 +856,8 @@ impl TypeRef {
                 Self::Optional(inner) => &**inner,
                 ty => ty,
             };
-            matches!(object, Self::Ref(id) if matches!(kind(id), Some(TypeKind::Object { .. }))) || ty.holds_memory(kind)
+            matches!(object, Self::Ref(id) if matches!(kind(id), Some(TypeKind::Object { .. })))
+                || ty.holds_memory(kind)
         };
         match self {
             Self::String | Self::Json | Self::Bytes | Self::List(_) => true,

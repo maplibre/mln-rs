@@ -1400,8 +1400,7 @@ impl<'a> Generator<'a> {
                     } else {
                         "SAFETY: the caller's array."
                     });
-                    let item =
-                        self.bind(&item_var, item, None, &Source::Expr(quote!(item)), Member::NONE, name)?;
+                    let item = self.bind(&item_var, item, None, &Source::Expr(quote!(item)), Member::NONE, name)?;
                     let statements = item.into_statements(&item_var);
                     return Ok(Binding::bound(vec![quote! {
                         let #var = {

@@ -132,7 +132,10 @@ pub(crate) unsafe fn read_sized<T: Versioned>(pointer: *const T) -> Result<T, Er
 /// declares.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the generated exports of a caller's list of sized records call it, as the surface migrates")
+    expect(
+        dead_code,
+        reason = "the generated exports of a caller's list of sized records call it, as the surface migrates"
+    )
 )]
 pub(crate) unsafe fn read_strided<T: Versioned>(
     items: *const T,

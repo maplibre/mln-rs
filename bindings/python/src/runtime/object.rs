@@ -81,7 +81,9 @@ impl<T: Clone> Handle<T> {
                     "the {} belongs to the thread that first called one of its thread-bound methods",
                     self.what
                 );
-                return Err(PyErr::from_value(py.import("mln.errors")?.getattr("WrongThreadError")?.call1((message,))?));
+                return Err(PyErr::from_value(
+                    py.import("mln.errors")?.getattr("WrongThreadError")?.call1((message,))?,
+                ));
             }
         }
         Ok(object)

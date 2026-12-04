@@ -760,9 +760,13 @@ impl Generator<'_, '_> {
             let this = if function.shape == Shape::Method { quote!(&self,) } else { quote!() };
             // An object that takes calls after its release keeps its handle
             // for them until the release completes.
-            let taken_after = self.plan.index.api.functions.iter().any(|method| {
-                method.owner.as_ref() == Some(&owner.id) && method.after_release
-            });
+            let taken_after = self
+                .plan
+                .index
+                .api
+                .functions
+                .iter()
+                .any(|method| method.owner.as_ref() == Some(&owner.id) && method.after_release);
             let start = if function.model.role == Role::Release && taken_after {
                 settle = quote! {
                     let settled: PyResult<Py<PyAny>> = async { #settle }.await;

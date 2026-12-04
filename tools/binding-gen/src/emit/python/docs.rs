@@ -121,7 +121,8 @@ pub(crate) fn function(plan: &Plan<'_>, function: &PyFunction<'_>, width: usize)
         ));
     }
     if let Some(owner) = model.owner.as_deref().filter(|_| model.after_release) {
-        extra.push(format!("It takes the {} while its release is pending, until that release completes.", words(owner)));
+        extra
+            .push(format!("It takes the {} while its release is pending, until that release completes.", words(owner)));
     }
     if let Some(platforms) = &model.platforms {
         extra.push(format!(

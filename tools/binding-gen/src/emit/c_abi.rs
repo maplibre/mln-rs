@@ -607,7 +607,8 @@ pub(crate) fn receiver_lifetimes(model: &Model<'_>, function: &Function) -> Resu
     if !function.thread_bound && !function.after_release {
         return Ok(lines);
     }
-    let owner = function.owner.as_deref().ok_or_else(|| format!("`{}`: only a method takes its receiver", function.id))?;
+    let owner =
+        function.owner.as_deref().ok_or_else(|| format!("`{}`: only a method takes its receiver", function.id))?;
     let receiver = receiver(model.ty(owner)?)?;
     if function.thread_bound {
         lines.push(format!(
