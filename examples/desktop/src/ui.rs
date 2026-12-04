@@ -1,9 +1,10 @@
-// The controls over the map, in egui, after the web demo's
-// (examples/web/web/index.html and page.css): the style picker, zoom, a
-// compass, the sources' attributions, the renderer's backend, which a click
-// switches where there are two, and a panel with the gestures and the
-// renderer's status. `Controls::show` lays them out and
-// returns what the user asked of the map; the view (view.rs) carries it out.
+// The Lab controls over the map, in egui, matching the web Lab's chrome:
+// - top-left: style picker button + Lab drawer button
+// - left drawer: global debug overlays + grouped probe list + generic 7-widget
+//   control inspector + Nucleus-style manual verification checklist
+// - top-right: clean About & Gestures popover
+// - bottom-left: backend badge / switcher
+// - bottom-right: zoom, compass, attributions
 //
 // The WebGPU logo (assets/webgpu.svg) is W3C's, under CC BY 4.0, which the
 // about panel credits; the Metal logo (assets/metal.svg) is Apple's, from
@@ -15,80 +16,108 @@
 // and a trademark of Hewlett Packard Enterprise that the Khronos Group uses
 // under licence.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use egui::{
     Align2, Color32, CornerRadius, CursorIcon, Frame, Id, LayerId, Margin, Order, Rect, Response, RichText, Sense,
     Shadow, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 use mln_engine::geo::ScreenCoordinate;
+use mln_example_common::catalog::StyleEntry;
+use mln_example_common::lab::{
+    ActiveProbeSnapshot, ButtonStyle, Control, ControlKind, ControlValue, LabSnapshot, ProbeCategory,
+};
 
 use crate::backend::Kind;
-use crate::network::Network;
-use crate::styles::{Projection, Style};
 
-/// What the controls ask of the map.
-#[derive(Clone, Copy)]
+/// What the controls ask of the map or Lab.
+#[derive(Clone)]
 pub(crate) enum Action {
     ZoomIn,
     ZoomOut,
     /// Ease the bearing and pitch back to zero.
     ResetNorth,
-    /// Load the style at this index of `Shown::styles`.
+    /// Load the catalog style at this index of `Shown::styles`.
     PickStyle(usize),
-    /// Draw the map with this projection, in place of the style's own.
-    SetProjection(Projection),
-    /// Let drags and zooms on the globe turn the bearing with the planet.
-    SetFreeBearing(bool),
-    /// Load over this network.
-    SetNetwork(Network),
-    /// Keep nothing the map loads in the cache database, or keep it again.
-    SetCacheDisabled(bool),
-    /// Empty the cache database and what the renderer has loaded.
-    ResetCache,
+    /// Activate a Lab probe by ID, or `None` to return to free exploration.
+    SelectProbe(Option<String>),
+    /// Update one control of the active Lab probe.
+    SetProbeControl {
+        id: String,
+        value: ControlValue,
+    },
+    /// Toggle a global Lab overlay (`collision-boxes`, `tile-boundaries`, `tap-inspect`).
+    SetGlobalOverlay {
+        id: &'static str,
+        on: bool,
+    },
     /// Render with this backend from the next frame on.
     SetBackend(Kind),
 }
 
 /// What the controls show, as of this frame.
 pub(crate) struct Shown<'a> {
-    pub styles: &'a [Style],
-    pub style: &'a Style,
-    /// The loaded style's own name, for a style from a URL.
+    pub styles: &'a [StyleEntry],
+    pub style: &'a StyleEntry,
+    /// Whether the active style (catalog or probe-owned) uses a dark theme.
+    pub dark: bool,
+    /// The loaded style's own name, for a custom URL or probe style.
     pub style_name: &'a str,
     pub loading: bool,
     pub bearing: f64,
     pub pitch: f64,
     /// The sources' attributions, as HTML.
     pub attributions: &'a [String],
-    /// The projection the map draws with.
-    pub projection: Projection,
-    /// Whether drags and zooms on the globe turn the bearing.
-    pub free_bearing: bool,
-    pub network: Network,
-    /// Whether the cache database keeps nothing the map loads.
-    pub cache_disabled: bool,
     /// The backend the map renders with.
     pub backend: Kind,
     /// Lines about the renderer: its adapter, its frame time.
     pub status: &'a [String],
-    /// The box a box-zoom drag draws, corner to corner in the map's logical
-    /// pixels, which are egui's points.
+    /// The box a box-zoom drag draws, corner to corner in logical pixels.
     pub box_zoom: Option<[ScreenCoordinate; 2]>,
+    /// Current Lab snapshot (probes, active probe controls, global overlays).
+    pub lab: &'a LabSnapshot,
 }
 
-/// The controls' own state: which panels are open.
+/// The controls' own UI state.
 #[derive(Default)]
 pub(crate) struct Controls {
     styles_open: bool,
     about_open: bool,
+    pub(crate) lab_open: bool,
+    /// When true, show the probe catalog list even while a probe is active.
+    browsing_probes: bool,
+    /// Per-probe local text buffers for [`ControlKind::Text`] inputs.
+    text_buffers: BTreeMap<String, String>,
+    /// Checked items in each probe's verification checklist: `(probe_id, index)`.
+    checked_items: BTreeSet<(String, usize)>,
+}
+
+impl Controls {
+    pub(crate) fn open_lab(&mut self) {
+        self.lab_open = true;
+        self.browsing_probes = false;
+        self.styles_open = false;
+        self.about_open = false;
+    }
+
+    pub(crate) fn toggle_lab(&mut self) {
+        self.lab_open = !self.lab_open;
+        if self.lab_open {
+            self.styles_open = false;
+            self.about_open = false;
+        }
+    }
 }
 
 const GAP: f32 = 10.0;
 const BUTTON: f32 = 32.0;
 const PANEL_WIDTH: f32 = 300.0;
+const LAB_WIDTH: f32 = 332.0;
 
 /// The web demo's colour tokens (page.css), light or dark.
 struct Palette {
     surface: Color32,
+    surface_alt: Color32,
     ink: Color32,
     muted: Color32,
     line: Color32,
@@ -104,6 +133,7 @@ impl Palette {
         if dark {
             Palette {
                 surface: hex("#222a33"),
+                surface_alt: hex("#1b222a"),
                 ink: hex("#e6eaee"),
                 muted: hex("#9ba6b1"),
                 line: Color32::from_white_alpha(36),
@@ -115,6 +145,7 @@ impl Palette {
         } else {
             Palette {
                 surface: hex("#ffffff"),
+                surface_alt: hex("#f4f6f8"),
                 ink: hex("#1d2733"),
                 muted: hex("#5d6874"),
                 line: Color32::from_rgba_unmultiplied(29, 39, 51, 36),
@@ -131,7 +162,6 @@ impl Palette {
         visuals.override_text_color = Some(self.ink);
         visuals.hyperlink_color = self.accent;
         visuals.selection.bg_fill = self.accent;
-        // The network's menu.
         visuals.window_fill = self.surface;
         visuals.window_stroke = Stroke::new(1.0, self.line);
         visuals.widgets.hovered.weak_bg_fill = self.hover;
@@ -140,7 +170,6 @@ impl Palette {
         ctx.set_visuals(visuals);
     }
 
-    /// A control's frame: the buttons and the style button.
     fn control(&self) -> Frame {
         Frame::new()
             .fill(self.surface)
@@ -149,18 +178,16 @@ impl Palette {
             .shadow(Shadow { offset: [0, 1], blur: 3, spread: 0, color: self.shadow })
     }
 
-    /// A panel's frame: the style list and the about panel.
     fn panel(&self) -> Frame {
         Frame::new()
             .fill(self.surface)
             .stroke(Stroke::new(1.0, self.line))
             .corner_radius(CornerRadius::same(8))
             .shadow(Shadow { offset: [0, 6], blur: 24, spread: 0, color: self.shadow })
-            .inner_margin(Margin::same(6))
+            .inner_margin(Margin::same(8))
     }
 }
 
-/// The box a box-zoom drag draws, under the controls.
 fn box_zoom(ctx: &egui::Context, palette: &Palette, [a, b]: [ScreenCoordinate; 2]) {
     let rect = Rect::from_two_pos(pos2(a.x as f32, a.y as f32), pos2(b.x as f32, b.y as f32));
     let painter = ctx.layer_painter(LayerId::new(Order::Background, Id::unique("box zoom")));
@@ -168,12 +195,10 @@ fn box_zoom(ctx: &egui::Context, palette: &Palette, [a, b]: [ScreenCoordinate; 2
     painter.rect(rect, CornerRadius::ZERO, fill, Stroke::new(1.0, palette.accent), StrokeKind::Inside);
 }
 
-/// A layer over the map, at a corner of the window.
 fn layer(id: &str, anchor: Align2, offset: Vec2) -> egui::Area {
     egui::Area::new(Id::unique(id)).anchor(anchor, offset).order(Order::Foreground).constrain(true)
 }
 
-/// A square button with a painted icon.
 fn icon_button(
     ui: &mut Ui,
     palette: &Palette,
@@ -189,27 +214,38 @@ fn icon_button(
 }
 
 impl Controls {
-    /// Lays the controls out over the map for one frame; returns what the
-    /// user asked of the map.
+    /// Lays the controls out over the map for one frame; returns what the user
+    /// asked of the map or Lab.
     pub(crate) fn show(&mut self, ctx: &egui::Context, shown: &Shown<'_>) -> Vec<Action> {
-        let palette = Palette::new(shown.style.dark);
-        palette.apply(ctx, shown.style.dark);
+        let palette = Palette::new(shown.dark);
+        palette.apply(ctx, shown.dark);
         let mut actions = Vec::new();
 
-        // A press on the map, or Escape, closes the panels, as a popover's do.
+        // Popovers close when pressing the map; the Lab drawer stays open so
+        // users can pan, tilt, and tap the map while interacting with probes.
         let pressed_map = ctx.input(|i| i.pointer.any_pressed()) && !ctx.is_pointer_over_egui();
-        if pressed_map || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if pressed_map {
             self.styles_open = false;
             self.about_open = false;
         }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if self.styles_open || self.about_open {
+                self.styles_open = false;
+                self.about_open = false;
+            } else {
+                self.lab_open = false;
+            }
+        }
 
-        self.style_button(ctx, &palette, shown);
+        self.top_left_bar(ctx, &palette, shown);
         if self.styles_open {
             self.style_list(ctx, &palette, shown, &mut actions);
+        } else if self.lab_open {
+            self.lab_drawer(ctx, &palette, shown, &mut actions);
         }
         self.about_button(ctx, &palette);
         if self.about_open {
-            about_panel(ctx, &palette, shown, &mut actions);
+            about_panel(ctx, &palette, shown);
         }
         camera_controls(ctx, &palette, shown, &mut actions);
         backend_label(ctx, &palette, shown.backend, &mut actions);
@@ -220,44 +256,93 @@ impl Controls {
         actions
     }
 
-    fn style_button(&mut self, ctx: &egui::Context, palette: &Palette, shown: &Shown<'_>) {
-        let response = layer("style-button", Align2::LEFT_TOP, vec2(GAP, GAP)).show(ctx, |ui| {
-            palette
-                .control()
-                .inner_margin(Margin::symmetric(10, 6))
-                .show(ui, |ui| {
-                    ui.set_min_width(132.0);
-                    ui.horizontal(|ui| {
+    fn top_left_bar(&mut self, ctx: &egui::Context, palette: &Palette, shown: &Shown<'_>) {
+        layer("top-left-bar", Align2::LEFT_TOP, vec2(GAP, GAP)).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+
+                // Style picker button
+                let style_resp = palette
+                    .control()
+                    .inner_margin(Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        ui.set_min_width(124.0);
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                let name = style_name(shown.style, shown.style_name, shown.lab.active.as_ref());
+                                ui.label(RichText::new(name).size(14.0).strong());
+                                let detail = if shown.loading {
+                                    "Loading…"
+                                } else if shown.lab.active.as_ref().is_some_and(|p| p.owns_style) {
+                                    "Lab probe style"
+                                } else if shown.style.provider == name {
+                                    ""
+                                } else {
+                                    shown.style.provider.as_str()
+                                };
+                                if !detail.is_empty() {
+                                    ui.label(RichText::new(detail).size(12.0).color(palette.muted));
+                                }
+                            });
+                            let (chevron, _) = ui.allocate_exact_size(vec2(16.0, 30.0), Sense::hover());
+                            let c = chevron.right_center() - vec2(6.0, 0.0);
+                            ui.painter().add(Shape::line(
+                                vec![c + vec2(-4.0, -2.0), c + vec2(0.0, 2.0), c + vec2(4.0, -2.0)],
+                                Stroke::new(1.6, palette.muted),
+                            ));
+                        });
+                    })
+                    .response
+                    .interact(Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                if style_resp.clicked() {
+                    self.styles_open = !self.styles_open;
+                    self.about_open = false;
+                }
+
+                // Lab drawer toggle button
+                let active_probe = shown.lab.active.as_ref();
+                let overlays_on = shown.lab.overlays.collision_boxes
+                    || shown.lab.overlays.tile_boundaries
+                    || shown.lab.overlays.tap_inspect;
+                let has_active = active_probe.is_some() || overlays_on;
+                let stroke = if self.lab_open || has_active {
+                    Stroke::new(1.5, palette.accent)
+                } else {
+                    Stroke::new(1.0, palette.line)
+                };
+                let lab_resp = palette
+                    .control()
+                    .stroke(stroke)
+                    .inner_margin(Margin::symmetric(12, 6))
+                    .show(ui, |ui| {
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            let name = style_name(shown.style, shown.style_name);
-                            ui.label(RichText::new(name).size(14.0).strong());
-                            let detail = if shown.loading {
-                                "Loading…"
-                            } else if shown.style.provider == name {
-                                ""
+                            let title = active_probe.map_or("Lab", |probe| probe.title.as_str());
+                            ui.label(RichText::new(title).size(14.0).strong().color(if has_active {
+                                palette.accent
                             } else {
-                                shown.style.provider.as_str()
+                                palette.ink
+                            }));
+                            let sub = if active_probe.is_some() {
+                                "Active probe · L"
+                            } else if overlays_on {
+                                "Overlays on · L"
+                            } else {
+                                "Probes & tools · L"
                             };
-                            if !detail.is_empty() {
-                                ui.label(RichText::new(detail).size(12.0).color(palette.muted));
-                            }
+                            ui.label(RichText::new(sub).size(12.0).color(palette.muted));
                         });
-                        let (chevron, _) = ui.allocate_exact_size(vec2(16.0, 30.0), Sense::hover());
-                        let c = chevron.right_center() - vec2(6.0, 0.0);
-                        ui.painter().add(Shape::line(
-                            vec![c + vec2(-4.0, -2.0), c + vec2(0.0, 2.0), c + vec2(4.0, -2.0)],
-                            Stroke::new(1.6, palette.muted),
-                        ));
-                    });
-                })
-                .response
-                .interact(Sense::click())
+                    })
+                    .response
+                    .interact(Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                if lab_resp.clicked() {
+                    self.toggle_lab();
+                }
+            });
         });
-        if response.inner.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-            self.styles_open = !self.styles_open;
-            self.about_open = false;
-        }
     }
 
     fn style_list(&mut self, ctx: &egui::Context, palette: &Palette, shown: &Shown<'_>, actions: &mut Vec<Action>) {
@@ -265,8 +350,7 @@ impl Controls {
         layer("styles", Align2::LEFT_TOP, vec2(GAP, GAP + 52.0)).show(ctx, |ui| {
             palette.panel().show(ui, |ui| {
                 ui.set_width(PANEL_WIDTH - 40.0);
-                // Group styles by provider, collecting single-style providers under "Other".
-                let mut groups: Vec<(&str, Vec<(usize, &Style)>)> = Vec::new();
+                let mut groups: Vec<(&str, Vec<(usize, &StyleEntry)>)> = Vec::new();
                 for (index, style) in shown.styles.iter().enumerate() {
                     let count = shown.styles.iter().filter(|other| other.provider == style.provider).count();
                     let heading = if count > 1 { style.provider.as_str() } else { "Other" };
@@ -289,9 +373,7 @@ impl Controls {
                             let show_provider = *heading == "Other" && style.provider != style.name;
                             if style_row(ui, palette, style, show_provider, style == shown.style).clicked() {
                                 self.styles_open = false;
-                                if style != shown.style {
-                                    actions.push(Action::PickStyle(index));
-                                }
+                                actions.push(Action::PickStyle(index));
                             }
                         }
                     }
@@ -305,10 +387,274 @@ impl Controls {
         });
     }
 
+    fn lab_drawer(&mut self, ctx: &egui::Context, palette: &Palette, shown: &Shown<'_>, actions: &mut Vec<Action>) {
+        let max_height = (ctx.content_rect().height() - 120.0).max(200.0);
+        layer("lab-drawer", Align2::LEFT_TOP, vec2(GAP, GAP + 52.0)).show(ctx, |ui| {
+            palette.panel().inner_margin(Margin::same(12)).show(ui, |ui| {
+                ui.set_width(LAB_WIDTH);
+
+                // Global overlays strip
+                ui.label(RichText::new("GLOBAL OVERLAYS").size(10.5).strong().color(palette.muted));
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    let mut collisions = shown.lab.overlays.collision_boxes;
+                    if ui.checkbox(&mut collisions, "Collisions").changed() {
+                        actions.push(Action::SetGlobalOverlay { id: "collision-boxes", on: collisions });
+                    }
+                    let mut tiles = shown.lab.overlays.tile_boundaries;
+                    if ui.checkbox(&mut tiles, "Tile bounds").changed() {
+                        actions.push(Action::SetGlobalOverlay { id: "tile-boundaries", on: tiles });
+                    }
+                    let mut inspect = shown.lab.overlays.tap_inspect;
+                    if ui.checkbox(&mut inspect, "Tap inspect").changed() {
+                        actions.push(Action::SetGlobalOverlay { id: "tap-inspect", on: inspect });
+                    }
+                });
+                if let Some(readout) = &shown.lab.inspect_readout {
+                    ui.add_space(4.0);
+                    readout_box(ui, palette, readout);
+                }
+
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(6.0);
+
+                egui::ScrollArea::vertical().id_salt("lab-scroll").max_height(max_height - 96.0).show(ui, |ui| {
+                    ui.set_width(LAB_WIDTH - 4.0);
+                    if let Some(active) = &shown.lab.active
+                        && !self.browsing_probes
+                    {
+                        self.render_active_probe(ui, palette, active, actions);
+                    } else {
+                        self.render_probe_catalog(ui, palette, shown.lab, actions);
+                    }
+                });
+            });
+        });
+    }
+
+    fn render_probe_catalog(&mut self, ui: &mut Ui, palette: &Palette, lab: &LabSnapshot, actions: &mut Vec<Action>) {
+        if let Some(active) = &lab.active {
+            ui.horizontal(|ui| {
+                if ui.button(format!("Resume: {}", active.title)).clicked() {
+                    self.browsing_probes = false;
+                }
+                if ui.button("Exit probe").clicked() {
+                    self.browsing_probes = false;
+                    actions.push(Action::SelectProbe(None));
+                }
+            });
+            ui.add_space(6.0);
+        }
+
+        let active_id = lab.active.as_ref().map(|p| p.id.as_str());
+        for category in ProbeCategory::ALL {
+            let items: Vec<_> = lab.probes.iter().filter(|p| p.category == category).collect();
+            if items.is_empty() {
+                continue;
+            }
+            ui.label(RichText::new(category.label().to_uppercase()).size(10.5).strong().color(palette.muted));
+            ui.add_space(3.0);
+            for item in items {
+                let selected = active_id == Some(item.id.as_str());
+                let inner = Frame::new()
+                    .inner_margin(Margin::symmetric(8, 6))
+                    .corner_radius(CornerRadius::same(6))
+                    .fill(if selected { palette.hover } else { Color32::TRANSPARENT })
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(RichText::new(&item.title).size(13.5).strong());
+                        ui.add(egui::Label::new(RichText::new(&item.summary).size(11.5).color(palette.muted)).wrap());
+                    });
+                let rect = inner.response.rect;
+                let response = inner.response.interact(Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+                if response.hovered() && !selected {
+                    ui.painter().rect_filled(rect, CornerRadius::same(6), palette.hover);
+                }
+                if selected {
+                    let bar = Rect::from_min_size(rect.min, vec2(3.0, rect.height()));
+                    ui.painter().rect_filled(bar, CornerRadius::same(2), palette.accent);
+                }
+                if response.clicked() {
+                    self.browsing_probes = false;
+                    self.text_buffers.clear();
+                    actions.push(Action::SelectProbe(Some(item.id.clone())));
+                }
+            }
+            ui.add_space(8.0);
+        }
+    }
+
+    fn render_active_probe(
+        &mut self,
+        ui: &mut Ui,
+        palette: &Palette,
+        probe: &ActiveProbeSnapshot,
+        actions: &mut Vec<Action>,
+    ) {
+        ui.horizontal(|ui| {
+            if ui.button("← Probes").clicked() {
+                self.browsing_probes = true;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Exit").clicked() {
+                    self.text_buffers.clear();
+                    actions.push(Action::SelectProbe(None));
+                }
+            });
+        });
+        ui.add_space(6.0);
+        ui.label(RichText::new(probe.category_label.to_uppercase()).size(10.5).strong().color(palette.accent));
+        ui.label(RichText::new(&probe.title).size(16.0).strong());
+        ui.add(egui::Label::new(RichText::new(&probe.summary).size(12.0).color(palette.muted)).wrap());
+        ui.add_space(8.0);
+
+        // Generic 7-primitive control renderer
+        for control in &probe.controls {
+            self.render_control(ui, palette, &probe.id, control, actions);
+            ui.add_space(6.0);
+        }
+
+        // Nucleus-style manual verification checklist
+        if !probe.checklist.is_empty() {
+            ui.add_space(4.0);
+            ui.separator();
+            ui.add_space(6.0);
+            ui.label(RichText::new("VERIFY").size(10.5).strong().color(palette.muted));
+            ui.add_space(4.0);
+            for (index, item) in probe.checklist.iter().enumerate() {
+                let key = (probe.id.clone(), index);
+                let mut checked = self.checked_items.contains(&key);
+                if ui.checkbox(&mut checked, RichText::new(item).size(12.0)).changed() {
+                    if checked {
+                        self.checked_items.insert(key);
+                    } else {
+                        self.checked_items.remove(&key);
+                    }
+                }
+            }
+        }
+    }
+
+    fn render_control(
+        &mut self,
+        ui: &mut Ui,
+        palette: &Palette,
+        probe_id: &str,
+        control: &Control,
+        actions: &mut Vec<Action>,
+    ) {
+        let hint = control.hint.as_deref();
+        match &control.kind {
+            ControlKind::Toggle { value } => {
+                let mut current = *value;
+                let mut resp = ui.checkbox(&mut current, &control.label);
+                if let Some(h) = hint {
+                    resp = resp.on_hover_text(h);
+                }
+                if resp.changed() {
+                    actions
+                        .push(Action::SetProbeControl { id: control.id.clone(), value: ControlValue::Bool(current) });
+                }
+            }
+            ControlKind::Slider { value, min, max, step, unit, display } => {
+                ui.horizontal(|ui| {
+                    ui.label(&control.label);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let text = match display {
+                            Some(formatted) => formatted.clone(),
+                            None => format_slider_value(*value, *step, unit),
+                        };
+                        ui.label(RichText::new(text).monospace().size(11.5).color(palette.muted));
+                    });
+                });
+                let mut current = *value;
+                let slider = egui::Slider::new(&mut current, *min..=*max).step_by(*step).show_value(false);
+                let resp = ui.add_sized([ui.available_width(), 20.0], slider);
+                if resp.changed() {
+                    actions
+                        .push(Action::SetProbeControl { id: control.id.clone(), value: ControlValue::Number(current) });
+                }
+            }
+            ControlKind::Choice { value, options } => {
+                ui.label(RichText::new(&control.label).size(12.0).color(palette.muted));
+                let selected_label =
+                    options.iter().find(|opt| opt.value == *value).map_or(value.as_str(), |opt| opt.label.as_str());
+                let mut picked = value.clone();
+                egui::ComboBox::from_id_salt((probe_id, &control.id))
+                    .width(ui.available_width())
+                    .selected_text(selected_label)
+                    .show_ui(ui, |ui| {
+                        for opt in options {
+                            ui.selectable_value(&mut picked, opt.value.clone(), &opt.label);
+                        }
+                    });
+                if picked != *value {
+                    actions
+                        .push(Action::SetProbeControl { id: control.id.clone(), value: ControlValue::String(picked) });
+                }
+            }
+            ControlKind::Button { style } => {
+                let mut btn = egui::Button::new(&control.label).stroke(Stroke::new(1.0, palette.line));
+                if *style == ButtonStyle::Primary {
+                    btn = btn.fill(palette.accent.gamma_multiply(0.22));
+                }
+                if ui.add_sized([ui.available_width(), 28.0], btn).clicked() {
+                    actions.push(Action::SetProbeControl { id: control.id.clone(), value: ControlValue::Trigger });
+                }
+            }
+            ControlKind::Color { value, presets } => {
+                ui.horizontal(|ui| {
+                    ui.label(&control.label);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(value).monospace().size(11.5).color(palette.muted));
+                    });
+                });
+                ui.horizontal_wrapped(|ui| {
+                    for preset in presets {
+                        let fill = Color32::from_hex(preset).unwrap_or(Color32::GRAY);
+                        let active = preset.eq_ignore_ascii_case(value);
+                        let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
+                        ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+                        let stroke =
+                            if active { Stroke::new(2.0, palette.accent) } else { Stroke::new(1.0, palette.line) };
+                        ui.painter().rect_stroke(rect, CornerRadius::same(4), stroke, StrokeKind::Inside);
+                        if resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(preset).clicked() && !active {
+                            actions.push(Action::SetProbeControl {
+                                id: control.id.clone(),
+                                value: ControlValue::String(preset.clone()),
+                            });
+                        }
+                    }
+                });
+            }
+            ControlKind::Text { value, placeholder } => {
+                ui.label(RichText::new(&control.label).size(12.0).color(palette.muted));
+                let key = format!("{probe_id}:{}", control.id);
+                let buf = self.text_buffers.entry(key).or_insert_with(|| value.clone());
+                let resp =
+                    ui.add_sized([ui.available_width(), 24.0], egui::TextEdit::singleline(buf).hint_text(placeholder));
+                if resp.changed() {
+                    actions.push(Action::SetProbeControl {
+                        id: control.id.clone(),
+                        value: ControlValue::String(buf.clone()),
+                    });
+                } else if !resp.has_focus() && *buf != *value {
+                    *buf = value.clone();
+                }
+            }
+            ControlKind::Readout { text } => {
+                ui.label(RichText::new(&control.label).size(11.5).color(palette.muted));
+                readout_box(ui, palette, text);
+            }
+        }
+    }
+
     fn about_button(&mut self, ctx: &egui::Context, palette: &Palette) {
         layer("about-button", Align2::RIGHT_TOP, vec2(-GAP, GAP)).show(ctx, |ui| {
             palette.control().show(ui, |ui| {
-                let response = icon_button(ui, palette, "About this map", |p, rect, palette| {
+                let response = icon_button(ui, palette, "About & gestures", |p, rect, palette| {
                     p.text(rect.center(), Align2::CENTER_CENTER, "?", egui::FontId::proportional(16.0), palette.ink);
                 });
                 if response.clicked() {
@@ -320,15 +666,46 @@ impl Controls {
     }
 }
 
-/// The style's name: a style from a URL goes by the name in it, once loaded.
-fn style_name<'a>(style: &'a Style, loaded_name: &'a str) -> &'a str {
+fn readout_box(ui: &mut Ui, palette: &Palette, text: &str) {
+    Frame::new()
+        .fill(palette.surface_alt)
+        .stroke(Stroke::new(1.0, palette.line))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(egui::Label::new(RichText::new(text).monospace().size(11.0)).wrap());
+        });
+}
+
+fn format_slider_value(value: f64, step: f64, unit: &str) -> String {
+    let decimals = if step >= 1.0 {
+        0
+    } else if step >= 0.1 {
+        1
+    } else {
+        2
+    };
+    format!("{value:.decimals$}{unit}")
+}
+
+fn style_name<'a>(
+    style: &'a StyleEntry,
+    loaded_name: &'a str,
+    active_probe: Option<&'a ActiveProbeSnapshot>,
+) -> &'a str {
+    if let Some(probe) = active_probe
+        && probe.owns_style
+    {
+        return if loaded_name.is_empty() { probe.title.as_str() } else { loaded_name };
+    }
     match (style.name.as_str(), loaded_name) {
         ("", "") => "Custom style",
         ("", name) | (name, _) => name,
     }
 }
 
-fn style_row(ui: &mut Ui, palette: &Palette, style: &Style, show_provider: bool, current: bool) -> Response {
+fn style_row(ui: &mut Ui, palette: &Palette, style: &StyleEntry, show_provider: bool, current: bool) -> Response {
     let inner =
         Frame::new().inner_margin(Margin::symmetric(10, 4)).corner_radius(CornerRadius::same(6)).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -350,21 +727,25 @@ fn style_row(ui: &mut Ui, palette: &Palette, style: &Style, show_provider: bool,
     response
 }
 
-const GESTURES: [(&str, &str); 5] = [
+const GESTURES: [(&str, &str); 6] = [
     ("Pan", "Drag, or the arrow keys"),
     ("Zoom", "Scroll, pinch, double-click, or + and −"),
     ("Zoom out", "Shift-double-click"),
     ("Zoom to a box", "Shift-drag"),
     ("Rotate and tilt", "Right-drag, Ctrl-drag, two fingers, or Shift and the arrow keys"),
+    ("Toggle Lab", "L"),
 ];
 
-fn about_panel(ctx: &egui::Context, palette: &Palette, shown: &Shown<'_>, actions: &mut Vec<Action>) {
+fn about_panel(ctx: &egui::Context, palette: &Palette, shown: &Shown<'_>) {
     layer("about", Align2::RIGHT_TOP, vec2(-GAP, GAP + BUTTON + 8.0)).show(ctx, |ui| {
         palette.panel().inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
             ui.set_width(PANEL_WIDTH);
-            ui.label(RichText::new("mln-rs").size(16.0).strong());
+            ui.label(RichText::new("mln-rs Lab").size(16.0).strong());
             let backends: Vec<&str> = Kind::ALL.iter().map(|kind| kind.name()).collect();
-            ui.label(format!("A map renderer in Rust, drawing MapLibre styles with {}.", backends.join(" or ")));
+            ui.label(format!(
+                "Interactive workbench for mln-rs plugins and APIs, drawing with {}.",
+                backends.join(" or ")
+            ));
             ui.add_space(8.0);
             egui::Grid::new("gestures").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
                 for (gesture, how) in GESTURES {
@@ -374,45 +755,10 @@ fn about_panel(ctx: &egui::Context, palette: &Palette, shown: &Shown<'_>, action
                 }
             });
             ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Projection");
-                for projection in Projection::ALL {
-                    let picked = ui.radio(shown.projection == projection, projection.name());
-                    if picked.on_hover_text(projection.hint()).clicked() && shown.projection != projection {
-                        actions.push(Action::SetProjection(projection));
-                    }
-                }
-            });
-            let mut free_bearing = shown.free_bearing;
-            let free_bearing_hint =
-                "Drags and zooms on the globe turn the bearing with the planet, and a drag carries on over a pole";
-            if ui.checkbox(&mut free_bearing, "Free bearing on the globe").on_hover_text(free_bearing_hint).changed() {
-                actions.push(Action::SetFreeBearing(free_bearing));
-            }
-            ui.horizontal(|ui| {
-                ui.label("Network");
-                let mut network = shown.network;
-                egui::ComboBox::from_id_salt("network").selected_text(network.label()).show_ui(ui, |ui| {
-                    for option in Network::ALL {
-                        ui.selectable_value(&mut network, option, option.label());
-                    }
-                });
-                if network != shown.network {
-                    actions.push(Action::SetNetwork(network));
-                }
-            });
-            let mut cache_disabled = shown.cache_disabled;
-            let cache_hint = "Keep nothing the map loads in the cache database";
-            if ui.checkbox(&mut cache_disabled, "Disable the cache").on_hover_text(cache_hint).changed() {
-                actions.push(Action::SetCacheDisabled(cache_disabled));
-            }
-            let reset = egui::Button::new("Reset the cache").stroke(Stroke::new(1.0, palette.line));
-            if ui.add(reset).on_hover_text("Empty the cache database and load the map again").clicked() {
-                actions.push(Action::ResetCache);
-            }
-            ui.add_space(8.0);
             for line in shown.status {
-                ui.label(RichText::new(line).size(12.0).color(palette.muted));
+                if !line.is_empty() {
+                    ui.label(RichText::new(line).size(12.0).color(palette.muted));
+                }
             }
             ui.add_space(4.0);
             ui.hyperlink_to("Source on GitHub", "https://github.com/maplibre/mln-rs");
@@ -437,7 +783,6 @@ fn about_panel(ctx: &egui::Context, palette: &Palette, shown: &Shown<'_>, action
 }
 
 fn camera_controls(ctx: &egui::Context, palette: &Palette, shown: &Shown<'_>, actions: &mut Vec<Action>) {
-    // Above the attribution's line.
     layer("camera", Align2::RIGHT_BOTTOM, vec2(-GAP, -(GAP + 26.0))).show(ctx, |ui| {
         ui.spacing_mut().item_spacing.y = GAP;
         palette.control().show(ui, |ui| {
@@ -471,8 +816,6 @@ fn plus_minus(p: &egui::Painter, rect: Rect, ink: Color32, plus: bool) {
     }
 }
 
-/// The compass needle: north turned by the bearing, and flattened by the
-/// tilt, less than the map is, so that it stays legible.
 fn needle(p: &egui::Painter, rect: Rect, palette: &Palette, bearing: f64, pitch: f64) {
     let c = rect.center();
     let angle = (-bearing as f32).to_radians();
@@ -482,21 +825,16 @@ fn needle(p: &egui::Painter, rect: Rect, palette: &Palette, bearing: f64, pitch:
         c + vec2(x, y * flatten)
     };
     p.add(Shape::convex_polygon(vec![at(0.0, -7.5), at(3.0, 0.0), at(-3.0, 0.0)], palette.north, Stroke::NONE));
-    p.add(Shape::convex_polygon(vec![at(0.0, 7.5), at(-3.0, 0.0), at(3.0, 0.0)], palette.muted, Stroke::NONE));
+    p.add(Shape::convex_polygon(vec![at(0.0, 7.5), at(3.0, 0.0), at(-3.0, 0.0)], palette.muted, Stroke::NONE));
 }
 
-/// A piece of an attribution: text, or a link.
 #[derive(Clone, Debug, PartialEq)]
 enum Piece {
     Text(String),
     Link { text: String, url: String },
 }
 
-/// The backend's logo and name, at the bottom left; where the platform has
-/// another backend, a click switches to the next one.
 fn backend_label(ctx: &egui::Context, palette: &Palette, backend: Kind, actions: &mut Vec<Action>) {
-    // The logos are 18 points high; Vulkan's is 708 by 570, and OpenGL's is a
-    // wordmark of 12 by 5. D3D12 shows its name alone.
     let logo = match backend {
         #[cfg(target_os = "macos")]
         Kind::Metal => Some((egui::include_image!("../assets/metal.svg"), 18.0)),
@@ -509,7 +847,6 @@ fn backend_label(ctx: &egui::Context, palette: &Palette, backend: Kind, actions:
         Kind::OpenGl => Some((egui::include_image!("../assets/opengl.svg"), 43.2)),
     };
     let switchable = Kind::ALL.len() > 1;
-    // A label alone lets the map's gestures through.
     layer("backend", Align2::LEFT_BOTTOM, vec2(GAP, -GAP)).interactable(switchable).show(ctx, |ui| {
         let response = palette
             .control()
@@ -565,8 +902,6 @@ fn attribution(ctx: &egui::Context, palette: &Palette, attributions: &[String]) 
     });
 }
 
-/// The sources' attributions, each once: an attribution is left out when a
-/// longer one, or an equal one before it, contains its text.
 fn credits(attributions: &[String]) -> Vec<Vec<Piece>> {
     let all: Vec<(Vec<Piece>, String)> = attributions
         .iter()
@@ -595,8 +930,6 @@ fn credits(attributions: &[String]) -> Vec<Vec<Piece>> {
         .collect()
 }
 
-/// An attribution's HTML as text and its http(s) links; other tags are
-/// left out, and their text kept.
 fn pieces(html: &str) -> Vec<Piece> {
     let mut pieces = Vec::new();
     let mut text = String::new();
@@ -623,8 +956,6 @@ fn pieces(html: &str) -> Vec<Piece> {
     pieces
 }
 
-/// Ends the text so far: a link to `url`, or text, which joins the text
-/// before it.
 fn push_text(pieces: &mut Vec<Piece>, text: &mut String, url: Option<String>) {
     let decoded = decode_entities(&std::mem::take(text));
     if decoded.is_empty() {
@@ -637,7 +968,6 @@ fn push_text(pieces: &mut Vec<Piece>, text: &mut String, url: Option<String>) {
     }
 }
 
-/// An `<a>` tag's `href`.
 fn href(tag: &str) -> Option<String> {
     let at = tag.find("href=")? + "href=".len();
     let value = &tag[at..];

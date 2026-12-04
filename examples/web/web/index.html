@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <title>mln-rs</title>
+    <title>mln-rs Lab</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./page.css" />
   </head>
@@ -14,22 +14,45 @@
     <div id="map-box"><canvas id="map" aria-label="Map"></canvas></div>
 
     <div class="corner top-left">
-      <button
-        class="control style-button"
-        id="style-button"
-        type="button"
-        aria-haspopup="dialog"
-        aria-controls="styles"
-        aria-expanded="false"
-      >
-        <span class="style-text">
-          <span class="style-name" id="style-name">Map</span>
-          <span class="style-detail" id="style-detail">Loading…</span>
-        </span>
-        <svg class="chevron" viewBox="0 0 12 12" aria-hidden="true">
-          <path d="M3 4.5 6 7.5 9 4.5" />
-        </svg>
-      </button>
+      <div class="top-left-bar">
+        <button
+          class="control style-button"
+          id="style-button"
+          type="button"
+          aria-haspopup="dialog"
+          aria-controls="styles"
+          aria-expanded="false"
+        >
+          <span class="style-text">
+            <span class="style-name" id="style-name">Map</span>
+            <span class="style-detail" id="style-detail">Loading…</span>
+          </span>
+          <svg class="chevron" viewBox="0 0 12 12" aria-hidden="true">
+            <path d="M3 4.5 6 7.5 9 4.5" />
+          </svg>
+        </button>
+        <button
+          class="control lab-button"
+          id="lab-button"
+          type="button"
+          aria-controls="lab-drawer"
+          aria-expanded="false"
+        >
+          <span class="style-text">
+            <span class="style-name" id="lab-button-name">Lab</span>
+            <span class="style-detail" id="lab-button-detail"
+              >Probes &amp; tools · L</span
+            >
+          </span>
+        </button>
+      </div>
+      <aside class="panel lab-drawer" id="lab-drawer" hidden>
+        <div class="lab-section-head">Global overlays</div>
+        <div class="lab-overlays" id="lab-overlays"></div>
+        <pre class="lab-readout lab-inspect" id="lab-inspect" hidden></pre>
+        <div class="lab-divider"></div>
+        <div class="lab-body" id="lab-body"></div>
+      </aside>
     </div>
 
     <div class="corner top-right">
@@ -209,11 +232,10 @@
     </div>
 
     <div class="panel about" id="about" popover aria-labelledby="about-title">
-      <h2 id="about-title">mln-rs</h2>
+      <h2 id="about-title">mln-rs Lab</h2>
       <p>
-        A map renderer in Rust, drawing MapLibre styles with WebGPU, or with
-        WebGL2 where the browser has no WebGPU. This page runs it in Web Workers
-        through WebAssembly.
+        Interactive workbench for mln-rs plugins and APIs, drawing MapLibre
+        styles with WebGPU or WebGL2 in Web Workers through WebAssembly.
       </p>
       <dl class="gestures">
         <dt>Pan</dt>
@@ -226,44 +248,11 @@
         <dd>Shift-drag</dd>
         <dt>Rotate and tilt</dt>
         <dd>Right-drag, Ctrl-drag, two fingers, or Shift and the arrow keys</dd>
+        <dt>Lab drawer</dt>
+        <dd><kbd>L</kbd></dd>
+        <dt>Perf HUD</dt>
+        <dd><kbd>D</kbd></dd>
       </dl>
-      <label class="toggle"
-        >Projection
-        <select id="projection-select">
-          <option value="style" title="The projection the style declares">
-            Style
-          </option>
-          <option value="flat" title="Web Mercator at every zoom (mercator)">
-            Flat
-          </option>
-          <option
-            value="globe"
-            title="The sphere at every zoom (vertical-perspective)"
-          >
-            Globe: sphere at every zoom
-          </option>
-          <option
-            value="handoff"
-            title="The sphere, handing over to Web Mercator between zoom 11 and 12 (globe)"
-          >
-            Handoff: sphere, flat by zoom 12
-          </option>
-        </select></label
-      >
-      <label
-        class="toggle"
-        title="Drags and zooms on the globe turn the bearing with the planet, and a drag carries on over a pole"
-        ><input type="checkbox" id="free-bearing-toggle" /> Free bearing on the
-        globe</label
-      >
-      <label class="toggle"
-        ><input type="checkbox" id="compare-toggle" /> Compare with MapLibre GL
-        JS</label
-      >
-      <label class="toggle"
-        ><input type="checkbox" id="debug-toggle" /> Debug overlay
-        <kbd>D</kbd></label
-      >
       <p class="status" id="status">Loading…</p>
       <p><a href="https://github.com/maplibre/mln-rs">Source on GitHub</a></p>
       <p class="credit">

@@ -3,6 +3,7 @@
 
 :root {
   --surface: #ffffff;
+  --surface-alt: #f4f6f8;
   --ink: #1d2733;
   --muted: #5d6874;
   --line: rgb(29 39 51 / 0.14);
@@ -19,6 +20,7 @@
 
 :root[data-theme="dark"] {
   --surface: #222a33;
+  --surface-alt: #1b222a;
   --ink: #e6eaee;
   --muted: #9ba6b1;
   --line: rgb(255 255 255 / 0.14);
@@ -765,4 +767,316 @@ a {
   .compass svg {
     transition: none;
   }
+}
+
+/* Lab chrome: top-left bar, Lab button, and collapsible probe drawer. */
+
+.top-left-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.lab-button {
+  display: flex;
+  align-items: center;
+  min-width: 124px;
+  padding: 6px 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lab-button:hover {
+  background-image: linear-gradient(var(--hover), var(--hover));
+}
+
+.lab-button.active {
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.16),
+    0 0 0 1.5px var(--focus);
+}
+
+.lab-button.active .style-name {
+  color: var(--focus);
+}
+
+.lab-drawer {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(344px, calc(100vw - 2 * var(--gap)));
+  max-height: calc(100dvh - 110px);
+  padding: 12px;
+  overflow: hidden;
+}
+
+.lab-drawer[hidden] {
+  display: none;
+}
+
+.lab-section-head {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.lab-overlays {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.lab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.lab-chip input {
+  margin: 0;
+  accent-color: var(--focus);
+}
+
+.lab-inspect {
+  margin-top: 8px;
+}
+
+.lab-divider {
+  height: 1px;
+  margin: 10px 0;
+  background: var(--line);
+  flex: none;
+}
+
+.lab-body {
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.lab-row,
+.lab-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.lab-group {
+  margin-bottom: 12px;
+}
+
+.lab-group-title {
+  margin: 0 0 5px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.lab-probe-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 9px;
+  margin-bottom: 3px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lab-probe-item:hover {
+  background: var(--hover);
+}
+
+.lab-probe-item[aria-current="true"] {
+  background: var(--hover);
+  box-shadow: inset 3px 0 0 var(--focus);
+}
+
+.lab-probe-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.lab-probe-summary {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.lab-category-tag {
+  color: var(--focus);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.lab-probe-heading {
+  margin: 2px 0 4px;
+  font-size: 16px;
+}
+
+.lab-probe-desc {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.lab-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lab-control {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lab-control-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.lab-value {
+  color: var(--muted);
+  font:
+    11.5px ui-monospace,
+    "SF Mono",
+    Menlo,
+    Consolas,
+    monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.lab-label {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.lab-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.lab-toggle input {
+  margin: 0;
+  accent-color: var(--focus);
+}
+
+.lab-slider {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--focus);
+}
+
+.lab-select,
+.lab-text {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-alt);
+  color: var(--ink);
+  font: inherit;
+}
+
+.lab-btn {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-alt);
+  color: var(--ink);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.lab-btn:hover {
+  background: var(--hover);
+}
+
+.lab-btn.primary {
+  border-color: var(--focus);
+  background: color-mix(in srgb, var(--focus) 18%, var(--surface));
+  font-weight: 600;
+}
+
+.lab-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lab-swatch {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.lab-swatch[aria-pressed="true"] {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.lab-readout {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-alt);
+  color: var(--ink);
+  font:
+    11px/1.4 ui-monospace,
+    "SF Mono",
+    Menlo,
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.lab-checklist {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lab-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.lab-check-item input {
+  margin: 2px 0 0;
+  accent-color: var(--focus);
 }

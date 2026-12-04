@@ -29,6 +29,7 @@ pub(crate) enum Network {
 }
 
 impl Network {
+    #[cfg(test)]
     pub(crate) const ALL: [Network; 5] =
         [Network::Online, Network::Fast4g, Network::Slow4g, Network::ThreeG, Network::Offline];
 
@@ -42,6 +43,16 @@ impl Network {
             "3g" => Ok(Network::ThreeG),
             "offline" => Ok(Network::Offline),
             _ => Err(format!("Unknown network '{name}' (online, fast-4g, slow-4g, 3g or offline)")),
+        }
+    }
+
+    pub(crate) const fn key(self) -> &'static str {
+        match self {
+            Network::Online => "online",
+            Network::Fast4g => "fast-4g",
+            Network::Slow4g => "slow-4g",
+            Network::ThreeG => "3g",
+            Network::Offline => "offline",
         }
     }
 

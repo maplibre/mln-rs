@@ -80,6 +80,7 @@
 
 import type { Comparison } from "./compare.ts";
 import { createDebugOverlay } from "./debug.ts";
+import { createLabUi } from "./lab.ts";
 import { createStylePicker } from "./picker.ts";
 import wasmUrl from "./pkg/mln_web_bg.wasm?url";
 import webglWasmUrl from "./pkg/webgl/mln_web_bg.wasm?url";
@@ -89,10 +90,12 @@ import {
   type Camera,
   type FromMap,
   type Input,
+  type LabSnapshot,
   type Loaded,
   type Pixels,
   type ProjectionType,
   type ToMap,
+  type WebLabHostEffect,
 } from "./protocol.ts";
 import { type Style, type StyleCamera, sameStyle, styleFor } from "./styles.ts";
 import { wheelDelta } from "./wheel.ts";
@@ -452,6 +455,12 @@ map.onmessage = ({ data }: MessageEvent<FromMap>) => {
     case "stats":
       debug.stats(data.stats);
       break;
+    case "labSnapshot":
+      applyLabSnapshot(data.snapshot);
+      break;
+    case "labHostEffect":
+      applyLabHostEffect(data.effect);
+      break;
   }
 };
 
@@ -725,31 +734,43 @@ element("styles-close", HTMLButtonElement).addEventListener("click", () =>
 );
 let loading = true;
 let styleName = "";
+let probeOwnsStyle = false;
+let probeStyleTitle = "";
+let probeStyleDark: boolean | null = null;
 function showStyle() {
-  const name = current.key === null ? styleName || current.name : current.name;
+  const name = probeOwnsStyle
+    ? styleName || probeStyleTitle || "Lab probe"
+    : current.key === null
+      ? styleName || current.name
+      : current.name;
   element("style-name", HTMLElement).textContent = name;
   const detail = element("style-detail", HTMLElement);
   detail.textContent = fatal
     ? "Stopped"
     : loading
       ? "Loading…"
-      : current.provider === name
-        ? ""
-        : current.provider;
+      : probeOwnsStyle
+        ? "Lab probe style"
+        : current.provider === name
+          ? ""
+          : current.provider;
   detail.hidden = detail.textContent === "";
-  document.documentElement.dataset.theme = current.dark ? "dark" : "light";
+  const isDark = probeOwnsStyle
+    ? (probeStyleDark ?? true)
+    : Boolean(current.dark);
+  document.documentElement.dataset.theme = isDark ? "dark" : "light";
   picker.setCurrent(current);
 }
-function pickStyle(next: Style) {
-  picker.hide();
-  if (sameStyle(next, current)) return;
+function loadCatalogStyle(next: Style, jumpToStyleCamera: boolean) {
   current = next;
+  probeOwnsStyle = false;
+  probeStyleDark = null;
   loading = true;
   styleName = "";
   showStyle();
   showAttribution([]);
   toMap({ type: "style", style: next.source, terrain: next.terrain });
-  if (next.camera) {
+  if (jumpToStyleCamera && next.camera) {
     const [, , , bearing, pitch] = latestCamera;
     const { center, zoom } = next.camera;
     comparison?.lead();
@@ -760,6 +781,16 @@ function pickStyle(next: Style) {
   }
   comparison?.setStyle(next);
   setParam("style", next.key);
+}
+function pickStyle(next: Style) {
+  picker.hide();
+  if (probeOwnsStyle) {
+    toMap({ type: "labSelectProbe", id: null });
+    setParam("probe", null);
+  } else if (sameStyle(next, current)) {
+    return;
+  }
+  loadCatalogStyle(next, true);
 }
 // Sets (or, for null, removes) a URL parameter, keeping the camera's hash.
 function setParam(name: string, value: string | null) {
@@ -827,11 +858,15 @@ let comparison: Comparison | null = null;
 let comparing = false;
 // The projection in place of the style's (setProjection), or null.
 let currentProjection: ProjectionType | null = null;
-const compareToggle = element("compare-toggle", HTMLInputElement);
+
+function syncLabWebToggles() {
+  labUi.setWebToggles({ debug: debug.shown, compare: comparing });
+}
+
 async function setComparing(on: boolean) {
   if (on === comparing) return;
   comparing = on;
-  compareToggle.checked = on;
+  syncLabWebToggles();
   setParam("compare", on ? "" : null);
   if (!on) {
     comparison?.remove();
@@ -863,22 +898,12 @@ async function setComparing(on: boolean) {
     if (comparing) setComparing(false);
   }
 }
-compareToggle.addEventListener("change", () =>
-  setComparing(compareToggle.checked),
-);
-if (params.has("compare")) setComparing(true);
 
 // Free bearing on the globe, off as the map starts.
-const freeBearingToggle = element("free-bearing-toggle", HTMLInputElement);
 function setFreeBearing(on: boolean) {
-  freeBearingToggle.checked = on;
   setParam("freeBearing", on ? "" : null);
   toMap({ type: "globeFreeBearing", on });
 }
-freeBearingToggle.addEventListener("change", () =>
-  setFreeBearing(freeBearingToggle.checked),
-);
-if (params.has("freeBearing")) setFreeBearing(true);
 
 // The projection, in place of the style's: `?projection=`, a key of
 // PROJECTIONS; the style's own without one.
@@ -888,21 +913,94 @@ const PROJECTIONS: Record<string, ProjectionType | null> = {
   globe: "vertical-perspective",
   handoff: "globe",
 };
-const projectionSelect = element("projection-select", HTMLSelectElement);
-function setProjection(key: string) {
-  const projection = PROJECTIONS[key] ?? null;
-  projectionSelect.value = projection === null ? "style" : key;
-  setParam("projection", projection === null ? null : key);
+function projectionKeyFor(projection: ProjectionType | null): string | null {
+  if (projection === "mercator") return "flat";
+  if (projection === "vertical-perspective") return "globe";
+  if (projection === "globe") return "handoff";
+  return null;
+}
+function applyProjectionUi(projection: ProjectionType | null) {
   currentProjection = projection;
-  toMap({ type: "projection", projection });
+  setParam("projection", projectionKeyFor(projection));
   comparison?.setProjection(projection);
   picker.setProjection(projection);
 }
-projectionSelect.addEventListener("change", () =>
-  setProjection(projectionSelect.value),
-);
+function setProjection(key: string) {
+  const projection = PROJECTIONS[key] ?? null;
+  applyProjectionUi(projection);
+  toMap({ type: "projection", projection });
+}
+
+// The Lab drawer (lab.ts): probes, global overlays, and web toggles.
+const labUi = createLabUi({
+  button: element("lab-button", HTMLButtonElement),
+  buttonName: element("lab-button-name", HTMLElement),
+  buttonDetail: element("lab-button-detail", HTMLElement),
+  drawer: element("lab-drawer", HTMLElement),
+  overlaysBox: element("lab-overlays", HTMLElement),
+  inspectBox: element("lab-inspect", HTMLElement),
+  body: element("lab-body", HTMLElement),
+  onSelectProbe(id) {
+    setParam("probe", id);
+    toMap({ type: "labSelectProbe", id });
+  },
+  onControl(id, value) {
+    toMap({ type: "labControl", id, value });
+  },
+  onOverlay(id, on) {
+    toMap({ type: "labOverlay", id, on });
+  },
+  onToggleDebug(on) {
+    setDebug(on);
+  },
+  onToggleCompare(on) {
+    void setComparing(on);
+  },
+});
+
+function applyLabSnapshot(snapshot: LabSnapshot) {
+  probeOwnsStyle = Boolean(snapshot.active?.owns_style);
+  probeStyleTitle = snapshot.active?.title ?? "";
+  if (!probeOwnsStyle) probeStyleDark = null;
+  labUi.update(snapshot);
+  showStyle();
+}
+
+function applyLabHostEffect(effect: WebLabHostEffect) {
+  switch (effect.type) {
+    case "loadCatalogStyle":
+      loadCatalogStyle(styleFor(effect.key), false);
+      break;
+    case "restoreCatalogStyle":
+      loadCatalogStyle(current, false);
+      break;
+    case "probeStyleDark":
+      probeOwnsStyle = true;
+      probeStyleDark = effect.dark;
+      loading = true;
+      styleName = "";
+      showStyle();
+      break;
+    case "projection":
+      applyProjectionUi(effect.projection);
+      break;
+    case "freeBearing":
+      setParam("freeBearing", effect.on ? "" : null);
+      break;
+    case "syncClock":
+      break;
+  }
+}
+
+if (params.has("compare")) void setComparing(true);
+if (params.has("freeBearing")) setFreeBearing(true);
 const projectionParam = params.get("projection");
 if (projectionParam !== null) setProjection(projectionParam);
+const probeParam = params.get("probe");
+if (probeParam) {
+  labUi.show();
+  toMap({ type: "labSelectProbe", id: probeParam });
+}
 
 // The backend control, at the bottom left: the backend's logo and name, and a
 // button to load the page again with the other backend where it can draw.
@@ -946,7 +1044,6 @@ void otherBackendCanDraw().then((can) => {
 });
 
 // The debug overlay (debug.ts), off as the page starts unless `?debug`.
-const debugToggle = element("debug-toggle", HTMLInputElement);
 function showDebugPage() {
   debug.page({
     backend: BACKEND_NAME[backend],
@@ -956,31 +1053,26 @@ function showDebugPage() {
   });
 }
 function setDebug(on: boolean) {
-  debugToggle.checked = on;
   setParam("debug", on ? "" : null);
   debug.show(on);
+  syncLabWebToggles();
   toMap({ type: "debug", on });
   if (on) {
     showDebugPage();
     debug.camera(latestCamera);
   }
 }
-debugToggle.addEventListener("change", () => setDebug(debugToggle.checked));
-// D, unless a modifier makes it another shortcut or a field takes the text.
+// Keyboard shortcuts: D toggles Perf HUD, L toggles Lab drawer, Escape closes Lab.
 window.addEventListener("keydown", (e) => {
-  if (
-    e.key.toLowerCase() !== "d" ||
-    e.repeat ||
-    e.ctrlKey ||
-    e.metaKey ||
-    e.altKey
-  )
-    return;
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (
     e.target instanceof HTMLElement &&
     e.target.closest("input, textarea, select, [contenteditable]")
   )
     return;
-  setDebug(!debug.shown);
+  const lower = e.key.toLowerCase();
+  if (lower === "d") setDebug(!debug.shown);
+  else if (lower === "l") labUi.toggle();
+  else if (e.key === "Escape" && labUi.open && !picker.open) labUi.hide();
 });
 if (params.has("debug")) setDebug(true);

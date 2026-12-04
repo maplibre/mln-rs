@@ -12,6 +12,109 @@ import type { Terrain } from "./styles.ts";
 /** A projection type of the style spec. */
 export type ProjectionType = "mercator" | "vertical-perspective" | "globe";
 
+/** One option of a Lab choice control. */
+export interface LabChoiceOption {
+  value: string;
+  label: string;
+}
+
+/** One control row in an active Lab probe's inspector. */
+export type LabControl =
+  | { id: string; label: string; hint?: string; type: "toggle"; value: boolean }
+  | {
+      id: string;
+      label: string;
+      hint?: string;
+      type: "slider";
+      value: number;
+      min: number;
+      max: number;
+      step: number;
+      unit: string;
+      display?: string;
+    }
+  | {
+      id: string;
+      label: string;
+      hint?: string;
+      type: "choice";
+      value: string;
+      options: LabChoiceOption[];
+    }
+  | {
+      id: string;
+      label: string;
+      hint?: string;
+      type: "button";
+      style: "primary" | "secondary";
+    }
+  | {
+      id: string;
+      label: string;
+      hint?: string;
+      type: "color";
+      value: string;
+      presets: string[];
+    }
+  | {
+      id: string;
+      label: string;
+      hint?: string;
+      type: "text";
+      value: string;
+      placeholder: string;
+    }
+  | { id: string; label: string; hint?: string; type: "readout"; text: string };
+
+/** Value sent back to Rust when the user interacts with a Lab control. */
+export type LabControlValue =
+  | { type: "bool"; value: boolean }
+  | { type: "number"; value: number }
+  | { type: "string"; value: string }
+  | { type: "trigger" };
+
+export interface LabProbeListItem {
+  id: string;
+  title: string;
+  category: string;
+  category_label: string;
+  summary: string;
+}
+
+export interface LabActiveProbe {
+  id: string;
+  title: string;
+  category: string;
+  category_label: string;
+  summary: string;
+  checklist: string[];
+  controls: LabControl[];
+  needs_tap: boolean;
+  owns_style: boolean;
+}
+
+export interface LabGlobalOverlays {
+  collision_boxes: boolean;
+  tile_boundaries: boolean;
+  tap_inspect: boolean;
+}
+
+export interface LabSnapshot {
+  probes: LabProbeListItem[];
+  active: LabActiveProbe | null;
+  overlays: LabGlobalOverlays;
+  inspect_readout?: string;
+}
+
+/** Host-level effect emitted by the Rust Lab inside the map worker. */
+export type WebLabHostEffect =
+  | { type: "syncClock"; unix_seconds: number }
+  | { type: "loadCatalogStyle"; key: string }
+  | { type: "restoreCatalogStyle" }
+  | { type: "probeStyleDark"; dark: boolean }
+  | { type: "projection"; projection: ProjectionType | null }
+  | { type: "freeBearing"; on: boolean };
+
 /** What the map draws with, each a build of the module. */
 export type Backend = "webgpu" | "webgl2";
 
@@ -152,7 +255,11 @@ export type ToMap =
   | { type: "input"; inputs: Input[] }
   // Whether the page shows its debug overlay (debug.ts): while it does, the
   // map's Web Worker reports each frame that draws.
-  | { type: "debug"; on: boolean };
+  | { type: "debug"; on: boolean }
+  // Lab interactions forwarded to the shared Rust Lab core inside WebMap.
+  | { type: "labSelectProbe"; id: string | null }
+  | { type: "labControl"; id: string; value: LabControlValue }
+  | { type: "labOverlay"; id: string; on: boolean };
 
 export interface Loaded {
   loadedMs: number;
@@ -224,6 +331,9 @@ export type FromMap =
   // While the page shows its debug overlay.
   | { type: "frame"; sample: FrameSample }
   | { type: "stats"; stats: DebugStats }
+  // Lab UI snapshot and host-coordinated effects.
+  | { type: "labSnapshot"; snapshot: LabSnapshot }
+  | { type: "labHostEffect"; effect: WebLabHostEffect }
   // The map stopped: a panic, or it failed to start.
   | { type: "fatal"; message: string }
   // The map didn't start: the browser's API couldn't draw it.
@@ -290,20 +400,22 @@ export interface StartTileWorker {
 }
 
 /**
- * From the map's runtime to a tile workers' Web Worker, over its control
- * port, for each render session (mln_runtime::web::tile_workers): a port to
- * serve the session's tile workers on.
+ * From the map's runtime (or Lab clock sync) to a tile workers' Web Worker
+ * over its control port.
  */
-export interface TileWorkerConnect {
-  module: WebAssembly.Module;
-  port: MessagePort;
-}
+export type TileWorkerConnect =
+  | { module: WebAssembly.Module; port: MessagePort }
+  | { type: "syncClock"; unixSeconds: number; seq: number };
 
 /**
  * From a tile workers' Web Worker to the map's, over its control port: how
- * many replies it sent in a batch, or that its instance panicked.
+ * many replies it sent in a batch, a clock-sync acknowledgement, or that its
+ * instance panicked.
  */
-export type TileWorkerReport = { replies: number } | { fatal: string };
+export type TileWorkerReport =
+  | { replies: number }
+  | { clockAck: number }
+  | { fatal: string };
 
 /**
  * From a tile worker to the map's runtime, over a session's port: a batch of
