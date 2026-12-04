@@ -164,6 +164,11 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::exports::runtime::mln_runtime_set_request_filter;
 const _: unsafe extern "C" fn(
     mln_runtime,
+    *const mln_url_rewriting,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::runtime::mln_runtime_set_url_rewriter;
+const _: unsafe extern "C" fn(
+    mln_runtime,
     mln_registry,
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::runtime::mln_runtime_take;
@@ -172,6 +177,11 @@ const _: unsafe extern "C" fn(
     *const mln_watch_options,
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::runtime::mln_runtime_watch;
+const _: unsafe extern "C" fn(
+    *mut mln_url_rewriter_response,
+    mln_buffer_view,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::runtime::mln_url_rewriter_response_set;
 const _: unsafe extern "C" fn(mln_map, mln_map, *mut mln_diagnostic) -> mln_status = crate::exports::values::mln_map_follow;
 const _: unsafe extern "C" fn(
     mln_map,

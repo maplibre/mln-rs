@@ -369,6 +369,31 @@ impl<T: Send + 'static> Answer<T> {
         items.push(item);
         Ok(())
     }
+
+    /// Makes `item` the whole answer that a response's `context` names, in
+    /// place of what the callback set or added before.
+    ///
+    /// # Errors
+    ///
+    /// As [`Answer::push`].
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the exports of synchronous callbacks call it, and the surface has none yet")
+    )]
+    pub(crate) fn set(context: *mut c_void, item: T) -> Result<(), Error> {
+        let mut answers = ANSWERS.lock();
+        let items = answers
+            .as_mut()
+            .and_then(|answers| answers.get_mut(&(context as usize)))
+            .and_then(|items| items.downcast_mut::<Vec<T>>());
+        let Some(items) = items else {
+            return Err(Error::invalid_state("the response's callback has returned"));
+        };
+        let earlier = core::mem::replace(items, vec![item]);
+        drop(answers);
+        drop(earlier);
+        Ok(())
+    }
 }
 
 impl<T> Drop for Answer<T> {
@@ -399,6 +424,10 @@ mod tests {
         Answer::<u32>::push(context, 2).unwrap();
         assert!(Answer::<u8>::push(context, 3).is_err());
         assert_eq!(numbers.finish(), [1, 2]);
+        let text = Answer::<String>::start();
+        Answer::<String>::set(text.context(), "a".to_owned()).unwrap();
+        Answer::<String>::set(text.context(), "b".to_owned()).unwrap();
+        assert_eq!(text.finish(), ["b"]);
         assert!(Answer::<u32>::push(context, 4).is_err());
         let dropped = Answer::<u32>::start();
         let context = dropped.context();

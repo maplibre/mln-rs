@@ -16,6 +16,7 @@ __all__ = [
     "CacheView",
     "HeaderRules",
     "MAX_ZOOM_LEVELS",
+    "QueryParameter",
     "Region",
     "RegionBatch",
     "Registry",
@@ -23,6 +24,8 @@ __all__ = [
     "RequestHeader",
     "RequestQuestion",
     "RequestRules",
+    "RewriteRule",
+    "RewriteRules",
     "Runtime",
     "RuntimeEvent",
     "RuntimeInfo",
@@ -109,6 +112,34 @@ class HeaderRules:
 
     headers: Sequence[RequestHeader]
     """The headers, in order."""
+
+
+@dataclass(frozen=True, slots=True)
+class QueryParameter:
+    """A query parameter that a :class:`~mln.runtime.RewriteRule` adds to a URL."""
+
+    name: str
+    value: str
+
+
+@dataclass(frozen=True, slots=True)
+class RewriteRule:
+    """Query parameters to add to the URLs that start with a prefix."""
+
+    prefix: str
+    parameters: Sequence[QueryParameter]
+    """The parameters, in order."""
+
+
+@dataclass(frozen=True, slots=True)
+class RewriteRules:
+    """The rules that rewrite URLs, which decide for a
+    :meth:`UrlRewriter <mln.runtime.Runtime.set_url_rewriter>` where a host's own
+    code can't: the first rule whose prefix a URL starts with adds its parameters,
+    and a URL that no rule matches keeps its URL.
+    """
+
+    rules: Sequence[RewriteRule]
 
 
 RequestQuestion = _native.runtime.RequestQuestion

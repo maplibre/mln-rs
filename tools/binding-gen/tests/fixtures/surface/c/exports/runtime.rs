@@ -8,10 +8,11 @@ use std::sync::Arc;
 
 use mln_ffi_runtime::api::runtime::{
     self, CacheView, HeaderRules, HeaderSource, HeaderSourcing, PrefetchOptions,
-    PriorityPicker, PriorityPicking, Region, RegionBatch, Registry, RequestCallback,
-    RequestFilter, RequestHandler, RequestHeader, RequestQuestion, RequestQuestioner,
-    RequestRules, Runtime, RuntimeEvent, RuntimeEventCallback, RuntimeEventHandler,
-    RuntimeInfo, RuntimeOptions, WatchOptions, ZoomLevels,
+    PriorityPicker, PriorityPicking, QueryParameter, Region, RegionBatch, Registry,
+    RequestCallback, RequestFilter, RequestHandler, RequestHeader, RequestQuestion,
+    RequestQuestioner, RequestRules, RewriteRule, RewriteRules, Runtime, RuntimeEvent,
+    RuntimeEventCallback, RuntimeEventHandler, RuntimeInfo, RuntimeOptions, UrlRewriter,
+    UrlRewriting, WatchOptions, ZoomLevels,
 };
 
 use crate::abi::{self, Fields};
@@ -25,12 +26,14 @@ use crate::generated::types::{
     MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE, MLN_STATUS_OK, MLN_WATCH_OPTION_INTERVAL,
     mln_buffer_view, mln_cache_database_operation, mln_cache_view, mln_completion,
     mln_diagnostic, mln_header_source_response, mln_header_sourcing,
-    mln_prefetch_option_fields, mln_prefetch_options, mln_priority_picking, mln_region,
-    mln_region_batch, mln_region_list, mln_registry, mln_request_handler,
-    mln_request_header, mln_request_question, mln_request_questioner, mln_runtime,
-    mln_runtime_event, mln_runtime_event_handler, mln_runtime_event_list,
-    mln_runtime_info, mln_runtime_option_fields, mln_runtime_options, mln_status,
-    mln_watch_option_fields, mln_watch_options, mln_zoom_levels,
+    mln_prefetch_option_fields, mln_prefetch_options, mln_priority_picking,
+    mln_query_parameter, mln_region, mln_region_batch, mln_region_list, mln_registry,
+    mln_request_handler, mln_request_header, mln_request_question,
+    mln_request_questioner, mln_rewrite_rule, mln_runtime, mln_runtime_event,
+    mln_runtime_event_handler, mln_runtime_event_list, mln_runtime_info,
+    mln_runtime_option_fields, mln_runtime_options, mln_status,
+    mln_url_rewriter_response, mln_url_rewriting, mln_watch_option_fields,
+    mln_watch_options, mln_zoom_levels,
 };
 use crate::handles;
 use crate::lend::{self, LentList, Memory};
@@ -238,6 +241,120 @@ unsafe fn read_header_sourcing(
     };
     let sourcing = HeaderSourcing { callback };
     Ok((sourcing, registration))
+}
+
+/// A host's `mln_url_rewriter`, with its user data.
+struct CUrlRewriter {
+    callback: unsafe extern "C" fn(
+        *mut c_void,
+        mln_buffer_view,
+        *mut mln_url_rewriter_response,
+    ) -> mln_status,
+    registration: Arc<Registration>,
+}
+
+impl UrlRewriter for CUrlRewriter {
+    fn rewrite(&self, url: &str) -> Option<String> {
+        let registration = &self.registration;
+        let callback = self.callback;
+        let url = LentText::new(url);
+        let answer = Answer::<Option<String>>::start();
+        // The response is the answer's id, which no host reads through.
+        let response = answer.context().cast::<mln_url_rewriter_response>();
+        let status = registration
+            .call(|user_data| {
+                // SAFETY: the host's callback, with its user data, and arguments that live until it
+                // returns.
+                unsafe { callback(user_data.get(), url.view(), response) }
+            });
+        // A call that fails, or that doesn't run once the process is exiting, has the default
+        // answer.
+        if status != Some(MLN_STATUS_OK) {
+            return <Option<String>>::default();
+        }
+        answer.finish().pop().unwrap_or_default()
+    }
+}
+
+/// Answers the `mln_url_rewriter` that received `out_response` with a copy of `value`.
+///
+/// # Safety
+///
+/// `response`, `value` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_url_rewriter_response_set(
+    response: *mut mln_url_rewriter_response,
+    value: mln_buffer_view,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        if response.is_null() {
+            return Err(Error::invalid_argument("response must not be null"));
+        }
+        // SAFETY: the caller's view.
+        let value = unsafe { buffer::text(value, "value") }?;
+        let value = (!value.is_empty()).then(|| value.to_owned());
+        Answer::<Option<String>>::set(response.cast(), value)
+    })
+}
+
+/// Reads a caller's `mln_url_rewriting`, and the registration of its user data, which stays the
+/// caller's until the call that takes it accepts it.
+///
+/// # Safety
+///
+/// `rewriting` is null or points to a readable `mln_url_rewriting` of the size it declares.
+unsafe fn read_url_rewriting(
+    rewriting: *const mln_url_rewriting,
+) -> Result<(UrlRewriting, Arc<Registration>), Error> {
+    // SAFETY: the caller's contract.
+    let rewriting = unsafe { abi::read_sized(rewriting) }?;
+    let registration = Arc::new(
+        Registration::new(
+            rewriting.user_data,
+            rewriting.release_user_data,
+            handles::NULL,
+        )?,
+    );
+    let callback: Box<dyn UrlRewriter> = if let Some(callback) = rewriting.callback {
+        Box::new(CUrlRewriter {
+            callback,
+            registration: Arc::clone(&registration),
+        })
+    } else {
+        if !rewriting.user_data.is_null() || rewriting.release_user_data.is_some() {
+            return Err(
+                Error::invalid_argument(
+                    "url rewriting without a callback carries no user data",
+                ),
+            );
+        }
+        let rules = {
+            // SAFETY: the caller's array.
+            let items = unsafe {
+                abi::read_strided(
+                    rewriting.rules,
+                    rewriting.rule_count,
+                    rewriting.rule_size,
+                    (
+                        "mln_url_rewriting.rules",
+                        "mln_url_rewriting.rule_count",
+                        "mln_url_rewriting.rule_size",
+                    ),
+                )
+            }?;
+            let mut list = Vec::with_capacity(items.len());
+            for item in items {
+                // SAFETY: the caller's contract: its views and arrays are valid.
+                let item = unsafe { decode_rewrite_rule(item) }?;
+                list.push(item);
+            }
+            list
+        };
+        Box::new(RewriteRules { rules })
+    };
+    let rewriting = UrlRewriting { callback };
+    Ok((rewriting, registration))
 }
 
 /// A host's `mln_request_callback`, with its user data and queue.
@@ -598,6 +715,52 @@ unsafe fn decode_request_header(
     let value = unsafe { buffer::text(value.value, "mln_request_header.value") }?
         .to_owned();
     Ok(RequestHeader { name, value })
+}
+
+/// Decodes a caller's `mln_rewrite_rule`.
+///
+/// # Safety
+///
+/// The views and arrays of `value` are valid for the header's use of them.
+unsafe fn decode_rewrite_rule(value: mln_rewrite_rule) -> Result<RewriteRule, Error> {
+    // SAFETY: the caller's view.
+    let prefix = unsafe { buffer::text(value.prefix, "mln_rewrite_rule.prefix") }?
+        .to_owned();
+    let parameters = {
+        // SAFETY: the caller's array.
+        let items = unsafe {
+            buffer::items(
+                value.parameters,
+                value.parameter_count,
+                ("mln_rewrite_rule.parameters", "mln_rewrite_rule.parameter_count"),
+            )
+        }?;
+        let mut list = Vec::with_capacity(items.len());
+        for item in items {
+            // SAFETY: the caller's contract: its views and arrays are valid.
+            let item = unsafe { decode_query_parameter(*item) }?;
+            list.push(item);
+        }
+        list
+    };
+    Ok(RewriteRule { prefix, parameters })
+}
+
+/// Decodes a caller's `mln_query_parameter`.
+///
+/// # Safety
+///
+/// The views and arrays of `value` are valid for the header's use of them.
+unsafe fn decode_query_parameter(
+    value: mln_query_parameter,
+) -> Result<QueryParameter, Error> {
+    // SAFETY: the caller's view.
+    let name = unsafe { buffer::text(value.name, "mln_query_parameter.name") }?
+        .to_owned();
+    // SAFETY: the caller's view.
+    let value = unsafe { buffer::text(value.value, "mln_query_parameter.value") }?
+        .to_owned();
+    Ok(QueryParameter { name, value })
 }
 
 /// Encodes a `mln_runtime_info` for the caller, copying what it points to into `memory`. Its `size`
@@ -1103,6 +1266,34 @@ pub(crate) unsafe extern "C" fn mln_runtime_watch(
     })
 }
 
+/// Rewrites the URLs of the runtime's requests.
+///
+/// # Safety
+///
+/// `rewriting` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_set_url_rewriter(
+    runtime: mln_runtime,
+    rewriting: *const mln_url_rewriting,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let (rewriting, registration) = unsafe { read_url_rewriting(rewriting) }?;
+        // The library owns the user data from before the call, which may drop the registration
+        // before it returns.
+        registration.accept();
+        let result = runtime.set_url_rewriter(rewriting);
+        if result.is_err() {
+            // A call that fails leaves the user data with the caller.
+            registration.revoke();
+        }
+        result?;
+        Ok(())
+    })
+}
+
 /// Stops the request.
 ///
 /// # Safety
@@ -1473,8 +1664,9 @@ pub(crate) unsafe extern "C" fn mln_runtime_measure_regions(
     })
 }
 
-/// Makes a request of `url`, which the runtime's `mln_request_filter` allows or not, with the
-/// headers of its `mln_header_source`, and which its `mln_request_callback` asks about.
+/// Makes a request of `url`, which the runtime's `mln_url_rewriter` rewrites, its
+/// `mln_request_filter` allows or not, with the headers of its `mln_header_source`, and which its
+/// `mln_request_callback` asks about.
 ///
 /// # Safety
 ///

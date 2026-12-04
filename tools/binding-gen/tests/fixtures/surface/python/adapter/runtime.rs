@@ -544,6 +544,25 @@ impl PyRuntime {
         runtime::call(py, move || object.watch(param_options))
     }
 
+    /// Rewrites the URLs of the runtime's requests.
+    ///
+    /// :param rules: The rules that rewrite URLs, which decide for a :meth:`UrlRewriter
+    ///     <mln.runtime.Runtime.set_url_rewriter>` where a host's own code can't: the first rule whose
+    ///     prefix a URL starts with adds its parameters, and a URL that no rule matches keeps its URL.
+    #[pyo3(signature = (rules))]
+    fn set_url_rewriter<'py>(
+        &self,
+        py: Python<'py>,
+        rules: &Bound<'py, PyAny>,
+    ) -> PyResult<()> {
+        let rules = decode_rewrite_rules(rules, Name::Arg("rules"))?;
+        let param_rewriting = api::runtime::UrlRewriting {
+            callback: Box::new(rules),
+        };
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.set_url_rewriter(param_rewriting))
+    }
+
     /// Asks about each of the runtime's requests.
     ///
     /// Returns a :class:`~mln.Stream` of :class:`~mln.runtime.RequestAsked` items, which ends when the
@@ -712,6 +731,7 @@ impl PyRuntime {
     }
 
     /// Makes a request of ``url``, which the runtime's
+    /// :meth:`UrlRewriter <mln.runtime.Runtime.set_url_rewriter>` rewrites, its
     /// :meth:`RequestFilter <mln.runtime.Runtime.set_request_filter>` allows or not, with the headers
     /// of its :meth:`HeaderSource <mln.runtime.Runtime.set_header_source>`, and which its
     /// :meth:`RequestCallback <mln.runtime.Runtime.requests>` asks about.
@@ -833,6 +853,76 @@ pub(crate) fn decode_header_rules(
             &runtime::value::field(value, "headers")?,
             name.field("headers"),
             decode_request_header,
+        )?,
+    })
+}
+
+/// The class `mln.runtime.QueryParameter`.
+pub(crate) fn query_parameter_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "QueryParameter")
+}
+
+/// `value`, an instance of `QueryParameter`.
+pub(crate) fn decode_query_parameter(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::QueryParameter> {
+    runtime::value::instance(value, query_parameter_class(value.py())?, name)?;
+    Ok(api::runtime::QueryParameter {
+        name: runtime::value::text(
+            &runtime::value::field(value, "name")?,
+            name.field("name"),
+        )?,
+        value: runtime::value::text(
+            &runtime::value::field(value, "value")?,
+            name.field("value"),
+        )?,
+    })
+}
+
+/// The class `mln.runtime.RewriteRule`.
+pub(crate) fn rewrite_rule_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RewriteRule")
+}
+
+/// `value`, an instance of `RewriteRule`.
+pub(crate) fn decode_rewrite_rule(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::RewriteRule> {
+    runtime::value::instance(value, rewrite_rule_class(value.py())?, name)?;
+    Ok(api::runtime::RewriteRule {
+        prefix: runtime::value::text(
+            &runtime::value::field(value, "prefix")?,
+            name.field("prefix"),
+        )?,
+        parameters: runtime::value::list(
+            &runtime::value::field(value, "parameters")?,
+            name.field("parameters"),
+            decode_query_parameter,
+        )?,
+    })
+}
+
+/// The class `mln.runtime.RewriteRules`.
+pub(crate) fn rewrite_rules_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RewriteRules")
+}
+
+/// `value`, an instance of `RewriteRules`.
+pub(crate) fn decode_rewrite_rules(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::RewriteRules> {
+    runtime::value::instance(value, rewrite_rules_class(value.py())?, name)?;
+    Ok(api::runtime::RewriteRules {
+        rules: runtime::value::list(
+            &runtime::value::field(value, "rules")?,
+            name.field("rules"),
+            decode_rewrite_rule,
         )?,
     })
 }

@@ -683,8 +683,10 @@ fn list_count(id: &str, name: &str, ty: &TypeRef, overrides: &Overrides, errors:
     stem.map(count)
 }
 
-/// Names the strides of the records' lists of sized records, from their
-/// counts.
+/// Names the strides of the lists of sized records that records, options
+/// and registrations hold, from their counts: the library lends them, or
+/// the caller gives them, at a stride that a newer side's larger records
+/// make greater than the other's size of them.
 fn strides(api: &mut Api) {
     let sized: Vec<String> = api
         .types
@@ -693,7 +695,11 @@ fn strides(api: &mut Api) {
         .map(|def| def.id.clone())
         .collect();
     for def in &mut api.types {
-        let TypeKind::Record { fields, .. } = &mut def.kind else { continue };
+        let (TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } | TypeKind::Registration { fields, .. }) =
+            &mut def.kind
+        else {
+            continue;
+        };
         for field in fields {
             let TypeRef::List(item) = &field.ty else { continue };
             if field.capacity.is_some() || !matches!(&**item, TypeRef::Ref(id) if sized.contains(id)) {

@@ -274,13 +274,15 @@ A callback is delivered in one of two ways:
   `Option<Registration>` field, which such a host leaves none. Its result type
   implements `Default`, the answer when the host's callback fails or can't run.
   In C the callback returns `mln_status` and writes its result to `out_result`,
-  or adds the items of a list of records to `out_response` with
-  `mln_<callback>_response_push`. C and Zig flatten the rules' fields into the
-  registration, whose callback a host leaves null to give the rules instead.
-  Only a synchronous callback names rules: a callback that answers a question
-  with a value, such as a request's rewritten URL, is synchronous, so that a
-  table of rules can stand in for it, rather than an asynchronous callback with
-  rules beside it.
+  or answers through `out_response`, which copies what it's given: it adds each
+  item of a list of records with `mln_<callback>_response_push`, and sets a
+  value that holds text, bytes or lists with `mln_<callback>_response_set`. Zig
+  answers with the callback's result, which stays valid until it returns. C and
+  Zig flatten the rules' fields into the registration, whose callback a host
+  leaves null to give the rules instead. Only a synchronous callback names
+  rules: a callback that answers a question with a value, such as a request's
+  rewritten URL, is synchronous, so that a table of rules can stand in for it,
+  rather than an asynchronous callback with rules beside it.
 
 A callback trait has one method, which every binding's streams, rule tables and
 C registrations assume. What would need a second method takes another form: a

@@ -180,8 +180,10 @@ pub const Runtime = struct {
     pub fn beginCacheView(self: Runtime, diagnostic: ?*Diagnostic) Error!CacheView;
     pub fn take(self: Runtime, registry: ?Registry, diagnostic: ?*Diagnostic) Error!void;
     pub fn setRequestFilter(self: Runtime, allocator: Allocator, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setHeaderSource(self: Runtime, allocator: Allocator, source: HeaderSourcing, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn prefetch(self: Runtime, options: PrefetchOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn watch(self: Runtime, options: WatchOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setUrlRewriter(self: Runtime, allocator: Allocator, rewriting: UrlRewriting, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setRequestCallback(self: Runtime, questioner: RequestQuestioner, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setEventHandler(self: Runtime, handler: RuntimeEventHandler, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn clearEventHandler(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
@@ -236,10 +238,42 @@ pub const WatchOptions = struct {
     interval: ?u32 = null,
     pub fn toC(self: WatchOptions) c.mln_watch_options;
 };
+pub const HeaderSource = struct {
+    context: ?*anyopaque,
+    headers: *const fn (context: ?*anyopaque, url: []const u8) []const RequestHeader,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime headers: fn (@TypeOf(context), []const u8) []const RequestHeader, comptime deinit: ?fn (@TypeOf(context)) void) HeaderSource;
+};
 pub const RequestHeader = struct {
     name: []const u8,
     value: []const u8,
     pub fn toC(self: RequestHeader) c.mln_request_header;
+};
+pub const HeaderSourcing = struct {
+    callback: ?HeaderSource = null,
+    headers: []const RequestHeader = &.{},
+    pub fn intoC(self: HeaderSourcing, arena: Allocator) Allocator.Error!c.mln_header_sourcing;
+};
+pub const UrlRewriter = struct {
+    context: ?*anyopaque,
+    rewrite: *const fn (context: ?*anyopaque, url: []const u8) ?[]const u8,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime rewrite: fn (@TypeOf(context), []const u8) ?[]const u8, comptime deinit: ?fn (@TypeOf(context)) void) UrlRewriter;
+};
+pub const QueryParameter = struct {
+    name: []const u8,
+    value: []const u8,
+    pub fn toC(self: QueryParameter) c.mln_query_parameter;
+};
+pub const RewriteRule = struct {
+    prefix: []const u8,
+    parameters: []const QueryParameter,
+    pub fn toC(self: RewriteRule, arena: Allocator) Allocator.Error!c.mln_rewrite_rule;
+};
+pub const UrlRewriting = struct {
+    callback: ?UrlRewriter = null,
+    rules: []const RewriteRule = &.{},
+    pub fn intoC(self: UrlRewriting, arena: Allocator) Allocator.Error!c.mln_url_rewriting;
 };
 pub const RequestQuestion = struct {
     handle: c.mln_request_question,
@@ -341,8 +375,3 @@ pub const Map = struct {
 pub const values = struct {
     pub fn maxMaps() u32;
 };
-
-// Left out: the model's items that this binding has no form for yet, and why.
-// header_source: the Zig emitter doesn't answer a synchronous callback with a list yet
-// header_sourcing: `header_source` is left out: the Zig emitter doesn't answer a synchronous callback with a list yet
-// runtime.set_header_source: `header_sourcing` is left out: `header_source` is left out: the Zig emitter doesn't answer a synchronous callback with a list yet

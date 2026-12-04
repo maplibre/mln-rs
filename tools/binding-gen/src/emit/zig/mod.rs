@@ -1192,9 +1192,6 @@ impl<'m, 'a> Emitter<'m, 'a> {
         synchronous: bool,
     ) -> Result<Item, String> {
         let name = names::ty(&def.id);
-        if let Some(TypeRef::List(_)) = returns {
-            return Err("the Zig emitter doesn't answer a synchronous callback with a list yet".to_owned());
-        }
         let mut c_params = c_abi::callback_params(self.model, params)?;
         let out = c_abi::callback_out(self.model, def)?;
         c_params.extend(out.clone());
@@ -1264,6 +1261,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
         if synchronous {
             notes.push("The library waits for the callback to return.".to_owned());
         }
+        if out.as_ref().is_some_and(|out| out.name == "out_response") {
+            notes.push("The result needs to stay valid only until the callback returns.".to_owned());
+        }
         let mut source =
             docs::comment(self.model, &def.doc, &Extra { notes, c: Some(&def.c.name), ..Extra::default() }, 0);
         let context_params = |params: &[String]| {
@@ -1293,12 +1293,23 @@ impl<'m, 'a> Emitter<'m, 'a> {
             },
             call_args.join(", "),
         );
-        let trampoline_params: Vec<String> =
-            c_params.iter().map(|member| format!("{}: {}", names::ident(&member.name), ctype(&member.ty))).collect();
+        // The response is opaque, which only a single-item pointer can point
+        // to.
+        let trampoline_params: Vec<String> = c_params
+            .iter()
+            .map(|member| match &member.ty {
+                CType::Pointer { to, .. } if member.name == "out_response" => {
+                    format!("{}: ?*{}", names::ident(&member.name), ctype(to))
+                }
+                ty => format!("{}: {}", names::ident(&member.name), ctype(ty)),
+            })
+            .collect();
         let mut args = vec!["self.context".to_owned()];
         args.extend(converted);
         let call = format!("self.{method_ident}({})", args.join(", "));
         let body = match (returns, &out) {
+            // The library copies the answer through its response.
+            (Some(ty), Some(out)) if out.name == "out_response" => self.answer(def, ty, &call)?,
             (Some(ty), Some(out)) => {
                 format!("{}.* = {};\n        return c.MLN_STATUS_OK;", names::ident(&out.name), self.to_c(ty, &call)?)
             }
@@ -1323,6 +1334,52 @@ impl<'m, 'a> Emitter<'m, 'a> {
             "};".to_owned(),
         ];
         Ok(Item { source, dump })
+    }
+
+    /// The trampoline's statements that answer synchronous callback `def`
+    /// through its response with `call`'s result of `ty`: each item of a
+    /// list pushed, or the value set, as C copies them.
+    fn answer(&self, def: &TypeDef, ty: &TypeRef, call: &str) -> Result<String, String> {
+        let (function, _, answering) = c_abi::response_function(self.model, def)?;
+        let (item, mut body) = match answering {
+            c_abi::Answering::Push => {
+                let TypeRef::List(item) = ty else { return Err(format!("`{}` pushes no list", def.id)) };
+                (&**item, format!("const result = {call};\n        for (result) |item| {{\n"))
+            }
+            c_abi::Answering::Set => (ty, format!("const value = {call};\n")),
+        };
+        let pad = if answering == c_abi::Answering::Push { "            " } else { "        " };
+        let value = if answering == c_abi::Answering::Push { "item" } else { "value" };
+        // What the C value points to lives in an arena until it's copied.
+        let converted = if self.needs_arena(item) {
+            body = format!(
+                "var arena_state: std.heap.ArenaAllocator = .init(std.heap.c_allocator);\n        defer \
+                 arena_state.deinit();\n        const arena = arena_state.allocator();\n        {body}"
+            );
+            format!("{} catch return c.MLN_STATUS_FAILED", self.to_c(item, value)?.trim_start_matches("try "))
+        } else {
+            match item {
+                TypeRef::Optional(inner) if matches!(**inner, TypeRef::String | TypeRef::Json) => {
+                    format!("support.optionalView({value})")
+                }
+                item => self.to_c(item, value)?,
+            }
+        };
+        // C takes a pushed item, and a set value that is a sized record, by
+        // pointer.
+        let by_pointer = answering == c_abi::Answering::Push
+            || matches!(item, TypeRef::Ref(id) if matches!(self.model.ty(id)?.kind, TypeKind::Record { sized: true, .. }));
+        let argument = if by_pointer { "&raw" } else { "raw" };
+        let _ = write!(
+            body,
+            "{pad}const raw = {converted};\n{pad}const status = c.{function}(out_response, {argument}, null);\n{pad}if \
+             (status != c.MLN_STATUS_OK) return status;\n"
+        );
+        if answering == c_abi::Answering::Push {
+            body.push_str("        }\n");
+        }
+        body.push_str("        return c.MLN_STATUS_OK;");
+        Ok(body)
     }
 
     fn registration(

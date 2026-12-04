@@ -786,6 +786,136 @@
       "fields": []
     },
     {
+      "id": "url_rewriter",
+      "module": "runtime",
+      "rust": "runtime::UrlRewriter",
+      "c": {
+        "name": "mln_url_rewriter"
+      },
+      "doc": {
+        "summary": "Rewrites a request's URL before it goes out."
+      },
+      "kind": "callback",
+      "method": "rewrite",
+      "method_doc": {
+        "summary": "A request's URL; the result is the URL to load instead, or none to keep it."
+      },
+      "params": [
+        {
+          "name": "url",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "returns": {
+        "optional": "string"
+      },
+      "reentrant": true,
+      "synchronous": true,
+      "rules": "rewrite_rules"
+    },
+    {
+      "id": "query_parameter",
+      "module": "runtime",
+      "rust": "runtime::QueryParameter",
+      "c": {
+        "name": "mln_query_parameter",
+        "receiver": "parameter"
+      },
+      "doc": {
+        "summary": "A query parameter that a [[rewrite_rule]] adds to a URL."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "value",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "id": "rewrite_rule",
+      "module": "runtime",
+      "rust": "runtime::RewriteRule",
+      "c": {
+        "name": "mln_rewrite_rule",
+        "receiver": "rule"
+      },
+      "doc": {
+        "summary": "Query parameters to add to the URLs that start with a prefix."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "prefix",
+          "type": "string"
+        },
+        {
+          "name": "parameters",
+          "type": {
+            "list": {
+              "ref": "query_parameter"
+            }
+          },
+          "c": {
+            "count": "parameter_count"
+          },
+          "doc": {
+            "summary": "The parameters, in order."
+          }
+        }
+      ]
+    },
+    {
+      "id": "rewrite_rules",
+      "module": "runtime",
+      "rust": "runtime::RewriteRules",
+      "c": {
+        "name": "mln_rewrite_rules",
+        "receiver": "rules"
+      },
+      "doc": {
+        "summary": "The rules that rewrite URLs, which decide for a [[url_rewriter]] where a host's own code can't: the first rule whose prefix a URL starts with adds its parameters, and a URL that no rule matches keeps its URL."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "rules",
+          "type": {
+            "list": {
+              "ref": "rewrite_rule"
+            }
+          },
+          "c": {
+            "count": "rule_count",
+            "stride": "rule_size"
+          }
+        }
+      ]
+    },
+    {
+      "id": "url_rewriting",
+      "module": "runtime",
+      "rust": "runtime::UrlRewriting",
+      "c": {
+        "name": "mln_url_rewriting",
+        "receiver": "rewriting"
+      },
+      "doc": {
+        "summary": "A URL rewriter, for [[runtime.set_url_rewriter]]."
+      },
+      "kind": "registration",
+      "callback": "url_rewriter",
+      "fields": []
+    },
+    {
       "id": "request_question",
       "module": "runtime",
       "rust": "runtime::RequestQuestion",
@@ -1719,6 +1849,29 @@
       }
     },
     {
+      "id": "runtime.set_url_rewriter",
+      "name": "set_url_rewriter",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_url_rewriter",
+      "c": "mln_runtime_set_url_rewriter",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "rewriting",
+          "type": {
+            "ref": "url_rewriting"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Rewrites the URLs of the runtime's requests."
+      }
+    },
+    {
       "id": "request_question.block",
       "name": "block",
       "module": "runtime",
@@ -2012,7 +2165,7 @@
         }
       ],
       "doc": {
-        "summary": "Makes a request of `url`, which the runtime's [[request_filter]] allows or not, with the headers of its [[header_source]], and which its [[request_callback]] asks about."
+        "summary": "Makes a request of `url`, which the runtime's [[url_rewriter]] rewrites, its [[request_filter]] allows or not, with the headers of its [[header_source]], and which its [[request_callback]] asks about."
       }
     },
     {

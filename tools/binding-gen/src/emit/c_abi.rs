@@ -457,14 +457,15 @@ pub(crate) fn rules_fields(model: &Model<'_>, callback_id: &str) -> Result<Vec<F
 }
 
 /// Where a synchronous callback `def` writes its result: `out_result`, or
-/// for a list of records, `out_response`, which the host fills with
-/// [`response_push`]'s function. None for a callback without a result.
+/// for a list of records or a value that holds text, bytes or lists, which
+/// the callback's memory would have to outlive it for, `out_response`, which
+/// the host answers through [`response_function`]'s function. None for a
+/// callback without a result.
 ///
 /// # Errors
 ///
-/// When the result has no C form in a callback: a list of other items, or
-/// a value that holds text, bytes or lists, which the callback's memory
-/// would have to outlive it for.
+/// When the result has no C form in a callback, as a list of other items
+/// than records has none.
 pub(crate) fn callback_out(model: &Model<'_>, def: &TypeDef) -> Result<Option<Member>, String> {
     let TypeKind::Callback { returns: Some(returns), .. } = &def.kind else { return Ok(None) };
     if let TypeRef::List(item) = returns {
@@ -474,7 +475,10 @@ pub(crate) fn callback_out(model: &Model<'_>, def: &TypeDef) -> Result<Option<Me
         return Ok(Some(Member::new("out_response", CType::pointer(CType::named(response(def)), true))));
     }
     if holds_memory(model, returns) {
-        return Err(format!("no C form for a callback's result {returns:?} yet"));
+        if holds_handle(model, returns) {
+            return Err(format!("no C form for a callback's result {returns:?}, which holds an object"));
+        }
+        return Ok(Some(Member::new("out_response", CType::pointer(CType::named(response(def)), true))));
     }
     Ok(Some(Member::new("out_result", CType::pointer(value(model, returns, Place::Field)?, true))))
 }
@@ -486,20 +490,38 @@ pub(crate) fn response(def: &TypeDef) -> String {
     format!("{}_response", def.c.name)
 }
 
-/// The name and signature of the function that adds an item of type `item`
-/// to synchronous callback `def`'s [`response`]:
-/// `mln_<callback>_response_push(response, const T* item)`.
+/// How a synchronous callback answers through its [`response`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Answering {
+    /// `mln_<callback>_response_push(response, const T* item)` adds an item
+    /// to the list that the callback answers with.
+    Push,
+    /// `mln_<callback>_response_set(response, value)` sets the value that
+    /// the callback answers with, in place of an earlier one.
+    Set,
+}
+
+/// The name, signature and kind of the function that answers through
+/// synchronous callback `def`'s [`response`], for a callback whose
+/// [`callback_out`] is one: it copies what it's given.
 ///
 /// # Errors
 ///
-/// When the item has no C form.
-pub(crate) fn response_push(model: &Model<'_>, def: &TypeDef, item: &TypeRef) -> Result<(String, Signature), String> {
-    let params = vec![
-        Member::new("response", CType::pointer(CType::named(response(def)), true)),
-        Member::new("item", CType::pointer(value(model, item, Place::Field)?, false)),
-        Member::new("out_diagnostic", CType::pointer(CType::named("mln_diagnostic"), true)),
-    ];
-    Ok((format!("{}_push", response(def)), Signature { returns: Returns::Status, params }))
+/// When the callback has no result, or its item or value has no C form.
+pub(crate) fn response_function(model: &Model<'_>, def: &TypeDef) -> Result<(String, Signature, Answering), String> {
+    let TypeKind::Callback { returns: Some(returns), .. } = &def.kind else {
+        return Err(format!("`{}` answers with nothing", def.id));
+    };
+    let response_param = Member::new("response", CType::pointer(CType::named(response(def)), true));
+    let diagnostic = Member::new("out_diagnostic", CType::pointer(CType::named("mln_diagnostic"), true));
+    let (verb, answering, param) = match returns {
+        TypeRef::List(item) => {
+            ("push", Answering::Push, Member::new("item", CType::pointer(value(model, item, Place::Field)?, false)))
+        }
+        value_type => ("set", Answering::Set, Member::new("value", value(model, value_type, Place::Param)?)),
+    };
+    let params = vec![response_param, param, diagnostic];
+    Ok((format!("{}_{verb}", response(def)), Signature { returns: Returns::Status, params }, answering))
 }
 
 /// A callback typedef's parameters: the user data, then the callback's. A

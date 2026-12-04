@@ -449,6 +449,62 @@ pub struct mln_header_sourcing {
     pub headers: *const mln_request_header,
     pub header_count: usize,
 }
+/** The answer that a mln_url_rewriter fills with
+ mln_url_rewriter_response_set().
+
+ The library makes each one, for one call of the callback.*/
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_url_rewriter_response {
+    _unused: [u8; 0],
+}
+/** Rewrites a request's URL before it goes out.
+
+ On a status other than MLN_STATUS_OK, the library ignores `out_response`: the
+ answer is the result's default.
+
+ Lifetimes:
+ `url` and `out_response` stay valid until the callback returns.*/
+pub type mln_url_rewriter = ::core::option::Option<
+    unsafe extern "C" fn(
+        user_data: *mut ::core::ffi::c_void,
+        url: mln_buffer_view,
+        out_response: *mut mln_url_rewriter_response,
+    ) -> mln_status,
+>;
+/// A query parameter that a mln_rewrite_rule adds to a URL.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_query_parameter {
+    pub name: mln_buffer_view,
+    pub value: mln_buffer_view,
+}
+/// Query parameters to add to the URLs that start with a prefix.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_rewrite_rule {
+    pub size: u32,
+    pub prefix: mln_buffer_view,
+    /// The parameters, in order.
+    pub parameters: *const mln_query_parameter,
+    pub parameter_count: usize,
+}
+/** A URL rewriter, for mln_runtime_set_url_rewriter().
+
+ Set `callback`, or leave it null and set the rules that follow
+ `release_user_data`, which stand in for a mln_url_rewriter and carry no user
+ data. A registration with a callback ignores the rules.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_url_rewriting {
+    pub size: u32,
+    pub callback: mln_url_rewriter,
+    pub user_data: *mut ::core::ffi::c_void,
+    pub release_user_data: mln_user_data_release,
+    pub rules: *const mln_rewrite_rule,
+    pub rule_count: usize,
+    pub rule_size: u32,
+}
 /** Asks about each request before it goes out.
 
  Lifetimes:

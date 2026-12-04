@@ -1130,7 +1130,7 @@ impl<'a> Generator<'a> {
                     let abi = self.krate_module("abi");
                     let comment = self.comment("SAFETY: the caller's contract.");
                     let mut statements = vec![quote! { #comment let #ident = unsafe { #abi::read_sized(#ident) }?; }];
-                    let member = Member { name: &param.name, count: None, lent: false };
+                    let member = Member::named(&param.name, None, false);
                     let binding = self
                         .bind(&ident, &param.ty, None, &Source::Params, member, &param.name)
                         .map_err(|error| format!("`{}`: {error}", function.id))?;
@@ -1147,7 +1147,7 @@ impl<'a> Generator<'a> {
                 .optional_param(&ident, inner, &param.name)
                 .map_err(|error| format!("`{}`: {error}", function.id));
         }
-        let member = Member { name: &param.name, count: param.c_count.as_deref(), lent: param.pass == Pass::Lent };
+        let member = Member::named(&param.name, param.c_count.as_deref(), param.pass == Pass::Lent);
         self.bind(&ident, &param.ty, None, &Source::Params, member, &param.name)
             .map_err(|error| format!("`{}`: {error}", function.id))
     }
@@ -1222,7 +1222,7 @@ impl<'a> Generator<'a> {
             statements.push(quote! { #comment let #var = unsafe { #var.read() }; });
         }
         if !matches!(inner, TypeRef::Ref(id) if matches!(self.model.ty(id)?.kind, TypeKind::Union { .. })) {
-            let member = Member { name, count: None, lent: false };
+            let member = Member::named(name, None, false);
             let binding = self.bind(var, inner, None, &Source::Params, member, name)?;
             statements.extend(binding.into_statements(var));
             statements.push(quote!(Some(#var)));
@@ -1350,38 +1350,89 @@ impl<'a> Generator<'a> {
         member: Member<'_>,
         name: &str,
     ) -> Result<Binding, String> {
-        let Member { name: member, count, lent } = member;
+        let Member { name: member, count, lent, stride, capacity } = member;
         let read = source.read(member);
         let unsafe_read = source.is_unsafe();
         let member_comment = "SAFETY: the caller's contract: a member without a bit is initialized.";
         match ty {
             TypeRef::Bytes => {
                 let bytes = TypeRef::List(Box::new(TypeRef::Prim(Prim::U8)));
-                self.bind(var, &bytes, bit, source, Member { name: member, count, lent }, name)
+                self.bind(var, &bytes, bit, source, Member { name: member, count, lent, stride, capacity }, name)
             }
             TypeRef::List(item) => {
                 let count_member = count.ok_or_else(|| format!("the list `{name}` has no C count"))?;
                 let count = source.read(count_member);
                 // `name` is the parameter's, or the struct's and its member's.
-                let count_name = match name.rsplit_once('.') {
-                    Some((owner, _)) => format!("{owner}.{count_member}"),
-                    None => count_member.to_owned(),
+                let sibling = |member: &str| match name.rsplit_once('.') {
+                    Some((owner, _)) => format!("{owner}.{member}"),
+                    None => member.to_owned(),
                 };
+                let count_name = sibling(count_member);
+                let item_var = format_ident!("item");
+                if let Some(stride) = stride {
+                    // Each item at the caller's stride, up to its own size.
+                    let abi = self.krate_module("abi");
+                    let stride_name = sibling(stride);
+                    let stride = source.read(stride);
+                    let comment = self.comment(if unsafe_read {
+                        "SAFETY: the caller's contract: a member without a bit is initialized, and its array valid."
+                    } else {
+                        "SAFETY: the caller's array."
+                    });
+                    let item =
+                        self.bind(&item_var, item, None, &Source::Expr(quote!(item)), Member::NONE, name)?;
+                    let statements = item.into_statements(&item_var);
+                    return Ok(Binding::bound(vec![quote! {
+                        let #var = {
+                            #comment
+                            let items = unsafe { #abi::read_strided(#read, #count, #stride, (#name, #count_name, #stride_name)) }?;
+                            let mut list = Vec::with_capacity(items.len());
+                            for item in items {
+                                #(#statements)*
+                                list.push(item);
+                            }
+                            list
+                        };
+                    }]));
+                }
                 let buffer = self.krate_module("buffer");
                 let comment = self.comment(if unsafe_read {
                     "SAFETY: the caller's contract: a member without a bit is initialized, and its array valid."
                 } else {
                     "SAFETY: the caller's array."
                 });
+                let (read, check) = match capacity {
+                    // The struct's own array, of which the count says how
+                    // many items are set.
+                    Some(capacity) => {
+                        let Source::Value(_) = source else {
+                            return Err(format!("`{name}`: the C emitter decodes an inline list only in a record"));
+                        };
+                        let constant =
+                            self.model.constant(capacity).ok_or_else(|| format!("no constant `{capacity}`"))?;
+                        let len = self.c(&constant.c);
+                        let error = self.error();
+                        let message = format!("{count_name} is {{}}, more than {name}'s capacity, {}", constant.c);
+                        (
+                            quote!(#read.as_ptr()),
+                            quote! {
+                                if #count > #len as usize {
+                                    return Err(#error::invalid_argument(format!(#message, #count)));
+                                }
+                            },
+                        )
+                    }
+                    None => (read, quote!()),
+                };
                 let items = quote!(unsafe { #buffer::items(#read, #count, (#name, #count_name)) }?);
-                let item_var = format_ident!("item");
                 if let TypeRef::Prim(_) = **item {
                     let items = if lent { items } else { quote!(#items.to_vec()) };
-                    return Ok(Binding::bound(vec![quote! { #comment let #var = #items; }]));
+                    return Ok(Binding::bound(vec![quote! { #check #comment let #var = #items; }]));
                 }
                 let item = self.bind(&item_var, item, None, &Source::Expr(quote!(*item)), Member::NONE, name)?;
                 let statements = item.into_statements(&item_var);
                 Ok(Binding::bound(vec![quote! {
+                    #check
                     let #var = {
                         #comment
                         let items = #items;
@@ -1724,12 +1775,6 @@ impl<'a> Generator<'a> {
         }
         let mut values = Vec::new();
         for field in fields {
-            if field.capacity.is_some() || field.c.as_ref().is_some_and(|c| c.stride.is_some()) {
-                return Err(format!(
-                    "`{}.{}`: the C emitter doesn't decode a caller's fixed or strided list yet",
-                    def.id, field.name
-                ));
-            }
             let var = format_ident!("{}", field.name);
             let bit = match field.bit.get() {
                 Some(_) => Some(self.c(field_bit(def, field)?)),
@@ -2222,7 +2267,7 @@ impl<'a> Generator<'a> {
         };
         let c_callback = callback_struct(callback_def);
         let host = self.callback(callback_def, method, params, *reentrant)?;
-        let push = self.response_push(callback_def)?;
+        let push = self.response_function(callback_def)?;
 
         let c_name = def.c.name.as_str();
         let c_type = self.c(c_name);
@@ -2340,13 +2385,17 @@ impl<'a> Generator<'a> {
         })
     }
 
-    /// The function that adds an item to the response of synchronous
-    /// callback `def`, when its result is a list: nothing otherwise.
-    fn response_push(&mut self, def: &TypeDef) -> Result<TokenStream, String> {
-        let TypeKind::Callback { returns: Some(TypeRef::List(item)), .. } = &def.kind else {
+    /// The function that answers synchronous callback `def` through its
+    /// `out_response`, when it has one: nothing otherwise.
+    fn response_function(&mut self, def: &TypeDef) -> Result<TokenStream, String> {
+        if c_abi::callback_out(self.model, def)?.is_none_or(|out| out.name != "out_response") {
+            return Ok(TokenStream::new());
+        }
+        let TypeKind::Callback { returns: Some(returns), .. } = &def.kind else {
             return Ok(TokenStream::new());
         };
-        let (name, signature) = c_abi::response_push(self.model, def, item)?;
+        let TypeRef::List(item) = returns else { return self.response_set(def, returns) };
+        let (name, signature, _) = c_abi::response_function(self.model, def)?;
         let TypeRef::Ref(item_id) = &**item else { return Err(format!("`{}` answers with no records", def.id)) };
         let item_def = self.model.ty(item_id)?;
         let TypeKind::Record { sized, .. } = item_def.kind else {
@@ -2373,7 +2422,7 @@ impl<'a> Generator<'a> {
                 let item = unsafe { item.read() };
             }
         };
-        let member = Member { name: "item", count: None, lent: false };
+        let member = Member::named("item", None, false);
         let binding = self.bind(&item_ident, item, None, &Source::Params, member, "item")?;
         let decode = binding.into_statements(&item_ident);
         let answer = self.krate("callback", "Answer");
@@ -2394,6 +2443,44 @@ impl<'a> Generator<'a> {
                     #read
                     #(#decode)*
                     #answer::push(response.cast(), item)
+                })
+            }
+        })
+    }
+
+    /// The export that sets the answer of synchronous callback `def`, whose
+    /// result `returns` holds memory, from a copy of the caller's value.
+    fn response_set(&mut self, def: &TypeDef, returns: &TypeRef) -> Result<TokenStream, String> {
+        let (name, signature, _) = c_abi::response_function(self.model, def)?;
+        let mut params = Vec::new();
+        for member in &signature.params {
+            let ident = format_ident!("{}", member.name);
+            let ty = self.ctype(&member.ty);
+            params.push(quote!(#ident: #ty));
+        }
+        let error = self.error();
+        let value = format_ident!("value");
+        let binding =
+            self.bind(&value, returns, None, &Source::Params, Member::named("value", None, false), "value")?;
+        let decode = binding.into_statements(&value);
+        let answer = self.krate("callback", "Answer");
+        let rust_type = self.rust_type(returns)?;
+        let status = self.c("mln_status");
+        let ident = format_ident!("{name}");
+        let doc = doc_attrs(&format!(
+            "Answers the `{}` that received `out_response` with a copy of `value`.\n\n# Safety\n\n`response`, `value` and `out_diagnostic` are null or valid for the header's use of them.",
+            def.c.name
+        ));
+        Ok(quote! {
+            #doc
+            #[unsafe(no_mangle)]
+            pub(crate) unsafe extern "C" fn #ident(#(#params),*) -> #status {
+                __export({
+                    if response.is_null() {
+                        return Err(#error::invalid_argument("response must not be null"));
+                    }
+                    #(#decode)*
+                    #answer::<#rust_type>::set(response.cast(), value)
                 })
             }
         })
@@ -2578,11 +2665,27 @@ impl<'a> Generator<'a> {
                     quote!(answer.finish()),
                 )
             }
+            // The answer that the host sets, or the default.
+            (Some(returns), Some(out)) if out.name == "out_response" => {
+                let answer_type = self.krate("callback", "Answer");
+                let rust_type = self.rust_type(returns)?;
+                let response_type = self.c(&c_abi::response(def));
+                arguments.push(quote!(response));
+                let comment = self.comment("The response is the answer's id, which no host reads through.");
+                (
+                    quote! {
+                        let answer = #answer_type::<#rust_type>::start();
+                        #comment
+                        let response = answer.context().cast::<#response_type>();
+                    },
+                    quote!(answer.finish().pop().unwrap_or_default()),
+                )
+            }
             (Some(returns), Some(_)) => {
                 let result = format_ident!("result");
                 let none = self.none(returns, &def.id)?;
                 arguments.push(quote!(&raw mut result));
-                let member = Member { name: "result", count: None, lent: false };
+                let member = Member::named("result", None, false);
                 let fallible = self.fallible(returns)?;
                 let binding = self.bind(&result, returns, None, &Source::Params, member, "out_result")?;
                 let statements = binding.into_statements(&result);
@@ -2677,6 +2780,13 @@ impl<'a> Generator<'a> {
                 let item = self.rust_type(item)?;
                 Ok(quote!(Vec<#item>))
             }
+            TypeRef::Optional(inner) => {
+                let inner = self.rust_type(inner)?;
+                Ok(quote!(Option<#inner>))
+            }
+            TypeRef::String => Ok(quote!(String)),
+            TypeRef::Json => Ok(self.vocab("Json")),
+            TypeRef::Bytes => Ok(quote!(Vec<u8>)),
             ty => Err(format!("the C emitter doesn't return a {ty:?} from a callback yet")),
         }
     }
@@ -2847,15 +2957,30 @@ struct Member<'a> {
     name: &'a str,
     count: Option<&'a str>,
     lent: bool,
+    /// The member that holds the stride of a list of sized records.
+    stride: Option<&'a str>,
+    /// The constant of the capacity of a list that the struct holds inline.
+    capacity: Option<&'a str>,
 }
 
 impl<'a> Member<'a> {
     /// The value that its source holds whole.
-    const NONE: Self = Self { name: "", count: None, lent: false };
+    const NONE: Self = Self::named("", None, false);
+
+    /// The member `name`, with the count of its list.
+    const fn named(name: &'a str, count: Option<&'a str>, lent: bool) -> Self {
+        Self { name, count, lent, stride: None, capacity: None }
+    }
 
     /// The member of `field`.
     fn of(field: &'a Field) -> Self {
-        Self { name: &field.name, count: field.c.as_ref().and_then(|c| c.count.as_deref()), lent: false }
+        Self {
+            name: &field.name,
+            count: field.c.as_ref().and_then(|c| c.count.as_deref()),
+            lent: false,
+            stride: field.c.as_ref().and_then(|c| c.stride.as_deref()),
+            capacity: field.capacity.as_deref(),
+        }
     }
 }
 

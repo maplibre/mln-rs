@@ -307,8 +307,8 @@ impl Header<'_> {
             }
             TypeKind::Callback { params, returns, synchronous, .. } => {
                 let out = c_abi::callback_out(self.model, def)?;
-                if let (Some(out), Some(TypeRef::List(item))) = (&out, returns) {
-                    self.response(def, &out.name, item)?;
+                if let Some(out) = out.as_ref().filter(|out| out.name == "out_response") {
+                    self.response(def, &out.name)?;
                 }
                 // An optional value that C passes as a pointer points to the
                 // library's memory, as a lent view does, and so does the
@@ -508,20 +508,29 @@ impl Header<'_> {
         Ok(())
     }
 
-    /// The answer that synchronous callback `def` fills through `out`, with
-    /// the items of its list result, and the function that adds one.
-    fn response(&mut self, def: &TypeDef, out: &str, item: &TypeRef) -> Result<(), String> {
+    /// The answer that synchronous callback `def` fills through `out`, and
+    /// the function that adds an item of its list result, or sets its
+    /// result.
+    fn response(&mut self, def: &TypeDef, out: &str) -> Result<(), String> {
         let response = c_abi::response(def);
-        let (push, signature) = c_abi::response_push(self.model, def, item)?;
-        let summary = format!("The answer that a {} fills with {push}().", def.c.name);
+        let (function, signature, answering) = c_abi::response_function(self.model, def)?;
+        let summary = format!("The answer that a {} fills with {function}().", def.c.name);
         let body = "The library makes each one, for one call of the callback.".to_owned();
         self.doc(&Doc { summary, body, ..Doc::default() }, "");
         let _ = writeln!(self.body, "typedef struct {response} {response};\n");
-        let summary = format!("Adds a copy of `item` to the answer of the {} that received `{out}`.", def.c.name);
+        let summary = match answering {
+            c_abi::Answering::Push => {
+                format!("Adds a copy of `item` to the answer of the {} that received `{out}`.", def.c.name)
+            }
+            c_abi::Answering::Set => format!(
+                "Answers the {} that received `{out}` with a copy of `value`, in place of an earlier answer.",
+                def.c.name
+            ),
+        };
         let returns =
             vec![ErrorDoc { kind: ErrorKind::InvalidState, doc: "when that callback has returned.".to_owned() }];
         self.doc_with(&Doc { summary, ..Doc::default() }, &returns, &[], &[], "");
-        self.declare_function(&push, &signature);
+        self.declare_function(&function, &signature);
         Ok(())
     }
 

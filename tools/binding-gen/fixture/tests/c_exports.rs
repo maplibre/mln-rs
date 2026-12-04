@@ -51,6 +51,16 @@ unsafe extern "C" {
         item: *const mln_request_header,
         d: *mut mln_diagnostic,
     ) -> mln_status;
+    fn mln_runtime_set_url_rewriter(
+        runtime: mln_runtime,
+        rewriting: *const mln_url_rewriting,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
+    fn mln_url_rewriter_response_set(
+        response: *mut mln_url_rewriter_response,
+        value: mln_buffer_view,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
     fn mln_request_question_block(question: mln_request_question, d: *mut mln_diagnostic) -> mln_status;
     fn mln_request_question_release(question: mln_request_question);
     fn mln_runtime_get_zoom_levels(
@@ -711,4 +721,101 @@ fn an_object_in_a_returned_record_is_lent_until_the_same_thread_calls_again() {
     // SAFETY: the host's handle, whose release retires what it lent.
     unsafe { mln_map_release(map) };
     assert!(testing::map(status.leader).is_none());
+}
+
+#[test]
+fn a_synchronous_callback_answers_with_the_value_it_sets_last() {
+    unsafe extern "C" fn rewrite(
+        _user_data: *mut c_void,
+        url: mln_buffer_view,
+        out_response: *mut mln_url_rewriter_response,
+    ) -> mln_status {
+        // SAFETY: the URL is valid until the callback returns.
+        let url = unsafe { text(url) };
+        let first = format!("{url}/first");
+        let last = format!("{url}/last");
+        // SAFETY: the response is valid until the callback returns, and the
+        // library copies each value.
+        unsafe {
+            mln_url_rewriter_response_set(out_response, view(&first), null_mut());
+            mln_url_rewriter_response_set(out_response, view(&last), null_mut())
+        }
+    }
+    unsafe extern "C" fn keep(
+        _user_data: *mut c_void,
+        _url: mln_buffer_view,
+        _out_response: *mut mln_url_rewriter_response,
+    ) -> mln_status {
+        MLN_STATUS_OK
+    }
+    let (handle, runtime) = runtime();
+    let rewriting = mln_url_rewriting {
+        size: size_of::<mln_url_rewriting>() as u32,
+        callback: Some(rewrite),
+        user_data: null_mut(),
+        release_user_data: None,
+        rules: null(),
+        rule_count: 0,
+        rule_size: 0,
+    };
+    // SAFETY: valid arguments.
+    unsafe {
+        assert_eq!(mln_runtime_set_url_rewriter(handle, &raw const rewriting, null_mut()), MLN_STATUS_OK);
+        assert_eq!(mln_runtime_request(handle, view("https://a.test"), null_mut()), MLN_STATUS_OK);
+    }
+    assert_eq!(runtime.last_url(), "https://a.test/last");
+    // A callback that sets nothing answers none, which keeps the URL.
+    let rewriting = mln_url_rewriting { callback: Some(keep), ..rewriting };
+    // SAFETY: valid arguments.
+    unsafe {
+        assert_eq!(mln_runtime_set_url_rewriter(handle, &raw const rewriting, null_mut()), MLN_STATUS_OK);
+        assert_eq!(mln_runtime_request(handle, view("https://a.test"), null_mut()), MLN_STATUS_OK);
+    }
+    assert_eq!(runtime.last_url(), "https://a.test");
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_dispose(handle, null_mut()) }, MLN_STATUS_OK);
+}
+
+#[test]
+fn a_callers_list_of_sized_records_is_read_at_its_stride() {
+    // A newer caller's larger rules.
+    #[repr(C)]
+    struct NewerRule {
+        rule: mln_rewrite_rule,
+        later: u64,
+    }
+    let key = [mln_query_parameter { name: view("key"), value: view("k") }];
+    let rule = |prefix: &str, parameters: &[mln_query_parameter]| NewerRule {
+        rule: mln_rewrite_rule {
+            size: size_of::<NewerRule>() as u32,
+            prefix: view(prefix),
+            parameters: parameters.as_ptr(),
+            parameter_count: parameters.len(),
+        },
+        later: 0,
+    };
+    let rules = [rule("https://a.test", &[]), rule("https://b.test", &key)];
+    let (handle, runtime) = runtime();
+    let rewriting = mln_url_rewriting {
+        size: size_of::<mln_url_rewriting>() as u32,
+        callback: None,
+        user_data: null_mut(),
+        release_user_data: None,
+        rules: rules.as_ptr().cast(),
+        rule_count: rules.len(),
+        rule_size: size_of::<NewerRule>() as u32,
+    };
+    // SAFETY: valid arguments.
+    unsafe {
+        assert_eq!(mln_runtime_set_url_rewriter(handle, &raw const rewriting, null_mut()), MLN_STATUS_OK);
+        assert_eq!(mln_runtime_request(handle, view("https://b.test/tile"), null_mut()), MLN_STATUS_OK);
+    }
+    assert_eq!(runtime.last_url(), "https://b.test/tile?key=k");
+    // A stride smaller than a rule declares is the caller's error.
+    let narrow = mln_url_rewriting { rule_size: size_of::<mln_rewrite_rule>() as u32, ..rewriting };
+    // SAFETY: valid arguments.
+    let status = unsafe { mln_runtime_set_url_rewriter(handle, &raw const narrow, null_mut()) };
+    assert_eq!(status, MLN_STATUS_INVALID_ARGUMENT);
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_dispose(handle, null_mut()) }, MLN_STATUS_OK);
 }

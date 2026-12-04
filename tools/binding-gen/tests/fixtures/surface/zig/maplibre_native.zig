@@ -458,6 +458,18 @@ pub const Runtime = struct {
         try support.call(c.mln_runtime_set_request_filter, .{ self.handle, &raw_handler }, diagnostic);
     }
 
+    /// Adds headers to the runtime's requests.
+    ///
+    /// C: `mln_runtime_set_header_source`
+    pub fn setHeaderSource(self: Runtime, allocator: Allocator, source: HeaderSourcing, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        var arena_state: std.heap.ArenaAllocator = .init(allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const raw_source = try source.intoC(arena);
+        errdefer support.releaseUserData(raw_source.user_data);
+        try support.call(c.mln_runtime_set_header_source, .{ self.handle, &raw_source }, diagnostic);
+    }
+
     /// Prefetches tiles as `PrefetchOptions` say.
     ///
     /// C: `mln_runtime_prefetch`
@@ -480,6 +492,18 @@ pub const Runtime = struct {
         if (options.wake) |wake| raw_options.wake = try wake.intoC();
         errdefer support.releaseUserData(raw_options.wake.user_data);
         try support.call(c.mln_runtime_watch, .{ self.handle, &raw_options }, diagnostic);
+    }
+
+    /// Rewrites the URLs of the runtime's requests.
+    ///
+    /// C: `mln_runtime_set_url_rewriter`
+    pub fn setUrlRewriter(self: Runtime, allocator: Allocator, rewriting: UrlRewriting, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        var arena_state: std.heap.ArenaAllocator = .init(allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const raw_rewriting = try rewriting.intoC(arena);
+        errdefer support.releaseUserData(raw_rewriting.user_data);
+        try support.call(c.mln_runtime_set_url_rewriter, .{ self.handle, &raw_rewriting }, diagnostic);
     }
 
     /// Asks about each of the runtime's requests.
@@ -605,9 +629,9 @@ pub const Runtime = struct {
         try support.call(c.mln_runtime_measure_regions, .{ self.handle, @as([*c]const i64, @ptrCast(ids.ptr)), ids.len, @as([*c]u64, @ptrCast(sizes.ptr)) }, diagnostic);
     }
 
-    /// Makes a request of `url`, which the runtime's `RequestFilter` allows or
-    /// not, with the headers of its `HeaderSource`, and which its
-    /// `RequestCallback` asks about.
+    /// Makes a request of `url`, which the runtime's `UrlRewriter` rewrites,
+    /// its `RequestFilter` allows or not, with the headers of its
+    /// `HeaderSource`, and which its `RequestCallback` asks about.
     ///
     /// Errors:
     /// - `error.NotFound` when the filter doesn't allow the request.
@@ -845,6 +869,59 @@ pub const WatchOptions = struct {
     }
 };
 
+/// Adds headers to a request before it goes out.
+///
+/// `url` is valid only until the callback returns.
+///
+/// The library waits for the callback to return.
+///
+/// The result needs to stay valid only until the callback returns.
+///
+/// C: `mln_header_source`
+pub const HeaderSource = struct {
+    context: ?*anyopaque,
+    /// A request's URL; the result is the headers to add.
+    headers: *const fn (context: ?*anyopaque, url: []const u8) []const RequestHeader,
+    /// Runs once, after the library's last call, or when the function that
+    /// takes the callback fails.
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+
+    /// The callback that calls `headers` with `context` and, once last,
+    /// `deinit(context)`.
+    pub fn init(
+        context: anytype,
+        comptime headers: fn (@TypeOf(context), []const u8) []const RequestHeader,
+        comptime deinit: ?fn (@TypeOf(context)) void,
+    ) HeaderSource {
+        const Context = @TypeOf(context);
+        const Erased = struct {
+            fn erasedCall(ptr: ?*anyopaque, url: []const u8) []const RequestHeader {
+                return headers(support.unerase(Context, ptr), url);
+            }
+
+            fn erasedDeinit(ptr: ?*anyopaque) void {
+                if (deinit) |function| function(support.unerase(Context, ptr));
+            }
+        };
+        return .{
+            .context = support.erase(context),
+            .headers = Erased.erasedCall,
+            .deinit = if (deinit == null) null else Erased.erasedDeinit,
+        };
+    }
+
+    fn trampoline(user_data: ?*anyopaque, url: c.mln_buffer_view, out_response: ?*c.mln_header_source_response) callconv(.c) c.mln_status {
+        const self = support.callback(HeaderSource, user_data);
+        const result = self.headers(self.context, support.slice(url));
+        for (result) |item| {
+            const raw = item.toC();
+            const status = c.mln_header_source_response_push(out_response, &raw, null);
+            if (status != c.MLN_STATUS_OK) return status;
+        }
+        return c.MLN_STATUS_OK;
+    }
+};
+
 /// A header of a request.
 ///
 /// C: `mln_request_header`
@@ -857,6 +934,157 @@ pub const RequestHeader = struct {
         var raw = std.mem.zeroes(c.mln_request_header);
         raw.name = support.view(self.name);
         raw.value = support.view(self.value);
+        return raw;
+    }
+};
+
+/// A header source, for `Runtime.setHeaderSource()`.
+///
+/// C: `mln_header_sourcing`
+pub const HeaderSourcing = struct {
+    /// The callback that the library calls, or null for the rules that follow,
+    /// which stand in for it.
+    callback: ?HeaderSource = null,
+    /// The headers, in order.
+    headers: []const RequestHeader = &.{},
+
+    /// Moves the registration into a C registration for a call. Its user data,
+    /// in memory of `std.heap.c_allocator`'s, owns the callback from then on:
+    /// the C API releases it, or the caller with `support.releaseUserData`
+    /// when the function that takes it fails.
+    pub fn intoC(self: HeaderSourcing, arena: Allocator) Allocator.Error!c.mln_header_sourcing {
+        var raw = std.mem.zeroes(c.mln_header_sourcing);
+        raw.size = @sizeOf(c.mln_header_sourcing);
+        if (self.callback) |callback| {
+            raw.callback = HeaderSource.trampoline;
+            raw.user_data = try support.userData(callback);
+            raw.release_user_data = support.releaseUserData;
+            return raw;
+        }
+        const c_headers = try arena.alloc(c.mln_request_header, self.headers.len);
+        for (self.headers, c_headers) |item, *out| out.* = item.toC();
+        raw.headers = c_headers.ptr;
+        raw.header_count = c_headers.len;
+        return raw;
+    }
+};
+
+/// Rewrites a request's URL before it goes out.
+///
+/// `url` is valid only until the callback returns.
+///
+/// The library waits for the callback to return.
+///
+/// The result needs to stay valid only until the callback returns.
+///
+/// C: `mln_url_rewriter`
+pub const UrlRewriter = struct {
+    context: ?*anyopaque,
+    /// A request's URL; the result is the URL to load instead, or none to keep
+    /// it.
+    rewrite: *const fn (context: ?*anyopaque, url: []const u8) ?[]const u8,
+    /// Runs once, after the library's last call, or when the function that
+    /// takes the callback fails.
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+
+    /// The callback that calls `rewrite` with `context` and, once last,
+    /// `deinit(context)`.
+    pub fn init(
+        context: anytype,
+        comptime rewrite: fn (@TypeOf(context), []const u8) ?[]const u8,
+        comptime deinit: ?fn (@TypeOf(context)) void,
+    ) UrlRewriter {
+        const Context = @TypeOf(context);
+        const Erased = struct {
+            fn erasedCall(ptr: ?*anyopaque, url: []const u8) ?[]const u8 {
+                return rewrite(support.unerase(Context, ptr), url);
+            }
+
+            fn erasedDeinit(ptr: ?*anyopaque) void {
+                if (deinit) |function| function(support.unerase(Context, ptr));
+            }
+        };
+        return .{
+            .context = support.erase(context),
+            .rewrite = Erased.erasedCall,
+            .deinit = if (deinit == null) null else Erased.erasedDeinit,
+        };
+    }
+
+    fn trampoline(user_data: ?*anyopaque, url: c.mln_buffer_view, out_response: ?*c.mln_url_rewriter_response) callconv(.c) c.mln_status {
+        const self = support.callback(UrlRewriter, user_data);
+        const value = self.rewrite(self.context, support.slice(url));
+        const raw = support.optionalView(value);
+        const status = c.mln_url_rewriter_response_set(out_response, raw, null);
+        if (status != c.MLN_STATUS_OK) return status;
+        return c.MLN_STATUS_OK;
+    }
+};
+
+/// A query parameter that a `RewriteRule` adds to a URL.
+///
+/// C: `mln_query_parameter`
+pub const QueryParameter = struct {
+    name: []const u8,
+    value: []const u8,
+
+    /// The C value of `self`.
+    pub fn toC(self: QueryParameter) c.mln_query_parameter {
+        var raw = std.mem.zeroes(c.mln_query_parameter);
+        raw.name = support.view(self.name);
+        raw.value = support.view(self.value);
+        return raw;
+    }
+};
+
+/// Query parameters to add to the URLs that start with a prefix.
+///
+/// C: `mln_rewrite_rule`
+pub const RewriteRule = struct {
+    prefix: []const u8,
+    /// The parameters, in order.
+    parameters: []const QueryParameter,
+
+    /// The C value of `self`, whose lists are in memory of `arena`'s.
+    pub fn toC(self: RewriteRule, arena: Allocator) Allocator.Error!c.mln_rewrite_rule {
+        var raw = std.mem.zeroes(c.mln_rewrite_rule);
+        raw.size = @sizeOf(c.mln_rewrite_rule);
+        raw.prefix = support.view(self.prefix);
+        const c_parameters = try arena.alloc(c.mln_query_parameter, self.parameters.len);
+        for (self.parameters, c_parameters) |item, *out| out.* = item.toC();
+        raw.parameters = c_parameters.ptr;
+        raw.parameter_count = c_parameters.len;
+        return raw;
+    }
+};
+
+/// A URL rewriter, for `Runtime.setUrlRewriter()`.
+///
+/// C: `mln_url_rewriting`
+pub const UrlRewriting = struct {
+    /// The callback that the library calls, or null for the rules that follow,
+    /// which stand in for it.
+    callback: ?UrlRewriter = null,
+    rules: []const RewriteRule = &.{},
+
+    /// Moves the registration into a C registration for a call. Its user data,
+    /// in memory of `std.heap.c_allocator`'s, owns the callback from then on:
+    /// the C API releases it, or the caller with `support.releaseUserData`
+    /// when the function that takes it fails.
+    pub fn intoC(self: UrlRewriting, arena: Allocator) Allocator.Error!c.mln_url_rewriting {
+        var raw = std.mem.zeroes(c.mln_url_rewriting);
+        raw.size = @sizeOf(c.mln_url_rewriting);
+        if (self.callback) |callback| {
+            raw.callback = UrlRewriter.trampoline;
+            raw.user_data = try support.userData(callback);
+            raw.release_user_data = support.releaseUserData;
+            return raw;
+        }
+        const c_rules = try arena.alloc(c.mln_rewrite_rule, self.rules.len);
+        for (self.rules, c_rules) |item, *out| out.* = try item.toC(arena);
+        raw.rules = c_rules.ptr;
+        raw.rule_count = c_rules.len;
+        raw.rule_size = @sizeOf(c.mln_rewrite_rule);
         return raw;
     }
 };

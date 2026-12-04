@@ -112,6 +112,64 @@ pub(crate) unsafe fn read_sized<T: Versioned>(pointer: *const T) -> Result<T, Er
     unsafe { read_sized_uninit(pointer).map(|value| value.assume_init()) }
 }
 
+/// Copies a caller's array of `count` sized structs, each `stride` bytes
+/// after the one before, as [`read_sized`] copies one: a caller compiled
+/// against newer headers gives larger structs, and one compiled against older
+/// headers smaller ones, which the stride says. `names` are the array's, its
+/// count's and its stride's.
+///
+/// # Errors
+///
+/// `MLN_STATUS_INVALID_ARGUMENT` when the array is null though `count`
+/// isn't zero, when the stride is smaller than the struct's first size or
+/// isn't a multiple of its alignment, or when a struct declares a size
+/// larger than the stride or smaller than its first size.
+///
+/// # Safety
+///
+/// `items` is null or points to `count` readable structs `stride` bytes
+/// apart, each with its `size` initialized and readable across the size it
+/// declares.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the generated exports of a caller's list of sized records call it, as the surface migrates")
+)]
+pub(crate) unsafe fn read_strided<T: Versioned>(
+    items: *const T,
+    count: usize,
+    stride: u32,
+    names: (&str, &str, &str),
+) -> Result<Vec<T>, Error> {
+    let (name, count_name, stride_name) = names;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    if items.is_null() {
+        return Err(Error::invalid_argument(format!("{name} must not be null when {count_name} is nonzero")));
+    }
+    let stride = stride as usize;
+    if stride < T::FIRST_SIZE || !stride.is_multiple_of(align_of::<T>()) {
+        return Err(Error::invalid_argument(format!(
+            "{stride_name} must be at least {} and a multiple of {}",
+            T::FIRST_SIZE,
+            align_of::<T>()
+        )));
+    }
+    let mut list = Vec::with_capacity(count);
+    for index in 0..count {
+        // SAFETY: the caller's contract: within the array.
+        let item = unsafe { items.byte_add(index * stride) };
+        // SAFETY: the caller's contract: the item's size is initialized.
+        let size = unsafe { declared_size(item.cast(), T::NAME, T::FIRST_SIZE) }?;
+        if size > stride {
+            return Err(Error::invalid_argument(format!("{name}[{index}].size is larger than {stride_name}")));
+        }
+        // SAFETY: the caller's contract, within the stride.
+        list.push(unsafe { read_sized(item) }?);
+    }
+    Ok(list)
+}
+
 /// Copies the bytes of `source` after its leading `u32` size, up to
 /// `min(size, length)`, to the struct at `target`, where `size` is the one
 /// `target` declares, which stays as it was.
@@ -291,6 +349,36 @@ mod tests {
         let current = Options { size: size_of::<Options>() as u32, ..older };
         // SAFETY: as above.
         assert_eq!(unsafe { read_sized(&raw const current) }.unwrap(), current);
+    }
+
+    #[test]
+    fn a_strided_read_reads_each_struct_at_the_stride_up_to_its_size() {
+        // A newer caller's larger structs, and an older caller's smaller one.
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct Newer {
+            options: Options,
+            later: u64,
+        }
+        let items = [
+            Newer { options: Options { size: 24, first: 1, second: 2 }, later: 3 },
+            Newer { options: Options { size: 8, first: 4, second: 5 }, later: 6 },
+        ];
+        let first: *const Options = items.as_ptr().cast();
+        let names = ("items", "item_count", "item_size");
+        let stride = size_of::<Newer>() as u32;
+        // SAFETY: a local array of the stride, each item of the size it
+        // declares.
+        let read = unsafe { read_strided(first, items.len(), stride, names) }.unwrap();
+        assert_eq!(read, [Options { size: 24, first: 1, second: 2 }, Options { size: 8, first: 4, second: 0 }]);
+        // SAFETY: as above, with strides and sizes that the read rejects.
+        unsafe {
+            assert!(read_strided(first, items.len(), 4, names).is_err());
+            assert!(read_strided(first, items.len(), 12, names).is_err());
+            assert!(read_strided(first, 1, 16, names).is_err());
+            assert!(read_strided(core::ptr::null::<Options>(), 1, stride, names).is_err());
+            assert_eq!(read_strided(core::ptr::null::<Options>(), 0, 0, names).unwrap(), Vec::new());
+        }
     }
 
     #[test]

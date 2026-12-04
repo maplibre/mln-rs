@@ -58,6 +58,10 @@ const _: () = assert!(core::mem::offset_of!(mln_request_questioner, size) == 0);
 unsafe impl crate::abi::Versioned for mln_request_questioner {
     const NAME: &'static str = "mln_request_questioner";
 }
+const _: () = assert!(core::mem::offset_of!(mln_rewrite_rule, size) == 0);
+unsafe impl crate::abi::Versioned for mln_rewrite_rule {
+    const NAME: &'static str = "mln_rewrite_rule";
+}
 const _: () = assert!(core::mem::offset_of!(mln_runtime_event_handler, size) == 0);
 unsafe impl crate::abi::Versioned for mln_runtime_event_handler {
     const NAME: &'static str = "mln_runtime_event_handler";
@@ -77,6 +81,10 @@ unsafe impl crate::abi::Versioned for mln_runtime_options {
 const _: () = assert!(core::mem::offset_of!(mln_surface, size) == 0);
 unsafe impl crate::abi::Versioned for mln_surface {
     const NAME: &'static str = "mln_surface";
+}
+const _: () = assert!(core::mem::offset_of!(mln_url_rewriting, size) == 0);
+unsafe impl crate::abi::Versioned for mln_url_rewriting {
+    const NAME: &'static str = "mln_url_rewriting";
 }
 const _: () = assert!(core::mem::offset_of!(mln_watch_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_watch_options {

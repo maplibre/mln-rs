@@ -288,6 +288,63 @@ pub struct HeaderSourcing {
     pub callback: Box<dyn HeaderSource>,
 }
 
+/// Rewrites a request's URL before it goes out.
+#[ffi::callback(synchronous, rules = RewriteRules)]
+pub trait UrlRewriter: Send + Sync {
+    /// A request's URL; the result is the URL to load instead, or none to
+    /// keep it.
+    fn rewrite(&self, url: &str) -> Option<String>;
+}
+
+/// A query parameter that a [`RewriteRule`] adds to a URL.
+#[ffi::record]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueryParameter {
+    pub name: String,
+    pub value: String,
+}
+
+/// Query parameters to add to the URLs that start with a prefix.
+#[ffi::record(sized)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RewriteRule {
+    pub prefix: String,
+    /// The parameters, in order.
+    pub parameters: Vec<QueryParameter>,
+}
+
+/// The rules that rewrite URLs, which decide for a [`UrlRewriter`] where a
+/// host's own code can't: the first rule whose prefix a URL starts with
+/// adds its parameters, and a URL that no rule matches keeps its URL.
+#[ffi::record]
+pub struct RewriteRules {
+    pub rules: Vec<RewriteRule>,
+}
+
+impl UrlRewriter for RewriteRules {
+    fn rewrite(&self, url: &str) -> Option<String> {
+        let rule = self.rules.iter().find(|rule| url.starts_with(rule.prefix.as_str()))?;
+        let query: Vec<String> =
+            rule.parameters.iter().map(|parameter| format!("{}={}", parameter.name, parameter.value)).collect();
+        Some(format!("{url}?{}", query.join("&")))
+    }
+}
+
+/// A URL rewriter, for [`Runtime::set_url_rewriter`].
+#[ffi::registration]
+pub struct UrlRewriting {
+    pub callback: Box<dyn UrlRewriter>,
+}
+
+#[ffi::export]
+impl Runtime {
+    /// Rewrites the URLs of the runtime's requests.
+    pub fn set_url_rewriter(&self, rewriting: UrlRewriting) -> Result<(), Error> {
+        *self.0.rewriter.lock() = Some(Arc::from(rewriting.callback));
+        Ok(())
+    }
+}
+
 /// A question about a request, which its host answers, or drops for the
 /// default answer: the request goes ahead.
 #[ffi::object]
@@ -426,14 +483,18 @@ impl Runtime {
 
 #[ffi::export]
 impl Runtime {
-    /// Makes a request of `url`, which the runtime's [`RequestFilter`]
-    /// allows or not, with the headers of its [`HeaderSource`], and which its
-    /// [`RequestCallback`] asks about.
+    /// Makes a request of `url`, which the runtime's [`UrlRewriter`]
+    /// rewrites, its [`RequestFilter`] allows or not, with the headers of its
+    /// [`HeaderSource`], and which its [`RequestCallback`] asks about.
     ///
     /// # Errors
     ///
     /// - [`ErrorKind::NotFound`] when the filter doesn't allow the request.
     pub fn request(&self, url: &str) -> Result<(), Error> {
+        let rewriter = self.0.rewriter.lock().clone();
+        let rewritten = rewriter.and_then(|rewriter| rewriter.rewrite(url));
+        let url = rewritten.as_deref().unwrap_or(url);
+        url.clone_into(&mut self.0.last_url.lock());
         let filter = self.0.filter.lock().clone();
         if filter.is_some_and(|filter| !filter.allows(url)) {
             return Err(Error::new(ErrorKind::NotFound, "the request filter refused the request"));
@@ -475,6 +536,8 @@ pub struct RuntimeState {
     released: AtomicBool,
     wake: Mutex<Wake>,
     filter: Mutex<Option<Arc<dyn RequestFilter>>>,
+    rewriter: Mutex<Option<Arc<dyn UrlRewriter>>>,
+    last_url: Mutex<String>,
     headers: Mutex<Option<Arc<dyn HeaderSource>>>,
     questioner: Mutex<Option<Arc<dyn RequestCallback>>>,
     events: Mutex<Option<Arc<dyn RuntimeEventCallback>>>,
@@ -506,6 +569,11 @@ impl Runtime {
     /// Replaces the zoom levels that the runtime downloads.
     pub fn set_zoom_levels(&self, levels: Vec<u16>) {
         *self.0.zoom_levels.lock() = ZoomLevels { levels };
+    }
+
+    /// The URL of the last request, as its rewriter left it.
+    pub fn last_url(&self) -> String {
+        self.0.last_url.lock().clone()
     }
 
     /// The headers of the last request.

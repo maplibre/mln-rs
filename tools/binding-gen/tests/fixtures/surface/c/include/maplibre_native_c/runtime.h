@@ -245,6 +245,71 @@ typedef struct mln_header_sourcing {
 } mln_header_sourcing;
 
 /**
+ * The answer that a mln_url_rewriter fills with
+ * mln_url_rewriter_response_set().
+ *
+ * The library makes each one, for one call of the callback.
+ */
+typedef struct mln_url_rewriter_response mln_url_rewriter_response;
+
+/**
+ * Answers the mln_url_rewriter that received `out_response` with a copy of
+ * `value`, in place of an earlier answer.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_STATE when that callback has returned.
+ */
+MLN_API mln_status mln_url_rewriter_response_set(
+  mln_url_rewriter_response* response, mln_buffer_view value,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Rewrites a request's URL before it goes out.
+ *
+ * On a status other than MLN_STATUS_OK, the library ignores `out_response`: the
+ * answer is the result's default.
+ *
+ * Lifetimes:
+ * `url` and `out_response` stay valid until the callback returns.
+ */
+typedef mln_status (*mln_url_rewriter)(
+  void* user_data, mln_buffer_view url, mln_url_rewriter_response* out_response
+);
+
+/** A query parameter that a mln_rewrite_rule adds to a URL. */
+typedef struct mln_query_parameter {
+  mln_buffer_view name;
+  mln_buffer_view value;
+} mln_query_parameter;
+
+/** Query parameters to add to the URLs that start with a prefix. */
+typedef struct mln_rewrite_rule {
+  uint32_t size;
+  mln_buffer_view prefix;
+  /** The parameters, in order. */
+  const mln_query_parameter* parameters;
+  size_t parameter_count;
+} mln_rewrite_rule;
+
+/**
+ * A URL rewriter, for mln_runtime_set_url_rewriter().
+ *
+ * Set `callback`, or leave it null and set the rules that follow
+ * `release_user_data`, which stand in for a mln_url_rewriter and carry no user
+ * data. A registration with a callback ignores the rules.
+ */
+typedef struct mln_url_rewriting {
+  uint32_t size;
+  mln_url_rewriter callback;
+  void* user_data;
+  mln_user_data_release release_user_data;
+  const mln_rewrite_rule* rules;
+  size_t rule_count;
+  uint32_t rule_size;
+} mln_url_rewriting;
+
+/**
  * Asks about each request before it goes out.
  *
  * Lifetimes:
@@ -469,6 +534,12 @@ MLN_API mln_status mln_runtime_watch(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
+/** Rewrites the URLs of the runtime's requests. */
+MLN_API mln_status mln_runtime_set_url_rewriter(
+  mln_runtime runtime, const mln_url_rewriting* rewriting,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
 /** Stops the request. */
 MLN_API mln_status mln_request_question_block(
   mln_request_question question, mln_diagnostic* out_diagnostic
@@ -599,9 +670,9 @@ MLN_API mln_status mln_runtime_measure_regions(
 ) MLN_NOEXCEPT;
 
 /**
- * Makes a request of `url`, which the runtime's mln_request_filter allows or
- * not, with the headers of its mln_header_source, and which its
- * mln_request_callback asks about.
+ * Makes a request of `url`, which the runtime's mln_url_rewriter rewrites, its
+ * mln_request_filter allows or not, with the headers of its mln_header_source,
+ * and which its mln_request_callback asks about.
  *
  * Returns:
  * - MLN_STATUS_NOT_FOUND when the filter doesn't allow the request.
