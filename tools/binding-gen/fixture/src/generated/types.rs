@@ -600,3 +600,13 @@ pub struct mln_surface {
     pub kind: mln_surface_kind,
     pub data: mln_surface_data,
 }
+/// What a map shows and follows.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_map_status {
+    pub size: u32,
+    /// Where the map draws.
+    pub surface: mln_surface,
+    /// The map that this one follows, if any.
+    pub leader: mln_map,
+}

@@ -674,15 +674,15 @@ impl Check<'_> {
         };
         if lends && function.owner.is_none() {
             errors.push(format!(
-                "{at}: `{}` returns text, bytes or lists inside a value, which a binding borrows from the receiver \
-                 of a method: make it a method, or return the text itself",
+                "{at}: `{}` returns text, bytes, lists or objects inside a value, which a binding borrows from \
+                 the receiver of a method: make it a method, or return the text itself",
                 function.id
             ));
         }
         if lends && function.consumes {
             errors.push(format!(
-                "{at}: `{}` returns text, bytes or lists inside a value, which a binding borrows from the receiver, \
-                 but it consumes its receiver: take `&self`, or return the text itself",
+                "{at}: `{}` returns text, bytes, lists or objects inside a value, which a binding borrows from \
+                 the receiver, but it consumes its receiver: take `&self`, or return the text itself",
                 function.id
             ));
         }

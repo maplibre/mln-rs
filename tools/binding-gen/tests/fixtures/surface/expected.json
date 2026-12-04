@@ -1208,6 +1208,42 @@
       ]
     },
     {
+      "id": "map_status",
+      "module": "values",
+      "rust": "values::MapStatus",
+      "c": {
+        "name": "mln_map_status",
+        "receiver": "status"
+      },
+      "doc": {
+        "summary": "What a map shows and follows."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "surface",
+          "type": {
+            "ref": "surface"
+          },
+          "doc": {
+            "summary": "Where the map draws."
+          }
+        },
+        {
+          "name": "leader",
+          "type": {
+            "optional": {
+              "ref": "map"
+            }
+          },
+          "doc": {
+            "summary": "The map that this one follows, if any."
+          }
+        }
+      ]
+    },
+    {
       "id": "map",
       "module": "values",
       "rust": "values::Map",
@@ -2180,6 +2216,63 @@
       "c_result": "state",
       "doc": {
         "summary": "Reads a source's state, or none when the map has no such source."
+      }
+    },
+    {
+      "id": "map.get_surface",
+      "name": "get_surface",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_surface",
+      "c": "mln_map_get_surface",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "surface"
+      },
+      "fallible": false,
+      "c_result": "surface",
+      "doc": {
+        "summary": "Reads where the map draws."
+      }
+    },
+    {
+      "id": "map.get_camera",
+      "name": "get_camera",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_camera",
+      "c": "mln_map_get_camera",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "camera_options"
+      },
+      "fallible": false,
+      "c_result": "options",
+      "doc": {
+        "summary": "Reads how the camera was last moved, as [[map.jump_to]] takes it."
+      }
+    },
+    {
+      "id": "map.get_status",
+      "name": "get_status",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_status",
+      "c": "mln_map_get_status",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "map_status"
+      },
+      "fallible": false,
+      "c_result": "status",
+      "doc": {
+        "summary": "Reads what the map shows and follows."
       }
     },
     {

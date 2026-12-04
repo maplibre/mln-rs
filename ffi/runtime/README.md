@@ -189,8 +189,10 @@ own terms:
 - A method's result that holds text, bytes or lists lends them: in C, what
   `out_<word>` points to stays valid until the calling thread's next call of the
   same function on the same handle, or until the handle is released, and Zig
-  borrows it as long. Calls on other threads leave it alone. A free function has
-  no receiver to lend from, so it returns such a value only as text itself,
+  borrows it as long. Calls on other threads leave it alone. So does an object
+  inside a returned record, options or union: C lends the host's own handle of
+  it, or a handle of its own, which the host doesn't release. A free function
+  has no receiver to lend from, so it returns such a value only as text itself,
   which C writes to the caller's buffer. Python and other managed bindings copy
   every value into their own.
 - A returned `Vec` of records is a view in C, `mln_<item>_list`, of its size,
@@ -224,8 +226,9 @@ own terms:
 - Objects compare by identity: clones of an object are equal, and objects made
   apart differ. An object that a callback, an event or a result names equals the
   host's own in Python, which keeps one Python object for each object. C and Zig
-  instead get a new handle for it, which differs from the host's other handles
-  of the object and which the host releases on its own.
+  instead get a new handle for an object that a function returns, which differs
+  from the host's other handles of the object and which the host releases on its
+  own.
 
 A registration (`#[ffi::registration]`) hands a callback to the library:
 `callback: Box<dyn Callback>`, or `Option<Box<dyn Callback>>` for a registration

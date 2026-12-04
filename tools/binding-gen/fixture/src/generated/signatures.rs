@@ -175,6 +175,11 @@ const _: unsafe extern "C" fn(
 const _: unsafe extern "C" fn(mln_map, mln_map, *mut mln_diagnostic) -> mln_status = crate::exports::values::mln_map_follow;
 const _: unsafe extern "C" fn(
     mln_map,
+    *mut mln_camera_options,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::values::mln_map_get_camera;
+const _: unsafe extern "C" fn(
+    mln_map,
     *mut mln_lat_lng,
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::values::mln_map_get_center;
@@ -195,6 +200,16 @@ const _: unsafe extern "C" fn(
     *mut bool,
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::values::mln_map_get_source_state;
+const _: unsafe extern "C" fn(
+    mln_map,
+    *mut mln_map_status,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::values::mln_map_get_status;
+const _: unsafe extern "C" fn(
+    mln_map,
+    *mut mln_surface,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::values::mln_map_get_surface;
 const _: unsafe extern "C" fn(
     mln_map,
     *mut f64,

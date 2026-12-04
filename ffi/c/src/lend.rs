@@ -2,7 +2,8 @@
 //! that a C value it returns points to.
 //!
 //! An encoder builds the C value and copies what it points to into a
-//! [`Memory`], whose buffers stay where they are however the `Memory` moves.
+//! [`Memory`], whose buffers stay where they are however the `Memory` moves,
+//! and keeps the handles of the objects that it holds there.
 //! Whoever lends the value keeps the `Memory` for as long as the header says
 //! the value stays valid: a completion until its callback returns
 //! (`completion::Lending`), and a method's result until the same thread's
@@ -13,6 +14,7 @@ use core::any::Any;
 
 use crate::buffer::LentText;
 use crate::generated::types::mln_buffer_view;
+use crate::handles::{self, CObject};
 
 /// The buffers that a lent C value points to.
 #[derive(Default)]
@@ -46,6 +48,20 @@ impl Memory {
     )]
     pub(crate) fn optional_text(&mut self, text: Option<&str>) -> mln_buffer_view {
         text.map_or(LentText::empty_view(), |text| self.text(text))
+    }
+
+    /// The handle of `object` that a lent value holds, which stays valid
+    /// while the memory does: the handle that names the object already, or
+    /// a new one that the memory retires as it drops.
+    #[expect(
+        dead_code,
+        reason = "the generated exports of values that hold objects call it, as the surface's functions migrate"
+    )]
+    pub(crate) fn handle<T: CObject + PartialEq>(&mut self, object: &T) -> u64 {
+        let lent = handles::lend(object);
+        let handle = lent.get();
+        self.0.push(Box::new(lent));
+        handle
     }
 
     /// `items` and their count: null with a count of zero when empty.

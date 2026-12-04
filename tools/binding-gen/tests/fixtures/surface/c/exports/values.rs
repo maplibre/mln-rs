@@ -2,8 +2,11 @@
 
 //! `values.h`: values of every shape.
 
+use core::mem::zeroed;
+
 use mln_ffi_runtime::api::values::{
-    self, CameraOptions, DebugOverlays, Edges, LatLng, Map, SourceState, Surface,
+    self, CameraOptions, DebugOverlays, Edges, LatLng, Map, MapStatus, SourceState,
+    Surface,
 };
 
 use crate::abi::{self, Fields};
@@ -14,10 +17,11 @@ use crate::generated::types::{
     MLN_CAMERA_OPTION_CENTER, MLN_EDGE_BOTTOM, MLN_EDGE_TOP, MLN_SOURCE_STATE_ZOOM,
     MLN_STATUS_OK, MLN_SURFACE_KIND_ANCHORED, MLN_SURFACE_KIND_DETACHED, mln_buffer_view,
     mln_camera_option_fields, mln_camera_options, mln_debug_overlay_flags,
-    mln_diagnostic, mln_edge_fields, mln_edges, mln_lat_lng, mln_map, mln_source_state,
-    mln_status, mln_surface,
+    mln_diagnostic, mln_edge_fields, mln_edges, mln_lat_lng, mln_map, mln_map_status,
+    mln_source_state, mln_status, mln_surface, mln_surface_data,
 };
 use crate::handles;
+use crate::lend::{self, Memory};
 
 /// The bits of `mln_camera_option_fields` that name a field.
 const KNOWN_CAMERA_OPTION_FIELDS: mln_camera_option_fields = MLN_CAMERA_OPTION_CENTER;
@@ -126,6 +130,78 @@ fn encode_source_state(value: SourceState) -> mln_source_state {
         } else {
             MLN_STATUS_OK
         },
+    }
+}
+
+/// Encodes a `mln_surface` for the caller. Its `size` stays the caller's, as `abi::write_sized`
+/// writes it.
+fn encode_surface(value: Surface) -> mln_surface {
+    match value {
+        Surface::Detached => {
+            mln_surface {
+                size: 0,
+                kind: MLN_SURFACE_KIND_DETACHED,
+                data: {
+                    // SAFETY: zero is a valid value of a header union.
+                    unsafe { zeroed() }
+                },
+            }
+        }
+        Surface::Anchored(payload) => {
+            mln_surface {
+                size: 0,
+                kind: MLN_SURFACE_KIND_ANCHORED,
+                data: mln_surface_data {
+                    anchored: encode_lat_lng(payload),
+                },
+            }
+        }
+    }
+}
+
+/// Encodes a `mln_camera_options` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+fn encode_camera_options(value: CameraOptions) -> mln_camera_options {
+    mln_camera_options {
+        size: 0,
+        fields: if value.center.is_some() { MLN_CAMERA_OPTION_CENTER } else { 0 },
+        center: if let Some(value) = value.center {
+            encode_lat_lng(value)
+        } else {
+            {
+                // SAFETY: zero is a valid value of a header struct.
+                unsafe { zeroed() }
+            }
+        },
+        padding: encode_edges(value.padding),
+    }
+}
+
+/// Encodes a `mln_map_status` for the caller, copying what it points to into `memory`. Its `size`
+/// stays the caller's, as `abi::write_sized` writes it.
+fn encode_map_status(value: MapStatus, memory: &mut Memory) -> mln_map_status {
+    mln_map_status {
+        size: 0,
+        surface: {
+            let mut encoded = encode_surface(value.surface);
+            encoded.size = size_of::<mln_surface>() as u32;
+            encoded
+        },
+        leader: if let Some(value) = value.leader {
+            memory.handle(&value)
+        } else {
+            handles::NULL
+        },
+    }
+}
+
+/// Encodes a `mln_edges` for the caller.
+fn encode_edges(value: Edges) -> mln_edges {
+    mln_edges {
+        fields: if value.top.is_some() { MLN_EDGE_TOP } else { 0 }
+            | if value.bottom.is_some() { MLN_EDGE_BOTTOM } else { 0 },
+        top: value.top.unwrap_or_default(),
+        bottom: value.bottom.unwrap_or_default(),
     }
 }
 
@@ -330,6 +406,74 @@ pub(crate) unsafe extern "C" fn mln_map_get_source_state(
             // SAFETY: the caller's contract.
             unsafe { out_state.write(encode_source_state(value)) };
         }
+        Ok(())
+    })
+}
+
+/// Reads where the map draws.
+///
+/// # Safety
+///
+/// `out_surface` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_get_surface(
+    map: mln_map,
+    out_surface: *mut mln_surface,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_surface) }?;
+        let map = handles::resolve::<Map>(map)?;
+        let surface = map.get_surface();
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_surface, &encode_surface(surface)) }?;
+        Ok(())
+    })
+}
+
+/// Reads how the camera was last moved, as `mln_map_jump_to()` takes it.
+///
+/// # Safety
+///
+/// `out_options` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_get_camera(
+    map: mln_map,
+    out_options: *mut mln_camera_options,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_options) }?;
+        let map = handles::resolve::<Map>(map)?;
+        let options = map.get_camera();
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_options, &encode_camera_options(options)) }?;
+        Ok(())
+    })
+}
+
+/// Reads what the map shows and follows.
+///
+/// # Safety
+///
+/// `out_status` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_get_status(
+    map: mln_map,
+    out_status: *mut mln_map_status,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_status) }?;
+        let object = handles::resolve::<Map>(map)?;
+        let status = object.get_status();
+        let (encoded, memory) = lend::encode(|memory| encode_map_status(status, memory));
+        handles::lend_result::<Map>(map, "mln_map_get_status", memory)?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_status, &encoded) }?;
         Ok(())
     })
 }

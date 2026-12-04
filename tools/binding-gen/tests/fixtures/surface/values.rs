@@ -72,6 +72,15 @@ pub enum Surface {
     Anchored(LatLng) = 1,
 }
 
+/// What a map shows and follows.
+#[ffi::record(sized)]
+pub struct MapStatus {
+    /// Where the map draws.
+    pub surface: Surface,
+    /// The map that this one follows, if any.
+    pub leader: Option<Map>,
+}
+
 /// A map.
 #[ffi::object]
 #[derive(Clone)]
@@ -153,6 +162,22 @@ impl Map {
             "broken" => Some(SourceState { zoom: None, error: Some(ErrorKind::NotFound) }),
             _ => None,
         })
+    }
+
+    /// Reads where the map draws.
+    pub fn get_surface(&self) -> Surface {
+        self.0.surface.lock().map_or(Surface::Detached, Surface::Anchored)
+    }
+
+    /// Reads how the camera was last moved, as [`Self::jump_to`] takes it.
+    pub fn get_camera(&self) -> CameraOptions {
+        let (top, bottom) = *self.0.padding.lock();
+        CameraOptions { center: Some(*self.0.center.lock()), padding: Edges { top, bottom } }
+    }
+
+    /// Reads what the map shows and follows.
+    pub fn get_status(&self) -> MapStatus {
+        MapStatus { surface: self.get_surface(), leader: self.get_leader() }
     }
 
     /// Reads the map that this one follows, if any.

@@ -60,3 +60,6 @@ __all__ = [
     "runtime",
     "values",
 ]
+
+# Left out: the functions of the binding surface that this binding has no form for yet, and why.
+# map.get_camera: `camera_options`: the Python emitter generates no form for a value of the options kind yet

@@ -1098,27 +1098,6 @@ pub const Edges = struct {
     }
 };
 
-/// How the camera moves.
-///
-/// C: `mln_camera_options`
-pub const CameraOptions = struct {
-    /// Where the camera looks, or none to keep its center.
-    center: ?LatLng = null,
-    padding: Edges = .{},
-
-    /// The C value of `self`.
-    pub fn toC(self: CameraOptions) c.mln_camera_options {
-        var raw = std.mem.zeroes(c.mln_camera_options);
-        raw.size = @sizeOf(c.mln_camera_options);
-        if (self.center) |value| {
-            raw.fields |= c.MLN_CAMERA_OPTION_CENTER;
-            raw.center = value.toC();
-        }
-        raw.padding = self.padding.toC();
-        return raw;
-    }
-};
-
 /// What a source reports about itself.
 ///
 /// C: `mln_source_state`
@@ -1148,36 +1127,6 @@ pub const SourceState = struct {
     }
 };
 
-/// Where a map draws.
-///
-/// C: `mln_surface`
-pub const Surface = union(Surface.Kind) {
-    /// Nowhere, until it gets a surface.
-    detached: void,
-    /// Around a point.
-    anchored: LatLng,
-
-    /// The kind of a surface.
-    ///
-    /// C: `mln_surface_kind`
-    pub const Kind = enum(u32) {
-        detached = c.MLN_SURFACE_KIND_DETACHED,
-        anchored = c.MLN_SURFACE_KIND_ANCHORED,
-    };
-
-    /// The C value of `self`.
-    pub fn toC(self: Surface) c.mln_surface {
-        var raw = std.mem.zeroes(c.mln_surface);
-        raw.size = @sizeOf(c.mln_surface);
-        raw.kind = @backingInt(std.meta.activeTag(self));
-        switch (self) {
-            .detached => {},
-            .anchored => |payload| raw.data.anchored = payload.toC(),
-        }
-        return raw;
-    }
-};
-
 /// A map.
 ///
 /// C: `mln_map`
@@ -1185,29 +1134,11 @@ pub const Map = struct {
     /// The C API's handle.
     handle: c.mln_map,
 
-    /// Creates a map.
-    ///
-    /// C: `mln_map_new`
-    pub fn new(surface: Surface, diagnostic: ?*Diagnostic) Error!Map {
-        const raw_surface = surface.toC();
-        var out: c.mln_map = 0;
-        try support.call(c.mln_map_new, .{ &raw_surface, &out }, diagnostic);
-        return .{ .handle = out };
-    }
-
     /// Releases the map.
     ///
     /// C: `mln_map_release`
     pub fn deinit(self: Map) void {
         c.mln_map_release(self.handle);
-    }
-
-    /// Moves the camera.
-    ///
-    /// C: `mln_map_jump_to`
-    pub fn jumpTo(self: Map, options: CameraOptions, diagnostic: ?*Diagnostic) Error!void {
-        const raw_options = options.toC();
-        try support.call(c.mln_map_jump_to, .{ self.handle, &raw_options }, diagnostic);
     }
 
     /// Centers the map, or keeps its center for none, at a zoom, or its zoom

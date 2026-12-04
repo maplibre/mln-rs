@@ -14,6 +14,7 @@ __all__ = [
     "Edges",
     "LatLng",
     "Map",
+    "MapStatus",
     "SourceState",
     "Surface",
     "max_maps",
@@ -62,6 +63,15 @@ type Surface = DetachedSurface | LatLng
 - :class:`LatLng`: Around a point.
 """
 
+@dataclass(frozen=True, slots=True)
+class MapStatus:
+    """What a map shows and follows."""
+
+    surface: Surface
+    """Where the map draws."""
+    leader: Map | None
+    """The map that this one follows, if any."""
+
 @final
 class Map:
     """A map."""
@@ -102,6 +112,12 @@ class Map:
 
     def get_source_state(self, id: str) -> SourceState | None:
         """Reads a source's state, or none when the map has no such source."""
+
+    def get_surface(self) -> Surface:
+        """Reads where the map draws."""
+
+    def get_status(self) -> MapStatus:
+        """Reads what the map shows and follows."""
 
     def get_leader(self) -> Map | None:
         """Reads the map that this one follows, if any."""

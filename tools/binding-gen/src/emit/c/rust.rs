@@ -459,7 +459,10 @@ impl<'a> Generator<'a> {
             Helper::NestedOptions(id) => self.options_reader(id, true),
             Helper::Union(id) => self.union_reader(id),
             Helper::Decode(id) => self.record_decoder(id),
-            Helper::Encode(id) => self.record_encoder(id),
+            Helper::Encode(id) => match self.model.ty(id)?.kind {
+                TypeKind::Union { .. } => self.union_encoder(id),
+                _ => self.record_encoder(id),
+            },
             Helper::Capacity(id) => self.capacity_check(id),
             Helper::Registration(id) => self.registration(id),
         }
@@ -891,7 +894,13 @@ impl<'a> Generator<'a> {
                 Some((result, write)),
             ));
         }
-        let sized = matches!(value, TypeRef::Ref(id) if matches!(self.model.ty(id)?.kind, TypeKind::Record { sized: true, .. }));
+        let sized = matches!(
+            value,
+            TypeRef::Ref(id) if matches!(
+                self.model.ty(id)?.kind,
+                TypeKind::Record { sized: true, .. } | TypeKind::Options { sized: true, .. } | TypeKind::Union { sized: true, .. }
+            )
+        );
         // An optional result's value is `value` inside its `Some`.
         let encoded = if optional { quote!(value) } else { quote!(#result) };
         let encoded = self.encode(value, &encoded, word)?;
@@ -1052,7 +1061,7 @@ impl<'a> Generator<'a> {
                 }
                 TypeKind::Flags { .. } => Ok(quote!(#value.bits())),
                 TypeKind::Newtype { .. } => Ok(quote!(#value.0)),
-                TypeKind::Record { .. } => {
+                TypeKind::Record { .. } | TypeKind::Options { .. } | TypeKind::Union { .. } => {
                     self.request(Helper::Encode(id.clone()));
                     let encode = format_ident!("encode_{id}");
                     if c_abi::holds_memory(self.model, ty) {
@@ -1061,6 +1070,9 @@ impl<'a> Generator<'a> {
                         Ok(quote!(#encode(#value)))
                     }
                 }
+                // Inside a value, which lends the handle with the rest of its
+                // memory.
+                TypeKind::Object { .. } => Ok(quote!(memory.handle(&#value))),
                 _ => Err(format!("`{name}`: the C emitter doesn't encode a `{id}` yet")),
             },
             ty => Err(format!("`{name}`: the C emitter doesn't encode a {ty:?} yet")),
@@ -1834,10 +1846,73 @@ impl<'a> Generator<'a> {
         })
     }
 
-    /// The encoder of record `id` for the caller.
+    /// The encoder of union `id` for the caller: its kind, and the member of
+    /// its data that the kind selects, which a variant without a payload
+    /// leaves zero.
+    fn union_encoder(&mut self, id: &str) -> Result<TokenStream, String> {
+        let def = self.model.ty(id)?;
+        let TypeKind::Union { sized, variants, .. } = &def.kind else { return Err(format!("`{id}` is no union")) };
+        let c_name = def.c.name.as_str();
+        let c_type = self.c(c_name);
+        let rust_type = self.api(&def.rust);
+        let encode = format_ident!("encode_{id}");
+        let data_type = def.c.data.as_ref().map(|data| self.c(data));
+        let size = if *sized { quote!(size: 0,) } else { quote!() };
+        let mut arms = Vec::new();
+        for variant in variants {
+            let constant = self.c(&variant.c);
+            let rust_variant = format_ident!("{}", camel(&variant.name));
+            let what = format!("{id}.{}", variant.name);
+            let data = match (&variant.payload, &data_type) {
+                (Some(payload), Some(data_type)) => {
+                    let member = format_ident!("{}", variant.name);
+                    let encoded = self.encode_field(payload, &quote!(payload), &what)?;
+                    quote!(data: #data_type { #member: #encoded },)
+                }
+                (None, Some(_)) => {
+                    let comment = self.comment("SAFETY: zero is a valid value of a header union.");
+                    let zeroed = self.std("core::mem", "zeroed");
+                    quote!(data: { #comment unsafe { #zeroed() } },)
+                }
+                (_, None) => quote!(),
+            };
+            let pattern = if variant.payload.is_some() {
+                quote!(#rust_type::#rust_variant(payload))
+            } else {
+                quote!(#rust_type::#rust_variant)
+            };
+            arms.push(quote!(#pattern => #c_type { #size kind: #constant, #data },));
+        }
+        let lends = c_abi::holds_memory(self.model, &TypeRef::Ref(id.to_owned()));
+        let mut doc = format!("Encodes a `{c_name}` for the caller");
+        doc.push_str(if lends { ", copying what it points to into `memory`." } else { "." });
+        if *sized {
+            doc.push_str(" Its `size` stays the caller's, as `abi::write_sized` writes it.");
+        }
+        let doc = doc_attrs(&doc);
+        let memory = if lends {
+            let memory_type = self.krate("lend", "Memory");
+            quote!(, memory: &mut #memory_type)
+        } else {
+            quote!()
+        };
+        Ok(quote! {
+            #doc
+            fn #encode(value: #rust_type #memory) -> #c_type {
+                match value {
+                    #(#arms)*
+                }
+            }
+        })
+    }
+
+    /// The encoder of record or options `id` for the caller, whose mask sets
+    /// the bit of each field that holds a value.
     fn record_encoder(&mut self, id: &str) -> Result<TokenStream, String> {
         let def = self.model.ty(id)?;
-        let TypeKind::Record { sized, fields } = &def.kind else { return Err(format!("`{id}` is no record")) };
+        let (TypeKind::Record { sized, fields } | TypeKind::Options { sized, fields }) = &def.kind else {
+            return Err(format!("`{id}` is neither a record nor options"));
+        };
         let c_name = def.c.name.as_str();
         let c_type = self.c(c_name);
         let rust_type = self.api(&def.rust);
@@ -2069,7 +2144,7 @@ impl<'a> Generator<'a> {
     /// field declares its whole size.
     fn encode_field(&mut self, ty: &TypeRef, value: &TokenStream, name: &str) -> Result<TokenStream, String> {
         if let TypeRef::Ref(id) = ty
-            && let TypeKind::Record { sized: true, .. } = self.model.ty(id)?.kind
+            && let TypeKind::Record { sized: true, .. } | TypeKind::Union { sized: true, .. } = self.model.ty(id)?.kind
         {
             let encoded = self.encode(ty, value, name)?;
             let c_type = self.c(&self.model.ty(id)?.c.name);
@@ -2094,10 +2169,14 @@ impl<'a> Generator<'a> {
             TypeRef::ErrorKind => Ok(self.c("MLN_STATUS_OK")),
             TypeRef::Ref(id) => match &self.model.ty(id)?.kind {
                 TypeKind::Enum { .. } | TypeKind::Flags { .. } => Ok(quote!(0)),
-                TypeKind::Record { .. } => {
+                TypeKind::Record { .. } | TypeKind::Options { .. } | TypeKind::Union { .. } => {
                     let comment = self.comment("SAFETY: zero is a valid value of a header struct.");
                     let zeroed = self.std("core::mem", "zeroed");
                     Ok(quote!({ #comment unsafe { #zeroed() } }))
+                }
+                TypeKind::Object { .. } => {
+                    let handles = self.krate_module("handles");
+                    Ok(quote!(#handles::NULL))
                 }
                 _ => Err(format!("`{name}`: the C emitter doesn't encode an optional `{id}` yet")),
             },

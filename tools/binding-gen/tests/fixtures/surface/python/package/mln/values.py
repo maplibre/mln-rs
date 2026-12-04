@@ -19,6 +19,7 @@ __all__ = [
     "Edges",
     "LatLng",
     "Map",
+    "MapStatus",
     "SourceState",
     "Surface",
     "max_maps",
@@ -72,6 +73,16 @@ type Surface = DetachedSurface | LatLng
 - :class:`DetachedSurface`: Nowhere, until it gets a surface.
 - :class:`LatLng`: Around a point.
 """
+
+
+@dataclass(frozen=True, slots=True)
+class MapStatus:
+    """What a map shows and follows."""
+
+    surface: Surface
+    """Where the map draws."""
+    leader: Map | None
+    """The map that this one follows, if any."""
 
 
 Map = _native.values.Map

@@ -31,6 +31,7 @@
 //! | bytes parameter or field | `const uint8_t*` and its C size |
 //! | `&self` | the owner's handle, named for its C receiver |
 //! | returned value but text or a list | `T* out_<c_result>` |
+//! | returned options | `T* out_<c_result>`, with the bit of each field that holds a value |
 //! | returned optional value but an object or text | also `bool* out_has_<c_result>` |
 //! | returned text or JSON | `char* out_x`, `x_capacity`, `out_x_length` |
 //! | returned list | `mln_<item>_list* out_<c_result>`, a view |
@@ -38,12 +39,14 @@
 //! | returned completion | `const mln_completion* completion`, null for none of a command's |
 //! | returned `Started<T>` | `T* out_<c_result>` and the completion |
 //!
-//! A method lends the text, bytes and lists of the value it returns,
-//! however deep, and a returned list's items, from its receiver: they stay
-//! valid until the calling thread's next call of the same function on the
-//! same handle, or until the handle is retired ([`lent_result`]). Calls on
-//! other threads leave them alone. A completion's value is
-//! lent until its callback returns ([`completion_value`]). A list that the
+//! A method lends the text, bytes, lists and objects' handles of the value
+//! it returns, however deep, and a returned list's items, from its
+//! receiver: they stay valid until the calling thread's next call of the
+//! same function on the same handle, or until the handle is retired
+//! ([`lent_result`]). Calls on other threads leave them alone. An object
+//! that a method returns itself is a new handle, the caller's to release.
+//! A completion's value is lent until its callback returns
+//! ([`completion_value`]). A list that the
 //! library lends of sized records gives the distance between its items,
 //! which a newer library's larger records make greater than the caller's
 //! size of them.
@@ -584,10 +587,53 @@ pub(crate) fn lent_result_lifetimes(model: &Model<'_>, function: &Function) -> R
     let word = result_word(model, function)?;
     let owner = function.owner.as_deref().ok_or_else(|| format!("`{}` has no receiver to lend from", function.id))?;
     let receiver = receiver(model.ty(owner)?)?;
-    Ok(format!(
+    let mut text = format!(
         "What `out_{word}` points to stays valid until this thread's next call of this function with the same \
          `{receiver}`, or until `{receiver}` is released; calls on other threads leave it alone."
-    ))
+    );
+    if function.result.as_ref().is_some_and(|result| holds_handle(model, result)) {
+        text.push_str(" So do the handles that it holds, which the caller doesn't release.");
+    }
+    Ok(text)
+}
+
+/// Whether a value of `ty` holds an object's handle inside a record,
+/// options, union or list, which it lends ([`holds_memory`]).
+pub(crate) fn holds_handle(model: &Model<'_>, ty: &TypeRef) -> bool {
+    fn inside(model: &Model<'_>, ty: &TypeRef, seen: &mut Vec<String>) -> bool {
+        match ty {
+            TypeRef::Optional(inner) | TypeRef::List(inner) => inside(model, inner, seen),
+            TypeRef::Ref(id) => {
+                if seen.contains(id) {
+                    return false;
+                }
+                seen.push(id.clone());
+                match model.ty(id).map(|def| &def.kind) {
+                    Ok(TypeKind::Object { .. }) => true,
+                    Ok(TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. }) => {
+                        fields.iter().any(|field| inside(model, &field.ty, seen))
+                    }
+                    Ok(TypeKind::Union { variants, .. }) => variants
+                        .iter()
+                        .filter_map(|variant| variant.payload.as_ref())
+                        .any(|payload| inside(model, payload, seen)),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+    let value = match ty {
+        TypeRef::Optional(inner) => &**inner,
+        ty => ty,
+    };
+    // An object itself is a handle of the caller's own.
+    if let TypeRef::Ref(id) = value
+        && matches!(model.ty(id).map(|def| &def.kind), Ok(TypeKind::Object { .. }))
+    {
+        return false;
+    }
+    inside(model, value, &mut Vec::new())
 }
 
 /// The word that names a value of `def` in C: an object's receiver, and the
@@ -755,7 +801,13 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
                 return Err(format!("`{}`: a free function has no receiver to lend memory from", function.id));
             }
             let word = result_word(model, function)?;
-            let ty = self::value(model, value, Place::Field)?;
+            // Options cross only as parameters and fields but when returned.
+            let ty = match value {
+                TypeRef::Ref(id) if matches!(model.ty(id)?.kind, TypeKind::Options { .. }) => {
+                    CType::named(model.ty(id)?.c.name.clone())
+                }
+                value => self::value(model, value, Place::Field)?,
+            };
             params.push(Member::new(out(word), CType::pointer(ty, true)));
             if optional && !holds_none(model, value)? {
                 params.push(Member::new(c::has(word), CType::pointer(scalar(Prim::Bool), true)));

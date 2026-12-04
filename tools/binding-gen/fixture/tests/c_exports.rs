@@ -98,6 +98,10 @@ unsafe extern "C" {
     fn mln_map_follow(map: mln_map, leader: mln_map, d: *mut mln_diagnostic) -> mln_status;
     fn mln_map_get_leader(map: mln_map, out: *mut mln_map, d: *mut mln_diagnostic) -> mln_status;
     fn mln_map_release(map: mln_map);
+    fn mln_map_get_surface(map: mln_map, out: *mut mln_surface, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_map_get_camera(map: mln_map, out: *mut mln_camera_options, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_map_get_status(map: mln_map, out: *mut mln_map_status, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_map_jump_to(map: mln_map, options: *const mln_camera_options, d: *mut mln_diagnostic) -> mln_status;
     fn mln_delivery_queue_create(
         options: *const mln_delivery_queue_options,
         out: *mut mln_delivery_queue,
@@ -635,4 +639,76 @@ fn an_object_result_is_a_new_handle_that_the_caller_releases() {
         mln_map_release(leader);
         mln_map_release(map);
     }
+}
+
+fn new_map(anchor: Option<mln_lat_lng>) -> mln_map {
+    let surface = mln_surface {
+        size: size_of::<mln_surface>() as u32,
+        kind: if anchor.is_some() { MLN_SURFACE_KIND_ANCHORED } else { MLN_SURFACE_KIND_DETACHED },
+        data: mln_surface_data { anchored: anchor.unwrap_or(mln_lat_lng { latitude: 0.0, longitude: 0.0 }) },
+    };
+    let mut map = 0;
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_map_new(&raw const surface, &raw mut map, null_mut()) }, MLN_STATUS_OK);
+    map
+}
+
+#[test]
+fn returned_unions_and_options_carry_their_kind_and_the_bits_of_their_values() {
+    let map = new_map(Some(mln_lat_lng { latitude: 1.0, longitude: 2.0 }));
+    // SAFETY: zero is a valid value of the header structs.
+    let (mut surface, mut camera): (mln_surface, mln_camera_options) = unsafe { core::mem::zeroed() };
+    surface.size = size_of::<mln_surface>() as u32;
+    camera.size = size_of::<mln_camera_options>() as u32;
+    let options = mln_camera_options {
+        size: size_of::<mln_camera_options>() as u32,
+        fields: MLN_CAMERA_OPTION_CENTER,
+        center: mln_lat_lng { latitude: 3.0, longitude: 4.0 },
+        padding: mln_edges { fields: MLN_EDGE_TOP, top: 5.0, bottom: 9.0 },
+    };
+    // SAFETY: valid arguments.
+    unsafe {
+        assert_eq!(mln_map_get_surface(map, &raw mut surface, null_mut()), MLN_STATUS_OK);
+        assert_eq!(mln_map_jump_to(map, &raw const options, null_mut()), MLN_STATUS_OK);
+        assert_eq!(mln_map_get_camera(map, &raw mut camera, null_mut()), MLN_STATUS_OK);
+    }
+    assert_eq!(surface.kind, MLN_SURFACE_KIND_ANCHORED);
+    // SAFETY: the kind names the member.
+    let anchor = unsafe { surface.data.anchored };
+    assert_eq!((anchor.latitude, anchor.longitude), (1.0, 2.0));
+    assert_eq!(camera.fields, MLN_CAMERA_OPTION_CENTER);
+    assert_eq!((camera.center.latitude, camera.center.longitude), (3.0, 4.0));
+    // The bottom edge's bit was unset, so it reads back as none.
+    assert_eq!((camera.padding.fields, camera.padding.top), (MLN_EDGE_TOP, 5.0));
+    // SAFETY: the host's handle.
+    unsafe { mln_map_release(map) };
+}
+
+#[test]
+fn an_object_in_a_returned_record_is_lent_until_the_same_thread_calls_again() {
+    let (map, leader) = (new_map(None), new_map(None));
+    // SAFETY: zero is a valid value of the header struct.
+    let mut status: mln_map_status = unsafe { core::mem::zeroed() };
+    status.size = size_of::<mln_map_status>() as u32;
+    // SAFETY: valid arguments.
+    unsafe {
+        assert_eq!(mln_map_follow(map, leader, null_mut()), MLN_STATUS_OK);
+        assert_eq!(mln_map_get_status(map, &raw mut status, null_mut()), MLN_STATUS_OK);
+    }
+    // The host's own handle of the object, which it still releases itself.
+    assert_eq!((status.surface.kind, status.leader), (MLN_SURFACE_KIND_DETACHED, leader));
+    let followed = testing::map(leader).unwrap();
+    // SAFETY: the host's handle.
+    unsafe { mln_map_release(leader) };
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_map_get_status(map, &raw mut status, null_mut()) }, MLN_STATUS_OK);
+    let lent = status.leader;
+    assert!(lent != 0 && lent != leader);
+    assert!(testing::map(lent) == Some(followed));
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_map_get_status(map, &raw mut status, null_mut()) }, MLN_STATUS_OK);
+    assert!(testing::map(lent).is_none());
+    // SAFETY: the host's handle, whose release retires what it lent.
+    unsafe { mln_map_release(map) };
+    assert!(testing::map(status.leader).is_none());
 }

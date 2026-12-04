@@ -131,6 +131,35 @@ pub(crate) fn decode_surface(
     Err(runtime::value::type_error(value, name, "a Surface"))
 }
 
+/// `value` as an instance of its `Surface` class.
+pub(crate) fn encode_surface(
+    py: Python<'_>,
+    value: api::values::Surface,
+) -> PyResult<Bound<'_, PyAny>> {
+    match value {
+        api::values::Surface::Detached => detached_surface_class(py)?.call0(),
+        api::values::Surface::Anchored(payload) => encode_lat_lng(py, payload),
+    }
+}
+
+/// The class `mln.values.MapStatus`.
+pub(crate) fn map_status_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.values", "MapStatus")
+}
+
+/// `value` as an instance of `MapStatus`.
+pub(crate) fn encode_map_status(
+    py: Python<'_>,
+    value: api::values::MapStatus,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        encode_surface(py, value.surface)?,
+        runtime::value::encode_optional(py, value.leader, encode_map)?,
+    ];
+    map_status_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
 /// A map.
 ///
 /// Creates a map.
@@ -269,6 +298,22 @@ impl PyMap {
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || object.get_source_state(&id))?;
         runtime::value::encode_optional(py, result, encode_source_state)
+    }
+
+    /// Reads where the map draws.
+    #[pyo3(signature = ())]
+    fn get_surface<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || Ok(object.get_surface()))?;
+        encode_surface(py, result)
+    }
+
+    /// Reads what the map shows and follows.
+    #[pyo3(signature = ())]
+    fn get_status<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || Ok(object.get_status()))?;
+        encode_map_status(py, result)
     }
 
     /// Reads the map that this one follows, if any.

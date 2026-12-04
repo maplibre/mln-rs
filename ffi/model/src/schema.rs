@@ -830,13 +830,24 @@ pub enum TypeRef {
 }
 
 impl TypeRef {
-    /// Whether a value of the type holds memory of its own: text, JSON,
-    /// bytes or a list, in itself or in a record, options or union that it
-    /// holds. `kind` gives the kind of a type by id. A completion or an
-    /// object holds none: the one's value crosses when it resolves, and the
-    /// other is a handle.
+    /// Whether a value of the type holds memory of its own, which a binding
+    /// that calls the library directly borrows: text, JSON, bytes or a list,
+    /// in itself or in a record, options or union that it holds, or an
+    /// object's handle inside one of those, which the value lends with the
+    /// rest. `kind` gives the kind of a type by id. A completion or an object
+    /// itself holds none: the one's value crosses when it resolves, and the
+    /// other is a handle of the caller's own.
     #[must_use]
     pub fn holds_memory<'a>(&self, kind: &impl Fn(&str) -> Option<&'a TypeKind>) -> bool {
+        // A value inside a record, options or union, where an object is a
+        // lent handle.
+        let inside = |ty: &Self| {
+            let object = match ty {
+                Self::Optional(inner) => &**inner,
+                ty => ty,
+            };
+            matches!(object, Self::Ref(id) if matches!(kind(id), Some(TypeKind::Object { .. }))) || ty.holds_memory(kind)
+        };
         match self {
             Self::String | Self::Json | Self::Bytes | Self::List(_) => true,
             Self::Optional(inner) => inner.holds_memory(kind),
@@ -844,12 +855,12 @@ impl TypeRef {
                 Some(TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. }) => {
                     fields.iter().any(|field| match (&field.capacity, &field.ty) {
                         // The struct holds a list of fixed capacity itself.
-                        (Some(_), Self::List(item)) => item.holds_memory(kind),
-                        (_, ty) => ty.holds_memory(kind),
+                        (Some(_), Self::List(item)) => inside(item),
+                        (_, ty) => inside(ty),
                     })
                 }
                 Some(TypeKind::Union { variants, .. }) => {
-                    variants.iter().filter_map(|variant| variant.payload.as_ref()).any(|ty| ty.holds_memory(kind))
+                    variants.iter().filter_map(|variant| variant.payload.as_ref()).any(inside)
                 }
                 _ => false,
             },

@@ -288,31 +288,15 @@ pub const Edges = struct {
     bottom: ?f64 = null,
     pub fn toC(self: Edges) c.mln_edges;
 };
-pub const CameraOptions = struct {
-    center: ?LatLng = null,
-    padding: Edges = .{},
-    pub fn toC(self: CameraOptions) c.mln_camera_options;
-};
 pub const SourceState = struct {
     zoom: ?f64 = null,
     @"error": ?Error = null,
     pub fn toC(self: SourceState) c.mln_source_state;
     pub fn fromC(raw: c.mln_source_state) SourceState;
 };
-pub const Surface = union(Surface.Kind) {
-    detached: void,
-    anchored: LatLng,
-    pub const Kind = enum(u32) {
-        detached = 0,
-        anchored = 1,
-    };
-    pub fn toC(self: Surface) c.mln_surface;
-};
 pub const Map = struct {
     handle: c.mln_map,
-    pub fn new(surface: Surface, diagnostic: ?*Diagnostic) Error!Map;
     pub fn deinit(self: Map) void;
-    pub fn jumpTo(self: Map, options: CameraOptions, diagnostic: ?*Diagnostic) Error!void;
     pub fn setCenter(self: Map, center: ?LatLng, zoom: ?f64, overlays: ?DebugOverlays, diagnostic: ?*Diagnostic) Error!void;
     pub fn getCenter(self: Map) LatLng;
     pub fn getZoom(self: Map) ?f64;
@@ -326,8 +310,16 @@ pub const values = struct {
 };
 
 // Left out: the model's items that this binding has no form for yet, and why.
+// camera_options: `camera_options`: the Zig emitter decodes no options
 // header_source: the Zig emitter doesn't answer a synchronous callback with a list yet
 // header_sourcing: `header_source` is left out: the Zig emitter doesn't answer a synchronous callback with a list yet
+// map_status: `surface` is left out: `surface`: the Zig emitter decodes no union
 // region_batch: the Zig emitter decodes no list of Ref("region")
+// surface: `surface`: the Zig emitter decodes no union
+// map.get_camera: `camera_options` is left out: `camera_options`: the Zig emitter decodes no options
+// map.get_status: `map_status` is left out: `surface` is left out: `surface`: the Zig emitter decodes no union
+// map.get_surface: `surface` is left out: `surface`: the Zig emitter decodes no union
+// map.jump_to: `camera_options` is left out: `camera_options`: the Zig emitter decodes no options
+// map.new: `surface` is left out: `surface`: the Zig emitter decodes no union
 // runtime.get_last_batch: `region_batch` is left out: the Zig emitter decodes no list of Ref("region")
 // runtime.set_header_source: `header_sourcing` is left out: `header_source` is left out: the Zig emitter doesn't answer a synchronous callback with a list yet

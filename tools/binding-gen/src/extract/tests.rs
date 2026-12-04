@@ -102,10 +102,10 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
                 "a.rs:33:6: `session.places`'s `result_len` list holds values without text, bytes or lists of their \
                  own",
                 "a.rs:33:6: `session.places`'s `result_len` list holds values of a fixed size, not sized records",
-                "a.rs:33:6: `session.finish` returns text, bytes or lists inside a value, which a binding borrows \
-                 from the receiver, but it consumes its receiver: take `&self`, or return the text itself",
-                "a.rs:48:8: `a::place` returns text, bytes or lists inside a value, which a binding borrows from the \
-                 receiver of a method: make it a method, or return the text itself",
+                "a.rs:33:6: `session.finish` returns text, bytes, lists or objects inside a value, which a binding \
+                 borrows from the receiver, but it consumes its receiver: take `&self`, or return the text itself",
+                "a.rs:48:8: `a::place` returns text, bytes, lists or objects inside a value, which a binding borrows \
+                 from the receiver of a method: make it a method, or return the text itself",
             ]),
         ),
     ];

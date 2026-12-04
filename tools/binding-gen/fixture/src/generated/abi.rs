@@ -30,6 +30,10 @@ const _: () = assert!(core::mem::offset_of!(mln_log_handler, size) == 0);
 unsafe impl crate::abi::Versioned for mln_log_handler {
     const NAME: &'static str = "mln_log_handler";
 }
+const _: () = assert!(core::mem::offset_of!(mln_map_status, size) == 0);
+unsafe impl crate::abi::Versioned for mln_map_status {
+    const NAME: &'static str = "mln_map_status";
+}
 const _: () = assert!(core::mem::offset_of!(mln_prefetch_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_prefetch_options {
     const NAME: &'static str = "mln_prefetch_options";

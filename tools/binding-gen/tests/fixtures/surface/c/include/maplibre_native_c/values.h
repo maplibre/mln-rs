@@ -106,6 +106,15 @@ typedef struct mln_surface {
   mln_surface_data data;
 } mln_surface;
 
+/** What a map shows and follows. */
+typedef struct mln_map_status {
+  uint32_t size;
+  /** Where the map draws. */
+  mln_surface surface;
+  /** The map that this one follows, if any. */
+  mln_map leader;
+} mln_map_status;
+
 /** Creates a map. */
 MLN_API mln_status mln_map_new(
   const mln_surface* surface, mln_map* out_map, mln_diagnostic* out_diagnostic
@@ -154,6 +163,29 @@ MLN_API mln_status mln_map_get_debug(
 MLN_API mln_status mln_map_get_source_state(
   mln_map map, mln_buffer_view id, mln_source_state* out_state,
   bool* out_has_state, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** Reads where the map draws. */
+MLN_API mln_status mln_map_get_surface(
+  mln_map map, mln_surface* out_surface, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** Reads how the camera was last moved, as mln_map_jump_to() takes it. */
+MLN_API mln_status mln_map_get_camera(
+  mln_map map, mln_camera_options* out_options, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Reads what the map shows and follows.
+ *
+ * Lifetimes:
+ * What `out_status` points to stays valid until this thread's next call of this
+ * function with the same `map`, or until `map` is released; calls on other
+ * threads leave it alone. So do the handles that it holds, which the caller
+ * doesn't release.
+ */
+MLN_API mln_status mln_map_get_status(
+  mln_map map, mln_map_status* out_status, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**
