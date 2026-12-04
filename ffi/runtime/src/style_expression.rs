@@ -1,6 +1,6 @@
 //! Style expressions parsed and evaluated without a map.
 //!
-//! Both run on the [`parse_thread`](crate::parse_thread), so a deep expression
+//! Both run on the [`parse_thread`], so a deep expression
 //! needs no stack from the caller's thread.
 
 use std::sync::Arc;
