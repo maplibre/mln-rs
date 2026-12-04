@@ -10,7 +10,8 @@ pub struct Twin {
 #[ffi::export]
 pub fn reset() {}
 
-/// A batch, whose list of one status has no plural to count by.
+/// A batch, whose lists of statuses and of one status have no plural to count
+/// by.
 #[ffi::record]
 pub struct Batch {
     pub statuses: Vec<u32>,

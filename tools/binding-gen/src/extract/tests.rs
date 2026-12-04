@@ -42,10 +42,11 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
             Expect::Errors(&[
                 "b.rs:5:12: `Twin` names two items: types and constants share one namespace",
                 "c.rs:7:12: the intra-doc link `reset` names a function of each of a and b: link `a::reset`",
-                "a.rs:15:12: the C count of the list `status` is named for the stem of its plural name",
-                "a.rs:24:12: the C mask of `camera_config` is named for the stem of its plural name",
+                "a.rs:16:12: the C count of the list `statuses` is named for the stem of its plural name",
+                "a.rs:16:12: the C count of the list `status` is named for the stem of its plural name",
+                "a.rs:25:12: the C mask of `camera_config` is named for the stem of its plural name",
                 "b.rs:16:8: `a::reset` and `b::reset_first` both take the C name `mln_a_reset`",
-                "a.rs:42:6: `expression` is named like the C receiver of `expression`'s functions, `expression`",
+                "a.rs:43:6: `expression` is named like the C receiver of `expression`'s functions, `expression`",
             ]),
         ),
         (

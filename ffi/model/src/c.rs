@@ -37,11 +37,15 @@ use crate::schema::{Api, CField, CNames, Field, Function, NameMap, Param, Phases
 
 /// The stem of a plural name, which a count or a mask is named for: the
 /// name without one trailing `s`. A name that doesn't end in `s`, or ends
-/// in `ss`, `us` or `is`, as `status` and `analysis` do, has none.
+/// in `ss`, `us` or `is`, as `status` and `analysis` do, has none. Nor does
+/// a plural whose singular a trailing `s` doesn't make, or may not: one in
+/// `es` after a sibilant, as `statuses`, `boxes`, `matches`, `meshes` and
+/// `sizes` end, or in `ices` or `ies`, as `indices` and `entries` do.
 #[must_use]
 pub fn count_stem(name: &str) -> Option<&str> {
     let stem = name.strip_suffix('s')?;
-    if stem.ends_with(['s', 'u', 'i']) || stem.is_empty() { None } else { Some(stem) }
+    let irregular = ["se", "xe", "che", "she", "ze", "ice", "ie"].iter().any(|ending| stem.ends_with(ending));
+    if stem.ends_with(['s', 'u', 'i']) || stem.is_empty() || irregular { None } else { Some(stem) }
 }
 
 /// The word that names a value of type `id`: the id's last word, as
@@ -312,8 +316,8 @@ fn type_names(def: &mut TypeDef, overrides: &Overrides, errors: &mut Vec<Error>)
                     errors.push(Error {
                         id: id.clone(),
                         message: format!(
-                            "the C mask of `{id}` is named for the stem of its plural name, and `{id}` ends in no \
-                             plural `s`: give it `#[ffi::options(c_mask = \"..\")]`"
+                            "the C mask of `{id}` is named for the stem of its plural name, and `{id}` isn't a plural \
+                             that drops its `s` to name one: give it `#[ffi::options(c_mask = \"..\")]`"
                         ),
                     });
                 }
@@ -393,8 +397,8 @@ fn list_count(id: &str, name: &str, ty: &TypeRef, overrides: &Overrides, errors:
         errors.push(Error {
             id: id.to_owned(),
             message: format!(
-                "the C count of the list `{name}` is named for the stem of its plural name, and `{name}` ends in \
-                 no plural `s`: name it in the plural, or give it `#[ffi(c_count = \"..\")]`"
+                "the C count of the list `{name}` is named for the stem of its plural name, and `{name}` isn't a \
+                 plural that drops its `s` to name one: name it so, or give it `#[ffi(c_count = \"..\")]`"
             ),
         });
     }
@@ -438,7 +442,13 @@ mod tests {
             ("textures", Some("texture")),
             ("dma_buf_formats", Some("dma_buf_format")),
             ("style_expression_options", Some("style_expression_option")),
-            ("statuses", Some("statuse")),
+            ("statuses", None),
+            ("boxes", None),
+            ("matches", None),
+            ("meshes", None),
+            ("sizes", None),
+            ("indices", None),
+            ("entries", None),
             ("status", None),
             ("glass", None),
             ("analysis", None),

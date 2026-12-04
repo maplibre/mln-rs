@@ -327,7 +327,7 @@ pub const RuntimeOptions = struct {
         raw.tags = c_tags.ptr;
         raw.tag_count = c_tags.len;
         raw.statuses = @ptrCast(self.statuses.ptr);
-        raw.statuse_count = self.statuses.len;
+        raw.status_count = self.statuses.len;
         raw.stretch_x = @ptrCast(self.stretch_x.ptr);
         raw.stretch_x_count = self.stretch_x.len;
         return raw;
