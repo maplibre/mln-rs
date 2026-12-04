@@ -17,6 +17,10 @@ platform, and generates bindings for other languages from the headers here.
   `mise run generate:bindings` and then `mise run generate:c-abi`.
   `mise run check:c-parity` checks the headers that the binding model generates
   against the ones in `include/`, which define the API.
+- The exports name an object of the binding surface by handle through
+  `handles::CObject`, which each object's table implements by hand. Its entry
+  can hold state that only the C API needs, and handwritten functions resolve
+  and store objects through the same trait.
 - Put logic that isn't particular to C, which other language bindings would
   share, in the internal FFI runtime (ffi/runtime) instead of this crate.
 - Wrap every non-trivial `extern "C"` entry point in `export!` (for

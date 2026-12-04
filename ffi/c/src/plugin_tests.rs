@@ -7,6 +7,7 @@ use std::sync::mpsc;
 use parking_lot::Mutex;
 
 use crate::delivery::{mln_delivery_queue_create, mln_delivery_queue_dispatch, mln_delivery_queue_release};
+use crate::exports::registry::mln_registry_release;
 use crate::generated::types::{
     MLN_FRAME_DEMAND_FORCE, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, MLN_PLUGIN_ATTRIBUTE_FLOAT2, MLN_PLUGIN_ATTRIBUTE_FLOAT4,
     MLN_PLUGIN_ATTRIBUTE_SHORT2, MLN_PLUGIN_BLOCK_MEMBER_FLOAT, MLN_PLUGIN_BLOCK_MEMBER_MAT4,
@@ -100,7 +101,7 @@ use crate::plugin_source::{
 use crate::query::mln_render_session_query_rendered_features;
 use crate::registry::{
     mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
-    mln_registry_builder_release, mln_registry_release,
+    mln_registry_builder_release,
 };
 use crate::render_session::mln_render_session_abandon;
 use crate::render_session::tests::{
@@ -2275,7 +2276,7 @@ fn failed_create_instance_falls_back_without_panicking() {
     release_map(map);
     release_runtime(runtime);
     // SAFETY: live handle.
-    unsafe { mln_registry_release(reg) };
+    mln_registry_release(reg);
 }
 
 // ---------------------------------------------------------------------------
@@ -2523,7 +2524,7 @@ fn plugin_layer_lend_and_after_gpu_lifecycle() {
     release_map(map);
     release_runtime(runtime);
     // SAFETY: live handle.
-    unsafe { mln_registry_release(reg) };
+    mln_registry_release(reg);
 }
 
 // ---------------------------------------------------------------------------
@@ -2731,7 +2732,7 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
     release_map(map);
     release_runtime(runtime);
     // SAFETY: live handle.
-    unsafe { mln_registry_release(reg) };
+    mln_registry_release(reg);
     // Drain any queued cancels + release_user_data.
     while state.releases.load(Ordering::SeqCst) == 0 {
         // SAFETY: live queue handle.
@@ -2849,7 +2850,7 @@ fn plugin_source_raster_delivers_encoded_image() {
     release_map(map);
     release_runtime(runtime);
     // SAFETY: live handle.
-    unsafe { mln_registry_release(reg) };
+    mln_registry_release(reg);
     assert_eq!(state.releases.load(Ordering::SeqCst), 1);
 }
 
@@ -2976,7 +2977,7 @@ fn plugin_source_restyle_with_changed_custom_json_clears_tiles_and_updates_optio
     release_map(map);
     release_runtime(runtime);
     // SAFETY: live handle.
-    unsafe { mln_registry_release(reg) };
+    mln_registry_release(reg);
 }
 
 #[test]
@@ -3010,7 +3011,7 @@ fn extract_registry_retains_source_callbacks_after_handle_release() {
 
     let extracted = crate::extract_registry(reg).expect("extract live registry");
     // SAFETY: live handle.
-    unsafe { mln_registry_release(reg) };
+    mln_registry_release(reg);
     assert_eq!(
         releases.load(Ordering::SeqCst),
         0,

@@ -5,6 +5,8 @@
 use core::ops::RangeInclusive;
 use core::time::Duration;
 
+use mln_ffi_runtime::vocab::Enumeration;
+
 use crate::error::Error;
 use crate::generated::types::mln_unit_bezier;
 
@@ -189,6 +191,11 @@ pub(crate) fn enum_value(value: u32, valid: RangeInclusive<u32>, name: &str) -> 
     } else {
         Err(Error::invalid_argument(format!("{name} {value} is out of range")))
     }
+}
+
+/// The value of enumeration `E` whose ABI value is `value`.
+pub(crate) fn enumeration<E: Enumeration>(value: u32, name: &str) -> Result<E, Error> {
+    E::from_value(value).ok_or_else(|| Error::invalid_argument(format!("{name} {value} is unknown")))
 }
 
 /// Converts `milliseconds` to a [`Duration`] of whole nanoseconds: finite, not

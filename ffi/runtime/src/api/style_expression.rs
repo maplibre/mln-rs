@@ -206,6 +206,7 @@ pub struct StyleExpressionInfo {
 #[derive(Clone)]
 pub struct StyleExpression(Arc<Expr>);
 
+#[ffi::export]
 impl StyleExpression {
     /// Parses a style
     /// [expression](https://maplibre.org/maplibre-style-spec/expressions/) to

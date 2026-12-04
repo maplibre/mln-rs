@@ -145,14 +145,15 @@ pub(crate) fn status(kind: ErrorKind) -> &'static str {
 
 /// Splits `text` into paragraphs, and reflows each to lines of at most
 /// `width` characters. A list item (`- `) starts a line, and continues
-/// under its text; a fenced code block keeps its lines.
+/// under its text; a fenced code block keeps its lines, and a code span
+/// stays on one line.
 pub(crate) fn reflow(text: &str, width: usize) -> Vec<Vec<String>> {
     let mut paragraphs = Vec::new();
     let mut current: Vec<String> = Vec::new();
-    let mut words: Vec<&str> = Vec::new();
+    let mut words: Vec<String> = Vec::new();
     let mut item = false;
     let mut fence = false;
-    let flush = |current: &mut Vec<String>, words: &mut Vec<&str>, item: bool| {
+    let flush = |current: &mut Vec<String>, words: &mut Vec<String>, item: bool| {
         if words.is_empty() {
             return;
         }
@@ -168,7 +169,7 @@ pub(crate) fn reflow(text: &str, width: usize) -> Vec<Vec<String>> {
             if !empty {
                 line.push(' ');
             }
-            line.push_str(word);
+            line.push_str(&word);
             empty = false;
         }
         current.push(line);
@@ -192,12 +193,22 @@ pub(crate) fn reflow(text: &str, width: usize) -> Vec<Vec<String>> {
             item = false;
             continue;
         }
-        if let Some(rest) = line.trim_start().strip_prefix("- ") {
+        let rest = if let Some(rest) = line.trim_start().strip_prefix("- ") {
             flush(&mut current, &mut words, item);
             item = true;
-            words.extend(rest.split_whitespace());
+            rest
         } else {
-            words.extend(line.split_whitespace());
+            line
+        };
+        for word in rest.split_whitespace() {
+            // A word inside a code span joins the span's first word.
+            match words.last_mut() {
+                Some(last) if last.matches('`').count() % 2 == 1 => {
+                    last.push(' ');
+                    last.push_str(word);
+                }
+                _ => words.push(word.to_owned()),
+            }
         }
     }
     flush(&mut current, &mut words, item);
@@ -213,14 +224,14 @@ mod tests {
 
     #[test]
     fn text_reflows_into_paragraphs_lists_and_code() {
-        let text =
-            "One two three four five six.\nSeven eight.\n\n- An item that wraps here\n- Another\n\n```c\nint  x;\n```";
+        let text = "One two three four five six.\nSeven eight.\n\n- An item that wraps here\n- Another\n\n```c\nint  x;\n```\n\nA `code span` in `one\npiece`.";
         assert_eq!(
             reflow(text, 16),
             [
                 vec!["One two three", "four five six.", "Seven eight."],
                 vec!["- An item that", "  wraps here", "- Another"],
                 vec!["```c", "int  x;", "```"],
+                vec!["A `code span` in", "`one piece`."],
             ]
         );
     }

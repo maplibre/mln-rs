@@ -1,6 +1,7 @@
 //! A module's C header: an include guard and `extern "C"`, the headers it
 //! needs, and its declarations, each type after the types it names and
-//! otherwise in source order, then its functions in source order. Docs come
+//! otherwise in source order, then its functions in source order, with each
+//! single-phase object's release after its last constructor. Docs come
 //! from the model: an intra-doc link names the C item, `# Errors` becomes
 //! `Returns:` and `# Completion errors` `Completes with:`.
 //!
@@ -9,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use mln_ffi_model::schema::{Doc, ErrorDoc, Field, Function, Module, Phases, Role, TypeDef, TypeKind, TypeRef};
+use mln_ffi_model::schema::{Doc, ErrorDoc, Field, Function, Module, TypeDef, TypeKind, TypeRef};
 
 use super::lower::{self, CType, Member, Place, Returns, Signature};
 use super::{Model, names, reflow, status};
@@ -27,25 +28,13 @@ pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<String, Strin
     for def in ordered_types(model, &module.name) {
         header.type_def(def)?;
     }
-    for function in model.api.functions.iter().filter(|function| function.module == module.name) {
-        header.function(function)?;
-        if function.role == Role::Constructor
-            && let Some(owner) = &function.owner
-            && is_last_constructor(model, function)
-            && matches!(model.ty(owner)?.kind, TypeKind::Object { phases: Phases::One })
-        {
-            header.single_phase_release(owner);
+    for item in lower::module_functions(model, &module.name) {
+        match item {
+            lower::ModuleFunction::Function(function) => header.function(function)?,
+            lower::ModuleFunction::Release(owner) => header.single_phase_release(owner),
         }
     }
     Ok(header.finish(&module.doc))
-}
-
-/// Whether `function` is the last constructor of its owner, after which the
-/// owner's synthesized release goes.
-fn is_last_constructor(model: &Model<'_>, function: &Function) -> bool {
-    let last =
-        model.api.functions.iter().rfind(|other| other.role == Role::Constructor && other.owner == function.owner);
-    last.is_some_and(|last| last.id == function.id)
 }
 
 /// The types of `module` that the header declares, each after the types of
@@ -176,7 +165,7 @@ impl Header<'_> {
             TypeKind::Record { sized, fields } => {
                 let members = lower::record_members(self.model, *sized, fields)?;
                 self.doc(&def.doc, &[], &[], "");
-                self.structure(&name, &members, fields, 0);
+                self.structure(&name, &members, fields)?;
             }
             TypeKind::Options { fields } => {
                 let bits: Vec<(&Field, u32)> =
@@ -189,24 +178,19 @@ impl Header<'_> {
                             (&field.doc, format!("{} = 1U << {bit}", names::field_constant(&def.id, &field.name)))
                         })
                         .collect::<Vec<_>>();
-                    let summary = format!("A field of {name}, as a bit of its `fields`.");
+                    let summary = format!("The fields that {name} sets.");
                     self.doc(&Doc { summary, ..Doc::default() }, &[], &[], "");
                     self.enumeration(&names::field_type(&def.id), &constants);
-                    let summary = format!("The fields that a {name} sets.");
+                    let summary = format!("A set of {} bits.", names::field_type(&def.id));
                     self.doc(&Doc { summary, ..Doc::default() }, &[], &[], "");
                     let _ = writeln!(self.body, "typedef uint32_t {};\n", names::fields_type(&def.id));
                     members.push(Member { name: "fields".to_owned(), ty: CType::named(names::fields_type(&def.id)) });
                 }
-                let prefix = members.len();
                 for field in fields {
-                    let ty = match &field.ty {
-                        TypeRef::Optional(inner) => inner,
-                        ty => ty,
-                    };
-                    members.push(Member { name: field.name.clone(), ty: lower::value(self.model, ty, Place::Field)? });
+                    members.extend(lower::field_members(self.model, &field.name, &field.ty)?);
                 }
                 self.doc(&def.doc, &[], &[], "");
-                self.structure(&name, &members, fields, prefix);
+                self.structure(&name, &members, fields)?;
             }
             TypeKind::Union { variants, .. } => {
                 let kinds = variants
@@ -264,9 +248,8 @@ impl Header<'_> {
                     return Err(format!("`{}` registers `{callback}`, which is no callback", def.id));
                 };
                 let members = lower::registration_members(self.model, callback, synchronous, fields)?;
-                let prefix = members.len() - fields.len();
                 self.doc(&def.doc, &[], &[], "");
-                self.structure(&name, &members, fields, prefix);
+                self.structure(&name, &members, fields)?;
             }
         }
         Ok(())
@@ -329,13 +312,19 @@ impl Header<'_> {
         let _ = writeln!(self.body, "}} {name};\n");
     }
 
-    /// A struct whose members from `prefix` on are `fields`, with their
-    /// docs.
-    fn structure(&mut self, name: &str, members: &[Member], fields: &[Field], prefix: usize) {
-        let docs: Vec<&Doc> = fields.iter().map(|field| &field.doc).collect();
-        let mut all_docs = vec![None; prefix];
-        all_docs.extend(docs.into_iter().map(Some));
+    /// A struct whose last members are those of `fields`, each field's doc
+    /// on its first member.
+    fn structure(&mut self, name: &str, members: &[Member], fields: &[Field]) -> Result<(), String> {
+        let mut docs = Vec::new();
+        for field in fields {
+            let count = lower::field_members(self.model, &field.name, &field.ty)?.len();
+            docs.push(Some(&field.doc));
+            docs.extend(core::iter::repeat_n(None, count - 1));
+        }
+        let mut all_docs = vec![None; members.len() - docs.len()];
+        all_docs.extend(docs);
         self.aggregate("struct", name, members, &all_docs);
+        Ok(())
     }
 
     fn aggregate(&mut self, keyword: &str, name: &str, members: &[Member], docs: &[Option<&Doc>]) {

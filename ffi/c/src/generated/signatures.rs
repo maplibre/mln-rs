@@ -1386,7 +1386,7 @@ const _: unsafe extern "C" fn(
     *mut mln_diagnostic,
 ) -> mln_status = crate::plugin_source::mln_registry_builder_register_source_type;
 const _: unsafe extern "C" fn(mln_registry_builder) = crate::registry::mln_registry_builder_release;
-const _: unsafe extern "C" fn(mln_registry) = crate::registry::mln_registry_release;
+const _: unsafe extern "C" fn(mln_registry) = crate::exports::registry::mln_registry_release;
 const _: unsafe extern "C" fn(mln_render_frame_batch) = crate::render_session::mln_render_frame_batch_release;
 const _: unsafe extern "C" fn(
     mln_render_session,
@@ -1701,7 +1701,7 @@ const _: unsafe extern "C" fn(
     *const mln_style_expression_options,
     *mut mln_style_expression,
     *mut mln_diagnostic,
-) -> mln_status = crate::style_expression::mln_style_expression_create;
+) -> mln_status = crate::exports::style_expression::mln_style_expression_create;
 const _: unsafe extern "C" fn(
     mln_style_expression,
     *const mln_style_expression_inputs,
@@ -1709,13 +1709,13 @@ const _: unsafe extern "C" fn(
     usize,
     *mut usize,
     *mut mln_diagnostic,
-) -> mln_status = crate::style_expression::mln_style_expression_evaluate;
+) -> mln_status = crate::exports::style_expression::mln_style_expression_evaluate;
 const _: unsafe extern "C" fn(
     mln_style_expression,
     *mut mln_style_expression_info,
     *mut mln_diagnostic,
-) -> mln_status = crate::style_expression::mln_style_expression_get_info;
-const _: unsafe extern "C" fn(mln_style_expression) = crate::style_expression::mln_style_expression_release;
+) -> mln_status = crate::exports::style_expression::mln_style_expression_get_info;
+const _: unsafe extern "C" fn(mln_style_expression) = crate::exports::style_expression::mln_style_expression_release;
 const _: unsafe extern "C" fn() -> mln_render_backend_flags = crate::base::mln_supported_render_backend_mask;
 const _: unsafe extern "C" fn(
     mln_tile_request,

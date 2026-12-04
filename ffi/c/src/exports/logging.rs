@@ -80,7 +80,7 @@ unsafe fn read_log_handler(
     Fields::new(
         handler.platform_severities,
         KNOWN_LOG_SEVERITY_FLAGS,
-        "log handler platform_severities",
+        "mln_log_handler.platform_severities",
     )?;
     let registration = Registration::new(
         "log handler",

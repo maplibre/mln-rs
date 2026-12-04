@@ -792,6 +792,89 @@
         "summary": "Selects the severities that the library logs on a background thread.",
         "body": "The library logs other severities on the thread that logged them. `mask`\napplies to every runtime in the process."
       }
+    },
+    {
+      "id": "style_expression.create",
+      "name": "create",
+      "module": "style_expression",
+      "owner": "style_expression",
+      "rust": "style_expression::StyleExpression::create",
+      "role": "constructor",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "expression",
+          "type": "json"
+        },
+        {
+          "name": "options",
+          "type": {
+            "ref": "style_expression_options"
+          }
+        }
+      ],
+      "result": {
+        "ref": "style_expression"
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `expression` isn't a valid expression, or its result can't have the expected type."
+        }
+      ],
+      "doc": {
+        "summary": "Parses a style [expression](https://maplibre.org/maplibre-style-spec/expressions/) to evaluate without a map."
+      }
+    },
+    {
+      "id": "style_expression.get_info",
+      "name": "get_info",
+      "module": "style_expression",
+      "owner": "style_expression",
+      "rust": "style_expression::StyleExpression::get_info",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "style_expression_info"
+      },
+      "fallible": false,
+      "doc": {
+        "summary": "Reads what a style expression's result depends on."
+      }
+    },
+    {
+      "id": "style_expression.evaluate",
+      "name": "evaluate",
+      "module": "style_expression",
+      "owner": "style_expression",
+      "rust": "style_expression::StyleExpression::evaluate",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "inputs",
+          "type": {
+            "ref": "style_expression_inputs"
+          }
+        }
+      ],
+      "result": "json",
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the expression fails to evaluate, such as when it reads an input that `inputs` doesn't set."
+        }
+      ],
+      "doc": {
+        "summary": "Evaluates a style expression and writes its result as JSON.",
+        "body": "A number in the result that isn't finite becomes null. An sRGB color is\n`[\"rgba\", r, g, b, a]`, with red, green, and blue from 0 to 255 and alpha\nfrom 0 to 1, and a wide-gamut color is `[\"to-color\", \"color(display-p3 …)\"]`,\neach exact only to single precision. Formatted text is a\n`[\"format\", …]` expression, an image is `{\"name\": …, \"available\": …}`,\npadding is `[top, right, bottom, left]`, and a variable anchor offset is\n`[anchor, [x, y], …]`.",
+        "sections": {
+          "lifetimes": "The function writes the result and a terminating NUL to `out_json` only\nwhen `json_capacity` is greater than the result's length. It always sets\n`out_json_length` to the length without the NUL."
+        }
+      }
     }
   ]
 }

@@ -104,13 +104,13 @@ pub(crate) use mln_ffi_runtime::process_exit;
 /// Keep this guard alive for as long as maps may instantiate plugin sources
 /// from the registry.
 #[doc(hidden)]
-pub struct ExtractedRegistry(std::sync::Arc<registry::RegistryEntry>);
+pub struct ExtractedRegistry(mln_ffi_runtime::api::registry::Registry);
 
 impl ExtractedRegistry {
     /// Returns a cloned [`std::sync::Arc`] to the engine registry.
     #[must_use]
     pub fn registry(&self) -> std::sync::Arc<mln_engine::Registry> {
-        std::sync::Arc::clone(&self.0.registry)
+        std::sync::Arc::clone(self.0.registry())
     }
 }
 
@@ -122,7 +122,7 @@ impl ExtractedRegistry {
 #[doc(hidden)]
 #[must_use]
 pub fn extract_registry(handle: u64) -> Option<ExtractedRegistry> {
-    registry::resolve(handle).ok().map(ExtractedRegistry)
+    handles::resolve(handle).ok().map(ExtractedRegistry)
 }
 
 /// Registers only the MapLibre Style Spec built-ins (`mln_builtins`) on an

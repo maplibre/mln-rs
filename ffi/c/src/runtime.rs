@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use ::mln_runtime::{CacheDatabaseOperation, MapId, Runtime, RuntimeEvent, RuntimeOptions};
 use mln_engine::storage::network_status::Status;
+use mln_ffi_runtime::api::registry::{KeepAlive, Registry};
 use mln_style::hash::HashMap;
 use parking_lot::Mutex;
 
@@ -30,7 +31,7 @@ pub(crate) type MapHandles = Mutex<HashMap<MapId, u64>>;
 pub(crate) struct RuntimeObject {
     pub(crate) runtime: Runtime,
     pub(crate) maps: Arc<MapHandles>,
-    pub(crate) keep_alive: crate::registry::KeepAlive,
+    pub(crate) keep_alive: KeepAlive,
 }
 
 static RUNTIMES: HandleTable<RuntimeObject> = HandleTable::new(HandleKind::Runtime);
@@ -86,17 +87,13 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
             };
             (runtime_options, options.registry)
         };
-        let (registry, keep_alive) = if registry_handle == handles::NULL {
-            (mln_ffi_runtime::registry::default_registry(), crate::registry::empty_keep_alive())
-        } else {
-            let entry = crate::registry::resolve(registry_handle)?;
-            (Arc::clone(&entry.registry), Arc::clone(&entry.keep_alive))
-        };
+        let registry = handles::resolve_nullable::<Registry>(registry_handle)?.unwrap_or_default();
+        let keep_alive = Arc::clone(registry.keep_alive());
         // SAFETY: the caller's contract.
         let out_runtime = unsafe { handles::out_handle(out_runtime, "out_runtime") }?;
         // Before the runtime's threads can call the host.
         crate::process_exit::watch();
-        let runtime = Runtime::with_registry(&options, registry)?;
+        let runtime = Runtime::with_registry(&options, Arc::clone(registry.registry()))?;
         *out_runtime = RUNTIMES.insert(Arc::new(RuntimeObject {
             runtime,
             maps: Arc::new(Mutex::new(HashMap::default())),

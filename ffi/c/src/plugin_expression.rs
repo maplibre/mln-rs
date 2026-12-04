@@ -655,6 +655,10 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::*;
+    use crate::exports::registry::mln_registry_release;
+    use crate::exports::style_expression::{
+        mln_style_expression_create, mln_style_expression_evaluate, mln_style_expression_release,
+    };
     use crate::generated::types::{
         MLN_STATUS_ALREADY_EXISTS, MLN_STATUS_INVALID_STATE, MLN_STYLE_EXPRESSION_INPUT_CAMERA,
         MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID, MLN_STYLE_EXPRESSION_OPTION_REGISTRY, mln_completion_result,
@@ -665,12 +669,9 @@ mod tests {
     use crate::map::tests::{create_map, options as map_options, release_map};
     use crate::registry::{
         mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
-        mln_registry_builder_release, mln_registry_release,
+        mln_registry_builder_release,
     };
     use crate::runtime::{mln_runtime_create, mln_runtime_release};
-    use crate::style_expression::{
-        mln_style_expression_create, mln_style_expression_evaluate, mln_style_expression_release,
-    };
 
     fn view(text: &str) -> mln_buffer_view {
         mln_buffer_view { data: text.as_ptr().cast(), size: text.len() }
@@ -821,7 +822,7 @@ mod tests {
 
         // Releasing the registry while the parsed expression is still alive
         // must keep user_data alive.
-        unsafe { mln_registry_release(registry) };
+        mln_registry_release(registry);
         assert_eq!(releases.load(Ordering::SeqCst), 0);
 
         let inputs = mln_style_expression_inputs {
@@ -908,9 +909,9 @@ mod tests {
             unsafe { mln_registry_builder_build(builder, &raw mut registry, core::ptr::null_mut()) },
             MLN_STATUS_OK
         );
-        let entry = registry::resolve(registry).unwrap();
-        assert!(entry.registry.functions().contains("sin"));
-        assert!(!entry.registry.functions().contains("cos"));
+        let entry = handles::resolve::<mln_ffi_runtime::api::registry::Registry>(registry).unwrap();
+        assert!(entry.functions().contains("sin"));
+        assert!(!entry.functions().contains("cos"));
         unsafe {
             mln_registry_release(registry);
             mln_registry_builder_release(builder);
@@ -1173,9 +1174,7 @@ mod tests {
         );
         assert_eq!(core::str::from_utf8(&buf[..len]).unwrap(), "26.0");
 
-        unsafe {
-            mln_style_expression_release(expr);
-            mln_registry_release(reg);
-        }
+        mln_style_expression_release(expr);
+        mln_registry_release(reg);
     }
 }

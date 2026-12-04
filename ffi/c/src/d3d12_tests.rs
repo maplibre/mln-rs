@@ -36,6 +36,7 @@ use crate::acquired_frame::{
     mln_acquired_frame_get_producer_sync, mln_acquired_frame_get_vulkan_texture, mln_acquired_frame_release,
     mln_render_session_acquire_frame,
 };
+use crate::exports::registry::mln_registry_release;
 use crate::generated::types::{
     MLN_D3D12_COMPOSITION_KIND_SWAP_CHAIN_PANEL, MLN_D3D12_COMPOSITION_KIND_VISUAL,
     MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH24_STENCIL8, MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH32_FLOAT_STENCIL8,
@@ -67,7 +68,7 @@ use crate::plugin_layer::layer::mln_registry_builder_register_layer_type;
 use crate::plugin_layer::resources::mln_plugin_draws_lend;
 use crate::registry::{
     mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
-    mln_registry_builder_release, mln_registry_release,
+    mln_registry_builder_release,
 };
 use crate::render_session::tests::{
     attach_options, demand, offscreen_target, read_pixel, release_session, sized, wait_for_result,
@@ -747,7 +748,7 @@ fn a_plugin_layer_gets_the_d3d12_pass() {
     release_map(map);
     release(runtime);
     // SAFETY: live handle.
-    unsafe { mln_registry_release(registry) };
+    mln_registry_release(registry);
     let passes = PASSES.lock();
     assert!(!passes.is_empty(), "the layer rendered");
     assert!(passes.iter().all(|&(backend, named)| backend == MLN_RENDER_BACKEND_D3D12 && named), "{passes:?}");

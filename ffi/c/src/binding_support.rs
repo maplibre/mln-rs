@@ -4,12 +4,14 @@
 
 use core::ffi::c_void;
 
+use mln_ffi_runtime::api::registry::Registry;
+use mln_ffi_runtime::api::style_expression::StyleExpression;
+
 use crate::error::Error;
 use crate::generated::types::{mln_diagnostic, mln_render_abandon_result, mln_render_session, mln_status, mln_wake};
 use crate::handles::{self, HandleKind};
 use crate::{
-    abi, delivery, gesture, gpu_device, log_target, map, projection, render_session, resources, runtime,
-    style_expression, transforms,
+    abi, delivery, gesture, gpu_device, log_target, map, projection, render_session, resources, runtime, transforms,
 };
 
 /// A finalizer token: the owned handle that a host's finalizer disposes of.
@@ -86,11 +88,11 @@ fn dispose_owner(handle: u64) -> Result<(), Error> {
         HandleKind::ResourceTransformRequest => transforms::release(handle),
         HandleKind::RenderFrameBatch => render_session::release_batch(handle),
         HandleKind::DeliveryQueue => delivery::release(handle),
-        HandleKind::StyleExpression => style_expression::release(handle),
+        HandleKind::StyleExpression => handles::remove::<StyleExpression>(handle).map(drop),
         HandleKind::GpuDevice => gpu_device::release(handle),
         HandleKind::GestureRecognizer => gesture::release(handle),
         HandleKind::RegistryBuilder => crate::registry::release_builder(handle),
-        HandleKind::Registry => crate::registry::release(handle),
+        HandleKind::Registry => handles::remove::<Registry>(handle).map(drop),
         HandleKind::PluginProgram => crate::plugin_layer::program::release(handle),
         HandleKind::TileRequest => crate::plugin_source::release_request(handle),
         HandleKind::AcquiredFrame => Err(Error::invalid_argument(format!(

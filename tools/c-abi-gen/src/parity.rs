@@ -23,7 +23,7 @@ use syn::{Attribute, ForeignItem, ForeignItemFn, Item};
 use crate::{Bindgen, bindgen_items};
 
 /// The headers that the model generates whole.
-const FULL: [&str; 1] = ["logging.h"];
+const FULL: [&str; 2] = ["logging.h", "style_expression.h"];
 
 /// An item as the check compares it: its tokens without docs, and its docs.
 #[derive(Clone, Debug, PartialEq, Eq)]

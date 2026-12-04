@@ -152,8 +152,8 @@ mod tile_worker {
     pub fn serve(port: &web_sys::MessagePort, registry: Option<u64>) -> Result<(), JsValue> {
         let registry = match registry {
             None | Some(0) => mln_ffi_runtime::registry::default_registry(),
-            Some(handle) => crate::registry::resolve(handle)
-                .map(|entry| std::sync::Arc::clone(&entry.registry))
+            Some(handle) => crate::handles::resolve::<mln_ffi_runtime::api::registry::Registry>(handle)
+                .map(|registry| std::sync::Arc::clone(registry.registry()))
                 .map_err(|error| JsValue::from_str(error.message()))?,
         };
         mln_runtime::web::tile_worker::serve(port, registry);

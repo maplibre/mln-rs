@@ -3,3 +3,5 @@
 //! The exports of the binding surface's functions (ffi/runtime/src/api), a module for each header.
 
 pub(crate) mod logging;
+pub(crate) mod registry;
+pub(crate) mod style_expression;

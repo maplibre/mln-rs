@@ -2,20 +2,16 @@
 //! expression functions for runtimes.
 
 use std::any::Any;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
-use mln_engine::{Registry, RegistryBuilder};
+use mln_engine::RegistryBuilder;
+use mln_ffi_runtime::api::registry::Registry;
 use mln_style::error::ErrorKind;
 use parking_lot::Mutex;
 
 use crate::error::Error;
 use crate::generated::types::{mln_diagnostic, mln_registry, mln_registry_builder, mln_status};
-use crate::handles::{self, HandleKind, HandleTable};
-
-/// Type-erased callback registrations held alive by a registry builder,
-/// built registry, runtime, or map so `release_user_data` runs once after
-/// every owner drops.
-pub(crate) type KeepAlive = Arc<Vec<Arc<dyn Any + Send + Sync>>>;
+use crate::handles::{self, CObject, HandleKind, HandleTable};
 
 struct BuilderState {
     builder: Option<RegistryBuilder>,
@@ -23,23 +19,23 @@ struct BuilderState {
     keep_alive: Vec<Arc<dyn Any + Send + Sync>>,
 }
 
-pub(crate) struct RegistryEntry {
-    pub(crate) registry: Arc<Registry>,
-    pub(crate) keep_alive: KeepAlive,
-}
-
 static BUILDERS: HandleTable<Mutex<BuilderState>> = HandleTable::new(HandleKind::RegistryBuilder);
-static REGISTRIES: HandleTable<RegistryEntry> = HandleTable::new(HandleKind::Registry);
+static REGISTRIES: HandleTable<Registry> = HandleTable::new(HandleKind::Registry);
 
-/// Empty keep-alive list shared by the default registry.
-pub(crate) fn empty_keep_alive() -> KeepAlive {
-    static EMPTY: LazyLock<KeepAlive> = LazyLock::new(|| Arc::new(Vec::new()));
-    Arc::clone(&EMPTY)
-}
+impl CObject for Registry {
+    type Entry = Self;
 
-/// Resolves a live `mln_registry` handle to its `RegistryEntry`.
-pub(crate) fn resolve(handle: mln_registry) -> Result<Arc<RegistryEntry>, Error> {
-    REGISTRIES.get(handle)
+    fn table() -> &'static HandleTable<Self> {
+        &REGISTRIES
+    }
+
+    fn object(entry: &Self) -> Self {
+        entry.clone()
+    }
+
+    fn adopt(object: Self) -> Result<Self, Error> {
+        Ok(object)
+    }
 }
 
 /// Borrows the mutable `RegistryBuilder` behind `handle`, returning
@@ -155,27 +151,16 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_build(
         let Some(inner) = state.builder.take() else {
             return Err(Error::invalid_state("mln_registry_builder has already been built"));
         };
-        let keep_alive = Arc::new(core::mem::take(&mut state.keep_alive));
-        let built = inner.build();
-        *out_registry = REGISTRIES.insert(Arc::new(RegistryEntry { registry: built, keep_alive }))?;
+        let keep_alive = core::mem::take(&mut state.keep_alive);
+        *out_registry = handles::insert(Registry::new(inner.build(), keep_alive))?;
         Ok(())
     })
-}
-
-/// `mln_registry_release()`.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_registry_release(registry: mln_registry) {
-    crate::export::catch_and_log(|| drop(release(registry)));
-}
-
-pub(crate) fn release(registry: mln_registry) -> Result<(), Error> {
-    REGISTRIES.remove(registry)?;
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exports::registry::mln_registry_release;
     use crate::generated::types::{
         MLN_STATUS_ALREADY_EXISTS, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK,
         mln_buffer_view, mln_runtime, mln_runtime_options,
@@ -243,9 +228,9 @@ mod tests {
         unsafe {
             mln_registry_builder_release(builder);
             mln_registry_builder_release(builder);
-            mln_registry_release(reg);
-            mln_registry_release(reg);
         }
+        mln_registry_release(reg);
+        mln_registry_release(reg);
     }
 
     #[test]
@@ -325,8 +310,7 @@ mod tests {
         assert_ne!(runtime, handles::NULL);
 
         // Releasing the registry handle does not tear down the running runtime.
-        // SAFETY: live registry handle.
-        unsafe { mln_registry_release(reg) };
+        mln_registry_release(reg);
 
         // Creating another runtime with the released registry handle fails.
         let mut runtime2: mln_runtime = handles::NULL;

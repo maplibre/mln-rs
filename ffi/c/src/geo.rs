@@ -4,28 +4,21 @@
 //! as text.
 
 use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
+use mln_ffi_runtime::api;
 use mln_style::geo::{LatLng, LatLngBounds};
-use mln_style::tile_id::CanonicalTileID;
 
 use crate::error::Error;
-use crate::generated::types::{
-    mln_canonical_tile_id, mln_edge_insets, mln_lat_lng, mln_lat_lng_bounds, mln_screen_point,
-};
+use crate::generated::types::{mln_edge_insets, mln_lat_lng, mln_lat_lng_bounds, mln_screen_point};
 
-/// A coordinate with a finite latitude from -90 to 90 and a finite longitude,
-/// which keeps the copy of the world that the longitude names.
+/// A coordinate, checked as the binding surface's `LatLng` converts.
 pub(crate) fn lat_lng(coordinate: mln_lat_lng) -> Result<LatLng, Error> {
     let mln_lat_lng { latitude, longitude } = coordinate;
-    if !(-90.0..=90.0).contains(&latitude) || !longitude.is_finite() {
-        return Err(Error::invalid_argument(
-            "latitude must be finite and within [-90, 90], and longitude must be finite",
-        ));
-    }
-    Ok(LatLng::new(latitude, longitude)?)
+    Ok(api::map::LatLng { latitude, longitude }.try_into()?)
 }
 
 pub(crate) fn from_lat_lng(coordinate: LatLng) -> mln_lat_lng {
-    mln_lat_lng { latitude: coordinate.latitude(), longitude: coordinate.longitude() }
+    let api::map::LatLng { latitude, longitude } = coordinate.into();
+    mln_lat_lng { latitude, longitude }
 }
 
 /// Each coordinate of a caller's array, checked: `count` of them at
@@ -106,31 +99,9 @@ pub(crate) fn from_edge_insets(insets: EdgeInsets) -> mln_edge_insets {
     mln_edge_insets { top: insets.top, left: insets.left, bottom: insets.bottom, right: insets.right }
 }
 
-/// A tile ID at a zoom from 0 to 32 whose `x` and `y` are within the zoom.
-pub(crate) fn canonical_tile_id(tile: mln_canonical_tile_id, name: &str) -> Result<CanonicalTileID, Error> {
-    let Some(z) = u8::try_from(tile.z).ok().filter(|z| *z <= 32) else {
-        return Err(Error::invalid_argument(format!("{name}.z must be within [0, 32]")));
-    };
-    let limit = 1u64 << z;
-    if u64::from(tile.x) >= limit || u64::from(tile.y) >= limit {
-        return Err(Error::invalid_argument(format!("{name}.x and {name}.y must be less than 2^{name}.z")));
-    }
-    Ok(CanonicalTileID::new(z, tile.x, tile.y))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn coordinates_must_be_on_the_globe() {
-        let inside = lat_lng(mln_lat_lng { latitude: 90.0, longitude: 540.0 }).unwrap();
-        assert_eq!((inside.latitude(), inside.longitude()), (90.0, 540.0));
-        for (latitude, longitude) in [(90.5, 0.0), (f64::NAN, 0.0), (0.0, f64::INFINITY)] {
-            let error = lat_lng(mln_lat_lng { latitude, longitude }).unwrap_err();
-            assert!(error.message().contains("within [-90, 90]"), "{error}");
-        }
-    }
 
     #[test]
     fn bounds_run_from_southwest_to_northeast() {
@@ -161,15 +132,5 @@ mod tests {
         let negative = mln_edge_insets { left: -1.0, ..insets };
         assert!(edge_insets(negative, "padding").unwrap_err().message().starts_with("padding values"));
         assert!(edge_insets(mln_edge_insets { top: f64::INFINITY, ..insets }, "padding").is_err());
-    }
-
-    #[test]
-    fn tile_ids_stay_within_their_zoom() {
-        let tile = canonical_tile_id(mln_canonical_tile_id { z: 32, x: u32::MAX, y: 0 }, "tile").unwrap();
-        assert_eq!((tile.z, tile.x), (32, u32::MAX));
-        assert!(canonical_tile_id(mln_canonical_tile_id { z: 33, x: 0, y: 0 }, "tile").is_err());
-        assert!(canonical_tile_id(mln_canonical_tile_id { z: u32::MAX, x: 0, y: 0 }, "tile").is_err());
-        let outside = canonical_tile_id(mln_canonical_tile_id { z: 1, x: 2, y: 0 }, "tile_id").unwrap_err();
-        assert_eq!(outside.message(), "tile_id.x and tile_id.y must be less than 2^tile_id.z");
     }
 }

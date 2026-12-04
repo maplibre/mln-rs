@@ -235,6 +235,46 @@ impl<T> Slots<T> {
     }
 }
 
+/// An object of the binding surface that the C API names by handle. Its
+/// table holds an entry for each handle, which can keep state of the C API's
+/// own beside the object.
+pub(crate) trait CObject: Clone + Send + Sync + 'static {
+    /// What the table holds for each handle.
+    type Entry: Send + Sync + 'static;
+
+    /// The table of the object's handles.
+    fn table() -> &'static HandleTable<Self::Entry>;
+
+    /// The object that `entry` holds.
+    fn object(entry: &Self::Entry) -> Self;
+
+    /// The entry that holds `object` for a new handle.
+    fn adopt(object: Self) -> Result<Self::Entry, Error>;
+}
+
+/// The object that `handle` names.
+pub(crate) fn resolve<T: CObject>(handle: u64) -> Result<T, Error> {
+    T::table().get(handle).map(|entry| T::object(&entry))
+}
+
+/// The object that `handle` names, or `None` for the null handle.
+pub(crate) fn resolve_nullable<T: CObject>(handle: u64) -> Result<Option<T>, Error> {
+    if handle == NULL {
+        return Ok(None);
+    }
+    resolve(handle).map(Some)
+}
+
+/// Stores `object` and returns its new handle.
+pub(crate) fn insert<T: CObject>(object: T) -> Result<u64, Error> {
+    T::table().insert(Arc::new(T::adopt(object)?))
+}
+
+/// Retires `handle` and returns the entry it named.
+pub(crate) fn remove<T: CObject>(handle: u64) -> Result<Arc<T::Entry>, Error> {
+    T::table().remove(handle)
+}
+
 fn hex(handle: u64) -> String {
     let mut text = String::new();
     let _ = write!(text, "{handle:#x}");

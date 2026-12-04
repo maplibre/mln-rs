@@ -6,10 +6,11 @@
 //! | enum, newtype, object | the type's typedef: an object is a handle |
 //! | flags of `e` | `mln_<e>_flags` |
 //! | record, union in a field | the struct by value |
-//! | text or JSON parameter, text callback parameter | `mln_buffer_view` |
+//! | text or JSON parameter, field or callback parameter | `mln_buffer_view` |
+//! | optional field | its value's type, set by its bit or as none |
 //! | record, union or registration parameter | `const T*`, never null |
 //! | options parameter | `const T*`, where null means the defaults |
-//! | list parameter | `const T*` and `<singular>_count` |
+//! | list parameter or field | `const T*` and `<singular>_count` |
 //! | `&self` | the owner's handle, named for its last word |
 //! | returned object or record | `T* out_<last word>` |
 //! | returned text or JSON | `char* out_x`, `x_capacity`, `out_x_length` |
@@ -20,7 +21,7 @@
 //! which returns nothing.
 
 use mln_ffi_model::naming::singular;
-use mln_ffi_model::schema::{Field, Function, Param, Prim, Role, TypeKind, TypeRef};
+use mln_ffi_model::schema::{Field, Function, Param, Phases, Prim, Role, TypeKind, TypeRef};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
@@ -147,7 +148,7 @@ impl Member {
 pub(crate) fn value(model: &Model<'_>, ty: &TypeRef, place: Place) -> Result<CType, String> {
     match ty {
         TypeRef::Prim(prim) => Ok(scalar(*prim)),
-        TypeRef::String | TypeRef::Json if place != Place::Field => Ok(CType::named("mln_buffer_view")),
+        TypeRef::String | TypeRef::Json => Ok(CType::named("mln_buffer_view")),
         TypeRef::Ref(id) => {
             let def = model.ty(id)?;
             match (&def.kind, place) {
@@ -196,9 +197,27 @@ pub(crate) fn record_members(model: &Model<'_>, sized: bool, fields: &[Field]) -
         members.push(Member::new("size", size()));
     }
     for field in fields {
-        members.push(Member::new(&field.name, value(model, &field.ty, Place::Field)?));
+        members.extend(field_members(model, &field.name, &field.ty)?);
     }
     Ok(members)
+}
+
+/// The members that field `name` of type `ty` is: one, or a list's pointer
+/// and count. An optional field is its value's members, which its bit or a
+/// value that holds none leaves out.
+///
+/// # Errors
+///
+/// When `ty` has no C form in a field.
+pub(crate) fn field_members(model: &Model<'_>, name: &str, ty: &TypeRef) -> Result<Vec<Member>, String> {
+    match ty {
+        TypeRef::List(item) => Ok(vec![
+            Member::new(name, CType::pointer(value(model, item, Place::Field)?, false)),
+            Member::new(format!("{}_count", singular(name)), scalar(Prim::Usize)),
+        ]),
+        TypeRef::Optional(inner) => field_members(model, name, inner),
+        ty => Ok(vec![Member::new(name, value(model, ty, Place::Field)?)]),
+    }
 }
 
 /// The members of a registration's struct: its size, callback, user data,
@@ -224,7 +243,7 @@ pub(crate) fn registration_members(
         members.push(Member::new("queue", CType::named("mln_delivery_queue")));
     }
     for field in fields {
-        members.push(Member::new(&field.name, value(model, &field.ty, Place::Field)?));
+        members.extend(field_members(model, &field.name, &field.ty)?);
     }
     Ok(members)
 }
@@ -270,10 +289,8 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
         params.push(Member::new(names::receiver(owner), CType::named(names::type_name(owner))));
     }
     for param in &function.params {
-        if let TypeRef::List(item) = &param.ty {
-            let item = value(model, item, Place::Field)?;
-            params.push(Member::new(&param.name, CType::pointer(item, false)));
-            params.push(Member::new(format!("{}_count", singular(&param.name)), scalar(Prim::Usize)));
+        if let TypeRef::List(_) = &param.ty {
+            params.extend(field_members(model, &param.name, &param.ty)?);
         } else {
             params.push(Member::new(&param.name, value(model, &param.ty, Place::Param)?));
         }
@@ -302,6 +319,43 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
     Ok(Signature { returns: Returns::Status, params })
 }
 
+/// A function of a module's C API.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ModuleFunction<'a> {
+    /// A function of the model.
+    Function(&'a Function),
+    /// The release that single-phase object `owner` gains.
+    Release(&'a str),
+}
+
+/// The functions of `module` in source order, with each single-phase
+/// object's release after its last constructor, or after the module's
+/// functions for an object that has none.
+pub(crate) fn module_functions<'a>(model: &Model<'a>, module: &str) -> Vec<ModuleFunction<'a>> {
+    let functions: Vec<&Function> = model.api.functions.iter().filter(|function| function.module == module).collect();
+    let mut releases: Vec<&str> = model
+        .api
+        .types
+        .iter()
+        .filter(|def| def.module == module && matches!(def.kind, TypeKind::Object { phases: Phases::One }))
+        .map(|def| def.id.as_str())
+        .collect();
+    let mut out = Vec::new();
+    for (index, function) in functions.iter().enumerate() {
+        out.push(ModuleFunction::Function(function));
+        let constructs = |other: &&Function| other.role == Role::Constructor && other.owner == function.owner;
+        if let Some(owner) = &function.owner
+            && constructs(function)
+            && !functions[index + 1..].iter().any(constructs)
+            && let Some(position) = releases.iter().position(|release| release == owner)
+        {
+            out.push(ModuleFunction::Release(releases.remove(position)));
+        }
+    }
+    out.extend(releases.into_iter().map(ModuleFunction::Release));
+    out
+}
+
 /// The release of single-phase object `owner`, which takes its handle and
 /// returns nothing.
 pub(crate) fn single_phase_release(owner: &str) -> Signature {
@@ -313,7 +367,7 @@ pub(crate) fn single_phase_release(owner: &str) -> Signature {
 
 #[cfg(test)]
 mod tests {
-    use mln_ffi_model::schema::{Api, Doc, Execution, FORMAT, Overflow, Phases, Repr, Stream, TypeDef};
+    use mln_ffi_model::schema::{Api, Doc, Execution, FORMAT, Overflow, Repr, Stream, TypeDef};
 
     use super::*;
 
@@ -400,6 +454,7 @@ mod tests {
             (TypeRef::Prim(Prim::I64), Place::CallbackParam, "int64_t"),
             (TypeRef::String, Place::CallbackParam, "mln_buffer_view"),
             (TypeRef::Json, Place::Param, "mln_buffer_view"),
+            (TypeRef::String, Place::Field, "mln_buffer_view"),
             (r("log_severity"), Place::Field, "mln_log_severity"),
             (r("log_severities"), Place::Param, "mln_log_severity_flags"),
             (r("logical_size"), Place::Field, "mln_logical_size"),
@@ -409,7 +464,6 @@ mod tests {
         for (ty, place, expected) in cases {
             assert_eq!(value(&model, &ty, place).map(|ty| ty.c()), Ok(expected.to_owned()), "{ty:?} {place:?}");
         }
-        assert!(value(&model, &TypeRef::String, Place::Field).is_err());
         assert!(value(&model, &r("log_callback"), Place::Param).is_err());
     }
 
@@ -472,5 +526,52 @@ mod tests {
             (release.returns, declared(&release)),
             (Returns::Void, vec!["mln_style_expression expression".to_owned()])
         );
+    }
+
+    #[test]
+    fn fields_lower_to_their_members() {
+        let api = api();
+        let model = Model::new(&api);
+        let r = |id: &str| TypeRef::Ref(id.to_owned());
+        let cases = [
+            (
+                "available_images",
+                TypeRef::List(Box::new(TypeRef::String)),
+                vec!["const mln_buffer_view* available_images", "size_t available_image_count"],
+            ),
+            ("feature", TypeRef::Optional(Box::new(TypeRef::Json)), vec!["mln_buffer_view feature"]),
+            ("expression", TypeRef::Optional(Box::new(r("style_expression"))), vec!["mln_style_expression expression"]),
+            ("size", TypeRef::Optional(Box::new(r("logical_size"))), vec!["mln_logical_size size"]),
+        ];
+        for (name, ty, expected) in cases {
+            let members = field_members(&model, name, &ty).unwrap();
+            let declared: Vec<String> = members.iter().map(|member| member.ty.declare(&member.name)).collect();
+            assert_eq!(declared, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_single_phase_objects_release_follows_its_last_constructor() {
+        let mut api = api();
+        api.types.push(def("registry", TypeKind::Object { phases: Phases::One }));
+        let constructor = |name: &str| Function {
+            role: Role::Constructor,
+            ..function(Some("style_expression"), name, Vec::new(), Some(TypeRef::Ref("style_expression".to_owned())))
+        };
+        api.functions = vec![
+            constructor("create"),
+            function(Some("style_expression"), "get_info", Vec::new(), None),
+            constructor("parse"),
+            function(Some("style_expression"), "evaluate", Vec::new(), Some(TypeRef::Json)),
+        ];
+        let model = Model::new(&api);
+        let order: Vec<String> = module_functions(&model, "logging")
+            .into_iter()
+            .map(|function| match function {
+                ModuleFunction::Function(function) => function.name.clone(),
+                ModuleFunction::Release(owner) => format!("{owner} release"),
+            })
+            .collect();
+        assert_eq!(order, ["create", "get_info", "parse", "style_expression release", "evaluate", "registry release"]);
     }
 }
