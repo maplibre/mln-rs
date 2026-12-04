@@ -11,9 +11,8 @@
 // Pixel 9 that CI tests on has, and its OpenGL manifest what the emulator's
 // SwiftShader draws differently (ignores/android-swiftshader.json,
 // allowed-swiftshader.json), OpenHarmony's what the emulator's Mesa
-// llvmpipe draws differently (ignores/ohos-llvmpipe.json), on OpenGL and
-// Vulkan alike, and iOS's Metal manifest what the iOS simulator can't draw
-// (ignores/ios.json).
+// llvmpipe draws differently (ignores/ohos-llvmpipe.json), and iOS's Metal
+// manifest what the iOS simulator can't draw (ignores/ios.json).
 //
 // The tests run in worker processes of the package's render-test binary
 // (`--jobs`, src/jobs.rs): one per CPU, or $MLN_RENDER_TEST_JOBS (1: in the
@@ -35,7 +34,6 @@ pub(crate) fn manifest() -> PathBuf {
         Ok("gl" | "gl-desktop") => "linux-opengl",
         _ if cfg!(target_vendor = "apple") => "macos-wgpu",
         Ok("vulkan") if cfg!(target_os = "android") => "android-vulkan",
-        Ok("vulkan") if cfg!(target_env = "ohos") => "ohos-vulkan",
         Ok("vulkan") => "linux-vulkan",
         Ok("d3d12") => "windows-d3d12",
         _ => "linux-wgpu",

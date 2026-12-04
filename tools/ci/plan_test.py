@@ -295,18 +295,7 @@ class PlanTest(unittest.TestCase):
                     ),
                     "test_target": "x86_64-unknown-linux-ohos",
                     "backend": "gl",
-                },
-                {
-                    "target": "ohos",
-                    "runner": "blacksmith-4vcpu-ubuntu-2604",
-                    "mise_env": "target-ohos",
-                    "device": "OpenHarmony emulator",
-                    "device_command": "devices-cli get ohos",
-                    "clippy_targets": "",
-                    "test_target": "x86_64-unknown-linux-ohos",
-                    "backend": "vulkan",
-                    "backend_only": "true",
-                },
+                }
             ],
         )
     def test_dispatch_units_override_and_validation(self) -> None:

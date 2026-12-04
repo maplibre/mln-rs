@@ -340,8 +340,9 @@ jobs:
   # target's other backends each run only the tests that depend on the backend
   # (`--backend-only`), without clippy: OpenGL ES on Android's emulator
   # (SwiftShader through ANGLE) and FreeBSD's virtual machine (Mesa's
-  # llvmpipe), and Vulkan on OpenHarmony's emulator. iOS also checks that the
-  # C library imports only public symbols (`mise run check:ios-symbols`).
+  # llvmpipe). OpenHarmony's emulator has a Vulkan loader but no Vulkan
+  # device, so it tests OpenGL ES only. iOS also checks that the C library
+  # imports only public symbols (`mise run check:ios-symbols`).
   target:
     needs: plan
     if:
