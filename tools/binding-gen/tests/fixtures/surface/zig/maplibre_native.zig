@@ -443,6 +443,17 @@ pub const Runtime = struct {
         try support.call(c.mln_runtime_set_request_filter, .{ self.handle, &raw_handler }, diagnostic);
     }
 
+    /// Stops sending the runtime's events.
+    ///
+    /// `completion` may be null when the caller doesn't need the result.
+    ///
+    /// C: `mln_runtime_clear_event_handler`
+    pub fn clearEventHandler(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        const raw_completion = if (completion) |value| try value.intoC() else null;
+        errdefer if (raw_completion) |raw| support.releaseUserData(raw.user_data);
+        try support.call(c.mln_runtime_clear_event_handler, .{ self.handle, if (raw_completion) |*raw| raw else null }, diagnostic);
+    }
+
     /// Limits the runtime's cache database to `bytes`.
     ///
     /// `completion` may be null when the caller doesn't need the result.
@@ -636,6 +647,31 @@ pub const RequestHandler = struct {
         raw.user_data = try support.userData(self.callback);
         raw.release_user_data = support.releaseUserData;
         return raw;
+    }
+};
+
+/// Something that happened to a runtime.
+///
+/// C: `mln_runtime_event`
+pub const RuntimeEvent = struct {
+    /// The id of the region that the event concerns.
+    region: i64,
+    message: []const u8,
+
+    /// The C value of `self`.
+    pub fn toC(self: RuntimeEvent) c.mln_runtime_event {
+        var raw = std.mem.zeroes(c.mln_runtime_event);
+        raw.region = self.region;
+        raw.message = support.view(self.message);
+        return raw;
+    }
+
+    /// The value of `raw`, whose text and lists stay the library's.
+    pub fn fromC(raw: c.mln_runtime_event) RuntimeEvent {
+        return .{
+            .region = raw.region,
+            .message = support.slice(raw.message),
+        };
     }
 };
 

@@ -13,8 +13,8 @@ __all__ = [
     "LogSeverities",
     "LogSeverity",
     "MAX_QUEUED_MESSAGES",
+    "messages",
     "reset",
-    "set_callback",
 ]
 
 class LogSeverity(enum.IntEnum):
@@ -31,21 +31,23 @@ class LogSeverities(enum.IntFlag):
     WARNING = 4
     ERROR = 8
     DEFAULT = 6
-    """The severities that :func:`~mln.log.set_callback` logs on a background thread."""
+    """The severities that :func:`~mln.log.messages` logs on a background thread."""
     ALL = 14
 
 @dataclass(frozen=True, slots=True)
 class LogMessage:
-    """Receives a log message, of the :data:`~mln.log.MAX_QUEUED_MESSAGES` that wait."""
+    """A log message, as a :func:`LogCallback <mln.log.messages>`'s stream yields it."""
 
     severity: LogSeverity
+    """How severe the message is."""
     code: int | None
+    """The code of the event that the message reports, if it has one."""
     message: str
 
 MAX_QUEUED_MESSAGES: Final = 1024
-"""The most messages that wait for a :func:`LogCallback <mln.log.set_callback>`."""
+"""The most messages that wait for a :func:`LogCallback <mln.log.messages>`."""
 
-def set_callback(*, platform_severities: LogSeverities) -> Stream[LogMessage]:
+def messages(*, platform_severities: LogSeverities) -> Stream[LogMessage]:
     """Sends log messages to a handler.
 
     Returns a :class:`~mln.Stream` of :class:`~mln.log.LogMessage` items, which
@@ -61,7 +63,7 @@ def set_callback(*, platform_severities: LogSeverities) -> Stream[LogMessage]:
     :param platform_severities: The severities that also go to the platform's log;
         none sends :attr:`~mln.log.LogSeverities.ALL` nowhere else.
     :raises ~mln.errors.InvalidArgumentError: when :func:`platform_severities
-        <mln.log.set_callback>` names unknown bits.
+        <mln.log.messages>` names unknown bits.
     """
 
 def reset() -> None:

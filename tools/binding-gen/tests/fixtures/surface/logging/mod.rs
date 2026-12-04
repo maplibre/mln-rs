@@ -33,6 +33,17 @@ pub trait LogCallback: Send + Sync {
     fn log(&self, severity: LogSeverity, code: Option<i64>, message: &str);
 }
 
+/// A log message, as a [`LogCallback`]'s stream yields it.
+#[ffi::record]
+pub struct LogMessage {
+    /// How severe the message is.
+    pub severity: LogSeverity,
+    /// The code of the event that the message reports, if it has one.
+    #[ffi(bit = 0)]
+    pub code: Option<i64>,
+    pub message: String,
+}
+
 mod handler;
 
 #[cfg(test)]

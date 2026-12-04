@@ -744,6 +744,47 @@ pub(crate) enum ModuleFunction<'a> {
     Release(&'a TypeDef),
 }
 
+/// Whether `def` is a record that only a stream's items are, which no
+/// other item names: C calls the stream's callback with each item's fields
+/// as its parameters, so the record has no C form.
+pub(crate) fn stream_item_only(model: &Model<'_>, def: &TypeDef) -> bool {
+    fn names(ty: &TypeRef, id: &str) -> bool {
+        match ty {
+            TypeRef::Ref(other) => other == id,
+            TypeRef::List(inner) | TypeRef::Optional(inner) | TypeRef::Started(inner) => names(inner, id),
+            TypeRef::Completion(inner) => inner.as_deref().is_some_and(|inner| names(inner, id)),
+            _ => false,
+        }
+    }
+    let id = def.id.as_str();
+    let item = model.api.types.iter().any(|other| {
+        matches!(&other.kind, TypeKind::Callback { stream: Some(stream), .. } if stream.item == id && !stream.batch)
+    });
+    if !item || !matches!(def.kind, TypeKind::Record { .. }) {
+        return false;
+    }
+    let in_types = model.api.types.iter().any(|other| match &other.kind {
+        TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } | TypeKind::Registration { fields, .. } => {
+            fields.iter().any(|field| names(&field.ty, id))
+        }
+        TypeKind::Union { variants, .. } => {
+            variants.iter().filter_map(|variant| variant.payload.as_ref()).any(|ty| names(ty, id))
+        }
+        TypeKind::Newtype { inner } => names(inner, id),
+        TypeKind::Callback { params, returns, rules, .. } => {
+            params.iter().any(|param| names(&param.ty, id))
+                || returns.as_ref().is_some_and(|ty| names(ty, id))
+                || rules.as_deref() == Some(id)
+        }
+        TypeKind::Object { .. } | TypeKind::Enum { .. } | TypeKind::Flags { .. } => false,
+    });
+    let in_functions = model.api.functions.iter().any(|function| {
+        function.params.iter().any(|param| names(&param.ty, id))
+            || function.result.as_ref().is_some_and(|ty| names(ty, id))
+    });
+    !in_types && !in_functions
+}
+
 /// The functions of `module` in source order, with each single-phase
 /// object's release after its last constructor, or after the module's
 /// functions for an object that has none.
@@ -855,6 +896,7 @@ mod tests {
                             capacity: 1,
                             overflow: Overflow::DropOldest,
                             item: "log_message".to_owned(),
+                            batch: false,
                         }),
                         rules: None,
                     },
@@ -884,6 +926,7 @@ mod tests {
             errors: Vec::new(),
             completion_errors: Vec::new(),
             platforms: None,
+            stream_name: None,
             doc: Doc::default(),
         }
     }

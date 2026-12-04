@@ -33,8 +33,10 @@ class Stream[T]:
     A stream ends when the library stops sending, or once you close it with
     :meth:`aclose`, leave its ``async with`` block, or drop it, which revokes
     what sends to it. It holds a bounded number of items that wait: a full
-    stream drops one, as the function that returns it says, and counts it in
-    :attr:`dropped`. One consumer waits for its next item at a time.
+    stream drops one and counts it in :attr:`dropped`, or raises
+    :class:`~mln.errors.StreamOverflowError` once you have the items that
+    wait, as the function that returns it says. One consumer waits for its
+    next item at a time.
     """
 
     def __aiter__(self) -> Self: ...
@@ -110,6 +112,11 @@ class NotFoundError(Error, LookupError):
 class AlreadyExistsError(Error):
     """Something already has the given ID."""
 
+class StreamOverflowError(Error):
+    """A stream that can't drop items held as many as it can, because its consumer
+    fell behind, which ended it.
+    """
+
 __all__ = [
     "Error",
     "InvalidArgumentError",
@@ -121,6 +128,7 @@ __all__ = [
     "TargetLostError",
     "NotFoundError",
     "AlreadyExistsError",
+    "StreamOverflowError",
 ]
 
 # ---- mln.log ----
@@ -138,8 +146,8 @@ __all__ = [
     "LogSeverities",
     "LogSeverity",
     "clear_callback",
+    "messages",
     "set_async_severity_mask",
-    "set_callback",
 ]
 
 class LogSeverity(enum.IntEnum):
@@ -181,16 +189,18 @@ class LogEvent(enum.IntEnum):
 
 @dataclass(frozen=True, slots=True)
 class LogMessage:
-    """A message: its severity, event, code, or none when the event has none, and
-    text.
-    """
+    """A log message, as a :func:`LogCallback <mln.log.messages>`'s stream yields it."""
 
     severity: LogSeverity
+    """How severe the message is."""
     event: LogEvent
+    """The event that the message reports."""
     code: int | None
+    """The event's code, or none when the event has none."""
     message: str
+    """The message's text."""
 
-def set_callback(*, platform_severities: LogSeverities) -> Stream[LogMessage]:
+def messages(*, platform_severities: LogSeverities) -> Stream[LogMessage]:
     """Sends the log messages of every runtime in the process to a handler.
 
     The handler replaces the one set before.

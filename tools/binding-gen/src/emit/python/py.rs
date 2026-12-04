@@ -105,8 +105,10 @@ class Stream[T]:
     A stream ends when the library stops sending, or once you close it with
     :meth:`aclose`, leave its ``async with`` block, or drop it, which revokes
     what sends to it. It holds a bounded number of items that wait: a full
-    stream drops one, as the function that returns it says, and counts it in
-    :attr:`dropped`. One consumer waits for its next item at a time.
+    stream drops one and counts it in :attr:`dropped`, or raises
+    :class:`~mln.errors.StreamOverflowError` once you have the items that
+    wait, as the function that returns it says. One consumer waits for its
+    next item at a time.
     """
 
     def __aiter__(self) -> Self: ...
@@ -151,6 +153,11 @@ pub(crate) fn errors(stub: bool, kinds: bool) -> String {
         docstring(&mut out, 1, &wrap_plain(kind.summary(), doc_width(1)));
         all.push(name.to_owned());
     }
+    let _ = writeln!(out, "{gap}class StreamOverflowError(Error):");
+    let doc = "A stream that can't drop items held as many as it can, because its consumer fell behind, which ended \
+               it.";
+    docstring(&mut out, 1, &wrap_plain(doc, doc_width(1)));
+    all.push("StreamOverflowError".to_owned());
     if kinds {
         let _ = writeln!(out, "{gap}class ErrorKind(enum.Enum):");
         let doc = "The kind of a failure, as a value: a member named after the exception of each kind.";
@@ -355,16 +362,6 @@ impl Writer<'_, '_> {
                 docstring(&mut self.body, 0, &docs::lines(self.plan, &def.doc, &[], &[], doc_width(0)));
                 self.all.push(name);
             }
-            TypeKind::Callback { method_doc, params, stream: Some(stream), .. } => {
-                let item = names::pascal(&stream.item);
-                let none = Doc::default();
-                let fields: Vec<(String, &TypeRef, &Doc)> =
-                    params.iter().map(|param| (names::snake(&param.name), &param.ty, &none)).collect();
-                // An item is one call, which the method's doc describes.
-                let doc = if method_doc.is_empty() { &def.doc } else { method_doc };
-                let lines = docs::lines(self.plan, doc, &[], &[], doc_width(1));
-                self.dataclass(&item, &lines, &fields);
-            }
             TypeKind::Options { sized: false, fields } if self.plan.decoded.contains(def.id.as_str()) => {
                 let fields: Vec<(String, &TypeRef, &Doc, Default)> = fields
                     .iter()
@@ -534,7 +531,7 @@ impl Writer<'_, '_> {
             Returns::Value(ty) | Returns::Completion(Some(ty)) | Returns::Started(ty) => self.py_type(ty),
             Returns::Stream { stream, .. } => {
                 self.imports.package.entry(String::new()).or_default().insert("Stream".to_owned());
-                format!("Stream[{}]", names::pascal(&stream.item))
+                format!("Stream[{}]", self.py_type(&TypeRef::Ref(stream.item.clone())))
             }
         };
         if function.shape == Shape::Static {

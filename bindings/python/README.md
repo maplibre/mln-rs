@@ -11,7 +11,7 @@ from mln import log, runtime, style_expression
 
 
 async def main() -> None:
-    messages = log.set_callback(
+    messages = log.messages(
         platform_severities=log.LogSeverities(0)
     )
     async with runtime.Runtime() as rt:

@@ -2,6 +2,7 @@
 
 import asyncio
 import gc
+import importlib
 import typing
 from pathlib import Path
 
@@ -17,7 +18,7 @@ async def open_cache(path: Path) -> None:
 
 
 async def test_calls_arrive_in_order_as_items(corrupt_cache: Path) -> None:
-    messages = log.set_callback(platform_severities=log.LogSeverities(0))
+    messages = log.messages(platform_severities=log.LogSeverities(0))
     await open_cache(corrupt_cache)
     log.clear_callback()
     received = [message async for message in messages]
@@ -36,7 +37,7 @@ async def test_calls_arrive_in_order_as_items(corrupt_cache: Path) -> None:
 
 
 async def test_a_waiting_consumer_wakes_for_the_next_item(corrupt_cache: Path) -> None:
-    messages = log.set_callback(platform_severities=log.LogSeverities(0))
+    messages = log.messages(platform_severities=log.LogSeverities(0))
     waiting = asyncio.ensure_future(anext(messages))
     await asyncio.sleep(0)
     assert not waiting.done()
@@ -47,11 +48,11 @@ async def test_a_waiting_consumer_wakes_for_the_next_item(corrupt_cache: Path) -
 
 async def test_dropping_the_callback_ends_the_iterator() -> None:
     ends = {
-        "replaced": lambda: log.set_callback(platform_severities=log.LogSeverities(0)),
+        "replaced": lambda: log.messages(platform_severities=log.LogSeverities(0)),
         "cleared": log.clear_callback,
     }
     for case, end in ends.items():
-        messages = log.set_callback(platform_severities=log.LogSeverities(0))
+        messages = log.messages(platform_severities=log.LogSeverities(0))
         waiting = asyncio.ensure_future(anext(messages))
         await asyncio.sleep(0)
         end()
@@ -61,7 +62,7 @@ async def test_dropping_the_callback_ends_the_iterator() -> None:
 
 
 async def test_a_cancelled_wait_loses_no_item(corrupt_cache: Path) -> None:
-    messages = log.set_callback(platform_severities=log.LogSeverities(0))
+    messages = log.messages(platform_severities=log.LogSeverities(0))
     waiting = asyncio.ensure_future(anext(messages))
     await asyncio.sleep(0)
     waiting.cancel()
@@ -88,12 +89,12 @@ async def test_a_full_stream_drops_its_oldest_items(tmp_path: Path) -> None:
             await open_cache(path)
         return count
 
-    one = log.set_callback(platform_severities=log.LogSeverities(0))
+    one = log.messages(platform_severities=log.LogSeverities(0))
     await opens(1)
     log.clear_callback()
     last = [message async for message in one]
     assert last
-    messages = log.set_callback(platform_severities=log.LogSeverities(0))
+    messages = log.messages(platform_severities=log.LogSeverities(0))
     sent = await opens(1024 // len(last) + 2) * len(last)
     log.clear_callback()
     received = [message async for message in messages]
@@ -106,7 +107,7 @@ async def test_a_full_stream_drops_its_oldest_items(tmp_path: Path) -> None:
 async def test_closing_a_stream_ends_it_and_revokes_its_callback(
     corrupt_cache: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    messages = log.set_callback(platform_severities=log.LogSeverities(0))
+    messages = log.messages(platform_severities=log.LogSeverities(0))
     waiting = asyncio.ensure_future(anext(messages))
     await asyncio.sleep(0)
     await messages.aclose()
@@ -123,7 +124,7 @@ async def test_closing_a_stream_ends_it_and_revokes_its_callback(
 async def test_dropping_a_stream_revokes_its_callback(
     corrupt_cache: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    messages = log.set_callback(platform_severities=log.LogSeverities(0))
+    messages = log.messages(platform_severities=log.LogSeverities(0))
     del messages
     gc.collect()
     capfd.readouterr()
@@ -134,12 +135,24 @@ async def test_dropping_a_stream_revokes_its_callback(
 async def test_closing_a_replaced_stream_keeps_its_replacement(
     corrupt_cache: Path,
 ) -> None:
-    first = log.set_callback(platform_severities=log.LogSeverities(0))
-    async with log.set_callback(platform_severities=log.LogSeverities(0)) as second:
+    first = log.messages(platform_severities=log.LogSeverities(0))
+    async with log.messages(platform_severities=log.LogSeverities(0)) as second:
         await first.aclose()
         await open_cache(corrupt_cache)
         assert isinstance(await anext(second), log.LogMessage)
     assert [message async for message in second] == []
+
+
+async def test_a_full_stream_that_cant_drop_items_ends_with_an_error() -> None:
+    # A source that sends its items at once, into a stream of two.
+    testing = importlib.import_module("mln._native")._testing
+    stream = testing.synthetic(2, "fail", ["first", "second", "third", "fourth"])
+    assert [await anext(stream), await anext(stream)] == ["first", "second"]
+    with pytest.raises(errors.StreamOverflowError):
+        await anext(stream)
+    with pytest.raises(StopAsyncIteration):
+        await anext(stream)
+    assert stream.dropped == 1
 
 
 def test_a_stream_annotates_its_items() -> None:
@@ -147,7 +160,7 @@ def test_a_stream_annotates_its_items() -> None:
 
 
 async def test_one_consumer_waits_at_a_time() -> None:
-    messages = log.set_callback(platform_severities=log.LogSeverities(0))
+    messages = log.messages(platform_severities=log.LogSeverities(0))
     waiting = asyncio.ensure_future(anext(messages))
     await asyncio.sleep(0)
     with pytest.raises(RuntimeError, match="already waiting"):
@@ -170,4 +183,4 @@ def test_registration_fields_are_checked_before_the_callback_is_set() -> None:
     ]
     for kwargs, error, message in cases:
         with pytest.raises(error, match=message):
-            log.set_callback(**kwargs)  # type: ignore[arg-type]
+            log.messages(**kwargs)  # type: ignore[arg-type]

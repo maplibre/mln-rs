@@ -473,6 +473,31 @@ pub(crate) unsafe extern "C" fn mln_runtime_reset(
     })
 }
 
+/// Stops sending the runtime's events.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_clear_event_handler(
+    runtime: mln_runtime,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        let started = runtime.clear_event_handler()?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| result.map_err(Error::from),
+        );
+        Ok(())
+    })
+}
+
 /// Limits the runtime's cache database to `bytes`.
 ///
 /// # Safety

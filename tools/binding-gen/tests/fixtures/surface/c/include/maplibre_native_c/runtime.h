@@ -118,6 +118,13 @@ typedef struct mln_request_handler {
   mln_user_data_release release_user_data;
 } mln_request_handler;
 
+/** Something that happened to a runtime. */
+typedef struct mln_runtime_event {
+  /** The id of the region that the event concerns. */
+  int64_t region;
+  mln_buffer_view message;
+} mln_runtime_event;
+
 /** Creates a runtime. */
 MLN_API mln_status mln_runtime_new(
   const mln_runtime_options* options, mln_runtime* out_runtime,
@@ -246,6 +253,17 @@ MLN_API mln_status mln_runtime_reset(
 ) MLN_NOEXCEPT;
 
 /**
+ * Stops sending the runtime's events.
+ *
+ * Lifetimes:
+ * `completion` may be null when the caller doesn't need the result.
+ */
+MLN_API mln_status mln_runtime_clear_event_handler(
+  mln_runtime runtime, const mln_completion* completion,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
  * Limits the runtime's cache database to `bytes`.
  *
  * Lifetimes:
@@ -361,8 +379,14 @@ MLN_API void mln_runtime_cache_view_end(mln_cache_view view) MLN_NOEXCEPT;
 
 /*
  * Left out, with no C form yet:
+ * - mln_runtime_event_callback: no C form for List(Ref("runtime_event")) in a
+ *   callback's parameter
+ * - mln_runtime_event_handler: names `runtime_event_callback`, which is left
+ *   out
  * - mln_runtime_set_request_filter(): `request_filter`: the C emitter doesn't
  *   generate synchronous callbacks yet
+ * - mln_runtime_set_event_handler(): no C form for List(Ref("runtime_event"))
+ *   in a callback's parameter
  */
 
 #ifdef __cplusplus

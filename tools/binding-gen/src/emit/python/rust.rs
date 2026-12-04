@@ -430,36 +430,40 @@ impl Generator<'_, '_> {
                 ) {
                     return Ok(None);
                 }
-                let item = names::pascal(&stream.item);
-                self.class_fn_named(&stream.item, &item);
+                let item = self.plan.index.ty(&stream.item)?;
+                let item_rust = rust_path(item);
+                let encode = self.path(item, &format!("encode_{}", item.id));
                 let sender = format_ident!("{}Stream", names::pascal(id));
-                let item_ident = format_ident!("{item}");
                 let method = ident(method);
                 let fields: Vec<Ident> = params.iter().map(|param| ident(&param.name)).collect();
-                let field_types: Vec<TokenStream> =
-                    params.iter().map(|param| self.rust_type(&param.ty, Pass::Owned)).collect();
                 let param_types: Vec<TokenStream> =
                     params.iter().map(|param| self.rust_type(&param.ty, param.pass)).collect();
-                let members = params.iter().map(|param| {
-                    let name = ident(&param.name);
-                    if param.pass == Pass::Lent {
-                        let copy = copy(&param.ty, &quote!(#name));
-                        quote!(#name: #copy)
-                    } else {
-                        quote!(#name)
+                let send = if stream.batch {
+                    // A batch's one list, whose items the stream yields.
+                    let list = &fields[0];
+                    quote! {
+                        for item in #list {
+                            self.0.send(item.clone(), #encode);
+                        }
                     }
-                });
-                let encodes = params.iter().map(|param| {
-                    let name = ident(&param.name);
-                    let value = self.encode(&param.ty, &quote!(self.#name));
-                    quote!(#value?)
-                });
-                let item_class = format_ident!("{}_class", stream.item);
+                } else {
+                    let members = params.iter().map(|param| {
+                        let name = ident(&param.name);
+                        if param.pass == Pass::Lent {
+                            let copy = copy(&param.ty, &quote!(#name));
+                            quote!(#name: #copy)
+                        } else {
+                            quote!(#name)
+                        }
+                    });
+                    quote!(self.0.send(#item_rust { #(#members),* }, #encode);)
+                };
+                let what = if stream.batch { "each item of a call" } else { "each call" };
                 let sender_doc = doc_attrs(&format!(
-                    "A `{}` that queues each call as a `{item}` of its stream.",
-                    def.rust.rsplit("::").next().unwrap_or(&def.rust)
+                    "A `{}` that queues {what} as a `{}` of its stream.",
+                    def.rust.rsplit("::").next().unwrap_or(&def.rust),
+                    names::pascal(&item.id)
                 ));
-                let item_doc = doc_attrs(&format!("A call of the callback, as its stream queues it: a `{item}`."));
                 self.items.push(quote! {
                     #sender_doc
                     pub(crate) struct #sender(runtime::stream::Sender);
@@ -467,20 +471,8 @@ impl Generator<'_, '_> {
                     impl #rust for #sender {
                         fn #method(&self, #(#fields: #param_types),*) {
                             if self.0.is_open() {
-                                self.0.send(#item_ident { #(#members),* });
+                                #send
                             }
-                        }
-                    }
-
-                    #item_doc
-                    struct #item_ident {
-                        #(#fields: #field_types),*
-                    }
-
-                    impl runtime::stream::Item for #item_ident {
-                        fn into_py(self: Box<Self>, py: Python<'_>) -> PyResult<Py<PyAny>> {
-                            let fields = [#(#encodes),*];
-                            Ok(#item_class(py)?.call1(PyTuple::new(py, fields)?)?.unbind())
                         }
                     }
                 });
@@ -838,6 +830,7 @@ impl Generator<'_, '_> {
                             let overflow = match stream.overflow {
                                 Overflow::DropOldest => quote!(DropOldest),
                                 Overflow::DropNewest => quote!(DropNewest),
+                                Overflow::Fail => quote!(Fail),
                             };
                             decodes.push(quote! {
                                 let (sender, stream) = runtime::stream::channel(#capacity, runtime::stream::Overflow::#overflow);

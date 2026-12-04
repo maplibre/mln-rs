@@ -123,8 +123,37 @@ impl Runtime {
     pub fn set_request_filter(&self, handler: RequestHandler) -> Result<(), Error> {}
 }
 
+/// Something that happened to a runtime.
+#[ffi::record]
+pub struct RuntimeEvent {
+    /// The id of the region that the event concerns.
+    pub region: i64,
+    pub message: String,
+}
+
+/// Receives a runtime's [events](RuntimeEvent), each batch in the order they
+/// happened.
+#[ffi::callback(stream(capacity = 64, overflow = fail, item = RuntimeEvent, batch))]
+pub trait RuntimeEventCallback: Send + Sync {
+    fn events(&self, events: &[RuntimeEvent]);
+}
+
+/// A runtime's event handler, for [`Runtime::set_event_handler`].
+#[ffi::registration(revoke = Runtime::clear_event_handler)]
+pub struct RuntimeEventHandler {
+    pub callback: Box<dyn RuntimeEventCallback>,
+}
+
 #[ffi::export]
 impl Runtime {
+    /// Sends the runtime's events to a handler.
+    #[ffi(stream = "events")]
+    pub fn set_event_handler(&self, handler: RuntimeEventHandler) -> Result<(), Error> {}
+
+    /// Stops sending the runtime's events.
+    #[ffi(execution = command)]
+    pub fn clear_event_handler(&self) -> Result<Completion<()>, Error> {}
+
     /// Limits the runtime's cache database to `bytes`.
     #[ffi(execution = command)]
     pub fn set_cache_limit(&self, bytes: u64) -> Result<Completion<()>, Error> {}

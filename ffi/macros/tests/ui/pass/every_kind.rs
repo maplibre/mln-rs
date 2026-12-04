@@ -210,6 +210,22 @@ pub trait MessageCallback: Send + Sync {
     fn message(&self, severity: Severity, code: Option<i64>, text: &str, session: &Session);
 }
 
+/// A message, as a [`MessageCallback`]'s stream yields it.
+#[ffi::record]
+pub struct Message {
+    pub severity: Severity,
+    #[ffi(bit = 0)]
+    pub code: Option<i64>,
+    pub text: String,
+    pub session: Session,
+}
+
+/// Receives messages in batches.
+#[ffi::callback(stream(capacity = 8, overflow = fail, item = Message, batch))]
+pub trait MessageBatchCallback: Send + Sync {
+    fn messages(&self, messages: &[Message]);
+}
+
 /// A message callback, for [`set_handler`].
 #[ffi::registration]
 pub struct MessageHandler {
@@ -237,7 +253,7 @@ impl Filter for FilterRules {
 
 /// Sends messages to a handler.
 #[ffi::export]
-#[ffi(c_name = "message_set_handler")]
+#[ffi(c_name = "message_set_handler", stream = "messages")]
 pub fn set_handler(handler: MessageHandler) {}
 
 /// The most sessions on this platform.

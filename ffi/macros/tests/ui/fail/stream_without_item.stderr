@@ -1,4 +1,4 @@
-error: `stream` names the record that each queued call becomes, whose fields are the callback's parameters: `item = Name`
+error: `stream` names the record that each queued call becomes, whose fields are the callback's parameters, or that a batch holds: `item = Name`
   --> tests/ui/fail/stream_without_item.rs:11:17
    |
 11 | #[ffi::callback(stream(capacity = 8, overflow = drop_oldest))]

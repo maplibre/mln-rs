@@ -321,7 +321,12 @@ fn data_items_lower_to_their_kinds() {
                 returns: None,
                 reentrant: false,
                 synchronous: false,
-                stream: Some(Stream { capacity: 1024, overflow: Overflow::DropOldest, item: "log_message".to_owned() }),
+                stream: Some(Stream {
+                    capacity: 1024,
+                    overflow: Overflow::DropOldest,
+                    item: "log_message".to_owned(),
+                    batch: false,
+                }),
                 rules: None,
             },
         ),

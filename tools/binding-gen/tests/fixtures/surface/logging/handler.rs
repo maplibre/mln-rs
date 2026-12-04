@@ -16,7 +16,7 @@ pub struct LogHandler {
 /// - [`ErrorKind::InvalidArgument`] when [`LogHandler::platform_severities`]
 ///   names unknown bits.
 #[ffi::export]
-#[ffi(c_name = "log_set_callback")]
+#[ffi(c_name = "log_set_callback", stream = "messages")]
 pub fn set_callback(handler: LogHandler) -> Result<(), Error> {
     #[cfg(target_os = "android")]
     android_only();

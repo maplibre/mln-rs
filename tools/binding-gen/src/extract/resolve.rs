@@ -165,17 +165,79 @@ pub(super) fn resolve(
             ));
         }
     }
-    // A stream's item becomes a record of the bindings that hide the
-    // library's threads, in the namespace of types and constants.
-    let mut items = BTreeSet::new();
+    // A stream yields records of the surface: each call's parameters as one,
+    // or the items of a batch callback's one list.
     for (at, def) in &types {
-        let TypeKind::Callback { stream: Some(stream), .. } = &def.kind else { continue };
-        if ids.contains(&stream.item) || !items.insert(stream.item.clone()) {
+        let TypeKind::Callback { stream: Some(stream), params, .. } = &def.kind else { continue };
+        let Some(TypeKind::Record { fields, .. }) = kinds.get(&stream.item) else {
             errors.push(format!(
-                "{at}: `{}`'s stream item `{}` names another item: types, constants and stream items share one \
-                 namespace",
+                "{at}: `{}`'s stream item names the `#[ffi::record]` that the stream yields, and `{}` isn't one",
                 def.id, stream.item
             ));
+            continue;
+        };
+        if stream.batch {
+            let batch = matches!(params.as_slice(), [param]
+                if matches!(&param.ty, TypeRef::List(item) if **item == TypeRef::Ref(stream.item.clone())));
+            if !batch {
+                errors.push(format!(
+                    "{at}: `{}` batches its stream's items, so it takes one list of `{}`, which the stream yields \
+                     one by one",
+                    def.id, stream.item
+                ));
+            }
+        } else {
+            let matches = params.len() == fields.len()
+                && params.iter().zip(fields).all(|(param, field)| param.name == field.name && param.ty == field.ty);
+            if !matches {
+                errors.push(format!(
+                    "{at}: `{}`'s stream item `{}` has the callback's parameters as its fields, in their order, so \
+                     that each call becomes one",
+                    def.id, stream.item
+                ));
+            }
+        }
+    }
+    // A function that takes a stream callback names the stream that the
+    // bindings which hide the library's threads return in its place, and
+    // name the function by.
+    let streams = |ty: &TypeRef| match ty {
+        TypeRef::Ref(id) => match kinds.get(id) {
+            Some(TypeKind::Registration { callback, .. }) => {
+                matches!(kinds.get(callback), Some(TypeKind::Callback { stream: Some(_), .. }))
+            }
+            _ => false,
+        },
+        _ => false,
+    };
+    for (at, function) in &functions {
+        let takes_stream = function.params.iter().any(|param| streams(unoptional(&param.ty)));
+        match (&function.stream_name, takes_stream) {
+            (None, true) => errors.push(format!(
+                "{at}: `{}` takes a stream callback's registration, so it names the stream that some bindings \
+                 return in its place: `#[ffi(stream = \"..\")]`",
+                function.id
+            )),
+            (Some(_), false) => errors.push(format!(
+                "{at}: `{}` takes no stream callback's registration, so it has no stream to name",
+                function.id
+            )),
+            (Some(stream), true) => {
+                let taken = functions.iter().any(|(_, other)| {
+                    other.id != function.id
+                        && other.owner == function.owner
+                        && (other.owner.is_some() || other.module == function.module)
+                        && (other.name == *stream || other.stream_name.as_ref() == Some(stream))
+                });
+                if taken {
+                    errors.push(format!(
+                        "{at}: `{}`'s stream `{stream}` takes the name of another function of its scope, which \
+                         some bindings name the function by",
+                        function.id
+                    ));
+                }
+            }
+            (None, false) => {}
         }
     }
 

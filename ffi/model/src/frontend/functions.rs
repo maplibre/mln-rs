@@ -104,7 +104,7 @@ fn lower_fn(
     }
     let helpers = attrs::helpers(
         attrs,
-        &[Key::Execution, Key::Platforms, Key::CName, Key::CResult, Key::ResultLen],
+        &[Key::Execution, Key::Platforms, Key::CName, Key::CResult, Key::ResultLen, Key::Stream],
         "a function",
         errors,
     );
@@ -283,6 +283,7 @@ fn lower_fn(
         errors: doc.errors,
         completion_errors: doc.completion_errors,
         platforms: helpers.platforms,
+        stream_name: helpers.stream.map(|(name, _)| name),
         doc: doc.doc,
     })
 }

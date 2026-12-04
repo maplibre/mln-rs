@@ -13,20 +13,20 @@ pub enum Mode {
     On = 1,
 }
 
-/// Receives a log message, whose queued calls would take a record's name.
+/// Receives a log message, whose calls have more than its item's fields.
 #[ffi::callback(stream(capacity = 1, overflow = drop_newest, item = LogMessage))]
 pub trait LogCallback: Send + Sync {
-    fn log(&self, code: i64);
+    fn log(&self, code: i64, text: &str);
 }
 
-/// Receives a code, whose queued calls would take another stream's name.
+/// Receives a code, whose stream yields no record of the surface.
 #[ffi::callback(stream(capacity = 1, overflow = drop_newest, item = CodeMessage))]
 pub trait CodeCallback: Send + Sync {
     fn code(&self, code: i64);
 }
 
-/// Receives another code.
-#[ffi::callback(stream(capacity = 1, overflow = drop_newest, item = CodeMessage))]
+/// Receives codes in batches, of no list.
+#[ffi::callback(stream(capacity = 1, overflow = fail, item = LogMessage, batch))]
 pub trait OtherCodeCallback: Send + Sync {
     fn code(&self, code: i64);
 }
@@ -44,10 +44,15 @@ pub struct CodeHandler {
     pub mode: Mode,
 }
 
-/// Sends codes to a handler, as `handler` says.
+/// Sends codes to a handler, as `handler` says, without naming its stream.
 #[ffi::export]
 pub fn set_code_handler(handler: CodeHandler) {}
 
 /// Returns a code, or null.
 #[ffi::export]
 pub fn code() -> i64 {}
+
+/// Forgets the codes, which no stream yields.
+#[ffi::export]
+#[ffi(stream = "codes")]
+pub fn clear_codes() {}

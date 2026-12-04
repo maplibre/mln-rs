@@ -10,9 +10,10 @@
 //! - A function that has no Python form yet is left out, and the package's
 //!   `__init__` stub lists it with the reason.
 //! - A registration's callback leaves the arguments. A stream callback's calls
-//!   become the function's result, an async iterator of its stream's item,
-//!   and a synchronous one gives way to its rules, a positional argument. The
-//!   registration's other fields are keyword-only arguments, as options' are.
+//!   become the function's result, an async iterator of its stream's item
+//!   records, which the function is named for, and a synchronous one gives
+//!   way to its rules, a positional argument. The registration's other fields
+//!   are keyword-only arguments, as options' are.
 //! - A function whose result is a completion is a coroutine of the
 //!   completion's value, but a command, which the call sends at once and
 //!   which returns an awaitable of its completion's value. A function that
@@ -20,10 +21,10 @@
 //!   and a constructor that does is a static method, not the class's call.
 //! - Options inside another value are a dataclass of keyword-only fields,
 //!   each with the default that its argument would have.
-//! - Records, the items of streams, and union variants whose payload no other
-//!   variant of the union carries are dataclasses. A variant of another
-//!   payload is a dataclass of its own that holds it as `value`, and a
-//!   variant without a payload one without fields.
+//! - Records, which a stream's items are too, and union variants whose
+//!   payload no other variant of the union carries are dataclasses. A
+//!   variant of another payload is a dataclass of its own that holds it as
+//!   `value`, and a variant without a payload one without fields.
 //!
 //! [`Plan::decoded`] and [`Plan::encoded`] are the types that values cross
 //! into Rust and out of it as, which the adapter converts.
@@ -309,9 +310,7 @@ impl<'a> Plan<'a> {
                 }
                 Some((def, TypeKind::Registration { callback, fields, .. })) => {
                     let callback = index.ty(callback)?;
-                    let TypeKind::Callback { stream: callback_stream, rules, params: callback_params, returns, .. } =
-                        &callback.kind
-                    else {
+                    let TypeKind::Callback { stream: callback_stream, rules, returns, .. } = &callback.kind else {
                         return Err(format!("`{}`'s callback `{}` isn't a callback", def.id, callback.id));
                     };
                     let delivery = if let Some(callback_stream) = callback_stream {
@@ -337,9 +336,7 @@ impl<'a> Plan<'a> {
                             _ => None,
                         };
                         stream = Some((callback, callback_stream, revoke));
-                        for callback_param in callback_params {
-                            self.encode(&callback_param.ty)?;
-                        }
+                        self.encode(&TypeRef::Ref(callback_stream.item.clone()))?;
                         PendingDelivery::Stream(callback_stream)
                     } else if let Some(rules) = rules {
                         let rules = index.ty(rules)?;
@@ -452,9 +449,11 @@ impl<'a> Plan<'a> {
             }
             _ => {}
         }
-        let name = match shape {
-            Shape::Class => "__init__".to_owned(),
-            _ => names::snake(&function.name),
+        let name = match (shape, &function.stream_name) {
+            (Shape::Class, _) => "__init__".to_owned(),
+            // A function that returns a stream is named for it.
+            (_, Some(stream)) => names::snake(stream),
+            (_, None) => names::snake(&function.name),
         };
         Ok(PyFunction { model: function, name, shape, args, params, returns })
     }

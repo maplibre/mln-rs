@@ -8,8 +8,10 @@
 //!
 //! An object's handle is declared in `base.h`, which every header includes.
 //!
-//! A function that has no C form yet is left out, and a comment at the end
-//! of the header lists it with the reason.
+//! A type or function that has no C form yet, or a type that names one, is
+//! left out, and a comment at the end of the header lists it with the
+//! reason. A record that only a stream's items are has no C form at all, as
+//! C calls the stream's callback with the record's fields.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -37,20 +39,45 @@ pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<String, Strin
     for constant in model.api.constants.iter().filter(|constant| constant.module == module.name) {
         header.constant(constant);
     }
+    let left_out = left_out_types(model);
     for def in ordered_types(model, &module.name) {
-        header.type_def(def)?;
+        match left_out.get(&def.id) {
+            Some(reason) => header.left_out.push((def.c.name.clone(), reason.clone())),
+            None => header.type_def(def)?,
+        }
     }
     for item in c_abi::module_functions(model, &module.name) {
         match item {
             c_abi::ModuleFunction::Function(function) => {
                 if let Err(error) = header.function(function) {
-                    header.left_out.push((function.c.clone(), unprefixed(&function.id, &error)));
+                    header.left_out.push((format!("{}()", function.c), unprefixed(&function.id, &error)));
                 }
             }
             c_abi::ModuleFunction::Release(owner) => header.single_phase_release(owner)?,
         }
     }
     Ok(header.finish(&module.doc))
+}
+
+/// The types that have no C form yet, by id, with the reason: those whose
+/// declaration fails, and those that name one.
+fn left_out_types(model: &Model<'_>) -> BTreeMap<String, String> {
+    let mut left_out = BTreeMap::new();
+    for module in &model.api.modules {
+        let mut scratch =
+            Header { model, module: &module.name, body: String::new(), used: BTreeSet::new(), left_out: Vec::new() };
+        for def in ordered_types(model, &module.name) {
+            let named = dependencies(def).into_iter().find(|id| left_out.contains_key(id));
+            let declared = match named {
+                Some(id) => Err(format!("names `{id}`, which is left out")),
+                None => scratch.type_def(def),
+            };
+            if let Err(error) = declared {
+                left_out.insert(def.id.clone(), unprefixed(&def.id, &error));
+            }
+        }
+    }
+    left_out
 }
 
 /// The types of `module` that the header declares, each after the types of
@@ -77,6 +104,7 @@ fn ordered_types<'a>(model: &Model<'a>, module: &str) -> Vec<&'a TypeDef> {
         .types
         .iter()
         .filter(|def| def.module == module && !matches!(def.kind, TypeKind::Object { .. }))
+        .filter(|def| !c_abi::stream_item_only(model, def))
         .map(|def| (def.id.as_str(), def))
         .collect();
     let mut ordered = Vec::new();
@@ -140,7 +168,7 @@ struct Header<'a> {
     body: String,
     /// The C types that the declarations name.
     used: BTreeSet<String>,
-    /// The functions left out, by C name, with the reason.
+    /// The types and functions left out, by C name, with the reason.
     left_out: Vec<(String, String)>,
 }
 
@@ -589,7 +617,7 @@ impl Header<'_> {
         if !self.left_out.is_empty() {
             let _ = writeln!(out, "/*\n * Left out, with no C form yet:");
             for (name, reason) in &self.left_out {
-                for (index, line) in reflow(&format!("{name}(): {reason}"), WIDTH - 5).concat().iter().enumerate() {
+                for (index, line) in reflow(&format!("{name}: {reason}"), WIDTH - 5).concat().iter().enumerate() {
                     let bullet = if index == 0 { "-" } else { " " };
                     let _ = writeln!(out, " * {bullet} {line}");
                 }

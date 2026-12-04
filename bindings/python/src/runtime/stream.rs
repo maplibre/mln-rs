@@ -1,14 +1,17 @@
 //! A stream callback's calls as an async iterator.
 //!
 //! The generated callback sends each call, with its lent values copied, as
-//! an [`Item`] through its [`Sender`], on the library's thread and without
-//! the GIL. The queue holds at most the stream's capacity, and a full queue
-//! drops the item that the stream's overflow names and counts it. Only a
-//! send that finds a consumer waiting wakes it: through the dispatcher,
-//! which schedules the delivery on the consumer's loop with
-//! `call_soon_threadsafe`, where the item becomes a Python object. The
-//! sender's drop, when the library drops the callback, ends the iteration
-//! once the queue is empty.
+//! a record of the surface through its [`Sender`], with the function that
+//! makes the record a Python object, on the library's thread and without the
+//! GIL; a batch callback sends each item of its list. The queue holds at
+//! most the stream's capacity, and a full queue drops the item that the
+//! stream's overflow names and counts it, or, for a stream that can't drop
+//! items, takes no more and ends the iteration with `StreamOverflowError`
+//! once the consumer has the items that wait. Only a send that finds a
+//! consumer waiting wakes it: through the dispatcher, which schedules the
+//! delivery on the consumer's loop with `call_soon_threadsafe`, where the
+//! item becomes a Python object. The sender's drop, when the library drops
+//! the callback, ends the iteration once the queue is empty.
 //!
 //! The consumer ends a stream with `aclose`, or by dropping it: the queue
 //! empties, later calls are dropped uncopied, and the registration's
@@ -26,28 +29,49 @@ use pyo3::types::{PyCFunction, PyDict, PyTuple, PyType};
 
 use super::dispatch;
 
-/// A call of a stream callback, as the stream queues it.
-pub(crate) trait Item: Send + 'static {
+/// An item as the stream queues it.
+trait Item: Send {
     /// The item as the Python object that the iterator yields.
     fn into_py(self: Box<Self>, py: Python<'_>) -> PyResult<Py<PyAny>>;
 }
 
-/// Which item a full stream drops.
+/// A value of the surface and what makes it a Python object.
+struct Encoded<T> {
+    value: T,
+    encode: Encode<T>,
+}
+
+/// What makes a value of the surface a Python object, such as a record's
+/// generated `encode_<record>`.
+pub(crate) type Encode<T> = for<'py> fn(Python<'py>, T) -> PyResult<Bound<'py, PyAny>>;
+
+impl<T: Send> Item for Encoded<T> {
+    fn into_py(self: Box<Self>, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        (self.encode)(py, self.value).map(Bound::unbind)
+    }
+}
+
+/// What a full stream does with another item.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Overflow {
-    /// The oldest waiting item, to make room for the new one.
+    /// Drops the oldest waiting item, to make room for the new one.
     DropOldest,
-    /// The new item.
-    #[expect(dead_code, reason = "no stream of the surface drops its newest item yet")]
+    /// Drops the new item.
     DropNewest,
+    /// Drops the new item and takes no more: the iteration ends with
+    /// `StreamOverflowError` after the items that wait.
+    Fail,
 }
 
 struct Queue {
     items: VecDeque<Box<dyn Item>>,
     /// Whether the sender dropped.
     closed: bool,
-    /// Whether the consumer ended the stream.
+    /// Whether the consumer ended the stream, or has its overflow's error.
     ended: bool,
+    /// Whether a stream that can't drop items overflowed, which its
+    /// consumer learns after the items that wait.
+    overflowed: bool,
     /// How many items a full queue dropped.
     dropped: u64,
     /// The future of the consumer's pending `__anext__`, on its loop.
@@ -86,7 +110,14 @@ pub(crate) struct Sender(Arc<Shared>);
 /// A new stream of at most `capacity` waiting items, and its sender.
 pub(crate) fn channel(capacity: usize, overflow: Overflow) -> (Sender, Stream) {
     let shared = Arc::new(Shared {
-        queue: Mutex::new(Queue { items: VecDeque::new(), closed: false, ended: false, dropped: 0, waiter: None }),
+        queue: Mutex::new(Queue {
+            items: VecDeque::new(),
+            closed: false,
+            ended: false,
+            overflowed: false,
+            dropped: 0,
+            waiter: None,
+        }),
         capacity,
         overflow,
     });
@@ -94,17 +125,23 @@ pub(crate) fn channel(capacity: usize, overflow: Overflow) -> (Sender, Stream) {
 }
 
 impl Sender {
-    /// Whether the consumer still reads the stream, so that a call is worth
+    /// Whether the stream still takes items, so that a call is worth
     /// copying.
     pub(crate) fn is_open(&self) -> bool {
-        !self.0.queue.lock().ended
+        let queue = self.0.queue.lock();
+        !queue.ended && !queue.overflowed
     }
 
-    /// Queues `item`, without the GIL.
-    pub(crate) fn send(&self, item: impl Item) {
+    /// Queues `value`, which `encode` makes a Python object once the
+    /// consumer takes it, without the GIL.
+    pub(crate) fn send<T: Send + 'static>(&self, value: T, encode: Encode<T>) {
+        self.push(Box::new(Encoded { value, encode }));
+    }
+
+    fn push(&self, item: Box<dyn Item>) {
         let waiter = {
             let mut queue = self.0.queue.lock();
-            if queue.ended {
+            if queue.ended || queue.overflowed {
                 return;
             }
             if queue.items.len() >= self.0.capacity {
@@ -112,9 +149,17 @@ impl Sender {
                 match self.0.overflow {
                     Overflow::DropOldest => drop(queue.items.pop_front()),
                     Overflow::DropNewest => return,
+                    Overflow::Fail => {
+                        queue.overflowed = true;
+                        // A consumer that waits has every item already.
+                        let waiter = queue.waiter.take();
+                        drop(queue);
+                        wake(&self.0, waiter);
+                        return;
+                    }
                 }
             }
-            queue.items.push_back(Box::new(item));
+            queue.items.push_back(item);
             queue.waiter.take()
         };
         wake(&self.0, waiter);
@@ -152,11 +197,12 @@ fn wake(shared: &Arc<Shared>, waiter: Option<Waiter>) {
     });
 }
 
-/// What a consumer's wait gets: an item, the end of the stream, or nothing
-/// yet, when it waits.
+/// What a consumer's wait gets: an item, the end of the stream, its
+/// overflow, or nothing yet, when it waits.
 enum Next {
     Item(Box<dyn Item>),
     End,
+    Overflow,
     Wait,
 }
 
@@ -164,6 +210,11 @@ enum Next {
 fn next(queue: &mut Queue, event_loop: &Bound<'_, PyAny>, future: &Bound<'_, PyAny>) -> Next {
     match queue.items.pop_front() {
         Some(item) => Next::Item(item),
+        // The overflow ends the stream: the next wait gets its end.
+        None if queue.overflowed && !queue.ended => {
+            queue.ended = true;
+            Next::Overflow
+        }
         None if queue.closed || queue.ended => Next::End,
         None => {
             queue.waiter = Some(Waiter { event_loop: event_loop.clone().unbind(), future: future.clone().unbind() });
@@ -190,6 +241,11 @@ fn settle(py: Python<'_>, future: &Bound<'_, PyAny>, next: Next) -> PyResult<()>
             Err(error) => future.call_method1("set_exception", (error.value(py),)).map(drop),
         },
         Next::End => future.call_method1("set_exception", (PyStopAsyncIteration::new_err(()).value(py),)).map(drop),
+        Next::Overflow => {
+            let message = "the stream's consumer fell behind, and the stream can't drop items";
+            let error = py.import("mln.errors")?.getattr("StreamOverflowError")?.call1((message,))?;
+            future.call_method1("set_exception", (error,)).map(drop)
+        }
         Next::Wait => Ok(()),
     }
 }
@@ -318,4 +374,23 @@ impl Stream {
     fn dropped(&self) -> u64 {
         self.shared.queue.lock().dropped
     }
+}
+
+/// A stream of `items`, for the binding's own tests: a source that sends
+/// each item at once, into a stream of `capacity` that overflows as
+/// `overflow`, `"drop_oldest"`, `"drop_newest"` or `"fail"`, names, and then
+/// ends.
+#[pyfunction]
+pub(crate) fn synthetic(capacity: usize, overflow: &str, items: Vec<Py<PyAny>>) -> PyResult<Stream> {
+    let overflow = match overflow {
+        "drop_oldest" => Overflow::DropOldest,
+        "drop_newest" => Overflow::DropNewest,
+        "fail" => Overflow::Fail,
+        _ => return Err(pyo3::exceptions::PyValueError::new_err("overflow is drop_oldest, drop_newest or fail")),
+    };
+    let (sender, stream) = channel(capacity, overflow);
+    for item in items {
+        sender.send(item, |py, item| Ok(item.into_bound(py)));
+    }
+    Ok(stream)
 }

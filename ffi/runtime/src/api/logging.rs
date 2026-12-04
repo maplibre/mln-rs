@@ -57,6 +57,21 @@ pub trait LogCallback: Send + Sync {
     fn log(&self, severity: LogSeverity, event: LogEvent, code: Option<i64>, message: &str);
 }
 
+/// A log message, as a [`LogCallback`]'s stream yields it.
+#[ffi::record]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogMessage {
+    /// How severe the message is.
+    pub severity: LogSeverity,
+    /// The event that the message reports.
+    pub event: LogEvent,
+    /// The event's code, or none when the event has none.
+    #[ffi(bit = 0)]
+    pub code: Option<i64>,
+    /// The message's text.
+    pub message: String,
+}
+
 /// A log handler, for [`set_callback`].
 #[ffi::registration(revoke = clear_callback)]
 pub struct LogHandler {
@@ -72,7 +87,7 @@ pub struct LogHandler {
 ///
 /// The handler replaces the one set before.
 #[ffi::export]
-#[ffi(c_name = "log_set_callback")]
+#[ffi(c_name = "log_set_callback", stream = "messages")]
 pub fn set_callback(handler: LogHandler) {
     let replaced = logging::set_handler(handler.callback, handler.platform_severities);
     // After the bridge's lock is released, which a callback's drop could need.

@@ -257,6 +257,64 @@
       }
     },
     {
+      "id": "log_message",
+      "module": "logging",
+      "rust": "logging::LogMessage",
+      "c": {
+        "name": "mln_log_message",
+        "receiver": "message",
+        "field": "mln_log_message_field",
+        "fields": "mln_log_message_fields"
+      },
+      "doc": {
+        "summary": "A log message, as a [[log_callback]]'s stream yields it."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "severity",
+          "type": {
+            "ref": "log_severity"
+          },
+          "doc": {
+            "summary": "How severe the message is."
+          }
+        },
+        {
+          "name": "event",
+          "type": {
+            "ref": "log_event"
+          },
+          "doc": {
+            "summary": "The event that the message reports."
+          }
+        },
+        {
+          "name": "code",
+          "type": {
+            "optional": {
+              "prim": "i64"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_LOG_MESSAGE_CODE"
+          },
+          "doc": {
+            "summary": "The event's code, or none when the event has none."
+          }
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "doc": {
+            "summary": "The message's text."
+          }
+        }
+      ]
+    },
+    {
       "id": "log_handler",
       "module": "logging",
       "rust": "logging::LogHandler",
@@ -2441,6 +2499,7 @@
       ],
       "result": null,
       "fallible": false,
+      "stream_name": "messages",
       "doc": {
         "summary": "Sends the log messages of every runtime in the process to a handler.",
         "body": "The handler replaces the one set before."

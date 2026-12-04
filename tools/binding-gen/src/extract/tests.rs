@@ -56,20 +56,25 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
                 "a.rs:22:8: `point`: only an object is lent as `&Object`: pass a record by value",
                 "a.rs:26:8: an `Option<mode>` parameter has no none of its own: options are their defaults",
                 "a.rs:30:8: an `Option<mode>` result has no none of its own: options are their defaults",
-                "a.rs:34:11: `session`: a callback borrows its objects",
+                "a.rs:40:11: `session`: a callback borrows its objects",
             ]),
         ),
         (
             "broken_delivery",
             Expect::Errors(&[
-                "a.rs:18:11: `log_callback`'s stream item `log_message` names another item",
-                "a.rs:30:11: `other_code_callback`'s stream item `code_message` names another item",
+                "a.rs:18:11: `log_callback`'s stream item `log_message` has the callback's parameters as its fields, \
+                 in their order",
+                "a.rs:24:11: `code_callback`'s stream item names the `#[ffi::record]` that the stream yields, and \
+                 `code_message` isn't one",
+                "a.rs:30:11: `other_code_callback` batches its stream's items, so it takes one list of `log_message`",
                 "a.rs:36:11: a callback's `rules` is a record or options type that implements the callback, and `mode` \
                  isn't",
                 "a.rs:42:12: `code_handler`'s `revoke` names a function of the surface that takes no parameters and \
                  returns no value, and `a::set_code_handler` isn't one",
                 "a.rs:49:8: `a::set_code_handler`'s doc names `handler`, whose fields some bindings take as arguments",
+                "a.rs:49:8: `a::set_code_handler` takes a stream callback's registration, so it names the stream",
                 "a.rs:53:8: `null` is how some bindings write none",
+                "a.rs:58:8: `a::clear_codes` takes no stream callback's registration, so it has no stream to name",
             ]),
         ),
         (

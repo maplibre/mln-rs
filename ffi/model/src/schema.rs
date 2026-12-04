@@ -585,23 +585,30 @@ pub struct Variant {
 /// for a consumer that falls behind: as items of an ordered stream.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stream {
-    /// How many calls wait at most.
+    /// How many items wait at most.
     pub capacity: u32,
     pub overflow: Overflow,
-    /// The name, in snake case, of the record that each queued call becomes
-    /// in those bindings, whose fields are the callback's parameters. It
-    /// takes no type's or constant's id.
+    /// The id of the record that each item is: a record whose fields are
+    /// the callback's parameters, which each call becomes, or the item of
+    /// the callback's one list parameter, for a batch.
     pub item: String,
+    /// Whether the callback takes one list of items, which the stream
+    /// yields one by one, rather than one item a call.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub batch: bool,
 }
 
-/// What a full stream does with another call.
+/// What a full stream does with another item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Overflow {
-    /// Drops the oldest waiting call to make room.
+    /// Drops the oldest waiting item to make room.
     DropOldest,
-    /// Drops the new call.
+    /// Drops the new item.
     DropNewest,
+    /// Ends the stream with an error once its consumer has the items that
+    /// wait: a consumer that misses an item can't make sense of the rest.
+    Fail,
 }
 
 /// A function of the binding surface.
@@ -655,6 +662,12 @@ pub struct Function {
     pub completion_errors: Vec<ErrorDoc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platforms: Option<Vec<Platform>>,
+    /// For a function that takes a registration of a stream callback, the
+    /// name of the stream that the bindings which hide the library's threads
+    /// return in its place, from `#[ffi(stream = "..")]`, which they name the
+    /// function by: `logging::set_callback` is `log.messages()`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_name: Option<String>,
     pub doc: Doc,
 }
 
@@ -990,6 +1003,7 @@ mod tests {
             errors: Vec::new(),
             completion_errors: Vec::new(),
             platforms: None,
+            stream_name: None,
             doc: Doc { summary: "Sets.".to_owned(), ..Doc::default() },
         };
         let json = serde_json::to_string(&function).unwrap();

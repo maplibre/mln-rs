@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from types import TracebackType
 from typing import Final, Self, final
 
-from mln import Json
+from mln import Json, Stream
 from mln.log import LogSeverity
 
 __all__ = [
@@ -20,6 +20,7 @@ __all__ = [
     "Registry",
     "RequestRules",
     "Runtime",
+    "RuntimeEvent",
     "RuntimeInfo",
     "ZoomLevels",
     "reset",
@@ -169,6 +170,28 @@ class Runtime:
             host's own code can't.
         """
 
+    def events(self) -> Stream[RuntimeEvent]:
+        """Sends the runtime's events to a handler.
+
+        Returns a :class:`~mln.Stream` of :class:`~mln.runtime.RuntimeEvent`
+        items, which ends when the library stops sending them, as when another
+        call takes its place.
+
+        Closing the stream, or dropping it, ends it too, and calls
+        :meth:`~mln.runtime.Runtime.clear_event_handler` unless it ended already.
+
+        At most 64 items wait: a stream that would hold more raises
+        :class:`~mln.errors.StreamOverflowError` once you have the items that
+        wait, which ends it.
+        """
+
+    def clear_event_handler(self) -> Awaitable[None]:
+        """Stops sending the runtime's events.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+        """
+
     def set_cache_limit(self, bytes: int) -> Awaitable[None]:
         """Limits the runtime's cache database to ``bytes``.
 
@@ -226,6 +249,14 @@ class RequestRules:
     """
 
     allowed_hosts: Sequence[str]
+
+@dataclass(frozen=True, slots=True)
+class RuntimeEvent:
+    """Something that happened to a runtime."""
+
+    region: int
+    """The id of the region that the event concerns."""
+    message: str
 
 MAX_ZOOM_LEVELS: Final = 8
 """The most zoom levels that :class:`~mln.runtime.ZoomLevels` holds."""

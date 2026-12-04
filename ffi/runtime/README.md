@@ -43,7 +43,8 @@ field, `#[ffi(capacity = CONSTANT)]` on a record's list field,
 `#[ffi(platforms(..))]` on a function or a union variant,
 `#[ffi(execution = ..)]` on a function that returns a `Completion` or `Started`,
 `#[ffi(result_len = param)]` on a function that returns a list as long as a list
-parameter, and the C names below.
+parameter, `#[ffi(stream = "name")]` on a function that takes a stream
+callback's registration, and the C names below.
 
 ## Names
 
@@ -210,12 +211,20 @@ callback's stream, unless the library dropped the callback already.
 
 A callback is delivered in one of two ways:
 
-- `stream(capacity = N, overflow = drop_oldest | drop_newest, item = Name)`
+- `stream(capacity = N, overflow = drop_oldest | drop_newest | fail, item = Name)`
   queues its calls. A binding that hides the library's threads yields them as an
-  ordered async stream of `Name` records, whose fields are the callback's
-  parameters; at most `capacity` wait, and `overflow` says which call a full
-  stream drops. The callback's drop ends the stream. An item's name shares the
-  namespace of types and constants.
+  ordered async stream of `Name` records: `Name` is a declared `#[ffi::record]`
+  whose fields are the callback's parameters, in order, which C and Zig leave
+  out when nothing else names it, as they call the callback with its fields. At
+  most `capacity` items wait, and `overflow` says which item a full stream
+  drops, or, with `fail`, ends the stream with an error once its consumer has
+  the items that wait, for a consumer that can't make sense of the rest after it
+  misses one. `batch` is for a callback of one list parameter of `Name`, whose
+  items the stream yields one by one. The callback's drop ends the stream. A
+  function that takes the callback's registration names the stream,
+  `#[ffi(stream = "name")]`, as those bindings return the stream in its place
+  and name the function for it: `logging::set_callback` is Python's
+  `log.messages()`.
 - A `synchronous` callback runs while the library waits for it, so it names
   `rules = Type`: a record or options type that the surface implements the
   callback for, as a table of rules. A host that can't safely run its code

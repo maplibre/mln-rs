@@ -21,10 +21,11 @@ pub(crate) enum Key {
     CResult,
     Capacity,
     ResultLen,
+    Stream,
 }
 
 impl Key {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Bit,
         Self::Platforms,
         Self::Execution,
@@ -33,6 +34,7 @@ impl Key {
         Self::CResult,
         Self::Capacity,
         Self::ResultLen,
+        Self::Stream,
     ];
 
     fn name(self) -> &'static str {
@@ -45,6 +47,7 @@ impl Key {
             Self::CResult => "c_result",
             Self::Capacity => "capacity",
             Self::ResultLen => "result_len",
+            Self::Stream => "stream",
         }
     }
 }
@@ -73,6 +76,10 @@ pub(crate) struct Helpers {
     /// `result_len = param`: the list parameter whose length a returned list
     /// has.
     pub(crate) result_len: Option<Ident>,
+    /// `stream = ".."`: the name of the stream that a function which takes
+    /// a stream callback's registration returns in bindings that hide the
+    /// library's threads.
+    pub(crate) stream: Option<(String, Span)>,
 }
 
 /// Parses the helpers among `attrs`, rejecting the keys that `allowed`
@@ -83,7 +90,8 @@ pub(crate) fn helpers(attrs: &[Attribute], allowed: &[Key], what: &str, errors: 
         let parsed = attr.parse_nested_meta(|meta| {
             let key = Key::ALL.into_iter().find(|key| meta.path.is_ident(key.name())).ok_or_else(|| {
                 meta.error(
-                    "unknown helper: use bit, platforms, execution, c_name, c_count, c_result, capacity or result_len",
+                    "unknown helper: use bit, platforms, execution, c_name, c_count, c_result, capacity, result_len or \
+                     stream",
                 )
             })?;
             if !allowed.contains(&key) {
@@ -157,6 +165,13 @@ pub(crate) fn helpers(attrs: &[Attribute], allowed: &[Key], what: &str, errors: 
                     let param: Ident = meta.value()?.parse()?;
                     set(&mut helpers.result_len, param, &meta)?;
                 }
+                Key::Stream => {
+                    let name: LitStr = meta.value()?.parse()?;
+                    if !is_snake(&name.value()) {
+                        return Err(syn::Error::new_spanned(&name, "a stream's name is in snake case"));
+                    }
+                    set(&mut helpers.stream, (name.value(), name.span()), &meta)?;
+                }
             }
             Ok(())
         });
@@ -171,15 +186,18 @@ pub(crate) fn helpers(attrs: &[Attribute], allowed: &[Key], what: &str, errors: 
 /// C API adds.
 fn c_name(name: &LitStr) -> syn::Result<(String, Span)> {
     let value = name.value();
-    let snake = value.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-        && value.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-    if !snake {
+    if !is_snake(&value) {
         return Err(syn::Error::new_spanned(name, "a C name is in snake case"));
     }
     if value.starts_with("mln_") {
         return Err(syn::Error::new_spanned(name, "a C name leaves out the `mln_` that the C API adds"));
     }
     Ok((value, name.span()))
+}
+
+fn is_snake(name: &str) -> bool {
+    name.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
 fn set<T>(slot: &mut Option<T>, value: T, meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
@@ -504,8 +522,8 @@ pub struct CallbackArgs {
     pub reentrant: bool,
     /// `synchronous`: the library waits for the callback's result.
     pub synchronous: bool,
-    /// `stream(capacity = N, overflow = drop_oldest | drop_newest, item =
-    /// Name)`.
+    /// `stream(capacity = N, overflow = drop_oldest | drop_newest | fail,
+    /// item = Name, batch)`.
     pub stream: Option<Stream>,
     /// `rules = Type`: a synchronous callback's rule table.
     pub rules: Option<Ident>,
@@ -528,7 +546,7 @@ impl CallbackArgs {
             } else if meta.path.is_ident("rules") {
                 parsed.rules = Some(meta.value()?.parse::<Ident>()?);
             } else if meta.path.is_ident("stream") {
-                let (mut capacity, mut overflow, mut item) = (None, None, None);
+                let (mut capacity, mut overflow, mut item, mut batch) = (None, None, None, false);
                 meta.parse_nested_meta(|stream| {
                     if stream.path.is_ident("capacity") {
                         let value: LitInt = stream.value()?.parse()?;
@@ -542,12 +560,15 @@ impl CallbackArgs {
                         overflow = Some(match ident.to_string().as_str() {
                             "drop_oldest" => Overflow::DropOldest,
                             "drop_newest" => Overflow::DropNewest,
-                            _ => return Err(syn::Error::new_spanned(ident, "use drop_oldest or drop_newest")),
+                            "fail" => Overflow::Fail,
+                            _ => return Err(syn::Error::new_spanned(ident, "use drop_oldest, drop_newest or fail")),
                         });
                     } else if stream.path.is_ident("item") {
                         item = Some(snake(&stream.value()?.parse::<Ident>()?.to_string()));
+                    } else if stream.path.is_ident("batch") {
+                        batch = true;
                     } else {
-                        return Err(stream.error("`stream` takes `capacity`, `overflow` and `item`"));
+                        return Err(stream.error("`stream` takes `capacity`, `overflow`, `item` and `batch`"));
                     }
                     Ok(())
                 })?;
@@ -557,10 +578,10 @@ impl CallbackArgs {
                 let Some(item) = item else {
                     return Err(meta.error(
                         "`stream` names the record that each queued call becomes, whose fields are the \
-                         callback's parameters: `item = Name`",
+                         callback's parameters, or that a batch holds: `item = Name`",
                     ));
                 };
-                parsed.stream = Some(Stream { capacity, overflow, item });
+                parsed.stream = Some(Stream { capacity, overflow, item, batch });
             } else {
                 return Err(meta.error("`#[ffi::callback]` takes `reentrant`, `synchronous`, `rules` and `stream`"));
             }
@@ -686,9 +707,20 @@ mod tests {
             CallbackArgs {
                 reentrant: false,
                 synchronous: false,
-                stream: Some(Stream { capacity: 4, overflow: Overflow::DropNewest, item: "log_message".to_owned() }),
+                stream: Some(Stream {
+                    capacity: 4,
+                    overflow: Overflow::DropNewest,
+                    item: "log_message".to_owned(),
+                    batch: false
+                }),
                 rules: None,
             }
+        );
+
+        let batched = CallbackArgs::parse(quote!(stream(capacity = 2, overflow = fail, item = Event, batch))).unwrap();
+        assert_eq!(
+            batched.stream,
+            Some(Stream { capacity: 2, overflow: Overflow::Fail, item: "event".to_owned(), batch: true })
         );
 
         assert_eq!(RemoteArgs::parse(quote!(mln_style::size::Size)).unwrap().path.segments.len(), 3);
@@ -720,7 +752,7 @@ mod tests {
             ),
             (
                 CallbackArgs::parse(quote!(stream(capacity = 1, overflow = block, item = M))).err(),
-                "drop_oldest or drop_newest",
+                "drop_oldest, drop_newest or fail",
             ),
             (
                 CallbackArgs::parse(quote!(stream(capacity = 1, item = M))).err(),

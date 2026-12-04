@@ -10,13 +10,13 @@ import pytest
 
 EXITS = {
     "live objects and a stream nobody reads": """
-        messages = log.set_callback(platform_severities=log.LogSeverities.ALL)
+        messages = log.messages(platform_severities=log.LogSeverities.ALL)
         runtimes = [runtime.Runtime(cache_path=str(cache)) for _ in range(8)]
     """,
     "a consumer waiting on a stream": """
         async def wait() -> None:
             none = log.LogSeverities(0)
-            messages = log.set_callback(platform_severities=none)
+            messages = log.messages(platform_severities=none)
             asyncio.ensure_future(anext(messages))
             await asyncio.sleep(0)
 
@@ -34,7 +34,7 @@ EXITS = {
     """,
     "logs from the library's threads as it exits": """
         log.set_async_severity_mask(log.LogSeverities.ALL)
-        messages = log.set_callback(platform_severities=log.LogSeverities(0))
+        messages = log.messages(platform_severities=log.LogSeverities(0))
         runtimes = [runtime.Runtime(cache_path=str(cache)) for _ in range(8)]
         for rt in runtimes:
             rt.dispose()

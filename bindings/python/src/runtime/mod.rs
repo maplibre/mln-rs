@@ -23,11 +23,15 @@ use core::fmt;
 use mln_style::error::Error;
 use pyo3::prelude::*;
 
-/// Sets the module up: its stream type, the dispatcher's stop when the
-/// interpreter exits, and a new dispatcher in a forked child.
+/// Sets the module up: its stream type, the `_testing` submodule of the
+/// binding's own tests, the dispatcher's stop when the interpreter exits, and
+/// a new dispatcher in a forked child.
 pub(crate) fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = module.py();
     module.add_class::<stream::Stream>()?;
+    let testing = PyModule::new(py, "_testing")?;
+    testing.add_function(wrap_pyfunction!(stream::synthetic, &testing)?)?;
+    module.add_submodule(&testing)?;
     let stop = wrap_pyfunction!(dispatch::stop, module)?;
     py.import("atexit")?.call_method1("register", (stop,))?;
     // Windows has no fork.

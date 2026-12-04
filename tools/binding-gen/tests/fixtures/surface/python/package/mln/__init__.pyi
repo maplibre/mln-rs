@@ -26,8 +26,10 @@ class Stream[T]:
     A stream ends when the library stops sending, or once you close it with
     :meth:`aclose`, leave its ``async with`` block, or drop it, which revokes
     what sends to it. It holds a bounded number of items that wait: a full
-    stream drops one, as the function that returns it says, and counts it in
-    :attr:`dropped`. One consumer waits for its next item at a time.
+    stream drops one and counts it in :attr:`dropped`, or raises
+    :class:`~mln.errors.StreamOverflowError` once you have the items that
+    wait, as the function that returns it says. One consumer waits for its
+    next item at a time.
     """
 
     def __aiter__(self) -> Self: ...

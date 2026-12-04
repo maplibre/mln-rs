@@ -458,6 +458,46 @@ impl PyRuntime {
         runtime::call(py, move || object.set_request_filter(param_handler))
     }
 
+    /// Sends the runtime's events to a handler.
+    ///
+    /// Returns a :class:`~mln.Stream` of :class:`~mln.runtime.RuntimeEvent` items, which ends when the
+    /// library stops sending them, as when another call takes its place.
+    ///
+    /// Closing the stream, or dropping it, ends it too, and calls
+    /// :meth:`~mln.runtime.Runtime.clear_event_handler` unless it ended already.
+    ///
+    /// At most 64 items wait: a stream that would hold more raises
+    /// :class:`~mln.errors.StreamOverflowError` once you have the items that wait, which ends it.
+    #[pyo3(signature = ())]
+    fn events<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let (sender, stream) = runtime::stream::channel(
+            64,
+            runtime::stream::Overflow::Fail,
+        );
+        let param_handler = api::runtime::RuntimeEventHandler {
+            callback: Box::new(RuntimeEventCallbackStream(sender)),
+        };
+        let object = self.0.get(py)?;
+        let revoked = object.clone();
+        runtime::call(
+            py,
+            move || runtime::stream::register(|| object.set_event_handler(param_handler)),
+        )?;
+        let stream = stream.revoked_by(move || drop(revoked.clear_event_handler()));
+        Ok(Bound::new(py, stream)?.into_any())
+    }
+
+    /// Stops sending the runtime's events.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    #[pyo3(signature = ())]
+    fn clear_event_handler<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.clear_event_handler())?;
+        runtime::completion::sent(py, started, |py, ()| Ok(py.None().into_bound(py)))
+    }
+
     /// Limits the runtime's cache database to ``bytes``.
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
@@ -643,6 +683,37 @@ pub(crate) fn decode_request_rules(
             |item, name| runtime::value::text(item, name),
         )?,
     })
+}
+
+/// The class `mln.runtime.RuntimeEvent`.
+pub(crate) fn runtime_event_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RuntimeEvent")
+}
+
+/// `value` as an instance of `RuntimeEvent`.
+pub(crate) fn encode_runtime_event(
+    py: Python<'_>,
+    value: api::runtime::RuntimeEvent,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.region)?,
+        runtime::value::encode(py, value.message)?,
+    ];
+    runtime_event_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// A `RuntimeEventCallback` that queues each item of a call as a `RuntimeEvent` of its stream.
+pub(crate) struct RuntimeEventCallbackStream(runtime::stream::Sender);
+
+impl api::runtime::RuntimeEventCallback for RuntimeEventCallbackStream {
+    fn events(&self, events: &[api::runtime::RuntimeEvent]) {
+        if self.0.is_open() {
+            for item in events {
+                self.0.send(item.clone(), encode_runtime_event);
+            }
+        }
+    }
 }
 
 /// Resets every runtime, unlike :func:`~mln.log.reset`; see :func:`~mln.runtime.reset`.

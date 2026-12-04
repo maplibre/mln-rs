@@ -51,6 +51,12 @@ class AlreadyExistsError(Error):
     """Something already has the given ID."""
 
 
+class StreamOverflowError(Error):
+    """A stream that can't drop items held as many as it can, because its consumer
+    fell behind, which ended it.
+    """
+
+
 class ErrorKind(enum.Enum):
     """The kind of a failure, as a value: a member named after the exception of each
     kind.
@@ -78,5 +84,6 @@ __all__ = [
     "TargetLostError",
     "NotFoundError",
     "AlreadyExistsError",
+    "StreamOverflowError",
     "ErrorKind",
 ]

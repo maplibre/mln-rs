@@ -168,6 +168,7 @@ pub const Runtime = struct {
     pub fn beginCacheView(self: Runtime, diagnostic: ?*Diagnostic) Error!CacheView;
     pub fn take(self: Runtime, registry: ?Registry, diagnostic: ?*Diagnostic) Error!void;
     pub fn setRequestFilter(self: Runtime, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn clearEventHandler(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setCacheLimit(self: Runtime, bytes: u64, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn findRegion(self: Runtime, name: []const u8, completion: Completion(?Region), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn listRegions(self: Runtime, completion: Completion([]const Region), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
@@ -199,6 +200,12 @@ pub const RequestRules = struct {
 pub const RequestHandler = struct {
     callback: RequestFilter,
     pub fn intoC(self: RequestHandler) Allocator.Error!c.mln_request_handler;
+};
+pub const RuntimeEvent = struct {
+    region: i64,
+    message: []const u8,
+    pub fn toC(self: RuntimeEvent) c.mln_runtime_event;
+    pub fn fromC(raw: c.mln_runtime_event) RuntimeEvent;
 };
 pub const runtime = struct {
     pub fn reset() void;
@@ -258,4 +265,7 @@ pub const values = struct {
 
 // Left out: the model's items that this binding has no form for yet, and why.
 // region_batch: the Zig emitter decodes no list of Ref("region")
+// runtime_event_callback: no C form for List(Ref("runtime_event")) in a callback's parameter
+// runtime_event_handler: `runtime_event_callback` is left out: no C form for List(Ref("runtime_event")) in a callback's parameter
 // runtime.get_last_batch: `region_batch` is left out: the Zig emitter decodes no list of Ref("region")
+// runtime.set_event_handler: `runtime_event_handler` is left out: `runtime_event_callback` is left out: no C form for List(Ref("runtime_event")) in a callback's parameter

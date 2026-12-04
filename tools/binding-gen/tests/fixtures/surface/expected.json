@@ -139,6 +139,52 @@
       }
     },
     {
+      "id": "log_message",
+      "module": "logging",
+      "rust": "logging::LogMessage",
+      "c": {
+        "name": "mln_log_message",
+        "receiver": "message",
+        "field": "mln_log_message_field",
+        "fields": "mln_log_message_fields"
+      },
+      "doc": {
+        "summary": "A log message, as a [[log_callback]]'s stream yields it."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "severity",
+          "type": {
+            "ref": "log_severity"
+          },
+          "doc": {
+            "summary": "How severe the message is."
+          }
+        },
+        {
+          "name": "code",
+          "type": {
+            "optional": {
+              "prim": "i64"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_LOG_MESSAGE_CODE"
+          },
+          "doc": {
+            "summary": "The code of the event that the message reports, if it has one."
+          }
+        },
+        {
+          "name": "message",
+          "type": "string"
+        }
+      ]
+    },
+    {
       "id": "log_handler",
       "module": "logging",
       "rust": "logging::LogHandler",
@@ -511,6 +557,84 @@
       "fields": []
     },
     {
+      "id": "runtime_event",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEvent",
+      "c": {
+        "name": "mln_runtime_event",
+        "receiver": "event"
+      },
+      "doc": {
+        "summary": "Something that happened to a runtime."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "region",
+          "type": {
+            "prim": "i64"
+          },
+          "doc": {
+            "summary": "The id of the region that the event concerns."
+          }
+        },
+        {
+          "name": "message",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "id": "runtime_event_callback",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventCallback",
+      "c": {
+        "name": "mln_runtime_event_callback"
+      },
+      "doc": {
+        "summary": "Receives a runtime's [[runtime_event|events]], each batch in the order they happened."
+      },
+      "kind": "callback",
+      "method": "events",
+      "params": [
+        {
+          "name": "events",
+          "type": {
+            "list": {
+              "ref": "runtime_event"
+            }
+          },
+          "pass": "lent",
+          "c_count": "event_count"
+        }
+      ],
+      "reentrant": true,
+      "synchronous": false,
+      "stream": {
+        "capacity": 64,
+        "overflow": "fail",
+        "item": "runtime_event",
+        "batch": true
+      }
+    },
+    {
+      "id": "runtime_event_handler",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventHandler",
+      "c": {
+        "name": "mln_runtime_event_handler",
+        "receiver": "handler"
+      },
+      "doc": {
+        "summary": "A runtime's event handler, for [[runtime.set_event_handler]]."
+      },
+      "kind": "registration",
+      "callback": "runtime_event_callback",
+      "fields": [],
+      "revoke": "runtime.clear_event_handler"
+    },
+    {
       "id": "lat_lng",
       "module": "values",
       "rust": "values::LatLng",
@@ -785,6 +909,7 @@
           "doc": "when [[log_handler.platform_severities]] names unknown bits."
         }
       ],
+      "stream_name": "messages",
       "doc": {
         "summary": "Sends log messages to a handler."
       }
@@ -1147,6 +1272,48 @@
       "fallible": true,
       "doc": {
         "summary": "Filters the runtime's requests."
+      }
+    },
+    {
+      "id": "runtime.set_event_handler",
+      "name": "set_event_handler",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_event_handler",
+      "c": "mln_runtime_set_event_handler",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "handler",
+          "type": {
+            "ref": "runtime_event_handler"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "stream_name": "events",
+      "doc": {
+        "summary": "Sends the runtime's events to a handler."
+      }
+    },
+    {
+      "id": "runtime.clear_event_handler",
+      "name": "clear_event_handler",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::clear_event_handler",
+      "c": "mln_runtime_clear_event_handler",
+      "role": "method",
+      "execution": "command",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Stops sending the runtime's events."
       }
     },
     {

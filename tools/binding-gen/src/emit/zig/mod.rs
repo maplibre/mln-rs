@@ -410,7 +410,8 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 push(self.constant(constant));
             }
             for def in self.api().types.iter().filter(|def| def.module == module.name) {
-                if !self.skipped_types.contains_key(&def.id) {
+                // C calls a stream's callback with its items' fields.
+                if !self.skipped_types.contains_key(&def.id) && !c_abi::stream_item_only(self.model, def) {
                     push(self.ty(def)?);
                 }
             }

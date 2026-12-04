@@ -63,14 +63,11 @@ pub(crate) fn function(plan: &Plan<'_>, function: &PyFunction<'_>, width: usize)
     }
     if let Returns::Stream { stream, revoke, .. } = function.returns {
         let item = names::pascal(&stream.item);
-        let dropped = match stream.overflow {
-            Overflow::DropOldest => "the oldest",
-            Overflow::DropNewest => "the newest",
-        };
+        let item_module = plan.index.ty(&stream.item).map_or(model.module.as_str(), |def| def.module.as_str());
         extra.push(format!(
             "Returns a :class:`~{PACKAGE}.Stream` of :class:`~{PACKAGE}.{}.{item}` items, which ends when the library \
              stops sending them, as when another call takes its place.",
-            names::module(&model.module)
+            names::module(item_module)
         ));
         if let Some(reference) = revoke.and_then(|revoke| plan.function_of(revoke)).and_then(|revoke| {
             function_reference(
@@ -85,10 +82,20 @@ pub(crate) fn function(plan: &Plan<'_>, function: &PyFunction<'_>, width: usize)
                 reference.0, reference.1
             ));
         }
-        extra.push(format!(
-            "At most {} items wait: a full stream drops {dropped}, and counts it in :attr:`~{PACKAGE}.Stream.dropped`.",
-            stream.capacity
-        ));
+        let capacity = stream.capacity;
+        extra.push(match stream.overflow {
+            Overflow::DropOldest | Overflow::DropNewest => {
+                let dropped = if stream.overflow == Overflow::DropOldest { "the oldest" } else { "the newest" };
+                format!(
+                    "At most {capacity} items wait: a full stream drops {dropped}, and counts it in \
+                     :attr:`~{PACKAGE}.Stream.dropped`."
+                )
+            }
+            Overflow::Fail => format!(
+                "At most {capacity} items wait: a stream that would hold more raises \
+                 :class:`~{PACKAGE}.errors.StreamOverflowError` once you have the items that wait, which ends it."
+            ),
+        });
     }
     if model.consumes
         && let Some(owner) = &model.owner

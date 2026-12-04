@@ -20,6 +20,7 @@ __all__ = [
     "Registry",
     "RequestRules",
     "Runtime",
+    "RuntimeEvent",
     "RuntimeInfo",
     "ZoomLevels",
     "reset",
@@ -85,6 +86,15 @@ class RequestRules:
     """
 
     allowed_hosts: Sequence[str]
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeEvent:
+    """Something that happened to a runtime."""
+
+    region: int
+    """The id of the region that the event concerns."""
+    message: str
 
 
 MAX_ZOOM_LEVELS: Final = 8

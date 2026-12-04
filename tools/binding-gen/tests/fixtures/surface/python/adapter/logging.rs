@@ -26,12 +26,6 @@ pub(crate) fn decode_log_severities(
         .map(api::logging::LogSeverities::from_bits_truncate)
 }
 
-/// The class `mln.log.LogMessage`.
-pub(crate) fn log_message_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
-    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
-    CLASS.import(py, "mln.log", "LogMessage")
-}
-
 /// A `LogCallback` that queues each call as a `LogMessage` of its stream.
 pub(crate) struct LogCallbackStream(runtime::stream::Sender);
 
@@ -44,31 +38,35 @@ impl api::logging::LogCallback for LogCallbackStream {
     ) {
         if self.0.is_open() {
             self.0
-                .send(LogMessage {
-                    severity,
-                    code,
-                    message: message.to_owned(),
-                });
+                .send(
+                    api::logging::LogMessage {
+                        severity,
+                        code,
+                        message: message.to_owned(),
+                    },
+                    encode_log_message,
+                );
         }
     }
 }
 
-/// A call of the callback, as its stream queues it: a `LogMessage`.
-struct LogMessage {
-    severity: api::logging::LogSeverity,
-    code: Option<i64>,
-    message: String,
+/// The class `mln.log.LogMessage`.
+pub(crate) fn log_message_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.log", "LogMessage")
 }
 
-impl runtime::stream::Item for LogMessage {
-    fn into_py(self: Box<Self>, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let fields = [
-            runtime::value::encode_enumeration(log_severity_class(py)?, self.severity)?,
-            runtime::value::encode_optional(py, self.code, runtime::value::encode)?,
-            runtime::value::encode(py, self.message)?,
-        ];
-        Ok(log_message_class(py)?.call1(PyTuple::new(py, fields)?)?.unbind())
-    }
+/// `value` as an instance of `LogMessage`.
+pub(crate) fn encode_log_message(
+    py: Python<'_>,
+    value: api::logging::LogMessage,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_enumeration(log_severity_class(py)?, value.severity)?,
+        runtime::value::encode_optional(py, value.code, runtime::value::encode)?,
+        runtime::value::encode(py, value.message)?,
+    ];
+    log_message_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// Sends log messages to a handler.
@@ -84,11 +82,11 @@ impl runtime::stream::Item for LogMessage {
 ///
 /// :param platform_severities: The severities that also go to the platform's log; none sends
 ///     :attr:`~mln.log.LogSeverities.ALL` nowhere else.
-/// :raises ~mln.errors.InvalidArgumentError: when :func:`platform_severities
-///     <mln.log.set_callback>` names unknown bits.
+/// :raises ~mln.errors.InvalidArgumentError: when :func:`platform_severities <mln.log.messages>`
+///     names unknown bits.
 #[pyfunction]
 #[pyo3(signature = (*, platform_severities))]
-fn set_callback<'py>(
+fn messages<'py>(
     py: Python<'py>,
     platform_severities: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyAny>> {
@@ -128,7 +126,7 @@ fn reset(py: Python<'_>) -> PyResult<()> {
 /// Adds the module's classes and functions to the extension module.
 pub(crate) fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let module = PyModule::new(parent.py(), "mln.log")?;
-    module.add_function(wrap_pyfunction!(set_callback, &module)?)?;
+    module.add_function(wrap_pyfunction!(messages, &module)?)?;
     module.add_function(wrap_pyfunction!(reset, &module)?)?;
     parent.add("log", module)
 }
