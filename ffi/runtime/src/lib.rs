@@ -17,6 +17,8 @@
 //! - `custom_source`: the options of custom sources, whose tiles a host
 //!   supplies, and the GeoJSON it answers a tile with;
 //! - `offline`: the checks on an offline region's definition;
+//! - `render_target`: the checks of the render targets that callers
+//!   describe, and their conversions that need no platform's objects;
 //! - the process-wide services: what happens at process exit
 //!   (`process_exit`), the thread that parses for callers that wait
 //!   (`parse_thread`), the network status that every runtime follows
@@ -54,6 +56,7 @@ pub mod platform;
 pub mod process_exit;
 pub mod query;
 pub mod registry;
+pub mod render_target;
 pub mod style_expression;
 pub mod url_rules;
 pub mod vocab;

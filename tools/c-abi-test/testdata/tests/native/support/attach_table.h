@@ -247,7 +247,7 @@ static inline void mln_test_run_set_target_table(
     {"a texture named twice", member##_with_a_texture_twice,               \
      MLN_STATUS_INVALID_ARGUMENT, "distinct textures"},                    \
     {"a ring too deep", member##_too_deep, MLN_STATUS_INVALID_ARGUMENT,    \
-     "MLN_TEXTURE_RING_MAX_DEPTH"}
+     "more textures than a ring holds"}
 
 // A logical size every descriptor default can take.
 static inline mln_logical_size mln_test_target_size(void) {

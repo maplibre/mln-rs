@@ -68,6 +68,7 @@ The rest comes from types and names:
   name items of the surface. A module whose code doesn't use `ErrorKind` imports
   it under `#[cfg(doc)]` for those links.
 - The surface checks what every binding would: finite numbers, ranges, empty
-  text and expressions, with the errors that name what is wrong. An adapter
-  checks only what its language's form adds, such as a C struct's size, its
-  `fields` bits and an enum's raw value.
+  text and expressions, and a render target's sizes and rings, with the errors
+  that name what is wrong. An adapter checks only what its language's form adds,
+  such as a C struct's size, its `fields` bits and an enum's raw value, and
+  makes the platform's objects that a value names, such as a window's surface.
