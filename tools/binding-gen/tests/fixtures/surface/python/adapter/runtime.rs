@@ -72,6 +72,12 @@ pub(crate) fn encode_zoom_levels(
     py: Python<'_>,
     value: api::runtime::ZoomLevels,
 ) -> PyResult<Bound<'_, PyAny>> {
+    runtime::value::within_capacity(
+        py,
+        value.levels.len(),
+        api::runtime::MAX_ZOOM_LEVELS,
+        "ZoomLevels.levels",
+    )?;
     let fields = [
         runtime::value::encode_list(py, value.levels, runtime::value::encode)?,
     ];

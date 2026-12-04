@@ -293,6 +293,20 @@ impl Generator<'_, '_> {
                 if encoded {
                     let encode = format_ident!("encode_{id}");
                     let class = format_ident!("{id}_class");
+                    // A list that C holds inline fails beyond its capacity
+                    // here too, so that every binding reads the same list.
+                    let checks: Vec<TokenStream> = fields
+                        .iter()
+                        .filter_map(|field| {
+                            let constant = self.plan.index.constant(field.capacity.as_deref()?)?;
+                            let capacity: syn::Path = syn::parse_str(&format!("api::{}", constant.rust)).ok()?;
+                            let name = ident(&field.name);
+                            let what = format!("{}.{}", names::pascal(id), names::snake(&field.name));
+                            Some(quote! {
+                                runtime::value::within_capacity(py, value.#name.len(), #capacity, #what)?;
+                            })
+                        })
+                        .collect();
                     let values = fields.iter().map(|field| {
                         let name = ident(&field.name);
                         self.encode(&field.ty, &quote!(value.#name))
@@ -301,6 +315,7 @@ impl Generator<'_, '_> {
                     self.items.push(quote! {
                         #doc
                         pub(crate) fn #encode(py: Python<'_>, value: #rust) -> PyResult<Bound<'_, PyAny>> {
+                            #(#checks)*
                             let fields = [#(#values?),*];
                             #class(py)?.call1(PyTuple::new(py, fields)?)
                         }

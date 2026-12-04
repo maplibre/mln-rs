@@ -78,7 +78,8 @@ they can't or shouldn't:
   scope holds, such as a view that a method begins, is released by the call that
   ends the scope. A two-phase object has no such release to name.
 - `#[ffi(c_result = "..")]` on a function names the out-parameter of its result
-  when that is a primitive, which has no name to take one from.
+  when the result has no type to take a name from: a primitive, or a list of
+  primitives.
 - `#[ffi::record(c_mask = "..")]` gives a record's presence mask as `c_mask`
   does an options type's.
 - `#[ffi::union(c_kind = "..")]` gives the stem of a union's kind enum,
@@ -197,7 +198,8 @@ own terms:
 - `#[ffi(capacity = CONSTANT)]` on a `Vec` field holds at most that many items
   inside the struct, as C's `T name[CAPACITY]` and its count, so the list lends
   no memory. The surface keeps the list within the capacity, a constant from 1
-  to 65535.
+  to 65535, and a binding fails a call whose result holds a longer list with
+  `ErrorKind::Failed` rather than cut it short or read more than C would.
 - `#[ffi(result_len = param)]` writes a returned list as long as the list
   parameter `param` to the caller's array of that length, C's `T* out_<word>`,
   so its items hold no memory and aren't sized records.

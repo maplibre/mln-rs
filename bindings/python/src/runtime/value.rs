@@ -28,6 +28,21 @@ use pyo3::types::{IntoPyDict, PyByteArray, PyBytes, PyString, PyTuple, PyType};
 use super::{Name, raise};
 
 /// Checks that `value` is an instance of `class`, which `expected` names.
+/// Fails with `FailedError` when a list of `len` items that a value holds
+/// is longer than its `capacity`, as C holds it inline: the surface keeps
+/// such lists within their capacities, and every binding reads the same
+/// list. `name` names the list.
+pub(crate) fn within_capacity(py: Python<'_>, len: usize, capacity: impl TryInto<usize>, name: &str) -> PyResult<()> {
+    let capacity = capacity.try_into().unwrap_or(usize::MAX);
+    if len > capacity {
+        return Err(raise(
+            py,
+            Error::failed(format!("{name} holds {len} items, more than its capacity of {capacity}")),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn instance(value: &Bound<'_, PyAny>, class: &Bound<'_, PyType>, name: Name<'_>) -> PyResult<()> {
     if value.is_instance(class)? {
         return Ok(());
