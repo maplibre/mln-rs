@@ -23,6 +23,9 @@ pub struct GestureOutcome {
     pub next_tick: Option<NextTick>,
     /// The corners of the box that a box zoom under way covers.
     pub box_zoom: Option<[ScreenCoordinate; 2]>,
+    /// Whether a pointer gesture has crossed its thresholds and drives the
+    /// camera or a box zoom, so the host may claim the pointers.
+    pub pointer_gesture_active: bool,
     /// The taps, long presses and notches recognized since the last call.
     pub events: Vec<GestureEvent>,
 }
@@ -70,7 +73,13 @@ impl Recognizer {
 
     fn outcome(&mut self, handled: bool, next_tick: Option<NextTick>) -> GestureOutcome {
         let events = self.gestures.take_events();
-        GestureOutcome { handled, next_tick, box_zoom: self.gestures.box_zoom(), events }
+        GestureOutcome {
+            handled,
+            next_tick,
+            box_zoom: self.gestures.box_zoom(),
+            pointer_gesture_active: self.gestures.pointer_gesture_active(),
+            events,
+        }
     }
 }
 

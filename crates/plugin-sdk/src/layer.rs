@@ -9,17 +9,20 @@ use std::sync::Arc;
 use crate::backend::{
     AfterGpuHandle, AfterGpuRefBackend, DrawGroupBackend, DrawsBackend, EvaluateCxBackend, EvaluatedLayerBackend,
     FrameBackend, FrameQueryCxMutBackend, FrameQueryCxReadBackend, GroundHeightsHandle, HitCxBackend, HostBackend,
-    IndexBufferHandle, MeshHandle, PaintAttributesHandle, PrepareCxMutBackend, PrepareCxReadBackend, ResourcesBackend,
+    IndexBufferHandle, LoadedResourceHandle, MeshHandle, PaintAttributesHandle, PaintResourcesBackend,
+    PrepareCxMutBackend, PrepareCxReadBackend, ResourceBuilderBackend, ResourceDecodeCxBackend, ResourcesBackend,
     TargetHandle, TextureHandle, TileBackend, TileBuildCxBackend, TileGeometryBackend, TileGeometryBuilderBackend,
-    UpdateCxMutBackend, UpdateCxReadBackend, VertexBufferHandle, ViewBackend,
+    UpdateCxMutBackend, UpdateCxReadBackend, VertexBufferHandle, ViewBackend, WeakResourceHandle,
 };
 use crate::error::Result;
+use crate::extension::CompiledExpr;
 use crate::program::{AttributeFormat, Program, ProgramDesc};
 use crate::types::{
-    Alignment, CollisionShape, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange, FeatureType,
-    FrameInfo, GpuEnd, LatLng, LayerInput, LendAt, LendFrame, LendStage, MapMode, PointI16, ProjectedPoint,
-    ProjectionUbo, ProjectionVariant, RenderPasses, SamplerState, ScreenPoint, TerrainMode, TextureChannelType,
-    TextureFormat, TileChanges, TileId, TileOrder, TileTransform, Vec2, ViewInfo,
+    Alignment, CollisionItem, CollisionShape, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange,
+    FeatureId, FeatureType, FrameInfo, GpuEnd, LatLng, LayerInput, LendAt, LendFrame, LendStage, LightInfo, MapMode,
+    PlacementItemState, PlacementParams, PointI16, ProjectedPoint, ProjectionUbo, ProjectionVariant, RenderPasses,
+    SamplerState, ScreenPoint, StyleImageInfo, TerrainMode, TextureChannelType, TextureFormat, TileChanges, TileId,
+    TileOrder, TileTransform, Vec2, ViewInfo,
 };
 
 // ---------------------------------------------------------------------------
@@ -62,6 +65,73 @@ pub enum PropertyScope {
     Layout,
 }
 
+/// Bitflags declaring which stages of a layer read the file a resource property
+/// names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ResourceUse(u32);
+
+impl ResourceUse {
+    pub const NONE: Self = Self(0);
+    /// Drawing reads the file. A tile lays out without waiting for it:
+    /// [`TileBuildCx::eval_draw_resource`] adds it to the tile, and
+    /// [`Tile::resource`] / [`TileCx::resource`] reads it once it has loaded.
+    pub const DRAW: Self = Self(1 << 0);
+    /// The tile's layout reads the file, so the tile waits for it before
+    /// running [`LayerPlugin::build_tile_geometry`].
+    /// [`TileBuildCx::eval_layout_resource`] reads its compact layout bytes.
+    pub const LAYOUT: Self = Self(1 << 1);
+    pub const ALL: Self = Self(Self::DRAW.0 | Self::LAYOUT.0);
+
+    #[must_use]
+    pub const fn from_bits(bits: u32) -> Option<Self> {
+        if bits & !Self::ALL.0 == 0 { Some(Self(bits)) } else { None }
+    }
+
+    #[must_use]
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    #[must_use]
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    #[must_use]
+    pub const fn draws(self) -> bool {
+        self.contains(Self::DRAW)
+    }
+
+    #[must_use]
+    pub const fn lays_out(self) -> bool {
+        self.contains(Self::LAYOUT)
+    }
+}
+
+impl core::ops::BitOr for ResourceUse {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self {
+        self.union(rhs)
+    }
+}
+
+impl core::ops::BitOrAssign for ResourceUse {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
+    }
+}
+
 /// Typed default value for a custom style property.
 #[derive(Clone, Copy, Debug)]
 pub enum PropertyDefault<'a> {
@@ -72,7 +142,25 @@ pub enum PropertyDefault<'a> {
     LatLng(LatLng),
     RotationDegrees(f32),
     String(&'a str),
-    Enum { variants: &'a [&'a str], default_index: u32 },
+    Enum {
+        variants: &'a [&'a str],
+        default_index: u32,
+    },
+    /// The URL of a file the layer loads, which [`LayerPlugin::decode_resource`]
+    /// decodes on a worker. An empty URL names no file.
+    Resource {
+        default_url: &'a str,
+        usage: ResourceUse,
+        kind: u32,
+    },
+}
+
+impl PropertyDefault<'_> {
+    /// Whether paint properties with this value type transition by default.
+    #[must_use]
+    pub const fn default_transitions(&self) -> bool {
+        matches!(self, Self::Float(_) | Self::Color(_) | Self::Vec2(_) | Self::LatLng(_) | Self::RotationDegrees(_))
+    }
 }
 
 /// Descriptor for one custom paint or layout property.
@@ -84,12 +172,15 @@ pub struct PropertyDesc<'a> {
     pub paint_lays_out: bool,
     pub attribute_name: &'a str,
     pub default: PropertyDefault<'a>,
+    /// Whether this paint property interpolates across style transitions.
+    pub transitions: bool,
 }
 
 impl<'a> PropertyDesc<'a> {
     /// Constant (non-data-driven) paint property.
     #[must_use]
     pub const fn paint(name: &'a str, default: PropertyDefault<'a>) -> Self {
+        let transitions = default.default_transitions();
         Self {
             name,
             scope: PropertyScope::Paint,
@@ -97,16 +188,72 @@ impl<'a> PropertyDesc<'a> {
             paint_lays_out: false,
             attribute_name: "",
             default,
+            transitions,
         }
     }
 
     /// Data-driven paint property backed by a vertex attribute.
     #[must_use]
     pub const fn paint_data_driven(name: &'a str, attribute_name: &'a str, default: PropertyDefault<'a>) -> Self {
-        Self { name, scope: PropertyScope::Paint, data_driven: true, paint_lays_out: false, attribute_name, default }
+        let transitions = default.default_transitions();
+        Self {
+            name,
+            scope: PropertyScope::Paint,
+            data_driven: true,
+            paint_lays_out: false,
+            attribute_name,
+            default,
+            transitions,
+        }
     }
 
-    /// Layout property.
+    /// Resource property: a data-driven layout property whose value is the
+    /// URL of a file the layer loads, for a [`LayerInput::GeometryTiles`]
+    /// layer, with resource format `kind` = 0.
+    #[must_use]
+    pub const fn resource(name: &'a str, default_url: &'a str, usage: ResourceUse) -> Self {
+        Self::resource_kind(name, default_url, usage, 0)
+    }
+
+    /// Resource property with an explicit plugin-defined format `kind` tag
+    /// passed to [`LayerPlugin::decode_resource`].
+    #[must_use]
+    pub const fn resource_kind(name: &'a str, default_url: &'a str, usage: ResourceUse, kind: u32) -> Self {
+        Self {
+            name,
+            scope: PropertyScope::Layout,
+            data_driven: true,
+            paint_lays_out: false,
+            attribute_name: "",
+            default: PropertyDefault::Resource { default_url, usage, kind },
+            transitions: false,
+        }
+    }
+
+    /// Paint resource property: a non-data-driven paint property whose value is
+    /// the URL of one file the layer draws with, for a layer of any
+    /// [`LayerInput`], with resource format `kind` = 0.
+    #[must_use]
+    pub const fn paint_resource(name: &'a str, default_url: &'a str) -> Self {
+        Self::paint_resource_kind(name, default_url, 0)
+    }
+
+    /// Paint resource property with an explicit plugin-defined format `kind`
+    /// tag passed to [`LayerPlugin::decode_resource`].
+    #[must_use]
+    pub const fn paint_resource_kind(name: &'a str, default_url: &'a str, kind: u32) -> Self {
+        Self {
+            name,
+            scope: PropertyScope::Paint,
+            data_driven: false,
+            paint_lays_out: false,
+            attribute_name: "",
+            default: PropertyDefault::Resource { default_url, usage: ResourceUse::DRAW, kind },
+            transitions: false,
+        }
+    }
+
+    /// Constant (non-data-driven) layout property.
     #[must_use]
     pub const fn layout(name: &'a str, default: PropertyDefault<'a>) -> Self {
         Self {
@@ -116,7 +263,29 @@ impl<'a> PropertyDesc<'a> {
             paint_lays_out: false,
             attribute_name: "",
             default,
+            transitions: false,
         }
+    }
+
+    /// Feature-dependent (data-driven) layout property.
+    #[must_use]
+    pub const fn layout_data_driven(name: &'a str, default: PropertyDefault<'a>) -> Self {
+        Self {
+            name,
+            scope: PropertyScope::Layout,
+            data_driven: true,
+            paint_lays_out: false,
+            attribute_name: "",
+            default,
+            transitions: false,
+        }
+    }
+
+    /// Overrides whether this paint property interpolates across style transitions.
+    #[must_use]
+    pub const fn with_transitions(mut self, transitions: bool) -> Self {
+        self.transitions = transitions;
+        self
     }
 }
 
@@ -129,6 +298,39 @@ pub struct LayerDesc<'a> {
     pub terrain_mode: TerrainMode,
     pub is_volume: bool,
     pub properties: &'a [PropertyDesc<'a>],
+    /// Whether tile buckets built for this layer report content elevation via
+    /// [`TileGeometryBuilder::set_max_elevation`] for high-pitch tile cover.
+    pub reports_content_elevation: bool,
+    /// Whether this layer reads style images during `prepare` and declares
+    /// per-tile image dependencies via [`TileBuildCx::depend_on_image`].
+    pub reads_style_images: bool,
+    /// Whether this layer participates in engine collision placement via
+    /// [`TileGeometryBuilder::add_collision_item`] and [`Evaluation::placement`].
+    pub participates_in_placement: bool,
+}
+
+impl<'a> LayerDesc<'a> {
+    /// Creates a descriptor for `name` and `input` with default options.
+    #[must_use]
+    pub const fn new(name: &'a str, input: LayerInput) -> Self {
+        Self {
+            name,
+            input,
+            tile_order: TileOrder::ById,
+            terrain_mode: TerrainMode::Flat,
+            is_volume: false,
+            properties: &[],
+            reports_content_elevation: false,
+            reads_style_images: false,
+            participates_in_placement: false,
+        }
+    }
+}
+
+impl Default for LayerDesc<'_> {
+    fn default() -> Self {
+        Self::new("", LayerInput::Frame)
+    }
 }
 
 /// Output of [`LayerInstance::evaluate`].
@@ -144,6 +346,15 @@ pub struct Evaluation {
     /// ([`Frame::collision_shapes`]). Placement records them only while a
     /// layer the frame draws reads them.
     pub reads_collision_shapes: bool,
+    /// Whether the layer's composite blend mode reads the backdrop behind it
+    /// (prevents routing into a shared target).
+    pub reads_backdrop: bool,
+    /// Whether the layer uses a non-normal composite blend mode (affects
+    /// terrain drape stacking).
+    pub blends: bool,
+    /// Per-frame placement parameters when [`LayerDesc::participates_in_placement`]
+    /// is `true` (`None` skips placement for this frame).
+    pub placement: Option<PlacementParams>,
 }
 
 impl Evaluation {
@@ -157,6 +368,9 @@ impl Evaluation {
             needs_repaint: false,
             repaint_after_ns: None,
             reads_collision_shapes: false,
+            reads_backdrop: false,
+            blends: false,
+            placement: None,
         }
     }
 }
@@ -267,7 +481,27 @@ impl Texture {
     pub fn handle(&self) -> &dyn TextureHandle {
         &*self.inner
     }
+
+    /// Stable, non-zero identifier for comparing texture handles.
+    #[must_use]
+    pub fn id(&self) -> u64 {
+        self.inner.id()
+    }
 }
+
+impl Clone for Texture {
+    fn clone(&self) -> Self {
+        Self { inner: self.inner.clone_handle() }
+    }
+}
+
+impl PartialEq for Texture {
+    fn eq(&self, other: &Self) -> bool {
+        self.id() == other.id()
+    }
+}
+
+impl Eq for Texture {}
 
 /// Owned offscreen render target handle.
 #[derive(Debug)]
@@ -292,6 +526,19 @@ impl Target {
     #[must_use]
     pub fn texture(&self) -> Option<Texture> {
         self.inner.texture()
+    }
+
+    /// Resizes this render target in place without changing its texture identity.
+    ///
+    /// When the size changes, any previously rendered contents are discarded.
+    pub fn set_size(&self, res: &mut Resources<'_>, width: u32, height: u32) -> Result<()> {
+        res.backend.target_set_size(self, width, height)
+    }
+
+    /// Returns whether this target still holds contents rendered in a prior frame.
+    #[must_use]
+    pub fn holds(&self, res: &Resources<'_>) -> bool {
+        res.backend.target_holds(self)
     }
 }
 
@@ -524,6 +771,12 @@ impl<'a> EvaluatedLayer<'a> {
     pub fn paint_enum(&self, slot: u32) -> Result<u32> {
         self.backend.paint_enum(slot)
     }
+
+    /// Reads the parsed value of layer extension member `name`, if set and of type `T`.
+    #[must_use]
+    pub fn member<T: 'static>(&self, name: &str) -> Option<&'a T> {
+        self.backend.member_any(name)?.downcast_ref()
+    }
 }
 
 /// Borrowed context for [`LayerInstance::evaluate`].
@@ -549,6 +802,26 @@ impl<'a> EvaluateCx<'a> {
     #[must_use]
     pub fn time_point_ns(&self) -> Option<i64> {
         self.backend.time_point_ns()
+    }
+
+    /// Evaluates a compiled `f32` expression against the current evaluation
+    /// context (zoom, camera, global state), returning `fallback` when undefined.
+    #[must_use]
+    pub fn eval_expr_f32(&self, expr: &CompiledExpr<f32>, fallback: f32) -> f32 {
+        if let Some(&value) = expr.constant_value() {
+            return value;
+        }
+        self.backend.eval_expr_f32(expr, fallback)
+    }
+
+    /// Evaluates a compiled [`Color`] expression against the current evaluation
+    /// context (zoom, camera, global state), returning `fallback` when undefined.
+    #[must_use]
+    pub fn eval_expr_color(&self, expr: &CompiledExpr<Color>, fallback: Color) -> Color {
+        if let Some(&value) = expr.constant_value() {
+            return value;
+        }
+        self.backend.eval_expr_color(expr, fallback)
     }
 }
 
@@ -590,6 +863,178 @@ impl<'a> UpdateCx<'a> {
     }
 }
 
+/// Alpha representation for host-decoded images in [`ResourceBuilder::add_encoded_image`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ImageAlpha {
+    /// RGB channels premultiplied by alpha (standard for alpha-blended color textures).
+    Premultiplied,
+    /// Unpremultiplied straight RGBA8 (for non-color data maps such as normals or PBR channels).
+    Straight,
+}
+
+/// Borrowed RGBA8 image decoded by the host's image decoder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DecodedImage<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub alpha: ImageAlpha,
+    pub pixels: &'a [u8],
+}
+
+/// Names one load of a resource's file. Every tile that draws with the file
+/// sees the same id, so it keys what a layer makes of the file once, such as
+/// its meshes; a file loaded again after a failure gets a new one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ResourceId(pub u64);
+
+/// Compact layout data produced by [`LayerPlugin::decode_resource`] via
+/// [`ResourceBuilder::set_layout`], borrowed on tile workers during
+/// [`LayerPlugin::build_tile_geometry`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayoutResource<'a> {
+    pub id: ResourceId,
+    pub bytes: &'a [u8],
+}
+
+/// A loaded, worker-decoded resource ([`LayerPlugin::decode_resource`]).
+#[derive(Debug)]
+pub struct LoadedResource {
+    inner: Box<dyn LoadedResourceHandle>,
+}
+
+impl LoadedResource {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_handle(inner: Box<dyn LoadedResourceHandle>) -> Self {
+        Self { inner }
+    }
+
+    #[must_use]
+    pub fn id(&self) -> ResourceId {
+        self.inner.id()
+    }
+
+    /// Number of binary draw buffers written by [`ResourceBuilder::add_buffer`].
+    #[must_use]
+    pub fn buffer_count(&self) -> usize {
+        self.inner.buffer_count()
+    }
+
+    /// Binary draw buffer at `index`.
+    #[must_use]
+    pub fn buffer(&self, index: usize) -> Option<&[u8]> {
+        self.inner.buffer(index)
+    }
+
+    /// Number of host-decoded images queued by [`ResourceBuilder::add_encoded_image`].
+    #[must_use]
+    pub fn image_count(&self) -> usize {
+        self.inner.image_count()
+    }
+
+    /// Host-decoded RGBA8 image at `index`.
+    #[must_use]
+    pub fn image(&self, index: usize) -> Option<DecodedImage<'_>> {
+        self.inner.image(index)
+    }
+
+    /// A handle that doesn't keep the resource alive, which tells a layer when
+    /// no tile or layer holds the file anymore, so that it can drop what it
+    /// cached for it (such as GPU meshes or textures).
+    #[must_use]
+    pub fn downgrade(&self) -> WeakResource {
+        self.inner.downgrade()
+    }
+}
+
+/// A handle to a resource that doesn't keep it alive
+/// ([`LoadedResource::downgrade`]).
+#[derive(Clone, Debug)]
+pub struct WeakResource {
+    id: ResourceId,
+    inner: Arc<dyn WeakResourceHandle>,
+}
+
+impl WeakResource {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_handle(id: ResourceId, inner: Arc<dyn WeakResourceHandle>) -> Self {
+        Self { id, inner }
+    }
+
+    #[must_use]
+    pub fn id(&self) -> ResourceId {
+        self.id
+    }
+
+    /// Whether any tile or layer still holds the resource.
+    #[must_use]
+    pub fn is_alive(&self) -> bool {
+        self.inner.is_alive()
+    }
+}
+
+/// Worker context passed to [`LayerPlugin::decode_resource`].
+pub struct ResourceDecodeCx<'a> {
+    backend: &'a dyn ResourceDecodeCxBackend,
+}
+
+impl<'a> ResourceDecodeCx<'a> {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_backend(backend: &'a dyn ResourceDecodeCxBackend) -> Self {
+        Self { backend }
+    }
+
+    /// Plugin-defined format `kind` tag declared on the resource property.
+    #[must_use]
+    pub fn kind(&self) -> u32 {
+        self.backend.kind()
+    }
+
+    /// URL of the resource file being decoded.
+    #[must_use]
+    pub fn url(&self) -> &str {
+        self.backend.url()
+    }
+
+    /// Raw bytes of the resource file.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        self.backend.bytes()
+    }
+}
+
+/// Output builder passed to [`LayerPlugin::decode_resource`].
+pub struct ResourceBuilder<'a> {
+    backend: &'a mut dyn ResourceBuilderBackend,
+}
+
+impl<'a> ResourceBuilder<'a> {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_backend(backend: &'a mut dyn ResourceBuilderBackend) -> Self {
+        Self { backend }
+    }
+
+    /// Writes small layout-only bytes delivered to tile layout workers.
+    pub fn set_layout(&mut self, bytes: &[u8]) -> Result<()> {
+        self.backend.set_layout(bytes)
+    }
+
+    /// Appends a transferable binary draw buffer and returns its 0-based index.
+    pub fn add_buffer(&mut self, bytes: &[u8]) -> Result<usize> {
+        self.backend.add_buffer(bytes)
+    }
+
+    /// Queues an encoded PNG, JPEG, or WebP image for host decoding (using
+    /// `createImageBitmap` on Web Workers in the browser) and returns its
+    /// 0-based image index in [`LoadedResource::image`].
+    pub fn add_encoded_image(&mut self, bytes: &[u8], alpha: ImageAlpha) -> Result<usize> {
+        self.backend.add_encoded_image(bytes, alpha)
+    }
+}
+
 /// Borrowed context for [`LayerInstance::create_tile_resources`].
 pub struct TileCx<'a> {
     evaluated: EvaluatedLayer<'a>,
@@ -597,6 +1042,7 @@ pub struct TileCx<'a> {
     frame: Frame<'a>,
     tile: Tile<'a>,
     resources: &'a mut dyn ResourcesBackend,
+    paint_resources: &'a dyn PaintResourcesBackend,
 }
 
 impl<'a> TileCx<'a> {
@@ -608,8 +1054,27 @@ impl<'a> TileCx<'a> {
         frame: Frame<'a>,
         tile: Tile<'a>,
         resources: &'a mut dyn ResourcesBackend,
+        paint_resources: &'a dyn PaintResourcesBackend,
     ) -> Self {
-        Self { evaluated, projection_variant, frame, tile, resources }
+        Self { evaluated, projection_variant, frame, tile, resources, paint_resources }
+    }
+
+    /// The draw resource at `index` among those the tile's layout added
+    /// ([`TileBuildCx::eval_draw_resource`]), once its file has loaded and
+    /// decoded. `None` while it loads, after it failed, or for an index the
+    /// layout didn't add. When the file arrives, the engine asks for the
+    /// tile's resources again, handing back the previous ones.
+    #[must_use]
+    pub fn resource(&self, index: u32) -> Option<LoadedResource> {
+        self.tile.resource(index)
+    }
+
+    /// The resource named by the paint resource property at `paint_slot`, once
+    /// its file has loaded and decoded. `None` while it loads, after it failed,
+    /// or when the property's URL is empty.
+    #[must_use]
+    pub fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource> {
+        self.paint_resources.paint_resource(paint_slot)
     }
 
     #[must_use]
@@ -676,6 +1141,14 @@ impl<'a, T: 'static> PrepareCx<'a, T> {
         self.projection_variant
     }
 
+    /// The resource named by the paint resource property at `paint_slot`, once
+    /// its file has loaded and decoded. `None` while it loads, after it failed,
+    /// or when the property's URL is empty.
+    #[must_use]
+    pub fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource> {
+        self.ro.paint_resource(paint_slot)
+    }
+
     #[must_use]
     pub fn tile_count(&self) -> usize {
         self.ro.tile_count()
@@ -720,6 +1193,37 @@ impl<'a, T: 'static> PrepareCx<'a, T> {
     #[must_use]
     pub fn read_shared_target(&mut self, name: &str) -> Option<Texture> {
         self.rw.read_shared_target(name)
+    }
+
+    /// Monotonic version that increments whenever a style image is added,
+    /// updated, removed, or cleared.
+    #[must_use]
+    pub fn style_image_version(&self) -> u64 {
+        self.ro.style_image_version()
+    }
+
+    /// Metadata of the style image named `name`, or `None` if absent.
+    #[must_use]
+    pub fn style_image_info(&self, name: &str) -> Option<StyleImageInfo> {
+        self.ro.style_image_info(name)
+    }
+
+    /// Borrowed premultiplied RGBA8 pixel bytes of the style image named
+    /// `name`, or `None` if absent.
+    #[must_use]
+    pub fn style_image_pixels(&self, name: &str) -> Option<&'a [u8]> {
+        self.ro.style_image_pixels(name)
+    }
+
+    /// Requests another frame on the next vsync (in continuous mode).
+    pub fn request_repaint(&mut self) {
+        self.rw.request_repaint();
+    }
+
+    /// Requests another frame after `delay_ns` nanoseconds from the current
+    /// frame's time point (in continuous mode; ignored in still modes).
+    pub fn request_repaint_after_ns(&mut self, delay_ns: u64) {
+        self.rw.request_repaint_after_ns(delay_ns);
     }
 }
 
@@ -789,6 +1293,28 @@ impl<'a> Tile<'a> {
     pub fn raster_info(&self) -> Option<RasterTileInfo<'a>> {
         self.backend.raster_info()
     }
+
+    /// The draw resource at `index` among those this tile's layout added
+    /// ([`TileBuildCx::eval_draw_resource`]), once its file has loaded and
+    /// decoded.
+    #[must_use]
+    pub fn resource(&self, index: u32) -> Option<LoadedResource> {
+        self.backend.resource(index as usize)
+    }
+
+    /// Monotonic version incremented whenever engine placement updates this
+    /// tile's [`placement_states`](Self::placement_states).
+    #[must_use]
+    pub fn placement_version(&self) -> u64 {
+        self.backend.placement_version()
+    }
+
+    /// Latest per-collision-item placement states for this tile, parallel to
+    /// the items emitted via [`TileGeometryBuilder::add_collision_item`].
+    #[must_use]
+    pub fn placement_states(&self) -> Cow<'a, [PlacementItemState]> {
+        self.backend.placement_states()
+    }
 }
 
 /// Borrowed worker-built tile geometry handle.
@@ -856,11 +1382,12 @@ impl<'a> TileGeometry<'a> {
 }
 
 /// Information about the currently loaded feature inside [`TileBuildCx`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadedFeatureInfo {
     pub feature_index: usize,
     pub feature_type: FeatureType,
     pub ring_count: usize,
+    pub id: Option<FeatureId>,
 }
 
 /// Tile-worker layout context passed to [`LayerPlugin::build_tile_geometry`].
@@ -949,6 +1476,33 @@ impl<'a> TileBuildCx<'a> {
         self.backend.eval_layout_str(layer_index, layout_slot, for_current_feature)
     }
 
+    /// Evaluates the draw resource property at `layout_slot`
+    /// ([`ResourceUse::DRAW`]) and adds the file it names to the tile, for
+    /// [`Tile::resource`] / [`TileCx::resource`] once the file has loaded.
+    /// Returns the file's index among the tile's draw resources, the same for
+    /// every feature that names the same `(kind, url)`, or `None` for an empty
+    /// URL.
+    pub fn eval_draw_resource(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> Result<Option<u32>> {
+        self.backend.eval_draw_resource(layer_index, layout_slot, for_current_feature)
+    }
+
+    /// Evaluates the layout resource property at `layout_slot`
+    /// ([`ResourceUse::LAYOUT`]) and returns its resolved compact layout bytes,
+    /// or `None` for an empty URL or a file that failed to load or decode.
+    pub fn eval_layout_resource(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> Result<Option<LayoutResource<'_>>> {
+        self.backend.eval_layout_resource(layer_index, layout_slot, for_current_feature)
+    }
+
     pub fn eval_layout_enum(&self, layer_index: usize, layout_slot: u32, for_current_feature: bool) -> Result<u32> {
         self.backend.eval_layout_enum(layer_index, layout_slot, for_current_feature)
     }
@@ -973,6 +1527,14 @@ impl<'a> TileBuildCx<'a> {
 
     pub fn index_current_feature(&mut self) -> Result<()> {
         self.backend.index_current_feature()
+    }
+
+    /// Records a style-image dependency for this tile, triggering
+    /// `styleimagemissing` when absent and relayout when added or updated.
+    ///
+    /// Effective when [`LayerDesc::reads_style_images`] is `true`.
+    pub fn depend_on_image(&mut self, name: &str) -> Result<()> {
+        self.backend.depend_on_image(name)
     }
 }
 
@@ -1007,6 +1569,12 @@ impl<'a> TileGeometryBuilder<'a> {
     pub fn set_max_elevation(&mut self, max_elevation: f32) -> Result<()> {
         self.backend.set_max_elevation(max_elevation)
     }
+
+    /// Appends a declarative collision item for engine placement when
+    /// [`LayerDesc::participates_in_placement`] is `true`.
+    pub fn add_collision_item(&mut self, item: CollisionItem) -> Result<()> {
+        self.backend.add_collision_item(item)
+    }
 }
 
 /// Borrowed per-frame read-only state (viewport, ground, tile projection).
@@ -1038,8 +1606,24 @@ impl<'a> Frame<'a> {
         self.backend.view()
     }
 
+    /// Returns the style's evaluated directional light for this frame.
+    #[must_use]
+    pub fn light(&self) -> LightInfo {
+        self.backend.light()
+    }
+
     pub fn tile_projection(&self, tile_id: TileId, transform: TileTransform) -> Result<ProjectionUbo> {
         self.backend.tile_projection(tile_id, transform)
+    }
+
+    /// Computes a column-major world-to-clip matrix in `f64` relative to
+    /// `origin_world` (`[world_x, world_y, altitude_m]`) before casting to `f32`.
+    ///
+    /// Accounts for viewport padding, center altitude, roll, FOV, and (when
+    /// `volume_depth` is true) OpenGL `[0, 1]` clip-Z remapping.
+    #[must_use]
+    pub fn camera_relative_projection(&self, origin_world: [f64; 3], volume_depth: bool) -> [f32; 16] {
+        self.backend.camera_relative_projection(origin_world, volume_depth)
     }
 
     #[must_use]
@@ -1077,6 +1661,13 @@ impl<'a> View<'a> {
     #[must_use]
     pub fn info(&self) -> ViewInfo {
         self.backend.info()
+    }
+
+    /// Camera eye position in world `[0..1]` x/y coordinates and altitude in meters
+    /// (works for both Mercator and globe projections).
+    #[must_use]
+    pub fn eye_world(&self) -> [f64; 3] {
+        self.backend.eye_world()
     }
 
     pub fn world_from_lat_lng(&self, lat_lng: LatLng) -> Result<(f64, f64)> {
@@ -1167,6 +1758,19 @@ impl<'a> Resources<'a> {
 
     pub fn write_texture(&mut self, texture: &Texture, data: &[u8], width: u32, height: u32) -> Result<()> {
         self.backend.write_texture(texture, data, width, height)
+    }
+
+    /// Writes `data` into the `width x height` sub-rectangle at `(x, y)` of `texture`.
+    pub fn write_texture_region(
+        &mut self,
+        texture: &Texture,
+        data: &[u8],
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    ) -> Result<()> {
+        self.backend.write_texture_region(texture, data, x, y, width, height)
     }
 
     pub fn create_target(
@@ -1419,12 +2023,44 @@ impl<'a> HitCx<'a> {
         self.backend.eval_paint_vec2(slot)
     }
 
+    pub fn eval_paint_rotation_degrees(&self, slot: u32) -> Result<f32> {
+        self.backend.eval_paint_rotation_degrees(slot)
+    }
+
     pub fn eval_paint_enum(&self, slot: u32) -> Result<u32> {
         self.backend.eval_paint_enum(slot)
     }
 
     pub fn eval_paint_string(&self, slot: u32) -> Result<String> {
         self.backend.eval_paint_string(slot)
+    }
+
+    pub fn eval_layout_f32(&self, slot: u32) -> Result<f32> {
+        self.backend.eval_layout_f32(slot)
+    }
+
+    pub fn eval_layout_bool(&self, slot: u32) -> Result<bool> {
+        self.backend.eval_layout_bool(slot)
+    }
+
+    pub fn eval_layout_color(&self, slot: u32) -> Result<Color> {
+        self.backend.eval_layout_color(slot)
+    }
+
+    pub fn eval_layout_vec2(&self, slot: u32) -> Result<Vec2> {
+        self.backend.eval_layout_vec2(slot)
+    }
+
+    pub fn eval_layout_rotation_degrees(&self, slot: u32) -> Result<f32> {
+        self.backend.eval_layout_rotation_degrees(slot)
+    }
+
+    pub fn eval_layout_enum(&self, slot: u32) -> Result<u32> {
+        self.backend.eval_layout_enum(slot)
+    }
+
+    pub fn eval_layout_string(&self, slot: u32) -> Result<String> {
+        self.backend.eval_layout_string(slot)
     }
 
     #[must_use]
@@ -1555,6 +2191,14 @@ pub trait LayerPlugin: Send + Sync + 'static {
     /// Optional tile-worker geometry layout hook (required for `LayerInput::GeometryTiles` layers).
     fn build_tile_geometry(&self, _cx: &mut TileBuildCx<'_>, _out: &mut TileGeometryBuilder<'_>) -> Result<()> {
         Ok(())
+    }
+
+    /// Decodes a fetched file into wire-native layout and draw data (`out`).
+    /// Runs once per `(kind, url)` on a worker (worker thread natively, Web
+    /// Worker in the browser). May queue host-decoded images via
+    /// [`ResourceBuilder::add_encoded_image`].
+    fn decode_resource(&self, _cx: &ResourceDecodeCx<'_>, _out: &mut ResourceBuilder<'_>) -> Result<()> {
+        Err(crate::Error::unsupported("the layer type decodes no resources"))
     }
 
     /// Optional query padding radius in pixels for worker-built tile geometry.

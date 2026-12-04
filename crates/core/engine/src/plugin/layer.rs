@@ -4,7 +4,7 @@
 use std::any::Any;
 use std::borrow::Cow;
 use std::rc::Rc;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use geojson::GeoJson;
@@ -25,67 +25,78 @@ use mln_gfx::types::{
 use mln_gfx::{Rgba, Size};
 use mln_plugin::backend::{
     DrawGroupBackend, DrawsBackend, EvaluateCxBackend, EvaluatedLayerBackend, FrameBackend, FrameQueryCxMutBackend,
-    FrameQueryCxReadBackend, GroundHeightsHandle, HitCxBackend, HostBackend, IndexBufferHandle, MeshHandle,
-    PaintAttributesHandle, PrepareCxMutBackend, PrepareCxReadBackend, ResourcesBackend, TargetHandle, TextureHandle,
-    TileBackend, TileBuildCxBackend, TileGeometryBackend, TileGeometryBuilderBackend, UpdateCxMutBackend,
-    UpdateCxReadBackend, VertexBufferHandle, ViewBackend,
+    FrameQueryCxReadBackend, GroundHeightsHandle, HitCxBackend, HostBackend, IndexBufferHandle, LoadedResourceHandle,
+    MeshHandle, PaintAttributesHandle, PaintResourcesBackend, PrepareCxMutBackend, PrepareCxReadBackend,
+    ResourceBuilderBackend, ResourceDecodeCxBackend, ResourcesBackend, TargetHandle, TextureHandle, TileBackend,
+    TileBuildCxBackend, TileGeometryBackend, TileGeometryBuilderBackend, UpdateCxMutBackend, UpdateCxReadBackend,
+    VertexBufferHandle, ViewBackend, WeakResourceHandle,
 };
 use mln_plugin::{
-    Alignment, CollisionShape, CollisionShapeKind, Color as PluginColor, ColorMode, Composite as PluginComposite,
-    CullFaceMode, CullFaceSide, CullFaceWinding, DepthMode, DrawGroup, DrawMode, DrawOptions,
-    DrawRange as PluginDrawRange, Draws as PluginDraws, Error as PluginError, EvaluateCx, EvaluatedLayer,
-    Evaluation as PluginEvaluation, FeatureType as PluginFeatureType, Frame as PluginFrame, FrameInfo, FrameQueryCx,
-    GroundHeights as PluginGroundHeights, Hit as PluginHit, HitCx, HitInfo, Host, IndexBuffer as PluginIndexBuffer,
-    LatLng as PluginLatLng, LayerBlend, LayerInput, LayerInstance, LayerPlugin, LendAt as PluginLendAt,
-    LoadedFeatureInfo, MapMode as PluginMapMode, Mesh as PluginMesh, MeshDesc as PluginMeshDesc,
-    PaintAttributes as PluginPaintAttributes, PointI16, PrepareCx, ProjectedPoint, ProjectionUbo, ProjectionVariant,
-    PropertyDefault, PropertyScope, RasterTileInfo, RenderPasses, Resources as PluginResources, Result as PluginResult,
-    SamplerState, ScreenPoint, Status, Target as PluginTarget, TerrainMode, Texture as PluginTexture,
-    TextureChannelType, TextureFilter, TextureFormat, TextureWrap, Tile, TileBuildCx, TileChanges, TileCx,
-    TileGeometry, TileGeometryBuilder, TileId, TileOrder as PluginTileOrder, TileTransform as PluginTileTransform,
-    UpdateCx, Vec2 as PluginVec2, VertexBinding as PluginVertexBinding, VertexBuffer as PluginVertexBuffer,
-    View as PluginView, ViewInfo,
+    Alignment, CollisionItem, CollisionShape, CollisionShapeKind, Color as PluginColor, ColorMode,
+    Composite as PluginComposite, CullFaceMode, CullFaceSide, CullFaceWinding, DecodedImage as PluginDecodedImage,
+    DepthMode, DrawGroup, DrawMode, DrawOptions, DrawRange as PluginDrawRange, Draws as PluginDraws,
+    Error as PluginError, EvaluateCx, EvaluatedLayer, Evaluation as PluginEvaluation, FeatureId as PluginFeatureId,
+    FeatureType as PluginFeatureType, Frame as PluginFrame, FrameInfo, FrameQueryCx,
+    GroundHeights as PluginGroundHeights, Hit as PluginHit, HitCx, HitInfo, Host, ImageAlpha,
+    IndexBuffer as PluginIndexBuffer, LatLng as PluginLatLng, LayerBlend, LayerInput, LayerInstance, LayerPlugin,
+    LayoutResource as PluginLayoutResource, LendAt as PluginLendAt, LightAnchor, LightInfo, LoadedFeatureInfo,
+    LoadedResource, MapMode as PluginMapMode, Mesh as PluginMesh, MeshDesc as PluginMeshDesc, OverlapMode,
+    PaintAttributes as PluginPaintAttributes, PlacementItemState, PlacementParams, PointI16, PrepareCx, ProjectedPoint,
+    ProjectionUbo, ProjectionVariant, PropertyDefault, PropertyScope, RasterTileInfo, RenderPasses, ResourceBuilder,
+    ResourceDecodeCx, ResourceId, Resources as PluginResources, Result as PluginResult, SamplerState, ScreenPoint,
+    Status, StyleImageInfo, Target as PluginTarget, TerrainMode, Texture as PluginTexture, TextureChannelType,
+    TextureFilter, TextureFormat, TextureWrap, Tile, TileBuildCx, TileChanges, TileCx, TileGeometry,
+    TileGeometryBuilder, TileId, TileOrder as PluginTileOrder, TileTransform as PluginTileTransform, UpdateCx,
+    Vec2 as PluginVec2, VertexBinding as PluginVertexBinding, VertexBuffer as PluginVertexBuffer, View as PluginView,
+    ViewInfo, WeakResource,
 };
 use mln_style::PropertyEvaluationParameters;
 use mln_style::color::Color;
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error as StyleError;
 use mln_style::expression::{EvaluationContext, ValueConverter};
-use mln_style::feature::{FeatureState, GeometryCollection, GeometryCoordinate, GeometryTileFeature};
+use mln_style::feature::{FeatureState, GeometryCollection, GeometryCoordinate, GeometryTileFeature, Identifier};
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::geometry::{FeatureType, Point};
 use mln_style::hash::HashSet;
 use mln_style::layer::dynamic::{
     DynamicDefault, DynamicEvaluated, DynamicLayerDesc, DynamicPropertyDesc, DynamicPropertyValue,
-    DynamicStyleLayerType, MAX_DYNAMIC_DATA_DRIVEN_PAINT, MAX_DYNAMIC_PROPERTIES,
+    DynamicStyleLayerType, MAX_DYNAMIC_DATA_DRIVEN_PAINT, MAX_DYNAMIC_PROPERTIES, ResourceSpec,
+    ResourceUse as StyleResourceUse,
 };
-use mln_style::layer::{LayerTypeInfo, PropertyScope as StylePropertyScope, SourceKind};
+use mln_style::layer::{ErasedLayerStyle, LayerTypeInfo, PropertyScope as StylePropertyScope, SourceKind};
 use mln_style::property::evaluated::Evaluated;
 use mln_style::property::value::PropertyValue;
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::time::Instant;
-use mln_style::types::{AlignmentType, CirclePitchScaleType, LayerBlendType, Rotation, TranslateAnchorType};
+use mln_style::types::{
+    AlignmentType, CirclePitchScaleType, LayerBlendType, LightAnchorType, Rotation, TranslateAnchorType,
+};
 
 use crate::camera::{TileProjector, View};
 use crate::draw::draws::{Draws, Group, LayerFrame};
 use crate::draw::ground::{FrameGround, GroundHeights, height_binding};
-use crate::draw::projection::{TileTransform, globe_extrude_scale, tile_projection};
+use crate::draw::projection::{
+    TileTransform, apply_volume_depth, camera_relative_projection, globe_extrude_scale, tile_projection,
+};
 use crate::draw::{
     Composite, Depth, Draw, DrawRange, IndexBuffer, Mesh, MeshDesc, Resources, Target, Texture, Textures, Uniforms,
     VertexAttribute, VertexBinding, VertexBuffer,
 };
+use crate::image::image_store::ImageStore;
 use crate::layer::binders::{PaintAttributes, PaintBinders as _};
 use crate::layer::bucket_geometry::{bucket_indexes, bucket_vertices};
 use crate::layer::dynamic::{
-    DynamicBucket, DynamicBuildCx, DynamicEvaluateCx, DynamicEvaluatedLayer, DynamicFrameQuery, DynamicFrameTile,
-    DynamicLayerConfig, DynamicLayerHandler, DynamicLayerInstance, DynamicLayerType, DynamicLayerValues,
-    DynamicPrepareCx, DynamicTileCx, DynamicTileData, DynamicUpdateCx,
+    DynamicBucket, DynamicBuildCx, DynamicCollisionItem, DynamicEvaluateCx, DynamicEvaluatedLayer, DynamicFrameQuery,
+    DynamicFrameTile, DynamicLayerConfig, DynamicLayerHandler, DynamicLayerInstance, DynamicLayerType,
+    DynamicLayerValues, DynamicPrepareCx, DynamicTileCx, DynamicTileData, DynamicUpdateCx,
 };
 use crate::layer::layer_drawing::TileMap;
-use crate::layer::render_layer::{Evaluation, OnTerrain};
+use crate::layer::layer_resource::{DecodedResource, PaintResources, ResourceDecodeBuilder};
+use crate::layer::render_layer::{DynamicPlacementParams, Evaluation, OnTerrain};
 use crate::map::MapMode;
-use crate::placement::{Shape, TestedShape};
+use crate::placement::{Overlap, Shape, TestedShape};
 use crate::plugin::program::{
     EngineProgram, create_program, resolve_attribute_name, resolve_uniform_block, to_attribute_format,
 };
@@ -104,17 +115,24 @@ use crate::tile_store::tile_cover::{TileCoverParameters, tile_cover};
 // Time conversion
 // ---------------------------------------------------------------------------
 
-static TIME_ORIGIN: LazyLock<Instant> = LazyLock::new(Instant::now);
-
 fn instant_to_ns(instant: Instant) -> i64 {
-    let origin = *TIME_ORIGIN;
-    if let Some(after) = instant.checked_duration_since(origin) {
-        i64::try_from(after.as_nanos()).unwrap_or(i64::MAX)
-    } else if let Some(before) = origin.checked_duration_since(instant) {
-        let nanos = i64::try_from(before.as_nanos()).unwrap_or(i64::MAX);
-        nanos.saturating_neg()
-    } else {
-        0
+    mln_style::time::instant_to_ns(instant)
+}
+
+fn from_identifier(id: Identifier) -> Option<PluginFeatureId> {
+    match id {
+        Identifier::Null => None,
+        Identifier::Uint(u) => Some(PluginFeatureId::U64(u)),
+        Identifier::Int(i) => Some(PluginFeatureId::I64(i)),
+        Identifier::Double(d) => {
+            const MAX_SAFE_INT: f64 = 9_007_199_254_740_991.0;
+            if d.is_finite() && d.fract() == 0.0 && (-MAX_SAFE_INT..=MAX_SAFE_INT).contains(&d) {
+                if d >= 0.0 { Some(PluginFeatureId::U64(d as u64)) } else { Some(PluginFeatureId::I64(d as i64)) }
+            } else {
+                Some(PluginFeatureId::String(d.to_string()))
+            }
+        }
+        Identifier::String(s) => Some(PluginFeatureId::String(s)),
     }
 }
 
@@ -389,6 +407,22 @@ fn to_sampler(s: SamplerState) -> GfxSamplerState {
     }
 }
 
+fn to_placement_params(p: PlacementParams) -> DynamicPlacementParams {
+    DynamicPlacementParams {
+        overlap: match p.overlap {
+            OverlapMode::Never => Overlap::Never,
+            OverlapMode::Always => Overlap::Always,
+            OverlapMode::Cooperative => Overlap::Cooperative,
+        },
+        ignore_placement: p.ignore_placement,
+        pitch_with_map: p.pitch_with_map,
+        rotate_with_map: p.rotate_with_map,
+        translate_px: [p.translate_px.x, p.translate_px.y],
+        translate_anchor: to_translate_anchor(p.translate_anchor),
+        box_scale: p.box_scale,
+    }
+}
+
 fn to_evaluation(ev: PluginEvaluation, time_point: Option<Instant>) -> Evaluation {
     let opaque = ev.passes.contains(RenderPasses::OPAQUE);
     let draws = opaque || ev.passes.contains(RenderPasses::TRANSLUCENT);
@@ -406,6 +440,9 @@ fn to_evaluation(ev: PluginEvaluation, time_point: Option<Instant>) -> Evaluatio
         needs_repaint: ev.needs_repaint,
         repaint_at,
         reads_collision_shapes: ev.reads_collision_shapes,
+        reads_backdrop: ev.reads_backdrop,
+        blends: ev.blends,
+        placement: ev.placement.map(to_placement_params),
     }
 }
 
@@ -493,6 +530,14 @@ struct EngineTexture {
 }
 
 impl TextureHandle for EngineTexture {
+    fn id(&self) -> u64 {
+        self.inner.id()
+    }
+
+    fn clone_handle(&self) -> Box<dyn TextureHandle> {
+        Box::new(EngineTexture { inner: self.inner.clone() })
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -557,6 +602,98 @@ impl std::fmt::Debug for EngineGroundHeights {
 impl GroundHeightsHandle for EngineGroundHeights {
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+}
+
+#[derive(Debug)]
+struct EngineWeakResource {
+    weak: Weak<DecodedResource>,
+}
+
+impl WeakResourceHandle for EngineWeakResource {
+    fn is_alive(&self) -> bool {
+        self.weak.strong_count() > 0
+    }
+}
+
+#[derive(Debug)]
+struct EngineLoadedResource {
+    id: ResourceId,
+    inner: Arc<DecodedResource>,
+}
+
+impl LoadedResourceHandle for EngineLoadedResource {
+    fn id(&self) -> ResourceId {
+        self.id
+    }
+
+    fn buffer_count(&self) -> usize {
+        self.inner.buffers.len()
+    }
+
+    fn buffer(&self, index: usize) -> Option<&[u8]> {
+        self.inner.buffers.get(index).map(|b| b.bytes.as_slice())
+    }
+
+    fn image_count(&self) -> usize {
+        self.inner.images.len()
+    }
+
+    fn image(&self, index: usize) -> Option<PluginDecodedImage<'_>> {
+        let img = self.inner.images.get(index)?;
+        Some(PluginDecodedImage {
+            width: img.width,
+            height: img.height,
+            alpha: if img.premultiplied { ImageAlpha::Premultiplied } else { ImageAlpha::Straight },
+            pixels: &img.pixels,
+        })
+    }
+
+    fn downgrade(&self) -> WeakResource {
+        WeakResource::from_handle(self.id, Arc::new(EngineWeakResource { weak: Arc::downgrade(&self.inner) }))
+    }
+}
+
+struct EngineResourceDecodeCx<'a> {
+    kind: u32,
+    url: &'a str,
+    bytes: &'a [u8],
+}
+
+impl ResourceDecodeCxBackend for EngineResourceDecodeCx<'_> {
+    fn kind(&self) -> u32 {
+        self.kind
+    }
+
+    fn url(&self) -> &str {
+        self.url
+    }
+
+    fn bytes(&self) -> &[u8] {
+        self.bytes
+    }
+}
+
+struct EngineResourceBuilder<'a> {
+    out: &'a mut ResourceDecodeBuilder,
+}
+
+impl ResourceBuilderBackend for EngineResourceBuilder<'_> {
+    fn set_layout(&mut self, bytes: &[u8]) -> PluginResult<()> {
+        self.out.set_layout(bytes);
+        Ok(())
+    }
+
+    fn add_buffer(&mut self, bytes: &[u8]) -> PluginResult<usize> {
+        Ok(self.out.add_buffer(bytes))
+    }
+
+    fn add_encoded_image(&mut self, bytes: &[u8], alpha: ImageAlpha) -> PluginResult<usize> {
+        let premultiplied = match alpha {
+            ImageAlpha::Premultiplied => true,
+            ImageAlpha::Straight => false,
+        };
+        Ok(self.out.add_encoded_image(bytes, premultiplied))
     }
 }
 
@@ -785,6 +922,9 @@ impl EvaluatedLayerBackend for EngineArcEvaluatedLayer {
     fn paint_enum(&self, slot: u32) -> PluginResult<u32> {
         eval_paint_enum(&self.inner, slot)
     }
+    fn member_any(&self, name: &str) -> Option<&(dyn Any + Send + Sync)> {
+        self.inner.style.base().members().parsed(name)
+    }
     fn as_any(&self) -> Option<&dyn Any> {
         Some(self)
     }
@@ -833,6 +973,9 @@ impl EvaluatedLayerBackend for EngineRefEvaluatedLayer<'_> {
     fn paint_enum(&self, slot: u32) -> PluginResult<u32> {
         eval_paint_enum(self.inner, slot)
     }
+    fn member_any(&self, name: &str) -> Option<&(dyn Any + Send + Sync)> {
+        self.inner.style.base().members().parsed(name)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -841,6 +984,7 @@ impl EvaluatedLayerBackend for EngineRefEvaluatedLayer<'_> {
 
 struct EngineEvaluateCx<'a> {
     evaluated: EngineRefEvaluatedLayer<'a>,
+    parameters: &'a PropertyEvaluationParameters,
     time_point: Option<Instant>,
 }
 
@@ -851,6 +995,14 @@ impl EvaluateCxBackend for EngineEvaluateCx<'_> {
 
     fn time_point_ns(&self) -> Option<i64> {
         self.time_point.map(instant_to_ns)
+    }
+
+    fn eval_expr_f32(&self, expr: &mln_plugin::CompiledExpr<f32>, fallback: f32) -> f32 {
+        crate::plugin::extension::eval_compiled_f32(expr, self.parameters, fallback)
+    }
+
+    fn eval_expr_color(&self, expr: &mln_plugin::CompiledExpr<PluginColor>, fallback: PluginColor) -> PluginColor {
+        crate::plugin::extension::eval_compiled_color(expr, self.parameters, fallback)
     }
 }
 
@@ -872,7 +1024,14 @@ impl ViewBackend for EngineView<'_> {
             camera_to_center_distance: v.camera_to_center_distance(),
             is_globe: v.is_globe(),
             world_wraps: v.world().wraps(),
+            center: from_lat_lng(v.center(WrapMode::Unwrapped)),
+            roll_rad: v.roll(),
+            fov_rad: v.fov(),
         }
+    }
+
+    fn eye_world(&self) -> [f64; 3] {
+        self.inner.eye_position().to_array()
     }
 
     fn world_from_lat_lng(&self, lat_lng: PluginLatLng) -> PluginResult<(f64, f64)> {
@@ -984,11 +1143,26 @@ impl FrameBackend for EngineFrame<'_, '_> {
             drape_lit: f.drape_lit(),
             has_ground: f.ground.is_some(),
             time_point_ns: f.time_point().map(instant_to_ns),
+            placement_fade: f.placement_fade,
         }
     }
 
     fn view(&self) -> PluginView<'_> {
         PluginView::from_backend(&self.view)
+    }
+
+    fn light(&self) -> LightInfo {
+        let light = self.inner.light;
+        let anchor = match *light.light_anchor.uniform() {
+            LightAnchorType::Map => LightAnchor::Map,
+            LightAnchorType::Viewport => LightAnchor::Viewport,
+        };
+        LightInfo {
+            anchor,
+            position: light.light_position.uniform().cartesian(),
+            color: from_color(*light.light_color.uniform()),
+            intensity: *light.light_intensity.uniform(),
+        }
     }
 
     fn tile_projection(&self, tile_id: TileId, transform: PluginTileTransform) -> PluginResult<ProjectionUbo> {
@@ -999,7 +1173,13 @@ impl FrameBackend for EngineFrame<'_, '_> {
             near_clipped: transform.near_clipped,
             pixel_aligned: transform.pixel_aligned,
         };
-        Ok(from_projection_ubo(tile_projection(&tile, self.inner, tf).ubo()))
+        let mut proj = tile_projection(&tile, self.inner, tf);
+        apply_volume_depth(&mut proj, self.inner, transform.volume_depth, transform.depth_setback);
+        Ok(from_projection_ubo(proj.ubo()))
+    }
+
+    fn camera_relative_projection(&self, origin_world: [f64; 3], volume_depth: bool) -> [f32; 16] {
+        camera_relative_projection(self.inner, origin_world, volume_depth)
     }
 
     fn ground_height(&self, tile_id: TileId, x: f32, y: f32) -> f32 {
@@ -1188,6 +1368,34 @@ impl TileBackend for EngineTile<'_> {
         };
         Some(RasterTileInfo { image_id, width: img.size.width, height: img.size.height, pixels: &img.data })
     }
+
+    fn resource(&self, index: usize) -> Option<LoadedResource> {
+        let DynamicTileData::Geometry { bucket, .. } = self.inner.data() else {
+            return None;
+        };
+        let (id, inner) = bucket.held.get(index)?.loaded()?;
+        Some(LoadedResource::from_handle(Box::new(EngineLoadedResource { id: ResourceId(id), inner })))
+    }
+
+    fn placement_version(&self) -> u64 {
+        match self.inner.data() {
+            DynamicTileData::Geometry { bucket, .. } => bucket.placement_version,
+            _ => 0,
+        }
+    }
+
+    fn placement_states(&self) -> Cow<'_, [PlacementItemState]> {
+        match self.inner.data() {
+            DynamicTileData::Geometry { bucket, .. } => Cow::Owned(
+                bucket
+                    .placement_states
+                    .iter()
+                    .map(|s| PlacementItemState { opacity: s.opacity, placed: s.placed })
+                    .collect(),
+            ),
+            _ => Cow::Borrowed(&[]),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1311,6 +1519,21 @@ impl ResourcesBackend for EngineResources<'_, '_> {
             .map_err(|e| PluginError::native(format!("write_texture failed: {e}")))
     }
 
+    fn write_texture_region(
+        &mut self,
+        texture: &PluginTexture,
+        data: &[u8],
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    ) -> PluginResult<()> {
+        let tex = downcast_texture(texture)?;
+        self.inner
+            .write_texture_region(tex, data, x, y, Size::new(width, height))
+            .map_err(|e| PluginError::native(format!("write_texture_region failed: {e}")))
+    }
+
     fn create_target(
         &mut self,
         width: u32,
@@ -1321,6 +1544,19 @@ impl ResourcesBackend for EngineResources<'_, '_> {
         let clear = Rgba::new(clear_color.r, clear_color.g, clear_color.b, clear_color.a);
         let target = self.inner.target(Size::new(width, height), to_channel_type(channel_type), clear);
         Ok(PluginTarget::from_handle(Box::new(EngineTarget { inner: target })))
+    }
+
+    fn target_set_size(&mut self, target: &PluginTarget, width: u32, height: u32) -> PluginResult<()> {
+        let target = downcast_target(target)?;
+        target.set_size(self.inner, Size::new(width, height));
+        Ok(())
+    }
+
+    fn target_holds(&self, target: &PluginTarget) -> bool {
+        let Ok(target) = downcast_target(target) else {
+            return false;
+        };
+        target.holds(self.inner)
     }
 
     fn create_mesh(&mut self, desc: &PluginMeshDesc<'_>) -> PluginResult<PluginMesh> {
@@ -1462,9 +1698,26 @@ impl ResourcesBackend for EngineResources<'_, '_> {
     }
 }
 
+struct EnginePaintResources<'a>(&'a PaintResources);
+
+impl PaintResourcesBackend for EnginePaintResources<'_> {
+    fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource> {
+        let (id, inner) = self.0.get(paint_slot)?.loaded()?;
+        Some(LoadedResource::from_handle(Box::new(EngineLoadedResource { id: ResourceId(id), inner })))
+    }
+}
+
 struct EnginePrepareCxRo<'a, 't> {
     tiles: Vec<EngineTile<'t>>,
     picked: &'a [OverscaledTileID],
+    paint_resources: &'a PaintResources,
+    images: &'a ImageStore,
+}
+
+impl PaintResourcesBackend for EnginePrepareCxRo<'_, '_> {
+    fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource> {
+        EnginePaintResources(self.paint_resources).paint_resource(paint_slot)
+    }
 }
 
 impl PrepareCxReadBackend for EnginePrepareCxRo<'_, '_> {
@@ -1479,6 +1732,24 @@ impl PrepareCxReadBackend for EnginePrepareCxRo<'_, '_> {
     fn picked_tiles(&self) -> Vec<TileId> {
         self.picked.iter().copied().map(from_overscaled_tile_id).collect()
     }
+
+    fn style_image_version(&self) -> u64 {
+        self.images.images_version()
+    }
+
+    fn style_image_info(&self, name: &str) -> Option<StyleImageInfo> {
+        let img = self.images.image(name)?;
+        Some(StyleImageInfo {
+            width: img.image.size.width,
+            height: img.image.size.height,
+            pixel_ratio: img.pixel_ratio,
+            sdf: img.sdf,
+        })
+    }
+
+    fn style_image_pixels(&self, name: &str) -> Option<&[u8]> {
+        Some(self.images.image(name)?.image.data.as_slice())
+    }
 }
 
 struct EnginePrepareCxRw<'r, 'a> {
@@ -1486,6 +1757,8 @@ struct EnginePrepareCxRw<'r, 'a> {
     tiles: &'r mut TileMap<Box<dyn Any>>,
     res: EngineResources<'r, 'a>,
     targets: Option<&'r mut SharedTargets>,
+    evaluation: &'r mut Evaluation,
+    time_point: Option<Instant>,
 }
 
 impl PrepareCxMutBackend for EnginePrepareCxRw<'_, '_> {
@@ -1530,6 +1803,27 @@ impl PrepareCxMutBackend for EnginePrepareCxRw<'_, '_> {
     fn read_shared_target(&mut self, name: &str) -> Option<PluginTexture> {
         let tex = self.targets.as_deref_mut()?.read(self.layer_id, name)?;
         Some(PluginTexture::from_handle(Box::new(EngineTexture { inner: tex })))
+    }
+
+    fn request_repaint(&mut self) {
+        self.evaluation.needs_repaint = true;
+    }
+
+    fn request_repaint_after_ns(&mut self, delay_ns: u64) {
+        if delay_ns == 0 {
+            self.evaluation.needs_repaint = true;
+            return;
+        }
+        let Some(now) = self.time_point else {
+            return;
+        };
+        let Some(at) = now.checked_add(Duration::from_nanos(delay_ns)) else {
+            return;
+        };
+        self.evaluation.repaint_at = match self.evaluation.repaint_at {
+            Some(prev) => Some(prev.min(at)),
+            None => Some(at),
+        };
     }
 }
 
@@ -1645,6 +1939,8 @@ struct EngineTileBuildCx<'r, 'a> {
     cx: &'r mut DynamicBuildCx<'a>,
     current: Option<LoadedFeature<'r>>,
     layout_text: String,
+    /// The files the features draw with, for the bucket.
+    draw_resources: DynamicBucket,
 }
 
 impl<'r, 'a> EngineTileBuildCx<'r, 'a> {
@@ -1674,6 +1970,7 @@ impl<'r, 'a> EngineTileBuildCx<'r, 'a> {
             cx,
             current: None,
             layout_text: String::new(),
+            draw_resources: DynamicBucket::default(),
         }
     }
 
@@ -1716,13 +2013,17 @@ impl<'r, 'a> EngineTileBuildCx<'r, 'a> {
             let ctx = EvaluationContext::with_zoom_feature(self.zoom, Some(&loaded.feature))
                 .with_global_state(self.params.global_state.as_deref())
                 .with_canonical_tile_id(Some(&self.canonical))
-                .with_world(Some(self.world));
+                .with_world(Some(self.world))
+                .with_available_images(self.cx.available_images())
+                .with_unavailable_images(self.cx.unavailable_images());
             Ok(evaluated.evaluate(&ctx))
         } else {
             let ctx = EvaluationContext::new(self.zoom)
                 .with_global_state(self.params.global_state.as_deref())
                 .with_canonical_tile_id(Some(&self.canonical))
-                .with_world(Some(self.world));
+                .with_world(Some(self.world))
+                .with_available_images(self.cx.available_images())
+                .with_unavailable_images(self.cx.unavailable_images());
             Ok(evaluated.evaluate(&ctx))
         }
     }
@@ -1838,6 +2139,88 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
         Ok(self.layout_text.as_str())
     }
 
+    fn eval_draw_resource(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> PluginResult<Option<u32>> {
+        let layer = self
+            .layers
+            .get(layer_index)
+            .ok_or_else(|| PluginError::not_found(format!("layer_index {layer_index} out of range")))?;
+        let slot = layout_slot as usize;
+        let style = &layer.inner.style;
+        let desc = style.dynamic_type().layout_property(slot);
+        let (Some(prop), Some(desc)) = (style.layout.get(slot), desc) else {
+            return Err(PluginError::invalid_argument(format!("layout slot {layout_slot} is not a resource property")));
+        };
+        let Some(spec) = desc.resource else {
+            return Err(PluginError::invalid_argument(format!(
+                "layout slot {layout_slot} is not a draw resource property"
+            )));
+        };
+        if !spec.usage.draws() {
+            return Err(PluginError::invalid_argument(format!(
+                "layout slot {layout_slot} is not a draw resource property"
+            )));
+        }
+        let from_tile_data = prop.url_from_tile_data();
+        let kind = spec.kind;
+        let url = self.eval_layout_str(layer_index, layout_slot, for_current_feature)?;
+        if url.is_empty() {
+            return Ok(None);
+        }
+        let url = url.to_owned();
+        let index = self.draw_resources.add_draw_resource(kind, &url, from_tile_data);
+        u32::try_from(index).map(Some).map_err(|_| PluginError::invalid_state("too many draw resources"))
+    }
+
+    fn eval_layout_resource(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> PluginResult<Option<PluginLayoutResource<'_>>> {
+        let layer = self
+            .layers
+            .get(layer_index)
+            .ok_or_else(|| PluginError::not_found(format!("layer_index {layer_index} out of range")))?;
+        let slot = layout_slot as usize;
+        let style = &layer.inner.style;
+        let desc = style.dynamic_type().layout_property(slot);
+        let (Some(prop), Some(desc)) = (style.layout.get(slot), desc) else {
+            return Err(PluginError::invalid_argument(format!("layout slot {layout_slot} is not a resource property")));
+        };
+        let Some(spec) = desc.resource else {
+            return Err(PluginError::invalid_argument(format!(
+                "layout slot {layout_slot} is not a layout resource property"
+            )));
+        };
+        if !spec.usage.lays_out() {
+            return Err(PluginError::invalid_argument(format!(
+                "layout slot {layout_slot} is not a layout resource property"
+            )));
+        }
+        if !for_current_feature
+            && matches!(prop, DynamicPropertyValue::String(PropertyValue::Expression(expr)) if !expr.is_feature_constant())
+        {
+            return Err(PluginError::invalid_state(
+                "feature-dependent layout resource requires for_current_feature = true",
+            ));
+        }
+        let kind = spec.kind;
+        let from_tile_data = prop.url_from_tile_data();
+        let url = self.eval_layout_str(layer_index, layout_slot, for_current_feature)?.to_owned();
+        if url.is_empty() {
+            return Ok(None);
+        }
+        Ok(self
+            .cx
+            .layer_resource(kind, &url, from_tile_data)
+            .map(|r| PluginLayoutResource { id: ResourceId(r.id), bytes: &r.bytes }))
+    }
+
     fn eval_layout_enum(&self, layer_index: usize, layout_slot: u32, for_current_feature: bool) -> PluginResult<u32> {
         let layer = self
             .layers
@@ -1878,6 +2261,7 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
             .feature(feature_index)
             .map_err(|e| PluginError::native(format!("failed to decode feature {feature_index}: {e}")))?;
         let feature_type = from_feature_type(feature.feature_type());
+        let id = from_identifier(feature.id());
         let geometry = feature
             .geometry()
             .map_err(|e| PluginError::native(format!("failed to decode feature {feature_index} geometry: {e}")))?
@@ -1886,7 +2270,7 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
             geometry.iter().map(|ring| ring.iter().map(|p| PointI16::new(p.x, p.y)).collect()).collect();
         let ring_count = rings.len();
         self.current = Some(LoadedFeature { feature_index, feature, geometry, rings });
-        Ok(LoadedFeatureInfo { feature_index, feature_type, ring_count })
+        Ok(LoadedFeatureInfo { feature_index, feature_type, ring_count, id })
     }
 
     fn feature_ring(&self, ring_index: usize) -> Option<Cow<'_, [PointI16]>> {
@@ -1908,6 +2292,11 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
             .as_ref()
             .ok_or_else(|| PluginError::invalid_state("no feature loaded; call load_feature first"))?;
         self.cx.index_feature(loaded.feature_index, &loaded.geometry);
+        Ok(())
+    }
+
+    fn depend_on_image(&mut self, name: &str) -> PluginResult<()> {
+        self.cx.depend_on_image(name);
         Ok(())
     }
 }
@@ -1957,6 +2346,18 @@ impl TileGeometryBuilderBackend for EngineTileGeometryBuilder {
         self.bucket.max_elevation = max_elevation;
         Ok(())
     }
+
+    fn add_collision_item(&mut self, item: CollisionItem) -> PluginResult<()> {
+        self.bucket.collision_items.push(DynamicCollisionItem {
+            anchor: item.anchor,
+            elevation: item.elevation,
+            base_box_px: item.base_box_px,
+            sort_key: item.sort_key,
+            cross_tile_key: item.cross_tile_key,
+            feature_index: item.feature_index,
+        });
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1999,11 +2400,45 @@ impl<'a> EngineHitCx<'a> {
     }
 
     fn eval_context(&self) -> EvaluationContext<'_> {
-        EvaluationContext::with_zoom_feature_state(
-            self.region.view.zoom(),
-            Some(self.feature),
-            Some(self.feature_state),
-        )
+        self.eval_context_at(self.region.view.zoom())
+    }
+
+    fn eval_context_at(&self, zoom: f64) -> EvaluationContext<'_> {
+        EvaluationContext::with_zoom_feature_state(zoom, Some(self.feature), Some(self.feature_state))
+            .with_global_state(self.region.global_state)
+            .with_canonical_tile_id(Some(&self.region.projector.tile_id().canonical))
+            .with_world(Some(self.region.view.world()))
+    }
+
+    fn eval_layout_value<T>(
+        &self,
+        slot: u32,
+        extract: impl for<'p> FnOnce(&'p DynamicPropertyValue, &'p DynamicDefault) -> Option<(&'p PropertyValue<T>, T)>,
+    ) -> PluginResult<T>
+    where
+        T: Clone + Default + std::fmt::Debug + ValueConverter + 'static,
+    {
+        let idx = slot as usize;
+        let style = &self.evaluated.inner.style;
+        let prop = style
+            .layout
+            .get(idx)
+            .ok_or_else(|| PluginError::invalid_argument(format!("layout slot {slot} out of range")))?;
+        let desc = style
+            .dynamic_type()
+            .layout_property(idx)
+            .ok_or_else(|| PluginError::invalid_argument(format!("layout slot {slot} out of range")))?;
+        let (pv, default) = extract(prop, &desc.default)
+            .ok_or_else(|| PluginError::invalid_argument(format!("layout slot {slot} has mismatched property type")))?;
+        match pv {
+            PropertyValue::Undefined => Ok(default),
+            PropertyValue::Constant(val) => Ok(val.clone()),
+            PropertyValue::Expression(expr) => {
+                // Layout properties were evaluated at the tile's overscaled_z during build.
+                let eval_cx = self.eval_context_at(f64::from(self.region.tile_id.overscaled_z));
+                Ok(expr.evaluate(&eval_cx, default))
+            }
+        }
     }
 }
 
@@ -2095,6 +2530,17 @@ impl HitCxBackend for EngineHitCx<'_> {
             .ok_or_else(|| PluginError::invalid_argument(format!("paint slot {slot} is not an enum property")))
     }
 
+    fn eval_paint_rotation_degrees(&self, slot: u32) -> PluginResult<f32> {
+        let eval_cx = self.eval_context();
+        self.evaluated
+            .inner
+            .paint
+            .get(slot as usize)
+            .and_then(|v| v.evaluate_rotation(&eval_cx))
+            .map(|r| r.angle() as f32)
+            .ok_or_else(|| PluginError::invalid_argument(format!("paint slot {slot} is not a rotation property")))
+    }
+
     fn eval_paint_string(&self, slot: u32) -> PluginResult<String> {
         let eval_cx = self.eval_context();
         self.evaluated
@@ -2103,6 +2549,73 @@ impl HitCxBackend for EngineHitCx<'_> {
             .get(slot as usize)
             .and_then(|v| v.evaluate_string(&eval_cx))
             .ok_or_else(|| PluginError::invalid_argument(format!("paint slot {slot} is not a string/enum property")))
+    }
+
+    fn eval_layout_f32(&self, slot: u32) -> PluginResult<f32> {
+        self.eval_layout_value(slot, |prop, def| match (prop, def) {
+            (DynamicPropertyValue::Float(pv), DynamicDefault::Float(d)) => Some((pv, *d)),
+            _ => None,
+        })
+    }
+
+    fn eval_layout_bool(&self, slot: u32) -> PluginResult<bool> {
+        self.eval_layout_value(slot, |prop, def| match (prop, def) {
+            (DynamicPropertyValue::Bool(pv), DynamicDefault::Bool(d)) => Some((pv, *d)),
+            _ => None,
+        })
+    }
+
+    fn eval_layout_color(&self, slot: u32) -> PluginResult<PluginColor> {
+        self.eval_layout_value(slot, |prop, def| match (prop, def) {
+            (DynamicPropertyValue::Color(pv), DynamicDefault::Color(d)) => Some((pv, *d)),
+            _ => None,
+        })
+        .map(from_color)
+    }
+
+    fn eval_layout_vec2(&self, slot: u32) -> PluginResult<PluginVec2> {
+        self.eval_layout_value(slot, |prop, def| match (prop, def) {
+            (DynamicPropertyValue::Vec2(pv), DynamicDefault::Vec2(d)) => Some((pv, *d)),
+            _ => None,
+        })
+        .map(|[x, y]| PluginVec2::new(x, y))
+    }
+
+    fn eval_layout_rotation_degrees(&self, slot: u32) -> PluginResult<f32> {
+        self.eval_layout_value(slot, |prop, def| match (prop, def) {
+            (DynamicPropertyValue::Rotation(pv), DynamicDefault::Rotation(d)) => Some((pv, *d)),
+            _ => None,
+        })
+        .map(|r| r.angle() as f32)
+    }
+
+    fn eval_layout_enum(&self, slot: u32) -> PluginResult<u32> {
+        let idx = slot as usize;
+        let desc = self
+            .evaluated
+            .inner
+            .style
+            .dynamic_type()
+            .layout_property(idx)
+            .ok_or_else(|| PluginError::invalid_argument(format!("layout slot {slot} out of range")))?;
+        let DynamicDefault::Enum { variants, default } = desc.default else {
+            return Err(PluginError::invalid_argument(format!("layout slot {slot} is not an enum property")));
+        };
+        let val = self.eval_layout_value(slot, |prop, def| match (prop, def) {
+            (DynamicPropertyValue::Enum(pv), DynamicDefault::Enum { variants, default }) => {
+                let s = variants.get(*default as usize).copied().unwrap_or_default();
+                Some((pv, s.to_owned()))
+            }
+            _ => None,
+        })?;
+        Ok(variants.iter().position(|v| *v == val.as_str()).map_or(default, |i| i as u32))
+    }
+
+    fn eval_layout_string(&self, slot: u32) -> PluginResult<String> {
+        self.eval_layout_value(slot, |prop, def| match (prop, def) {
+            (DynamicPropertyValue::String(pv), DynamicDefault::String(d)) => Some((pv, (*d).to_owned())),
+            _ => None,
+        })
     }
 
     fn ground_height(&self, point: PointI16) -> f64 {
@@ -2258,7 +2771,7 @@ struct PluginLayerHandler<P: LayerPlugin> {
     plugin: P,
 }
 
-struct PluginLayerInstance<I: LayerInstance> {
+struct PluginLayerInstance<I> {
     instance: I,
 }
 
@@ -2293,15 +2806,32 @@ impl<P: LayerPlugin> DynamicLayerHandler for PluginLayerHandler<P> {
             let mut api_builder = TileGeometryBuilder::from_backend(&mut builder);
             self.plugin.build_tile_geometry(&mut api_cx, &mut api_builder)
         };
+        builder.bucket.draw_resources = std::mem::take(&mut build_cx.draw_resources.draw_resources);
         drop(build_cx);
         if let Err(err) = res {
             return Err(StyleError::failed(format!("plugin layer '{}' build_tile_geometry failed: {err}", self.name)));
         }
-        if builder.bucket.vertices.is_empty() {
+        if builder.bucket.is_empty() {
             return Ok(None);
         }
         builder.bucket.binders = cx.take_binders();
         Ok(Some(builder.bucket))
+    }
+
+    fn decode_resource(
+        &self,
+        kind: u32,
+        url: &str,
+        bytes: &[u8],
+        out: &mut ResourceDecodeBuilder,
+    ) -> Result<(), StyleError> {
+        let cx_backend = EngineResourceDecodeCx { kind, url, bytes };
+        let mut out_backend = EngineResourceBuilder { out };
+        let cx = ResourceDecodeCx::from_backend(&cx_backend);
+        let mut builder = ResourceBuilder::from_backend(&mut out_backend);
+        self.plugin
+            .decode_resource(&cx, &mut builder)
+            .map_err(|err| StyleError::failed(format!("plugin layer '{}' decode_resource failed: {err}", self.name)))
     }
 
     fn query_radius(&self, bucket: &DynamicBucket, layer: &DynamicEvaluatedLayer) -> f32 {
@@ -2314,7 +2844,11 @@ impl<P: LayerPlugin> DynamicLayerHandler for PluginLayerHandler<P> {
 impl<I: LayerInstance> DynamicLayerInstance for PluginLayerInstance<I> {
     fn evaluate(&mut self, cx: &mut DynamicEvaluateCx<'_>) -> Evaluation {
         let time_point = cx.time_point();
-        let backend = EngineEvaluateCx { evaluated: EngineRefEvaluatedLayer { inner: cx.evaluated }, time_point };
+        let backend = EngineEvaluateCx {
+            evaluated: EngineRefEvaluatedLayer { inner: cx.evaluated },
+            parameters: cx.parameters,
+            time_point,
+        };
         let res = self.instance.evaluate(EvaluateCx::from_backend(&backend));
         to_evaluation(res, time_point)
     }
@@ -2340,6 +2874,7 @@ impl<I: LayerInstance> DynamicLayerInstance for PluginLayerInstance<I> {
         let frame = EngineFrame::new(cx.frame);
         let tile_backend = EngineTile::new(*tile);
         let projection_variant = from_projection_variant(cx.projection_variant());
+        let paint_resources = EnginePaintResources(cx.paint_resources);
         let mut res = EngineResources { inner: &mut cx.res };
         let mut api_cx = TileCx::new(
             EvaluatedLayer::from_backend(&evaluated),
@@ -2347,6 +2882,7 @@ impl<I: LayerInstance> DynamicLayerInstance for PluginLayerInstance<I> {
             PluginFrame::from_backend(&frame),
             Tile::from_backend(&tile_backend),
             &mut res,
+            &paint_resources,
         );
         let mut prev = previous.and_then(|b| b.downcast::<I::TileResources>().ok());
         match self.instance.create_tile_resources(&mut api_cx, prev.as_deref_mut()) {
@@ -2368,12 +2904,19 @@ impl<I: LayerInstance> DynamicLayerInstance for PluginLayerInstance<I> {
         let frame = EngineFrame::new(cx.frame);
         let projection_variant = from_projection_variant(cx.projection_variant());
         let layer_id = cx.base.style.base().id.as_str();
-        let ro = EnginePrepareCxRo { tiles: tiles.iter().copied().map(EngineTile::new).collect(), picked: cx.picked };
+        let ro = EnginePrepareCxRo {
+            tiles: tiles.iter().copied().map(EngineTile::new).collect(),
+            picked: cx.picked,
+            paint_resources: cx.paint_resources,
+            images: cx.images,
+        };
         let mut rw = EnginePrepareCxRw {
             layer_id,
             tiles: cx.tiles,
             res: EngineResources { inner: &mut cx.res },
             targets: cx.targets.as_deref_mut(),
+            evaluation: &mut cx.base.evaluation,
+            time_point: cx.frame.time_point(),
         };
         let mut api_cx = PrepareCx::<I::TileResources>::new(
             EvaluatedLayer::from_backend(&evaluated),
@@ -2428,7 +2971,10 @@ enum ValidatedDefault {
 
 impl ValidatedDefault {
     fn supports_paint_binder(&self) -> bool {
-        matches!(self, Self::Float(_) | Self::Color(_))
+        matches!(
+            self,
+            Self::Float(_) | Self::Color(_) | Self::Vec2(_) | Self::Rotation(_) | Self::Enum { .. } | Self::Bool(_)
+        )
     }
 }
 
@@ -2437,8 +2983,10 @@ struct ValidatedProperty {
     scope: StylePropertyScope,
     data_driven: bool,
     paint_lays_out: bool,
+    transitions: bool,
     attribute: Option<String>,
     default: ValidatedDefault,
+    resource: Option<ResourceSpec>,
 }
 
 fn leak_str(s: String) -> &'static str {
@@ -2514,7 +3062,25 @@ pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static 
             }
         }
 
+        let mut resource = None;
         let default = match p.default {
+            PropertyDefault::Resource { default_url, usage, kind } => {
+                let style_usage = StyleResourceUse::from_bits(usage.bits()).ok_or_else(|| {
+                    PluginError::invalid_argument(format!(
+                        "property '{}': unknown resource usage bits {:#x}",
+                        p.name,
+                        usage.bits()
+                    ))
+                })?;
+                if style_usage.is_empty() {
+                    return Err(PluginError::invalid_argument(format!(
+                        "property '{}': resource usage must not be empty",
+                        p.name
+                    )));
+                }
+                resource = Some(ResourceSpec { usage: style_usage, kind });
+                ValidatedDefault::String(default_url.to_owned())
+            }
             PropertyDefault::Float(v) => {
                 if !v.is_finite() {
                     return Err(PluginError::invalid_argument(format!(
@@ -2593,7 +3159,7 @@ pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static 
             }
             if !default.supports_paint_binder() {
                 return Err(PluginError::invalid_argument(format!(
-                    "property '{}': attribute_name is only supported on Float and Color paint properties",
+                    "property '{}': attribute_name is only supported on Float, Color, Vec2, RotationDegrees, Enum, and Bool paint properties",
                     p.name
                 )));
             }
@@ -2611,8 +3177,10 @@ pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static 
             scope,
             data_driven: p.data_driven,
             paint_lays_out: p.paint_lays_out,
+            transitions: p.transitions,
             attribute,
             default,
+            resource,
         });
     }
 
@@ -2636,6 +3204,9 @@ pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static 
 
     let name_owned = desc.name.to_owned();
     let is_volume = desc.is_volume;
+    let reports_content_elevation = desc.reports_content_elevation;
+    let reads_style_images = desc.reads_style_images;
+    let participates_in_placement = desc.participates_in_placement;
 
     // Initialize plugin (e.g., create shader programs) before leaking anything.
     plugin.init(&Host::from_backend(&EngineHost))?;
@@ -2664,6 +3235,8 @@ pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static 
                 default,
                 attribute: p.attribute.map(leak_str),
                 paint_lays_out: p.paint_lays_out,
+                resource: p.resource,
+                transitions: p.transitions,
             }
         })
         .collect();
@@ -2671,10 +3244,19 @@ pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static 
     let style_type = DynamicStyleLayerType::leak(DynamicLayerDesc {
         info: LayerTypeInfo { name, source: source_kind, from_json: true },
         properties: dyn_properties,
+        reports_content_elevation,
     })
     .map_err(|e| PluginError::invalid_argument(e.to_string()))?;
 
-    let config = DynamicLayerConfig { style: style_type, tile_order, terrain, volume: is_volume, picks_tiles };
+    let config = DynamicLayerConfig {
+        style: style_type,
+        tile_order,
+        terrain,
+        volume: is_volume,
+        picks_tiles,
+        reads_style_images,
+        participates_in_placement,
+    };
 
     let handler = Arc::new(PluginLayerHandler { name, plugin });
     Ok(DynamicLayerType::leak(config, handler))

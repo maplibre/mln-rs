@@ -12,44 +12,50 @@ use mln_engine::layer::dynamic::{
     DynamicLayerConfig, DynamicLayerHandler, DynamicLayerInstance, DynamicLayerType, DynamicLayerValues,
     DynamicPrepareCx, DynamicTileCx, DynamicUpdateCx,
 };
-use mln_engine::layer::{Evaluation, Hit, OnTerrain, QueryRegion, TileOrder};
+use mln_engine::layer::layer_resource::ResourceDecodeBuilder;
+use mln_engine::layer::{DynamicPlacementParams, Evaluation, Hit, OnTerrain, QueryRegion, TileOrder};
+use mln_engine::placement::Overlap;
 use mln_engine::tile::feature::Feature;
 use mln_style::error::{Error as StyleError, ErrorKind};
 use mln_style::feature::{FeatureState, GeometryCollection, GeometryTileFeature};
 use mln_style::hash::HashSet;
 use mln_style::layer::dynamic::{
     DynamicDefault, DynamicLayerDesc, DynamicPropertyDesc, DynamicStyleLayerType, MAX_DYNAMIC_DATA_DRIVEN_PAINT,
-    MAX_DYNAMIC_PROPERTIES,
+    MAX_DYNAMIC_PROPERTIES, ResourceSpec, ResourceUse,
 };
 use mln_style::layer::{LayerTypeInfo, PropertyScope, SourceKind};
-use mln_style::types::Rotation;
+use mln_style::types::{Rotation, TranslateAnchorType};
 
 use crate::abi::{Fields, read_sized};
 use crate::error::Error;
-use crate::generated::abi::KNOWN_PLUGIN_PROPERTY_FLAGS;
+use crate::generated::abi::{KNOWN_PLUGIN_PROPERTY_FLAGS, KNOWN_PLUGIN_RESOURCE_USE_FLAGS};
 use crate::generated::types::{
-    MLN_PLUGIN_HIT_AT_DISTANCE, MLN_PLUGIN_HIT_IN_PLACE, MLN_PLUGIN_LEND_AT_BEFORE_PASSES, MLN_PLUGIN_LEND_AT_PASS,
-    MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN, MLN_PLUGIN_PROPERTY_FLAG_PAINT_LAYS_OUT, MLN_PLUGIN_PROPERTY_SCOPE_LAYOUT,
-    MLN_PLUGIN_PROPERTY_SCOPE_PAINT, MLN_PLUGIN_PROPERTY_TYPE_BOOL, MLN_PLUGIN_PROPERTY_TYPE_COLOR,
-    MLN_PLUGIN_PROPERTY_TYPE_ENUM, MLN_PLUGIN_PROPERTY_TYPE_FLOAT, MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG,
+    MLN_PLUGIN_ALIGNMENT_MAP, MLN_PLUGIN_HIT_AT_DISTANCE, MLN_PLUGIN_HIT_IN_PLACE, MLN_PLUGIN_LEND_AT_BEFORE_PASSES,
+    MLN_PLUGIN_LEND_AT_PASS, MLN_PLUGIN_OVERLAP_ALWAYS, MLN_PLUGIN_OVERLAP_COOPERATIVE, MLN_PLUGIN_OVERLAP_NEVER,
+    MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN, MLN_PLUGIN_PROPERTY_FLAG_NO_TRANSITIONS,
+    MLN_PLUGIN_PROPERTY_FLAG_PAINT_LAYS_OUT, MLN_PLUGIN_PROPERTY_SCOPE_LAYOUT, MLN_PLUGIN_PROPERTY_SCOPE_PAINT,
+    MLN_PLUGIN_PROPERTY_TYPE_BOOL, MLN_PLUGIN_PROPERTY_TYPE_COLOR, MLN_PLUGIN_PROPERTY_TYPE_ENUM,
+    MLN_PLUGIN_PROPERTY_TYPE_FLOAT, MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG, MLN_PLUGIN_PROPERTY_TYPE_RESOURCE,
     MLN_PLUGIN_PROPERTY_TYPE_ROTATION, MLN_PLUGIN_PROPERTY_TYPE_STRING, MLN_PLUGIN_PROPERTY_TYPE_VEC2,
-    MLN_PLUGIN_RENDER_PASS_OPAQUE, MLN_PLUGIN_RENDER_PASS_TRANSLUCENT, MLN_PLUGIN_TERRAIN_DRAPES,
-    MLN_PLUGIN_TERRAIN_FLAT, MLN_PLUGIN_TERRAIN_STANDS, MLN_PLUGIN_TERRAIN_STANDS_HIDING_BEHIND_GROUND,
-    MLN_PLUGIN_TILE_ORDER_BY_ID, MLN_PLUGIN_TILE_ORDER_BY_Y, MLN_STATUS_OK, mln_diagnostic, mln_plugin_after_gpu,
-    mln_plugin_color, mln_plugin_draws, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer,
-    mln_plugin_evaluation_result, mln_plugin_frame_query_cx, mln_plugin_hit_cx,
+    MLN_PLUGIN_RENDER_PASS_OPAQUE, MLN_PLUGIN_RENDER_PASS_TRANSLUCENT, MLN_PLUGIN_RESOURCE_USE_DRAW,
+    MLN_PLUGIN_RESOURCE_USE_LAYOUT, MLN_PLUGIN_TERRAIN_DRAPES, MLN_PLUGIN_TERRAIN_FLAT, MLN_PLUGIN_TERRAIN_STANDS,
+    MLN_PLUGIN_TERRAIN_STANDS_HIDING_BEHIND_GROUND, MLN_PLUGIN_TILE_ORDER_BY_ID, MLN_PLUGIN_TILE_ORDER_BY_Y,
+    MLN_STATUS_OK, mln_diagnostic, mln_plugin_after_gpu, mln_plugin_color, mln_plugin_draws, mln_plugin_evaluate_cx,
+    mln_plugin_evaluated_layer, mln_plugin_evaluation_result, mln_plugin_frame_query_cx, mln_plugin_hit_cx,
     mln_plugin_layer_destroy_tile_resources_fn, mln_plugin_layer_type_desc, mln_plugin_layer_vtable,
     mln_plugin_lend_encoder_data, mln_plugin_lend_frame, mln_plugin_lend_parameters, mln_plugin_lend_pass_data,
-    mln_plugin_prepare_cx, mln_plugin_terrain_mode, mln_plugin_tile_build_cx, mln_plugin_tile_cx,
-    mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder, mln_plugin_tile_order, mln_plugin_update_cx,
+    mln_plugin_placement_params, mln_plugin_prepare_cx, mln_plugin_resource_builder, mln_plugin_resource_decode_cx,
+    mln_plugin_terrain_mode, mln_plugin_tile_build_cx, mln_plugin_tile_cx, mln_plugin_tile_geometry,
+    mln_plugin_tile_geometry_builder, mln_plugin_tile_order, mln_plugin_update_cx, mln_plugin_vec2,
     mln_registry_builder, mln_render_backend, mln_status,
 };
 use crate::plugin_layer::context::{
-    CBucket, CBucketBuilder, CBuildCx, CEvaluateCx, CEvaluatedLayer, CPrepareCx, CTileCx, CUpdateCx,
+    CBucket, CBucketBuilder, CBuildCx, CEvaluateCx, CEvaluatedLayer, CPrepareCx, CResourceBuilder, CResourceDecodeCx,
+    CTileCx, CUpdateCx,
 };
 use crate::plugin_layer::query::{CFrameQueryCx, CHitCx};
 use crate::plugin_layer::resources::{CAfterGpu, CDraws};
-use crate::plugin_layer::{to_color, to_layer_input};
+use crate::plugin_layer::{to_color, to_layer_input, to_translate_anchor};
 use crate::{buffer, geo, log_target, projection, registry, render_session};
 
 // ---------------------------------------------------------------------------
@@ -168,6 +174,7 @@ impl DynamicLayerHandler for CLayerHandler {
                 (&raw mut c_builder).cast::<mln_plugin_tile_geometry_builder>(),
             )
         };
+        c_builder.bucket.draw_resources = c_cx.take_draw_resources();
         // Drop `c_cx` (releasing borrow of `cx`) before taking binders.
         drop(c_cx);
         if status != MLN_STATUS_OK {
@@ -176,11 +183,40 @@ impl DynamicLayerHandler for CLayerHandler {
                 self.name
             )));
         }
-        if c_builder.bucket.vertices.is_empty() {
+        if c_builder.bucket.is_empty() {
             return Ok(None);
         }
         c_builder.bucket.binders = cx.take_binders();
         Ok(Some(c_builder.bucket))
+    }
+
+    fn decode_resource(
+        &self,
+        kind: u32,
+        url: &str,
+        bytes: &[u8],
+        out: &mut ResourceDecodeBuilder,
+    ) -> Result<(), StyleError> {
+        let Some(decode_fn) = self.vtable.decode_resource else {
+            return Err(StyleError::failed(format!("plugin layer '{}' has no decode_resource callback", self.name)));
+        };
+        let c_cx = CResourceDecodeCx { kind, url, bytes };
+        let mut c_out = CResourceBuilder { out };
+        // SAFETY: `c_cx` and `c_out` live across the synchronous call.
+        let status = unsafe {
+            decode_fn(
+                self.user_data,
+                (&raw const c_cx).cast::<mln_plugin_resource_decode_cx>(),
+                (&raw mut c_out).cast::<mln_plugin_resource_builder>(),
+            )
+        };
+        if status != MLN_STATUS_OK {
+            return Err(StyleError::failed(format!(
+                "plugin layer '{}' decode_resource failed with status {status}",
+                self.name
+            )));
+        }
+        Ok(())
     }
 
     fn query_radius(&self, bucket: &DynamicBucket, layer: &DynamicEvaluatedLayer) -> f32 {
@@ -207,7 +243,7 @@ impl DynamicLayerInstance for CLayerInstance {
         };
         let c_eval_layer = CEvaluatedLayer { inner: cx.evaluated };
         let time_point = cx.time_point();
-        let c_cx = CEvaluateCx { evaluated: &c_eval_layer, time_point };
+        let c_cx = CEvaluateCx { evaluated: &c_eval_layer, parameters: cx.parameters, time_point };
         let mut out = mln_plugin_evaluation_result {
             size: size_of::<mln_plugin_evaluation_result>() as u32,
             passes: 0,
@@ -219,6 +255,19 @@ impl DynamicLayerInstance for CLayerInstance {
             has_repaint_after: false,
             repaint_after_ns: 0,
             reads_collision_shapes: false,
+            reads_backdrop: false,
+            blends: false,
+            has_placement: false,
+            placement: mln_plugin_placement_params {
+                size: size_of::<mln_plugin_placement_params>() as u32,
+                overlap: MLN_PLUGIN_OVERLAP_NEVER,
+                ignore_placement: false,
+                pitch_with_map: false,
+                rotate_with_map: false,
+                translate_px: mln_plugin_vec2 { x: 0.0, y: 0.0 },
+                translate_anchor: MLN_PLUGIN_ALIGNMENT_MAP,
+                box_scale: 1.0,
+            },
         };
         // SAFETY: `c_cx` and `out` live across the synchronous call.
         unsafe {
@@ -237,6 +286,25 @@ impl DynamicLayerInstance for CLayerInstance {
         } else {
             None
         };
+        let placement = out.has_placement.then(|| {
+            let p = out.placement;
+            let overlap = match p.overlap {
+                MLN_PLUGIN_OVERLAP_ALWAYS => Overlap::Always,
+                MLN_PLUGIN_OVERLAP_COOPERATIVE => Overlap::Cooperative,
+                _ => Overlap::Never,
+            };
+            let translate_anchor = to_translate_anchor(p.translate_anchor).unwrap_or(TranslateAnchorType::Map);
+            let box_scale = if p.box_scale > 0.0 && p.box_scale.is_finite() { p.box_scale } else { 1.0 };
+            DynamicPlacementParams {
+                overlap,
+                ignore_placement: p.ignore_placement,
+                pitch_with_map: p.pitch_with_map,
+                rotate_with_map: p.rotate_with_map,
+                translate_px: [p.translate_px.x, p.translate_px.y],
+                translate_anchor,
+                box_scale,
+            }
+        });
         Evaluation {
             draws,
             opaque,
@@ -246,6 +314,9 @@ impl DynamicLayerInstance for CLayerInstance {
             needs_repaint: out.needs_repaint,
             repaint_at,
             reads_collision_shapes: out.reads_collision_shapes,
+            reads_backdrop: out.reads_backdrop,
+            blends: out.blends,
+            placement,
         }
     }
 
@@ -637,7 +708,14 @@ enum ValidatedDefault {
 
 impl ValidatedDefault {
     fn supports_paint_binder(&self) -> bool {
-        matches!(self, Self::Float(_) | Self::Color(_))
+        matches!(
+            self,
+            Self::Float(_) | Self::Color(_) | Self::Vec2(_) | Self::Rotation(_) | Self::Enum { .. } | Self::Bool(_)
+        )
+    }
+
+    fn default_transitions(&self) -> bool {
+        matches!(self, Self::Float(_) | Self::Color(_) | Self::Vec2(_) | Self::LatLng(_) | Self::Rotation(_))
     }
 }
 
@@ -646,8 +724,10 @@ struct ValidatedProperty {
     scope: PropertyScope,
     data_driven: bool,
     paint_lays_out: bool,
+    transitions: bool,
     attribute: Option<String>,
     default: ValidatedDefault,
+    resource: Option<ResourceSpec>,
 }
 
 struct ValidatedLayerType {
@@ -657,6 +737,9 @@ struct ValidatedLayerType {
     tile_order: TileOrder,
     terrain: OnTerrain,
     volume: bool,
+    reports_content_elevation: bool,
+    reads_style_images: bool,
+    participates_in_placement: bool,
     properties: Vec<ValidatedProperty>,
     vtable: mln_plugin_layer_vtable,
     user_data: *mut c_void,
@@ -750,6 +833,7 @@ unsafe fn validate_layer_type(desc_ptr: *const mln_plugin_layer_type_desc) -> Re
         let p_flags = Fields::new(p.flags, KNOWN_PLUGIN_PROPERTY_FLAGS, "property.flags")?;
         let data_driven = p_flags.has(MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN);
         let paint_lays_out = p_flags.has(MLN_PLUGIN_PROPERTY_FLAG_PAINT_LAYS_OUT);
+        let no_transitions = p_flags.has(MLN_PLUGIN_PROPERTY_FLAG_NO_TRANSITIONS);
 
         if scope == PropertyScope::Paint {
             paint_names.insert(p_name.to_owned());
@@ -758,7 +842,30 @@ unsafe fn validate_layer_type(desc_ptr: *const mln_plugin_layer_type_desc) -> Re
             }
         }
 
+        let mut resource = None;
         let default = match p.type_ {
+            MLN_PLUGIN_PROPERTY_TYPE_RESOURCE => {
+                // SAFETY: `p.type_` selects `resource_value`.
+                let r = unsafe { p.default_value.resource_value };
+                let use_flags =
+                    Fields::new(r.use_, KNOWN_PLUGIN_RESOURCE_USE_FLAGS, "property.default_value.resource_value.use")?;
+                let mut usage = ResourceUse::NONE;
+                if use_flags.has(MLN_PLUGIN_RESOURCE_USE_DRAW) {
+                    usage |= ResourceUse::DRAW;
+                }
+                if use_flags.has(MLN_PLUGIN_RESOURCE_USE_LAYOUT) {
+                    usage |= ResourceUse::LAYOUT;
+                }
+                if usage.is_empty() {
+                    return Err(Error::invalid_argument(format!(
+                        "property '{p_name}': resource usage must not be empty"
+                    )));
+                }
+                resource = Some(ResourceSpec { usage, kind: r.kind });
+                // SAFETY: caller's contract.
+                let url = unsafe { buffer::text(r.default_url, "property.default_value.resource_value.default_url") }?;
+                ValidatedDefault::String(url.to_owned())
+            }
             MLN_PLUGIN_PROPERTY_TYPE_FLOAT => {
                 // SAFETY: `p.type_` selects `float_value`.
                 let v = unsafe { p.default_value.float_value };
@@ -858,7 +965,7 @@ unsafe fn validate_layer_type(desc_ptr: *const mln_plugin_layer_type_desc) -> Re
             }
             if !default.supports_paint_binder() {
                 return Err(Error::invalid_argument(format!(
-                    "property '{p_name}': attribute_name is only supported on FLOAT and COLOR paint properties"
+                    "property '{p_name}': attribute_name is only supported on FLOAT, COLOR, VEC2, ROTATION, ENUM, and BOOL paint properties"
                 )));
             }
             if !attributes.insert(attr_str.to_owned()) {
@@ -867,14 +974,24 @@ unsafe fn validate_layer_type(desc_ptr: *const mln_plugin_layer_type_desc) -> Re
             Some(attr_str.to_owned())
         };
 
+        let transitions = scope == PropertyScope::Paint && !no_transitions && default.default_transitions();
+
         properties.push(ValidatedProperty {
             name: p_name.to_owned(),
             scope,
             data_driven,
             paint_lays_out,
+            transitions,
             attribute,
             default,
+            resource,
         });
+    }
+
+    if properties.iter().any(|p| p.resource.is_some()) && vtable.decode_resource.is_none() {
+        return Err(Error::invalid_argument(format!(
+            "layer '{name}' has a resource property, which requires a decode_resource callback"
+        )));
     }
 
     if data_driven_paint > MAX_DYNAMIC_DATA_DRIVEN_PAINT {
@@ -901,6 +1018,9 @@ unsafe fn validate_layer_type(desc_ptr: *const mln_plugin_layer_type_desc) -> Re
         tile_order,
         terrain,
         volume: desc.is_volume,
+        reports_content_elevation: desc.reports_content_elevation,
+        reads_style_images: desc.reads_style_images,
+        participates_in_placement: desc.participates_in_placement,
         properties,
         vtable,
         user_data: desc.user_data,
@@ -937,6 +1057,8 @@ fn leak_layer_type(validated: ValidatedLayerType) -> Result<&'static DynamicLaye
                 default,
                 attribute: p.attribute.map(leak_str),
                 paint_lays_out: p.paint_lays_out,
+                resource: p.resource,
+                transitions: p.transitions,
             }
         })
         .collect();
@@ -944,6 +1066,7 @@ fn leak_layer_type(validated: ValidatedLayerType) -> Result<&'static DynamicLaye
     let style_type = DynamicStyleLayerType::leak(DynamicLayerDesc {
         info: LayerTypeInfo { name, source: validated.source_kind, from_json: true },
         properties,
+        reports_content_elevation: validated.reports_content_elevation,
     })
     .map_err(|e| Error::invalid_argument(e.to_string()))?;
 
@@ -953,6 +1076,8 @@ fn leak_layer_type(validated: ValidatedLayerType) -> Result<&'static DynamicLaye
         terrain: validated.terrain,
         volume: validated.volume,
         picks_tiles: validated.picks_tiles,
+        reads_style_images: validated.reads_style_images,
+        participates_in_placement: validated.participates_in_placement,
     };
 
     let handler = Arc::new(CLayerHandler { name, vtable: validated.vtable, user_data: validated.user_data });

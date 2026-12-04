@@ -18,13 +18,13 @@ pub const MAX_GLOB_TOKENS: usize = 4096;
 
 /// A set of resource kinds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct ResourceKinds(u8);
+pub struct ResourceKinds(u16);
 
 impl ResourceKinds {
     /// No kind.
     pub const NONE: Self = Self(0);
     /// Every kind.
-    pub const ALL: Self = Self(u8::MAX);
+    pub const ALL: Self = Self((1 << 9) - 1);
 
     /// The set of `kind` alone.
     #[must_use]
@@ -45,7 +45,7 @@ impl ResourceKinds {
 }
 
 // `ALL` has one bit for each kind.
-const _: () = assert!(Kind::Image as u8 == 7);
+const _: () = assert!(Kind::Plugin as u8 == 8);
 
 impl FromIterator<Kind> for ResourceKinds {
     fn from_iter<I: IntoIterator<Item = Kind>>(kinds: I) -> Self {

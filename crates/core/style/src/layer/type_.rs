@@ -410,7 +410,19 @@ pub trait ErasedLayerStyle: Any + Send + Sync {
 
     fn populate_font_stack(&self, out: &mut VecSet<FontStack>);
 
+    /// Adds the URLs of the files that the layer's resource properties name
+    /// to `out`, those the style alone names: its constants and the literal
+    /// outputs of its expressions. An offline pack downloads them; the URLs
+    /// that come from tile data can't be known before the tiles are.
+    fn populate_resource_urls(&self, _out: &mut VecSet<String>) {}
+
     fn content_elevation(&self) -> Option<&PropertyValue<f32>>;
+
+    /// Whether tile buckets built for this layer report content elevation
+    /// (`Bucket::max_elevation`) even without a built-in elevation property.
+    fn reports_bucket_elevation(&self) -> bool {
+        false
+    }
 
     fn layer_type(&self) -> &'static dyn ErasedStyleLayerType;
 

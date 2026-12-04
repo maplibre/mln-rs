@@ -13,6 +13,7 @@
 pub mod backend;
 pub mod error;
 pub mod expression;
+pub mod extension;
 pub mod layer;
 pub mod program;
 pub mod projection;
@@ -25,12 +26,16 @@ pub use expression::{
     ExprArg, ExprCamera, ExprCapabilities, ExprEvalCx, ExprOverloadDesc, ExprParams, ExprType, ExprValue,
     ExpressionPlugin,
 };
+pub use extension::{
+    CompiledExpr, ExprCompileCx, MemberPlace, PluginRegistrar, Routes, StyleMember, StyleView, TargetRouter,
+};
 pub use layer::{
-    AfterGpu, AfterGpuRef, Composite, DrawGroup, Draws, EvaluateCx, EvaluatedLayer, Evaluation, Frame, FrameQueryCx,
-    GroundHeights, Hit, HitCx, HitInfo, Host, IndexBuffer, LayerBlend, LayerDesc, LayerInstance, LayerPlugin,
-    LendParameters, LoadedFeatureInfo, Mesh, MeshDesc, PaintAttributes, PrepareCx, PropertyDefault, PropertyDesc,
-    PropertyScope, RasterTileInfo, Resources, Target, Texture, Tile, TileBuildCx, TileCx, TileGeometry,
-    TileGeometryBuilder, UpdateCx, VertexAttribute, VertexBinding, VertexBuffer, View,
+    AfterGpu, AfterGpuRef, Composite, DecodedImage, DrawGroup, Draws, EvaluateCx, EvaluatedLayer, Evaluation, Frame,
+    FrameQueryCx, GroundHeights, Hit, HitCx, HitInfo, Host, ImageAlpha, IndexBuffer, LayerBlend, LayerDesc,
+    LayerInstance, LayerPlugin, LayoutResource, LendParameters, LoadedFeatureInfo, LoadedResource, Mesh, MeshDesc,
+    PaintAttributes, PrepareCx, PropertyDefault, PropertyDesc, PropertyScope, RasterTileInfo, ResourceBuilder,
+    ResourceDecodeCx, ResourceId, ResourceUse, Resources, Target, Texture, Tile, TileBuildCx, TileCx, TileGeometry,
+    TileGeometryBuilder, UpdateCx, VertexAttribute, VertexBinding, VertexBuffer, View, WeakResource,
 };
 pub use program::{
     AttributeDesc, AttributeFormat, BlockDesc, BlockMember, BlockMemberType, BufferDesc, BufferKind,
@@ -45,11 +50,13 @@ pub use source::{
     TileFetchInfo, TileRequest, TileResponse,
 };
 pub use types::{
-    Alignment, CanonicalTileId, CollisionShape, CollisionShapeKind, Color, ColorMode, CullFaceMode, CullFaceSide,
-    CullFaceWinding, D3d12Encoder, D3d12Pass, DepthMode, DrawMode, DrawOptions, DrawRange, FeatureType, FrameInfo,
-    GpuEnd, LatLng, LatLngBounds, LayerInput, LendAt, LendEncoder, LendFrame, LendPass, LendStage, MapMode,
-    MetalEncoder, MetalPass, OpenGlEncoder, OpenGlPass, PointI16, ProjectedPoint, ProjectionUbo, ProjectionVariant,
-    RasterEncoding, RenderBackend, RenderPasses, SamplerState, ScreenPoint, TerrainMode, TextureChannelType,
-    TextureFilter, TextureFormat, TextureWrap, TileChanges, TileId, TileNecessity, TileOrder, TileScheme, TileTimes,
-    TileTransform, Vec2, ViewInfo, VulkanContextDescriptor, VulkanEncoder, VulkanPass, WebGpuEncoder,
+    Alignment, CanonicalTileId, CollisionItem, CollisionShape, CollisionShapeKind, Color, ColorMode, CullFaceMode,
+    CullFaceSide, CullFaceWinding, D3d12Encoder, D3d12Pass, DepthMode, DrawMode, DrawOptions, DrawRange, FeatureId,
+    FeatureType, FrameInfo, GpuEnd, LatLng, LatLngBounds, LayerInput, LendAt, LendEncoder, LendFrame, LendPass,
+    LendStage, LightAnchor, LightInfo, MapMode, MetalEncoder, MetalPass, OpenGlEncoder, OpenGlPass, OverlapMode,
+    PlacementItemState, PlacementParams, PointI16, ProjectedPoint, ProjectionUbo, ProjectionVariant, RasterEncoding,
+    RenderBackend, RenderPasses, SamplerState, ScreenPoint, StyleImageInfo, TILE_EXTENT, TerrainMode,
+    TextureChannelType, TextureFilter, TextureFormat, TextureWrap, TileChanges, TileId, TileNecessity, TileOrder,
+    TileScheme, TileTimes, TileTransform, Vec2, ViewInfo, VulkanContextDescriptor, VulkanEncoder, VulkanPass,
+    WebGpuEncoder,
 };

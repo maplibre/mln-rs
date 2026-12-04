@@ -681,7 +681,7 @@ impl SourceTiles {
 
     #[must_use]
     pub(crate) fn is_loaded(&self) -> bool {
-        self.cover().all(Tile::is_complete)
+        self.cover().all(|tile| tile.is_complete() && tile.resources_settled())
     }
 
     /// Changes each tile whose slot `filter` picks through `f`, as `update`.
@@ -1153,6 +1153,9 @@ impl SourceTiles {
             match layer.style().content_elevation() {
                 Some(PropertyValue::Constant(height_offset)) => max = max.max(*height_offset),
                 Some(PropertyValue::Expression(_)) => expression_layers.push(layer.style()),
+                Some(PropertyValue::Undefined) | None if layer.style().reports_bucket_elevation() => {
+                    expression_layers.push(layer.style());
+                }
                 Some(PropertyValue::Undefined) | None => {}
             }
         }

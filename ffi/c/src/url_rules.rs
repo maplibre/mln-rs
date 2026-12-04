@@ -12,15 +12,15 @@ use crate::buffer;
 use crate::error::Error;
 use crate::generated::abi::{KNOWN_RESOURCE_KIND_FLAGS, KNOWN_URL_MATCH_FLAGS};
 use crate::generated::types::{
-    MLN_RESOURCE_KIND_GLYPHS, MLN_RESOURCE_KIND_IMAGE, MLN_RESOURCE_KIND_SOURCE, MLN_RESOURCE_KIND_SPRITE_IMAGE,
-    MLN_RESOURCE_KIND_SPRITE_JSON, MLN_RESOURCE_KIND_STYLE, MLN_RESOURCE_KIND_TILE, MLN_RESOURCE_KIND_UNKNOWN,
-    MLN_URL_MATCH_GLOB, mln_buffer_view, mln_http_header, mln_http_header_rule, mln_resource_kind,
-    mln_resource_kind_flags, mln_resource_route, mln_resource_transform_rule, mln_url_match_flags,
+    MLN_RESOURCE_KIND_GLYPHS, MLN_RESOURCE_KIND_IMAGE, MLN_RESOURCE_KIND_PLUGIN, MLN_RESOURCE_KIND_SOURCE,
+    MLN_RESOURCE_KIND_SPRITE_IMAGE, MLN_RESOURCE_KIND_SPRITE_JSON, MLN_RESOURCE_KIND_STYLE, MLN_RESOURCE_KIND_TILE,
+    MLN_RESOURCE_KIND_UNKNOWN, MLN_URL_MATCH_GLOB, mln_buffer_view, mln_http_header, mln_http_header_rule,
+    mln_resource_kind, mln_resource_kind_flags, mln_resource_route, mln_resource_transform_rule, mln_url_match_flags,
     mln_url_query_parameter,
 };
 
 /// Every resource kind, for the mask conversion.
-const KINDS: [Kind; 8] = [
+const KINDS: [Kind; 9] = [
     Kind::Unknown,
     Kind::Style,
     Kind::Source,
@@ -29,6 +29,7 @@ const KINDS: [Kind; 8] = [
     Kind::SpriteImage,
     Kind::SpriteJSON,
     Kind::Image,
+    Kind::Plugin,
 ];
 
 /// The header's value for a resource kind.
@@ -42,6 +43,7 @@ pub(crate) fn abi_kind(kind: Kind) -> mln_resource_kind {
         Kind::SpriteImage => MLN_RESOURCE_KIND_SPRITE_IMAGE,
         Kind::SpriteJSON => MLN_RESOURCE_KIND_SPRITE_JSON,
         Kind::Image => MLN_RESOURCE_KIND_IMAGE,
+        Kind::Plugin => MLN_RESOURCE_KIND_PLUGIN,
     }
 }
 
@@ -289,8 +291,9 @@ mod tests {
     use super::*;
     use crate::generated::types::{
         MLN_RESOURCE_KIND_FLAG_ALL, MLN_RESOURCE_KIND_FLAG_GLYPHS, MLN_RESOURCE_KIND_FLAG_IMAGE,
-        MLN_RESOURCE_KIND_FLAG_SOURCE, MLN_RESOURCE_KIND_FLAG_SPRITE_IMAGE, MLN_RESOURCE_KIND_FLAG_SPRITE_JSON,
-        MLN_RESOURCE_KIND_FLAG_STYLE, MLN_RESOURCE_KIND_FLAG_TILE, MLN_RESOURCE_KIND_FLAG_UNKNOWN,
+        MLN_RESOURCE_KIND_FLAG_PLUGIN, MLN_RESOURCE_KIND_FLAG_SOURCE, MLN_RESOURCE_KIND_FLAG_SPRITE_IMAGE,
+        MLN_RESOURCE_KIND_FLAG_SPRITE_JSON, MLN_RESOURCE_KIND_FLAG_STYLE, MLN_RESOURCE_KIND_FLAG_TILE,
+        MLN_RESOURCE_KIND_FLAG_UNKNOWN,
     };
 
     fn view(text: &[u8]) -> mln_buffer_view {
@@ -308,6 +311,7 @@ mod tests {
             (Kind::SpriteImage, MLN_RESOURCE_KIND_SPRITE_IMAGE, MLN_RESOURCE_KIND_FLAG_SPRITE_IMAGE),
             (Kind::SpriteJSON, MLN_RESOURCE_KIND_SPRITE_JSON, MLN_RESOURCE_KIND_FLAG_SPRITE_JSON),
             (Kind::Image, MLN_RESOURCE_KIND_IMAGE, MLN_RESOURCE_KIND_FLAG_IMAGE),
+            (Kind::Plugin, MLN_RESOURCE_KIND_PLUGIN, MLN_RESOURCE_KIND_FLAG_PLUGIN),
         ];
         assert_eq!(table.len(), KINDS.len());
         for (kind, value, flag) in table {

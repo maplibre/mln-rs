@@ -65,6 +65,7 @@ use crate::draw::context::Context;
 use crate::draw::draws::{DrawGroups, DrawOrder, Draws};
 use crate::draw::resources::{GpuTexture, attachment_bytes};
 use crate::draw::store::Texture;
+use crate::image::image_store::ImageStore;
 use crate::layer::layer_drawing::ChangedBuckets;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::render_layer::{DrapeTile, FrameSourceTiles, RenderLayer};
@@ -229,6 +230,8 @@ struct LayerKey {
     passes: RenderPass,
     /// The number of the layer's tiles among the key's.
     tiles: usize,
+    /// The layer's paint and `update()`-requested resource revision.
+    resources: (u64, u64),
 }
 
 /// What a drape's layers draw it from, but for its side: their values,
@@ -289,11 +292,11 @@ impl DrapeKey {
             && self.bearing == drawn.bearing
             && same_paint
             && self.layers.len() == drawn.layers.len()
-            && self
-                .layers
-                .iter()
-                .zip(&drawn.layers)
-                .all(|(layer, drawn)| Arc::ptr_eq(&layer.evaluated, &drawn.evaluated) && layer.tiles == drawn.tiles)
+            && self.layers.iter().zip(&drawn.layers).all(|(layer, drawn)| {
+                Arc::ptr_eq(&layer.evaluated, &drawn.evaluated)
+                    && layer.tiles == drawn.tiles
+                    && layer.resources == drawn.resources
+            })
     }
 
     /// Whether `drawn` has the same stack structure (lighting mode, bearing,
@@ -318,11 +321,11 @@ impl DrapeKey {
             && self.same_global_state(drawn)
             && same_non_zoom_paint
             && self.layers.len() == drawn.layers.len()
-            && self
-                .layers
-                .iter()
-                .zip(&drawn.layers)
-                .all(|(layer, drawn)| Arc::ptr_eq(&layer.style, &drawn.style) && layer.passes == drawn.passes)
+            && self.layers.iter().zip(&drawn.layers).all(|(layer, drawn)| {
+                Arc::ptr_eq(&layer.style, &drawn.style)
+                    && layer.passes == drawn.passes
+                    && layer.resources == drawn.resources
+            })
     }
 
     /// Whether a drape drawn from `drawn` differs only by a zoom change within
@@ -568,6 +571,7 @@ impl Drapes {
                 evaluated: Arc::clone(&base.evaluated_properties),
                 passes: base.passes,
                 tiles: key.tiles.len() - start,
+                resources: layer.paint_resources_revision(),
             });
         }
     }
@@ -784,6 +788,10 @@ impl Drapes {
     /// drape's `parameters`, from its `source`, for the surface to shade if
     /// it `lit` the stack ([`PaintParameters::drape_lit`]). The stack's
     /// layers update in drawing order.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "drape layer update needs stack, gpu, parameters, layer, source, lit, and images"
+    )]
     pub(crate) fn update_layer(
         &mut self,
         stack: usize,
@@ -792,6 +800,7 @@ impl Drapes {
         layer: &mut dyn RenderLayer,
         source: Option<FrameSourceTiles<'_>>,
         lit: bool,
+        images: &ImageStore,
     ) {
         let (globe, tiles) = (self.globe, &self.tiles);
         let style = Arc::clone(&layer.base().style);
@@ -813,7 +822,7 @@ impl Drapes {
             let mut parameters = parameters.drape(transform, clip_masks, layer_composite, size, unwrapped);
             parameters.drape_lit = lit;
             let drape = DrapeTile { tile: *tile, globe, tiles };
-            layer.update_drape_draws(gpu, &mut parameters, source, drape, &mut kept.draws);
+            layer.update_drape_draws(gpu, &mut parameters, source, drape, &mut kept.draws, images);
             layers.push(kept);
         }
     }

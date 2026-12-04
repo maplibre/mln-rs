@@ -1024,8 +1024,8 @@ async function showPluginSourceAndLayer() {
     return 0;
   });
 
-  const vtable = alloc(56, 4);
-  view().setUint32(vtable + 0, 56, true);
+  const vtable = alloc(60, 4);
+  view().setUint32(vtable + 0, 60, true);
   view().setUint32(
     vtable + 4,
     glue.mlnWebUpcallPointer("mln_plugin_layer_create_instance_fn"),
@@ -1063,8 +1063,8 @@ async function showPluginSourceAndLayer() {
   );
 
   const layerName = strView("test.web-plugin-layer");
-  const layerDesc = alloc(44, 4);
-  view().setUint32(layerDesc + 0, 44, true);
+  const layerDesc = alloc(48, 4);
+  view().setUint32(layerDesc + 0, 48, true);
   view().setUint32(layerDesc + 4, layerName.data, true);
   view().setUint32(layerDesc + 8, layerName.size, true);
   view().setUint32(layerDesc + 12, 2, true); // MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES
@@ -1482,8 +1482,8 @@ async function showWebGlLend() {
     return 0;
   });
 
-  const vtable = alloc(56, 4);
-  view().setUint32(vtable + 0, 56, true);
+  const vtable = alloc(60, 4);
+  view().setUint32(vtable + 0, 60, true);
   view().setUint32(
     vtable + 4,
     glue.mlnWebUpcallPointer("mln_plugin_layer_create_instance_fn"),
@@ -1511,8 +1511,8 @@ async function showWebGlLend() {
   );
 
   const layerName = strView("test.web-gl-lend");
-  const layerDesc = alloc(44, 4);
-  view().setUint32(layerDesc + 0, 44, true);
+  const layerDesc = alloc(48, 4);
+  view().setUint32(layerDesc + 0, 48, true);
   view().setUint32(layerDesc + 4, layerName.data, true);
   view().setUint32(layerDesc + 8, layerName.size, true);
   view().setUint32(layerDesc + 12, 0, true); // MLN_PLUGIN_LAYER_INPUT_FRAME

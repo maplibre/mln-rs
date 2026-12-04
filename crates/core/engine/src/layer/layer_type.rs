@@ -208,6 +208,11 @@ pub trait ErasedLayerType: Sync {
 
     /// Reads a bucket of the type, which [`ErasedBucket::write_wire`] wrote.
     fn read_bucket(&self, r: &mut Reader<'_>) -> Option<Box<dyn ErasedBucket>>;
+
+    /// This layer type if it is a runtime-defined dynamic layer type.
+    fn dynamic(&self) -> Option<&'static crate::layer::dynamic::DynamicLayerType> {
+        None
+    }
 }
 
 /// The [`ErasedLayerType`] of `L`, which [`entry`] returns.
@@ -327,6 +332,7 @@ pub trait ErasedLayout: Send {
         tile_layers: &TileLayers<'_>,
         built: &mut Built,
         parameters: &BucketParameters,
+        available_images: &VecSet<String>,
         first_load: bool,
     ) -> Result<(), Error>;
 }
@@ -349,6 +355,7 @@ impl<T: StyleLayerType, L: Layout<T>> ErasedLayout for TypedLayout<T, L> {
         tile_layers: &TileLayers<'_>,
         built: &mut Built,
         parameters: &BucketParameters,
+        _available_images: &VecSet<String>,
         first_load: bool,
     ) -> Result<(), Error> {
         let TypedLayout { layout, layers, .. } = *self;
