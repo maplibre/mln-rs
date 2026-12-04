@@ -7,6 +7,7 @@ use syn::spanned::Spanned;
 use syn::{Attribute, Ident, LitBool, LitInt, LitStr, Token, bracketed, parenthesized};
 
 use super::{Errors, docs};
+use crate::naming::snake;
 use crate::schema::{Doc, Execution, Overflow, Platform, Stream};
 
 /// A helper key, `#[ffi(key ..)]`.
@@ -303,31 +304,37 @@ fn parse_constants(input: ParseStream<'_>) -> syn::Result<Vec<FlagConstantArg>> 
 }
 
 /// `#[ffi::callback(..)]`'s arguments.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallbackArgs {
     /// `reentrant = false` when the callback can't call the library.
     pub reentrant: bool,
     /// `synchronous`: the library waits for the callback's result.
     pub synchronous: bool,
-    /// `stream(capacity = N, overflow = drop_oldest | drop_newest)`.
+    /// `stream(capacity = N, overflow = drop_oldest | drop_newest, item =
+    /// Name)`.
     pub stream: Option<Stream>,
+    /// `rules = Type`: a synchronous callback's rule table.
+    pub rules: Option<Ident>,
 }
 
 impl CallbackArgs {
     /// # Errors
     ///
-    /// When `args` aren't a callback's arguments, or name neither or both of
-    /// `synchronous` and `stream`.
+    /// When `args` aren't a callback's arguments, name neither or both of
+    /// `synchronous` and `stream`, or give a synchronous callback no
+    /// `rules` or a stream callback some.
     pub fn parse(args: TokenStream) -> syn::Result<Self> {
         let span = args.span();
-        let mut parsed = Self { reentrant: true, synchronous: false, stream: None };
+        let mut parsed = Self { reentrant: true, synchronous: false, stream: None, rules: None };
         syn::meta::parser(|meta| {
             if meta.path.is_ident("reentrant") {
                 parsed.reentrant = meta.value()?.parse::<LitBool>()?.value;
             } else if meta.path.is_ident("synchronous") {
                 parsed.synchronous = true;
+            } else if meta.path.is_ident("rules") {
+                parsed.rules = Some(meta.value()?.parse::<Ident>()?);
             } else if meta.path.is_ident("stream") {
-                let (mut capacity, mut overflow) = (None, None);
+                let (mut capacity, mut overflow, mut item) = (None, None, None);
                 meta.parse_nested_meta(|stream| {
                     if stream.path.is_ident("capacity") {
                         let value: LitInt = stream.value()?.parse()?;
@@ -343,17 +350,25 @@ impl CallbackArgs {
                             "drop_newest" => Overflow::DropNewest,
                             _ => return Err(syn::Error::new_spanned(ident, "use drop_oldest or drop_newest")),
                         });
+                    } else if stream.path.is_ident("item") {
+                        item = Some(snake(&stream.value()?.parse::<Ident>()?.to_string()));
                     } else {
-                        return Err(stream.error("`stream` takes `capacity` and `overflow`"));
+                        return Err(stream.error("`stream` takes `capacity`, `overflow` and `item`"));
                     }
                     Ok(())
                 })?;
                 let (Some(capacity), Some(overflow)) = (capacity, overflow) else {
                     return Err(meta.error("`stream` names its `capacity` and its `overflow`"));
                 };
-                parsed.stream = Some(Stream { capacity, overflow });
+                let Some(item) = item else {
+                    return Err(meta.error(
+                        "`stream` names the record that each queued call becomes, whose fields are the \
+                         callback's parameters: `item = Name`",
+                    ));
+                };
+                parsed.stream = Some(Stream { capacity, overflow, item });
             } else {
-                return Err(meta.error("`#[ffi::callback]` takes `reentrant`, `synchronous` and `stream`"));
+                return Err(meta.error("`#[ffi::callback]` takes `reentrant`, `synchronous`, `rules` and `stream`"));
             }
             Ok(())
         })
@@ -361,10 +376,21 @@ impl CallbackArgs {
         if parsed.synchronous == parsed.stream.is_some() {
             return Err(syn::Error::new(
                 span,
-                "a callback is `synchronous`, or queues its calls in a `stream(capacity = N, overflow = ..)`",
+                "a callback is `synchronous`, or queues its calls in a `stream(capacity = N, overflow = .., item = \
+                 Name)`",
             ));
         }
-        Ok(parsed)
+        match (&parsed.rules, parsed.synchronous) {
+            (None, true) => Err(syn::Error::new(
+                span,
+                "a synchronous callback names the rule table that hosts which can't run their code on a library \
+                 thread give instead: `rules = Type`, a record or options type that implements the callback",
+            )),
+            (Some(rules), false) => {
+                Err(syn::Error::new_spanned(rules, "only a synchronous callback has `rules`: a stream's calls wait"))
+            }
+            _ => Ok(parsed),
+        }
     }
 }
 
@@ -421,16 +447,28 @@ mod tests {
         assert_eq!(flags.constants[0].attrs.len(), 1);
         assert_eq!(FlagsArgs::parse(quote!(of = E)).unwrap().offset, 0);
 
-        let callback = CallbackArgs::parse(quote!(synchronous)).unwrap();
-        assert_eq!(callback, CallbackArgs { reentrant: true, synchronous: true, stream: None });
-        let callback =
-            CallbackArgs::parse(quote!(reentrant = false, stream(capacity = 4, overflow = drop_newest))).unwrap();
+        let callback = CallbackArgs::parse(quote!(synchronous, rules = RequestRules)).unwrap();
+        assert_eq!(
+            callback,
+            CallbackArgs {
+                reentrant: true,
+                synchronous: true,
+                stream: None,
+                rules: Some(Ident::new("RequestRules", Span::call_site()))
+            }
+        );
+        let callback = CallbackArgs::parse(quote!(
+            reentrant = false,
+            stream(capacity = 4, overflow = drop_newest, item = LogMessage)
+        ))
+        .unwrap();
         assert_eq!(
             callback,
             CallbackArgs {
                 reentrant: false,
                 synchronous: false,
-                stream: Some(Stream { capacity: 4, overflow: Overflow::DropNewest })
+                stream: Some(Stream { capacity: 4, overflow: Overflow::DropNewest, item: "log_message".to_owned() }),
+                rules: None,
             }
         );
 
@@ -449,12 +487,30 @@ mod tests {
             (FlagsArgs::parse(quote!(of = E, constants(ALL = Info))).err(), "expected square brackets"),
             (CallbackArgs::parse(quote!(reentrant = false)).err(), "is `synchronous`, or queues"),
             (
-                CallbackArgs::parse(quote!(synchronous, stream(capacity = 1, overflow = drop_oldest))).err(),
+                CallbackArgs::parse(quote!(synchronous, stream(capacity = 1, overflow = drop_oldest, item = M))).err(),
                 "is `synchronous`, or queues",
             ),
-            (CallbackArgs::parse(quote!(stream(capacity = 0, overflow = drop_oldest))).err(), "at least one call"),
-            (CallbackArgs::parse(quote!(stream(capacity = 1, overflow = block))).err(), "drop_oldest or drop_newest"),
-            (CallbackArgs::parse(quote!(stream(capacity = 1))).err(), "names its `capacity` and its `overflow`"),
+            (
+                CallbackArgs::parse(quote!(stream(capacity = 0, overflow = drop_oldest, item = M))).err(),
+                "at least one call",
+            ),
+            (
+                CallbackArgs::parse(quote!(stream(capacity = 1, overflow = block, item = M))).err(),
+                "drop_oldest or drop_newest",
+            ),
+            (
+                CallbackArgs::parse(quote!(stream(capacity = 1, item = M))).err(),
+                "names its `capacity` and its `overflow`",
+            ),
+            (
+                CallbackArgs::parse(quote!(stream(capacity = 1, overflow = drop_oldest))).err(),
+                "the record that each queued call becomes",
+            ),
+            (CallbackArgs::parse(quote!(synchronous)).err(), "`rules = Type`"),
+            (
+                CallbackArgs::parse(quote!(stream(capacity = 1, overflow = drop_oldest, item = M), rules = R)).err(),
+                "only a synchronous callback has `rules`",
+            ),
             (RemoteArgs::parse(quote!(Size)).err(), "names the type's crate"),
             (RemoteArgs::parse(quote!("Size")).err(), "names the mirrored type"),
         ];

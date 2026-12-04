@@ -321,9 +321,16 @@ pub enum TypeKind {
         reentrant: bool,
         /// Whether the library waits for the callback's result.
         synchronous: bool,
-        /// How bindings that hide the library's threads queue the calls.
+        /// How bindings that hide the library's threads queue the calls of
+        /// a callback that isn't synchronous.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stream: Option<Stream>,
+        /// The id of the record or options type that a synchronous callback
+        /// names, which the surface implements the callback for: a table of
+        /// rules that a host gives in the callback's place when it can't run
+        /// its own code synchronously on a library thread.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rules: Option<String>,
     },
     /// A callback with its settings, as a host registers it.
     Registration {
@@ -455,12 +462,16 @@ pub struct Variant {
 }
 
 /// How bindings that hide the library's threads queue a callback's calls
-/// for a consumer that falls behind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// for a consumer that falls behind: as items of an ordered stream.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stream {
     /// How many calls wait at most.
     pub capacity: u32,
     pub overflow: Overflow,
+    /// The name, in snake case, of the record that each queued call becomes
+    /// in those bindings, whose fields are the callback's parameters. It
+    /// takes no type's or constant's id.
+    pub item: String,
 }
 
 /// What a full stream does with another call.

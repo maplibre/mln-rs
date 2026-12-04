@@ -30,7 +30,7 @@ pub fn set_mode(mode: Option<Mode>) {}
 pub fn get_mode() -> Option<Mode> {}
 
 /// Receives a session, which it takes.
-#[ffi::callback(stream(capacity = 1, overflow = drop_newest))]
+#[ffi::callback(stream(capacity = 1, overflow = drop_newest, item = SessionMessage))]
 pub trait SessionCallback: Send + Sync {
     fn call(&self, session: Session);
 }

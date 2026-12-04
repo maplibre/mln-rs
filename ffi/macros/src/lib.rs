@@ -7,7 +7,8 @@
 //! without its `#[ffi(..)]` helpers, an `FfiType` impl, and constant checks
 //! that only rustc can make: that every field, parameter and result type is
 //! of the binding vocabulary, that objects are `Clone + Send + Sync +
-//! 'static` and options `Default`. An enumeration gains `Enumeration`, a
+//! 'static`, options `Default`, and a synchronous callback's rule table an
+//! implementation of the callback. An enumeration gains `Enumeration`, a
 //! flags type its set API, and a remote mirror becomes a re-export of the
 //! type it mirrors, with checks that the mirror has the type's shape. A
 //! constant stays as it is, with a check that its type is of the
@@ -16,7 +17,7 @@
 //! The generated code names `crate::vocab`, so the macros serve ffi/runtime
 //! only.
 
-use mln_ffi_model::frontend::attrs::{FlagsArgs, RemoteArgs};
+use mln_ffi_model::frontend::attrs::{CallbackArgs, FlagsArgs, RemoteArgs};
 use mln_ffi_model::frontend::{self, ItemKind};
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
@@ -86,8 +87,11 @@ pub fn newtype(args: TokenStream, item: TokenStream) -> TokenStream {
 }
 
 /// A `Send + Sync` trait of one `&self` method, which a host implements:
-/// `callback(reentrant = false, synchronous)` or
-/// `callback(stream(capacity = N, overflow = drop_oldest | drop_newest))`.
+/// `callback(reentrant = false, synchronous, rules = Rules)`, where `Rules`
+/// is a record or options type of the surface that implements the trait,
+/// or `callback(stream(capacity = N, overflow = drop_oldest | drop_newest,
+/// item = Name))`, where `Name` names the record that each queued call
+/// becomes in bindings that hide the library's threads.
 #[proc_macro_attribute]
 pub fn callback(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(ItemKind::Callback, args.into(), item.into()).into()
@@ -215,7 +219,16 @@ fn generate(kind: ItemKind, args: TokenStream2, item: &Item) -> TokenStream2 {
                 }
             }
             let checks = assert_types(types);
-            quote!(#ffi_type #checks)
+            // A synchronous callback's rule table implements it.
+            let rules = CallbackArgs::parse(args).ok().and_then(|args| args.rules).map(|rules| {
+                quote! {
+                    const _: fn() = || {
+                        fn implements<T: #ident>() {}
+                        implements::<#rules>();
+                    };
+                }
+            });
+            quote!(#ffi_type #checks #rules)
         }
         (ItemKind::Export, Item::Impl(block)) => {
             let mut types = Vec::new();

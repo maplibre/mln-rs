@@ -101,6 +101,7 @@ pub(super) fn callback(cx: &Context<'_>, args: TokenStream, item: &Item, errors:
         reentrant: args.reentrant,
         synchronous: args.synchronous,
         stream: args.stream,
+        rules: args.rules.map(|rules| snake(&rules.to_string())),
     };
     Some(counted(cx.type_def(&item.ident, doc, kind), counts))
 }

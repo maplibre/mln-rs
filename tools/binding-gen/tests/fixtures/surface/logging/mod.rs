@@ -28,7 +28,7 @@ pub const MAX_QUEUED_MESSAGES: u32 = 1024;
 /// # Threads
 ///
 /// Runs on the thread that logged the message.
-#[ffi::callback(reentrant = false, stream(capacity = 1024, overflow = drop_oldest))]
+#[ffi::callback(reentrant = false, stream(capacity = 1024, overflow = drop_oldest, item = LogMessage))]
 pub trait LogCallback: Send + Sync {
     fn log(&self, severity: LogSeverity, code: i64, message: &str);
 }

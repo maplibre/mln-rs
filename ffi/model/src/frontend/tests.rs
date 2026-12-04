@@ -190,7 +190,7 @@ fn data_items_lower_to_their_kinds() {
         ),
         (
             ItemKind::Callback,
-            quote!(reentrant = false, stream(capacity = 1024, overflow = drop_oldest)),
+            quote!(reentrant = false, stream(capacity = 1024, overflow = drop_oldest, item = LogMessage)),
             parse_quote! {
                 /// Receives a log message.
                 pub trait LogCallback: Send + Sync {
@@ -207,7 +207,8 @@ fn data_items_lower_to_their_kinds() {
                 returns: None,
                 reentrant: false,
                 synchronous: false,
-                stream: Some(Stream { capacity: 1024, overflow: Overflow::DropOldest }),
+                stream: Some(Stream { capacity: 1024, overflow: Overflow::DropOldest, item: "log_message".to_owned() }),
+                rules: None,
             },
         ),
         (
@@ -223,6 +224,25 @@ fn data_items_lower_to_their_kinds() {
             TypeKind::Registration {
                 callback: "log_callback".to_owned(),
                 fields: vec![field("platform_severities", r("log_severities"), Bit::Absent)],
+            },
+        ),
+        (
+            ItemKind::Callback,
+            quote!(synchronous, rules = RequestRules),
+            parse_quote! {
+                /// Decides whether a request may go to the network.
+                pub trait RequestFilter: Send + Sync {
+                    fn allows(&self, url: &str) -> bool;
+                }
+            },
+            TypeKind::Callback {
+                method: "allows".to_owned(),
+                params: vec![Param { name: "url".to_owned(), ty: TypeRef::String, pass: Pass::Lent, c_count: None }],
+                returns: Some(TypeRef::Prim(Prim::Bool)),
+                reentrant: true,
+                synchronous: true,
+                stream: None,
+                rules: Some("request_rules".to_owned()),
             },
         ),
     ];
@@ -743,21 +763,21 @@ fn items_that_break_a_rule_are_errors() {
         ),
         (
             ItemKind::Callback,
-            quote!(synchronous),
+            quote!(synchronous, rules = R),
             parse_quote! { /// C.
             pub trait C { fn call(&self); } },
             "`pub trait X: Send + Sync`",
         ),
         (
             ItemKind::Callback,
-            quote!(synchronous),
+            quote!(synchronous, rules = R),
             parse_quote! { /// C.
             pub trait C: Send + Sync { fn a(&self); fn b(&self); } },
             "has one method",
         ),
         (
             ItemKind::Callback,
-            quote!(stream(capacity = 8, overflow = drop_newest)),
+            quote!(stream(capacity = 8, overflow = drop_newest, item = M)),
             parse_quote! { /// C.
             pub trait C: Send + Sync { fn call(&self) -> u32; } },
             "only a synchronous callback returns",
@@ -771,14 +791,14 @@ fn items_that_break_a_rule_are_errors() {
         ),
         (
             ItemKind::Callback,
-            quote!(stream(capacity = 8, overflow = drop_newest)),
+            quote!(stream(capacity = 8, overflow = drop_newest, item = M)),
             parse_quote! { /// C.
             pub trait C: Send + Sync { fn call(&self, message: String); } },
             "a callback borrows its text, lists and bytes",
         ),
         (
             ItemKind::Callback,
-            quote!(stream(capacity = 8, overflow = drop_newest)),
+            quote!(stream(capacity = 8, overflow = drop_newest, item = M)),
             parse_quote! { /// C.
             pub trait C: Send + Sync { fn call(&self, data: Vec<u8>); } },
             "take `&str` or `&[T]`",

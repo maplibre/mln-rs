@@ -60,6 +60,15 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
                 "a.rs:34:11: `session`: a callback borrows its objects",
             ]),
         ),
+        (
+            "broken_delivery",
+            Expect::Errors(&[
+                "a.rs:18:11: `log_callback`'s stream item `log_message` names another item",
+                "a.rs:30:11: `other_code_callback`'s stream item `code_message` names another item",
+                "a.rs:36:11: a callback's `rules` is a record or options type that implements the callback, and `mode` \
+                 isn't",
+            ]),
+        ),
     ];
     for (fixture, expect) in cases {
         let dir = fixtures().join(fixture);

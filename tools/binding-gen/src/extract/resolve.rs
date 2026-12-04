@@ -131,6 +131,19 @@ pub(super) fn resolve(
     for (at, function) in &functions {
         check.function(at, function, errors);
     }
+    // A stream's item becomes a record of the bindings that hide the
+    // library's threads, in the namespace of types and constants.
+    let mut items = BTreeSet::new();
+    for (at, def) in &types {
+        let TypeKind::Callback { stream: Some(stream), .. } = &def.kind else { continue };
+        if ids.contains(&stream.item) || !items.insert(stream.item.clone()) {
+            errors.push(format!(
+                "{at}: `{}`'s stream item `{}` names another item: types, constants and stream items share one \
+                 namespace",
+                def.id, stream.item
+            ));
+        }
+    }
 
     let resolver = Resolver::new(&types, &functions, &constants);
     for (module, at) in api.modules.iter_mut().zip(module_locations) {
@@ -226,7 +239,15 @@ impl Check<'_> {
                 }
             }
             TypeKind::Newtype { inner } => self.type_ref(at, inner, errors),
-            TypeKind::Callback { params, returns, .. } => {
+            TypeKind::Callback { params, returns, rules, .. } => {
+                if let Some(rules) = rules
+                    && !matches!(self.kinds.get(rules), Some(TypeKind::Record { .. } | TypeKind::Options { .. }))
+                {
+                    errors.push(format!(
+                        "{at}: a callback's `rules` is a record or options type that implements the callback, and \
+                         `{rules}` isn't"
+                    ));
+                }
                 for param in params {
                     self.type_ref(at, &param.ty, errors);
                     self.param(at, param, errors);

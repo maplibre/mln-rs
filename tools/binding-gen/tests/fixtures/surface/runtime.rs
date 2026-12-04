@@ -68,3 +68,28 @@ impl Runtime {
 /// Resets every runtime, unlike [`logging::reset`]; see [`reset`].
 #[ffi::export]
 pub fn reset() {}
+
+/// Decides whether a request may go to the network.
+#[ffi::callback(synchronous, rules = RequestRules)]
+pub trait RequestFilter: Send + Sync {
+    fn allows(&self, url: &str) -> bool;
+}
+
+/// The hosts that requests may go to, which decide for a [`RequestFilter`]
+/// where a host's own code can't.
+#[ffi::record]
+pub struct RequestRules {
+    pub allowed_hosts: Vec<String>,
+}
+
+/// A request filter, for [`Runtime::set_request_filter`].
+#[ffi::registration]
+pub struct RequestHandler {
+    pub callback: Box<dyn RequestFilter>,
+}
+
+#[ffi::export]
+impl Runtime {
+    /// Filters the runtime's requests.
+    pub fn set_request_filter(&self, handler: RequestHandler) -> Result<(), Error> {}
+}

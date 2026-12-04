@@ -483,7 +483,12 @@ mod tests {
                         returns: None,
                         reentrant: false,
                         synchronous: false,
-                        stream: Some(Stream { capacity: 1, overflow: Overflow::DropOldest }),
+                        stream: Some(Stream {
+                            capacity: 1,
+                            overflow: Overflow::DropOldest,
+                            item: "log_message".to_owned(),
+                        }),
+                        rules: None,
                     },
                 ),
             ],

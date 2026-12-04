@@ -247,7 +247,8 @@
       "synchronous": false,
       "stream": {
         "capacity": 1024,
-        "overflow": "drop_oldest"
+        "overflow": "drop_oldest",
+        "item": "log_message"
       }
     },
     {

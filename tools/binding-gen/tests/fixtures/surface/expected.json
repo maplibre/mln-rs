@@ -126,7 +126,8 @@
       "synchronous": false,
       "stream": {
         "capacity": 1024,
-        "overflow": "drop_oldest"
+        "overflow": "drop_oldest",
+        "item": "log_message"
       }
     },
     {
@@ -331,6 +332,71 @@
           }
         }
       ]
+    },
+    {
+      "id": "request_filter",
+      "module": "runtime",
+      "rust": "runtime::RequestFilter",
+      "c": {
+        "name": "mln_request_filter"
+      },
+      "doc": {
+        "summary": "Decides whether a request may go to the network."
+      },
+      "kind": "callback",
+      "method": "allows",
+      "params": [
+        {
+          "name": "url",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "returns": {
+        "prim": "bool"
+      },
+      "reentrant": true,
+      "synchronous": true,
+      "rules": "request_rules"
+    },
+    {
+      "id": "request_rules",
+      "module": "runtime",
+      "rust": "runtime::RequestRules",
+      "c": {
+        "name": "mln_request_rules"
+      },
+      "doc": {
+        "summary": "The hosts that requests may go to, which decide for a [[request_filter]] where a host's own code can't."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "allowed_hosts",
+          "type": {
+            "list": "string"
+          },
+          "c": {
+            "count": "allowed_host_count"
+          }
+        }
+      ]
+    },
+    {
+      "id": "request_handler",
+      "module": "runtime",
+      "rust": "runtime::RequestHandler",
+      "c": {
+        "name": "mln_request_handler",
+        "receiver": "handler"
+      },
+      "doc": {
+        "summary": "A request filter, for [[runtime.set_request_filter]]."
+      },
+      "kind": "registration",
+      "callback": "request_filter",
+      "fields": []
     }
   ],
   "functions": [
@@ -558,6 +624,29 @@
       "fallible": false,
       "doc": {
         "summary": "Resets every runtime, unlike [[logging::reset]]; see [[runtime::reset]]."
+      }
+    },
+    {
+      "id": "runtime.set_request_filter",
+      "name": "set_request_filter",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_request_filter",
+      "c": "mln_runtime_set_request_filter",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "handler",
+          "type": {
+            "ref": "request_handler"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Filters the runtime's requests."
       }
     }
   ],
