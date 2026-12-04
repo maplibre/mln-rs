@@ -13,9 +13,9 @@ from that model:
 - Zig: the binding's public API dump (`bindings/zig/api.txt`), committed, and
   its source (`emit zig --out <dir>`), which each build writes.
 
-`mise run generate:bindings` writes the committed files. Each emitter's output
-for the fixture surface (`tests/fixtures/surface`) is checked against a
-snapshot; `BINDING_GEN_BLESS=1` rewrites it.
+`mise run generate:bindings` writes the committed files. The tests compare the
+model of the fixture surface (`tests/fixtures/surface/expected.json`) and each
+emitter's output for it with snapshots; `BINDING_GEN_BLESS=1` rewrites them.
 
 Part of [mln-rs](https://github.com/maplibre/mln-rs), a MapLibre map renderer
 written in Rust.

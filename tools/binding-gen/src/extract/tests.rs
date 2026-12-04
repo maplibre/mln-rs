@@ -1,8 +1,5 @@
 use super::*;
-
-fn fixtures() -> PathBuf {
-    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("tests/fixtures")
-}
+use crate::snapshot::{self, fixtures};
 
 /// What extracting a fixture gives.
 enum Expect {
@@ -76,8 +73,7 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
         match expect {
             Expect::Model => {
                 let api = extracted.unwrap_or_else(|errors| panic!("{fixture}:\n{errors}"));
-                let expected = std::fs::read_to_string(dir.join("expected.json")).unwrap();
-                assert_eq!(crate::api_json(&api), expected, "{fixture}: the model differs from expected.json");
+                snapshot::check_file(&dir.join("expected.json"), &crate::api_json(&api));
             }
             Expect::Errors(messages) => {
                 let errors = match extracted {

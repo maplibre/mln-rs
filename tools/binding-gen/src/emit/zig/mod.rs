@@ -1307,24 +1307,20 @@ const DUMP_HEADER: &str = "// The public API of the Zig binding's generated sour
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
+    use crate::snapshot;
 
+    /// What the emitter writes for every kind of item, as the snapshot in
+    /// tests/fixtures/surface/zig has it.
     #[test]
+    #[cfg_attr(
+        any(target_os = "android", target_env = "ohos"),
+        ignore = "reads the fixtures, which the device's copy of this package lacks"
+    )]
     fn the_fixture_surface_emits_its_snapshot() {
-        let dir = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("tests/fixtures/surface");
-        let api: Api = serde_json::from_str(&std::fs::read_to_string(dir.join("expected.json")).unwrap()).unwrap();
-        for output in emit(&api).unwrap() {
-            let expected = std::fs::read_to_string(dir.join("zig").join(&output.path)).unwrap_or_default();
-            assert!(
-                output.contents == expected,
-                "zig/{} differs from what the emitter writes. Review the difference that this writes: `cargo run -p \
-                 mln-rs-binding-gen -- emit zig --out tools/binding-gen/tests/fixtures/surface/zig --model \
-                 tools/binding-gen/tests/fixtures/surface/expected.json`",
-                output.path.display()
-            );
-        }
+        let outputs: Vec<(PathBuf, String)> =
+            emit(&snapshot::surface()).unwrap().into_iter().map(|output| (output.path, output.contents)).collect();
+        snapshot::check_dir(&snapshot::fixtures().join("surface/zig"), &outputs);
     }
 
     #[test]

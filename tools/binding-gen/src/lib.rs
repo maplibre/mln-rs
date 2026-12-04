@@ -6,11 +6,12 @@
 //! emitters ([`emit`]) that are committed: the C library's exports in
 //! `ffi/c/src/exports`, the Python binding's extension module in
 //! `bindings/python/src/generated`, and the Python and Zig bindings' public
-//! API dumps. Emitters read
-//! only that model, never the Rust sources.
+//! API dumps. Emitters read only that model, never the Rust sources.
 
 pub mod emit;
 pub mod extract;
+#[cfg(test)]
+mod snapshot;
 
 use std::path::{Path, PathBuf};
 
