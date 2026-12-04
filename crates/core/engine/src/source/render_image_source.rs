@@ -448,7 +448,7 @@ impl RenderSource for RenderImageSource {
             return;
         }
 
-        let tile_cover_ids = if world.wraps() {
+        let tile_cover_ids = if world.is_mercator() {
             let mut image_bounds = LatLngBounds::hull(coords[0], coords[1]);
             image_bounds.extend(&coords[2]);
             image_bounds.extend(&coords[3]);
