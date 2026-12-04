@@ -42,6 +42,7 @@ use mln_ffi_model::schema::{
 
 use self::docs::Extra;
 use super::c::lower::{self, CType, ModuleFunction, Place};
+use super::text::{join_and, words};
 use crate::Output;
 
 /// The committed public API dump, relative to the repository.
@@ -743,7 +744,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let _ = write!(
             source,
             "\n    /// The kind of a {}.\n    ///\n    /// C: `{kind}`\n    pub const Kind = enum(u32) {{\n",
-            names_words(&def.id)
+            words(&def.id)
         );
         dump.push("    pub const Kind = enum(u32) {".to_owned());
         for variant in variants {
@@ -973,7 +974,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
     fn deinit(&self, def: &TypeDef) -> Result<Item, String> {
         let name = names::ty(&def.id);
         let release = def.c.release.as_deref().ok_or_else(|| format!("`{}` has no C release", def.id))?;
-        let doc = Doc { summary: format!("Releases the {}.", names_words(&def.id)), ..Doc::default() };
+        let doc = Doc { summary: format!("Releases the {}.", words(&def.id)), ..Doc::default() };
         let mut source = self.doc(&doc, release, 4);
         let _ = writeln!(source, "    pub fn deinit(self: {name}) void {{\n        c.{release}(self.handle);\n    }}");
         Ok(Item { source, dump: vec![format!("    pub fn deinit(self: {name}) void;")] })
@@ -1223,19 +1224,6 @@ fn tuple(args: &[String]) -> String {
         [one] => format!(".{{{one}}}"),
         _ => format!(".{{ {} }}", args.join(", ")),
     }
-}
-
-/// `a`, `a and b`, `a, b and c`.
-fn join_and(items: &[String]) -> String {
-    match items.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => items.concat(),
-    }
-}
-
-/// Text that names type `id`: `style_expression` is `style expression`.
-fn names_words(id: &str) -> String {
-    id.replace('_', " ")
 }
 
 /// A primitive's Zig type.

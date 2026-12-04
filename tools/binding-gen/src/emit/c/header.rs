@@ -17,7 +17,8 @@ use mln_ffi_model::schema::{
 };
 
 use super::lower::{self, CType, Member, Place, Returns, Signature};
-use super::{reflow, status, text};
+use super::{status, text};
+use crate::emit::text::reflow;
 
 /// The column that lines end by.
 const WIDTH: usize = 80;

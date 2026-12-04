@@ -3,4 +3,5 @@
 
 pub mod c;
 pub mod python;
+pub(crate) mod text;
 pub mod zig;

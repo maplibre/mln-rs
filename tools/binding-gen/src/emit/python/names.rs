@@ -35,12 +35,6 @@ pub(crate) fn constant(name: &str) -> String {
     escape(upper(name))
 }
 
-/// The words of a type's id, for messages: `style_expression` is
-/// `style expression`.
-pub(crate) fn words(id: &str) -> String {
-    id.replace('_', " ")
-}
-
 fn escape(mut name: String) -> String {
     if RESERVED.contains(&name.as_str()) {
         name.push('_');
@@ -62,7 +56,6 @@ mod tests {
             (constant("none"), "NONE"),
             (snake("from"), "from_"),
             (snake("set_callback"), "set_callback"),
-            (words("style_expression"), "style expression"),
         ];
         for (name, expected) in cases {
             assert_eq!(name, expected);

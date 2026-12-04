@@ -6,7 +6,7 @@ use mln_ffi_model::index::{Index as Model, Segment, Target};
 use mln_ffi_model::schema::{Doc, ErrorDoc, ErrorKind, Platform};
 
 use super::names;
-use crate::emit::c::reflow;
+use crate::emit::text::{platform_list, reflow};
 
 /// The longest line of a doc comment, with its indent and `/// `.
 const WIDTH: usize = 80;
@@ -64,30 +64,6 @@ pub(crate) fn text(model: &Model<'_>, text: &str) -> String {
 /// The Zig error of an error kind, by the kind's Rust name.
 pub(crate) fn error_name(kind: ErrorKind) -> &'static str {
     ErrorKind::ALL.iter().find(|(_, known)| *known == kind).map_or("Failed", |(name, _)| name)
-}
-
-fn platform_name(platform: Platform) -> &'static str {
-    match platform {
-        Platform::Android => "Android",
-        Platform::Freebsd => "FreeBSD",
-        Platform::Ios => "iOS",
-        Platform::Linux => "Linux",
-        Platform::Macos => "macOS",
-        Platform::Ohos => "OpenHarmony",
-        Platform::Tvos => "tvOS",
-        Platform::Visionos => "visionOS",
-        Platform::Web => "the web",
-        Platform::Windows => "Windows",
-    }
-}
-
-/// `platforms` as prose: `iOS, macOS and tvOS`.
-fn platform_list(platforms: &[Platform]) -> String {
-    let names: Vec<&str> = platforms.iter().map(|platform| platform_name(*platform)).collect();
-    match names.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => names.concat(),
-    }
 }
 
 /// The lines of the doc comment of `doc` and `extra`, at `indent` spaces,

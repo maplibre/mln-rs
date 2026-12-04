@@ -10,7 +10,7 @@ use mln_ffi_model::schema::{Doc, ErrorDoc, ErrorKind, Overflow, Pass, Platform, 
 
 use super::names;
 use super::plan::{Plan, PyFunction, Returns, Shape};
-use crate::emit::c::reflow;
+use crate::emit::text::{platform_list, reflow, words};
 
 /// The package that the modules belong to.
 pub(crate) const PACKAGE: &str = "mln";
@@ -43,28 +43,7 @@ pub(crate) fn raises(plan: &Plan<'_>, errors: &[ErrorDoc]) -> Vec<Item> {
 
 /// A note that names the platforms where an item works.
 pub(crate) fn platforms(platforms: &[Platform]) -> String {
-    let names: Vec<&str> = platforms.iter().map(|platform| platform_name(*platform)).collect();
-    let list = match names.as_slice() {
-        [] => String::new(),
-        [one] => (*one).to_owned(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    };
-    format!("Only on {list}.")
-}
-
-fn platform_name(platform: Platform) -> &'static str {
-    match platform {
-        Platform::Android => "Android",
-        Platform::Freebsd => "FreeBSD",
-        Platform::Ios => "iOS",
-        Platform::Linux => "Linux",
-        Platform::Macos => "macOS",
-        Platform::Ohos => "OpenHarmony",
-        Platform::Tvos => "tvOS",
-        Platform::Visionos => "visionOS",
-        Platform::Web => "the web",
-        Platform::Windows => "Windows",
-    }
+    format!("Only on {}.", platform_list(platforms))
 }
 
 /// A function's docstring: its doc, what its result is, where it works, its
@@ -90,7 +69,7 @@ pub(crate) fn function(plan: &Plan<'_>, function: &PyFunction<'_>, width: usize)
     {
         extra.push(format!(
             "The call consumes the {}: a later call on it raises :class:`~{PACKAGE}.errors.InvalidStateError`.",
-            names::words(owner)
+            words(owner)
         ));
     }
     if let Some(platforms) = &model.platforms {

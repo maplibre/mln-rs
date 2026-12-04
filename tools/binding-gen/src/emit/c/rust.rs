@@ -66,7 +66,8 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
 use super::lower::{self, CType, ModuleFunction};
-use super::{names, receiver, reflow, text};
+use super::{names, receiver, text};
+use crate::emit::text::{reflow, words};
 
 /// The first line of every generated file.
 const BANNER: &str =
@@ -1326,7 +1327,7 @@ impl Generator<'_> {
         let c_type = self.c(c_name);
         let rust_type = self.api(&def.rust);
         let read = format_ident!("read_{id}");
-        let label = names::words(id);
+        let label = words(id);
         let error = self.error();
         let abi = self.krate_module("abi");
         let registration_type = self.krate("callback", "Registration");

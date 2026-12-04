@@ -30,6 +30,7 @@ use quote::{format_ident, quote};
 use super::docs::{self, PACKAGE};
 use super::names;
 use super::plan::{Default, Delivery, ParamPlan, Plan, PyFunction, Returns, Shape, two_phase};
+use crate::emit::text;
 
 /// The first line of every generated file.
 const BANNER: &str =
@@ -437,7 +438,7 @@ impl Generator<'_, '_> {
         let python = names::pascal(id);
         let class = format_ident!("Py{python}");
         let table = format_ident!("{}_OBJECTS", upper(id));
-        let words = names::words(id);
+        let words = text::words(id);
         let qualified = format!("{PACKAGE}.{}", def.module);
         let functions: Vec<&PyFunction<'_>> = self.plan.functions_of(Some(id), &def.module).collect();
         let constructor = functions.iter().find(|function| function.shape == Shape::Class);
@@ -531,7 +532,7 @@ impl Generator<'_, '_> {
 
     /// A method of `owner`'s class.
     fn method(&self, owner: &TypeDef, function: &PyFunction<'_>) -> Result<TokenStream, String> {
-        let words = names::words(&owner.id);
+        let words = text::words(&owner.id);
         let table = format_ident!("{}_OBJECTS", upper(&owner.id));
         let doc = doc_lines_attrs(&docs::function(self.plan, function, DOC_WIDTH));
         let signature = signature(function);
