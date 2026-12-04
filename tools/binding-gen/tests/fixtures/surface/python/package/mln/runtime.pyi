@@ -13,6 +13,7 @@ from mln.log import LogSeverity
 
 __all__ = [
     "CacheDatabaseOperation",
+    "CacheView",
     "MAX_ZOOM_LEVELS",
     "Region",
     "RegionBatch",
@@ -71,6 +72,10 @@ class Registry:
 
         Returns the object once it's ready.
         """
+
+@final
+class CacheView:
+    """A view of a runtime's cache database, which stays open while the view lives."""
 
 @final
 class Runtime:
@@ -142,6 +147,11 @@ class Runtime:
 
         :param other: The call consumes it: a later call on it raises
             :class:`~mln.errors.StateError`.
+        """
+
+    def begin_cache_view(self) -> CacheView:
+        """Opens a :class:`view <mln.runtime.CacheView>` of the runtime's cache
+        database.
         """
 
     def take(self, *, registry: Registry | None = None) -> None:

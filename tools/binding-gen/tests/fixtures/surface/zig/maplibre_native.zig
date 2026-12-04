@@ -292,6 +292,21 @@ pub const Registry = struct {
     }
 };
 
+/// A view of a runtime's cache database, which stays open while the view lives.
+///
+/// C: `mln_cache_view`
+pub const CacheView = struct {
+    /// The C API's handle.
+    handle: c.mln_cache_view,
+
+    /// Releases the cache view.
+    ///
+    /// C: `mln_runtime_cache_view_end`
+    pub fn deinit(self: CacheView) void {
+        c.mln_runtime_cache_view_end(self.handle);
+    }
+};
+
 /// A runtime, which owns maps and their resources.
 ///
 /// C: `mln_runtime`
@@ -399,6 +414,15 @@ pub const Runtime = struct {
     /// C: `mln_runtime_merge_into`
     pub fn mergeInto(self: Runtime, other: Runtime, diagnostic: ?*Diagnostic) Error!void {
         try support.call(c.mln_runtime_merge_into, .{ self.handle, other.handle }, diagnostic);
+    }
+
+    /// Opens a view of the runtime's cache database.
+    ///
+    /// C: `mln_runtime_begin_cache_view`
+    pub fn beginCacheView(self: Runtime, diagnostic: ?*Diagnostic) Error!CacheView {
+        var out: c.mln_cache_view = 0;
+        try support.call(c.mln_runtime_begin_cache_view, .{ self.handle, &out }, diagnostic);
+        return .{ .handle = out };
     }
 
     /// Takes over `registry`'s plugins, if there is one.

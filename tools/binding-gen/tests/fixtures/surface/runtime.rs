@@ -18,6 +18,12 @@ pub enum CacheDatabaseOperation {
 #[derive(Clone)]
 pub struct Registry(Arc<Inner>);
 
+/// A view of a runtime's cache database, which stays open while the view
+/// lives.
+#[ffi::object(c_release = "runtime_cache_view_end")]
+#[derive(Clone)]
+pub struct CacheView(Arc<Inner>);
+
 /// A runtime, which owns maps and their resources.
 #[ffi::object]
 #[derive(Clone)]
@@ -75,6 +81,9 @@ impl Runtime {
 
     /// Hands the runtime's maps to `other` and releases the runtime.
     pub fn merge_into(self, other: Runtime) -> Result<(), Error> {}
+
+    /// Opens a [view](CacheView) of the runtime's cache database.
+    pub fn begin_cache_view(&self) -> Result<CacheView, Error> {}
 
     /// Takes over `registry`'s plugins, if there is one.
     pub fn take(&self, registry: Option<Registry>) -> Result<(), Error> {}

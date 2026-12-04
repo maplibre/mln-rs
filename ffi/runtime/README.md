@@ -72,6 +72,10 @@ they can't or shouldn't:
   functions, instead of the last word of its name, which none of its methods'
   parameters may take. `#[ffi::record(c_receiver = "..")]` names a returned
   record's out-parameter, `out_<word>`, the same way.
+- `#[ffi::object(c_release = "..")]` gives a single-phase object's release its C
+  symbol without `mln_`, instead of `mln_<object>_release`: an object that a
+  scope holds, such as a view that a method begins, is released by the call that
+  ends the scope. A two-phase object has no such release to name.
 - `#[ffi(c_result = "..")]` on a function names the out-parameter of its result
   when that is a primitive, which has no name to take one from.
 - `#[ffi::record(c_mask = "..")]` gives a record's presence mask as `c_mask`

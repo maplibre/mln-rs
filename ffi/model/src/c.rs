@@ -30,7 +30,8 @@
 //! - A function of an object is `mln_<owner>_<name>`, a free function
 //!   `mln_<module>_<name>`, and either is `mln_<c_name>` with
 //!   `#[ffi(c_name = "c_name")]`. A single-phase object gains the release
-//!   `mln_<id>_release`.
+//!   `mln_<id>_release`, or `mln_<c_release>` by
+//!   `#[ffi::object(c_release = "c_release")]`.
 //! - A value of an object, record, options, union or registration, the
 //!   types whose values cross by themselves, is named by the last word of the
 //!   type's id, its [`receiver`], or by `#[ffi::object(c_receiver = "word")]`
@@ -218,6 +219,9 @@ pub struct Overrides {
     /// `#[ffi::object(c_receiver)]` and `#[ffi::record(c_receiver)]`: an
     /// object's or record's receiver, by its id.
     pub receivers: BTreeMap<String, String>,
+    /// `#[ffi::object(c_release)]`: a single-phase object's release
+    /// without `mln_`, by the object's id.
+    pub releases: BTreeMap<String, String>,
     /// `#[ffi::options(c_mask)]` and `#[ffi::record(c_mask)]`: the stem of
     /// an options type's or record's mask, by its id.
     pub masks: BTreeMap<String, String>,
@@ -240,6 +244,7 @@ impl Overrides {
     pub fn extend(&mut self, other: Self) {
         self.symbols.extend(other.symbols);
         self.receivers.extend(other.receivers);
+        self.releases.extend(other.releases);
         self.masks.extend(other.masks);
         self.counts.extend(other.counts);
         self.results.extend(other.results);
@@ -429,8 +434,17 @@ fn type_names(def: &mut TypeDef, overrides: &Overrides, errors: &mut Vec<Error>)
     match &mut def.kind {
         TypeKind::Object { phases } => {
             names.receiver = Some(override_receiver.unwrap_or_else(|| receiver(&id).to_owned()));
-            if *phases == Phases::One {
-                names.release = Some(release(&id));
+            match (*phases, overrides.releases.get(&id)) {
+                (Phases::One, None) => names.release = Some(release(&id)),
+                (Phases::One, Some(given)) => names.release = Some(format!("mln_{given}")),
+                (Phases::Two, None) => {}
+                (Phases::Two, Some(_)) => errors.push(Error {
+                    id: id.clone(),
+                    message: format!(
+                        "`{id}` has a release and a dispose of its own, so `c_release` names no release: it names a \
+                         single-phase object's"
+                    ),
+                }),
             }
         }
         TypeKind::Record { fields, .. } => {
@@ -768,6 +782,27 @@ mod tests {
         assert_eq!(c("platform").data, None);
         let results: Vec<_> = api.functions.iter().map(|function| function.c_result.as_deref()).collect();
         assert_eq!(results, [Some("coordinate"), Some("zoom"), Some("overlays"), None]);
+    }
+
+    #[test]
+    fn a_scoped_object_names_its_release_and_a_two_phase_one_has_none_to_name() {
+        let item: syn::Item = parse_quote! { /// A view.
+        pub struct FrameView(Arc<X>); };
+        let api = projected(vec![(ItemKind::Object, quote!(c_release = "frame_view_end"), item.clone())]).unwrap();
+        assert_eq!(api.types[0].c.release.as_deref(), Some("mln_frame_view_end"));
+
+        let lowered = lower(ItemKind::Object, quote!(c_release = "frame_view_end"), &item, "m").unwrap();
+        let mut api = Api {
+            format: crate::schema::FORMAT,
+            epoch: 0,
+            modules: Vec::new(),
+            types: lowered.types,
+            functions: Vec::new(),
+            constants: Vec::new(),
+        };
+        api.types[0].kind = TypeKind::Object { phases: Phases::Two };
+        let errors = project(&mut api, &lowered.overrides).unwrap_err();
+        assert!(errors[0].message.contains("names no release"), "{errors:?}");
     }
 
     #[test]

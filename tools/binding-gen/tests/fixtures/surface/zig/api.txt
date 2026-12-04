@@ -149,6 +149,10 @@ pub const Registry = struct {
     pub fn load(path: []const u8, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!Registry;
     pub fn deinit(self: Registry) void;
 };
+pub const CacheView = struct {
+    handle: c.mln_cache_view,
+    pub fn deinit(self: CacheView) void;
+};
 pub const Runtime = struct {
     handle: c.mln_runtime,
     pub fn new(allocator: Allocator, options: RuntimeOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!Runtime;
@@ -161,6 +165,7 @@ pub const Runtime = struct {
     pub fn restore(self: Runtime, snapshot: []const u8, diagnostic: ?*Diagnostic) Error!void;
     pub fn setLabel(self: Runtime, label: []const u8, registry: Registry, diagnostic: ?*Diagnostic) Error!void;
     pub fn mergeInto(self: Runtime, other: Runtime, diagnostic: ?*Diagnostic) Error!void;
+    pub fn beginCacheView(self: Runtime, diagnostic: ?*Diagnostic) Error!CacheView;
     pub fn take(self: Runtime, registry: ?Registry, diagnostic: ?*Diagnostic) Error!void;
     pub fn setRequestFilter(self: Runtime, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setCacheLimit(self: Runtime, bytes: u64, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;

@@ -13,6 +13,7 @@ from mln import _native
 
 __all__ = [
     "CacheDatabaseOperation",
+    "CacheView",
     "MAX_ZOOM_LEVELS",
     "Region",
     "RegionBatch",
@@ -68,6 +69,9 @@ class CacheDatabaseOperation(enum.IntEnum):
 
 
 Registry = _native.runtime.Registry
+
+
+CacheView = _native.runtime.CacheView
 
 
 Runtime = _native.runtime.Runtime

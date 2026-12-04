@@ -258,12 +258,17 @@ impl UnionArgs {
     }
 }
 
-/// `#[ffi::object]`'s arguments: `c_receiver = ".."` or nothing.
+/// `#[ffi::object]`'s arguments: `c_receiver = ".."`, `c_release = ".."`,
+/// or nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ObjectArgs {
     /// The name of the object's receiver in C, instead of its id's last
     /// word.
     pub c_receiver: Option<String>,
+    /// The C symbol of a single-phase object's release without `mln_`,
+    /// instead of `<id>_release`: the release of an object that a scope
+    /// holds is named for the end of the scope.
+    pub c_release: Option<String>,
 }
 
 impl ObjectArgs {
@@ -276,8 +281,11 @@ impl ObjectArgs {
             if meta.path.is_ident("c_receiver") {
                 parsed.c_receiver = Some(c_name(&meta.value()?.parse()?)?.0);
                 Ok(())
+            } else if meta.path.is_ident("c_release") {
+                parsed.c_release = Some(c_name(&meta.value()?.parse()?)?.0);
+                Ok(())
             } else {
-                Err(meta.error("`#[ffi::object]` takes `c_receiver` or nothing"))
+                Err(meta.error("`#[ffi::object]` takes `c_receiver`, `c_release` or nothing"))
             }
         })
         .parse2(args)?;
@@ -619,6 +627,8 @@ mod tests {
         assert!(!OptionsArgs::parse(quote!(unsized)).unwrap().sized);
         assert!(OptionsArgs::parse(quote!()).unwrap().sized);
         assert_eq!(ObjectArgs::parse(quote!(c_receiver = "handle")).unwrap().c_receiver.as_deref(), Some("handle"));
+        let scoped = ObjectArgs::parse(quote!(c_release = "frame_view_end")).unwrap();
+        assert_eq!(scoped.c_release.as_deref(), Some("frame_view_end"));
         assert_eq!(ObjectArgs::parse(quote!()).unwrap(), ObjectArgs::default());
         assert_eq!(
             OptionsArgs::parse(quote!(c_mask = "camera_option")).unwrap().c_mask.as_deref(),
@@ -690,7 +700,7 @@ mod tests {
             (RecordArgs::parse(quote!(packed)).err(), "takes `sized`, `c_mask` and `c_receiver`"),
             (UnionArgs::parse(quote!(tag = "x")).err(), "takes `sized` and `c_kind`"),
             (OptionsArgs::parse(quote!(sized)).err(), "takes `unsized` and `c_mask`"),
-            (ObjectArgs::parse(quote!(receiver = "x")).err(), "takes `c_receiver` or nothing"),
+            (ObjectArgs::parse(quote!(receiver = "x")).err(), "takes `c_receiver`, `c_release` or nothing"),
             (ObjectArgs::parse(quote!(c_receiver = "Handle")).err(), "snake case"),
             (OptionsArgs::parse(quote!(c_mask = "mln_camera_option")).err(), "leaves out the `mln_`"),
             (FlagsArgs::parse(quote!(offset = 1)).err(), "names its enum"),

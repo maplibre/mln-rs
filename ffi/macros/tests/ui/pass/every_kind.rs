@@ -127,6 +127,11 @@ pub const MAX_SESSIONS: u32 = 8;
 #[derive(Clone)]
 pub struct Session(Arc<u32>);
 
+/// A view of a session, which keeps it in place while the view lives.
+#[ffi::object(c_release = "session_view_end")]
+#[derive(Clone)]
+pub struct SessionView(Arc<u32>);
+
 #[ffi::export]
 impl Session {
     /// Creates a session.
@@ -179,6 +184,11 @@ impl Session {
     #[ffi(result_len = ids, c_result = "sizes")]
     pub fn measure(&self, ids: &[u64]) -> Vec<u64> {
         ids.to_vec()
+    }
+
+    /// Begins a view of the session.
+    pub fn begin_view(&self) -> SessionView {
+        SessionView(Arc::new(0))
     }
 
     /// Reads the session's zoom levels.

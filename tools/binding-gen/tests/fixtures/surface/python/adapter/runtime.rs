@@ -142,6 +142,27 @@ impl PyRegistry {
     }
 }
 
+/// A view of a runtime's cache database, which stays open while the view lives.
+#[pyclass(frozen, weakref, module = "mln.runtime", name = "CacheView")]
+pub(crate) struct PyCacheView(runtime::object::Handle<api::runtime::CacheView>);
+
+/// The Python object of each cache view.
+static CACHE_VIEW_OBJECTS: runtime::object::Identity<api::runtime::CacheView> = runtime::object::Identity::new();
+
+/// The Python object of `object`: the `CacheView` that holds it, or a new one.
+pub(crate) fn encode_cache_view(
+    py: Python<'_>,
+    object: api::runtime::CacheView,
+) -> PyResult<Bound<'_, PyAny>> {
+    let python = CACHE_VIEW_OBJECTS
+        .wrap(
+            py,
+            object,
+            |object| PyCacheView(runtime::object::Handle::new(object, "cache view")),
+        )?;
+    Ok(python.into_any())
+}
+
 /// A runtime, which owns maps and their resources.
 ///
 /// Creates a runtime.
@@ -393,6 +414,14 @@ impl PyRuntime {
         runtime::call(py, move || object.merge_into(other))
     }
 
+    /// Opens a :class:`view <mln.runtime.CacheView>` of the runtime's cache database.
+    #[pyo3(signature = ())]
+    fn begin_cache_view<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.begin_cache_view())?;
+        encode_cache_view(py, result)
+    }
+
     /// Takes over ``registry``'s plugins, if there is one.
     ///
     /// :param registry: The call consumes it: a later call on it raises
@@ -633,6 +662,7 @@ fn reset(py: Python<'_>) -> PyResult<()> {
 pub(crate) fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let module = PyModule::new(parent.py(), "mln.runtime")?;
     module.add_class::<PyRegistry>()?;
+    module.add_class::<PyCacheView>()?;
     module.add_class::<PyRuntime>()?;
     module.add_function(wrap_pyfunction!(reset, &module)?)?;
     parent.add("runtime", module)

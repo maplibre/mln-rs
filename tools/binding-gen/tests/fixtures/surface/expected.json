@@ -330,6 +330,21 @@
       "phases": "one"
     },
     {
+      "id": "cache_view",
+      "module": "runtime",
+      "rust": "runtime::CacheView",
+      "c": {
+        "name": "mln_cache_view",
+        "receiver": "view",
+        "release": "mln_runtime_cache_view_end"
+      },
+      "doc": {
+        "summary": "A view of a runtime's cache database, which stays open while the view lives."
+      },
+      "kind": "object",
+      "phases": "one"
+    },
+    {
       "id": "runtime",
       "module": "runtime",
       "rust": "runtime::Runtime",
@@ -1049,6 +1064,25 @@
       "fallible": true,
       "doc": {
         "summary": "Hands the runtime's maps to `other` and releases the runtime."
+      }
+    },
+    {
+      "id": "runtime.begin_cache_view",
+      "name": "begin_cache_view",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::begin_cache_view",
+      "c": "mln_runtime_begin_cache_view",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "cache_view"
+      },
+      "fallible": true,
+      "c_result": "view",
+      "doc": {
+        "summary": "Opens a [[cache_view|view]] of the runtime's cache database."
       }
     },
     {

@@ -223,6 +223,11 @@ MLN_API mln_status mln_runtime_merge_into(
   mln_runtime runtime, mln_runtime other, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
+/** Opens a view of the runtime's cache database. */
+MLN_API mln_status mln_runtime_begin_cache_view(
+  mln_runtime runtime, mln_cache_view* out_view, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
 /**
  * Takes over `registry`'s plugins, if there is one.
  *
@@ -350,6 +355,9 @@ MLN_API mln_status mln_registry_load(
 
 /** Releases a mln_registry. */
 MLN_API void mln_registry_release(mln_registry plugins) MLN_NOEXCEPT;
+
+/** Releases a mln_cache_view. */
+MLN_API void mln_runtime_cache_view_end(mln_cache_view view) MLN_NOEXCEPT;
 
 /*
  * Left out, with no C form yet:

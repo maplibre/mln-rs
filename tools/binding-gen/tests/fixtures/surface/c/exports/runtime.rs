@@ -3,7 +3,8 @@
 //! `runtime.h`: runtimes.
 
 use mln_ffi_runtime::api::runtime::{
-    self, Region, RegionBatch, Registry, Runtime, RuntimeInfo, RuntimeOptions, ZoomLevels,
+    self, CacheView, Region, RegionBatch, Registry, Runtime, RuntimeInfo, RuntimeOptions,
+    ZoomLevels,
 };
 
 use crate::abi::{self, Fields};
@@ -13,9 +14,10 @@ use crate::error::Error;
 use crate::export::catch_and_log;
 use crate::generated::types::{
     MLN_MAX_ZOOM_LEVELS, MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE, mln_buffer_view,
-    mln_cache_database_operation, mln_completion, mln_diagnostic, mln_region,
-    mln_region_batch, mln_region_list, mln_registry, mln_runtime, mln_runtime_info,
-    mln_runtime_option_fields, mln_runtime_options, mln_status, mln_zoom_levels,
+    mln_cache_database_operation, mln_cache_view, mln_completion, mln_diagnostic,
+    mln_region, mln_region_batch, mln_region_list, mln_registry, mln_runtime,
+    mln_runtime_info, mln_runtime_option_fields, mln_runtime_options, mln_status,
+    mln_zoom_levels,
 };
 use crate::handles;
 use crate::lend::{self, Memory};
@@ -411,6 +413,27 @@ pub(crate) unsafe extern "C" fn mln_runtime_merge_into(
     })
 }
 
+/// Opens a view of the runtime's cache database.
+///
+/// # Safety
+///
+/// `out_view` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_begin_cache_view(
+    runtime: mln_runtime,
+    out_view: *mut mln_cache_view,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let out_view = unsafe { handles::out_handle(out_view, "out_view") }?;
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        let view = runtime.begin_cache_view()?;
+        *out_view = handles::insert(view)?;
+        Ok(())
+    })
+}
+
 /// Takes over `registry`'s plugins, if there is one.
 ///
 /// # Safety
@@ -749,4 +772,10 @@ pub(crate) unsafe extern "C" fn mln_registry_load(
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn mln_registry_release(plugins: mln_registry) {
     catch_and_log(|| drop(handles::remove::<Registry>(plugins)));
+}
+
+/// Releases a `mln_cache_view`.
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn mln_runtime_cache_view_end(view: mln_cache_view) {
+    catch_and_log(|| drop(handles::remove::<CacheView>(view)));
 }

@@ -35,6 +35,9 @@ pub(super) fn object(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &
     if let Some(receiver) = args.c_receiver {
         lowered.overrides.receivers.insert(lowered.types[0].id.clone(), receiver);
     }
+    if let Some(release) = args.c_release {
+        lowered.overrides.releases.insert(lowered.types[0].id.clone(), release);
+    }
     Some(lowered)
 }
 
