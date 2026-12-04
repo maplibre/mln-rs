@@ -17,7 +17,7 @@
 
 use core::cell::Cell;
 use core::fmt;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Once, mpsc};
 
 use parking_lot::{Mutex, RwLock};
@@ -26,71 +26,7 @@ use tracing::span::{Attributes, Id, Record as SpanRecord};
 use tracing::{Event, Level, Metadata, Subscriber};
 use tracing_log::NormalizeEvent;
 
-/// A log record's severity.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum LogSeverity {
-    Info,
-    Warning,
-    Error,
-}
-
-/// A set of log severities.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct LogSeverities(u8);
-
-impl LogSeverities {
-    /// No severity.
-    pub const NONE: Self = Self(0);
-    /// Info and warning: the severities that go to the log thread until a
-    /// host chooses others.
-    pub const DEFAULT: Self = Self(Self::of(LogSeverity::Info).0 | Self::of(LogSeverity::Warning).0);
-    /// Every severity.
-    pub const ALL: Self = Self(Self::DEFAULT.0 | Self::of(LogSeverity::Error).0);
-
-    /// The set of `severity` alone.
-    #[must_use]
-    pub const fn of(severity: LogSeverity) -> Self {
-        Self(1 << severity as u8)
-    }
-
-    /// Whether the set holds `severity`.
-    #[must_use]
-    pub const fn contains(self, severity: LogSeverity) -> bool {
-        self.0 & Self::of(severity).0 != 0
-    }
-
-    /// Adds `severity` to the set.
-    pub fn insert(&mut self, severity: LogSeverity) {
-        self.0 |= Self::of(severity).0;
-    }
-}
-
-impl FromIterator<LogSeverity> for LogSeverities {
-    fn from_iter<I: IntoIterator<Item = LogSeverity>>(severities: I) -> Self {
-        let mut set = Self::NONE;
-        severities.into_iter().for_each(|severity| set.insert(severity));
-        set
-    }
-}
-
-/// The kind of event that a log record is about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum LogEvent {
-    General,
-    Setup,
-    ParseStyle,
-    ParseTile,
-    Render,
-    Style,
-    Database,
-    HttpRequest,
-    Sprite,
-    Image,
-    GraphicsBackend,
-    Crash,
-    Glyph,
-    Timing,
-}
+pub use crate::api::logging::{LogEvent, LogSeverities, LogSeverity};
 
 impl LogEvent {
     /// The event's name in the platform's log.
@@ -133,7 +69,7 @@ struct Handler {
 static HANDLER: RwLock<Option<Handler>> = RwLock::new(None);
 
 /// The severities that go to the log thread.
-static ASYNC_SEVERITIES: AtomicU8 = AtomicU8::new(LogSeverities::DEFAULT.0);
+static ASYNC_SEVERITIES: AtomicU32 = AtomicU32::new(LogSeverities::DEFAULT.bits());
 
 thread_local! {
     /// Whether this thread is in a log callback, where a record that the
@@ -247,7 +183,7 @@ fn forward(severity: LogSeverity, event: LogEvent, code: i64, message: &str) -> 
         }
     };
     let record = Record { severity, event, code, message: message.to_owned() };
-    if LogSeverities(ASYNC_SEVERITIES.load(Ordering::Acquire)).contains(severity) {
+    if LogSeverities::from_bits_truncate(ASYNC_SEVERITIES.load(Ordering::Acquire)).contains(severity) {
         if let Err(record) = deliver_later(record) {
             deliver(&record);
         }
@@ -474,7 +410,7 @@ fn replace(handler: Option<Handler>) -> Option<Box<dyn LogHandler>> {
 /// the others on the thread that logged them. The default is
 /// [`LogSeverities::DEFAULT`].
 pub fn set_async_severities(severities: LogSeverities) {
-    ASYNC_SEVERITIES.store(severities.0, Ordering::Release);
+    ASYNC_SEVERITIES.store(severities.bits(), Ordering::Release);
 }
 
 #[cfg(test)]

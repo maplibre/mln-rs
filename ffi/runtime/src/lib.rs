@@ -23,6 +23,12 @@
 //!   (`network`), the default registry and its built-ins (`registry`), and
 //!   the platform's setup (`platform`).
 //!
+//! `api` is the binding surface: the types and functions that every binding
+//! presents, annotated with the attributes of ffi/macros and made of the
+//! binding vocabulary (`vocab`). tools/binding-gen extracts it into
+//! `api.json`, which the bindings are generated from. The modules above
+//! implement it.
+//!
 //! An adapter owns what is particular to its language: its handles, ABI types
 //! and delivery queues, and the panic boundary of its exports. This crate's
 //! items take and return plain Rust types, but for the platform handles that
@@ -32,6 +38,7 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
 
+pub mod api;
 pub mod custom_source;
 pub mod geojson_source;
 pub mod geometry;
@@ -49,7 +56,9 @@ pub mod query;
 pub mod registry;
 pub mod style_expression;
 pub mod url_rules;
+pub mod vocab;
 
+use mln_ffi_macros as ffi;
 use mln_style::error::Error;
 
 /// The `tracing` targets of this crate's events.

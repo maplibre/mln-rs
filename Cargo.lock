@@ -2943,6 +2943,7 @@ dependencies = [
  "libc",
  "mln-rs-builtins",
  "mln-rs-engine",
+ "mln-rs-ffi-macros",
  "mln-rs-location-puck",
  "mln-rs-runtime",
  "mln-rs-style",

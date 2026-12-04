@@ -37,6 +37,8 @@ mln_location_puck.workspace = true
 # The registries, the network status, resource kinds, the parse and log
 # threads and their panic catching, and Android's platform services.
 mln_engine.workspace = true
+# The attribute macros of the binding surface (src/api).
+mln_ffi_macros.workspace = true
 mln_style.workspace = true
 # The HTTP headers that the library manages, which a header rule can't set,
 # and the feature state and GeoJSON source options that callers pass.
