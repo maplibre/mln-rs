@@ -14,4 +14,7 @@ pub const EPOCH: u32 = 0;
 
 pub mod logging;
 pub mod map;
+pub mod registry;
 pub mod runtime;
+pub mod style;
+pub mod style_expression;

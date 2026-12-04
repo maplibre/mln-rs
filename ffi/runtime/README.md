@@ -55,4 +55,9 @@ The rest comes from types and names:
 - Rustdoc is the bindings' documentation. An item's doc starts with a summary,
   and may end with the sections `# Errors` and `# Completion errors` (bullets of
   ``[`ErrorKind::X`] when ..``), `# Threads` and `# Lifetimes`. Intra-doc links
-  name items of the surface.
+  name items of the surface. A module whose code doesn't use `ErrorKind` imports
+  it under `#[cfg(doc)]` for those links.
+- The surface checks what every binding would: finite numbers, ranges, empty
+  text and expressions, with the errors that name what is wrong. An adapter
+  checks only what its language's form adds, such as a C struct's size, its
+  `fields` bits and an enum's raw value.

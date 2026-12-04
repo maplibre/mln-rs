@@ -15,9 +15,27 @@
       }
     },
     {
+      "name": "registry",
+      "doc": {
+        "summary": "Build registries of layer types, source types, and expression functions for runtimes."
+      }
+    },
+    {
       "name": "runtime",
       "doc": {
         "summary": "Create runtimes, control how they load and cache resources, and receive their events."
+      }
+    },
+    {
+      "name": "style",
+      "doc": {
+        "summary": "Read and change the sources, layers, and images of a map's style."
+      }
+    },
+    {
+      "name": "style_expression",
+      "doc": {
+        "summary": "Parse and evaluate style expressions without a map."
       }
     }
   ],
@@ -236,6 +254,40 @@
       ]
     },
     {
+      "id": "lat_lng",
+      "module": "map",
+      "rust": "map::LatLng",
+      "doc": {
+        "summary": "A geographic coordinate, in degrees."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "latitude",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "longitude",
+          "type": {
+            "prim": "f64"
+          }
+        }
+      ]
+    },
+    {
+      "id": "registry",
+      "module": "registry",
+      "rust": "registry::Registry",
+      "doc": {
+        "summary": "An immutable set of layer types, source types, and expression functions, which runtimes and style expressions use."
+      },
+      "kind": "object",
+      "phases": "one"
+    },
+    {
       "id": "cache_database_operation",
       "module": "runtime",
       "rust": "runtime::CacheDatabaseOperation",
@@ -276,6 +328,410 @@
           }
         }
       ]
+    },
+    {
+      "id": "canonical_tile_id",
+      "module": "style",
+      "rust": "style::CanonicalTileId",
+      "doc": {
+        "summary": "A tile's zoom level `z`, column `x`, and row `y`, with row 0 at the north."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "z",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "x",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "y",
+          "type": {
+            "prim": "u32"
+          }
+        }
+      ]
+    },
+    {
+      "id": "style_expression_type_kind",
+      "module": "style_expression",
+      "rust": "style_expression::StyleExpressionTypeKind",
+      "doc": {
+        "summary": "The type of a style expression's result, or of the items of an array result."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "value",
+          "value": 0,
+          "doc": {
+            "summary": "Any type."
+          }
+        },
+        {
+          "name": "number",
+          "value": 1
+        },
+        {
+          "name": "string",
+          "value": 2
+        },
+        {
+          "name": "boolean",
+          "value": 3
+        },
+        {
+          "name": "color",
+          "value": 4
+        },
+        {
+          "name": "object",
+          "value": 5
+        },
+        {
+          "name": "formatted",
+          "value": 6
+        },
+        {
+          "name": "image",
+          "value": 7
+        },
+        {
+          "name": "padding",
+          "value": 8
+        },
+        {
+          "name": "variable_anchor_offset_collection",
+          "value": 9
+        },
+        {
+          "name": "array",
+          "value": 10
+        }
+      ]
+    },
+    {
+      "id": "style_expression_type",
+      "module": "style_expression",
+      "rust": "style_expression::StyleExpressionType",
+      "doc": {
+        "summary": "The type of a style expression's result."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "kind",
+          "type": {
+            "ref": "style_expression_type_kind"
+          }
+        },
+        {
+          "name": "item_kind",
+          "type": {
+            "ref": "style_expression_type_kind"
+          },
+          "doc": {
+            "summary": "The type of each item when `kind` is [[style_expression_type_kind.array]]. It can't be an array itself."
+          }
+        },
+        {
+          "name": "item_count",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The length of an array, or 0 for any length."
+          }
+        }
+      ]
+    },
+    {
+      "id": "style_expression_options",
+      "module": "style_expression",
+      "rust": "style_expression::StyleExpressionOptions",
+      "doc": {
+        "summary": "Options for parsing a style expression."
+      },
+      "kind": "options",
+      "fields": [
+        {
+          "name": "expected_type",
+          "type": {
+            "optional": {
+              "ref": "style_expression_type"
+            }
+          },
+          "bit": 0,
+          "doc": {
+            "summary": "The type that the result must have."
+          }
+        },
+        {
+          "name": "registry",
+          "type": {
+            "optional": {
+              "ref": "registry"
+            }
+          },
+          "bit": 1,
+          "doc": {
+            "summary": "The registry whose expression functions are available while parsing, or none to use the MapLibre Style Spec built-in functions."
+          }
+        }
+      ]
+    },
+    {
+      "id": "style_expression_camera",
+      "module": "style_expression",
+      "rust": "style_expression::StyleExpressionCamera",
+      "doc": {
+        "summary": "Camera state supplied when evaluating a standalone style expression."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "zoom",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "bearing",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "Bearing in degrees clockwise from north."
+          }
+        },
+        {
+          "name": "pitch",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "Pitch in degrees from nadir."
+          }
+        },
+        {
+          "name": "roll",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "Roll in degrees."
+          }
+        },
+        {
+          "name": "field_of_view",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "Vertical field of view in degrees."
+          }
+        },
+        {
+          "name": "center",
+          "type": {
+            "ref": "lat_lng"
+          },
+          "doc": {
+            "summary": "Camera center in WGS84 degrees."
+          }
+        },
+        {
+          "name": "center_altitude",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "Center altitude in meters above sea level."
+          }
+        },
+        {
+          "name": "viewport_width",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "Viewport width in logical pixels."
+          }
+        },
+        {
+          "name": "viewport_height",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "Viewport height in logical pixels."
+          }
+        },
+        {
+          "name": "meters_per_pixel",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "Ground resolution at the camera center in meters per logical pixel."
+          }
+        },
+        {
+          "name": "is_globe",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "True when evaluating in globe projection."
+          }
+        }
+      ]
+    },
+    {
+      "id": "style_expression_inputs",
+      "module": "style_expression",
+      "rust": "style_expression::StyleExpressionInputs",
+      "doc": {
+        "summary": "The inputs that a style expression reads while it evaluates."
+      },
+      "kind": "options",
+      "fields": [
+        {
+          "name": "zoom",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 0
+        },
+        {
+          "name": "color_ramp_parameter",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 1,
+          "doc": {
+            "summary": "The value of `heatmap-density`, `line-progress`, and `elevation`."
+          }
+        },
+        {
+          "name": "feature",
+          "type": {
+            "optional": "json"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "The feature to evaluate against, as a GeoJSON feature, if any."
+          }
+        },
+        {
+          "name": "feature_state",
+          "type": {
+            "optional": "json"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "The feature's state, as a JSON object, if any."
+          }
+        },
+        {
+          "name": "global_state",
+          "type": {
+            "optional": "json"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "The values that `global-state` reads, as a JSON object, if any."
+          }
+        },
+        {
+          "name": "canonical_tile_id",
+          "type": {
+            "optional": {
+              "ref": "canonical_tile_id"
+            }
+          },
+          "bit": 3,
+          "doc": {
+            "summary": "The tile that holds the feature. `within` and `distance` need it to read the feature's geometry."
+          }
+        },
+        {
+          "name": "available_images",
+          "type": {
+            "list": "string"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "The IDs of the images that `image` treats as available."
+          }
+        },
+        {
+          "name": "camera",
+          "type": {
+            "optional": {
+              "ref": "style_expression_camera"
+            }
+          },
+          "bit": 4,
+          "doc": {
+            "summary": "Camera state read by custom `CAMERA` expression functions."
+          }
+        }
+      ]
+    },
+    {
+      "id": "style_expression_info",
+      "module": "style_expression",
+      "rust": "style_expression::StyleExpressionInfo",
+      "doc": {
+        "summary": "What a style expression's result depends on."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "is_feature_constant",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "True when the result doesn't depend on the feature or its state."
+          }
+        },
+        {
+          "name": "is_zoom_constant",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "True when the result doesn't depend on the zoom level."
+          }
+        }
+      ]
+    },
+    {
+      "id": "style_expression",
+      "module": "style_expression",
+      "rust": "style_expression::StyleExpression",
+      "doc": {
+        "summary": "A parsed style expression, which any number of threads may evaluate at once."
+      },
+      "kind": "object",
+      "phases": "one"
     }
   ],
   "functions": [
