@@ -5,9 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
 
-use crate::ffi;
-use crate::upstream;
 use crate::vocab::{Completion, Error, ErrorKind, Json, Started, Wake};
+use crate::{ffi, upstream};
 
 mod detail;
 
@@ -96,11 +95,7 @@ impl Runtime {
 
     /// Reads the runtime's [info](RuntimeInfo); see [`Self::dispose`].
     pub fn get_info(&self) -> RuntimeInfo {
-        RuntimeInfo {
-            map_count: 0,
-            cache_path: self.0.cache_path.clone(),
-            snapshot: self.0.snapshot.lock().clone(),
-        }
+        RuntimeInfo { map_count: 0, cache_path: self.0.cache_path.clone(), snapshot: self.0.snapshot.lock().clone() }
     }
 
     /// Reads the runtime's info once its pending commands have run.

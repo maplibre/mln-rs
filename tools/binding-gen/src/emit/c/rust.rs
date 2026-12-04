@@ -1183,7 +1183,6 @@ impl<'a> Generator<'a> {
         Ok(takes)
     }
 
-
     /// The binding of an optional parameter `var` of `inner`, which C
     /// passes as a pointer to its value, null for none.
     fn optional_param(&mut self, var: &syn::Ident, inner: &TypeRef, name: &str) -> Result<Binding, String> {
@@ -1969,7 +1968,8 @@ impl<'a> Generator<'a> {
             if let Some(capacity) = &field.capacity {
                 let constant = self.model.constant(capacity).ok_or_else(|| format!("no constant `{capacity}`"))?;
                 let len = self.c(&constant.c);
-                let message = format!("{}.{} holds {{}} items, more than its capacity, {}", def.c.name, field.name, constant.c);
+                let message =
+                    format!("{}.{} holds {{}} items, more than its capacity, {}", def.c.name, field.name, constant.c);
                 statements.push(quote! {
                     if value.#name.len() > #len as usize {
                         return Err(#error::failed(format!(#message, value.#name.len())));

@@ -531,7 +531,9 @@ pub(crate) fn sized(model: &Model<'_>, ty: &TypeRef) -> Result<bool, String> {
     let TypeRef::Ref(id) = ty else { return Ok(false) };
     Ok(matches!(
         model.ty(id)?.kind,
-        TypeKind::Record { sized: true, .. } | TypeKind::Options { sized: true, .. } | TypeKind::Union { sized: true, .. }
+        TypeKind::Record { sized: true, .. }
+            | TypeKind::Options { sized: true, .. }
+            | TypeKind::Union { sized: true, .. }
     ))
 }
 

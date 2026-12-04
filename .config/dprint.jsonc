@@ -46,6 +46,7 @@
     // The fixtures' manifest, whose hash names the directory they install in.
     "../tools/bench/fixtures.json",
     "../ffi/c/src/generated/**",
+    "../tools/binding-gen/fixture/src/generated/**",
     "../ffi/c/src/exports/**",
     "../ffi/runtime/api.json",
     "../tools/binding-gen/tests/fixtures/*/expected.json",

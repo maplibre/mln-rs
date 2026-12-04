@@ -1221,9 +1221,11 @@ fn closure(params: &[&str], body: &TokenStream) -> TokenStream {
     if let Ok(syn::Expr::Call(call)) = syn::parse2::<syn::Expr>(body.clone())
         && let syn::Expr::Path(function) = &*call.func
         && call.args.len() == params.len()
-        && call.args.iter().zip(params).all(|(arg, param)| {
-            matches!(arg, syn::Expr::Path(path) if path.path.is_ident(param))
-        })
+        && call
+            .args
+            .iter()
+            .zip(params)
+            .all(|(arg, param)| matches!(arg, syn::Expr::Path(path) if path.path.is_ident(param)))
     {
         return quote!(#function);
     }

@@ -96,10 +96,7 @@ pub(crate) fn encode<T>(encode: impl FnOnce(&mut Memory) -> T) -> (T, Memory) {
 /// point to: valid while the `LentList` is, however it moves.
 #[cfg_attr(
     not(test),
-    expect(
-        dead_code,
-        reason = "the generated callbacks that take a list call it, as the surface's callbacks migrate"
-    )
+    expect(dead_code, reason = "the generated callbacks that take a list call it, as the surface's callbacks migrate")
 )]
 pub(crate) struct LentList<T> {
     items: *const T,
@@ -112,10 +109,7 @@ unsafe impl<T> Send for LentList<T> {}
 
 #[cfg_attr(
     not(test),
-    expect(
-        dead_code,
-        reason = "the generated callbacks that take a list call it, as the surface's callbacks migrate"
-    )
+    expect(dead_code, reason = "the generated callbacks that take a list call it, as the surface's callbacks migrate")
 )]
 impl<T: 'static> LentList<T> {
     /// The items that `encode` turns `values` into, as [`Memory::list`].

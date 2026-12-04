@@ -11,18 +11,29 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mln_binding_fixture::api::runtime::{Region, Runtime, RuntimeEvent};
-use mln_binding_fixture::testing;
 use mln_binding_fixture::generated::types::*;
+use mln_binding_fixture::testing;
 use parking_lot::Mutex;
 
 unsafe extern "C" {
-    fn mln_runtime_new(options: *const mln_runtime_options, out: *mut mln_runtime, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_runtime_new(
+        options: *const mln_runtime_options,
+        out: *mut mln_runtime,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
     fn mln_runtime_dispose(runtime: mln_runtime, d: *mut mln_diagnostic) -> mln_status;
-    fn mln_runtime_release(runtime: mln_runtime, completion: *const mln_completion, d: *mut mln_diagnostic)
-    -> mln_status;
+    fn mln_runtime_release(
+        runtime: mln_runtime,
+        completion: *const mln_completion,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
     fn mln_runtime_get_info(runtime: mln_runtime, out: *mut mln_runtime_info, d: *mut mln_diagnostic) -> mln_status;
-    fn mln_runtime_restore(runtime: mln_runtime, snapshot: *const u8, size: usize, d: *mut mln_diagnostic)
-    -> mln_status;
+    fn mln_runtime_restore(
+        runtime: mln_runtime,
+        snapshot: *const u8,
+        size: usize,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
     fn mln_runtime_merge_into(runtime: mln_runtime, other: mln_runtime, d: *mut mln_diagnostic) -> mln_status;
     fn mln_runtime_request(runtime: mln_runtime, url: mln_buffer_view, d: *mut mln_diagnostic) -> mln_status;
     fn mln_runtime_set_request_callback(
@@ -42,8 +53,11 @@ unsafe extern "C" {
     ) -> mln_status;
     fn mln_request_question_block(question: mln_request_question, d: *mut mln_diagnostic) -> mln_status;
     fn mln_request_question_release(question: mln_request_question);
-    fn mln_runtime_get_zoom_levels(runtime: mln_runtime, out: *mut mln_zoom_levels, d: *mut mln_diagnostic)
-    -> mln_status;
+    fn mln_runtime_get_zoom_levels(
+        runtime: mln_runtime,
+        out: *mut mln_zoom_levels,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
     fn mln_runtime_list_regions(
         runtime: mln_runtime,
         completion: *const mln_completion,
@@ -331,7 +345,11 @@ fn an_object_that_a_callback_gives_is_the_hosts_and_an_undelivered_one_drops() {
         }
         // SAFETY: the test's queue; a call still in it is dropped without running.
         unsafe { mln_delivery_queue_release(queue) };
-        assert_eq!(runtime.answers(), [("https://a.test/tile".to_owned(), block)], "block {block}, dispatch {dispatch}");
+        assert_eq!(
+            runtime.answers(),
+            [("https://a.test/tile".to_owned(), block)],
+            "block {block}, dispatch {dispatch}"
+        );
         // SAFETY: valid arguments.
         assert_eq!(unsafe { mln_runtime_dispose(handle, null_mut()) }, MLN_STATUS_OK);
     }
@@ -450,8 +468,7 @@ fn lists_cross_as_strided_views_completions_and_callers_arrays() {
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_runtime_list_regions(handle, &raw const completion, null_mut()) }, MLN_STATUS_OK);
     assert_eq!(results.take(), [(MLN_STATUS_OK, expected.to_vec())]);
-    let mut list =
-        mln_region_list { size: size_of::<mln_region_list>() as u32, item_size: 0, items: null(), count: 0 };
+    let mut list = mln_region_list { size: size_of::<mln_region_list>() as u32, item_size: 0, items: null(), count: 0 };
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_runtime_regions(handle, &raw mut list, null_mut()) }, MLN_STATUS_OK);
     let lent: Vec<_> = (0..list.count)

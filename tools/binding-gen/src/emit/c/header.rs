@@ -188,7 +188,9 @@ fn release_of(model: &Model<'_>, ty: &TypeRef) -> Result<Option<String>, String>
     let TypeRef::Ref(id) = ty else { return Ok(None) };
     let object = model.ty(id)?;
     Ok(match object.kind {
-        TypeKind::Object { phases: Phases::One } => Some(c_name(object.c.release.as_ref(), object, "release")?.to_owned()),
+        TypeKind::Object { phases: Phases::One } => {
+            Some(c_name(object.c.release.as_ref(), object, "release")?.to_owned())
+        }
         TypeKind::Object { phases: Phases::Two } => Some(format!("{}_dispose", object.c.name)),
         _ => None,
     })
