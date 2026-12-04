@@ -725,12 +725,14 @@ pub struct Param {
 #[serde(rename_all = "snake_case")]
 pub enum Pass {
     /// The callee gets a value of its own, which it may keep: a primitive, a
-    /// record, or text, a list or bytes that it copies.
+    /// record, or text, a list or bytes that it copies; or, for a callback,
+    /// an object that becomes the host's, whose drop gives its default answer.
     #[default]
     Owned,
     /// The caller lends the value until the call returns (`&str`, `&[T]`,
     /// `&Object`): the callee keeps nothing that points into it. A
-    /// callback's text, list, bytes and object parameters are lent.
+    /// callback's text, list and bytes parameters are lent, as are its
+    /// `&Object` ones.
     Lent,
     /// An object that the call takes: the host's handle to it is retired
     /// whatever the call returns.

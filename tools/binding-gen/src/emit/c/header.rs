@@ -18,7 +18,7 @@ use std::fmt::Write as _;
 
 use mln_ffi_model::index::Index as Model;
 use mln_ffi_model::schema::{
-    Constant, Doc, ErrorDoc, Field, Function, Module, Param, Pass, Prim, Repr, TypeDef, TypeKind, TypeRef,
+    Constant, Doc, ErrorDoc, Field, Function, Module, Param, Pass, Phases, Prim, Repr, TypeDef, TypeKind, TypeRef,
 };
 
 use super::text;
@@ -301,7 +301,7 @@ impl Header<'_> {
                         _ => false,
                     });
                 }
-                let lifetimes: Vec<String> =
+                let mut lifetimes: Vec<String> =
                     lent_where(params, |index, param| param.pass == Pass::Lent || pointed[index])
                         .map(|(names, several)| {
                             let verb = if several { "stay" } else { "stays" };
@@ -309,6 +309,22 @@ impl Header<'_> {
                         })
                         .into_iter()
                         .collect();
+                // An object given by value is the host's, until it releases it.
+                for param in params.iter().filter(|param| param.pass == Pass::Owned) {
+                    if let TypeRef::Ref(id) = &param.ty
+                        && let object = self.model.ty(id)?
+                        && let TypeKind::Object { phases } = object.kind
+                    {
+                        let release = match phases {
+                            Phases::One => c_name(object.c.release.as_ref(), object, "release")?.to_owned(),
+                            Phases::Two => format!("{}_dispose", object.c.name),
+                        };
+                        lifetimes.push(format!(
+                            "`{}` is a new handle, which the callback owns and releases with {release}().",
+                            param.name
+                        ));
+                    }
+                }
                 let params = c_abi::callback_params(self.model, params)?;
                 let returns = match returns {
                     Some(returns) => c_abi::value(self.model, returns, Place::Field)?.c(),

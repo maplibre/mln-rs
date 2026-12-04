@@ -118,6 +118,29 @@ typedef struct mln_request_handler {
   mln_user_data_release release_user_data;
 } mln_request_handler;
 
+/**
+ * Asks about each request before it goes out.
+ *
+ * Lifetimes:
+ * `url` and `source` stay valid until the callback returns.
+ *
+ * `question` is a new handle, which the callback owns and releases with
+ * mln_request_question_release().
+ */
+typedef void (*mln_request_callback)(
+  void* user_data, mln_buffer_view url, mln_request_question question,
+  mln_runtime source
+);
+
+/** A runtime's request questioner, for mln_runtime_set_request_callback(). */
+typedef struct mln_request_questioner {
+  uint32_t size;
+  mln_request_callback callback;
+  void* user_data;
+  mln_user_data_release release_user_data;
+  mln_delivery_queue queue;
+} mln_request_questioner;
+
 /** Something that happened to a runtime. */
 typedef struct mln_runtime_event {
   /** The id of the region that the event concerns. */
@@ -252,6 +275,17 @@ MLN_API mln_status mln_runtime_reset(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
+/** Stops the request. */
+MLN_API mln_status mln_request_question_block(
+  mln_request_question question, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** Asks about each of the runtime's requests. */
+MLN_API mln_status mln_runtime_set_request_callback(
+  mln_runtime runtime, const mln_request_questioner* questioner,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
 /**
  * Stops sending the runtime's events.
  *
@@ -376,6 +410,11 @@ MLN_API void mln_registry_release(mln_registry plugins) MLN_NOEXCEPT;
 
 /** Releases a mln_cache_view. */
 MLN_API void mln_runtime_cache_view_end(mln_cache_view view) MLN_NOEXCEPT;
+
+/** Releases a mln_request_question. */
+MLN_API void mln_request_question_release(
+  mln_request_question question
+) MLN_NOEXCEPT;
 
 /*
  * Left out, with no C form yet:

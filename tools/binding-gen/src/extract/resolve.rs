@@ -372,13 +372,6 @@ impl Check<'_> {
                 for param in params {
                     self.type_ref(at, &param.ty, errors);
                     self.param(at, param, errors);
-                    if param.pass == Pass::Owned && self.object(unoptional(&param.ty)) {
-                        errors.push(format!(
-                            "{at}: `{}`: a callback borrows its objects, which stay valid until it returns: take \
-                             `&Object`",
-                            param.name
-                        ));
-                    }
                 }
                 if let Some(returns) = returns {
                     self.type_ref(at, returns, errors);

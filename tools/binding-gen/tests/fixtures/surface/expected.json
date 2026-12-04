@@ -557,6 +557,114 @@
       "fields": []
     },
     {
+      "id": "request_question",
+      "module": "runtime",
+      "rust": "runtime::RequestQuestion",
+      "c": {
+        "name": "mln_request_question",
+        "receiver": "question",
+        "release": "mln_request_question_release"
+      },
+      "doc": {
+        "summary": "A question about a request, which its host answers, or drops for the default answer: the request goes ahead."
+      },
+      "kind": "object",
+      "phases": "one"
+    },
+    {
+      "id": "request_callback",
+      "module": "runtime",
+      "rust": "runtime::RequestCallback",
+      "c": {
+        "name": "mln_request_callback"
+      },
+      "doc": {
+        "summary": "Asks about each request before it goes out."
+      },
+      "kind": "callback",
+      "method": "ask",
+      "params": [
+        {
+          "name": "url",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "question",
+          "type": {
+            "ref": "request_question"
+          }
+        },
+        {
+          "name": "source",
+          "type": {
+            "ref": "runtime"
+          },
+          "pass": "lent"
+        }
+      ],
+      "reentrant": true,
+      "synchronous": false,
+      "stream": {
+        "capacity": 16,
+        "overflow": "drop_newest",
+        "item": "request_asked"
+      }
+    },
+    {
+      "id": "request_asked",
+      "module": "runtime",
+      "rust": "runtime::RequestAsked",
+      "c": {
+        "name": "mln_request_asked",
+        "receiver": "asked"
+      },
+      "doc": {
+        "summary": "A request that a [[request_callback]] asks about."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "url",
+          "type": "string"
+        },
+        {
+          "name": "question",
+          "type": {
+            "ref": "request_question"
+          },
+          "doc": {
+            "summary": "The question, which dropping answers."
+          }
+        },
+        {
+          "name": "source",
+          "type": {
+            "ref": "runtime"
+          },
+          "doc": {
+            "summary": "The runtime that makes the request."
+          }
+        }
+      ]
+    },
+    {
+      "id": "request_questioner",
+      "module": "runtime",
+      "rust": "runtime::RequestQuestioner",
+      "c": {
+        "name": "mln_request_questioner",
+        "receiver": "questioner"
+      },
+      "doc": {
+        "summary": "A runtime's request questioner, for [[runtime.set_request_callback]]."
+      },
+      "kind": "registration",
+      "callback": "request_callback",
+      "fields": []
+    },
+    {
       "id": "runtime_event",
       "module": "runtime",
       "rust": "runtime::RuntimeEvent",
@@ -1272,6 +1380,46 @@
       "fallible": true,
       "doc": {
         "summary": "Filters the runtime's requests."
+      }
+    },
+    {
+      "id": "request_question.block",
+      "name": "block",
+      "module": "runtime",
+      "owner": "request_question",
+      "rust": "runtime::RequestQuestion::block",
+      "c": "mln_request_question_block",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Stops the request."
+      }
+    },
+    {
+      "id": "runtime.set_request_callback",
+      "name": "set_request_callback",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_request_callback",
+      "c": "mln_runtime_set_request_callback",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "questioner",
+          "type": {
+            "ref": "request_questioner"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "stream_name": "requests",
+      "doc": {
+        "summary": "Asks about each of the runtime's requests."
       }
     },
     {

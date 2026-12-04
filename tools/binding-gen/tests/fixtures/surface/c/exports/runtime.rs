@@ -2,28 +2,97 @@
 
 //! `runtime.h`: runtimes.
 
+use core::ffi::c_void;
+use std::sync::Arc;
+
 use mln_ffi_runtime::api::runtime::{
-    self, CacheView, Region, RegionBatch, Registry, Runtime, RuntimeInfo, RuntimeOptions,
-    ZoomLevels,
+    self, CacheView, Region, RegionBatch, Registry, RequestCallback, RequestQuestion,
+    RequestQuestioner, Runtime, RuntimeInfo, RuntimeOptions, ZoomLevels,
 };
 
 use crate::abi::{self, Fields};
-use crate::buffer;
+use crate::buffer::{self, LentText};
+use crate::callback::Registration;
 use crate::completion::{self, Lending, PendingCompletion, Plain};
 use crate::error::Error;
 use crate::export::catch_and_log;
 use crate::generated::types::{
     MLN_MAX_ZOOM_LEVELS, MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE, mln_buffer_view,
     mln_cache_database_operation, mln_cache_view, mln_completion, mln_diagnostic,
-    mln_region, mln_region_batch, mln_region_list, mln_registry, mln_runtime,
-    mln_runtime_info, mln_runtime_option_fields, mln_runtime_options, mln_status,
-    mln_zoom_levels,
+    mln_region, mln_region_batch, mln_region_list, mln_registry, mln_request_question,
+    mln_request_questioner, mln_runtime, mln_runtime_info, mln_runtime_option_fields,
+    mln_runtime_options, mln_status, mln_zoom_levels,
 };
 use crate::handles;
 use crate::lend::{self, Memory};
 
 /// The bits of `mln_runtime_option_fields` that name a field.
 const KNOWN_RUNTIME_OPTION_FIELDS: mln_runtime_option_fields = MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE;
+
+/// A host's `mln_request_callback`, with its user data and queue.
+struct CRequestCallback {
+    callback: unsafe extern "C" fn(
+        *mut c_void,
+        mln_buffer_view,
+        mln_request_question,
+        mln_runtime,
+    ),
+    registration: Arc<Registration>,
+}
+
+impl RequestCallback for CRequestCallback {
+    fn ask(&self, url: &str, question: RequestQuestion, source: &Runtime) {
+        let registration = &self.registration;
+        let callback = self.callback;
+        let url = LentText::new(url);
+        // A call without a handle for the host drops the object.
+        let Ok(question) = handles::insert(question) else { return };
+        let source = handles::lend(source);
+        // A call that the registration's released queue refuses is dropped, with the handles it
+        // would give.
+        if !registration
+            .deliver(move |user_data| {
+                // SAFETY: the host's callback, with its user data, and arguments that live until it
+                // returns.
+                unsafe {
+                    callback(user_data.get(), url.view(), question, source.get());
+                }
+            })
+        {
+            drop(handles::remove::<RequestQuestion>(question));
+        }
+    }
+}
+
+/// Reads a caller's `mln_request_questioner`, and the registration of its user data, which stays
+/// the caller's until the call that takes it accepts it.
+///
+/// # Safety
+///
+/// `questioner` is null or points to a readable `mln_request_questioner` of the size it declares.
+unsafe fn read_request_questioner(
+    questioner: *const mln_request_questioner,
+) -> Result<(RequestQuestioner, Arc<Registration>), Error> {
+    // SAFETY: the caller's contract.
+    let questioner = unsafe { abi::read_sized(questioner) }?;
+    let Some(callback) = questioner.callback else {
+        return Err(Error::invalid_argument("request questioner requires a callback"));
+    };
+    let registration = Arc::new(
+        Registration::new(
+            questioner.user_data,
+            questioner.release_user_data,
+            questioner.queue,
+        )?,
+    );
+    let questioner = RequestQuestioner {
+        callback: Box::new(CRequestCallback {
+            callback,
+            registration: Arc::clone(&registration),
+        }),
+    };
+    Ok((questioner, registration))
+}
 
 /// Reads a caller's `mln_runtime_options`, where null means the defaults.
 ///
@@ -473,6 +542,51 @@ pub(crate) unsafe extern "C" fn mln_runtime_reset(
     })
 }
 
+/// Stops the request.
+///
+/// # Safety
+///
+/// `out_diagnostic` is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_request_question_block(
+    question: mln_request_question,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let question = handles::resolve::<RequestQuestion>(question)?;
+        question.block()?;
+        Ok(())
+    })
+}
+
+/// Asks about each of the runtime's requests.
+///
+/// # Safety
+///
+/// `questioner` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_set_request_callback(
+    runtime: mln_runtime,
+    questioner: *const mln_request_questioner,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let (questioner, registration) = unsafe { read_request_questioner(questioner) }?;
+        // The library owns the user data from before the call, which may drop the registration
+        // before it returns.
+        registration.accept();
+        let result = runtime.set_request_callback(questioner);
+        if result.is_err() {
+            // A call that fails leaves the user data with the caller.
+            registration.revoke();
+        }
+        result?;
+        Ok(())
+    })
+}
+
 /// Stops sending the runtime's events.
 ///
 /// # Safety
@@ -803,4 +917,10 @@ pub(crate) extern "C" fn mln_registry_release(plugins: mln_registry) {
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn mln_runtime_cache_view_end(view: mln_cache_view) {
     catch_and_log(|| drop(handles::remove::<CacheView>(view)));
+}
+
+/// Releases a `mln_request_question`.
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn mln_request_question_release(question: mln_request_question) {
+    catch_and_log(|| drop(handles::remove::<RequestQuestion>(question)));
 }

@@ -18,6 +18,8 @@ __all__ = [
     "Region",
     "RegionBatch",
     "Registry",
+    "RequestAsked",
+    "RequestQuestion",
     "RequestRules",
     "Runtime",
     "RuntimeEvent",
@@ -170,6 +172,17 @@ class Runtime:
             host's own code can't.
         """
 
+    def requests(self) -> Stream[RequestAsked]:
+        """Asks about each of the runtime's requests.
+
+        Returns a :class:`~mln.Stream` of :class:`~mln.runtime.RequestAsked`
+        items, which ends when the library stops sending them, as when another
+        call takes its place.
+
+        At most 16 items wait: a full stream drops the newest, and counts it in
+        :attr:`~mln.Stream.dropped`.
+        """
+
     def events(self) -> Stream[RuntimeEvent]:
         """Sends the runtime's events to a handler.
 
@@ -249,6 +262,27 @@ class RequestRules:
     """
 
     allowed_hosts: Sequence[str]
+
+@final
+class RequestQuestion:
+    """A question about a request, which its host answers, or drops for the default
+    answer: the request goes ahead.
+    """
+
+    def block(self) -> None:
+        """Stops the request."""
+
+@dataclass(frozen=True, slots=True)
+class RequestAsked:
+    """A request that a :meth:`RequestCallback <mln.runtime.Runtime.requests>` asks
+    about.
+    """
+
+    url: str
+    question: RequestQuestion
+    """The question, which dropping answers."""
+    source: Runtime
+    """The runtime that makes the request."""
 
 @dataclass(frozen=True, slots=True)
 class RuntimeEvent:

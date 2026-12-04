@@ -174,6 +174,20 @@ pub(crate) struct PyRuntime(runtime::object::Handle<api::runtime::Runtime>);
 /// The Python object of each runtime.
 static RUNTIME_OBJECTS: runtime::object::Identity<api::runtime::Runtime> = runtime::object::Identity::new();
 
+/// The Python object of `object`: the `Runtime` that holds it, or a new one.
+pub(crate) fn encode_runtime(
+    py: Python<'_>,
+    object: api::runtime::Runtime,
+) -> PyResult<Bound<'_, PyAny>> {
+    let python = RUNTIME_OBJECTS
+        .wrap(
+            py,
+            object,
+            |object| PyRuntime(runtime::object::Handle::new(object, "runtime")),
+        )?;
+    Ok(python.into_any())
+}
+
 /// The runtime that `value`, a `Runtime`, holds.
 pub(crate) fn decode_runtime(
     value: &Bound<'_, PyAny>,
@@ -458,6 +472,32 @@ impl PyRuntime {
         runtime::call(py, move || object.set_request_filter(param_handler))
     }
 
+    /// Asks about each of the runtime's requests.
+    ///
+    /// Returns a :class:`~mln.Stream` of :class:`~mln.runtime.RequestAsked` items, which ends when the
+    /// library stops sending them, as when another call takes its place.
+    ///
+    /// At most 16 items wait: a full stream drops the newest, and counts it in
+    /// :attr:`~mln.Stream.dropped`.
+    #[pyo3(signature = ())]
+    fn requests<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let (sender, stream) = runtime::stream::channel(
+            16,
+            runtime::stream::Overflow::DropNewest,
+        );
+        let param_questioner = api::runtime::RequestQuestioner {
+            callback: Box::new(RequestCallbackStream(sender)),
+        };
+        let object = self.0.get(py)?;
+        runtime::call(
+            py,
+            move || runtime::stream::register(|| {
+                object.set_request_callback(param_questioner)
+            }),
+        )?;
+        Ok(Bound::new(py, stream)?.into_any())
+    }
+
     /// Sends the runtime's events to a handler.
     ///
     /// Returns a :class:`~mln.Stream` of :class:`~mln.runtime.RuntimeEvent` items, which ends when the
@@ -685,6 +725,87 @@ pub(crate) fn decode_request_rules(
     })
 }
 
+/// A question about a request, which its host answers, or drops for the default answer: the request
+/// goes ahead.
+#[pyclass(frozen, weakref, module = "mln.runtime", name = "RequestQuestion")]
+pub(crate) struct PyRequestQuestion(
+    runtime::object::Handle<api::runtime::RequestQuestion>,
+);
+
+/// The Python object of each request question.
+static REQUEST_QUESTION_OBJECTS: runtime::object::Identity<
+    api::runtime::RequestQuestion,
+> = runtime::object::Identity::new();
+
+/// The Python object of `object`: the `RequestQuestion` that holds it, or a new one.
+pub(crate) fn encode_request_question(
+    py: Python<'_>,
+    object: api::runtime::RequestQuestion,
+) -> PyResult<Bound<'_, PyAny>> {
+    let python = REQUEST_QUESTION_OBJECTS
+        .wrap(
+            py,
+            object,
+            |object| PyRequestQuestion(
+                runtime::object::Handle::new(object, "request question"),
+            ),
+        )?;
+    Ok(python.into_any())
+}
+
+#[pymethods]
+impl PyRequestQuestion {
+    /// Stops the request.
+    #[pyo3(signature = ())]
+    fn block(&self, py: Python<'_>) -> PyResult<()> {
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.block())
+    }
+}
+
+/// A `RequestCallback` that queues each call as a `RequestAsked` of its stream.
+pub(crate) struct RequestCallbackStream(runtime::stream::Sender);
+
+impl api::runtime::RequestCallback for RequestCallbackStream {
+    fn ask(
+        &self,
+        url: &str,
+        question: api::runtime::RequestQuestion,
+        source: &api::runtime::Runtime,
+    ) {
+        if self.0.is_open() {
+            self.0
+                .send(
+                    api::runtime::RequestAsked {
+                        url: url.to_owned(),
+                        question,
+                        source: source.clone(),
+                    },
+                    encode_request_asked,
+                );
+        }
+    }
+}
+
+/// The class `mln.runtime.RequestAsked`.
+pub(crate) fn request_asked_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RequestAsked")
+}
+
+/// `value` as an instance of `RequestAsked`.
+pub(crate) fn encode_request_asked(
+    py: Python<'_>,
+    value: api::runtime::RequestAsked,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.url)?,
+        encode_request_question(py, value.question)?,
+        encode_runtime(py, value.source)?,
+    ];
+    request_asked_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
 /// The class `mln.runtime.RuntimeEvent`.
 pub(crate) fn runtime_event_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -735,6 +856,7 @@ pub(crate) fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyRegistry>()?;
     module.add_class::<PyCacheView>()?;
     module.add_class::<PyRuntime>()?;
+    module.add_class::<PyRequestQuestion>()?;
     module.add_function(wrap_pyfunction!(reset, &module)?)?;
     parent.add("runtime", module)
 }

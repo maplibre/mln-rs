@@ -123,6 +123,47 @@ impl Runtime {
     pub fn set_request_filter(&self, handler: RequestHandler) -> Result<(), Error> {}
 }
 
+/// A question about a request, which its host answers, or drops for the
+/// default answer: the request goes ahead.
+#[ffi::object]
+#[derive(Clone)]
+pub struct RequestQuestion(Arc<Inner>);
+
+#[ffi::export]
+impl RequestQuestion {
+    /// Stops the request.
+    pub fn block(&self) -> Result<(), Error> {}
+}
+
+/// Asks about each request before it goes out.
+#[ffi::callback(stream(capacity = 16, overflow = drop_newest, item = RequestAsked))]
+pub trait RequestCallback: Send + Sync {
+    fn ask(&self, url: &str, question: RequestQuestion, source: &Runtime);
+}
+
+/// A request that a [`RequestCallback`] asks about.
+#[ffi::record]
+pub struct RequestAsked {
+    pub url: String,
+    /// The question, which dropping answers.
+    pub question: RequestQuestion,
+    /// The runtime that makes the request.
+    pub source: Runtime,
+}
+
+/// A runtime's request questioner, for [`Runtime::set_request_callback`].
+#[ffi::registration]
+pub struct RequestQuestioner {
+    pub callback: Box<dyn RequestCallback>,
+}
+
+#[ffi::export]
+impl Runtime {
+    /// Asks about each of the runtime's requests.
+    #[ffi(stream = "requests")]
+    pub fn set_request_callback(&self, questioner: RequestQuestioner) -> Result<(), Error> {}
+}
+
 /// Something that happened to a runtime.
 #[ffi::record]
 pub struct RuntimeEvent {

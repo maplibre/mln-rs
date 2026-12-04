@@ -17,6 +17,7 @@
 //! ([`lend_result`]) until the next call of that function on the handle, or
 //! until the handle is retired.
 
+use core::marker::PhantomData;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -204,6 +205,22 @@ impl<T> HandleTable<T> {
         }
     }
 
+    /// The handle of the first object that `matches`, if any.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the exports of callbacks that pass objects call it, and no callback of the surface passes one yet"
+        )
+    )]
+    pub(crate) fn find(&self, matches: impl Fn(&T) -> bool) -> Option<u64> {
+        let table = self.slots.lock();
+        table.slots.iter().enumerate().find_map(|(index, slot)| {
+            let object = slot.object.as_ref()?;
+            matches(object).then(|| encode(self.kind, index as u64, slot.generation))
+        })
+    }
+
     /// Keeps `memory`, which the latest result of `function` on `handle`
     /// lends, in place of what its result lent before, which it frees.
     #[cfg_attr(
@@ -324,6 +341,62 @@ pub(crate) fn remove<T: CObject>(handle: u64) -> Result<Arc<T::Entry>, Error> {
     T::table().remove(handle)
 }
 
+/// The handle that names `object` already, if the host has one.
+#[expect(
+    dead_code,
+    reason = "the exports of callbacks that pass objects call it, and no callback of the surface passes one yet"
+)]
+pub(crate) fn find<T: CObject + PartialEq>(object: &T) -> Option<u64> {
+    T::table().find(|entry| T::object(entry) == *object)
+}
+
+/// The handle of `object` for a call that lends it to the host, which the
+/// host can't release: the handle that names the object already, or a new
+/// one that this value retires as it drops, once the call returns.
+#[expect(
+    dead_code,
+    reason = "the exports of callbacks that pass objects call it, and no callback of the surface passes one yet"
+)]
+pub(crate) fn lend<T: CObject + PartialEq>(object: &T) -> LentHandle<T> {
+    if let Some(handle) = find(object) {
+        return LentHandle { handle, temporary: false, object: PhantomData };
+    }
+    // A full table lends the null handle, as the host can't hold another.
+    let handle = insert(object.clone()).unwrap_or(NULL);
+    LentHandle { handle, temporary: handle != NULL, object: PhantomData }
+}
+
+/// A handle that a call lends the host, from [`lend`].
+#[expect(
+    dead_code,
+    reason = "the exports of callbacks that pass objects call it, and no callback of the surface passes one yet"
+)]
+pub(crate) struct LentHandle<T: CObject> {
+    handle: u64,
+    /// Whether the handle is the call's own, which it retires.
+    temporary: bool,
+    object: PhantomData<fn() -> T>,
+}
+
+impl<T: CObject> LentHandle<T> {
+    /// The handle.
+    #[expect(
+        dead_code,
+        reason = "the exports of callbacks that pass objects call it, and no callback of the surface passes one yet"
+    )]
+    pub(crate) fn get(&self) -> u64 {
+        self.handle
+    }
+}
+
+impl<T: CObject> Drop for LentHandle<T> {
+    fn drop(&mut self) {
+        if self.temporary {
+            drop(remove::<T>(self.handle));
+        }
+    }
+}
+
 /// Retires `handle` and returns the object it named, or `None` when the
 /// handle was retired before, as a dispose that may follow a release or
 /// another dispose wants. A null handle, or one that names no object of the
@@ -412,6 +485,16 @@ mod tests {
         for bad in [NULL, handle + 1, encode(HandleKind::Runtime, 0, 1)] {
             assert_eq!(table.retire(bad).unwrap_err().status(), MLN_STATUS_INVALID_ARGUMENT, "{bad:#x}");
         }
+    }
+
+    #[test]
+    fn find_names_a_live_object_by_what_matches() {
+        let table = HandleTable::new(HandleKind::Map);
+        let first = table.insert(Arc::new(1)).unwrap();
+        let second = table.insert(Arc::new(2)).unwrap();
+        assert_eq!(table.find(|object| *object == 2), Some(second));
+        table.remove(first).unwrap();
+        assert_eq!(table.find(|object| *object == 1), None);
     }
 
     #[test]

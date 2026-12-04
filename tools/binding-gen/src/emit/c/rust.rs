@@ -1991,12 +1991,24 @@ impl<'a> Generator<'a> {
         let mut rust_params = Vec::new();
         let mut converts = Vec::new();
         let mut arguments = Vec::new();
+        // The handles that the host gets of the objects that a call gives it,
+        // which a call that never runs retires.
+        let mut given = Vec::new();
         for param in params {
             let name = format_ident!("{}", param.name);
             let (ty, convert, argument) = self.callback_param(&def.id, param)?;
             rust_params.push(quote!(#name: #ty));
             converts.extend(convert);
             arguments.push(argument);
+            if param.pass == Pass::Owned
+                && let TypeRef::Ref(id) = &param.ty
+                && let object = self.model.ty(id)?
+                && matches!(object.kind, TypeKind::Object { .. })
+            {
+                let handles = self.krate_module("handles");
+                let object = self.api(&object.rust);
+                given.push(quote!(drop(#handles::remove::<#object>(#name));));
+            }
         }
         let arc = self.std("std::sync", "Arc");
         let (registration_field, registration, forbid, drop_impl) = if reentrant {
@@ -2026,9 +2038,30 @@ impl<'a> Generator<'a> {
             )
         };
         let doc = doc_attrs(&format!("A host's `{c_name}`, with its user data and queue."));
-        let refused = self.comment("A call that the registration's released queue refuses is dropped.");
+        let refused = if given.is_empty() {
+            self.comment("A call that the registration's released queue refuses is dropped.")
+        } else {
+            self.comment(
+                "A call that the registration's released queue refuses is dropped, with the handles it would give.",
+            )
+        };
         let safety =
             self.comment("SAFETY: the host's callback, with its user data, and arguments that live until it returns.");
+        let deliver = quote! {
+            registration.deliver(move |user_data| {
+                #safety
+                unsafe { callback(user_data.get(), #(#arguments),*); }
+            })
+        };
+        let deliver = if given.is_empty() {
+            quote!(let _ = #deliver;)
+        } else {
+            quote! {
+                if !#deliver {
+                    #(#given)*
+                }
+            }
+        };
         Ok(quote! {
             #doc
             struct #ident {
@@ -2043,10 +2076,7 @@ impl<'a> Generator<'a> {
                     let callback = self.callback;
                     #(#converts)*
                     #refused
-                    let _ = registration.deliver(move |user_data| {
-                        #safety
-                        unsafe { callback(user_data.get(), #(#arguments),*); }
-                    });
+                    #deliver
                 }
             }
 
@@ -2080,6 +2110,21 @@ impl<'a> Generator<'a> {
                         Ok((ty, Some(quote!(let #name = #name.value();)), quote!(#name)))
                     }
                     TypeKind::Flags { .. } => Ok((ty, Some(quote!(let #name = #name.bits();)), quote!(#name))),
+                    TypeKind::Object { .. } => {
+                        let handles = self.krate_module("handles");
+                        if param.pass == Pass::Lent {
+                            // The host's own handle, or one that lives until
+                            // the call returns.
+                            Ok((quote!(&#ty), Some(quote!(let #name = #handles::lend(#name);)), quote!(#name.get())))
+                        } else {
+                            let comment = self.comment("A call without a handle for the host drops the object.");
+                            Ok((
+                                ty,
+                                Some(quote! { #comment let Ok(#name) = #handles::insert(#name) else { return }; }),
+                                quote!(#name),
+                            ))
+                        }
+                    }
                     _ => Err(format!("`{callback}`: the C emitter doesn't pass a `{id}` to a callback yet")),
                 }
             }

@@ -443,6 +443,18 @@ pub const Runtime = struct {
         try support.call(c.mln_runtime_set_request_filter, .{ self.handle, &raw_handler }, diagnostic);
     }
 
+    /// Asks about each of the runtime's requests.
+    ///
+    /// Errors:
+    /// - `error.InvalidState` when `questioner`'s queue was released.
+    ///
+    /// C: `mln_runtime_set_request_callback`
+    pub fn setRequestCallback(self: Runtime, questioner: RequestQuestioner, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        const raw_questioner = try questioner.intoC();
+        errdefer support.releaseUserData(raw_questioner.user_data);
+        try support.call(c.mln_runtime_set_request_callback, .{ self.handle, &raw_questioner }, diagnostic);
+    }
+
     /// Stops sending the runtime's events.
     ///
     /// `completion` may be null when the caller doesn't need the result.
@@ -646,6 +658,98 @@ pub const RequestHandler = struct {
         raw.callback = RequestFilter.trampoline;
         raw.user_data = try support.userData(self.callback);
         raw.release_user_data = support.releaseUserData;
+        return raw;
+    }
+};
+
+/// A question about a request, which its host answers, or drops for the default
+/// answer: the request goes ahead.
+///
+/// C: `mln_request_question`
+pub const RequestQuestion = struct {
+    /// The C API's handle.
+    handle: c.mln_request_question,
+
+    /// Stops the request.
+    ///
+    /// C: `mln_request_question_block`
+    pub fn block(self: RequestQuestion, diagnostic: ?*Diagnostic) Error!void {
+        try support.call(c.mln_request_question_block, .{self.handle}, diagnostic);
+    }
+
+    /// Releases the request question.
+    ///
+    /// C: `mln_request_question_release`
+    pub fn deinit(self: RequestQuestion) void {
+        c.mln_request_question_release(self.handle);
+    }
+};
+
+/// Asks about each request before it goes out.
+///
+/// `url` and `source` are valid only until the callback returns.
+///
+/// The callback owns `question` and releases it once done.
+///
+/// C: `mln_request_callback`
+pub const RequestCallback = struct {
+    context: ?*anyopaque,
+    ask: *const fn (context: ?*anyopaque, url: []const u8, question: RequestQuestion, source: Runtime) void,
+    /// Runs once, after the library's last call, or when the function that
+    /// takes the callback fails.
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+
+    /// The callback that calls `ask` with `context` and, once last,
+    /// `deinit(context)`.
+    pub fn init(
+        context: anytype,
+        comptime ask: fn (@TypeOf(context), []const u8, RequestQuestion, Runtime) void,
+        comptime deinit: ?fn (@TypeOf(context)) void,
+    ) RequestCallback {
+        const Context = @TypeOf(context);
+        const Erased = struct {
+            fn erasedCall(ptr: ?*anyopaque, url: []const u8, question: RequestQuestion, source: Runtime) void {
+                return ask(support.unerase(Context, ptr), url, question, source);
+            }
+
+            fn erasedDeinit(ptr: ?*anyopaque) void {
+                if (deinit) |function| function(support.unerase(Context, ptr));
+            }
+        };
+        return .{
+            .context = support.erase(context),
+            .ask = Erased.erasedCall,
+            .deinit = if (deinit == null) null else Erased.erasedDeinit,
+        };
+    }
+
+    fn trampoline(user_data: ?*anyopaque, url: c.mln_buffer_view, question: c.mln_request_question, source: c.mln_runtime) callconv(.c) void {
+        const self = support.callback(RequestCallback, user_data);
+        self.ask(self.context, support.slice(url), .{ .handle = question }, .{ .handle = source });
+    }
+};
+
+/// A runtime's request questioner, for `Runtime.setRequestCallback()`.
+///
+/// C: `mln_request_questioner`
+pub const RequestQuestioner = struct {
+    /// The callback that the library calls.
+    callback: RequestCallback,
+    /// The queue whose dispatch runs the callback and its `deinit`, or null to
+    /// run them on the library's threads.
+    queue: ?DeliveryQueue = null,
+
+    /// Moves the registration into a C registration for a call. Its user data,
+    /// in memory of `std.heap.c_allocator`'s, owns the callback from then on:
+    /// the C API releases it, or the caller with `support.releaseUserData`
+    /// when the function that takes it fails.
+    pub fn intoC(self: RequestQuestioner) Allocator.Error!c.mln_request_questioner {
+        var raw = std.mem.zeroes(c.mln_request_questioner);
+        raw.size = @sizeOf(c.mln_request_questioner);
+        raw.callback = RequestCallback.trampoline;
+        raw.user_data = try support.userData(self.callback);
+        raw.release_user_data = support.releaseUserData;
+        raw.queue = DeliveryQueue.handleOf(self.queue);
         return raw;
     }
 };

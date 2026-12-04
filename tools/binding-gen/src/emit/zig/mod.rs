@@ -1050,6 +1050,15 @@ impl<'m, 'a> Emitter<'m, 'a> {
             let verb = if lent.len() == 1 { "is" } else { "are" };
             notes.push(format!("{} {verb} valid only until the callback returns.", join_and(&lent)));
         }
+        // An object given by value is the callback's to deinit.
+        let given: Vec<String> = params
+            .iter()
+            .filter(|param| param.pass == Pass::Owned && matches!(&param.ty, TypeRef::Ref(id) if matches!(self.model.ty(id).map(|def| &def.kind), Ok(TypeKind::Object { .. }))))
+            .map(|param| format!("`{}`", param.name))
+            .collect();
+        if !given.is_empty() {
+            notes.push(format!("The callback owns {} and releases it once done.", join_and(&given)));
+        }
         if synchronous {
             notes.push("The library waits for the callback to return.".to_owned());
         }

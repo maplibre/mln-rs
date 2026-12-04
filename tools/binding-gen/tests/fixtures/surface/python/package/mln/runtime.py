@@ -18,6 +18,8 @@ __all__ = [
     "Region",
     "RegionBatch",
     "Registry",
+    "RequestAsked",
+    "RequestQuestion",
     "RequestRules",
     "Runtime",
     "RuntimeEvent",
@@ -86,6 +88,22 @@ class RequestRules:
     """
 
     allowed_hosts: Sequence[str]
+
+
+RequestQuestion = _native.runtime.RequestQuestion
+
+
+@dataclass(frozen=True, slots=True)
+class RequestAsked:
+    """A request that a :meth:`RequestCallback <mln.runtime.Runtime.requests>` asks
+    about.
+    """
+
+    url: str
+    question: RequestQuestion
+    """The question, which dropping answers."""
+    source: Runtime
+    """The runtime that makes the request."""
 
 
 @dataclass(frozen=True, slots=True)

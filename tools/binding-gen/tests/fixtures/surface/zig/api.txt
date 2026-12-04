@@ -168,6 +168,7 @@ pub const Runtime = struct {
     pub fn beginCacheView(self: Runtime, diagnostic: ?*Diagnostic) Error!CacheView;
     pub fn take(self: Runtime, registry: ?Registry, diagnostic: ?*Diagnostic) Error!void;
     pub fn setRequestFilter(self: Runtime, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setRequestCallback(self: Runtime, questioner: RequestQuestioner, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn clearEventHandler(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setCacheLimit(self: Runtime, bytes: u64, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn findRegion(self: Runtime, name: []const u8, completion: Completion(?Region), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
@@ -200,6 +201,22 @@ pub const RequestRules = struct {
 pub const RequestHandler = struct {
     callback: RequestFilter,
     pub fn intoC(self: RequestHandler) Allocator.Error!c.mln_request_handler;
+};
+pub const RequestQuestion = struct {
+    handle: c.mln_request_question,
+    pub fn block(self: RequestQuestion, diagnostic: ?*Diagnostic) Error!void;
+    pub fn deinit(self: RequestQuestion) void;
+};
+pub const RequestCallback = struct {
+    context: ?*anyopaque,
+    ask: *const fn (context: ?*anyopaque, url: []const u8, question: RequestQuestion, source: Runtime) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime ask: fn (@TypeOf(context), []const u8, RequestQuestion, Runtime) void, comptime deinit: ?fn (@TypeOf(context)) void) RequestCallback;
+};
+pub const RequestQuestioner = struct {
+    callback: RequestCallback,
+    queue: ?DeliveryQueue = null,
+    pub fn intoC(self: RequestQuestioner) Allocator.Error!c.mln_request_questioner;
 };
 pub const RuntimeEvent = struct {
     region: i64,
