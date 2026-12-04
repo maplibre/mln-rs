@@ -64,12 +64,19 @@ struct Pointer {
 
 #[derive(Clone, Copy, Debug)]
 struct Pinch {
+    start: [DVec2; 2],
     last: [DVec2; 2],
+    start_mid: DVec2,
     start_distance: f64,
     start_vector: DVec2,
     min_diameter: f64,
     /// Whether both pointers opted into pinch/twist/tilt transforms.
     can_transform: bool,
+    /// Whether two-finger motion has passed touch slop (or inherited an
+    /// already-claimed single-pointer gesture) and may start moving the camera.
+    admitted: bool,
+    /// Whether this pinch has claimed an active camera gesture.
+    claimed: bool,
     zooming: bool,
     rotating: bool,
     /// Whether the fingers move up or down together: undecided at first.
@@ -515,6 +522,32 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     #[must_use]
     pub(crate) fn is_active(&self) -> bool {
         !matches!(self.mode, Mode::Idle) || self.deltas.is_some()
+    }
+
+    /// Whether a pointer gesture has crossed its thresholds and is actively
+    /// driving the camera or a box zoom.
+    ///
+    /// False while pointers are still within slop, waiting on
+    /// [`Input::DragDecision`], or have no enabled gesture, so hosts can defer
+    /// consuming pointer moves or taking focus until the map claims the
+    /// gesture.
+    #[must_use]
+    pub fn pointer_gesture_active(&self) -> bool {
+        match self.mode {
+            Mode::Pan => self.options.axes.pan.enabled && self.options.gestures.drag.pan,
+            Mode::Rotate { .. } => self.options.axes.bearing.enabled || self.options.axes.pitch.enabled,
+            Mode::BoxZoom { .. } => self.options.gestures.box_zoom.enabled && self.options.axes.zoom.enabled,
+            Mode::TapDrag { moved: true, .. } => {
+                self.options.axes.zoom.enabled && self.options.gestures.tap_drag.enabled
+            }
+            Mode::Pinch(pinch) => pinch.claimed,
+            Mode::Idle
+            | Mode::Pressed { .. }
+            | Mode::PendingDrag
+            | Mode::TapDrag { moved: false, .. }
+            | Mode::NoDrag { .. }
+            | Mode::Ignored => false,
+        }
     }
 
     /// The box a box-zoom drag zooms to, corner to corner in logical pixels,
@@ -978,18 +1011,27 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                 let can_transform = self.pointers[0].flags.allow_pinch && self.pointers[1].flags.allow_pinch;
                 let pitch_enabled =
                     can_transform && self.options.axes.pitch.enabled && self.options.gestures.pinch.pitch;
+                let already_claimed = self.pointer_gesture_active();
+                let continue_pan = already_claimed
+                    && can_transform
+                    && self.options.axes.pan.enabled
+                    && self.options.gestures.pinch.pan;
                 self.mode = Mode::Pinch(Pinch {
+                    start: [a, b],
                     last: [a, b],
+                    start_mid: (a + b) / 2.0,
                     start_distance: vector.length(),
                     start_vector: vector,
                     min_diameter: vector.length(),
                     can_transform,
+                    admitted: already_claimed,
+                    claimed: already_claimed && can_transform,
                     zooming: false,
                     rotating: false,
                     // Fingers above one another can't tilt.
                     pitch: (!pitch_enabled || vector.y.abs() > vector.x.abs()).then_some(false),
                     single_since: None,
-                    panning: false,
+                    panning: continue_pan,
                     tap: now - self.pointers[0].down_at < self.double_tap_interval_ms()
                         && matches!(self.mode, Mode::Pressed { .. }),
                 });
@@ -1034,6 +1076,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                             // is motion over the time since the press.
                             self.drag_step(down, position, now);
                         }
+                        Mode::NoDrag { .. } => return false,
                         _ => {}
                     }
                 }
@@ -1061,25 +1104,34 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                 }
             }
             Mode::Pinch(_) if self.pointers.len() < 2 => {
-                // The other finger of a two-finger tap lifted, and this one
-                // moves on: a pan if allowed.
-                if self.can_pan_drag(self.pointers[0]) {
-                    self.mode = Mode::Pan;
-                    self.drag_step(last, position, now);
-                } else {
-                    self.mode = Mode::NoDrag { staged_release: false };
+                // The other finger of a two-finger tap lifted; wait for this
+                // finger to clear slop before turning into a one-finger pan.
+                let down = self.pointers[0].down;
+                if position.distance(down) > slop {
+                    if self.can_pan_drag(self.pointers[0]) {
+                        self.mode = Mode::Pan;
+                        self.drag_step(down, position, now);
+                    } else {
+                        self.mode = Mode::NoDrag { staged_release: false };
+                        return false;
+                    }
                 }
             }
             Mode::Pinch(pinch) => {
                 if index > 1 {
-                    return true;
+                    return false;
                 }
                 let mut pinch = *pinch;
                 let points = [self.pointers[0].position, self.pointers[1].position];
                 self.pinch_step(&mut pinch, points, now);
+                let can_transform = pinch.can_transform;
                 self.mode = Mode::Pinch(pinch);
+                return can_transform;
             }
-            Mode::BoxZoom { .. } | Mode::NoDrag { .. } | Mode::Idle | Mode::Ignored => {}
+            Mode::BoxZoom { .. } => {
+                return self.options.gestures.box_zoom.enabled && self.options.axes.zoom.enabled;
+            }
+            Mode::NoDrag { .. } | Mode::Idle | Mode::Ignored => return false,
         }
         true
     }
@@ -1149,6 +1201,22 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             pinch.last = points;
             return;
         }
+        let mid = (a + b) / 2.0;
+        let distance = vector.length();
+        pinch.min_diameter = pinch.min_diameter.min(distance);
+        if !pinch.admitted {
+            // Require two-finger pan, radial spread, or tangential twist to
+            // clear touch slop before starting any two-finger camera movement
+            // (axis disambiguation thresholds apply on top of this gate).
+            let pan_travel = (mid - pinch.start_mid).length();
+            let zoom_travel = (distance - pinch.start_distance).abs() * 0.5;
+            let rotate_travel = angle(pinch.start_vector, vector).to_radians().abs() * (pinch.min_diameter * 0.5);
+            if pan_travel.max(zoom_travel).max(rotate_travel) <= self.slop(PointerKind::Touch) {
+                pinch.last = points;
+                return;
+            }
+            pinch.admitted = true;
+        }
         let pinch_opts = self.options.gestures.pinch;
         let pitch_on = self.options.axes.pitch.enabled && pinch_opts.pitch;
         if !pitch_on {
@@ -1157,14 +1225,15 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         // Two fingers moving up or down together tilt, and do nothing else.
         if pinch.pitch.is_none() {
             let pitch_slop = self.options.metrics.pinch_pitch_slop;
+            let (da, db) = (a - pinch.start[0], b - pinch.start[1]);
             let moved = |v: DVec2| {
                 let len = v.length();
                 len > 0.0 && len >= pitch_slop
             };
-            let (moved_a, moved_b) = (moved(va), moved(vb));
+            let (moved_a, moved_b) = (moved(da), moved(db));
             if moved_a && moved_b {
                 let vertical = |v: DVec2| v.y.abs() > v.x.abs();
-                pinch.pitch = Some(vertical(va) && vertical(vb) && (va.y > 0.0) == (vb.y > 0.0));
+                pinch.pitch = Some(vertical(da) && vertical(db) && (da.y > 0.0) == (db.y > 0.0));
             } else if moved_a || moved_b {
                 let since = *pinch.single_since.get_or_insert(now);
                 if now - since >= PITCH_DECIDE_MS {
@@ -1178,15 +1247,14 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         if pinch.pitch == Some(true) {
             pinch.last = points;
             pinch.tap = false;
+            pinch.claimed = true;
             let pitch = f64::midpoint(va.y, vb.y) * pinch_opts.pitch_per_px;
             self.update(&CameraDelta { pitch: Some(pitch), ..CameraDelta::default() });
             self.tracking.record(now, Step { pitch, ..Step::default() });
             return;
         }
-        let (mid, last_mid) = ((a + b) / 2.0, (la + lb) / 2.0);
-        let distance = vector.length();
+        let last_mid = (la + lb) / 2.0;
         let last_distance = (lb - la).length();
-        pinch.min_diameter = pinch.min_diameter.min(distance);
         let zoom_on = self.options.axes.zoom.enabled && pinch_opts.zoom;
         if !zoom_on {
             pinch.zooming = false;
@@ -1212,10 +1280,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         if !pan_on {
             pinch.panning = false;
         } else if !pinch.panning
-            && (pinch.zooming
-                || pinch.rotating
-                || (mid - (self.pointers[0].down + self.pointers[1].down) / 2.0).length()
-                    > self.slop(PointerKind::Touch))
+            && (pinch.zooming || pinch.rotating || (mid - pinch.start_mid).length() > self.slop(PointerKind::Touch))
         {
             pinch.panning = true;
         }
@@ -1227,6 +1292,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         if pan == DVec2::ZERO && zoom == 0.0 && bearing == 0.0 {
             return;
         }
+        pinch.claimed = true;
         let zoom_around = Self::resolve_anchor(pinch_opts.zoom_anchor, mid);
         let rotate_around = Self::resolve_anchor(pinch_opts.rotate_anchor, mid);
         // Apply parts anchored at the fingers' midpoint together, then any
@@ -1276,11 +1342,14 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         match self.mode {
             Mode::Pinch(pinch) => {
                 if !self.pointers.is_empty() {
-                    // Lifting one finger continues as a one-finger pan;
-                    // lifting the second ends a two-finger tap.
+                    // Lifting one finger continues an active pinch as a
+                    // one-finger pan; lifting the second ends a two-finger tap.
                     let tap = pinch.tap && now - pointer.down_at < self.double_tap_interval_ms();
                     self.mode = if tap {
                         Mode::Pinch(pinch)
+                    } else if !pinch.claimed {
+                        self.pointers[0].down = self.pointers[0].position;
+                        Mode::Pressed { long_pressed: true }
                     } else {
                         self.tracking.stage(now);
                         if self.can_pan_drag(self.pointers[0]) {
