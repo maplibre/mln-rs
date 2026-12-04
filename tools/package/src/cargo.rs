@@ -30,12 +30,6 @@ struct Package {
     version: String,
     license: Option<String>,
     manifest_path: PathBuf,
-    targets: Vec<PackageTarget>,
-}
-
-#[derive(Deserialize)]
-struct PackageTarget {
-    kind: Vec<String>,
 }
 
 impl Metadata {
@@ -61,9 +55,9 @@ impl Metadata {
 
     /// The crates that the C library for `target` is built from, which are
     /// its normal dependencies with the features it builds them with, but not
-    /// the procedural macros among them, whose code it doesn't hold. Each with
-    /// its license files, but not the workspace's own license, which the
-    /// archive holds once.
+    /// the procedural macros among them or the crates that only those use,
+    /// whose code it doesn't hold. Each with its license files, but not the
+    /// workspace's own license, which the archive holds once.
     pub(crate) fn dependencies(&self, target: Target) -> Result<Vec<Dependency>, String> {
         let tree = command_output(Command::new(cargo()).args([
             "tree",
@@ -72,7 +66,7 @@ impl Metadata {
             PACKAGE,
             "--target",
             target.triple,
-            "--edges=normal",
+            "--edges=normal,no-proc-macro",
             "--prefix=none",
             "--format={p}",
         ]))?;
@@ -80,9 +74,7 @@ impl Metadata {
         let root_license = canonical(&self.workspace_root.join("LICENSE.md"))?;
         let mut dependencies = Vec::new();
         for package in &self.packages {
-            if !used.contains(&(package.name.as_str(), package.version.as_str()))
-                || package.targets.iter().any(|t| t.kind.iter().any(|kind| kind == "proc-macro"))
-            {
+            if !used.contains(&(package.name.as_str(), package.version.as_str())) {
                 continue;
             }
             let dir = package.manifest_path.parent().ok_or("a manifest path has no directory")?;
