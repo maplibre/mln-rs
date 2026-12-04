@@ -9,7 +9,7 @@ use mln_runtime::MapOptions;
 use crate::support::still::{StillMap, StillOptions, not_found, serve};
 
 /// A font of Khmer, with the glyphs of "ខ្មែរ".
-const KHMER_FONT: &[u8] = include_bytes!("../../../crates/core/engine/tests/fixtures/khmer.ttf");
+const KHMER_FONT: &[u8] = include_bytes!("../../../../crates/core/engine/tests/fixtures/khmer.ttf");
 
 /// A map whose one fallback font face is a Khmer font loads it and draws a
 /// Khmer label with it, in a style without glyph PBFs, on a map that draws

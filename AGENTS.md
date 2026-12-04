@@ -12,10 +12,11 @@ correctness, not another renderer's code.
 ## Project map
 
 - `src/`: the `mln-rs` facade crate.
-- `crates/`: the published Rust libraries (`core/`, `backends/`, `plugin-sdk/`,
-  `plugins/`).
-- `ffi/`: the C API (`c/`), C plugin adapter (`plugin-c/`), runtime
-  (`runtime/`), and browser font-shaper module (`web-shaper/`).
+- `crates/`: the published Rust libraries (`core/`, including the thread-safe
+  runtime, `backends/`, `plugin-sdk/`, `plugins/`).
+- `ffi/`: the C API (`c/`), C plugin adapter (`plugin-c/`), the internal FFI
+  runtime (`runtime/`, unpublished), and browser font-shaper module
+  (`web-shaper/`).
 - `examples/`: apps that run mln-rs.
 - `tools/`: tools for developing mln-rs.
 

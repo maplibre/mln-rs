@@ -19,7 +19,7 @@ name = "maplibre_native_c"
 crate-type = ["cdylib", "staticlib", "rlib"]
 doctest = false
 
-# The runtime's backends (ffi/runtime/Cargo.toml), by default the
+# The runtime's backends (crates/core/runtime/Cargo.toml), by default the
 # native ones. A browser build turns on one of `webgpu` and `gl`
 # (`mise run c-web:build`).
 [features]

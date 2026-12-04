@@ -1,5 +1,4 @@
-//! Thread-safe handles over mln-rs's maps, which mirror
-//! the C API (`mln-rs-c`) one to one.
+//! The thread-safe Rust API over mln-rs's maps.
 //!
 //! A [`Runtime`] owns a thread, and the file sources, cache and offline
 //! regions of its maps. Each [`Map`] lives on its runtime's thread, and its

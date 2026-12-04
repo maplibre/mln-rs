@@ -74,7 +74,7 @@ mln_plugin_c = { package = "mln-rs-plugin-c", path = "ffi/plugin-c" }
 mln_regex = { package = "mln-rs-regex", path = "crates/plugins/regex", version = "=0.0.23" }
 # Without its backends (its default features) unless a package asks for
 # them, so that a browser build of mln_c carries one.
-mln_runtime = { package = "mln-rs-runtime", path = "ffi/runtime", version = "=0.0.23", default-features = false }
+mln_runtime = { package = "mln-rs-runtime", path = "crates/core/runtime", version = "=0.0.23", default-features = false }
 mln_style = { package = "mln-rs-style", path = "crates/core/style", version = "=0.0.23" }
 mln_vulkan = { package = "mln-rs-vulkan", path = "crates/backends/vulkan", version = "=0.0.23" }
 mln_wire = { package = "mln-rs-wire", path = "crates/core/wire", version = "=0.0.23" }
@@ -556,7 +556,7 @@ include = ["/src", "/LICENSE.md"]
 keywords = ["maplibre", "map", "vector-tiles", "gis", "rendering"]
 categories = ["graphics", "rendering::engine", "science::geo"]
 
-# The backends that sessions render with (ffi/runtime/Cargo.toml),
+# The backends that sessions render with (crates/core/runtime/Cargo.toml),
 # each with its crate re-exported: by default the native ones.
 [features]
 default = ["metal", "vulkan", "d3d12", "gl", "sqlite"]

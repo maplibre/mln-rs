@@ -4,11 +4,12 @@ version: 1
 context: >-
   mln-rs is a MapLibre map renderer written in Rust, targeting desktop, mobile,
   and the browser. `src/` is the `mln-rs` facade crate, `crates/` holds the
-  published Rust libraries (`core/`, `backends/`, `plugin-sdk/`, and
-  `plugins/`), `ffi/` holds the C API (`c/`), C plugin adapter (`plugin-c/`),
-  runtime (`runtime/`), and browser font-shaper module (`web-shaper/`),
-  `examples/` holds the desktop and browser apps, `tools/` holds developer and
-  test tooling, and `.config/mise/` defines build and test tasks.
+  published Rust libraries (`core/`, including the thread-safe runtime,
+  `backends/`, `plugin-sdk/`, and `plugins/`), `ffi/` holds the C API (`c/`), C
+  plugin adapter (`plugin-c/`), the internal FFI runtime (`runtime/`,
+  unpublished), and browser font-shaper module (`web-shaper/`), `examples/`
+  holds the desktop and browser apps, `tools/` holds developer and test tooling,
+  and `.config/mise/` defines build and test tasks.
 
 labels:
   context: >-
