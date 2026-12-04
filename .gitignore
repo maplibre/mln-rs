@@ -14,3 +14,7 @@ zig-out/
 /tools/render-test/testdata/style-spec/
 /tools/expression-test/testdata/style-spec/
 /tools/render-test/testdata/.style-spec.lock/
+# The Python binding's generated modules and environment (bindings/python).
+/bindings/python/python/
+/bindings/python/.venv/
+/bindings/python/.pytest_cache/

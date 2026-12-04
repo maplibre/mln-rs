@@ -51,6 +51,11 @@ all_compile = false
 "aqua:pnpm/pnpm" = "12.18.0"
 # The jq that reads Cargo's JSON output.
 "aqua:jqlang/jq" = "1.8.2"
+# The Python binding (bindings/python): the Python that tests it, uv, which
+# makes its environment from uv.lock, and maturin, which builds it.
+"core:python" = "3.14.10"
+"aqua:astral-sh/uv" = "0.13.12"
+"github:PyO3/maturin" = "1.16.0"
 # The formatters and linters (.config/hk.pkl): hk runs them, dprint formats
 # (.config/dprint.jsonc), jactionlint lints the workflows and audits their
 # security, and shellcheck lints the tasks.
@@ -221,6 +226,25 @@ run_windows = "cargo doc --no-deps --workspace {{ usage.args | default(value=[])
 [tasks."generate:bindings"]
 description = "Regenerate the binding model (ffi/runtime/api.json) from the FFI runtime's binding surface"
 run = "cargo run -q -p mln-rs-binding-gen -- generate"
+
+# The Python binding (bindings/python/README.md): its Python modules, which
+# binding-gen writes from api.json, the environment of uv.lock, and the
+# extension module, which maturin builds into that environment.
+[tasks."python:build"]
+description = "Build the Python binding into bindings/python/.venv"
+dir = "{{ config_root }}/bindings/python"
+env = { UV_PYTHON_DOWNLOADS = "never" }
+run = [
+  "cargo run -q --locked -p mln-rs-binding-gen -- emit python --out python",
+  "uv sync --locked --python python3",
+  "maturin develop --uv",
+]
+
+[tasks."python:test"]
+description = "Test the Python binding (bindings/python/tests) with pytest"
+depends = ["python:build"]
+dir = "{{ config_root }}/bindings/python"
+run = "uv run --no-sync pytest"
 
 # Needs libclang, which bindgen loads at run time (LIBCLANG_PATH names its
 # directory if it isn't found).

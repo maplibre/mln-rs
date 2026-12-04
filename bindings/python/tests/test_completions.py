@@ -1,0 +1,65 @@
+"""A function whose result is a completion is a coroutine of its value."""
+
+import asyncio
+import threading
+from pathlib import Path
+
+import pytest
+
+from mln import errors, runtime
+
+
+async def test_a_completion_resolves_its_coroutine(tmp_path: Path) -> None:
+    rt = runtime.Runtime(cache_path=str(tmp_path / "cache.db"))
+    operation = rt.run_cache_database_operation(runtime.CacheDatabaseOperation.PACK)
+    assert asyncio.iscoroutine(operation)
+    assert await operation is None
+    await rt.release()
+
+
+async def test_coroutines_run_as_tasks_and_together(tmp_path: Path) -> None:
+    rt = runtime.Runtime(cache_path=str(tmp_path / "cache.db"))
+    operations = [
+        asyncio.create_task(rt.run_cache_database_operation(operation))
+        for operation in runtime.CacheDatabaseOperation
+    ]
+    assert await asyncio.gather(*operations) == [None] * len(operations)
+    await rt.release()
+
+
+async def test_a_failed_start_raises_when_awaited() -> None:
+    rt = runtime.Runtime()
+    await rt.release()
+    operation = rt.run_cache_database_operation(runtime.CacheDatabaseOperation.CLEAR)
+    with pytest.raises(errors.InvalidStateError, match="released"):
+        await operation
+
+
+async def test_a_cancelled_coroutine_drops_its_result() -> None:
+    rt = runtime.Runtime()
+    task = asyncio.create_task(rt.release())
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    # The release went ahead: the runtime is gone.
+    with pytest.raises(errors.InvalidStateError):
+        await rt.release()
+
+
+def test_each_thread_awaits_on_its_own_loop() -> None:
+    results: list[object] = []
+
+    def run() -> None:
+        async def release() -> None:
+            rt = runtime.Runtime()
+            results.append(await rt.release())
+
+        asyncio.run(release())
+
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert results == [None] * 4

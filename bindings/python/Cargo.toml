@@ -1,0 +1,59 @@
+# The Python binding's extension module, `mln._native`: a pyo3 adapter over
+# the FFI runtime's binding surface. maturin builds it into the `mln` package
+# (pyproject.toml); it isn't a Rust library, so it isn't published.
+[package]
+name = "mln-rs-python"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+include.workspace = true
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+doctest = false
+# The module's code runs in a Python interpreter, which pytest tests
+# (tests/); a Rust test binary has none to link.
+test = false
+
+# The runtime's backends, by default the native ones, as ffi/c has them.
+[features]
+default = ["metal", "vulkan", "d3d12", "gl"]
+metal = ["mln_ffi_runtime/metal"]
+vulkan = ["mln_ffi_runtime/vulkan"]
+d3d12 = ["mln_ffi_runtime/d3d12"]
+gl = ["mln_ffi_runtime/gl"]
+
+[dependencies]
+# Panic catching at the module's calls into the library.
+mln_engine.workspace = true
+# The binding surface that the generated code (src/generated) presents.
+mln_ffi_runtime.workspace = true
+mln_runtime.workspace = true
+mln_style.workspace = true
+parking_lot.workspace = true
+# The stable ABI from Python 3.12, so that one build runs on every later
+# Python. `extension-module` leaves libpython unlinked, as an extension
+# module's interpreter provides it, also in the workspace's own builds, and
+# `experimental-async` makes a completion's method a coroutine.
+pyo3 = { version = "0.30.1", features = [
+  "abi3-py312",
+  "experimental-async",
+  "extension-module",
+] }
+
+# The ambient cache and offline regions in SQLite, as the C library has them.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+mln_runtime = { workspace = true, features = ["sqlite"] }
+
+# macOS's linker leaves the interpreter's symbols to the process that loads the
+# module.
+[build-dependencies]
+pyo3-build-config = "0.30.1"
+
+[lints]
+workspace = true

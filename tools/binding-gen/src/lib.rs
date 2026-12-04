@@ -4,7 +4,9 @@
 //! `ffi/runtime/src/api`, into the model of `mln_ffi_model::schema`, which
 //! [`generate`] writes as `ffi/runtime/api.json`, with the outputs of the
 //! emitters ([`emit`]) that are committed: the C library's exports in
-//! `ffi/c/src/exports`, and the Zig binding's public API dump. Emitters read
+//! `ffi/c/src/exports`, the Python binding's extension module in
+//! `bindings/python/src/generated`, and the Python and Zig bindings' public
+//! API dumps. Emitters read
 //! only that model, never the Rust sources.
 
 pub mod emit;
@@ -21,7 +23,7 @@ pub const API_JSON: &str = "ffi/runtime/api.json";
 
 /// The directories whose every file the generator writes, relative to the
 /// repository.
-const OWNED_DIRS: &[&str] = &[emit::c::EXPORTS_DIR];
+const OWNED_DIRS: &[&str] = &[emit::c::EXPORTS_DIR, emit::python::ADAPTER_DIR];
 
 /// A file that the generator writes.
 #[derive(Debug)]
@@ -57,8 +59,14 @@ pub fn api_json(api: &Api) -> String {
 pub fn generate(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
     let api = extract(repo)?;
     let mut outputs = vec![Output { path: PathBuf::from(API_JSON), contents: api_json(&api) }];
-    outputs.extend(emit::c::exports(&api).map_err(|error| extract::Errors(vec![error]))?);
-    outputs.push(emit::zig::api_dump(&api).map_err(|error| extract::Errors(vec![error]))?);
+    let emitted = || -> Result<Vec<Output>, String> {
+        let mut outputs = emit::c::exports(&api)?;
+        outputs.extend(emit::python::adapter(&api)?);
+        outputs.push(emit::python::api_dump(&api)?);
+        outputs.push(emit::zig::api_dump(&api)?);
+        Ok(outputs)
+    };
+    outputs.extend(emitted().map_err(|error| extract::Errors(vec![error]))?);
     Ok(outputs)
 }
 

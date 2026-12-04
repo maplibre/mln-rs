@@ -1,0 +1,41 @@
+# The `mln` package: its Python modules, which tools/binding-gen writes into
+# python/mln (`mise run python:build`), and its extension module, which
+# maturin builds from this directory's crate.
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "mln-rs"
+description = "mln-rs, a MapLibre map renderer written in Rust, for Python"
+requires-python = ">=3.12"
+license = "BSD-2-Clause"
+readme = "README.md"
+dynamic = ["version"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Framework :: AsyncIO",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Rust",
+  "Typing :: Typed",
+]
+
+[project.urls]
+Repository = "https://github.com/maplibre/mln-rs"
+
+[dependency-groups]
+dev = ["pytest==9.0.2", "pytest-asyncio==1.3.0"]
+
+[tool.maturin]
+python-source = "python"
+module-name = "mln._native"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.uv]
+# maturin builds the package (`mise run python:build`); uv makes the
+# environment it goes in.
+package = false
