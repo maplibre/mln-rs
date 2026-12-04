@@ -663,9 +663,9 @@ impl FeatureIndex {
             // because for the query we take into account the actual rendered
             // size of the geometry
             let hit = match region {
-                _ if needs_cross_tile_index => Hit::InPlace,
-                Some(region) => render_layer.hit(region, &feature, &geometry, &state),
-                None => Hit::Miss,
+                None if needs_cross_tile_index => Hit::InPlace,
+                Some(region) if !needs_cross_tile_index => render_layer.hit(region, &feature, &geometry, &state),
+                _ => Hit::Miss,
             };
             let distance = match hit {
                 Hit::Miss => continue,
