@@ -1,12 +1,11 @@
 //! The URL patterns of resource provider routes, resource transform rules and
-//! HTTP header rules, and the checks on what those carry: text that reaches C
-//! strings, and HTTP header fields.
+//! HTTP header rules, and the checks on the HTTP header fields they carry.
 //!
 //! A pattern matches the whole URL. An exact pattern matches the one URL that
 //! equals it. In a glob, `*` matches any bytes but `/`, `**` any bytes, `?`
-//! one byte but `/`, and `\` makes the next byte match only itself. A glob compiles into a linear automaton, so matching takes time
-//! in proportion to the pattern's tokens times the URL's bytes, whatever the
-//! pattern.
+//! one byte but `/`, and `\` makes the next byte match only itself. A glob
+//! compiles into a linear automaton, so matching takes time in proportion to
+//! the pattern's tokens times the URL's bytes, whatever the pattern.
 
 use std::fmt::Write as _;
 
@@ -54,22 +53,6 @@ impl FromIterator<Kind> for ResourceKinds {
         kinds.into_iter().for_each(|kind| set.insert(kind));
         set
     }
-}
-
-/// `bytes`, which reach a C string, unless they hold a NUL, which would cut
-/// the string short. `name` names them in the failure.
-pub fn c_string_bytes<'a>(bytes: &'a [u8], name: &str) -> Result<&'a [u8], Error> {
-    if bytes.contains(&0) {
-        return Err(Error::invalid_argument(format!("{name} contains embedded NUL")));
-    }
-    Ok(bytes)
-}
-
-/// The UTF-8 text of `bytes`, which reach a C string, as for
-/// [`c_string_bytes`].
-pub fn c_string_text<'a>(bytes: &'a [u8], name: &str) -> Result<&'a str, Error> {
-    let bytes = c_string_bytes(bytes, name)?;
-    core::str::from_utf8(bytes).map_err(|_| Error::invalid_argument(format!("{name} is not valid UTF-8")))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,7 +168,10 @@ impl UrlPattern {
     /// tokens.
     pub fn new(what: &str, index: usize, kinds: ResourceKinds, glob: bool, url: &[u8]) -> Result<Self, Error> {
         let reject = |reason: &str| Error::invalid_argument(format!("{what} {index} {reason}"));
-        let url = c_string_bytes(url, "url").map_err(|_| reject("has an invalid url"))?;
+        // No URL holds a NUL.
+        if url.contains(&0) {
+            return Err(reject("has an invalid url"));
+        }
         let matcher = if glob {
             if Glob::token_count(url) > MAX_GLOB_TOKENS {
                 return Err(reject(&format!("exceeds the glob limit of {MAX_GLOB_TOKENS} tokens")));
@@ -227,11 +213,9 @@ impl Routes {
 
 /// An HTTP header's name and value, if a host may set them: a field name
 /// that the library and the platform's transport don't manage, and a value
-/// without control bytes but tabs. A failure's message names the header but
-/// never its value.
+/// without control bytes but tabs, so without a NUL either. A failure's
+/// message names the header but never its value.
 pub fn http_header(name: &[u8], value: &[u8]) -> Result<(String, String), Error> {
-    let name = c_string_bytes(name, "HTTP header name")?;
-    let value = c_string_bytes(value, "HTTP header value")?;
     let is_token = |byte: &u8| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(byte);
     if name.is_empty() || !name.iter().all(is_token) {
         return Err(Error::invalid_argument("HTTP header name is not a valid field name"));
@@ -428,13 +412,14 @@ mod tests {
     #[test]
     fn headers_must_be_fields_the_library_does_not_manage() {
         assert_eq!(http_header(b"X-Token", b"a b").unwrap(), ("X-Token".into(), "a b".into()));
-        let refused: [(&[u8], &[u8], &str); 6] = [
+        let refused: [(&[u8], &[u8], &str); 7] = [
             (b"Bad Name", b"v", "HTTP header name is not a valid field name"),
             (b"", b"v", "HTTP header name is not a valid field name"),
             (b"X", b"bad\r\nvalue", "HTTP header value contains a disallowed control byte"),
             (b"range", b"bytes=0-1", "HTTP header \"range\" is managed by the library or the platform transport"),
             (b"X", b"\xff", "HTTP header value must be valid UTF-8"),
-            (b"X", b"a\0b", "HTTP header value contains embedded NUL"),
+            (b"X", b"a\0b", "HTTP header value contains a disallowed control byte"),
+            (b"X\0", b"v", "HTTP header name is not a valid field name"),
         ];
         for (name, value, message) in refused {
             assert_eq!(http_header(name, value).unwrap_err().message, message);

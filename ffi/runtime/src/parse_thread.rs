@@ -5,7 +5,10 @@
 //! nests, and a host's thread may have little stack: musl's default is 128
 //! KiB. The work runs here instead, on a stack of a known size, one job at a
 //! time and in the order the callers send them. The browser build runs it on
-//! the caller's thread, its only one.
+//! the caller's thread, its only one, so an adapter's browser module must
+//! link with a stack as large as the library's threads have
+//! (`mln_engine::exec::thread::STACK_SIZE`, 2 MiB), or deep JSON overflows
+//! it. The C API's ffi/c/build.rs sets it.
 
 #[cfg(not(target_family = "wasm"))]
 use std::cell::Cell;
@@ -50,8 +53,8 @@ fn jobs() -> Result<mpsc::Sender<Job>, Error> {
     Ok(sender)
 }
 
-/// Runs `work` on this thread: the browser's instance has no other, and
-/// links with a stack that the parse limits fit in (build.rs).
+/// Runs `work` on this thread: the browser's instance has no other, and its
+/// adapter links it with a stack that the parse limits fit in.
 #[cfg(target_family = "wasm")]
 #[expect(clippy::unnecessary_wraps, reason = "the other builds' thread can fail to start")]
 pub fn run<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) -> Result<R, Error> {

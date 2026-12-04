@@ -267,7 +267,6 @@ ci:
             files:
               - tools/bench/**
               - crates/**/src/bench.rs
-              - ffi/*/src/bench.rs
           then: apply
         - if:
             ask:

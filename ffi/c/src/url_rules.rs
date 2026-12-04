@@ -54,30 +54,32 @@ fn kinds(mask: mln_resource_kind_flags) -> ResourceKinds {
     KINDS.into_iter().filter(|&kind| (mask >> abi_kind(kind)) & 1 != 0).collect()
 }
 
-/// The bytes of a view that reaches a C string: neither null with a size nor
-/// holding a NUL, which would cut the string short.
+/// The bytes of a view, which must not be null with a size.
 ///
 /// # Safety
 ///
 /// As for [`buffer::bytes`].
-pub(crate) unsafe fn c_bytes<'a>(view: mln_buffer_view, name: &str) -> Result<&'a [u8], Error> {
+unsafe fn view_bytes<'a>(view: mln_buffer_view, name: &str) -> Result<&'a [u8], Error> {
     if view.size != 0 && view.data.is_null() {
         return Err(Error::invalid_argument(format!("{name} has null data with a nonzero size")));
     }
     // SAFETY: the caller's contract.
-    let bytes = unsafe { buffer::bytes(view, name) }?;
-    Ok(rules::c_string_bytes(bytes, name)?)
+    unsafe { buffer::bytes(view, name) }
 }
 
-/// The UTF-8 text of a view that reaches a C string, as for [`c_bytes`].
+/// The UTF-8 text of a view that reaches a C string: neither null with a
+/// size nor holding a NUL, which would cut the string short.
 ///
 /// # Safety
 ///
 /// As for [`buffer::bytes`].
 pub(crate) unsafe fn c_text<'a>(view: mln_buffer_view, name: &str) -> Result<&'a str, Error> {
     // SAFETY: the caller's contract.
-    let bytes = unsafe { c_bytes(view, name) }?;
-    Ok(rules::c_string_text(bytes, name)?)
+    let bytes = unsafe { view_bytes(view, name) }?;
+    if bytes.contains(&0) {
+        return Err(Error::invalid_argument(format!("{name} contains embedded NUL")));
+    }
+    core::str::from_utf8(bytes).map_err(|_| Error::invalid_argument(format!("{name} is not valid UTF-8")))
 }
 
 /// Checks and copies the pattern of `what` `index`.
@@ -94,7 +96,7 @@ unsafe fn pattern(
 ) -> Result<UrlPattern, Error> {
     let reject = |reason: &str| Error::invalid_argument(format!("{what} {index} {reason}"));
     // SAFETY: the caller's contract.
-    let url = unsafe { c_bytes(url, "url") }.map_err(|_| reject("has an invalid url"))?;
+    let url = unsafe { view_bytes(url, "url") }.map_err(|_| reject("has an invalid url"))?;
     if kind_mask & !KNOWN_RESOURCE_KIND_FLAGS != 0 {
         return Err(reject("has unknown kind bits"));
     }
@@ -208,9 +210,9 @@ pub(crate) unsafe fn routes(routes: *const mln_resource_route, count: usize) -> 
 /// As for [`buffer::bytes`] on both views.
 pub(crate) unsafe fn http_header(name: mln_buffer_view, value: mln_buffer_view) -> Result<(String, String), Error> {
     // SAFETY: the caller's contract.
-    let name = unsafe { c_bytes(name, "HTTP header name") }?;
+    let name = unsafe { view_bytes(name, "HTTP header name") }?;
     // SAFETY: the caller's contract.
-    let value = unsafe { c_bytes(value, "HTTP header value") }?;
+    let value = unsafe { view_bytes(value, "HTTP header value") }?;
     Ok(rules::http_header(name, value)?)
 }
 
@@ -332,6 +334,21 @@ mod tests {
             let null = mln_buffer_view { data: core::ptr::null(), size: 1 };
             let error = pattern("header rule", 2, 1 << 30, 0, null).unwrap_err();
             assert_eq!(error.message(), "header rule 2 has an invalid url");
+        }
+    }
+
+    #[test]
+    fn text_that_reaches_a_c_string_has_no_nul() {
+        // SAFETY: each view names a live slice, or is null with a size.
+        unsafe {
+            assert_eq!(c_text(view(b"etag"), "etag").unwrap(), "etag");
+            for (text, message) in [
+                (view(b"a\0b"), "etag contains embedded NUL"),
+                (view(b"\xff"), "etag is not valid UTF-8"),
+                (mln_buffer_view { data: core::ptr::null(), size: 1 }, "etag has null data with a nonzero size"),
+            ] {
+                assert_eq!(c_text(text, "etag").unwrap_err().message(), message);
+            }
         }
     }
 

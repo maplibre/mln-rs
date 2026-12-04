@@ -25,7 +25,8 @@
 //!
 //! An adapter owns what is particular to its language: its handles, ABI types
 //! and delivery queues, and the panic boundary of its exports. This crate's
-//! items take and return plain Rust types, and fail with
+//! items take and return plain Rust types, but for the platform handles that
+//! a platform's setup takes (`platform`), and fail with
 //! `mln_style::error::Error`.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
