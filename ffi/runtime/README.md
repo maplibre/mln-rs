@@ -57,9 +57,9 @@ they can't or shouldn't:
 
 - `#[ffi(c_name = "..")]` on a function gives its C symbol without `mln_`,
   instead of `mln_<module>_<name>` or `mln_<object>_<name>`.
-- `#[ffi(c_count = "..")]` on a list field or parameter names the C member that
-  holds its length, instead of `<stem>_count`, where the stem is the name
-  without its plural `s`.
+- `#[ffi(c_count = "..")]` on a list or bytes field or parameter names the C
+  member that holds its length, instead of `<stem>_count` for a list, where the
+  stem is the name without its plural `s`, or `<name>_size` for bytes.
 - `#[ffi::options(c_mask = "..")]` gives the stem of an options type's presence
   mask, `mln_<stem>_fields`, instead of the stem of its name.
 - `#[ffi::object(c_receiver = "..")]` names an object's handle in its C
@@ -72,16 +72,13 @@ and never by their C names, which the extractor rejects.
 The rest comes from types and names:
 
 - Every field, parameter and result is of the binding vocabulary
-  (`src/vocab.rs`): primitives, `String`, `Json`, the platform objects
-  `NativePointer`, `NativeId<u32>`, `NativeId<u64>` and `WebObject`, `Option`,
-  `Vec`, the surface's items, and `Result<_, Error>` and `Completion` in a
-  returned result. A platform object is never null or 0: the adapter checks that
-  as it decodes one, and vouches for what it points to.
+  (`src/vocab.rs`): primitives, `String`, `Json`, bytes (`Vec<u8>`), the
+  platform objects `NativePointer`, `NativeId<u32>`, `NativeId<u64>` and
+  `WebObject`, `Option`, `Vec`, the surface's items, and `Result<_, Error>` and
+  `Completion` in a returned result. A platform object is never null or 0: the
+  adapter checks that as it decodes one, and vouches for what it points to.
 - A flags value's bit is `1 << (value - offset)`. A value below the offset, such
   as one that names none, has no bit.
-- A union variant with `#[ffi(platforms(..))]` exists everywhere, and is useful
-  only on those platforms: an adapter decodes it on every target, and the code
-  that acts on it fails with `ErrorKind::Unsupported` elsewhere.
 - An associated function that returns `Self` or `Result<Self, Error>` is a
   constructor. An object with `release(&self) -> Result<Completion<()>, Error>`
   and `dispose(&self) -> Result<(), Error>` is torn down in two phases; one with
@@ -91,8 +88,6 @@ The rest comes from types and names:
 - An options field of type `Option<T>` has a bit unless `T` can hold "none"
   itself, as text, JSON or an object can. A `Vec` field defaults to empty, and
   any other field is required.
-- A declaration exists on every target: `#[cfg]` goes inside bodies, which fail
-  with `ErrorKind::Unsupported` where something can't work.
 - Rustdoc is the bindings' documentation. An item's doc starts with a summary,
   and may end with the sections `# Errors` and `# Completion errors` (bullets of
   ``[`ErrorKind::X`] when ..``) and `# Threads`. Intra-doc links name items of
@@ -103,3 +98,59 @@ The rest comes from types and names:
   that name what is wrong. An adapter checks only what its language's form adds,
   such as a C struct's size, its `fields` bits and an enum's raw value, and
   makes the platform's objects that a value names, such as a window's surface.
+
+## Values, objects and callbacks
+
+The model records how each value crosses, so that every binding words it in its
+own terms:
+
+- A parameter is owned, lent or consumed (`pass`). An owned value is the
+  callee's to keep: a primitive, a record, or text, a list or bytes that it
+  copies. A lent one, `&str`, `&[T]` or `&Object`, is the caller's until the
+  call returns, and the callee keeps nothing that points into it. An object
+  passed by value is consumed: the call takes the host's handle, which is
+  retired whatever the call returns, as a method that takes `self` does with its
+  receiver (`consumes`). A callback lends its text, lists, bytes and objects, so
+  they stay valid until it returns, and takes records by value.
+- An `Option` parameter or result is an object, whose none is the null handle,
+  text or JSON, whose none is empty, or a record, whose none is a null pointer.
+  An empty list is a list's none, so `Option<Vec<_>>` is an error, and an
+  optional primitive, enum, flags or union belongs in an options struct, whose
+  fields say by their bits whether they are set.
+- Bytes are `Vec<u8>`, or `&[u8]` in a parameter. C passes them as a pointer and
+  their length, `<name>_size`.
+- The host owns the value that a `Completion<T>` resolves with.
+- Objects compare by identity: clones of an object are equal, and objects made
+  apart differ, as do their handles in a binding. An object that a callback, an
+  event or a result names equals the host's own.
+
+A registration (`#[ffi::registration]`) hands a callback to the library. The
+function that takes it owns the callback only once the call succeeds; when it
+fails, it drops the callback without calling it. The library drops a callback
+after its last call, on any thread, a library thread included. C accepts and
+revokes the host's user data in ffi/c, and a managed adapter releases its
+reference to the host's callback and ends its stream when it drops the callback.
+
+A callback is delivered in one of two ways:
+
+- `stream(capacity = N, overflow = drop_oldest | drop_newest, item = Name)`
+  queues its calls. A binding that hides the library's threads yields them as an
+  ordered async stream of `Name` records, whose fields are the callback's
+  parameters; at most `capacity` wait, and `overflow` says which call a full
+  stream drops. The callback's drop ends the stream. An item's name shares the
+  namespace of types and constants.
+- A `synchronous` callback runs while the library waits for it, so it names
+  `rules = Type`: a record or options type that the surface implements the
+  callback for, as a table of rules. A host that can't safely run its code
+  synchronously on a library thread gives the rules in the callback's place.
+
+`# Threads` says on which threads a callback runs or a function may be called.
+Only the bindings that expose the library's threads, C, C++ and Zig, render it;
+the others deliver on threads of their own.
+
+Every item exists on every platform. Each emitter declares every item on every
+target and decodes it everywhere, and the code that acts on it fails with
+`ErrorKind::Unsupported` where it can't work: `#[cfg]` goes inside bodies, never
+on a declaration. A function or union variant with `#[ffi(platforms(..))]` is
+useful only on those platforms, which an emitter may note in its docs, but it
+never omits, stubs or voids a declaration for them.
