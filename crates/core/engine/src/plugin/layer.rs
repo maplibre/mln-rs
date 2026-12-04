@@ -2400,14 +2400,14 @@ impl<'a> EngineHitCx<'a> {
     }
 
     fn eval_context(&self) -> EvaluationContext<'_> {
-        EvaluationContext::with_zoom_feature_state(
-            self.region.view.zoom(),
-            Some(self.feature),
-            Some(self.feature_state),
-        )
-        .with_global_state(self.region.global_state)
-        .with_canonical_tile_id(Some(&self.region.projector.tile_id().canonical))
-        .with_world(Some(self.region.view.world()))
+        self.eval_context_at(self.region.view.zoom())
+    }
+
+    fn eval_context_at(&self, zoom: f64) -> EvaluationContext<'_> {
+        EvaluationContext::with_zoom_feature_state(zoom, Some(self.feature), Some(self.feature_state))
+            .with_global_state(self.region.global_state)
+            .with_canonical_tile_id(Some(&self.region.projector.tile_id().canonical))
+            .with_world(Some(self.region.view.world()))
     }
 
     fn eval_layout_value<T>(
@@ -2434,7 +2434,8 @@ impl<'a> EngineHitCx<'a> {
             PropertyValue::Undefined => Ok(default),
             PropertyValue::Constant(val) => Ok(val.clone()),
             PropertyValue::Expression(expr) => {
-                let eval_cx = self.eval_context();
+                // Layout properties were evaluated at the tile's overscaled_z during build.
+                let eval_cx = self.eval_context_at(f64::from(self.region.tile_id.overscaled_z));
                 Ok(expr.evaluate(&eval_cx, default))
             }
         }

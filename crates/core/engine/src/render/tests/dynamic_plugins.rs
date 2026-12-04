@@ -2280,3 +2280,133 @@ fn hit_cx_evaluates_global_state_layout_property() {
     assert_eq!(hits.len(), 1, "expected feature hit from plugin layer");
     assert_eq!(*seen.lock(), Some(17.5), "EngineHitCx::eval_layout_f32 must evaluate global-state expressions");
 }
+
+#[test]
+fn hit_cx_evaluates_layout_at_tile_zoom_and_paint_at_camera_zoom() {
+    #[derive(Default)]
+    struct ZoomHitProbe {
+        layout_size: Option<f32>,
+        paint_size: Option<f32>,
+    }
+
+    struct ZoomHitPlugin(Arc<Mutex<ZoomHitProbe>>);
+    struct ZoomHitInstance(Arc<Mutex<ZoomHitProbe>>);
+
+    const ZOOM_HIT_PROPS: &[mln_plugin::PropertyDesc<'static>] = &[
+        mln_plugin::PropertyDesc::layout("l-size", mln_plugin::PropertyDefault::Float(1.0)),
+        mln_plugin::PropertyDesc::paint("p-size", mln_plugin::PropertyDefault::Float(1.0)),
+    ];
+
+    impl mln_plugin::LayerPlugin for ZoomHitPlugin {
+        type Instance = ZoomHitInstance;
+
+        fn desc(&self) -> mln_plugin::LayerDesc<'_> {
+            mln_plugin::LayerDesc {
+                name: "test:zoom-hit-layer",
+                input: mln_plugin::LayerInput::GeometryTiles,
+                properties: ZOOM_HIT_PROPS,
+                ..mln_plugin::LayerDesc::default()
+            }
+        }
+
+        fn create_instance(&self, _evaluated: mln_plugin::EvaluatedLayer<'_>) -> mln_plugin::Result<Self::Instance> {
+            Ok(ZoomHitInstance(Arc::clone(&self.0)))
+        }
+
+        fn build_tile_geometry(
+            &self,
+            cx: &mut mln_plugin::TileBuildCx<'_>,
+            out: &mut mln_plugin::TileGeometryBuilder<'_>,
+        ) -> mln_plugin::Result<()> {
+            for i in 0..cx.feature_count() {
+                cx.load_feature(i)?;
+                cx.index_current_feature()?;
+            }
+            out.set_metadata(b"hit")?;
+            Ok(())
+        }
+    }
+
+    impl mln_plugin::LayerInstance for ZoomHitInstance {
+        type TileResources = ();
+
+        fn evaluate(&mut self, _cx: mln_plugin::EvaluateCx<'_>) -> mln_plugin::Evaluation {
+            mln_plugin::Evaluation::passes(mln_plugin::RenderPasses::TRANSLUCENT)
+        }
+
+        fn prepare(&mut self, _cx: &mut mln_plugin::PrepareCx<'_, ()>, _out: &mut mln_plugin::Draws<'_>) {}
+
+        fn hit(&self, cx: mln_plugin::HitCx<'_>) -> mln_plugin::Hit {
+            let mut probe = self.0.lock();
+            probe.layout_size = cx.eval_layout_f32(0).ok();
+            probe.paint_size = cx.eval_paint_f32(0).ok();
+            mln_plugin::Hit::InPlace
+        }
+    }
+
+    let style_src = DynamicStyleSourceType::leak(
+        SourceTypeInfo { name: "test:zoom-hit-src", layer_kind: SourceKind::Geometry, from_json: true },
+        None,
+    )
+    .unwrap();
+    let engine_src = DynamicSourceType::leak(
+        style_src,
+        Arc::new(StubSourceHandler { probe: Arc::new(Mutex::new(SourceProbe::default())) }),
+    )
+    .unwrap();
+
+    let probe = Arc::new(Mutex::new(ZoomHitProbe::default()));
+    let mut builder = RegistryBuilder::new();
+    mln_style::expression::functions::register_builtin_functions(builder.functions_mut()).unwrap();
+    builder.add_dynamic_source_type(engine_src).unwrap();
+    builder.add_layer_plugin(ZoomHitPlugin(Arc::clone(&probe))).unwrap();
+    let registry = builder.build();
+
+    let style = Arc::new(
+        Style::from_json(
+            registry.style(),
+            r#"{
+                "version": 8,
+                "sources": { "s": { "type": "test:zoom-hit-src" } },
+                "layers": [{
+                    "id": "zoom-hit",
+                    "type": "test:zoom-hit-layer",
+                    "source": "s",
+                    "source-layer": "pts",
+                    "layout": { "l-size": ["interpolate", ["linear"], ["zoom"], 0, 10, 1, 20] },
+                    "paint": { "p-size": ["interpolate", ["linear"], ["zoom"], 0, 10, 1, 20] }
+                }]
+            }"#,
+        )
+        .unwrap(),
+    );
+
+    let pool = crate::exec::pool::Pool::local();
+    let mut renderer = TestRenderer::with_registry(Size::new(64, 64), Arc::clone(&registry), &pool);
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
+    transform.resize(Size::new(64, 64)).unwrap();
+    // Camera at fractional zoom 0.5 renders overscaled_z = 0 tiles.
+    transform.jump_to(&CameraOptions { zoom: Some(0.5), ..CameraOptions::default() });
+
+    for _ in 0..4 {
+        let params = UpdateParameters {
+            fade_duration: Some(Duration::ZERO),
+            ..update_parameters(Arc::clone(&style), transform.view().clone(), MapMode::Continuous)
+        };
+        renderer.frame(&Arc::new(params));
+        pool.run_all();
+    }
+
+    let query = crate::query::RenderedQueryOptions { layer_ids: Some(vec!["zoom-hit".to_owned()]), filter: None };
+    let hits = renderer
+        .renderer
+        .query_rendered_features(
+            &[crate::geo::ScreenCoordinate::new(0.0, 0.0), crate::geo::ScreenCoordinate::new(64.0, 64.0)],
+            &query,
+        )
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    let p = probe.lock();
+    assert_eq!(p.layout_size, Some(10.0), "layout property in hit() must evaluate at tile overscaled_z (0)");
+    assert_eq!(p.paint_size, Some(15.0), "paint property in hit() must evaluate at camera zoom (0.5)");
+}

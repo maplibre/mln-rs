@@ -39,10 +39,15 @@ const PERSPECTIVE_RATIO_CUTOFF: f32 = 0.6;
 
 type CollisionBoundaries = [f32; 4];
 
+/// Cross-tile deduplication identity: `(layer_hash, world_wrap, cross_tile_key)`.
+/// Scoping by `world_wrap` deduplicates overlapping tiles within the same world
+/// copy without suppressing separate visible world copies on a flat map.
+type CrossTileId = (u64, i16, u64);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum ItemKey {
     BucketItem(u32, u32),
-    CrossTile(u64, u64),
+    CrossTile(CrossTileId),
 }
 
 fn hash_layer_id(id: &str) -> u64 {
@@ -51,9 +56,9 @@ fn hash_layer_id(id: &str) -> u64 {
     hasher.finish()
 }
 
-fn item_key(layer_hash: u64, bucket_instance_id: u32, item_index: usize, cross_tile_key: u64) -> ItemKey {
+fn item_key(layer_hash: u64, wrap: i16, bucket_instance_id: u32, item_index: usize, cross_tile_key: u64) -> ItemKey {
     if cross_tile_key != 0 {
-        ItemKey::CrossTile(layer_hash, cross_tile_key)
+        ItemKey::CrossTile((layer_hash, wrap, cross_tile_key))
     } else {
         ItemKey::BucketItem(bucket_instance_id, item_index as u32)
     }
@@ -122,7 +127,7 @@ struct RunPlacement {
 struct PlacementRun {
     prev: Option<HashMap<ItemKey, DynamicPlacementState>>,
     next: HashMap<ItemKey, RunPlacement>,
-    cross_tile_winners: HashMap<(u64, u64), (u32, usize)>,
+    cross_tile_winners: HashMap<CrossTileId, (u32, usize)>,
     crossing_handled: HashSet<(u32, usize)>,
 }
 
@@ -134,7 +139,7 @@ pub(crate) struct DynamicPlacement {
     buckets: Vec<PlacedDynamicBucket>,
     placed: Option<Vec<PlacedDynamicBucket>>,
     current: HashMap<ItemKey, DynamicPlacementState>,
-    cross_tile_winners: HashMap<(u64, u64), (u32, usize)>,
+    cross_tile_winners: HashMap<CrossTileId, (u32, usize)>,
     run: PlacementRun,
 }
 
@@ -399,12 +404,13 @@ fn try_place_item(
     evaluated: Option<EvaluatedBox>,
 ) {
     let ItemRef { item_index, sort_index, item } = item_ref;
-    let key = item_key(placed_bucket.layer_hash, placed_bucket.instance_id, item_index, item.cross_tile_key);
+    let wrap = placed_bucket.data.tile.id.wrap;
+    let cross_id = (placed_bucket.layer_hash, wrap, item.cross_tile_key);
+    let key = item_key(placed_bucket.layer_hash, wrap, placed_bucket.instance_id, item_index, item.cross_tile_key);
     let params = &placed_bucket.params;
 
-    // Cross-tile dedup: if another tile or earlier item in the same layer already placed this key, skip.
-    if item.cross_tile_key != 0 && run.cross_tile_winners.contains_key(&(placed_bucket.layer_hash, item.cross_tile_key))
-    {
+    // Cross-tile dedup: if another tile or earlier item in the same layer and world copy already placed this key, skip.
+    if item.cross_tile_key != 0 && run.cross_tile_winners.contains_key(&cross_id) {
         run.next.entry(key).or_insert(RunPlacement { placed: false, offscreen: false });
         return;
     }
@@ -451,8 +457,7 @@ fn try_place_item(
         };
         cx.index.insert(&[Some(ev.shape)], &insert_item, group);
         if item.cross_tile_key != 0 {
-            run.cross_tile_winners
-                .insert((placed_bucket.layer_hash, item.cross_tile_key), (placed_bucket.instance_id, item_index));
+            run.cross_tile_winners.insert(cross_id, (placed_bucket.instance_id, item_index));
         }
         run.next.insert(key, RunPlacement { placed: true, offscreen: cx.index.is_offscreen(&ev.bounds) });
     } else {
@@ -663,9 +668,15 @@ impl ErasedPlacement for DynamicPlacement {
             if placed_bucket.data.tile.hold_for_fade {
                 // Tiles held for fade-out must not insert collision shapes or
                 // claim cross-tile keys ahead of their replacement tiles.
+                let wrap = placed_bucket.data.tile.id.wrap;
                 for (item_index, item) in bucket.collision_items.iter().enumerate() {
-                    let key =
-                        item_key(placed_bucket.layer_hash, placed_bucket.instance_id, item_index, item.cross_tile_key);
+                    let key = item_key(
+                        placed_bucket.layer_hash,
+                        wrap,
+                        placed_bucket.instance_id,
+                        item_index,
+                        item.cross_tile_key,
+                    );
                     self.run.next.entry(key).or_insert(RunPlacement { placed: false, offscreen: false });
                 }
                 continue;
@@ -755,9 +766,8 @@ impl ErasedPlacement for DynamicPlacement {
                 if next_winners.contains_key(&cross_key) {
                     continue;
                 }
-                let still_visible = next_current
-                    .get(&ItemKey::CrossTile(cross_key.0, cross_key.1))
-                    .is_some_and(|state| state.opacity > 0.0);
+                let still_visible =
+                    next_current.get(&ItemKey::CrossTile(cross_key)).is_some_and(|state| state.opacity > 0.0);
                 if still_visible && self.buckets.iter().any(|bucket| bucket.instance_id == prev_owner.0) {
                     next_winners.insert(cross_key, prev_owner);
                 }
@@ -783,12 +793,14 @@ impl ErasedPlacement for DynamicPlacement {
             if needs_init {
                 bucket.placement_states.resize(len, DynamicPlacementState::default());
             }
+            let wrap = placed_bucket.data.tile.id.wrap;
             for (idx, item) in bucket.collision_items.iter().enumerate() {
                 let won_cross_tile = item.cross_tile_key == 0
-                    || self.cross_tile_winners.get(&(placed_bucket.layer_hash, item.cross_tile_key))
+                    || self.cross_tile_winners.get(&(placed_bucket.layer_hash, wrap, item.cross_tile_key))
                         == Some(&(placed_bucket.instance_id, idx));
                 let state = if won_cross_tile {
-                    let key = item_key(placed_bucket.layer_hash, placed_bucket.instance_id, idx, item.cross_tile_key);
+                    let key =
+                        item_key(placed_bucket.layer_hash, wrap, placed_bucket.instance_id, idx, item.cross_tile_key);
                     self.current.get(&key).copied().unwrap_or_default()
                 } else {
                     DynamicPlacementState::default()
@@ -1071,5 +1083,51 @@ mod tests {
         run_round(&mut placement, &mut buckets, &view, &with_blocker, MapMode::Continuous, 1.0);
         assert_eq!(buckets.state(&owner_key, 0), DynamicPlacementState::default());
         assert_eq!(buckets.state(&dup_key, 0), DynamicPlacementState::default());
+    }
+
+    #[test]
+    fn cross_tile_deduplication_is_scoped_to_world_copy() {
+        // Wide viewport at zoom 0 shows multiple world copies (wrap 0 and wrap 1).
+        let mut transform = Transform::new(ConstrainMode::HeightOnly);
+        transform.resize(Size::new(1536, 512)).unwrap();
+        transform.jump_to(&CameraOptions::default());
+        let view = transform.view().clone();
+
+        let layer_hash = hash_layer_id("markers");
+        let params = DynamicPlacementParams { overlap: Overlap::Never, ..Default::default() };
+
+        let make_wrapped = |instance_id: u32, wrap: i16| {
+            let tile_id = OverscaledTileID::new(0, wrap, CanonicalTileID::new(0, 0, 0));
+            placed_bucket(0, layer_hash, instance_id, tile_id, false, &view, params)
+        };
+
+        let (wrap0_a_key, wrap0_a_pb) = make_wrapped(20, 0);
+        let (wrap0_b_key, wrap0_b_pb) = make_wrapped(21, 0);
+        let (wrap1_key, wrap1_pb) = make_wrapped(22, 1);
+
+        let mut wrap0_a = DynamicBucket::default();
+        wrap0_a.collision_items.push(center_item(555));
+        let mut wrap0_b = DynamicBucket::default();
+        wrap0_b.collision_items.push(center_item(555));
+        let mut wrap1 = DynamicBucket::default();
+        wrap1.collision_items.push(center_item(555));
+
+        let mut buckets = TestBuckets(HashMap::from_iter([
+            (wrap0_a_key, Stored::new(wrap0_a)),
+            (wrap0_b_key, Stored::new(wrap0_b)),
+            (wrap1_key, Stored::new(wrap1)),
+        ]));
+        let mut placement = DynamicPlacement::new("test:markers");
+        placement.buckets = vec![wrap0_a_pb, wrap0_b_pb, wrap1_pb];
+
+        let layers = [PlacingLayer { key: 0, position: 0, group: CollisionGroup::ALL }];
+        run_round(&mut placement, &mut buckets, &view, &layers, MapMode::Static, 1.0);
+
+        assert!(buckets.state(&wrap0_a_key, 0).placed, "first tile in wrap 0 must place");
+        assert!(!buckets.state(&wrap0_b_key, 0).placed, "duplicate tile in same wrap 0 must be deduplicated");
+        assert!(
+            buckets.state(&wrap1_key, 0).placed,
+            "separate visible world copy (wrap 1) must not be suppressed by wrap 0's cross_tile_key"
+        );
     }
 }

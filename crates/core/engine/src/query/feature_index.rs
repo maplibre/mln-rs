@@ -86,6 +86,9 @@ pub struct QueryRegion<'a> {
     pub(crate) whole_tile: bool,
     pub view: &'a View,
     pub projector: &'a TileProjector<'a>,
+    /// The tile's overscaled ID (whose `overscaled_z` is the zoom at which its
+    /// layout properties were evaluated).
+    pub tile_id: &'a OverscaledTileID,
     pub pixels_to_tile_units: f32,
     /// Style global state for evaluating `global-state` expressions during hit tests.
     pub global_state: Option<&'a GlobalStateMap>,
