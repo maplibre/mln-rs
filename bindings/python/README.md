@@ -58,5 +58,5 @@ dropping one never blocks.
 
 ```sh
 mise run python:build  # the package, into bindings/python/.venv
-mise run python:test   # pytest
+mise run python:test   # ruff and mypy on the package, then pytest
 ```

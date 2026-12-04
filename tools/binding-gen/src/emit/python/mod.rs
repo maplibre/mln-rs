@@ -57,11 +57,9 @@ pub fn emit(api: &Api) -> Result<Vec<Output>, String> {
             });
         }
     }
-    let init = py::init(&plan);
-    let errors = py::errors();
-    for extension in ["py", "pyi"] {
-        outputs.push(Output { path: package.join(format!("__init__.{extension}")), contents: init.clone() });
-        outputs.push(Output { path: package.join(format!("errors.{extension}")), contents: errors.clone() });
+    for (stub, extension) in [(false, "py"), (true, "pyi")] {
+        outputs.push(Output { path: package.join(format!("__init__.{extension}")), contents: py::init(&plan) });
+        outputs.push(Output { path: package.join(format!("errors.{extension}")), contents: py::errors(stub) });
     }
     outputs.push(Output { path: package.join("py.typed"), contents: String::new() });
     Ok(outputs)

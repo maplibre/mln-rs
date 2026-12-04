@@ -8,10 +8,21 @@
 Each module of the package is one module of mln-rs's binding surface.
 """
 
-from mln import errors, logging, map, registry, render_target, runtime, style, style_expression
+from collections.abc import Mapping, Sequence
 
-type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
-"""A JSON value, as :func:`json.loads` reads it."""
+from mln import (
+    errors,
+    logging,
+    map,
+    registry,
+    render_target,
+    runtime,
+    style,
+    style_expression,
+)
+
+type Json = None | bool | int | float | str | Sequence[Json] | Mapping[str, Json]
+"""A JSON value, as :func:`json.dumps` writes it and :func:`json.loads` reads it."""
 
 __all__ = [
     "Json",
@@ -29,51 +40,41 @@ __all__ = [
 
 """The exceptions that the library's calls raise."""
 
-
 class Error(Exception):
-    """A call of the library failed: an instance of a subclass for each kind of failure.
+    """A call of the library failed: an instance of a subclass for each kind of
+    failure.
     """
-
 
 class InvalidArgumentError(Error):
     """An argument is invalid, such as malformed JSON or a value out of range."""
-
 
 class InvalidStateError(Error):
     """The call doesn't fit the current state, such as adding a layer to a style that
     hasn't loaded.
     """
 
-
 class UnsupportedError(Error):
     """The platform, the build or the render target lacks the feature."""
-
 
 class FailedError(Error):
     """The library or the platform hit an error, such as a malformed tile or a failed
     graphics driver call.
     """
 
-
 class CancelledError(Error):
     """The work stopped before it finished, such as when its owner went away."""
-
 
 class BusyError(Error):
     """Another call is still using the same object."""
 
-
 class TargetLostError(Error):
     """The render target can't be drawn to anymore."""
-
 
 class NotFoundError(Error):
     """Nothing has the given ID."""
 
-
 class AlreadyExistsError(Error):
     """Something already has the given ID."""
-
 
 __all__ = [
     "Error",
@@ -106,7 +107,6 @@ __all__ = [
     "set_callback",
 ]
 
-
 class LogSeverity(enum.IntEnum):
     """The severity of a log message."""
 
@@ -114,19 +114,17 @@ class LogSeverity(enum.IntEnum):
     WARNING = 2
     ERROR = 3
 
-
 class LogSeverities(enum.IntFlag):
     """A set of log severities."""
 
-    INFO = 1 << 1
-    WARNING = 1 << 2
-    ERROR = 1 << 3
-    DEFAULT = INFO | WARNING
+    INFO = 2
+    WARNING = 4
+    ERROR = 8
+    DEFAULT = 6
     """The severities logged on a background thread until
     :func:`~mln.logging.set_async_severity_mask` changes them.
     """
-    ALL = INFO | WARNING | ERROR
-
+    ALL = 14
 
 class LogEvent(enum.IntEnum):
     """The part of the library that logged a message."""
@@ -146,7 +144,6 @@ class LogEvent(enum.IntEnum):
     GLYPH = 15
     TIMING = 16
 
-
 @dataclass(frozen=True, slots=True)
 class LogMessage:
     """Receives a log message."""
@@ -156,7 +153,6 @@ class LogMessage:
     code: int
     message: str
 
-
 def set_callback(*, platform_severities: LogSeverities) -> AsyncIterator[LogMessage]:
     """Sends the log messages of every runtime in the process to a callback.
 
@@ -164,18 +160,16 @@ def set_callback(*, platform_severities: LogSeverities) -> AsyncIterator[LogMess
 
     Returns an async iterator of the callback's calls, as
     :class:`~mln.logging.LogMessage` items, which ends once the library drops the
-    callback, as when another call replaces it. At most 1024 items wait, and a full
-    iterator drops the oldest.
+    callback, as when another call replaces it. At most 1024 items wait, and a
+    full iterator drops the oldest.
 
-    :param platform_severities: The severities that also go to the platform's log, as
-        they do without a callback. 0 sends none. A message of these severities goes
-        to the platform's log even when the handler's queue can't accept it.
+    :param platform_severities: The severities that also go to the platform's log,
+        as they do without a callback. 0 sends none. A message of these severities
+        goes to the platform's log even when the handler's queue can't accept it.
     """
-
 
 def clear_callback() -> None:
     """Sends log messages to the platform's log again, instead of a callback."""
-
 
 def set_async_severity_mask(mask: LogSeverities) -> None:
     """Selects the severities that the library logs on a background thread.
@@ -195,14 +189,12 @@ __all__ = [
     "LogicalSize",
 ]
 
-
 @dataclass(frozen=True, slots=True)
 class LogicalSize:
     """A size in logical pixels, which the map's scale factor turns into pixels."""
 
     width: int
     height: int
-
 
 @dataclass(frozen=True, slots=True)
 class LatLng:
@@ -213,7 +205,8 @@ class LatLng:
 
 # ---- mln.registry ----
 
-"""Build registries of layer types, source types, and expression functions for runtimes.
+"""Build registries of layer types, source types, and expression functions for
+runtimes.
 """
 
 from typing import final
@@ -221,7 +214,6 @@ from typing import final
 __all__ = [
     "Registry",
 ]
-
 
 @final
 class Registry:
@@ -231,8 +223,8 @@ class Registry:
 
 # ---- mln.render_target ----
 
-"""The targets that render sessions render into, and the options, capabilities, graphics
-contexts, and GPU synchronization that they share.
+"""The targets that render sessions render into, and the options, capabilities,
+graphics contexts, and GPU synchronization that they share.
 """
 
 import enum
@@ -277,10 +269,8 @@ __all__ = [
     "XlibWindowTarget",
 ]
 
-
 VulkanNonDispatchableHandle = NewType("VulkanNonDispatchableHandle", int)
 """A Vulkan non-dispatchable handle, such as a ``VkImage``, as an integer."""
-
 
 class GpuExportKind(enum.IntEnum):
     """A way to share a texture's memory with another API or process."""
@@ -298,21 +288,19 @@ class GpuExportKind(enum.IntEnum):
     OPAQUE_FD = 5
     """A Vulkan or OpenGL opaque memory file descriptor."""
 
-
 class GpuExportKinds(enum.IntFlag):
     """A set of ways to share a texture's memory."""
 
-    IO_SURFACE = 1 << 0
+    IO_SURFACE = 1
     """An ``IOSurfaceRef``."""
-    DMA_BUF = 1 << 1
+    DMA_BUF = 2
     """A Linux dmabuf, as file descriptors with a DRM format and modifier."""
-    ANDROID_HARDWARE_BUFFER = 1 << 2
+    ANDROID_HARDWARE_BUFFER = 4
     """An ``AHardwareBuffer*``."""
-    DXGI_SHARED_HANDLE = 1 << 3
+    DXGI_SHARED_HANDLE = 8
     """A DXGI shared texture's NT handle."""
-    OPAQUE_FD = 1 << 4
+    OPAQUE_FD = 16
     """A Vulkan or OpenGL opaque memory file descriptor."""
-
 
 type RenderTarget = (
     OffscreenTarget
@@ -337,56 +325,57 @@ type RenderTarget = (
 """What a render session renders into: one kind of target, and its descriptor.
 
 Every target has a size in logical pixels, which sets the map's size. The session
-renders it at the map's scale factor. A borrowed or exported ring hands each frame to
-you: acquire it from the session, and release it with your GPU's synchronization once
-you have read it.
+renders it at the map's scale factor. A borrowed or exported ring hands each frame
+to you: acquire it from the session, and release it with your GPU's
+synchronization once you have read it.
 
-The session uses the objects that the descriptor names until a replacement or release
-of the target completes, a detach or release of the session completes, or an abandon
-of it returns, except as a kind's descriptor says. A window target presents without
-waiting for the display, so demand at most one frame per display refresh.
+The session uses the objects that the descriptor names until a replacement or
+release of the target completes, a detach or release of the session completes, or
+an abandon of it returns, except as a kind's descriptor says. A window target
+presents without waiting for the display, so demand at most one frame per display
+refresh.
 
 - :class:`OffscreenTarget`: An image that the session allocates, and that you read
   back.
 - :class:`MetalLayerTarget`: A ``CAMetalLayer``. Only on iOS, macOS, tvOS and
   visionOS.
 - :class:`Win32WindowTarget`: A Win32 window. Only on Windows.
-- :class:`XlibWindowTarget`: An X11 window, through Xlib. Only on FreeBSD and Linux.
+- :class:`XlibWindowTarget`: An X11 window, through Xlib. Only on FreeBSD and
+  Linux.
 - :class:`WaylandSurfaceTarget`: A Wayland surface. Only on FreeBSD and Linux.
 - :class:`AndroidWindowTarget`: An Android ``ANativeWindow``. Only on Android.
-- :class:`OhosWindowTarget`: An OpenHarmony ``OHNativeWindow``. Only on OpenHarmony.
+- :class:`OhosWindowTarget`: An OpenHarmony ``OHNativeWindow``. Only on
+  OpenHarmony.
 - :class:`VulkanSurfaceTarget`: A ``VkSurfaceKHR`` on the instance of a Vulkan
   device. Only on Android, FreeBSD, Linux, macOS, OpenHarmony and Windows.
-- :class:`OpenGlSurfaceTarget`: An ``EGLSurface`` or ``HDC`` for the context that an
-  OpenGL device wraps.
-- :class:`MetalBorrowedTexturesTarget`: A ring of your Metal textures. Only on iOS,
-  macOS, tvOS and visionOS.
+- :class:`OpenGlSurfaceTarget`: An ``EGLSurface`` or ``HDC`` for the context that
+  an OpenGL device wraps.
+- :class:`MetalBorrowedTexturesTarget`: A ring of your Metal textures. Only on
+  iOS, macOS, tvOS and visionOS.
 - :class:`VulkanBorrowedTexturesTarget`: A ring of your Vulkan images. Only on
   Android, FreeBSD, Linux, macOS, OpenHarmony and Windows.
 - :class:`OpenGlBorrowedTexturesTarget`: A ring of your OpenGL textures.
-- :class:`WebGpuBorrowedTexturesTarget`: A ring of your WebGPU textures. Only on the
-  web.
+- :class:`WebGpuBorrowedTexturesTarget`: A ring of your WebGPU textures. Only on
+  the web.
 - :class:`ExportedRingTarget`: A ring of textures that the session allocates and
   shares with you.
-- :class:`WebCanvasTarget`: A canvas to present to, with the device's backend. Only
-  on the web.
+- :class:`WebCanvasTarget`: A canvas to present to, with the device's backend.
+  Only on the web.
 - :class:`D3d12BorrowedTexturesTarget`: A ring of your D3D12 textures. Only on
   Windows.
 - :class:`D3d12CompositionTarget`: A DirectComposition visual or XAML
   ``SwapChainPanel`` that shows a D3D12 swap chain. Only on Windows.
-- :class:`WebGlBorrowedTexturesTarget`: A ring of your WebGL2 textures. Only on the
-  web.
+- :class:`WebGlBorrowedTexturesTarget`: A ring of your WebGL2 textures. Only on
+  the web.
 """
-
 
 @dataclass(frozen=True, slots=True)
 class OffscreenTarget:
-    """An image that the session allocates and renders at the map's scale factor, which
-    you read back from the session.
+    """An image that the session allocates and renders at the map's scale factor,
+    which you read back from the session.
     """
 
     logical_size: LogicalSize
-
 
 @dataclass(frozen=True, slots=True)
 class MetalLayerTarget:
@@ -399,20 +388,18 @@ class MetalLayerTarget:
     layer: int
     """Your ``CAMetalLayer*``."""
 
-
 @dataclass(frozen=True, slots=True)
 class Win32WindowTarget:
     """A Win32 window to present to.
 
-    On an OpenGL device, the session sets the window's pixel format, so don't set one
-    yourself. While the window is minimized, frame demands finish without a frame, as
-    the target isn't ready.
+    On an OpenGL device, the session sets the window's pixel format, so don't set
+    one yourself. While the window is minimized, frame demands finish without a
+    frame, as the target isn't ready.
     """
 
     logical_size: LogicalSize
     window: int
     """Your ``HWND``."""
-
 
 @dataclass(frozen=True, slots=True)
 class XlibWindowTarget:
@@ -426,7 +413,6 @@ class XlibWindowTarget:
     """Your ``Display*``."""
     window: int
     """Your ``Window``, on ``display``."""
-
 
 @dataclass(frozen=True, slots=True)
 class WaylandSurfaceTarget:
@@ -442,38 +428,35 @@ class WaylandSurfaceTarget:
     surface: int
     """Your ``wl_surface*``, on ``display``."""
 
-
 @dataclass(frozen=True, slots=True)
 class AndroidWindowTarget:
     """An Android window to present to.
 
-    The session takes its own reference to the window, so you can release yours once
-    the call returns. When the platform destroys the window, such as in
+    The session takes its own reference to the window, so you can release yours
+    once the call returns. When the platform destroys the window, such as in
     ``SurfaceHolder.Callback.surfaceDestroyed``, release the session's target, or
-    give the session another window, without waiting for that to complete. A frame to
-    the destroyed window finishes as not ready, or as rendered if the window went
-    away while the frame was presenting.
+    give the session another window, without waiting for that to complete. A frame
+    to the destroyed window finishes as not ready, or as rendered if the window
+    went away while the frame was presenting.
     """
 
     logical_size: LogicalSize
     window: int
     """Your ``ANativeWindow*``."""
 
-
 @dataclass(frozen=True, slots=True)
 class OhosWindowTarget:
     """An OpenHarmony window to present to.
 
-    The session takes its own reference to the window, so you can release yours once
-    the call returns. When the platform destroys the window, such as in an
-    ``XComponent``'s ``onSurfaceDestroyed`` callback, release the target or give the
-    session another window without waiting, as for an Android window.
+    The session takes its own reference to the window, so you can release yours
+    once the call returns. When the platform destroys the window, such as in an
+    ``XComponent``'s ``onSurfaceDestroyed`` callback, release the target or give
+    the session another window without waiting, as for an Android window.
     """
 
     logical_size: LogicalSize
     window: int
     """Your ``OHNativeWindow*``."""
-
 
 @dataclass(frozen=True, slots=True)
 class WebCanvasTarget:
@@ -481,15 +464,16 @@ class WebCanvasTarget:
 
     The session makes the canvas's "webgpu" or "webgl2" context with the device's
     backend, and sets the canvas's size to ``logical_size`` at the map's scale
-    factor. Attached without a device, it renders with the build's backend: a WebGPU
-    build asks the browser for a device, and attaches once it has one. For an OpenGL
-    device that wraps your WebGL2 context, the canvas must be the context's own.
+    factor. Attached without a device, it renders with the build's backend: a
+    WebGPU build asks the browser for a device, and attaches once it has one. For
+    an OpenGL device that wraps your WebGL2 context, the canvas must be the
+    context's own.
 
-    When the browser loses a WebGPU session's device, the session fails as its target
-    is lost, and once you release it, you can attach a new session to the canvas.
-    After Chromium's GPU process restarts, though, an ``OffscreenCanvas`` in a Web
-    Worker shows no new frames, and the worker gets no more animation frames: the
-    page has to load again.
+    When the browser loses a WebGPU session's device, the session fails as its
+    target is lost, and once you release it, you can attach a new session to the
+    canvas. After Chromium's GPU process restarts, though, an ``OffscreenCanvas``
+    in a Web Worker shows no new frames, and the worker gets no more animation
+    frames: the page has to load again.
     """
 
     logical_size: LogicalSize
@@ -500,25 +484,23 @@ class WebCanvasTarget:
     page's thread.
     """
     format: str | None
-    """For a WebGPU device, the ``GPUTextureFormat`` to configure the canvas with, such
-    as ``bgra8unorm``. Without one, the canvas takes the format that the device's
-    adapter prefers.
+    """For a WebGPU device, the ``GPUTextureFormat`` to configure the canvas with,
+    such as ``bgra8unorm``. Without one, the canvas takes the format that the
+    device's adapter prefers.
     """
-
 
 @dataclass(frozen=True, slots=True)
 class VulkanSurfaceTarget:
     """Your Vulkan surface to present to.
 
-    Make it with the instance of the Vulkan device that you attach on. The device's
-    queue family must support presenting to the surface. The session creates the
-    swapchain, and destroys it but not the surface.
+    Make it with the instance of the Vulkan device that you attach on. The
+    device's queue family must support presenting to the surface. The session
+    creates the swapchain, and destroys it but not the surface.
     """
 
     logical_size: LogicalSize
     surface: VulkanNonDispatchableHandle
     """Your ``VkSurfaceKHR``."""
-
 
 @dataclass(frozen=True, slots=True)
 class OpenGlSurfaceTarget:
@@ -535,7 +517,6 @@ class OpenGlSurfaceTarget:
     with the context's pixel format.
     """
 
-
 @dataclass(frozen=True, slots=True)
 class MetalBorrowedTexture:
     """A Metal texture of a borrowed ring."""
@@ -543,25 +524,24 @@ class MetalBorrowedTexture:
     texture: int
     """Your ``MTLTexture``."""
 
-
 @dataclass(frozen=True, slots=True)
 class MetalBorrowedTexturesTarget:
-    """A ring of your Metal textures to render into, on the Metal device that you attach
-    on.
+    """A ring of your Metal textures to render into, on the Metal device that you
+    attach on.
 
     ``physical_width`` and ``physical_height`` give the textures' size in pixels,
-    which is usually ``logical_size`` times the map's scale factor. The textures must
-    all have that size, the device's ``MTLDevice``, one pixel format, one sample, and
-    ``MTLTextureUsageRenderTarget``. The ring holds up to
+    which is usually ``logical_size`` times the map's scale factor. The textures
+    must all have that size, the device's ``MTLDevice``, one pixel format, one
+    sample, and ``MTLTextureUsageRenderTarget``. The ring holds up to
     :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH` distinct textures.
 
-    Give the ring ``depth_textures`` to draw into each frame depth-tested against the
-    map, as a frame's projection says: one for each of ``textures``, at the same
-    index, or none. Each frame clears the one at its slot, renders the map's depth
-    and stencil into it, and stores them. They must have the size of ``textures``,
-    one of the depth and stencil pixel formats that the device's capabilities report,
-    one sample, ``MTLTextureUsageRenderTarget``, and a storage mode other than
-    ``MTLStorageModeMemoryless``.
+    Give the ring ``depth_textures`` to draw into each frame depth-tested against
+    the map, as a frame's projection says: one for each of ``textures``, at the
+    same index, or none. Each frame clears the one at its slot, renders the map's
+    depth and stencil into it, and stores them. They must have the size of
+    ``textures``, one of the depth and stencil pixel formats that the device's
+    capabilities report, one sample, ``MTLTextureUsageRenderTarget``, and a
+    storage mode other than ``MTLStorageModeMemoryless``.
     """
 
     logical_size: LogicalSize
@@ -569,7 +549,6 @@ class MetalBorrowedTexturesTarget:
     physical_height: int
     textures: Sequence[MetalBorrowedTexture]
     depth_textures: Sequence[MetalBorrowedTexture]
-
 
 @dataclass(frozen=True, slots=True)
 class VulkanBorrowedTexture:
@@ -579,7 +558,6 @@ class VulkanBorrowedTexture:
     """Your ``VkImage``."""
     image_view: VulkanNonDispatchableHandle
     """A 2D ``VkImageView`` of ``image`` with one mip level and one layer."""
-
 
 class VulkanImageOwner(enum.IntEnum):
     """The queue family that a borrowed image goes to after each frame.
@@ -596,26 +574,25 @@ class VulkanImageOwner(enum.IntEnum):
     FOREIGN = 2
     """Each frame releases the image to ``VK_QUEUE_FAMILY_FOREIGN_EXT``."""
 
-
 @dataclass(frozen=True, slots=True)
 class VulkanBorrowedTexturesTarget:
-    """A ring of your Vulkan images to render into, on the Vulkan device that you attach
-    on.
+    """A ring of your Vulkan images to render into, on the Vulkan device that you
+    attach on.
 
-    ``physical_width`` and ``physical_height`` give the images' size in pixels, which
-    is usually ``logical_size`` times the map's scale factor. Each image must have
-    that size, ``format``, and ``VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT``, and belong to
-    the device's ``VkDevice``. The ring holds up to
+    ``physical_width`` and ``physical_height`` give the images' size in pixels,
+    which is usually ``logical_size`` times the map's scale factor. Each image
+    must have that size, ``format``, and ``VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT``,
+    and belong to the device's ``VkDevice``. The ring holds up to
     :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH` distinct images.
 
-    Give the ring ``depth_textures`` to draw into each frame depth-tested against the
-    map, as a frame's projection says: one for each of ``textures``, at the same
-    index, or none. Each frame clears the one at its slot, renders the map's depth
-    and stencil into it, stores them, and leaves it in ``depth_final_layout``, with
-    ``owner`` as for the color image. They must have the size of ``textures``,
-    ``depth_format``, one sample, and
-    ``VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT``, and their views both the depth
-    and the stencil aspect.
+    Give the ring ``depth_textures`` to draw into each frame depth-tested against
+    the map, as a frame's projection says: one for each of ``textures``, at the
+    same index, or none. Each frame clears the one at its slot, renders the map's
+    depth and stencil into it, stores them, and leaves it in
+    ``depth_final_layout``, with ``owner`` as for the color image. They must have
+    the size of ``textures``, ``depth_format``, one sample, and
+    ``VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT``, and their views both the
+    depth and the stencil aspect.
     """
 
     logical_size: LogicalSize
@@ -635,7 +612,6 @@ class VulkanBorrowedTexturesTarget:
     depth_final_layout: int
     """The ``VkImageLayout`` that each frame leaves its depth image in."""
 
-
 @dataclass(frozen=True, slots=True)
 class OpenGlBorrowedTexture:
     """An OpenGL texture of a borrowed ring."""
@@ -643,23 +619,23 @@ class OpenGlBorrowedTexture:
     texture: int
     """Your texture name."""
 
-
 @dataclass(frozen=True, slots=True)
 class OpenGlBorrowedTexturesTarget:
     """A ring of your OpenGL textures to render into, on an OpenGL device that wraps
     your context.
 
     ``physical_width`` and ``physical_height`` give the textures' size in pixels,
-    which is usually ``logical_size`` times the map's scale factor. Each texture must
-    be in your context's share group, with RGBA8 storage of that size. The ring holds
-    up to :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH` distinct textures.
+    which is usually ``logical_size`` times the map's scale factor. Each texture
+    must be in your context's share group, with RGBA8 storage of that size. The
+    ring holds up to :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH` distinct
+    textures.
 
-    Give the ring ``depth_textures`` to draw into each frame depth-tested against the
-    map, as a frame's projection says: one for each of ``textures``, at the same
-    index, or none. Each frame clears the one at its slot, and renders the map's
-    depth and stencil into it. They must be ``GL_TEXTURE_2D`` textures in the share
-    group, with storage of the size of ``textures`` in one of the depth and stencil
-    formats that the device's capabilities report.
+    Give the ring ``depth_textures`` to draw into each frame depth-tested against
+    the map, as a frame's projection says: one for each of ``textures``, at the
+    same index, or none. Each frame clears the one at its slot, and renders the
+    map's depth and stencil into it. They must be ``GL_TEXTURE_2D`` textures in
+    the share group, with storage of the size of ``textures`` in one of the depth
+    and stencil formats that the device's capabilities report.
     """
 
     logical_size: LogicalSize
@@ -670,7 +646,6 @@ class OpenGlBorrowedTexturesTarget:
     """The textures' target. It must be ``GL_TEXTURE_2D``."""
     depth_textures: Sequence[OpenGlBorrowedTexture]
 
-
 @dataclass(frozen=True, slots=True)
 class WebGlBorrowedTexture:
     """A WebGL2 texture of a borrowed ring."""
@@ -678,24 +653,23 @@ class WebGlBorrowedTexture:
     texture: int
     """Your ``WebGLTexture``."""
 
-
 @dataclass(frozen=True, slots=True)
 class WebGlBorrowedTexturesTarget:
     """A ring of your WebGL2 textures to render into, on an OpenGL device that wraps
     your ``WebGL2RenderingContext``.
 
     ``physical_width`` and ``physical_height`` give the textures' size in pixels,
-    which is usually ``logical_size`` times the map's scale factor. Each texture must
-    be a ``GL_TEXTURE_2D`` texture of your context with ``RGBA8`` storage of that
-    size. The ring holds up to :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH`
-    distinct textures.
+    which is usually ``logical_size`` times the map's scale factor. Each texture
+    must be a ``GL_TEXTURE_2D`` texture of your context with ``RGBA8`` storage of
+    that size. The ring holds up to
+    :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH` distinct textures.
 
-    Give the ring ``depth_textures`` to draw into each frame depth-tested against the
-    map, as a frame's projection says: one for each of ``textures``, at the same
-    index, or none. Each frame clears the one at its slot, and renders the map's
-    depth and stencil into it. They must be distinct ``GL_TEXTURE_2D`` textures of
-    your context, with storage of the size of ``textures`` in one of the depth and
-    stencil formats that the device's capabilities report.
+    Give the ring ``depth_textures`` to draw into each frame depth-tested against
+    the map, as a frame's projection says: one for each of ``textures``, at the
+    same index, or none. Each frame clears the one at its slot, and renders the
+    map's depth and stencil into it. They must be distinct ``GL_TEXTURE_2D``
+    textures of your context, with storage of the size of ``textures`` in one of
+    the depth and stencil formats that the device's capabilities report.
     """
 
     logical_size: LogicalSize
@@ -704,7 +678,6 @@ class WebGlBorrowedTexturesTarget:
     textures: Sequence[WebGlBorrowedTexture]
     depth_textures: Sequence[WebGlBorrowedTexture]
 
-
 @dataclass(frozen=True, slots=True)
 class WebGpuBorrowedTexture:
     """A WebGPU texture of a borrowed ring."""
@@ -712,27 +685,26 @@ class WebGpuBorrowedTexture:
     texture: int
     """Your ``GPUTexture``."""
 
-
 @dataclass(frozen=True, slots=True)
 class WebGpuBorrowedTexturesTarget:
     """A ring of your WebGPU textures to render into, on a WebGPU device that wraps
     yours.
 
     ``physical_width`` and ``physical_height`` give the textures' size in pixels,
-    which is usually ``logical_size`` times the map's scale factor. Each texture must
-    be 2D with that size, ``format``, one layer, one mip level, one sample, and
-    ``GPUTextureUsage.RENDER_ATTACHMENT``. The ring holds up to
+    which is usually ``logical_size`` times the map's scale factor. Each texture
+    must be 2D with that size, ``format``, one layer, one mip level, one sample,
+    and ``GPUTextureUsage.RENDER_ATTACHMENT``. The ring holds up to
     :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH` distinct textures.
 
-    Give the ring ``depth_textures`` to draw into each frame depth-tested against the
-    map, as a frame's projection says: one for each of ``textures``, at the same
-    index, or none. Each frame clears the one at its slot, renders the map's depth
-    and stencil into it, and stores them. They must be 2D with the size of
+    Give the ring ``depth_textures`` to draw into each frame depth-tested against
+    the map, as a frame's projection says: one for each of ``textures``, at the
+    same index, or none. Each frame clears the one at its slot, renders the map's
+    depth and stencil into it, and stores them. They must be 2D with the size of
     ``textures``, ``depth_format``, one layer, one mip level, one sample, and
     ``GPUTextureUsage.RENDER_ATTACHMENT``.
 
-    The ring renders on a device that wraps your ``GPUDevice``, which no build makes
-    yet: an attach with the ring fails as unsupported.
+    The ring renders on a device that wraps your ``GPUDevice``, which no build
+    makes yet: an attach with the ring fails as unsupported.
     """
 
     logical_size: LogicalSize
@@ -747,7 +719,6 @@ class WebGpuBorrowedTexturesTarget:
     that the device's capabilities report.
     """
 
-
 @dataclass(frozen=True, slots=True)
 class D3d12BorrowedTexture:
     """A D3D12 texture of a borrowed ring."""
@@ -755,30 +726,29 @@ class D3d12BorrowedTexture:
     resource: int
     """Your ``ID3D12Resource``."""
 
-
 @dataclass(frozen=True, slots=True)
 class D3d12BorrowedTexturesTarget:
-    """A ring of your D3D12 textures to render into, on the D3D12 device that you attach
-    on.
+    """A ring of your D3D12 textures to render into, on the D3D12 device that you
+    attach on.
 
     ``physical_width`` and ``physical_height`` give the textures' size in pixels,
-    which is usually ``logical_size`` times the map's scale factor. Each texture must
-    be a 2D resource of the device with that size, one mip level, one array slice,
-    one sample, ``D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET``, and one typed color
-    format that the device renders into, such as ``DXGI_FORMAT_R8G8B8A8_UNORM`` or
-    ``DXGI_FORMAT_B8G8R8A8_UNORM``. The ring holds up to
-    :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH` distinct textures, and
-    references each.
+    which is usually ``logical_size`` times the map's scale factor. Each texture
+    must be a 2D resource of the device with that size, one mip level, one array
+    slice, one sample, ``D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET``, and one typed
+    color format that the device renders into, such as
+    ``DXGI_FORMAT_R8G8B8A8_UNORM`` or ``DXGI_FORMAT_B8G8R8A8_UNORM``. The ring
+    holds up to :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH` distinct
+    textures, and references each.
 
     Each texture is in ``state`` when the session has it, and each frame leaves it
     there.
 
-    Give the ring ``depth_textures`` to draw into each frame depth-tested against the
-    map, as a frame's projection says: one for each of ``textures``, at the same
-    index, or none. Each frame clears the one at its slot, renders the map's depth
-    and stencil into it, stores them, and leaves it in ``depth_state``. They must
-    have the size of ``textures``, one of the depth and stencil formats that the
-    device's capabilities report (``DXGI_FORMAT_D24_UNORM_S8_UINT`` or
+    Give the ring ``depth_textures`` to draw into each frame depth-tested against
+    the map, as a frame's projection says: one for each of ``textures``, at the
+    same index, or none. Each frame clears the one at its slot, renders the map's
+    depth and stencil into it, stores them, and leaves it in ``depth_state``. They
+    must have the size of ``textures``, one of the depth and stencil formats that
+    the device's capabilities report (``DXGI_FORMAT_D24_UNORM_S8_UINT`` or
     ``DXGI_FORMAT_D32_FLOAT_S8X24_UINT``), one sample, and
     ``D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL``.
     """
@@ -793,7 +763,6 @@ class D3d12BorrowedTexturesTarget:
     depth_state: int
     """The depth textures' ``D3D12_RESOURCE_STATES``."""
 
-
 class D3d12CompositionKind(enum.IntEnum):
     """What shows a D3D12 composition swap chain."""
 
@@ -804,28 +773,27 @@ class D3d12CompositionKind(enum.IntEnum):
     swap chain the session sets.
     """
 
-
 @dataclass(frozen=True, slots=True)
 class D3d12CompositionTarget:
     """A composition swap chain to present to, which your DirectComposition visual or
     XAML ``SwapChainPanel`` shows.
 
-    The session renders on D3D12: on the D3D12 device that you attach on, or on one
-    that it makes without a device. It makes a flip-model swap chain for composition
-    of ``logical_size`` at the map's scale factor, with premultiplied alpha, and sets
-    it as the visual's content or the panel's swap chain. Commit your
-    DirectComposition device once the attach completes. A panel takes its swap chain
-    only on its UI thread: attach it there, with the session driven from the caller's
-    graphics thread, and service the session there. Scale the visual or the panel to
-    show the swap chain at the display's scale. The session references ``object``
-    until a replacement or release of the target completes, or the session ends.
+    The session renders on D3D12: on the D3D12 device that you attach on, or on
+    one that it makes without a device. It makes a flip-model swap chain for
+    composition of ``logical_size`` at the map's scale factor, with premultiplied
+    alpha, and sets it as the visual's content or the panel's swap chain. Commit
+    your DirectComposition device once the attach completes. A panel takes its
+    swap chain only on its UI thread: attach it there, with the session driven
+    from the caller's graphics thread, and service the session there. Scale the
+    visual or the panel to show the swap chain at the display's scale. The session
+    references ``object`` until a replacement or release of the target completes,
+    or the session ends.
     """
 
     logical_size: LogicalSize
     kind: D3d12CompositionKind
     object: int
     """Your ``IDCompositionVisual*`` or ``ISwapChainPanelNative*``."""
-
 
 @dataclass(frozen=True, slots=True)
 class DmaBufFormat:
@@ -836,11 +804,10 @@ class DmaBufFormat:
     modifier: int
     """A DRM format modifier, such as ``DRM_FORMAT_MOD_LINEAR``."""
 
-
 @dataclass(frozen=True, slots=True)
 class ExportedRingTarget:
-    """A ring of textures that the session allocates on its device and shares with you,
-    in one of the ways that you can import.
+    """A ring of textures that the session allocates on its device and shares with
+    you, in one of the ways that you can import.
 
     Each texture has the size in pixels of ``logical_size`` at the map's scale
     factor. A resize of the session gives the ring textures of the new size, and a
@@ -854,17 +821,18 @@ class ExportedRingTarget:
       format ``kCVPixelFormatType_32BGRA``, which Metal names
       ``MTLPixelFormatBGRA8Unorm``. An acquired frame gives its surface.
     - :attr:`~mln.render_target.GpuExportKind.ANDROID_HARDWARE_BUFFER`: hardware
-      buffers of the format ``AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM``, with the usage
-      ``AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT``,
+      buffers of the format ``AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM``, with the
+      usage ``AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT``,
       ``AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE``, and the bits of
       ``android_hardware_buffer_usage``. An acquired frame gives its buffer.
     - :attr:`~mln.render_target.GpuExportKind.DXGI_SHARED_HANDLE`: textures of the
-      format ``DXGI_FORMAT_B8G8R8A8_UNORM`` on the device's GPU, which bind as shader
-      resources and render targets: D3D11 textures on a Vulkan device, and committed
-      D3D12 resources in a shared heap on a D3D12 device, which each frame leaves in
-      ``D3D12_RESOURCE_STATE_COMMON``. Open them on a D3D11 or D3D12 device of the
-      same adapter, which you pick with the device options' adapter LUID. An acquired
-      frame gives its texture, and on a D3D12 device its resource.
+      format ``DXGI_FORMAT_B8G8R8A8_UNORM`` on the device's GPU, which bind as
+      shader resources and render targets: D3D11 textures on a Vulkan device, and
+      committed D3D12 resources in a shared heap on a D3D12 device, which each
+      frame leaves in ``D3D12_RESOURCE_STATE_COMMON``. Open them on a D3D11 or
+      D3D12 device of the same adapter, which you pick with the device options'
+      adapter LUID. An acquired frame gives its texture, and on a D3D12 device its
+      resource.
     - :attr:`~mln.render_target.GpuExportKind.DMA_BUF`: dmabufs of a format and
       modifier from ``dma_buf_formats``. An acquired frame gives its buffer.
     - :attr:`~mln.render_target.GpuExportKind.OPAQUE_FD`: the memory of Vulkan
@@ -873,19 +841,19 @@ class ExportedRingTarget:
       GPU, create the device with the device options' adapter UUID set to your
       context's ``GL_DEVICE_UUID_EXT``. An acquired frame gives its memory.
 
-    A device's capabilities report the kinds that it exports. Attach with the session
-    driven by a core worker. Without a device, the session renders on the first of
-    the platform's backends whose device exports one of ``export_kinds``.
+    A device's capabilities report the kinds that it exports. Attach with the
+    session driven by a core worker. Without a device, the session renders on the
+    first of the platform's backends whose device exports one of ``export_kinds``.
 
-    Each frame hands over finished on the CPU, or with the GPU synchronization that
-    crosses APIs on its platform: a Metal shared event for an IOSurface, a D3D12
-    fence for a DXGI shared texture, and a sync file descriptor for the others, where
-    the device has them. For a reader that waits on neither, such as a Wayland
-    compositor without explicit synchronization or Flutter's ``copyPixelBuffer``,
-    leave them out of the producer sync kinds of the attach options, so that each
-    frame finishes before you acquire it, and release each frame only once the reader
-    is done with its texture. Give the ring 3 textures, so the session can render
-    while you hold two frames.
+    Each frame hands over finished on the CPU, or with the GPU synchronization
+    that crosses APIs on its platform: a Metal shared event for an IOSurface, a
+    D3D12 fence for a DXGI shared texture, and a sync file descriptor for the
+    others, where the device has them. For a reader that waits on neither, such as
+    a Wayland compositor without explicit synchronization or Flutter's
+    ``copyPixelBuffer``, leave them out of the producer sync kinds of the attach
+    options, so that each frame finishes before you acquire it, and release each
+    frame only once the reader is done with its texture. Give the ring 3 textures,
+    so the session can render while you hold two frames.
     """
 
     logical_size: LogicalSize
@@ -896,27 +864,27 @@ class ExportedRingTarget:
     export_kinds: GpuExportKinds
     """The ways of sharing a texture that you can import."""
     dma_buf_formats: Sequence[DmaBufFormat]
-    """The dmabuf formats and modifiers that you import, most preferred first, such as
-    those that ``eglQueryDmaBufModifiersEXT()`` reports. A ring exports dmabufs only
-    of one of them. The library renders only ``DRM_FORMAT_ABGR8888`` and
-    ``DRM_FORMAT_ARGB8888``. A modifier can give a buffer more planes than its format
-    has, such as a plane of compression metadata, and the library takes any such
-    modifier that its GPU can render into and share. The library takes no implicit
-    modifier: it skips ``DRM_FORMAT_MOD_INVALID``, so a list of only that one gets no
-    dmabuf.
+    """The dmabuf formats and modifiers that you import, most preferred first, such
+    as those that ``eglQueryDmaBufModifiersEXT()`` reports. A ring exports dmabufs
+    only of one of them. The library renders only ``DRM_FORMAT_ABGR8888`` and
+    ``DRM_FORMAT_ARGB8888``. A modifier can give a buffer more planes than its
+    format has, such as a plane of compression metadata, and the library takes any
+    such modifier that its GPU can render into and share. The library takes no
+    implicit modifier: it skips ``DRM_FORMAT_MOD_INVALID``, so a list of only that
+    one gets no dmabuf.
     """
     android_hardware_buffer_usage: int
-    """More ``AHARDWAREBUFFER_USAGE_*`` bits that your reads of a hardware buffer need,
-    such as ``AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN``, or zero.
+    """More ``AHARDWAREBUFFER_USAGE_*`` bits that your reads of a hardware buffer
+    need, such as ``AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN``, or zero.
     """
-
 
 TEXTURE_RING_MAX_DEPTH: Final = 8
 """The most textures that a borrowed or exported ring holds."""
 
 # ---- mln.runtime ----
 
-"""Create runtimes, control how they load and cache resources, and receive their events.
+"""Create runtimes, control how they load and cache resources, and receive their
+events.
 """
 
 import enum
@@ -929,7 +897,6 @@ __all__ = [
     "CacheDatabaseOperation",
     "Runtime",
 ]
-
 
 class CacheDatabaseOperation(enum.IntEnum):
     """A maintenance action on a runtime's cache database.
@@ -949,16 +916,16 @@ class CacheDatabaseOperation(enum.IntEnum):
     requires checking it first. Offline regions keep their resources as they are.
     """
     PACK = 3
-    """Compacts the whole database file to free the disk space that it no longer uses.
+    """Compacts the whole database file to free the disk space that it no longer
+    uses.
     """
     RESET = 4
     """Deletes the whole database, offline regions included, and starts an empty one."""
 
-
 @final
 class Runtime:
-    """A runtime: maps, and the resource loading, cache, and offline regions that they
-    share.
+    """A runtime: maps, and the resource loading, cache, and offline regions that
+    they share.
     """
 
     def __init__(
@@ -973,13 +940,14 @@ class Runtime:
         A runtime holds maps and the resource loading, cache, and offline regions
         that they share.
 
-        In a browser, the library runs on the thread that loaded its module and never
-        blocks it: commands, render sessions, completions, wakes and callbacks all
-        run on that thread, in tasks of the library's own after the call that started
-        them returns. Wait for a completion with a callback, or yield to the event
-        loop; a blocking wait can't end. Load the module on a dedicated Web Worker,
-        so that the map's work doesn't delay the page. On the page's thread it works
-        too, but every frame and style parse runs there.
+        In a browser, the library runs on the thread that loaded its module and
+        never blocks it: commands, render sessions, completions, wakes and
+        callbacks all run on that thread, in tasks of the library's own after the
+        call that started them returns. Wait for a completion with a callback, or
+        yield to the event loop; a blocking wait can't end. Load the module on a
+        dedicated Web Worker, so that the map's work doesn't delay the page. On
+        the page's thread it works too, but every frame and style parse runs
+        there.
 
         :param asset_path: The directory that ``asset://`` URLs load from. Without
             one, they load from the working directory, or the app's assets on
@@ -988,11 +956,11 @@ class Runtime:
             ambient cache and offline regions. Its directory must be writable.
             Without one, the cache stays in memory.
         :param registry: A registry of layer types, source types, and expression
-            functions. Without one, the runtime uses the library's default registry
-            (the MapLibre Style Spec built-ins plus bundled layer plugins such as
-            ``org.maplibre.location-puck``).
-        :raises ~mln.errors.InvalidArgumentError: when the cache database file that
-            ``options`` names can't be opened or created.
+            functions. Without one, the runtime uses the library's default
+            registry (the MapLibre Style Spec built-ins plus bundled layer plugins
+            such as ``org.maplibre.location-puck``).
+        :raises ~mln.errors.InvalidArgumentError: when the cache database file
+            that ``options`` names can't be opened or created.
         :raises ~mln.errors.UnsupportedError: in a browser for a cache path: the
             browser caches the runtime's requests.
         """
@@ -1004,8 +972,8 @@ class Runtime:
         """Runs a maintenance action on the runtime's cache database.
 
         :raises ~mln.errors.InvalidStateError: when the runtime was released.
-        :raises ~mln.errors.UnsupportedError: without a cache database: in a browser,
-            or in a build without SQLite.
+        :raises ~mln.errors.UnsupportedError: without a cache database: in a
+            browser, or in a build without SQLite.
         """
 
     async def release(self) -> None:
@@ -1013,8 +981,8 @@ class Runtime:
 
         Release the runtime's maps first.
 
-        :raises ~mln.errors.InvalidStateError: when the runtime has maps that aren't
-            released, or was released.
+        :raises ~mln.errors.InvalidStateError: when the runtime has maps that
+            aren't released, or was released.
         """
 
     def dispose(self) -> None:
@@ -1046,10 +1014,10 @@ __all__ = [
     "CanonicalTileId",
 ]
 
-
 @dataclass(frozen=True, slots=True)
 class CanonicalTileId:
-    """A tile's zoom level ``z``, column ``x``, and row ``y``, with row 0 at the north.
+    """A tile's zoom level ``z``, column ``x``, and row ``y``, with row 0 at the
+    north.
     """
 
     z: int
@@ -1078,7 +1046,6 @@ __all__ = [
     "StyleExpressionTypeKind",
 ]
 
-
 class StyleExpressionTypeKind(enum.IntEnum):
     """The type of a style expression's result, or of the items of an array result."""
 
@@ -1095,7 +1062,6 @@ class StyleExpressionTypeKind(enum.IntEnum):
     VARIABLE_ANCHOR_OFFSET_COLLECTION = 9
     ARRAY = 10
 
-
 @dataclass(frozen=True, slots=True)
 class StyleExpressionType:
     """The type of a style expression's result."""
@@ -1103,12 +1069,11 @@ class StyleExpressionType:
     kind: StyleExpressionTypeKind
     item_kind: StyleExpressionTypeKind
     """The type of each item when ``kind`` is
-    :attr:`~mln.style_expression.StyleExpressionTypeKind.ARRAY`. It can't be an array
-    itself.
+    :attr:`~mln.style_expression.StyleExpressionTypeKind.ARRAY`. It can't be an
+    array itself.
     """
     item_count: int
     """The length of an array, or 0 for any length."""
-
 
 @dataclass(frozen=True, slots=True)
 class StyleExpressionCamera:
@@ -1136,7 +1101,6 @@ class StyleExpressionCamera:
     is_globe: bool
     """True when evaluating in globe projection."""
 
-
 @dataclass(frozen=True, slots=True)
 class StyleExpressionInfo:
     """What a style expression's result depends on."""
@@ -1145,7 +1109,6 @@ class StyleExpressionInfo:
     """True when the result doesn't depend on the feature or its state."""
     is_zoom_constant: bool
     """True when the result doesn't depend on the zoom level."""
-
 
 @final
 class StyleExpression:
@@ -1163,11 +1126,11 @@ class StyleExpression:
         evaluate without a map.
 
         :param expected_type: The type that the result must have.
-        :param registry: The registry whose expression functions are available while
-            parsing. Without one, parsing has the MapLibre Style Spec's built-in
-            functions.
-        :raises ~mln.errors.InvalidArgumentError: when ``expression`` isn't a valid
-            expression, or its result can't have the expected type.
+        :param registry: The registry whose expression functions are available
+            while parsing. Without one, parsing has the MapLibre Style Spec's
+            built-in functions.
+        :raises ~mln.errors.InvalidArgumentError: when ``expression`` isn't a
+            valid expression, or its result can't have the expected type.
         """
 
     def get_info(self) -> StyleExpressionInfo:
@@ -1188,12 +1151,12 @@ class StyleExpression:
         """Evaluates a style expression and writes its result as JSON.
 
         A number in the result that isn't finite becomes null. An sRGB color is
-        ``["rgba", r, g, b, a]``, with red, green, and blue from 0 to 255 and alpha
-        from 0 to 1, and a wide-gamut color is ``["to-color", "color(display-p3
-        …)"]``, each exact only to single precision. Formatted text is a
-        ``["format", …]`` expression, an image is ``{"name": …, "available":
-        …}``, padding is ``[top, right, bottom, left]``, and a variable anchor
-        offset is ``[anchor, [x, y], …]``.
+        ``["rgba", r, g, b, a]``, with red, green, and blue from 0 to 255 and
+        alpha from 0 to 1, and a wide-gamut color is ``["to-color",
+        "color(display-p3 …)"]``, each exact only to single precision. Formatted
+        text is a ``["format", …]`` expression, an image is ``{"name": …,
+        "available": …}``, padding is ``[top, right, bottom, left]``, and a
+        variable anchor offset is ``[anchor, [x, y], …]``.
 
         :param color_ramp_parameter: The value of ``heatmap-density``,
             ``line-progress``, and ``elevation``.
@@ -1206,7 +1169,8 @@ class StyleExpression:
             ``distance`` need it to read the feature's geometry.
         :param available_images: The IDs of the images that ``image`` treats as
             available.
-        :param camera: Camera state read by custom ``CAMERA`` expression functions.
+        :param camera: Camera state read by custom ``CAMERA`` expression
+            functions.
         :raises ~mln.errors.InvalidArgumentError: when the expression fails to
             evaluate, such as when it reads an input that ``inputs`` doesn't set.
         """

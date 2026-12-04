@@ -2,51 +2,41 @@
 
 """The exceptions that the library's calls raise."""
 
-
 class Error(Exception):
-    """A call of the library failed: an instance of a subclass for each kind of failure.
+    """A call of the library failed: an instance of a subclass for each kind of
+    failure.
     """
-
 
 class InvalidArgumentError(Error):
     """An argument is invalid, such as malformed JSON or a value out of range."""
-
 
 class InvalidStateError(Error):
     """The call doesn't fit the current state, such as adding a layer to a style that
     hasn't loaded.
     """
 
-
 class UnsupportedError(Error):
     """The platform, the build or the render target lacks the feature."""
-
 
 class FailedError(Error):
     """The library or the platform hit an error, such as a malformed tile or a failed
     graphics driver call.
     """
 
-
 class CancelledError(Error):
     """The work stopped before it finished, such as when its owner went away."""
-
 
 class BusyError(Error):
     """Another call is still using the same object."""
 
-
 class TargetLostError(Error):
     """The render target can't be drawn to anymore."""
-
 
 class NotFoundError(Error):
     """Nothing has the given ID."""
 
-
 class AlreadyExistsError(Error):
     """Something already has the given ID."""
-
 
 __all__ = [
     "Error",

@@ -5,7 +5,6 @@ import gc
 import threading
 
 import pytest
-
 from mln import errors, registry, runtime, style_expression
 
 
@@ -52,7 +51,9 @@ def test_dropping_an_object_on_any_thread_returns() -> None:
 
 async def test_dropping_an_object_never_waits_for_the_loop() -> None:
     rt = runtime.Runtime()
-    task = asyncio.create_task(rt.run_cache_database_operation(runtime.CacheDatabaseOperation.CLEAR))
+    task = asyncio.create_task(
+        rt.run_cache_database_operation(runtime.CacheDatabaseOperation.CLEAR)
+    )
     del rt
     gc.collect()
     await task

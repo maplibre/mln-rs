@@ -5,10 +5,16 @@
 Each module of the package is one module of mln-rs's binding surface.
 """
 
-from mln import errors, logging, runtime
+from collections.abc import Mapping, Sequence
 
-type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
-"""A JSON value, as :func:`json.loads` reads it."""
+from mln import (
+    errors,
+    logging,
+    runtime,
+)
+
+type Json = None | bool | int | float | str | Sequence[Json] | Mapping[str, Json]
+"""A JSON value, as :func:`json.dumps` writes it and :func:`json.loads` reads it."""
 
 __all__ = [
     "Json",

@@ -17,7 +17,6 @@ __all__ = [
     "reset",
 ]
 
-
 @dataclass(frozen=True, slots=True)
 class RuntimeInfo:
     """What a runtime reports about itself."""
@@ -27,7 +26,6 @@ class RuntimeInfo:
     snapshot: bytes
     """The runtime's cache database, as it is on disk."""
 
-
 class CacheDatabaseOperation(enum.IntEnum):
     """A maintenance action on a runtime's cache database."""
 
@@ -35,11 +33,9 @@ class CacheDatabaseOperation(enum.IntEnum):
     """Deletes the ambient cache."""
     RESET = 4
 
-
 @final
 class Registry:
     """A registry of plugins."""
-
 
 @final
 class Runtime:
@@ -131,16 +127,14 @@ class Runtime:
     ) -> None:
         """Releases the runtime, as :meth:`release` does."""
 
-
 @dataclass(frozen=True, slots=True)
 class RequestRules:
     """The hosts that requests may go to, which decide for a
-    :meth:`RequestFilter <mln.runtime.Runtime.set_request_filter>` where a host's own
-    code can't.
+    :meth:`RequestFilter <mln.runtime.Runtime.set_request_filter>` where a host's
+    own code can't.
     """
 
     allowed_hosts: Sequence[str]
-
 
 def reset() -> None:
     """Resets every runtime, unlike :func:`~mln.logging.reset`; see

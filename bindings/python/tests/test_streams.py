@@ -4,7 +4,6 @@ import asyncio
 from pathlib import Path
 
 import pytest
-
 from mln import errors, logging, runtime
 
 
@@ -19,7 +18,9 @@ async def test_calls_arrive_in_order_as_items(corrupt_cache: Path) -> None:
     await open_cache(corrupt_cache)
     logging.clear_callback()
     received = [message async for message in messages]
-    database = [message for message in received if message.event == logging.LogEvent.DATABASE]
+    database = [
+        message for message in received if message.event == logging.LogEvent.DATABASE
+    ]
     assert [message.severity for message in database] == [
         logging.LogSeverity.ERROR,
         logging.LogSeverity.WARNING,
@@ -41,7 +42,9 @@ async def test_a_waiting_consumer_wakes_for_the_next_item(corrupt_cache: Path) -
 
 async def test_dropping_the_callback_ends_the_iterator() -> None:
     ends = {
-        "replaced": lambda: logging.set_callback(platform_severities=logging.LogSeverities(0)),
+        "replaced": lambda: logging.set_callback(
+            platform_severities=logging.LogSeverities(0)
+        ),
         "cleared": logging.clear_callback,
     }
     for case, end in ends.items():
@@ -64,7 +67,11 @@ async def test_a_cancelled_wait_loses_no_item(corrupt_cache: Path) -> None:
     await open_cache(corrupt_cache)
     logging.clear_callback()
     received = [message async for message in messages]
-    assert [message.severity for message in received if message.event == logging.LogEvent.DATABASE] == [
+    assert [
+        message.severity
+        for message in received
+        if message.event == logging.LogEvent.DATABASE
+    ] == [
         logging.LogSeverity.ERROR,
         logging.LogSeverity.WARNING,
     ]
@@ -84,7 +91,10 @@ async def test_a_full_stream_drops_its_oldest_item(tmp_path: Path) -> None:
     received = [message async for message in messages]
     assert len(received) == 1024
     # The first error went.
-    assert [message.severity for message in received[:2]] == [logging.LogSeverity.WARNING, logging.LogSeverity.ERROR]
+    assert [message.severity for message in received[:2]] == [
+        logging.LogSeverity.WARNING,
+        logging.LogSeverity.ERROR,
+    ]
     assert received[-1].severity == logging.LogSeverity.WARNING
 
 

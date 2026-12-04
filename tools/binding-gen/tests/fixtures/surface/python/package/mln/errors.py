@@ -4,7 +4,8 @@
 
 
 class Error(Exception):
-    """A call of the library failed: an instance of a subclass for each kind of failure.
+    """A call of the library failed: an instance of a subclass for each kind of
+    failure.
     """
 
 

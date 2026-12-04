@@ -12,7 +12,8 @@ EXITS = {
     """,
     "a consumer waiting on a stream": """
         async def wait() -> None:
-            messages = logging.set_callback(platform_severities=logging.LogSeverities(0))
+            none = logging.LogSeverities(0)
+            messages = logging.set_callback(platform_severities=none)
             asyncio.ensure_future(anext(messages))
             await asyncio.sleep(0)
 
@@ -40,9 +41,12 @@ EXITS = {
 
 def test_the_interpreter_exits_with_the_library_live(corrupt_cache: Path) -> None:
     for case, body in EXITS.items():
-        script = "import asyncio\nfrom pathlib import Path\nfrom mln import logging, runtime\n"
+        script = "import asyncio\nfrom pathlib import Path\n"
+        script += "from mln import logging, runtime\n"
         script += f"cache = Path({str(corrupt_cache)!r})\n" + textwrap.dedent(body)
         corrupt_cache.write_bytes(b"not a database" * 100)
-        exited = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
+        exited = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, timeout=60
+        )
         assert exited.returncode == 0, f"{case}: {exited.stderr}"
         assert "Traceback" not in exited.stderr, f"{case}: {exited.stderr}"

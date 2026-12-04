@@ -59,9 +59,14 @@ pub(crate) fn init(plan: &Plan<'_>) -> String {
     let mut modules: Vec<&str> = plan.index.api.modules.iter().map(|module| module.name.as_str()).collect();
     modules.push("errors");
     modules.sort_unstable();
-    let _ = writeln!(out, "from {PACKAGE} import {}\n", modules.join(", "));
-    out.push_str("type Json = None | bool | int | float | str | list[Json] | dict[str, Json]\n");
-    out.push_str("\"\"\"A JSON value, as :func:`json.loads` reads it.\"\"\"\n\n");
+    out.push_str("from collections.abc import Mapping, Sequence\n\n");
+    let _ = writeln!(out, "from {PACKAGE} import (");
+    for module in &modules {
+        let _ = writeln!(out, "    {module},");
+    }
+    out.push_str(")\n\n");
+    out.push_str("type Json = None | bool | int | float | str | Sequence[Json] | Mapping[str, Json]\n");
+    out.push_str("\"\"\"A JSON value, as :func:`json.dumps` writes it and :func:`json.loads` reads it.\"\"\"\n\n");
     let mut all = vec!["Json".to_owned()];
     all.extend(modules.iter().map(|module| (*module).to_owned()));
     out.push_str(&all_list(&all));
@@ -69,23 +74,21 @@ pub(crate) fn init(plan: &Plan<'_>) -> String {
 }
 
 /// `mln.errors`: an exception class for each kind of error.
-pub(crate) fn errors() -> String {
+pub(crate) fn errors(stub: bool) -> String {
+    let gap = if stub { "\n" } else { "\n\n" };
     let mut out = String::from(BANNER);
-    out.push_str("\n\"\"\"The exceptions that the library's calls raise.\"\"\"\n\n");
+    out.push_str("\n\"\"\"The exceptions that the library's calls raise.\"\"\"\n");
     let mut all = vec!["Error".to_owned()];
-    out.push_str("\nclass Error(Exception):\n");
-    docstring(
-        &mut out,
-        1,
-        &["A call of the library failed: an instance of a subclass for each kind of failure.".to_owned()],
-    );
+    let _ = writeln!(out, "{gap}class Error(Exception):");
+    let doc = "A call of the library failed: an instance of a subclass for each kind of failure.";
+    docstring(&mut out, 1, &wrap_plain(doc, doc_width(1)));
     for (_, kind) in ErrorKind::ALL {
         let name = docs::exception(kind);
-        let _ = write!(out, "\n\nclass {name}(Error):\n");
+        let _ = writeln!(out, "{gap}class {name}(Error):");
         docstring(&mut out, 1, &wrap_plain(kind.summary(), doc_width(1)));
         all.push(name);
     }
-    out.push_str("\n\n");
+    out.push_str(gap);
     out.push_str(&all_list(&all));
     out
 }
@@ -100,6 +103,12 @@ struct Writer<'p, 'a> {
 }
 
 impl Writer<'_, '_> {
+    /// What separates two top-level items: two blank lines, or one in a
+    /// stub.
+    fn gap(&self) -> &'static str {
+        if self.stub { "\n" } else { "\n\n" }
+    }
+
     fn finish(mut self, doc: &Doc) -> String {
         let mut out = String::from(BANNER);
         out.push('\n');
@@ -196,14 +205,36 @@ impl Writer<'_, '_> {
                 let TypeKind::Enum { values, .. } = &self.plan.index.ty(of)?.kind else {
                     return Err(format!("`{}` is a set of `{of}`, which is no enum", def.id));
                 };
+                // A stub gives each member's value as an integer; the
+                // module, as the bits and sets that it is.
+                let bit = |name: &str| {
+                    values
+                        .iter()
+                        .find(|value| value.name == name && value.value >= *offset)
+                        .map(|value| value.value - offset)
+                };
                 let mut members: Vec<(String, String, &Doc)> = values
                     .iter()
                     .filter(|value| value.value >= *offset)
-                    .map(|value| (names::constant(&value.name), format!("1 << {}", value.value - offset), &value.doc))
+                    .map(|value| {
+                        let shift = value.value - offset;
+                        let member = if self.stub { (1u64 << shift).to_string() } else { format!("1 << {shift}") };
+                        (names::constant(&value.name), member, &value.doc)
+                    })
                     .collect();
                 for constant in constants {
-                    let set: Vec<String> = constant.values.iter().map(|value| names::constant(value)).collect();
-                    let set = if set.is_empty() { "0".to_owned() } else { set.join(" | ") };
+                    let set = if self.stub {
+                        constant
+                            .values
+                            .iter()
+                            .filter_map(|value| bit(value))
+                            .fold(0u64, |set, bit| set | 1 << bit)
+                            .to_string()
+                    } else if constant.values.is_empty() {
+                        "0".to_owned()
+                    } else {
+                        constant.values.iter().map(|value| names::constant(value)).collect::<Vec<_>>().join(" | ")
+                    };
                     members.push((names::constant(&constant.name), set, &constant.doc));
                 }
                 self.class(&name, "enum.IntFlag", &def.doc, members);
@@ -229,9 +260,9 @@ impl Writer<'_, '_> {
                 let lines = docs::lines(self.plan, &def.doc, &[list.join("\n")], &[], doc_width(0));
                 let line = format!("type {name} = {}", classes.join(" | "));
                 if line.len() <= WIDTH {
-                    let _ = write!(self.body, "\n\n{line}\n");
+                    let _ = writeln!(self.body, "{}{line}", self.gap());
                 } else {
-                    let _ = write!(self.body, "\n\ntype {name} = (\n    {}\n)\n", classes.join("\n    | "));
+                    let _ = write!(self.body, "{}type {name} = (\n    {}\n)\n", self.gap(), classes.join("\n    | "));
                 }
                 docstring(&mut self.body, 0, &lines);
                 self.all.push(name);
@@ -239,7 +270,7 @@ impl Writer<'_, '_> {
             TypeKind::Newtype { inner } => {
                 self.imports.typing.insert("NewType");
                 let inner = self.py_type(inner);
-                let _ = write!(self.body, "\n\n{name} = NewType(\"{name}\", {inner})\n");
+                let _ = writeln!(self.body, "{}{name} = NewType(\"{name}\", {inner})", self.gap());
                 docstring(&mut self.body, 0, &docs::lines(self.plan, &def.doc, &[], &[], doc_width(0)));
                 self.all.push(name);
             }
@@ -259,7 +290,7 @@ impl Writer<'_, '_> {
     fn constant(&mut self, constant: &Constant) {
         self.imports.typing.insert("Final");
         let name = names::constant(&constant.id);
-        let _ = write!(self.body, "\n\n{name}: Final = {}\n", constant.value);
+        let _ = writeln!(self.body, "{}{name}: Final = {}", self.gap(), constant.value);
         docstring(&mut self.body, 0, &docs::lines(self.plan, &constant.doc, &[], &[], doc_width(0)));
         self.all.push(name);
     }
@@ -267,7 +298,7 @@ impl Writer<'_, '_> {
     /// A frozen dataclass of `fields`.
     fn dataclass(&mut self, name: &str, doc: &[String], fields: &[(String, &TypeRef, &Doc)]) {
         self.imports.dataclass = true;
-        let _ = write!(self.body, "\n\n@dataclass(frozen=True, slots=True)\nclass {name}:\n");
+        let _ = write!(self.body, "{}@dataclass(frozen=True, slots=True)\nclass {name}:\n", self.gap());
         docstring(&mut self.body, 1, doc);
         if !fields.is_empty() {
             self.body.push('\n');
@@ -282,7 +313,7 @@ impl Writer<'_, '_> {
 
     /// An enum class of `members`, each a name, a value and a doc.
     fn class(&mut self, name: &str, base: &str, doc: &Doc, members: Vec<(String, String, &Doc)>) {
-        let _ = write!(self.body, "\n\nclass {name}({base}):\n");
+        let _ = writeln!(self.body, "{}class {name}({base}):", self.gap());
         docstring(&mut self.body, 1, &docs::lines(self.plan, doc, &[], &[], doc_width(1)));
         if !members.is_empty() {
             self.body.push('\n');
@@ -301,11 +332,11 @@ impl Writer<'_, '_> {
         self.all.push(name.clone());
         if !self.stub {
             self.imports.native = true;
-            let _ = write!(self.body, "\n\n{name} = _native.{}.{name}\n", def.module);
+            let _ = writeln!(self.body, "{}{name} = _native.{}.{name}", self.gap(), def.module);
             return Ok(());
         }
         self.imports.typing.insert("final");
-        let _ = write!(self.body, "\n\n@final\nclass {name}:\n");
+        let _ = write!(self.body, "{}@final\nclass {name}:\n", self.gap());
         docstring(&mut self.body, 1, &docs::lines(self.plan, &def.doc, &[], &[], doc_width(1)));
         let functions: Vec<&PyFunction<'_>> = self.plan.functions_of(Some(&def.id), &def.module).collect();
         for function in functions {
@@ -342,10 +373,10 @@ impl Writer<'_, '_> {
         self.all.push(function.name.clone());
         if !self.stub {
             self.imports.native = true;
-            let _ = write!(self.body, "\n\n{} = _native.{}.{}\n", function.name, self.module, function.name);
+            let _ = writeln!(self.body, "{}{} = _native.{}.{}", self.gap(), function.name, self.module, function.name);
             return;
         }
-        self.body.push_str("\n\n");
+        self.body.push_str(self.gap());
         self.def(function, 0);
     }
 
@@ -423,10 +454,10 @@ impl Writer<'_, '_> {
     }
 }
 
-/// The width of a docstring's text at `depth`, whose first line follows the
-/// opening quotes.
+/// The width of a docstring's text at `depth`, which leaves room for the
+/// quotes around a docstring of one line.
 fn doc_width(depth: usize) -> usize {
-    WIDTH - 4 * depth - 3
+    WIDTH - 4 * depth - 6
 }
 
 /// `def`'s line, or its lines with an argument on each when it is too long.
@@ -453,9 +484,7 @@ fn docstring(out: &mut String, depth: usize, lines: &[String]) {
     let indent = "    ".repeat(depth);
     let escaped: Vec<String> =
         lines.iter().map(|line| line.replace('\\', "\\\\").replace("\"\"\"", "\\\"\\\"\\\"")).collect();
-    if let [line] = escaped.as_slice()
-        && indent.len() + line.len() + 6 <= WIDTH
-    {
+    if let [line] = escaped.as_slice() {
         let _ = writeln!(out, "{indent}\"\"\"{line}\"\"\"");
         return;
     }

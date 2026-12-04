@@ -16,7 +16,6 @@ __all__ = [
     "set_callback",
 ]
 
-
 class LogSeverity(enum.IntEnum):
     """The severity of a log message."""
 
@@ -24,19 +23,17 @@ class LogSeverity(enum.IntEnum):
     WARNING = 2
     ERROR = 3
 
-
 class LogSeverities(enum.IntFlag):
     """A set of :class:`~mln.logging.LogSeverity` values."""
 
-    INFO = 1 << 1
-    WARNING = 1 << 2
-    ERROR = 1 << 3
-    DEFAULT = INFO | WARNING
+    INFO = 2
+    WARNING = 4
+    ERROR = 8
+    DEFAULT = 6
     """The severities that :func:`~mln.logging.set_callback` logs on a background
     thread.
     """
-    ALL = INFO | WARNING | ERROR
-
+    ALL = 14
 
 @dataclass(frozen=True, slots=True)
 class LogMessage:
@@ -48,25 +45,22 @@ class LogMessage:
     code: int
     message: str
 
-
 MAX_QUEUED_MESSAGES: Final = 1024
 """The most messages that wait for a :func:`LogCallback <mln.logging.set_callback>`."""
-
 
 def set_callback(*, platform_severities: LogSeverities) -> AsyncIterator[LogMessage]:
     """Sends log messages to a callback.
 
     Returns an async iterator of the callback's calls, as
     :class:`~mln.logging.LogMessage` items, which ends once the library drops the
-    callback, as when another call replaces it. At most 1024 items wait, and a full
-    iterator drops the oldest.
+    callback, as when another call replaces it. At most 1024 items wait, and a
+    full iterator drops the oldest.
 
     :param platform_severities: The severities that also go to the platform's log;
         none sends :attr:`~mln.logging.LogSeverities.ALL` nowhere else.
     :raises ~mln.errors.InvalidArgumentError: when ``handler``'s severities name
         unknown bits.
     """
-
 
 def reset() -> None:
     """Stops logging; :func:`~mln.logging.reset` is this one, and

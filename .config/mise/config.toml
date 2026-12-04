@@ -240,11 +240,19 @@ run = [
   "maturin develop --uv",
 ]
 
+# The generated modules and stubs must read as handwritten ones would: ruff
+# formats and lints them, and mypy checks the stubs and the tests that use them
+# (bindings/python/pyproject.toml).
 [tasks."python:test"]
-description = "Test the Python binding (bindings/python/tests) with pytest"
+description = "Check the Python binding's generated package, and test it (bindings/python/tests) with pytest"
 depends = ["python:build"]
 dir = "{{ config_root }}/bindings/python"
-run = "uv run --no-sync pytest"
+run = [
+  "uv run --no-sync ruff format --check python/mln tests",
+  "uv run --no-sync ruff check python/mln tests",
+  "uv run --no-sync mypy",
+  "uv run --no-sync pytest",
+]
 
 # Needs libclang, which bindgen loads at run time (LIBCLANG_PATH names its
 # directory if it isn't found).

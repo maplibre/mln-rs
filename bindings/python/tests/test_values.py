@@ -2,10 +2,10 @@
 
 import dataclasses
 import typing
-
-import pytest
+from collections.abc import Callable
 
 import mln
+import pytest
 from mln import errors, logging, map, render_target, style, style_expression
 
 StyleExpression = style_expression.StyleExpression
@@ -14,7 +14,11 @@ Kind = style_expression.StyleExpressionTypeKind
 
 def test_json_crosses_as_python_values() -> None:
     expression = StyleExpression(["get", "values"])
-    feature = {"type": "Feature", "geometry": None, "properties": {"values": [1, "two", None, {"three": True}]}}
+    feature = {
+        "type": "Feature",
+        "geometry": None,
+        "properties": {"values": [1, "two", None, {"three": True}]},
+    }
     assert expression.evaluate(feature=feature) == [1, "two", None, {"three": True}]
 
 
@@ -34,19 +38,21 @@ def test_options_and_inputs_are_keyword_arguments() -> None:
     )
     expected = style_expression.StyleExpressionType(Kind.NUMBER, Kind.VALUE, 0)
     expression = StyleExpression(["+", ["zoom"], 1], expected_type=expected)
-    inputs = {
-        "zoom": 3,
-        "canonical_tile_id": style.CanonicalTileId(z=1, x=0, y=1),
-        "available_images": ["marker"],
-        "camera": camera,
-        "global_state": {},
-    }
-    assert expression.evaluate(**inputs) == 4.0
+    result = expression.evaluate(
+        zoom=3,
+        canonical_tile_id=style.CanonicalTileId(z=1, x=0, y=1),
+        available_images=["marker"],
+        camera=camera,
+        global_state={},
+    )
+    assert result == 4.0
 
 
 def test_records_are_frozen_dataclasses() -> None:
     info = StyleExpression(["zoom"]).get_info()
-    assert info == style_expression.StyleExpressionInfo(is_feature_constant=True, is_zoom_constant=False)
+    assert info == style_expression.StyleExpressionInfo(
+        is_feature_constant=True, is_zoom_constant=False
+    )
     with pytest.raises(dataclasses.FrozenInstanceError):
         info.is_zoom_constant = True  # type: ignore[misc]
 
@@ -54,16 +60,42 @@ def test_records_are_frozen_dataclasses() -> None:
 def test_bad_values_raise_errors_that_name_them() -> None:
     expression = StyleExpression(1)
     center = map.LatLng(latitude=91.0, longitude=0.0)
-    camera = style_expression.StyleExpressionCamera(2, 0, 0, 0, 36.87, center, 0, 512, 512, 1, False)
+    camera = style_expression.StyleExpressionCamera(
+        2, 0, 0, 0, 36.87, center, 0, 512, 512, 1, False
+    )
     bad_type = style_expression.StyleExpressionType(Kind.ARRAY, 99, 0)  # type: ignore[arg-type]
-    cases = [
-        (lambda: expression.evaluate(zoom="3"), TypeError, "zoom"),
-        (lambda: expression.evaluate(camera=center), TypeError, "camera must be StyleExpressionCamera"),
-        (lambda: expression.evaluate(camera=camera), errors.InvalidArgumentError, r"within \[-90, 90\]"),
-        (lambda: expression.evaluate(available_images="marker"), TypeError, "available_images"),
-        (lambda: expression.evaluate(available_images=["", "b"]), errors.InvalidArgumentError, "must not be empty"),
-        (lambda: expression.evaluate(global_state=float("nan")), errors.InvalidArgumentError, "global_state"),
-        (lambda: StyleExpression(1, expected_type=bad_type), errors.InvalidArgumentError, "expected_type.item_kind"),
+    cases: list[tuple[Callable[[], object], type[Exception], str]] = [
+        (lambda: expression.evaluate(zoom="3"), TypeError, "zoom"),  # type: ignore[arg-type]
+        (
+            lambda: expression.evaluate(camera=center),  # type: ignore[arg-type]
+            TypeError,
+            "camera must be StyleExpressionCamera",
+        ),
+        (
+            lambda: expression.evaluate(camera=camera),
+            errors.InvalidArgumentError,
+            r"within \[-90, 90\]",
+        ),
+        (
+            lambda: expression.evaluate(available_images="marker"),
+            TypeError,
+            "available_images",
+        ),
+        (
+            lambda: expression.evaluate(available_images=["", "b"]),
+            errors.InvalidArgumentError,
+            "must not be empty",
+        ),
+        (
+            lambda: expression.evaluate(global_state=float("nan")),
+            errors.InvalidArgumentError,
+            "global_state",
+        ),
+        (
+            lambda: StyleExpression(1, expected_type=bad_type),
+            errors.InvalidArgumentError,
+            "expected_type.item_kind",
+        ),
         (lambda: StyleExpression(["nope"]), errors.InvalidArgumentError, "nope"),
     ]
     for call, error, message in cases:
@@ -90,8 +122,11 @@ def test_each_error_kind_is_an_exception_class() -> None:
 
 def test_flags_have_a_bit_for_each_value_past_their_offset() -> None:
     assert logging.LogSeverities.INFO == 1 << 1
-    assert logging.LogSeverities.DEFAULT == logging.LogSeverities.INFO | logging.LogSeverities.WARNING
-    assert render_target.GpuExportKinds.IO_SURFACE == 1
+    assert (
+        logging.LogSeverities.DEFAULT
+        == logging.LogSeverities.INFO | logging.LogSeverities.WARNING
+    )
+    assert int(render_target.GpuExportKinds.IO_SURFACE) == 1
     assert "NONE" not in render_target.GpuExportKinds.__members__
 
 
@@ -100,12 +135,23 @@ def test_a_union_is_an_alias_of_its_variant_classes() -> None:
     assert render_target.OffscreenTarget in variants
     assert render_target.MetalLayerTarget in variants
     assert len(variants) == len(set(variants)) == 18
-    target = render_target.OffscreenTarget(logical_size=map.LogicalSize(width=256, height=256))
+    target = render_target.OffscreenTarget(
+        logical_size=map.LogicalSize(width=256, height=256)
+    )
     assert isinstance(target, variants)
 
 
 def test_every_module_declares_its_names() -> None:
-    for module in [errors, logging, map, render_target, style, style_expression, mln.runtime, mln.registry]:
+    for module in [
+        errors,
+        logging,
+        map,
+        render_target,
+        style,
+        style_expression,
+        mln.runtime,
+        mln.registry,
+    ]:
         for name in module.__all__:
             assert hasattr(module, name), f"{module.__name__}.{name}"
     assert render_target.TEXTURE_RING_MAX_DEPTH == 8
