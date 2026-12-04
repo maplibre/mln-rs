@@ -527,6 +527,28 @@ jobs:
       - name: Test the Zig binding
         run: mise run zig:test
 
+  # The Python binding (`mise run python:test`, bindings/python/README.md): its
+  # package generated from the binding model, built with maturin into the uv
+  # environment of its lockfile, and its pytest suite, which includes the
+  # interpreter's exit with the library live.
+  python:
+    name: python
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'python') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test
+        run: mise run python:test
+
   # The browser build in headless Chromium (`mise run web:check --profile
   # release`, examples/web/README.md): views of the render suite, served offline from
   # its cache database to the page with its tile workers in Web Workers, each
@@ -877,6 +899,7 @@ jobs:
         prepare-device-tests,
         native-package,
         zig,
+        python,
         web,
         web-preview,
         bench,

@@ -105,6 +105,7 @@ class PlanTest(unittest.TestCase):
             ["bench"],
             ["native-package"],
             ["zig"],
+            ["python"],
             ["linux-x64"],
         ):
             with self.subTest(units=units):

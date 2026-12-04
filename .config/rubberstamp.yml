@@ -276,6 +276,22 @@ ci:
               - ffi/c/include/**
               - .config/mise/tasks/zig/**
           then: apply
+    python:
+      covers: >-
+        Builds the Python binding (bindings/python) from the binding model with
+        maturin on Linux x64 and runs its pytest suite (`mise run python:test`):
+        its coroutines, async iterators, objects, values and exceptions, and the
+        interpreter's exit with the library live. Catches breakage in the Python
+        emitter, the binding's handwritten runtime, and binding surface changes
+        that Python's projection or pyo3 rejects.
+      rules:
+        - if:
+            files:
+              - bindings/python/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+          then: apply
     package:
       covers: >-
         Runs `cargo package --locked` for every publishable crate and builds all
