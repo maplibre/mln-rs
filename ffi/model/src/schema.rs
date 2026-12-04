@@ -147,6 +147,28 @@ impl ErrorKind {
     pub fn from_rust(name: &str) -> Option<Self> {
         Self::ALL.iter().find(|(rust, _)| *rust == name).map(|&(_, kind)| kind)
     }
+
+    /// What an error of the kind means, as `mln_style::error::ErrorKind`
+    /// documents it: the doc of a binding's error type for the kind, such as
+    /// an exception class.
+    #[must_use]
+    pub fn summary(self) -> &'static str {
+        match self {
+            Self::InvalidArgument => "An argument is invalid, such as malformed JSON or a value out of range.",
+            Self::InvalidState => {
+                "The call doesn't fit the current state, such as adding a layer to a style that hasn't loaded."
+            }
+            Self::Unsupported => "The platform, the build or the render target lacks the feature.",
+            Self::Failed => {
+                "The library or the platform hit an error, such as a malformed tile or a failed graphics driver call."
+            }
+            Self::Cancelled => "The work stopped before it finished, such as when its owner went away.",
+            Self::Busy => "Another call is still using the same object.",
+            Self::TargetLost => "The render target can't be drawn to anymore.",
+            Self::NotFound => "Nothing has the given ID.",
+            Self::AlreadyExists => "Something already has the given ID.",
+        }
+    }
 }
 
 /// A platform that a function or a union variant can be limited to.
