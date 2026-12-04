@@ -46,11 +46,15 @@
 //!   adds `out_has_<c_result>`. An infallible free function of no
 //!   parameters returns a primitive, enumeration, flags or newtype itself.
 //! - A constant `NAME` is `MLN_<NAME>`.
+//! - An error of a kind is its [`Status`], a value of `mln_status`, which
+//!   adds `MLN_STATUS_WRONG_THREAD`, a failure of C's alone.
 
 use std::collections::BTreeMap;
 
 use crate::naming::upper;
-use crate::schema::{Api, CField, CNames, Field, Function, NameMap, Param, Phases, Role, TypeDef, TypeKind, TypeRef};
+use crate::schema::{
+    Api, CField, CNames, ErrorKind, Field, Function, NameMap, Param, Phases, Role, TypeDef, TypeKind, TypeRef,
+};
 
 /// Whether `function` returns its result itself in C rather than through an
 /// out parameter: an infallible free function of no parameters that returns
@@ -208,6 +212,96 @@ pub fn symbol(function: &Function, c_name: Option<&str>) -> String {
 #[must_use]
 pub fn constant(id: &str) -> String {
     format!("MLN_{}", upper(id))
+}
+
+/// A value of `mln_status`, the result of every C function that can fail
+/// and of every completion: success, an error of the surface's kinds, or a
+/// failure that only the C projection has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Status {
+    Ok,
+    /// An error of the kind, as the surface raises it.
+    Error(ErrorKind),
+    /// A call from a thread that can't make it: the C API lets any thread
+    /// call, where the bindings that hide its threads make the call on the
+    /// right one themselves.
+    WrongThread,
+}
+
+impl Status {
+    /// Every status, in the order of their values, from `MLN_STATUS_OK`
+    /// down.
+    pub const ALL: [Self; 11] = [
+        Self::Ok,
+        Self::Error(ErrorKind::InvalidArgument),
+        Self::Error(ErrorKind::InvalidState),
+        Self::WrongThread,
+        Self::Error(ErrorKind::Unsupported),
+        Self::Error(ErrorKind::Failed),
+        Self::Error(ErrorKind::Cancelled),
+        Self::Error(ErrorKind::Busy),
+        Self::Error(ErrorKind::TargetLost),
+        Self::Error(ErrorKind::NotFound),
+        Self::Error(ErrorKind::AlreadyExists),
+    ];
+
+    /// The status's constant, such as `MLN_STATUS_INVALID_ARGUMENT`.
+    #[must_use]
+    pub fn constant(self) -> &'static str {
+        match self {
+            Self::Ok => "MLN_STATUS_OK",
+            Self::Error(ErrorKind::InvalidArgument) => "MLN_STATUS_INVALID_ARGUMENT",
+            Self::Error(ErrorKind::InvalidState) => "MLN_STATUS_INVALID_STATE",
+            Self::WrongThread => "MLN_STATUS_WRONG_THREAD",
+            Self::Error(ErrorKind::Unsupported) => "MLN_STATUS_UNSUPPORTED",
+            Self::Error(ErrorKind::Failed) => "MLN_STATUS_NATIVE_ERROR",
+            Self::Error(ErrorKind::Cancelled) => "MLN_STATUS_CANCELLED",
+            Self::Error(ErrorKind::Busy) => "MLN_STATUS_BUSY",
+            Self::Error(ErrorKind::TargetLost) => "MLN_STATUS_TARGET_LOST",
+            Self::Error(ErrorKind::NotFound) => "MLN_STATUS_NOT_FOUND",
+            Self::Error(ErrorKind::AlreadyExists) => "MLN_STATUS_ALREADY_EXISTS",
+        }
+    }
+
+    /// The status's value, which is its ABI.
+    #[must_use]
+    pub fn value(self) -> i32 {
+        match self {
+            Self::Ok => 0,
+            Self::Error(ErrorKind::InvalidArgument) => -1,
+            Self::Error(ErrorKind::InvalidState) => -2,
+            Self::WrongThread => -3,
+            Self::Error(ErrorKind::Unsupported) => -4,
+            Self::Error(ErrorKind::Failed) => -5,
+            Self::Error(ErrorKind::Cancelled) => -6,
+            Self::Error(ErrorKind::Busy) => -7,
+            Self::Error(ErrorKind::TargetLost) => -8,
+            Self::Error(ErrorKind::NotFound) => -10,
+            Self::Error(ErrorKind::AlreadyExists) => -11,
+        }
+    }
+
+    /// The status's name in Rust's case, which the bindings that call the C
+    /// API directly name its error after: an error kind's own name, or
+    /// `WrongThread`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ok => "Ok",
+            Self::WrongThread => "WrongThread",
+            Self::Error(kind) => ErrorKind::ALL.iter().find(|(_, of)| *of == kind).map_or("Failed", |(name, _)| name),
+        }
+    }
+
+    /// What the status means, as a binding's doc of its error.
+    #[must_use]
+    pub fn summary(self) -> &'static str {
+        match self {
+            Self::Ok => "The call succeeded.",
+            Self::WrongThread => "The call came from a thread that can't make it.",
+            Self::Error(kind) => kind.summary(),
+        }
+    }
 }
 
 /// The C names that the surface gives instead of the rules' own.
@@ -673,6 +767,20 @@ mod tests {
 
     use super::*;
     use crate::frontend::{ItemKind, lower};
+
+    #[test]
+    fn every_error_kind_has_one_status_of_its_own() {
+        let values: Vec<i32> = Status::ALL.iter().map(|status| status.value()).collect();
+        assert!(values.windows(2).all(|pair| pair[0] > pair[1]), "{values:?}");
+        assert_eq!(Status::ALL[0], Status::Ok);
+        for (name, kind) in ErrorKind::ALL {
+            let statuses: Vec<_> = Status::ALL.iter().filter(|status| **status == Status::Error(kind)).collect();
+            assert_eq!(statuses.len(), 1, "{name}");
+            assert_eq!(Status::Error(kind).name(), name);
+        }
+        assert_eq!(Status::Error(ErrorKind::Failed).constant(), "MLN_STATUS_NATIVE_ERROR");
+        assert_eq!(Status::WrongThread.name(), "WrongThread");
+    }
 
     #[test]
     fn plural_names_have_a_count_stem() {

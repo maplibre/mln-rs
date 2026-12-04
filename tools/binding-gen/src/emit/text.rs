@@ -1,8 +1,9 @@
-//! Prose that every emitter writes alike: reflowed paragraphs, the words of
-//! an id, lists and platform names. Each language wraps it in its own
-//! comment syntax.
+//! What every emitter writes alike: reflowed paragraphs, the words of an
+//! id, lists and platform names, which each language wraps in its own
+//! comment syntax, and the languages' own error types of each category of
+//! error.
 
-use mln_ffi_model::schema::Platform;
+use mln_ffi_model::schema::{ErrorCategory, Platform};
 
 /// Splits `text` into paragraphs, and reflows each to lines of at most
 /// `width` characters. A list item (`- `) starts a line, and continues
@@ -114,6 +115,50 @@ pub(crate) fn platform_list(platforms: &[Platform]) -> String {
     join_and(&platforms.iter().map(|platform| platform_name(*platform)).collect::<Vec<_>>())
 }
 
+/// The error types of a language's standard library that a binding's
+/// errors of a category are also, so that a host catches them as it catches
+/// its language's own: none where the language has no type that means the
+/// category, or one that means more, such as Python's asyncio
+/// `CancelledError`, which cancels the task that catches it.
+///
+/// Python's exception of a kind derives from both the binding's base and
+/// the builtin. Java's, Kotlin's and .NET's classes have one base class, so
+/// an exception of a category with a type extends that type, and the
+/// binding's common type of its errors is an interface there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ErrorBases {
+    pub(crate) python: Option<&'static str>,
+    /// Java's and Kotlin's, by its package's name.
+    pub(crate) jvm: Option<&'static str>,
+    /// .NET's, by its namespace's name.
+    pub(crate) dotnet: Option<&'static str>,
+}
+
+/// The languages' error types of `category`.
+pub(crate) fn error_bases(category: ErrorCategory) -> ErrorBases {
+    let (python, jvm, dotnet) = match category {
+        ErrorCategory::Argument => {
+            (Some("ValueError"), Some("java.lang.IllegalArgumentException"), Some("System.ArgumentException"))
+        }
+        ErrorCategory::State => {
+            (Some("RuntimeError"), Some("java.lang.IllegalStateException"), Some("System.InvalidOperationException"))
+        }
+        ErrorCategory::Lookup => (
+            Some("LookupError"),
+            Some("java.util.NoSuchElementException"),
+            Some("System.Collections.Generic.KeyNotFoundException"),
+        ),
+        ErrorCategory::Unsupported => {
+            (None, Some("java.lang.UnsupportedOperationException"), Some("System.NotSupportedException"))
+        }
+        ErrorCategory::Cancelled => {
+            (None, Some("java.util.concurrent.CancellationException"), Some("System.OperationCanceledException"))
+        }
+        ErrorCategory::Failure => (None, None, None),
+    };
+    ErrorBases { python, jvm, dotnet }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,5 +186,21 @@ mod tests {
             platform_list(&[Platform::Linux, Platform::Freebsd, Platform::Windows]),
             "Linux, FreeBSD and Windows"
         );
+    }
+
+    #[test]
+    fn each_category_has_the_languages_error_types() {
+        use mln_ffi_model::schema::ErrorKind;
+        let bases = |name: &str| error_bases(ErrorKind::from_rust(name).unwrap().category());
+        let argument = bases("InvalidArgument");
+        assert_eq!(argument.python, Some("ValueError"));
+        assert_eq!(argument.jvm, Some("java.lang.IllegalArgumentException"));
+        assert_eq!(argument.dotnet, Some("System.ArgumentException"));
+        assert_eq!(bases("AlreadyExists"), argument);
+        assert_eq!(bases("Busy"), bases("InvalidState"));
+        assert_eq!(bases("NotFound").python, Some("LookupError"));
+        assert_eq!(bases("Cancelled").python, None);
+        assert_eq!(bases("Cancelled").dotnet, Some("System.OperationCanceledException"));
+        assert_eq!(bases("Failed"), ErrorBases { python: None, jvm: None, dotnet: None });
     }
 }

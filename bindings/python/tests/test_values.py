@@ -118,9 +118,17 @@ def test_each_error_kind_is_an_exception_class() -> None:
     for kind in kinds:
         assert issubclass(kind, errors.Error)
         assert kind.__doc__
-    assert issubclass(errors.InvalidArgumentError, ValueError)
-    assert issubclass(errors.StateError, RuntimeError)
-    assert issubclass(errors.NotFoundError, LookupError)
+    builtins = [
+        (errors.InvalidArgumentError, ValueError),
+        (errors.AlreadyExistsError, ValueError),
+        (errors.StateError, RuntimeError),
+        (errors.BusyError, RuntimeError),
+        (errors.NotFoundError, LookupError),
+    ]
+    for kind, builtin in builtins:
+        assert issubclass(kind, builtin), kind
+    for kind in [errors.FailedError, errors.OperationCancelledError]:
+        assert not issubclass(kind, (ValueError, RuntimeError, LookupError)), kind
 
 
 def test_flags_have_a_bit_for_each_value_past_their_offset() -> None:

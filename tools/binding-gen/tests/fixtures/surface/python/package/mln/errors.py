@@ -35,7 +35,7 @@ class OperationCancelledError(Error):
     """The work stopped before it finished, such as when its owner went away."""
 
 
-class BusyError(Error):
+class BusyError(Error, RuntimeError):
     """Another call is still using the same object."""
 
 
@@ -47,7 +47,7 @@ class NotFoundError(Error, LookupError):
     """Nothing has the given ID."""
 
 
-class AlreadyExistsError(Error):
+class AlreadyExistsError(Error, ValueError):
     """Something already has the given ID."""
 
 

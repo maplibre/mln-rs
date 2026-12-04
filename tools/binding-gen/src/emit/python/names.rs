@@ -3,6 +3,8 @@
 use mln_ffi_model::naming::upper;
 use mln_ffi_model::schema::ErrorKind;
 
+use crate::emit::text::error_bases;
+
 /// The modules of the surface whose names Python's builtins or standard
 /// library take, and the names that the package gives them instead:
 /// `from mln import map` would hide the builtin, and `from mln import
@@ -115,20 +117,22 @@ pub(crate) fn check_module(name: &str) -> Result<(), String> {
 }
 
 /// The exception class of an error kind in `mln.errors`, and the builtin
-/// exception that it also is. A kind whose name asyncio's exceptions take
-/// gets a name of its own, as the package is asyncio's.
+/// exception of its category that it also is ([`error_bases`]). A kind whose
+/// name asyncio's exceptions take gets a name of its own, as the package is
+/// asyncio's.
 pub(crate) fn exception(kind: ErrorKind) -> (&'static str, Option<&'static str>) {
-    match kind {
-        ErrorKind::InvalidArgument => ("InvalidArgumentError", Some("ValueError")),
-        ErrorKind::InvalidState => ("StateError", Some("RuntimeError")),
-        ErrorKind::Unsupported => ("UnsupportedError", None),
-        ErrorKind::Failed => ("FailedError", None),
-        ErrorKind::Cancelled => ("OperationCancelledError", None),
-        ErrorKind::Busy => ("BusyError", None),
-        ErrorKind::TargetLost => ("TargetLostError", None),
-        ErrorKind::NotFound => ("NotFoundError", Some("LookupError")),
-        ErrorKind::AlreadyExists => ("AlreadyExistsError", None),
-    }
+    let name = match kind {
+        ErrorKind::InvalidArgument => "InvalidArgumentError",
+        ErrorKind::InvalidState => "StateError",
+        ErrorKind::Unsupported => "UnsupportedError",
+        ErrorKind::Failed => "FailedError",
+        ErrorKind::Cancelled => "OperationCancelledError",
+        ErrorKind::Busy => "BusyError",
+        ErrorKind::TargetLost => "TargetLostError",
+        ErrorKind::NotFound => "NotFoundError",
+        ErrorKind::AlreadyExists => "AlreadyExistsError",
+    };
+    (name, error_bases(kind.category()).python)
 }
 
 /// A class's name, from a type's id: `lat_lng` is `LatLng`, `d3d12_texture`
@@ -183,6 +187,30 @@ mod tests {
     fn modules_take_no_name_of_pythons() {
         assert!(check_module("logging").is_ok());
         assert!(check_module("runtime").is_ok());
+        // The modules that the C API's headers would make.
+        let headers = [
+            "base",
+            "camera",
+            "completion",
+            "delivery",
+            "gesture",
+            "gpu_device",
+            "map",
+            "plugin_source",
+            "projection",
+            "query",
+            "registry",
+            "render_session",
+            "render_target",
+            "style",
+            "style_expression",
+            "texture",
+            "wake",
+            "web",
+        ];
+        for name in headers {
+            assert!(check_module(name).is_ok(), "{name}");
+        }
         for name in ["json", "errors", "types"] {
             assert!(check_module(name).unwrap_err().contains("would hide"), "{name}");
         }

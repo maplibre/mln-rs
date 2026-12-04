@@ -618,17 +618,7 @@ pub(crate) fn returns_directly(model: &Model<'_>, function: &Function) -> bool {
 
 /// The status that a C function returns for an error of `kind`.
 pub(crate) fn status(kind: ErrorKind) -> &'static str {
-    match kind {
-        ErrorKind::InvalidArgument => "MLN_STATUS_INVALID_ARGUMENT",
-        ErrorKind::InvalidState => "MLN_STATUS_INVALID_STATE",
-        ErrorKind::Unsupported => "MLN_STATUS_UNSUPPORTED",
-        ErrorKind::Failed => "MLN_STATUS_NATIVE_ERROR",
-        ErrorKind::Cancelled => "MLN_STATUS_CANCELLED",
-        ErrorKind::Busy => "MLN_STATUS_BUSY",
-        ErrorKind::TargetLost => "MLN_STATUS_TARGET_LOST",
-        ErrorKind::NotFound => "MLN_STATUS_NOT_FOUND",
-        ErrorKind::AlreadyExists => "MLN_STATUS_ALREADY_EXISTS",
-    }
+    c::Status::Error(kind).constant()
 }
 
 /// The parameters of `function` that register a callback through a
@@ -909,6 +899,28 @@ mod tests {
     use mln_ffi_model::schema::{Api, CField, CNames, Doc, FORMAT, Overflow, Pass, Repr, Stream};
 
     use super::*;
+
+    /// The model's statuses are the values of `mln_status` in base.h, which
+    /// defines them.
+    #[test]
+    #[cfg_attr(
+        any(target_os = "android", target_env = "ohos"),
+        ignore = "reads the C headers, which the device's copy of this package lacks"
+    )]
+    fn statuses_are_the_headers() {
+        let manifest = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+        let base = std::fs::read_to_string(manifest.join("../../ffi/c/include/maplibre_native_c/base.h")).unwrap();
+        let declared: Vec<(String, i32)> = base
+            .lines()
+            .filter_map(|line| {
+                let (name, value) = line.trim().strip_suffix(',')?.split_once(" = ")?;
+                Some((name.strip_prefix("MLN_STATUS_").map(|_| name.to_owned())?, value.parse().ok()?))
+            })
+            .collect();
+        let model: Vec<(String, i32)> =
+            c::Status::ALL.iter().map(|status| (status.constant().to_owned(), status.value())).collect();
+        assert_eq!(declared, model);
+    }
 
     fn def(id: &str, kind: TypeKind) -> TypeDef {
         TypeDef {

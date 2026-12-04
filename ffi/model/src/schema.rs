@@ -173,6 +173,40 @@ impl ErrorKind {
             Self::AlreadyExists => "Something already has the given ID.",
         }
     }
+
+    /// What kind of mistake or failure the kind is, which a binding maps to
+    /// its language's own error types, such as Python's `ValueError`.
+    #[must_use]
+    pub fn category(self) -> ErrorCategory {
+        match self {
+            Self::InvalidArgument | Self::AlreadyExists => ErrorCategory::Argument,
+            Self::InvalidState | Self::Busy => ErrorCategory::State,
+            Self::NotFound => ErrorCategory::Lookup,
+            Self::Unsupported => ErrorCategory::Unsupported,
+            Self::Cancelled => ErrorCategory::Cancelled,
+            Self::Failed | Self::TargetLost => ErrorCategory::Failure,
+        }
+    }
+}
+
+/// The groups of error kinds that languages give error types of their own:
+/// a binding's error of a kind is also its language's error of the kind's
+/// category, where the language has one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ErrorCategory {
+    /// The caller passed a value that is wrong whatever the state, or that
+    /// names something that exists already.
+    Argument,
+    /// The call doesn't fit the state of what it acts on now.
+    State,
+    /// Nothing has the given name or ID.
+    Lookup,
+    /// The platform or the build lacks the feature.
+    Unsupported,
+    /// The work stopped before it finished.
+    Cancelled,
+    /// The library or the platform failed, through no fault of the caller.
+    Failure,
 }
 
 /// A platform that a function or a union variant can be limited to.
