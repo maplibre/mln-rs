@@ -214,6 +214,7 @@
     "platform": "macos-arm64",
     "runner": "blacksmith-6vcpu-macos-26"
   },
+  { "job": "zig", "unit": "zig" },
   { "job": "web", "unit": "web" },
   { "job": "bench", "unit": "bench" }
 ]

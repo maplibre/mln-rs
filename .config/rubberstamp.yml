@@ -259,6 +259,23 @@ ci:
               - ffi/c/build.rs
               - ffi/c/include/**
           then: apply
+    zig:
+      covers: >-
+        Builds the Zig binding (bindings/zig), whose source binding-gen
+        generates from the binding model at build time, against the C library
+        packed with Cargo's dev profile on Linux x64, and runs its tests and
+        `zig fmt --check`. Catches changes to the binding model, its C names,
+        the Zig emitter or the C headers that break the Zig binding.
+      rules:
+        - if:
+            files:
+              - bindings/zig/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/include/**
+              - .config/mise/tasks/zig/**
+          then: apply
     package:
       covers: >-
         Runs `cargo package --locked` for every publishable crate and builds all
