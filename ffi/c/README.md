@@ -215,7 +215,7 @@ typedef struct mln_style_expression_options {
 
 mln_style_expression_options options = {.size = sizeof(options)};
 options.fields = MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE;
-options.expected_type.kind = MLN_STYLE_EXPRESSION_TYPE_NUMBER;
+options.expected_type.kind = MLN_STYLE_EXPRESSION_TYPE_KIND_NUMBER;
 ```
 
 - The bits are a bitmask enum named `mln_<x>_field`, and `fields` has the type

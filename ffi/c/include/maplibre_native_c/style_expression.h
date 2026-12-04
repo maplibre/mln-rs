@@ -25,25 +25,25 @@ extern "C" {
  */
 typedef enum mln_style_expression_type_kind : uint32_t {
   /** Any type. */
-  MLN_STYLE_EXPRESSION_TYPE_VALUE = 0,
-  MLN_STYLE_EXPRESSION_TYPE_NUMBER = 1,
-  MLN_STYLE_EXPRESSION_TYPE_STRING = 2,
-  MLN_STYLE_EXPRESSION_TYPE_BOOLEAN = 3,
-  MLN_STYLE_EXPRESSION_TYPE_COLOR = 4,
-  MLN_STYLE_EXPRESSION_TYPE_OBJECT = 5,
-  MLN_STYLE_EXPRESSION_TYPE_FORMATTED = 6,
-  MLN_STYLE_EXPRESSION_TYPE_IMAGE = 7,
-  MLN_STYLE_EXPRESSION_TYPE_PADDING = 8,
-  MLN_STYLE_EXPRESSION_TYPE_VARIABLE_ANCHOR_OFFSET_COLLECTION = 9,
-  MLN_STYLE_EXPRESSION_TYPE_ARRAY = 10,
+  MLN_STYLE_EXPRESSION_TYPE_KIND_VALUE = 0,
+  MLN_STYLE_EXPRESSION_TYPE_KIND_NUMBER = 1,
+  MLN_STYLE_EXPRESSION_TYPE_KIND_STRING = 2,
+  MLN_STYLE_EXPRESSION_TYPE_KIND_BOOLEAN = 3,
+  MLN_STYLE_EXPRESSION_TYPE_KIND_COLOR = 4,
+  MLN_STYLE_EXPRESSION_TYPE_KIND_OBJECT = 5,
+  MLN_STYLE_EXPRESSION_TYPE_KIND_FORMATTED = 6,
+  MLN_STYLE_EXPRESSION_TYPE_KIND_IMAGE = 7,
+  MLN_STYLE_EXPRESSION_TYPE_KIND_PADDING = 8,
+  MLN_STYLE_EXPRESSION_TYPE_KIND_VARIABLE_ANCHOR_OFFSET_COLLECTION = 9,
+  MLN_STYLE_EXPRESSION_TYPE_KIND_ARRAY = 10,
 } mln_style_expression_type_kind;
 
 /** The type of a style expression's result. */
 typedef struct mln_style_expression_type {
   mln_style_expression_type_kind kind;
   /**
-   * The type of each item when `kind` is MLN_STYLE_EXPRESSION_TYPE_ARRAY. It
-   * can't be an array itself.
+   * The type of each item when `kind` is MLN_STYLE_EXPRESSION_TYPE_KIND_ARRAY.
+   * It can't be an array itself.
    */
   mln_style_expression_type_kind item_kind;
   /** The length of an array, or 0 for any length. */

@@ -5929,27 +5929,27 @@ pub struct mln_frame_pacing_options {
     pub view: *mut ::core::ffi::c_void,
 }
 /// Any type.
-pub const MLN_STYLE_EXPRESSION_TYPE_VALUE: mln_style_expression_type_kind = 0;
+pub const MLN_STYLE_EXPRESSION_TYPE_KIND_VALUE: mln_style_expression_type_kind = 0;
 /// Any type.
-pub const MLN_STYLE_EXPRESSION_TYPE_NUMBER: mln_style_expression_type_kind = 1;
+pub const MLN_STYLE_EXPRESSION_TYPE_KIND_NUMBER: mln_style_expression_type_kind = 1;
 /// Any type.
-pub const MLN_STYLE_EXPRESSION_TYPE_STRING: mln_style_expression_type_kind = 2;
+pub const MLN_STYLE_EXPRESSION_TYPE_KIND_STRING: mln_style_expression_type_kind = 2;
 /// Any type.
-pub const MLN_STYLE_EXPRESSION_TYPE_BOOLEAN: mln_style_expression_type_kind = 3;
+pub const MLN_STYLE_EXPRESSION_TYPE_KIND_BOOLEAN: mln_style_expression_type_kind = 3;
 /// Any type.
-pub const MLN_STYLE_EXPRESSION_TYPE_COLOR: mln_style_expression_type_kind = 4;
+pub const MLN_STYLE_EXPRESSION_TYPE_KIND_COLOR: mln_style_expression_type_kind = 4;
 /// Any type.
-pub const MLN_STYLE_EXPRESSION_TYPE_OBJECT: mln_style_expression_type_kind = 5;
+pub const MLN_STYLE_EXPRESSION_TYPE_KIND_OBJECT: mln_style_expression_type_kind = 5;
 /// Any type.
-pub const MLN_STYLE_EXPRESSION_TYPE_FORMATTED: mln_style_expression_type_kind = 6;
+pub const MLN_STYLE_EXPRESSION_TYPE_KIND_FORMATTED: mln_style_expression_type_kind = 6;
 /// Any type.
-pub const MLN_STYLE_EXPRESSION_TYPE_IMAGE: mln_style_expression_type_kind = 7;
+pub const MLN_STYLE_EXPRESSION_TYPE_KIND_IMAGE: mln_style_expression_type_kind = 7;
 /// Any type.
-pub const MLN_STYLE_EXPRESSION_TYPE_PADDING: mln_style_expression_type_kind = 8;
+pub const MLN_STYLE_EXPRESSION_TYPE_KIND_PADDING: mln_style_expression_type_kind = 8;
 /// Any type.
-pub const MLN_STYLE_EXPRESSION_TYPE_VARIABLE_ANCHOR_OFFSET_COLLECTION: mln_style_expression_type_kind = 9;
+pub const MLN_STYLE_EXPRESSION_TYPE_KIND_VARIABLE_ANCHOR_OFFSET_COLLECTION: mln_style_expression_type_kind = 9;
 /// Any type.
-pub const MLN_STYLE_EXPRESSION_TYPE_ARRAY: mln_style_expression_type_kind = 10;
+pub const MLN_STYLE_EXPRESSION_TYPE_KIND_ARRAY: mln_style_expression_type_kind = 10;
 /// The type of a style expression's result, or of the items of an array result.
 pub type mln_style_expression_type_kind = u32;
 /// The type of a style expression's result.
@@ -5957,8 +5957,8 @@ pub type mln_style_expression_type_kind = u32;
 #[derive(Debug, Copy, Clone)]
 pub struct mln_style_expression_type {
     pub kind: mln_style_expression_type_kind,
-    /** The type of each item when `kind` is MLN_STYLE_EXPRESSION_TYPE_ARRAY. It
- can't be an array itself.*/
+    /** The type of each item when `kind` is MLN_STYLE_EXPRESSION_TYPE_KIND_ARRAY.
+ It can't be an array itself.*/
     pub item_kind: mln_style_expression_type_kind,
     /// The length of an array, or 0 for any length.
     pub item_count: u32,

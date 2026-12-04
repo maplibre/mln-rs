@@ -800,8 +800,8 @@ mod tests {
             size: size_of::<mln_style_expression_options>() as u32,
             fields: MLN_STYLE_EXPRESSION_OPTION_REGISTRY,
             expected_type: crate::generated::types::mln_style_expression_type {
-                kind: crate::generated::types::MLN_STYLE_EXPRESSION_TYPE_VALUE,
-                item_kind: crate::generated::types::MLN_STYLE_EXPRESSION_TYPE_VALUE,
+                kind: crate::generated::types::MLN_STYLE_EXPRESSION_TYPE_KIND_VALUE,
+                item_kind: crate::generated::types::MLN_STYLE_EXPRESSION_TYPE_KIND_VALUE,
                 item_count: 0,
             },
             registry,

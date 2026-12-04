@@ -186,7 +186,7 @@ static void an_expected_type_coerces_strings_and_asserts_the_rest(void) {
     .size = sizeof(mln_style_expression_options)
   };
   options.fields = MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE;
-  options.expected_type.kind = MLN_STYLE_EXPRESSION_TYPE_STRING;
+  options.expected_type.kind = MLN_STYLE_EXPRESSION_TYPE_KIND_STRING;
   mln_style_expression expression = create_typed("[\"get\", \"n\"]", &options);
   mln_style_expression_inputs inputs = feature_inputs(
     "{\"type\":\"Feature\",\"geometry\":null,\"properties\":{\"n\":5}}"
@@ -194,7 +194,7 @@ static void an_expected_type_coerces_strings_and_asserts_the_rest(void) {
   expect_result(expression, &inputs, "\"5\"");
   mln_style_expression_release(expression);
 
-  options.expected_type.kind = MLN_STYLE_EXPRESSION_TYPE_NUMBER;
+  options.expected_type.kind = MLN_STYLE_EXPRESSION_TYPE_KIND_NUMBER;
   expression = create_typed("[\"get\", \"name\"]", &options);
   inputs = feature_inputs(
     "{\"type\":\"Feature\",\"geometry\":null,\"properties\":"
@@ -206,7 +206,7 @@ static void an_expected_type_coerces_strings_and_asserts_the_rest(void) {
   mln_style_expression_release(expression);
 
   // A color type converts a string literal, as a color layer property does.
-  options.expected_type.kind = MLN_STYLE_EXPRESSION_TYPE_COLOR;
+  options.expected_type.kind = MLN_STYLE_EXPRESSION_TYPE_KIND_COLOR;
   expect_result(
     expression = create_typed("\"#00ff00\"", &options), NULL,
     "[\"rgba\",0.0,255.0,0.0,1.0]"
@@ -214,8 +214,8 @@ static void an_expected_type_coerces_strings_and_asserts_the_rest(void) {
   mln_style_expression_release(expression);
 
   options.expected_type = (mln_style_expression_type){
-    .kind = MLN_STYLE_EXPRESSION_TYPE_ARRAY,
-    .item_kind = MLN_STYLE_EXPRESSION_TYPE_NUMBER,
+    .kind = MLN_STYLE_EXPRESSION_TYPE_KIND_ARRAY,
+    .item_kind = MLN_STYLE_EXPRESSION_TYPE_KIND_NUMBER,
     .item_count = 2,
   };
   expression = create_typed("[\"literal\", [1, 2]]", &options);
@@ -277,8 +277,8 @@ static void creation_rejects_invalid_arguments(void) {
   options.expected_type.kind = 99;
   MLN_TEST_INVALID(create_status("1", &options));
   options.expected_type = (mln_style_expression_type){
-    .kind = MLN_STYLE_EXPRESSION_TYPE_ARRAY,
-    .item_kind = MLN_STYLE_EXPRESSION_TYPE_ARRAY,
+    .kind = MLN_STYLE_EXPRESSION_TYPE_KIND_ARRAY,
+    .item_kind = MLN_STYLE_EXPRESSION_TYPE_KIND_ARRAY,
   };
   MLN_TEST_INVALID(create_status("[\"literal\", [[1]]]", &options));
   options.expected_type.item_kind = 99;

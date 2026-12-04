@@ -17,11 +17,11 @@ use crate::generated::abi::{KNOWN_STYLE_EXPRESSION_INPUT_FIELDS, KNOWN_STYLE_EXP
 use crate::generated::types::{
     MLN_STYLE_EXPRESSION_INPUT_CAMERA, MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID,
     MLN_STYLE_EXPRESSION_INPUT_COLOR_RAMP_PARAMETER, MLN_STYLE_EXPRESSION_INPUT_ZOOM,
-    MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE, MLN_STYLE_EXPRESSION_OPTION_REGISTRY, MLN_STYLE_EXPRESSION_TYPE_ARRAY,
-    MLN_STYLE_EXPRESSION_TYPE_BOOLEAN, MLN_STYLE_EXPRESSION_TYPE_COLOR, MLN_STYLE_EXPRESSION_TYPE_FORMATTED,
-    MLN_STYLE_EXPRESSION_TYPE_IMAGE, MLN_STYLE_EXPRESSION_TYPE_NUMBER, MLN_STYLE_EXPRESSION_TYPE_OBJECT,
-    MLN_STYLE_EXPRESSION_TYPE_PADDING, MLN_STYLE_EXPRESSION_TYPE_STRING, MLN_STYLE_EXPRESSION_TYPE_VALUE,
-    MLN_STYLE_EXPRESSION_TYPE_VARIABLE_ANCHOR_OFFSET_COLLECTION, mln_buffer_view, mln_diagnostic, mln_status,
+    MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE, MLN_STYLE_EXPRESSION_OPTION_REGISTRY, MLN_STYLE_EXPRESSION_TYPE_KIND_ARRAY,
+    MLN_STYLE_EXPRESSION_TYPE_KIND_BOOLEAN, MLN_STYLE_EXPRESSION_TYPE_KIND_COLOR, MLN_STYLE_EXPRESSION_TYPE_KIND_FORMATTED,
+    MLN_STYLE_EXPRESSION_TYPE_KIND_IMAGE, MLN_STYLE_EXPRESSION_TYPE_KIND_NUMBER, MLN_STYLE_EXPRESSION_TYPE_KIND_OBJECT,
+    MLN_STYLE_EXPRESSION_TYPE_KIND_PADDING, MLN_STYLE_EXPRESSION_TYPE_KIND_STRING, MLN_STYLE_EXPRESSION_TYPE_KIND_VALUE,
+    MLN_STYLE_EXPRESSION_TYPE_KIND_VARIABLE_ANCHOR_OFFSET_COLLECTION, mln_buffer_view, mln_diagnostic, mln_status,
     mln_style_expression, mln_style_expression_camera, mln_style_expression_info, mln_style_expression_inputs,
     mln_style_expression_options, mln_style_expression_type, mln_style_expression_type_kind,
 };
@@ -61,25 +61,25 @@ unsafe fn optional_text(view: mln_buffer_view, name: &str) -> Result<Option<Stri
 
 fn type_kind(kind: mln_style_expression_type_kind) -> Option<Type> {
     Some(match kind {
-        MLN_STYLE_EXPRESSION_TYPE_VALUE => Type::Value,
-        MLN_STYLE_EXPRESSION_TYPE_NUMBER => Type::Number,
-        MLN_STYLE_EXPRESSION_TYPE_STRING => Type::String,
-        MLN_STYLE_EXPRESSION_TYPE_BOOLEAN => Type::Boolean,
-        MLN_STYLE_EXPRESSION_TYPE_COLOR => Type::Color,
-        MLN_STYLE_EXPRESSION_TYPE_OBJECT => Type::Object,
-        MLN_STYLE_EXPRESSION_TYPE_FORMATTED => Type::Formatted,
-        MLN_STYLE_EXPRESSION_TYPE_IMAGE => Type::Image,
-        MLN_STYLE_EXPRESSION_TYPE_PADDING => Type::Padding,
-        MLN_STYLE_EXPRESSION_TYPE_VARIABLE_ANCHOR_OFFSET_COLLECTION => Type::VariableAnchorOffsetCollection,
+        MLN_STYLE_EXPRESSION_TYPE_KIND_VALUE => Type::Value,
+        MLN_STYLE_EXPRESSION_TYPE_KIND_NUMBER => Type::Number,
+        MLN_STYLE_EXPRESSION_TYPE_KIND_STRING => Type::String,
+        MLN_STYLE_EXPRESSION_TYPE_KIND_BOOLEAN => Type::Boolean,
+        MLN_STYLE_EXPRESSION_TYPE_KIND_COLOR => Type::Color,
+        MLN_STYLE_EXPRESSION_TYPE_KIND_OBJECT => Type::Object,
+        MLN_STYLE_EXPRESSION_TYPE_KIND_FORMATTED => Type::Formatted,
+        MLN_STYLE_EXPRESSION_TYPE_KIND_IMAGE => Type::Image,
+        MLN_STYLE_EXPRESSION_TYPE_KIND_PADDING => Type::Padding,
+        MLN_STYLE_EXPRESSION_TYPE_KIND_VARIABLE_ANCHOR_OFFSET_COLLECTION => Type::VariableAnchorOffsetCollection,
         _ => return None,
     })
 }
 
 fn expected_type(expected: mln_style_expression_type) -> Result<Type, Error> {
-    if expected.kind != MLN_STYLE_EXPRESSION_TYPE_ARRAY {
+    if expected.kind != MLN_STYLE_EXPRESSION_TYPE_KIND_ARRAY {
         return type_kind(expected.kind).ok_or_else(|| Error::invalid_argument("expected_type.kind is unknown"));
     }
-    if expected.item_kind == MLN_STYLE_EXPRESSION_TYPE_ARRAY {
+    if expected.item_kind == MLN_STYLE_EXPRESSION_TYPE_KIND_ARRAY {
         return Err(Error::invalid_argument("expected_type.item_kind must not be an array"));
     }
     let item =
