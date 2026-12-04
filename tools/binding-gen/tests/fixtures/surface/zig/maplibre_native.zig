@@ -170,6 +170,11 @@ pub const logging = struct {
     }
 };
 
+/// The most zoom levels that `ZoomLevels` holds.
+///
+/// C: `MLN_MAX_ZOOM_LEVELS`
+pub const max_zoom_levels: u32 = c.MLN_MAX_ZOOM_LEVELS;
+
 /// What a runtime reports about itself.
 ///
 /// C: `mln_runtime_info`
@@ -200,6 +205,53 @@ pub const RuntimeInfo = struct {
     }
 };
 
+/// An offline region of a runtime's cache database.
+///
+/// C: `mln_region`
+pub const Region = struct {
+    id: i64,
+    name: []const u8,
+
+    /// The C value of `self`.
+    pub fn toC(self: Region) c.mln_region {
+        var raw = std.mem.zeroes(c.mln_region);
+        raw.size = @sizeOf(c.mln_region);
+        raw.id = self.id;
+        raw.name = support.view(self.name);
+        return raw;
+    }
+
+    /// The value of `raw`, whose text and lists stay the library's.
+    pub fn fromC(raw: c.mln_region) Region {
+        return .{
+            .id = raw.id,
+            .name = support.slice(raw.name),
+        };
+    }
+};
+
+/// The zoom levels that a runtime downloads, at most `max_zoom_levels`.
+///
+/// C: `mln_zoom_levels`
+pub const ZoomLevels = struct {
+    levels: support.Fixed(u16, c.MLN_MAX_ZOOM_LEVELS),
+
+    /// The C value of `self`.
+    pub fn toC(self: ZoomLevels) c.mln_zoom_levels {
+        var raw = std.mem.zeroes(c.mln_zoom_levels);
+        raw.levels = self.levels.toC(u16);
+        raw.level_count = self.levels.len;
+        return raw;
+    }
+
+    /// The value of `raw`, whose text and lists stay the library's.
+    pub fn fromC(raw: c.mln_zoom_levels) ZoomLevels {
+        return .{
+            .levels = .fromC(&raw.levels, raw.level_count),
+        };
+    }
+};
+
 /// A maintenance action on a runtime's cache database.
 ///
 /// A newer library can return values that this binding doesn't name.
@@ -218,6 +270,19 @@ pub const CacheDatabaseOperation = enum(u32) {
 pub const Registry = struct {
     /// The C API's handle.
     handle: c.mln_registry,
+
+    /// Loads the plugins at `path`, which the registry holds once it's ready.
+    ///
+    /// Returns the new object at once; `completion` runs once it's ready.
+    ///
+    /// C: `mln_registry_load`
+    pub fn load(path: []const u8, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!Registry {
+        var out: c.mln_registry = 0;
+        const raw_completion = try completion.intoC();
+        errdefer support.releaseUserData(raw_completion.user_data);
+        try support.call(c.mln_registry_load, .{ support.view(path), &out, &raw_completion }, diagnostic);
+        return .{ .handle = out };
+    }
 
     /// Releases the registry.
     ///
@@ -288,6 +353,31 @@ pub const Runtime = struct {
         try support.call(c.mln_runtime_get_cache_size, .{ self.handle, &raw_completion }, diagnostic);
     }
 
+    /// Reads the runtime's info; see `Runtime.dispose()`.
+    ///
+    /// The result borrows its text, bytes and lists from the library until the
+    /// next call of this function on `self`, or until `self` is released.
+    ///
+    /// C: `mln_runtime_get_info`
+    pub fn getInfo(self: Runtime) RuntimeInfo {
+        var out = std.mem.zeroes(c.mln_runtime_info);
+        out.size = @sizeOf(c.mln_runtime_info);
+        support.callInfallible("mln_runtime_get_info", c.mln_runtime_get_info, .{ self.handle, &out });
+        return RuntimeInfo.fromC(out);
+    }
+
+    /// Reads the runtime's info once its pending commands have run.
+    ///
+    /// Completion errors:
+    /// - `error.Cancelled` when the runtime is released first.
+    ///
+    /// C: `mln_runtime_read_info`
+    pub fn readInfo(self: Runtime, completion: Completion(RuntimeInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        const raw_completion = try completion.intoC();
+        errdefer support.releaseUserData(raw_completion.user_data);
+        try support.call(c.mln_runtime_read_info, .{ self.handle, &raw_completion }, diagnostic);
+    }
+
     /// Replaces the runtime's cache database with a `RuntimeInfo.snapshot`.
     ///
     /// C: `mln_runtime_restore`
@@ -309,6 +399,76 @@ pub const Runtime = struct {
         const raw_handler = try handler.intoC();
         errdefer support.releaseUserData(raw_handler.user_data);
         try support.call(c.mln_runtime_set_request_filter, .{ self.handle, &raw_handler }, diagnostic);
+    }
+
+    /// Limits the runtime's cache database to `bytes`.
+    ///
+    /// `completion` may be null when the caller doesn't need the result.
+    ///
+    /// C: `mln_runtime_set_cache_limit`
+    pub fn setCacheLimit(self: Runtime, bytes: u64, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        const raw_completion = if (completion) |value| try value.intoC() else null;
+        errdefer if (raw_completion) |raw| support.releaseUserData(raw.user_data);
+        try support.call(c.mln_runtime_set_cache_limit, .{ self.handle, bytes, if (raw_completion) |*raw| raw else null }, diagnostic);
+    }
+
+    /// Finds the region named `name`, if there is one.
+    ///
+    /// C: `mln_runtime_find_region`
+    pub fn findRegion(self: Runtime, name: []const u8, completion: Completion(?Region), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        const raw_completion = try completion.intoC();
+        errdefer support.releaseUserData(raw_completion.user_data);
+        try support.call(c.mln_runtime_find_region, .{ self.handle, support.view(name), &raw_completion }, diagnostic);
+    }
+
+    /// Lists the runtime's regions once its pending commands have run.
+    ///
+    /// C: `mln_runtime_list_regions`
+    pub fn listRegions(self: Runtime, completion: Completion([]const Region), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        const raw_completion = try completion.intoC();
+        errdefer support.releaseUserData(raw_completion.user_data);
+        try support.call(c.mln_runtime_list_regions, .{ self.handle, &raw_completion }, diagnostic);
+    }
+
+    /// Reads the runtime's settings, as JSON.
+    ///
+    /// C: `mln_runtime_read_settings`
+    pub fn readSettings(self: Runtime, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        const raw_completion = try completion.intoC();
+        errdefer support.releaseUserData(raw_completion.user_data);
+        try support.call(c.mln_runtime_read_settings, .{ self.handle, &raw_completion }, diagnostic);
+    }
+
+    /// The regions that the runtime knows of now.
+    ///
+    /// The result borrows its text, bytes and lists from the library until the
+    /// next call of this function on `self`, or until `self` is released.
+    ///
+    /// C: `mln_runtime_regions`
+    pub fn regions(self: Runtime) support.Strided(Region) {
+        var out = std.mem.zeroes(c.mln_region_list);
+        out.size = @sizeOf(c.mln_region_list);
+        support.callInfallible("mln_runtime_regions", c.mln_runtime_regions, .{ self.handle, &out });
+        return .fromList(out);
+    }
+
+    /// The zoom levels that the runtime downloads.
+    ///
+    /// C: `mln_runtime_get_zoom_levels`
+    pub fn getZoomLevels(self: Runtime) ZoomLevels {
+        var out = std.mem.zeroes(c.mln_zoom_levels);
+        support.callInfallible("mln_runtime_get_zoom_levels", c.mln_runtime_get_zoom_levels, .{ self.handle, &out });
+        return ZoomLevels.fromC(out);
+    }
+
+    /// The size of each region of `ids` in the cache database, in bytes.
+    ///
+    /// `sizes` holds as many values as `ids`, which the call writes.
+    ///
+    /// C: `mln_runtime_measure_regions`
+    pub fn measureRegions(self: Runtime, ids: []const i64, sizes: []u64, diagnostic: ?*Diagnostic) Error!void {
+        if (sizes.len != ids.len) return error.InvalidArgument;
+        try support.call(c.mln_runtime_measure_regions, .{ self.handle, @as([*c]const i64, @ptrCast(ids.ptr)), ids.len, @as([*c]u64, @ptrCast(sizes.ptr)) }, diagnostic);
     }
 };
 

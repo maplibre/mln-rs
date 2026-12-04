@@ -10,8 +10,7 @@ use mln_engine::storage::offline::{
 use mln_ffi_runtime::offline;
 use mln_style::geo::LatLngBounds;
 
-use crate::buffer::LentText;
-use crate::completion::{self, CompletionValue, Generations, PendingCompletion};
+use crate::completion::{self, CompletionValue, Lending, PendingCompletion};
 use crate::error::Error;
 use crate::events::offline_status;
 use crate::generated::types::{
@@ -23,115 +22,73 @@ use crate::generated::types::{
     mln_offline_region_id, mln_offline_region_info, mln_offline_region_status,
     mln_offline_tile_pyramid_region_definition, mln_runtime, mln_runtime_event_flags, mln_status,
 };
+use crate::lend::Memory;
 use crate::{abi, buffer, geo, runtime};
 
-/// What a region's definition covers, as a completion lends it.
-enum Shape {
-    TilePyramid(mln_lat_lng_bounds),
-    /// The geometry as GeoJSON text.
-    Geometry(LentText),
-}
-
-/// A region that a completion lends as an `mln_offline_region_info`, with the
-/// text and bytes that its views point into.
-struct LentRegion {
+/// A region as a completion lends it, an `mln_offline_region_info`, with its
+/// text and bytes copied into `memory`.
+fn region_info(
     id: mln_offline_region_id,
-    shape: Shape,
-    style_url: LentText,
-    min_zoom: f64,
-    max_zoom: f64,
-    pixel_ratio: f32,
-    include_ideographs: bool,
-    metadata: Vec<u8>,
+    definition: &OfflineRegionDefinition,
+    metadata: &[u8],
+    memory: &mut Memory,
+) -> mln_offline_region_info {
+    let style_url = memory.text(definition.style_url());
+    let (min_zoom, max_zoom) = (definition.min_zoom(), definition.max_zoom());
+    let (pixel_ratio, include_ideographs) = (definition.pixel_ratio(), definition.include_ideographs());
+    let (kind, data) = match definition {
+        OfflineRegionDefinition::TilePyramid(pyramid) => (
+            MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID,
+            mln_offline_region_definition_data {
+                tile_pyramid: mln_offline_tile_pyramid_region_definition {
+                    style_url,
+                    bounds: mln_lat_lng_bounds {
+                        southwest: geo::from_lat_lng(pyramid.bounds.southwest()),
+                        northeast: geo::from_lat_lng(pyramid.bounds.northeast()),
+                    },
+                    min_zoom,
+                    max_zoom,
+                    pixel_ratio,
+                    include_ideographs,
+                },
+            },
+        ),
+        OfflineRegionDefinition::Geometry(shaped) => (
+            MLN_OFFLINE_REGION_DEFINITION_GEOMETRY,
+            mln_offline_region_definition_data {
+                geometry: mln_offline_geometry_region_definition {
+                    style_url,
+                    geometry: memory.text(&geojson::Geometry::new((&shaped.geometry).into()).to_string()),
+                    min_zoom,
+                    max_zoom,
+                    pixel_ratio,
+                    include_ideographs,
+                },
+            },
+        ),
+    };
+    let (metadata, metadata_size) = memory.items(metadata.to_vec());
+    mln_offline_region_info {
+        id,
+        definition: mln_offline_region_definition {
+            size: size_of::<mln_offline_region_definition>() as u32,
+            type_: kind,
+            data,
+        },
+        metadata,
+        metadata_size,
+    }
 }
 
-impl LentRegion {
-    fn new(region: &OfflineRegion) -> Self {
-        Self::from_parts(region.id, &region.definition, &region.metadata)
-    }
-
-    fn from_parts(id: mln_offline_region_id, definition: &OfflineRegionDefinition, metadata: &[u8]) -> Self {
-        let shape = match definition {
-            OfflineRegionDefinition::TilePyramid(pyramid) => Shape::TilePyramid(mln_lat_lng_bounds {
-                southwest: geo::from_lat_lng(pyramid.bounds.southwest()),
-                northeast: geo::from_lat_lng(pyramid.bounds.northeast()),
-            }),
-            OfflineRegionDefinition::Geometry(shaped) => {
-                Shape::Geometry(LentText::new(&geojson::Geometry::new((&shaped.geometry).into()).to_string()))
-            }
-        };
-        LentRegion {
-            id,
-            shape,
-            style_url: LentText::new(definition.style_url()),
-            min_zoom: definition.min_zoom(),
-            max_zoom: definition.max_zoom(),
-            pixel_ratio: definition.pixel_ratio(),
-            include_ideographs: definition.include_ideographs(),
-            metadata: metadata.to_vec(),
-        }
-    }
-
-    /// The region's C view, valid while `self` is.
-    fn info(&self) -> mln_offline_region_info {
-        let (kind, data) = match &self.shape {
-            Shape::TilePyramid(bounds) => (
-                MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID,
-                mln_offline_region_definition_data {
-                    tile_pyramid: mln_offline_tile_pyramid_region_definition {
-                        style_url: self.style_url.view(),
-                        bounds: *bounds,
-                        min_zoom: self.min_zoom,
-                        max_zoom: self.max_zoom,
-                        pixel_ratio: self.pixel_ratio,
-                        include_ideographs: self.include_ideographs,
-                    },
-                },
-            ),
-            Shape::Geometry(geometry) => (
-                MLN_OFFLINE_REGION_DEFINITION_GEOMETRY,
-                mln_offline_region_definition_data {
-                    geometry: mln_offline_geometry_region_definition {
-                        style_url: self.style_url.view(),
-                        geometry: geometry.view(),
-                        min_zoom: self.min_zoom,
-                        max_zoom: self.max_zoom,
-                        pixel_ratio: self.pixel_ratio,
-                        include_ideographs: self.include_ideographs,
-                    },
-                },
-            ),
-        };
-        mln_offline_region_info {
-            id: self.id,
-            definition: mln_offline_region_definition {
-                size: size_of::<mln_offline_region_definition>() as u32,
-                type_: kind,
-                data,
-            },
-            metadata: if self.metadata.is_empty() { core::ptr::null() } else { self.metadata.as_ptr() },
-            metadata_size: self.metadata.len(),
-        }
-    }
+/// `region` as a completion lends it ([`region_info`]).
+fn encode_region(region: &OfflineRegion, memory: &mut Memory) -> mln_offline_region_info {
+    region_info(region.id, &region.definition, &region.metadata, memory)
 }
 
 /// Regions: `value` holds one `mln_offline_region_info` for each, or is null
 /// for none.
-struct Regions(Vec<LentRegion>);
-
-impl Regions {
-    fn new<'a>(regions: impl IntoIterator<Item = &'a OfflineRegion>) -> Self {
-        Regions(regions.into_iter().map(LentRegion::new).collect())
-    }
-}
-
-impl CompletionValue for Regions {
-    type Item = mln_offline_region_info;
-
-    fn lend<R>(&self, f: impl FnOnce(&[mln_offline_region_info]) -> R) -> R {
-        let infos: Vec<_> = self.0.iter().map(LentRegion::info).collect();
-        f(&infos)
-    }
+fn regions(regions: Vec<OfflineRegion>) -> Lending<mln_offline_region_info> {
+    Lending::list(regions, |region, memory| encode_region(&region, memory))
 }
 
 /// A download's progress: `value` is one `mln_offline_region_status`.
@@ -188,9 +145,7 @@ unsafe fn operation<T: Send + 'static, V: CompletionValue>(
     // SAFETY: the caller's contract.
     let pending = unsafe { PendingCompletion::new(completion) }?;
     let sent = send(object.runtime.inner().offline())?;
-    completion::forward(sent, Some(pending.accept()), move |result| {
-        (result.map(value).map_err(Error::from), Generations::default())
-    });
+    completion::forward(sent, Some(pending.accept()), move |result| result.map(value).map_err(Error::from));
     Ok(())
 }
 
@@ -296,7 +251,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_create_offline_region(
                 runtime,
                 completion,
                 |offline| offline.create_region(definition, metadata),
-                |region| Regions::new([&region]),
+                |region| Lending::one(region, |region, memory| encode_region(&region, memory)),
             )
         }
     })
@@ -317,7 +272,12 @@ pub(crate) unsafe extern "C" fn mln_runtime_get_offline_region(
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         unsafe {
-            operation(runtime, completion, |offline| offline.region(region_id), |region| Regions::new(region.as_ref()))
+            operation(
+                runtime,
+                completion,
+                |offline| offline.region(region_id),
+                |region| Lending::optional(region, |region, memory| encode_region(&region, memory)),
+            )
         }
     })
 }
@@ -335,7 +295,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_list_offline_regions(
 ) -> mln_status {
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
-        unsafe { operation(runtime, completion, |offline| offline.regions(), |regions| Regions::new(&regions)) }
+        unsafe { operation(runtime, completion, |offline| offline.regions(), regions) }
     })
 }
 
@@ -355,9 +315,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_merge_offline_regions(
         // SAFETY: the caller's contract.
         let path = unsafe { buffer::text(side_database_path, "side_database_path") }?.to_owned();
         // SAFETY: the caller's contract.
-        unsafe {
-            operation(runtime, completion, |offline| offline.merge_regions(path), |regions| Regions::new(&regions))
-        }
+        unsafe { operation(runtime, completion, |offline| offline.merge_regions(path), regions) }
     })
 }
 
@@ -384,7 +342,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_update_offline_region_metadata(
                 runtime,
                 completion,
                 |offline| offline.update_region_metadata(region_id, metadata),
-                |region| Regions::new([&region]),
+                |region| Lending::one(region, |region, memory| encode_region(&region, memory)),
             )
         }
     })
@@ -603,11 +561,11 @@ mod tests {
     fn a_region_lends_the_definition_it_was_created_with() {
         let line = r#"{"type":"LineString","coordinates":[[2,1],[4,3]]}"#;
         for descriptor in [pyramid(), shaped(line)] {
-            let lent = LentRegion::from_parts(7, &convert(&descriptor).unwrap(), &[1, 2]);
-            let info = lent.info();
+            let mut memory = Memory::default();
+            let info = region_info(7, &convert(&descriptor).unwrap(), &[1, 2], &mut memory);
             assert_eq!((info.id, info.metadata_size), (7, 2));
             assert_eq!(info.definition.type_, descriptor.type_);
-            // SAFETY: the info's views point into `lent`, which is live, and
+            // SAFETY: the info's views point into `memory`, which is live, and
             // each union read is of the member that the type names.
             unsafe {
                 assert_eq!(*info.metadata.add(1), 2);
@@ -624,8 +582,8 @@ mod tests {
                 }
             }
         }
-        let empty = LentRegion::from_parts(8, &convert(&pyramid()).unwrap(), &[]);
-        assert!(empty.info().metadata.is_null());
+        let empty = region_info(8, &convert(&pyramid()).unwrap(), &[], &mut Memory::default());
+        assert!(empty.metadata.is_null());
     }
 
     #[test]

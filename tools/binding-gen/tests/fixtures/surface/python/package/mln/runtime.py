@@ -7,15 +7,20 @@ from __future__ import annotations
 import enum
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Final
 
 from mln import _native
 
 __all__ = [
     "CacheDatabaseOperation",
+    "MAX_ZOOM_LEVELS",
+    "Region",
+    "RegionBatch",
     "Registry",
     "RequestRules",
     "Runtime",
     "RuntimeInfo",
+    "ZoomLevels",
     "reset",
 ]
 
@@ -28,6 +33,30 @@ class RuntimeInfo:
     cache_path: str | None
     snapshot: bytes
     """The runtime's cache database, as it is on disk."""
+
+
+@dataclass(frozen=True, slots=True)
+class Region:
+    """An offline region of a runtime's cache database."""
+
+    id: int
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class RegionBatch:
+    """The regions that one download fetched."""
+
+    regions: Sequence[Region]
+
+
+@dataclass(frozen=True, slots=True)
+class ZoomLevels:
+    """The zoom levels that a runtime downloads, at most
+    :data:`~mln.runtime.MAX_ZOOM_LEVELS`.
+    """
+
+    levels: Sequence[int]
 
 
 class CacheDatabaseOperation(enum.IntEnum):
@@ -52,6 +81,10 @@ class RequestRules:
     """
 
     allowed_hosts: Sequence[str]
+
+
+MAX_ZOOM_LEVELS: Final = 8
+"""The most zoom levels that :class:`~mln.runtime.ZoomLevels` holds."""
 
 
 reset = _native.runtime.reset

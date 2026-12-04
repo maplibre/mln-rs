@@ -29,7 +29,7 @@ extern "C" {
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_global_state_property(
   mln_map map, mln_buffer_view property_name,
   mln_buffer_view value MLN_BINDING("encoding=json"),
@@ -391,7 +391,7 @@ typedef struct mln_style_transition_options {
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_add_style_source_json(
   mln_map map, mln_buffer_view source_id,
   mln_buffer_view source_json MLN_BINDING("encoding=json"),
@@ -406,7 +406,7 @@ MLN_API mln_status mln_map_add_style_source_json(
  * - MLN_STATUS_INVALID_STATE when a layer still uses the source, or while the
  *   style isn't loaded, as mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_remove_style_source(
   mln_map map, mln_buffer_view source_id, const mln_completion* completion,
   mln_diagnostic* out_diagnostic
@@ -436,7 +436,7 @@ MLN_API mln_status mln_map_get_style_source(
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_style_source_volatile(
   mln_map map, mln_buffer_view source_id, bool is_volatile,
   const mln_completion* completion, mln_diagnostic* out_diagnostic
@@ -468,7 +468,7 @@ MLN_API mln_status mln_map_list_style_sources(
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_add_geo_json_source(
   mln_map map, mln_buffer_view source_id,
   const mln_geo_json_source_options* options MLN_BINDING("nullable=true"),
@@ -486,7 +486,7 @@ MLN_API mln_status mln_map_add_geo_json_source(
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_geo_json_source_url(
   mln_map map, mln_buffer_view source_id, mln_buffer_view url,
   const mln_completion* completion, mln_diagnostic* out_diagnostic
@@ -518,7 +518,7 @@ MLN_API mln_status mln_map_set_geo_json_source_url(
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_geo_json_source_data(
   mln_map map, mln_buffer_view source_id,
   mln_buffer_view data MLN_BINDING("encoding=json"),
@@ -539,7 +539,7 @@ MLN_API mln_status mln_map_set_geo_json_source_data(
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_geo_json_source_synchronous_tiling(
   mln_map map, mln_buffer_view source_id, bool enabled,
   const mln_completion* completion, mln_diagnostic* out_diagnostic
@@ -552,7 +552,7 @@ MLN_API mln_status mln_map_set_geo_json_source_synchronous_tiling(
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_style_image(
   mln_map map, mln_buffer_view image_id,
   const mln_premultiplied_rgba8_image* image,
@@ -568,7 +568,7 @@ MLN_API mln_status mln_map_set_style_image(
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_remove_style_image(
   mln_map map, mln_buffer_view image_id, const mln_completion* completion,
   mln_diagnostic* out_diagnostic
@@ -596,7 +596,7 @@ MLN_API mln_status mln_map_get_style_image(
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_add_image_source_image(
   mln_map map, mln_buffer_view source_id,
   const mln_lat_lng* coordinates MLN_BINDING("length=coordinate_count"),
@@ -614,7 +614,7 @@ MLN_API mln_status mln_map_add_image_source_image(
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_image_source_url(
   mln_map map, mln_buffer_view source_id, mln_buffer_view url,
   const mln_completion* completion, mln_diagnostic* out_diagnostic
@@ -630,7 +630,7 @@ MLN_API mln_status mln_map_set_image_source_url(
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_image_source_image(
   mln_map map, mln_buffer_view source_id,
   const mln_premultiplied_rgba8_image* image, const mln_completion* completion,
@@ -649,7 +649,7 @@ MLN_API mln_status mln_map_set_image_source_image(
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_image_source_coordinates(
   mln_map map, mln_buffer_view source_id,
   const mln_lat_lng* coordinates MLN_BINDING("length=coordinate_count"),
@@ -686,7 +686,7 @@ MLN_API mln_status mln_map_get_image_source_coordinates(
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_add_style_layer_json(
   mln_map map, mln_buffer_view layer_json MLN_BINDING("encoding=json"),
   mln_buffer_view before_layer_id MLN_BINDING("nullable=true"),
@@ -701,7 +701,7 @@ MLN_API mln_status mln_map_add_style_layer_json(
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_remove_style_layer(
   mln_map map, mln_buffer_view layer_id, const mln_completion* completion,
   mln_diagnostic* out_diagnostic
@@ -734,7 +734,7 @@ MLN_API mln_status mln_map_list_style_layers(
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_move_style_layer(
   mln_map map, mln_buffer_view layer_id,
   mln_buffer_view before_layer_id MLN_BINDING("nullable=true"),
@@ -774,7 +774,7 @@ MLN_API mln_status mln_map_get_style_layer_json(
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_style_root_property(
   mln_map map, mln_buffer_view property_name,
   mln_buffer_view value MLN_BINDING("encoding=json"),
@@ -812,7 +812,7 @@ MLN_API mln_status mln_map_get_style_root_property(
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_style_transition_options(
   mln_map map, const mln_style_transition_options* options,
   const mln_completion* completion, mln_diagnostic* out_diagnostic
@@ -838,7 +838,7 @@ MLN_API mln_status mln_map_get_style_transition_options(
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style_url() describes.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_style_layer_property(
   mln_map map, mln_buffer_view layer_id, mln_buffer_view property_name,
   mln_buffer_view value MLN_BINDING("encoding=json"),

@@ -32,6 +32,25 @@ pub fn optionalView(text: ?[]const u8) c.mln_buffer_view;
 pub fn slice(raw: c.mln_buffer_view) []const u8;
 pub fn optionalSlice(raw: c.mln_buffer_view) ?[]const u8;
 pub fn items(comptime T: type, raw: anytype, count: usize) []const T;
+pub fn Strided(comptime T: type) type {
+    return struct {
+        items: ?*const anyopaque = null,
+        item_size: usize = 0,
+        len: usize = 0,
+        pub fn fromList(raw: anytype) Self;
+        pub fn at(self: Self, index: usize) T;
+    };
+}
+pub fn Fixed(comptime T: type, comptime capacity: usize) type {
+    return struct {
+        buffer: [capacity]T = undefined,
+        len: usize = 0,
+        pub fn init(values: []const T) error{Overflow}!Self;
+        pub fn slice(self: *const Self) []const T;
+        pub fn fromC(raw: anytype, count: usize) Self;
+        pub fn toC(self: Self, comptime Raw: type) [capacity]Raw;
+    };
+}
 pub fn erase(context: anytype) ?*anyopaque;
 pub fn unerase(comptime Context: type, context: ?*anyopaque) Context;
 pub fn userData(value: anytype) Allocator.Error!*anyopaque;
@@ -101,12 +120,24 @@ pub const logging = struct {
     pub fn setCallback(handler: LogHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn reset() void;
 };
+pub const max_zoom_levels: u32 = 8;
 pub const RuntimeInfo = struct {
     map_count: u32,
     cache_path: ?[]const u8 = null,
     snapshot: []const u8,
     pub fn toC(self: RuntimeInfo) c.mln_runtime_info;
     pub fn fromC(raw: c.mln_runtime_info) RuntimeInfo;
+};
+pub const Region = struct {
+    id: i64,
+    name: []const u8,
+    pub fn toC(self: Region) c.mln_region;
+    pub fn fromC(raw: c.mln_region) Region;
+};
+pub const ZoomLevels = struct {
+    levels: support.Fixed(u16, c.MLN_MAX_ZOOM_LEVELS),
+    pub fn toC(self: ZoomLevels) c.mln_zoom_levels;
+    pub fn fromC(raw: c.mln_zoom_levels) ZoomLevels;
 };
 pub const CacheDatabaseOperation = enum(u32) {
     clear = 1,
@@ -115,6 +146,7 @@ pub const CacheDatabaseOperation = enum(u32) {
 };
 pub const Registry = struct {
     handle: c.mln_registry,
+    pub fn load(path: []const u8, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!Registry;
     pub fn deinit(self: Registry) void;
 };
 pub const Runtime = struct {
@@ -124,9 +156,18 @@ pub const Runtime = struct {
     pub fn dispose(self: Runtime, diagnostic: ?*Diagnostic) Error!void;
     pub fn runCacheDatabaseOperation(self: Runtime, operation: CacheDatabaseOperation, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn getCacheSize(self: Runtime, completion: Completion(u64), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getInfo(self: Runtime) RuntimeInfo;
+    pub fn readInfo(self: Runtime, completion: Completion(RuntimeInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn restore(self: Runtime, snapshot: []const u8, diagnostic: ?*Diagnostic) Error!void;
     pub fn setLabel(self: Runtime, label: []const u8, registry: Registry, diagnostic: ?*Diagnostic) Error!void;
     pub fn setRequestFilter(self: Runtime, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setCacheLimit(self: Runtime, bytes: u64, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn findRegion(self: Runtime, name: []const u8, completion: Completion(?Region), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn listRegions(self: Runtime, completion: Completion([]const Region), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn readSettings(self: Runtime, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn regions(self: Runtime) support.Strided(Region);
+    pub fn getZoomLevels(self: Runtime) ZoomLevels;
+    pub fn measureRegions(self: Runtime, ids: []const i64, sizes: []u64, diagnostic: ?*Diagnostic) Error!void;
 };
 pub const RuntimeOptions = struct {
     cache_path: ?[]const u8 = null,
@@ -208,6 +249,6 @@ pub const values = struct {
 };
 
 // Left out: the model's items that this binding has no form for yet, and why.
-// runtime.get_info: `runtime.get_info`: no C form for a returned value that holds text, bytes or lists yet
+// region_batch: the Zig emitter decodes no list of Ref("region")
+// runtime.get_last_batch: `region_batch` is left out: the Zig emitter decodes no list of Ref("region")
 // runtime.merge_into: `runtime.merge_into`: no C form for a consuming receiver yet
-// runtime.read_info: `runtime.read_info`: no C form for a completion with a `runtime_info` yet

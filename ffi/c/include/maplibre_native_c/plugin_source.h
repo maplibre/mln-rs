@@ -408,7 +408,7 @@ MLN_API void mln_tile_request_release(mln_tile_request request) MLN_NOEXCEPT;
  * - MLN_STATUS_INVALID_ARGUMENT when `tile_id` is out of range or the source
  *   named `source_id` is not a plugin source.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_invalidate_source_tile(
   mln_map map, mln_buffer_view source_id, mln_canonical_tile_id tile_id,
   const mln_completion* completion, mln_diagnostic* out_diagnostic
@@ -423,7 +423,7 @@ MLN_API mln_status mln_map_invalidate_source_tile(
  * - MLN_STATUS_INVALID_ARGUMENT when `bounds` is invalid or the source named
  *   `source_id` is not a plugin source.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_invalidate_source_region(
   mln_map map, mln_buffer_view source_id, mln_lat_lng_bounds bounds,
   const mln_completion* completion, mln_diagnostic* out_diagnostic
@@ -437,7 +437,7 @@ MLN_API mln_status mln_map_invalidate_source_region(
  * - MLN_STATUS_INVALID_ARGUMENT when the source named `source_id` is not a
  *   plugin source.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_clear_source_tiles(
   mln_map map, mln_buffer_view source_id, const mln_completion* completion,
   mln_diagnostic* out_diagnostic

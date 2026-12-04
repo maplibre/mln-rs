@@ -6,8 +6,8 @@
 //! the platform objects [`NativePointer`], [`NativeId`] and [`WebObject`],
 //! [`ErrorKind`] as a record's `Option<ErrorKind>` field, `Option` and `Vec`
 //! of such types (`&[T]` in a parameter, and `Vec<u8>`
-//! or `&[u8]` for bytes), `Result<_, Error>` and [`Completion`] in a
-//! returned result, and the surface's annotated items, whose attribute
+//! or `&[u8]` for bytes), `Result<_, Error>`, [`Completion`] and
+//! [`Started`] in a returned result, and the surface's annotated items, whose attribute
 //! macros implement it, an object also as `&Object` in a parameter. The
 //! trait is sealed, and the macros check every type against it as the crate
 //! compiles.
@@ -25,6 +25,18 @@ pub trait FfiType: sealed::Sealed {
     /// handle, so that `Option<Self>` needs no presence bit. An empty list is
     /// a list.
     const NULLABLE: bool;
+}
+
+/// An object that a constructor or method returns at once, with the
+/// completion of the work that makes it ready.
+///
+/// The caller holds the object from the start, so it can release it before
+/// it's ready, and learns when it's ready, or why it never will be, from
+/// `ready`.
+#[derive(Debug)]
+pub struct Started<T> {
+    pub object: T,
+    pub ready: Completion<()>,
 }
 
 /// Text that holds one JSON value.
@@ -167,6 +179,11 @@ impl<T: FfiType> FfiType for Result<T, Error> {
 
 impl<T: FfiType> sealed::Sealed for Completion<T> {}
 impl<T: FfiType> FfiType for Completion<T> {
+    const NULLABLE: bool = false;
+}
+
+impl<T: FfiType> sealed::Sealed for Started<T> {}
+impl<T: FfiType> FfiType for Started<T> {
     const NULLABLE: bool = false;
 }
 

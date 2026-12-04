@@ -11,7 +11,7 @@ use parking_lot::Mutex;
 
 use crate::abi;
 use crate::callback::Registration;
-use crate::completion::{self, Generations, PendingCompletion};
+use crate::completion::{self, PendingCompletion};
 use crate::error::Error;
 use crate::events::EventBatch;
 use crate::generated::types::{
@@ -67,9 +67,7 @@ pub(crate) fn complete_command(
     pending: Option<PendingCompletion>,
 ) -> Result<(), Error> {
     let command = command?;
-    completion::forward(command, pending.map(PendingCompletion::accept), |result| {
-        (result.map_err(Error::from), Generations::default())
-    });
+    completion::forward(command, pending.map(PendingCompletion::accept), |result| result.map_err(Error::from));
     Ok(())
 }
 

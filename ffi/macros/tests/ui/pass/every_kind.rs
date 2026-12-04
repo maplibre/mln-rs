@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use mln_ffi_macros as ffi;
-use vocab::{Completion, Error, ErrorKind, Json};
+use vocab::{Completion, Error, ErrorKind, Json, Started};
 
 mod external {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,6 +168,30 @@ impl Session {
     pub fn read(&self) -> Result<Completion<Json>, Error> {
         Err(Error::invalid_argument("never read"))
     }
+
+    /// Starts a session that's ready once its work has run.
+    #[ffi(execution = operation)]
+    pub fn start() -> Result<Started<Self>, Error> {
+        Err(Error::invalid_argument("never started"))
+    }
+
+    /// Measures each of `ids`.
+    #[ffi(result_len = ids, c_result = "sizes")]
+    pub fn measure(&self, ids: &[u64]) -> Vec<u64> {
+        ids.to_vec()
+    }
+
+    /// Reads the session's zoom levels.
+    pub fn levels(&self) -> Levels {
+        Levels { zooms: Vec::new() }
+    }
+}
+
+/// The zoom levels of a session, at most [`MAX_SESSIONS`].
+#[ffi::record]
+pub struct Levels {
+    #[ffi(capacity = MAX_SESSIONS)]
+    pub zooms: Vec<u16>,
 }
 
 /// Receives a message.

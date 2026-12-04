@@ -63,6 +63,10 @@ pub(crate) fn lower(ty: &Type, cx: TypeCx<'_>, errors: &mut Errors) -> Option<Ty
                     errors.at(ty, "a `Completion` is only returned, as `Result<Completion<T>, Error>`");
                     None
                 }
+                "Started" => {
+                    errors.at(ty, "`Started` is only returned, as `Result<Started<Object>, Error>`");
+                    None
+                }
                 "Result" => {
                     errors.at(ty, "only a function returns a `Result`");
                     None
@@ -125,7 +129,10 @@ pub(crate) const ERROR_KIND: &str =
 pub(crate) fn has_error_kind(ty: &TypeRef) -> bool {
     match ty {
         TypeRef::ErrorKind => true,
-        TypeRef::List(inner) | TypeRef::Optional(inner) | TypeRef::Completion(Some(inner)) => has_error_kind(inner),
+        TypeRef::List(inner)
+        | TypeRef::Optional(inner)
+        | TypeRef::Completion(Some(inner))
+        | TypeRef::Started(inner) => has_error_kind(inner),
         _ => false,
     }
 }
@@ -231,6 +238,14 @@ pub(crate) fn lower_return(
                 }
             };
             return Some((Some(TypeRef::Completion(value)), true));
+        }
+        if let Some(args) = path_named(ok, "Started") {
+            let args = generic_types(args);
+            let [object] = args.as_slice() else {
+                errors.at(ok, "`Started` is `Started<Object>`");
+                return None;
+            };
+            return Some((Some(TypeRef::Started(Box::new(lower(object, cx, errors)?))), true));
         }
         if is_unit(ok) {
             return Some((None, true));

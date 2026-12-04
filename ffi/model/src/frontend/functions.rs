@@ -102,8 +102,12 @@ fn lower_fn(
     if let Some(variadic) = &sig.variadic {
         errors.at(variadic, "an exported function isn't variadic");
     }
-    let helpers =
-        attrs::helpers(attrs, &[Key::Execution, Key::Platforms, Key::CName, Key::CResult], "a function", errors);
+    let helpers = attrs::helpers(
+        attrs,
+        &[Key::Execution, Key::Platforms, Key::CName, Key::CResult, Key::ResultLen],
+        "a function",
+        errors,
+    );
     let owner_name = owner.map(ToString::to_string);
     let doc = docs::item(attrs, &sig.ident, owner_name.as_deref(), Allowed { errors: true }, errors);
 
@@ -142,7 +146,7 @@ fn lower_fn(
     }
     let (result, fallible) = types::lower_return(&sig.output, TypeCx { owner }, errors)?;
     let name = sig.ident.unraw().to_string();
-    let completes = matches!(result, Some(TypeRef::Completion(_)));
+    let completes = matches!(result, Some(TypeRef::Completion(_) | TypeRef::Started(_)));
 
     let owner_id = owner.map(|owner| snake(&owner.to_string()));
     let role = match (&owner_id, receiver) {
@@ -161,11 +165,16 @@ fn lower_fn(
         }
         (Some(_), true) => Role::Method,
         (Some(owner_id), false) => {
-            if !matches!(&result, Some(TypeRef::Ref(id)) if id == owner_id) {
+            let constructs = match &result {
+                Some(TypeRef::Ref(id)) => id == owner_id,
+                Some(TypeRef::Started(object)) => matches!(&**object, TypeRef::Ref(id) if id == owner_id),
+                _ => false,
+            };
+            if !constructs {
                 errors.at(
                     &sig.ident,
-                    "an associated function without `&self` is a constructor, which returns `Self` or `Result<Self, \
-                     Error>`",
+                    "an associated function without `&self` is a constructor, which returns `Self`, `Result<Self, \
+                     Error>` or `Result<Started<Self>, Error>`",
                 );
             }
             Role::Constructor
@@ -182,14 +191,17 @@ fn lower_fn(
         (_, None, true) => {
             errors.at(
                 &sig.output,
-                "a function that returns a `Completion` says how it runs: `#[ffi(execution = command | query | \
-                 operation | snapshot)]`",
+                "a function that returns a `Completion` or `Started` says how it runs: `#[ffi(execution = command | \
+                 query | operation | snapshot)]`",
             );
             Execution::Immediate
         }
         (_, Some((Execution::Snapshot, _)), false) => Execution::Snapshot,
         (_, Some((_, span)), false) => {
-            errors.push(syn::Error::new(span, "only a function that returns a `Completion` runs asynchronously"));
+            errors.push(syn::Error::new(
+                span,
+                "only a function that returns a `Completion` or `Started` runs asynchronously",
+            ));
             Execution::Immediate
         }
         (_, None, false) => Execution::Immediate,
@@ -198,8 +210,21 @@ fn lower_fn(
         errors.at(&sig.ident, "an infallible function has no `# Errors`");
     }
     if !completes && !doc.completion_errors.is_empty() {
-        errors.at(&sig.ident, "only a function that returns a `Completion` has `# Completion errors`");
+        errors.at(&sig.ident, "only a function that returns a `Completion` or `Started` has `# Completion errors`");
     }
+    // C writes a list that has the length of a list parameter to its
+    // caller's array of that length.
+    let result_len = helpers.result_len.as_ref().and_then(|param| {
+        let name = param.unraw().to_string();
+        let ok = match params.iter().find(|known| known.name == name) {
+            Some(Param { ty: TypeRef::List(_), .. }) => matches!(result, Some(TypeRef::List(_))),
+            _ => false,
+        };
+        if !ok {
+            errors.at(param, "`result_len` names the list parameter whose length the returned list has");
+        }
+        ok.then_some(name)
+    });
     // C writes a returned value other than text to an out parameter, which a
     // primitive's type can't name, but returns a scalar of an infallible free
     // function of no parameters itself.
@@ -213,7 +238,10 @@ fn lower_fn(
             &sig.output,
             "C returns the value through an out parameter, which a primitive can't name: `#[ffi(c_result = \"..\")]`",
         ),
-        (None | Some(TypeRef::String | TypeRef::Json | TypeRef::Completion(_)), Some((_, span))) => {
+        (
+            None | Some(TypeRef::String | TypeRef::Json | TypeRef::Completion(_) | TypeRef::Started(_)),
+            Some((_, span)),
+        ) => {
             errors
                 .push(syn::Error::new(*span, "only a value that C returns through an out parameter has a `c_result`"));
         }
@@ -250,6 +278,7 @@ fn lower_fn(
         params,
         result,
         fallible,
+        result_len,
         c_result: None,
         errors: doc.errors,
         completion_errors: doc.completion_errors,

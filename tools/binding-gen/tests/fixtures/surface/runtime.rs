@@ -110,3 +110,43 @@ impl Runtime {
     /// Filters the runtime's requests.
     pub fn set_request_filter(&self, handler: RequestHandler) -> Result<(), Error> {}
 }
+
+#[ffi::export]
+impl Runtime {
+    /// Limits the runtime's cache database to `bytes`.
+    #[ffi(execution = command)]
+    pub fn set_cache_limit(&self, bytes: u64) -> Result<Completion<()>, Error> {}
+
+    /// Finds the [region](Region) named `name`, if there is one.
+    #[ffi(execution = query)]
+    pub fn find_region(&self, name: &str) -> Result<Completion<Option<Region>>, Error> {}
+
+    /// Lists the runtime's regions once its pending commands have run.
+    #[ffi(execution = query)]
+    pub fn list_regions(&self) -> Result<Completion<Vec<Region>>, Error> {}
+
+    /// Reads the runtime's settings, as JSON.
+    #[ffi(execution = query)]
+    pub fn read_settings(&self) -> Result<Completion<Json>, Error> {}
+
+    /// The regions that the runtime knows of now.
+    pub fn regions(&self) -> Vec<Region> {}
+
+    /// The regions that the runtime's last download fetched.
+    pub fn get_last_batch(&self) -> RegionBatch {}
+
+    /// The zoom levels that the runtime downloads.
+    pub fn get_zoom_levels(&self) -> ZoomLevels {}
+
+    /// The size of each region of `ids` in the cache database, in bytes.
+    #[ffi(result_len = ids, c_result = "sizes")]
+    pub fn measure_regions(&self, ids: &[i64]) -> Result<Vec<u64>, Error> {}
+}
+
+#[ffi::export]
+impl Registry {
+    /// Loads the plugins at `path`, which the registry holds once it's
+    /// ready.
+    #[ffi(execution = operation)]
+    pub fn load(path: &str) -> Result<Started<Self>, Error> {}
+}

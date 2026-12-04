@@ -6,3 +6,27 @@ pub struct RuntimeInfo {
     /// The runtime's cache database, as it is on disk.
     pub snapshot: Vec<u8>,
 }
+
+/// The most zoom levels that [`ZoomLevels`] holds.
+#[ffi::constant]
+pub const MAX_ZOOM_LEVELS: u32 = 8;
+
+/// An offline region of a runtime's cache database.
+#[ffi::record(sized)]
+pub struct Region {
+    pub id: i64,
+    pub name: String,
+}
+
+/// The regions that one download fetched.
+#[ffi::record]
+pub struct RegionBatch {
+    pub regions: Vec<Region>,
+}
+
+/// The zoom levels that a runtime downloads, at most [`MAX_ZOOM_LEVELS`].
+#[ffi::record]
+pub struct ZoomLevels {
+    #[ffi(capacity = MAX_ZOOM_LEVELS)]
+    pub levels: Vec<u16>,
+}

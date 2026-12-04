@@ -10,7 +10,7 @@ use mln_style::geo::LatLngBounds;
 use mln_style::size::Size;
 
 use crate::buffer::LentText;
-use crate::completion::{self, CompletionValue, Generations, PendingCompletion};
+use crate::completion::{self, CompletionValue, PendingCompletion, Plain};
 use crate::error::Error;
 use crate::generated::abi::{KNOWN_FEATURE_STATE_SELECTOR_FIELDS, KNOWN_MAP_OPTION_FIELDS};
 use crate::generated::types::{
@@ -21,8 +21,8 @@ use crate::generated::types::{
     MLN_TERRAIN_SKIRT_LENGTH_AUTO, MLN_TERRAIN_SKIRT_LENGTH_NONE, MLN_TILE_LOD_MODE_DEFAULT,
     MLN_TILE_LOD_MODE_DISTANCE, mln_buffer_view, mln_camera_bounds, mln_completion, mln_diagnostic,
     mln_feature_state_selector, mln_free_camera, mln_lat_lng_bounds, mln_logical_extent, mln_map, mln_map_options,
-    mln_map_snapshot, mln_map_tile_settings, mln_quaternion, mln_runtime, mln_runtime_event_flags, mln_status,
-    mln_vec3,
+    mln_map_snapshot, mln_map_tile_settings, mln_map_update, mln_quaternion, mln_runtime, mln_runtime_event_flags,
+    mln_status, mln_vec3,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::runtime::{self, MapHandles};
@@ -55,22 +55,18 @@ pub(crate) fn resolve(map: mln_map) -> Result<Arc<MapObject>, Error> {
     MAPS.get(map)
 }
 
-/// The generations of the map's latest snapshot, which a query or a failed
-/// command reports, as do the failure's events.
-pub(crate) fn snapshot_generations(map: &::mln_runtime::Map) -> Generations {
-    map.snapshot().map_or(Generations::default(), |snapshot| Generations {
-        snapshot: snapshot.generation,
-        render_update: snapshot.update_generation,
-    })
+/// What a map command changed, the value of its completion: the first
+/// generations of the map's snapshot and render updates that include it.
+pub(crate) fn update(applied: Applied) -> Plain<mln_map_update> {
+    Plain(mln_map_update { generation: applied.generation, render_update_generation: applied.render_update_generation })
 }
 
-/// The generations that a command's completion reports: those it applied
-/// at, or for a failure, those of the map's latest snapshot.
-pub(crate) fn generations(map: &::mln_runtime::Map, result: &Result<Applied, mln_style::error::Error>) -> Generations {
-    match result {
-        Ok(applied) => Generations { snapshot: applied.generation, render_update: applied.render_update_generation },
-        Err(_) => snapshot_generations(map),
-    }
+/// The update of a command that the map applied once its latest snapshot
+/// was taken: that snapshot's generations.
+pub(crate) fn snapshot_update(map: &::mln_runtime::Map) -> Plain<mln_map_update> {
+    let (generation, render_update_generation) =
+        map.snapshot().map_or((0, 0), |snapshot| (snapshot.generation, snapshot.update_generation));
+    Plain(mln_map_update { generation, render_update_generation })
 }
 
 /// Sends a map command, which takes an optional completion.
@@ -91,11 +87,7 @@ pub(crate) unsafe fn command(
         return Ok(());
     };
     let sent = send(&object.map)?;
-    let map = object.map.clone();
-    completion::forward(sent, Some(pending.accept()), move |result| {
-        let generations = generations(&map, &result);
-        (result.map(drop).map_err(Error::from), generations)
-    });
+    completion::forward(sent, Some(pending.accept()), |result| result.map(update).map_err(Error::from));
     Ok(())
 }
 
@@ -114,11 +106,7 @@ pub(crate) unsafe fn query<T: Send + 'static, V: CompletionValue>(
     // SAFETY: the caller's contract.
     let pending = unsafe { PendingCompletion::new(completion) }?;
     let sent = send(&object.map)?;
-    let map = object.map.clone();
-    completion::forward(sent, Some(pending.accept()), move |result| {
-        let generations = snapshot_generations(&map);
-        (result.map(value).map_err(Error::from), generations)
-    });
+    completion::forward(sent, Some(pending.accept()), move |result| result.map(value).map_err(Error::from));
     Ok(())
 }
 
@@ -225,15 +213,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_create_map(
         // The completion may run before this call returns, and the caller may
         // read the handle there.
         *out_map = handle;
-        completion::forward(created, Some(pending.accept()), |result| {
-            let generations = match &result {
-                Ok(applied) => {
-                    Generations { snapshot: applied.generation, render_update: applied.render_update_generation }
-                }
-                Err(_) => Generations::default(),
-            };
-            (result.map(drop).map_err(Error::from), generations)
-        });
+        completion::forward(created, Some(pending.accept()), |result| result.map(drop).map_err(Error::from));
         Ok(())
     })
 }
@@ -256,7 +236,7 @@ fn retire(
         handles.lock().remove(&id);
         drop(keep_alive);
         if let Some(completion) = completion {
-            completion.complete(result.map_err(Error::from), Generations::default());
+            completion.complete(result.map_err(Error::from));
         }
     });
 }

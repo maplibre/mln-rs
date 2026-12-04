@@ -21,7 +21,7 @@ fn kind_of(kind: ItemKind, args: TokenStream, item: &Item) -> TypeKind {
 }
 
 fn field(name: &str, ty: TypeRef, bit: Bit) -> Field {
-    Field { name: name.to_owned(), ty, bit, c: None, doc: Doc::default() }
+    Field { name: name.to_owned(), ty, bit, capacity: None, c: None, doc: Doc::default() }
 }
 
 fn r(id: &str) -> TypeRef {

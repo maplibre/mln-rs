@@ -8,7 +8,7 @@ use mln_ffi_runtime::api::runtime::{Runtime, RuntimeOptions};
 
 use crate::abi;
 use crate::buffer;
-use crate::completion::{self, Generations, PendingCompletion};
+use crate::completion::{self, PendingCompletion};
 use crate::error::Error;
 use crate::generated::types::{
     mln_cache_database_operation, mln_completion, mln_diagnostic, mln_runtime,
@@ -94,7 +94,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_run_cache_database_operation(
         completion::forward(
             started,
             Some(pending.accept()),
-            |result| (result.map_err(Error::from), Generations::default()),
+            |result| result.map_err(Error::from),
         );
         Ok(())
     })
@@ -126,7 +126,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_release(
             move |result| {
                 // The entry lives until the completion runs.
                 drop(entry);
-                (result.map_err(Error::from), Generations::default())
+                result.map_err(Error::from)
             },
         );
         Ok(())

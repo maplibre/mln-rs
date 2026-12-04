@@ -31,9 +31,10 @@ pub(super) struct Resolved {
 }
 
 /// The names of the vocabulary, which no item of the surface takes.
-const VOCABULARY: [&str; 12] = [
+const VOCABULARY: [&str; 13] = [
     "Json",
     "Completion",
+    "Started",
     "NativePointer",
     "NativeId",
     "WebObject",
@@ -93,7 +94,9 @@ pub(super) fn resolve(
     let kinds: BTreeMap<String, TypeKind> = types.iter().map(|(_, def)| (def.id.clone(), def.kind.clone())).collect();
     let remote: BTreeSet<String> =
         types.iter().filter(|(_, def)| def.remote.is_some()).map(|(_, def)| def.id.clone()).collect();
-    let check = Check { kinds: &kinds, remote: &remote };
+    let constant_values: BTreeMap<String, i128> =
+        constants.iter().map(|(_, constant)| (constant.id.clone(), constant.value)).collect();
+    let check = Check { kinds: &kinds, remote: &remote, constants: &constant_values };
 
     // Owners, and the objects that release and dispose make two-phase.
     let mut two_phase = BTreeSet::new();
@@ -238,6 +241,8 @@ struct Check<'a> {
     kinds: &'a BTreeMap<String, TypeKind>,
     /// The remote mirrors.
     remote: &'a BTreeSet<String>,
+    /// The constants' values, by id.
+    constants: &'a BTreeMap<String, i128>,
 }
 
 impl Check<'_> {
@@ -315,6 +320,21 @@ impl Check<'_> {
 
     fn fields(&self, at: &Location, fields: &[Field], bits: bool, errors: &mut Vec<String>) {
         for field in fields {
+            if let Some(capacity) = &field.capacity {
+                match self.constants.get(capacity) {
+                    Some(value) if (1..=i128::from(u16::MAX)).contains(value) => {}
+                    Some(value) => errors.push(format!(
+                        "{at}: `{}`'s capacity `{capacity}` is {value}, but a capacity is from 1 to {}, which every \
+                         language can hold inline",
+                        field.name,
+                        u16::MAX
+                    )),
+                    None => errors.push(format!(
+                        "{at}: `{}`'s capacity names a `#[ffi::constant]` of the surface, and `{capacity}` isn't one",
+                        field.name
+                    )),
+                }
+            }
             self.type_ref(at, &field.ty, errors);
             self.nested(at, &format!("`{}`", field.name), &field.ty, errors);
             if let (TypeRef::Optional(inner), Bit::None(()) | Bit::Absent) = (&field.ty, field.bit)
@@ -401,6 +421,51 @@ impl Check<'_> {
             };
             self.optional(at, "result", value, errors);
         }
+        let kind = |id: &str| self.kinds.get(id);
+        if let Some(TypeRef::Started(object)) = &function.result
+            && !self.object(object)
+        {
+            errors.push(format!("{at}: `{}` returns `Started` of an object, and nothing else", function.id));
+        }
+        // A list that the caller's array holds can't point to memory of its
+        // own, which nothing would keep.
+        if function.result_len.is_some()
+            && let Some(TypeRef::List(item)) = &function.result
+            && item.holds_memory(&kind)
+        {
+            errors.push(format!(
+                "{at}: `{}`'s `result_len` list holds values without text, bytes or lists of their own",
+                function.id
+            ));
+        }
+        // The caller's array holds items of the caller's size, which a sized
+        // record's newer library may have outgrown.
+        if function.result_len.is_some()
+            && let Some(TypeRef::List(item)) = &function.result
+            && let TypeRef::Ref(id) = &**item
+            && let Some(TypeKind::Record { sized: true, .. }) = kind(id)
+        {
+            errors.push(format!(
+                "{at}: `{}`'s `result_len` list holds values of a fixed size, not sized records",
+                function.id
+            ));
+        }
+        // A binding that calls the library directly borrows what a method
+        // returns from its receiver until the next call; a free function has
+        // nothing to lend it from.
+        let lends = match &function.result {
+            Some(TypeRef::String | TypeRef::Json) | None => false,
+            Some(TypeRef::Optional(inner)) if matches!(**inner, TypeRef::String | TypeRef::Json) => false,
+            Some(TypeRef::List(_)) if function.result_len.is_some() => false,
+            Some(result) => result.holds_memory(&kind),
+        };
+        if lends && function.owner.is_none() {
+            errors.push(format!(
+                "{at}: `{}` returns text, bytes or lists inside a value, which a binding borrows from the receiver \
+                 of a method: make it a method, or return the text itself",
+                function.id
+            ));
+        }
         let mut direct = function.params.iter().map(|param| &param.ty).collect::<Vec<_>>();
         direct.extend(&function.result);
         for ty in direct {
@@ -471,7 +536,10 @@ impl Check<'_> {
                 }
                 Some(_) => {}
             },
-            TypeRef::List(inner) | TypeRef::Optional(inner) | TypeRef::Completion(Some(inner)) => {
+            TypeRef::List(inner)
+            | TypeRef::Optional(inner)
+            | TypeRef::Completion(Some(inner))
+            | TypeRef::Started(inner) => {
                 self.type_ref(at, inner, errors);
             }
             TypeRef::Prim(_)

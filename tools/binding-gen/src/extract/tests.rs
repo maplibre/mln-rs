@@ -72,6 +72,20 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
                 "a.rs:53:8: `null` is how some bindings write none",
             ]),
         ),
+        (
+            "broken_lending",
+            Expect::Errors(&[
+                "a.rs:9:12: `levels`'s capacity `no_levels` is 0, but a capacity is from 1 to 65535, which every \
+                 language can hold inline",
+                "a.rs:16:12: `levels`'s capacity names a `#[ffi::constant]` of the surface, and `max_levels` isn't one",
+                "a.rs:33:6: `session.names`'s `result_len` list holds values without text, bytes or lists of their own",
+                "a.rs:33:6: `session.places`'s `result_len` list holds values without text, bytes or lists of their \
+                 own",
+                "a.rs:33:6: `session.places`'s `result_len` list holds values of a fixed size, not sized records",
+                "a.rs:45:8: `a::place` returns text, bytes or lists inside a value, which a binding borrows from the \
+                 receiver of a method: make it a method, or return the text itself",
+            ]),
+        ),
     ];
     for (fixture, expect) in cases {
         let dir = fixtures().join(fixture);

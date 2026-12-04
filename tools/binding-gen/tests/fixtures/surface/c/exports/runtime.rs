@@ -2,19 +2,23 @@
 
 //! `runtime.h`: runtimes.
 
-use mln_ffi_runtime::api::runtime::{self, Registry, Runtime, RuntimeOptions};
+use mln_ffi_runtime::api::runtime::{
+    self, Region, RegionBatch, Registry, Runtime, RuntimeInfo, RuntimeOptions, ZoomLevels,
+};
 
 use crate::abi::{self, Fields};
 use crate::buffer;
-use crate::completion::{self, Generations, PendingCompletion, Plain};
+use crate::completion::{self, Lending, PendingCompletion, Plain};
 use crate::error::Error;
 use crate::export::catch_and_log;
 use crate::generated::types::{
-    MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE, mln_buffer_view, mln_cache_database_operation,
-    mln_completion, mln_diagnostic, mln_registry, mln_runtime, mln_runtime_option_fields,
-    mln_runtime_options, mln_status,
+    MLN_MAX_ZOOM_LEVELS, MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE, mln_buffer_view,
+    mln_cache_database_operation, mln_completion, mln_diagnostic, mln_region,
+    mln_region_batch, mln_region_list, mln_registry, mln_runtime, mln_runtime_info,
+    mln_runtime_option_fields, mln_runtime_options, mln_status, mln_zoom_levels,
 };
 use crate::handles;
+use crate::lend::{self, Memory};
 
 /// The bits of `mln_runtime_option_fields` that name a field.
 const KNOWN_RUNTIME_OPTION_FIELDS: mln_runtime_option_fields = MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE;
@@ -102,6 +106,61 @@ unsafe fn read_runtime_options(
     })
 }
 
+/// Encodes a `mln_runtime_info` for the caller, copying what it points to into `memory`. Its `size`
+/// stays the caller's, as `abi::write_sized` writes it.
+fn encode_runtime_info(value: RuntimeInfo, memory: &mut Memory) -> mln_runtime_info {
+    let (snapshot, snapshot_size) = memory.items(value.snapshot);
+    mln_runtime_info {
+        size: 0,
+        map_count: value.map_count,
+        cache_path: memory.optional_text(value.cache_path.as_deref()),
+        snapshot,
+        snapshot_size,
+    }
+}
+
+/// Encodes a `mln_region` for the caller, copying what it points to into `memory`. Its `size` stays
+/// the caller's, as `abi::write_sized` writes it.
+fn encode_region(value: Region, memory: &mut Memory) -> mln_region {
+    mln_region {
+        size: 0,
+        id: value.id,
+        name: memory.text(&value.name),
+    }
+}
+
+/// Encodes a `mln_region_batch` for the caller, copying what it points to into `memory`.
+fn encode_region_batch(value: RegionBatch, memory: &mut Memory) -> mln_region_batch {
+    let (regions, region_count) = memory
+        .list(
+            value.regions,
+            |value, memory| {
+                let mut encoded = encode_region(value, memory);
+                encoded.size = size_of::<mln_region>() as u32;
+                encoded
+            },
+        );
+    mln_region_batch {
+        regions,
+        region_count,
+        region_size: size_of::<mln_region>() as u32,
+    }
+}
+
+/// Encodes a `mln_zoom_levels` for the caller.
+fn encode_zoom_levels(value: ZoomLevels) -> mln_zoom_levels {
+    let mut levels = [0; MLN_MAX_ZOOM_LEVELS as usize];
+    let mut level_count = 0;
+    for (slot, value) in levels.iter_mut().zip(value.levels) {
+        *slot = value;
+        level_count += 1;
+    }
+    mln_zoom_levels {
+        levels,
+        level_count,
+    }
+}
+
 /// Creates a runtime.
 ///
 /// # Safety
@@ -148,7 +207,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_release(
             move |result| {
                 // The entry lives until the completion runs.
                 drop(entry);
-                (result.map_err(Error::from), Generations::default())
+                result.map_err(Error::from)
             },
         );
         Ok(())
@@ -192,7 +251,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_run_cache_database_operation(
         completion::forward(
             started,
             Some(pending.accept()),
-            |result| (result.map_err(Error::from), Generations::default()),
+            |result| result.map_err(Error::from),
         );
         Ok(())
     })
@@ -217,7 +276,67 @@ pub(crate) unsafe extern "C" fn mln_runtime_get_cache_size(
         completion::forward(
             started,
             Some(pending.accept()),
-            |result| (result.map(Plain).map_err(Error::from), Generations::default()),
+            |result| result.map(Plain).map_err(Error::from),
+        );
+        Ok(())
+    })
+}
+
+/// Reads the runtime's info; see mln_runtime_dispose().
+///
+/// # Safety
+///
+/// `out_info` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_get_info(
+    runtime: mln_runtime,
+    out_info: *mut mln_runtime_info,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_info) }?;
+        let object = handles::resolve::<Runtime>(runtime)?;
+        let info = object.get_info();
+        let (encoded, memory) = lend::encode(|memory| encode_runtime_info(info, memory));
+        handles::lend_result::<Runtime>(runtime, "mln_runtime_get_info", memory)?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_info, &encoded) }?;
+        Ok(())
+    })
+}
+
+/// Reads the runtime's info once its pending commands have run.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_read_info(
+    runtime: mln_runtime,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = runtime.read_info()?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| {
+                result
+                    .map(|value| Lending::one(
+                        value,
+                        |value, memory| {
+                            let mut encoded = encode_runtime_info(value, memory);
+                            encoded.size = size_of::<mln_runtime_info>() as u32;
+                            encoded
+                        },
+                    ))
+                    .map_err(Error::from)
+            },
         );
         Ok(())
     })
@@ -279,6 +398,301 @@ pub(crate) unsafe extern "C" fn mln_runtime_reset(
 ) -> mln_status {
     export!(out_diagnostic, {
         runtime::reset();
+        Ok(())
+    })
+}
+
+/// Limits the runtime's cache database to `bytes`.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_set_cache_limit(
+    runtime: mln_runtime,
+    bytes: u64,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        let started = runtime.set_cache_limit(bytes)?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| result.map_err(Error::from),
+        );
+        Ok(())
+    })
+}
+
+/// Finds the region named `name`, if there is one.
+///
+/// # Safety
+///
+/// `name`, `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_find_region(
+    runtime: mln_runtime,
+    name: mln_buffer_view,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's view.
+        let name = unsafe { buffer::text(name, "name") }?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = runtime.find_region(name)?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| {
+                result
+                    .map(|value| Lending::optional(
+                        value,
+                        |value, memory| {
+                            let mut encoded = encode_region(value, memory);
+                            encoded.size = size_of::<mln_region>() as u32;
+                            encoded
+                        },
+                    ))
+                    .map_err(Error::from)
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Lists the runtime's regions once its pending commands have run.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_list_regions(
+    runtime: mln_runtime,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = runtime.list_regions()?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| {
+                result
+                    .map(|value| Lending::list(
+                        value,
+                        |value, memory| {
+                            let mut encoded = encode_region(value, memory);
+                            encoded.size = size_of::<mln_region>() as u32;
+                            encoded
+                        },
+                    ))
+                    .map_err(Error::from)
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Reads the runtime's settings, as JSON.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_read_settings(
+    runtime: mln_runtime,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = runtime.read_settings()?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| {
+                result
+                    .map(|value| Lending::one(
+                        value,
+                        |value, memory| memory.text(&value.0),
+                    ))
+                    .map_err(Error::from)
+            },
+        );
+        Ok(())
+    })
+}
+
+/// The regions that the runtime knows of now.
+///
+/// # Safety
+///
+/// `out_regions` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_regions(
+    runtime: mln_runtime,
+    out_regions: *mut mln_region_list,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_regions) }?;
+        let object = handles::resolve::<Runtime>(runtime)?;
+        let regions = object.regions();
+        let (encoded, memory) = lend::encode(|memory| {
+            let (items, count) = memory
+                .list(
+                    regions,
+                    |value, memory| {
+                        let mut encoded = encode_region(value, memory);
+                        encoded.size = size_of::<mln_region>() as u32;
+                        encoded
+                    },
+                );
+            mln_region_list {
+                size: 0,
+                item_size: size_of::<mln_region>() as u32,
+                items,
+                count,
+            }
+        });
+        handles::lend_result::<Runtime>(runtime, "mln_runtime_regions", memory)?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_regions, &encoded) }?;
+        Ok(())
+    })
+}
+
+/// The regions that the runtime's last download fetched.
+///
+/// # Safety
+///
+/// `out_batch` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_get_last_batch(
+    runtime: mln_runtime,
+    out_batch: *mut mln_region_batch,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        if out_batch.is_null() {
+            return Err(Error::invalid_argument("out_batch must not be null"));
+        }
+        let object = handles::resolve::<Runtime>(runtime)?;
+        let batch = object.get_last_batch();
+        let (encoded, memory) = lend::encode(|memory| encode_region_batch(
+            batch,
+            memory,
+        ));
+        handles::lend_result::<Runtime>(runtime, "mln_runtime_get_last_batch", memory)?;
+        // SAFETY: the caller's contract.
+        unsafe { out_batch.write(encoded) };
+        Ok(())
+    })
+}
+
+/// The zoom levels that the runtime downloads.
+///
+/// # Safety
+///
+/// `out_levels` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_get_zoom_levels(
+    runtime: mln_runtime,
+    out_levels: *mut mln_zoom_levels,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        if out_levels.is_null() {
+            return Err(Error::invalid_argument("out_levels must not be null"));
+        }
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        let levels = runtime.get_zoom_levels();
+        // SAFETY: the caller's contract.
+        unsafe { out_levels.write(encode_zoom_levels(levels)) };
+        Ok(())
+    })
+}
+
+/// The size of each region of `ids` in the cache database, in bytes.
+///
+/// # Safety
+///
+/// `ids`, `out_sizes` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_measure_regions(
+    runtime: mln_runtime,
+    ids: *const i64,
+    id_count: usize,
+    out_sizes: *mut u64,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        if out_sizes.is_null() {
+            return Err(Error::invalid_argument("out_sizes must not be null"));
+        }
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's array.
+        let ids = unsafe { buffer::items(ids, id_count, ("ids", "id_count")) }?;
+        let sizes = runtime.measure_regions(ids)?;
+        if sizes.len() != id_count {
+            return Err(
+                Error::failed(
+                    format!(
+                        "mln_runtime_measure_regions returned {} values for {} ids",
+                        sizes.len(), id_count
+                    ),
+                ),
+            );
+        }
+        for (index, value) in sizes.into_iter().enumerate() {
+            // SAFETY: the caller's contract: `out_sizes` holds `id_count` items.
+            unsafe { out_sizes.add(index).write(value) };
+        }
+        Ok(())
+    })
+}
+
+/// Loads the plugins at `path`, which the registry holds once it's ready.
+///
+/// # Safety
+///
+/// `path`, `out_plugins`, `completion` and `out_diagnostic` are null or valid for the header's use
+/// of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_registry_load(
+    path: mln_buffer_view,
+    out_plugins: *mut mln_registry,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let out_plugins = unsafe { handles::out_handle(out_plugins, "out_plugins") }?;
+        // SAFETY: the caller's view.
+        let path = unsafe { buffer::text(path, "path") }?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = Registry::load(path)?;
+        // The completion may run before this call returns, and read the handle there.
+        *out_plugins = handles::insert(started.object)?;
+        completion::forward(
+            started.ready,
+            Some(pending.accept()),
+            |result| result.map_err(Error::from),
+        );
         Ok(())
     })
 }

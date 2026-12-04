@@ -29,6 +29,11 @@ pub struct WebObject(u32);
 /// Stands in for `mln_runtime::Completion`.
 pub struct Completion<T>(PhantomData<T>);
 
+pub struct Started<T> {
+    pub object: T,
+    pub ready: Completion<()>,
+}
+
 /// Stands in for `mln_style::error::ErrorKind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -83,6 +88,11 @@ impl<T: FfiType> FfiType for &[T] {
 
 impl<T: FfiType> sealed::Sealed for Result<T, Error> {}
 impl<T: FfiType> FfiType for Result<T, Error> {
+    const NULLABLE: bool = false;
+}
+
+impl<T: FfiType> sealed::Sealed for Started<T> {}
+impl<T: FfiType> FfiType for Started<T> {
     const NULLABLE: bool = false;
 }
 

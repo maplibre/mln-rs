@@ -544,7 +544,7 @@ MLN_API void mln_acquired_frame_view_end(
  * - MLN_STATUS_TARGET_LOST when the session loses its target before the resize
  *   applies.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_render_session_resize(
   mln_render_session session, mln_logical_extent extent,
   const mln_completion* completion, mln_diagnostic* out_diagnostic

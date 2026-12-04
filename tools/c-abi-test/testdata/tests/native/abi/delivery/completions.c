@@ -36,7 +36,7 @@ static void capture_result(
   captured->user_data = user_data;
   captured->size = result->size;
   captured->status = result->status;
-  captured->generation = result->generation;
+  captured->generation = mln_test_map_update(result).generation;
   captured->has_value = result->value != NULL;
   captured->value_count = result->value_count;
   copy_text(

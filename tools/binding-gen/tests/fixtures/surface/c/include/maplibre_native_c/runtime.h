@@ -16,6 +16,9 @@
 extern "C" {
 #endif
 
+/** The most zoom levels that mln_zoom_levels holds. */
+#define MLN_MAX_ZOOM_LEVELS 8u
+
 /** What a runtime reports about itself. */
 typedef struct mln_runtime_info {
   uint32_t size;
@@ -25,6 +28,39 @@ typedef struct mln_runtime_info {
   const uint8_t* snapshot;
   size_t snapshot_size;
 } mln_runtime_info;
+
+/** An offline region of a runtime's cache database. */
+typedef struct mln_region {
+  uint32_t size;
+  int64_t id;
+  mln_buffer_view name;
+} mln_region;
+
+/**
+ * A list of mln_region that a function lends.
+ *
+ * Step through `items` by `item_size` bytes, as MLN_STRIDED_AT() does: a newer
+ * library's items can be larger than the mln_region in these headers.
+ */
+typedef struct mln_region_list {
+  uint32_t size;
+  uint32_t item_size;
+  const mln_region* items;
+  size_t count;
+} mln_region_list;
+
+/** The regions that one download fetched. */
+typedef struct mln_region_batch {
+  const mln_region* regions;
+  size_t region_count;
+  uint32_t region_size;
+} mln_region_batch;
+
+/** The zoom levels that a runtime downloads, at most MLN_MAX_ZOOM_LEVELS. */
+typedef struct mln_zoom_levels {
+  uint16_t levels[MLN_MAX_ZOOM_LEVELS];
+  size_t level_count;
+} mln_zoom_levels;
 
 /** A maintenance action on a runtime's cache database. */
 typedef enum mln_cache_database_operation : uint32_t {
@@ -129,6 +165,33 @@ MLN_API mln_status mln_runtime_get_cache_size(
 ) MLN_NOEXCEPT;
 
 /**
+ * Reads the runtime's info; see mln_runtime_dispose().
+ *
+ * Lifetimes:
+ * What `out_info` points to stays valid until the next call of this function
+ * with the same `runtime`, or until `runtime` is released.
+ */
+MLN_API mln_status mln_runtime_get_info(
+  mln_runtime runtime, mln_runtime_info* out_info,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Reads the runtime's info once its pending commands have run.
+ *
+ * Completes with:
+ * - MLN_STATUS_CANCELLED when the runtime is released first.
+ *
+ * Lifetimes:
+ * On success, the completion result's `value` points to one `mln_runtime_info`,
+ * which stays valid, with what it points to, until the callback returns.
+ */
+MLN_API mln_status mln_runtime_read_info(
+  mln_runtime runtime, const mln_completion* completion,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
  * Replaces the runtime's cache database with a mln_runtime_info.snapshot.
  *
  * Lifetimes:
@@ -157,15 +220,119 @@ MLN_API mln_status mln_runtime_reset(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
+/**
+ * Limits the runtime's cache database to `bytes`.
+ *
+ * Lifetimes:
+ * `completion` may be null when the caller doesn't need the result.
+ */
+MLN_API mln_status mln_runtime_set_cache_limit(
+  mln_runtime runtime, uint64_t bytes, const mln_completion* completion,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Finds the region named `name`, if there is one.
+ *
+ * Lifetimes:
+ * The library uses `name` only until the function returns.
+ *
+ * On success, the completion result's `value` points to one `mln_region`, or
+ * none with a `value_count` of 0, which stays valid, with what it points to,
+ * until the callback returns.
+ */
+MLN_API mln_status mln_runtime_find_region(
+  mln_runtime runtime, mln_buffer_view name, const mln_completion* completion,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Lists the runtime's regions once its pending commands have run.
+ *
+ * Lifetimes:
+ * On success, the completion result's `value` points to `value_count`
+ * `mln_region` items, each `value_size` bytes apart, which stay valid, with
+ * what they point to, until the callback returns.
+ */
+MLN_API mln_status mln_runtime_list_regions(
+  mln_runtime runtime, const mln_completion* completion,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Reads the runtime's settings, as JSON.
+ *
+ * Lifetimes:
+ * On success, the completion result's `value` points to one `mln_buffer_view`,
+ * which stays valid, with what it points to, until the callback returns.
+ */
+MLN_API mln_status mln_runtime_read_settings(
+  mln_runtime runtime, const mln_completion* completion,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * The regions that the runtime knows of now.
+ *
+ * Lifetimes:
+ * What `out_regions` points to stays valid until the next call of this function
+ * with the same `runtime`, or until `runtime` is released.
+ */
+MLN_API mln_status mln_runtime_regions(
+  mln_runtime runtime, mln_region_list* out_regions,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * The regions that the runtime's last download fetched.
+ *
+ * Lifetimes:
+ * What `out_batch` points to stays valid until the next call of this function
+ * with the same `runtime`, or until `runtime` is released.
+ */
+MLN_API mln_status mln_runtime_get_last_batch(
+  mln_runtime runtime, mln_region_batch* out_batch,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** The zoom levels that the runtime downloads. */
+MLN_API mln_status mln_runtime_get_zoom_levels(
+  mln_runtime runtime, mln_zoom_levels* out_levels,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * The size of each region of `ids` in the cache database, in bytes.
+ *
+ * Lifetimes:
+ * The library uses `ids` only until the function returns.
+ *
+ * The function writes `id_count` items to `out_sizes`, one for each of `ids`.
+ */
+MLN_API mln_status mln_runtime_measure_regions(
+  mln_runtime runtime, const int64_t* ids, size_t id_count, uint64_t* out_sizes,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Loads the plugins at `path`, which the registry holds once it's ready.
+ *
+ * Lifetimes:
+ * The library uses `path` only until the function returns.
+ *
+ * On success, `out_plugins` holds the new handle when the function returns, and
+ * the completion runs once the object is ready.
+ */
+MLN_API mln_status mln_registry_load(
+  mln_buffer_view path, mln_registry* out_plugins,
+  const mln_completion* completion, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
 /** Releases a mln_registry. */
 MLN_API void mln_registry_release(mln_registry plugins) MLN_NOEXCEPT;
 
 /*
  * Left out, with no C form yet:
- * - mln_runtime_get_info(): no C form for a returned value that holds text,
- *   bytes or lists yet
- * - mln_runtime_read_info(): no C form for a completion with a `runtime_info`
- *   yet
  * - mln_runtime_merge_into(): no C form for a consuming receiver yet
  * - mln_runtime_set_request_filter(): `request_filter`: the C emitter doesn't
  *   generate synchronous callbacks yet

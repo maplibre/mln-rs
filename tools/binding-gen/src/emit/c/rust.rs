@@ -37,10 +37,18 @@
 //!
 //! A returned object gets a new handle in its caller's null out handle, a
 //! returned record is written with `abi::write_sized`, and returned text to
-//! the caller's buffer with `buffer::write_text`. A returned completion is
-//! the caller's `mln_completion`, checked through `PendingCompletion` after
-//! the parameters (optional for a command), accepted once the call succeeds,
-//! and given the result through `completion::forward`.
+//! the caller's buffer with `buffer::write_text`. A record encodes in a
+//! function of its own, `encode_<record>`, which copies the text, bytes and
+//! lists that it holds into a `lend::Memory` that it's given; a method keeps
+//! that memory for its result through `handles::lend_result`, until its next
+//! call on the handle or the handle's retirement. A returned list is a view
+//! of the encoded items, and a list as long as a parameter is written to the
+//! caller's array. A returned completion is the caller's `mln_completion`,
+//! checked through `PendingCompletion` after the parameters (optional for a
+//! command), accepted once the call succeeds, and given the result through
+//! `completion::forward`, as a `completion::Lending` of the value's encoded
+//! items and their memory. `Started` gives its object a handle, and its
+//! readiness to the completion.
 //!
 //! A two-phase object's release retires the handle once the object's release
 //! succeeds, and its table entry lives until the completion runs. Its
@@ -60,7 +68,7 @@ use std::fmt::Write as _;
 use mln_ffi_model::index::Index as Model;
 use mln_ffi_model::naming::upper;
 use mln_ffi_model::schema::{
-    Doc, Execution, Field, Function, Module, Param, Pass, Prim, REGISTRATION_CALLBACK, Role, TypeDef, TypeKind, TypeRef,
+    Doc, Field, Function, Module, Param, Pass, Prim, REGISTRATION_CALLBACK, Role, TypeDef, TypeKind, TypeRef,
 };
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -360,6 +368,10 @@ impl<'a> Generator<'a> {
             CType::Void => self.uses.add("core::ffi", "c_void"),
             CType::Scalar("char", _) => self.uses.add("core::ffi", "c_char"),
             CType::Scalar(..) => {}
+            CType::Array { of, len } => {
+                self.ctype(of);
+                self.uses.add("crate::generated::types", len);
+            }
         }
         ty.rust()
     }
@@ -463,9 +475,11 @@ impl<'a> Generator<'a> {
                 let ty = self.api(&def.rust);
                 let handles = self.krate_module("handles");
                 let handle = format_ident!("{}", receiver(def)?);
-                // A release retires the handle once the object agrees, so it
-                // keeps the handle's name for it.
-                let receiver = if function.role == Role::Release { format_ident!("object") } else { handle.clone() };
+                // A release retires the handle once the object agrees, and a
+                // method lends its result's memory from the handle, so both
+                // keep the handle's name for it.
+                let keeps_handle = function.role == Role::Release || c_abi::lent_result(self.model, function);
+                let receiver = if keeps_handle { format_ident!("object") } else { handle.clone() };
                 body.push(quote!(let #receiver = #handles::resolve::<#ty>(#handle)?;));
                 Some(receiver)
             }
@@ -501,7 +515,7 @@ impl<'a> Generator<'a> {
                 }
             }
         }
-        let completes = matches!(function.result, Some(TypeRef::Completion(_)));
+        let completes = matches!(function.result, Some(TypeRef::Completion(_) | TypeRef::Started(_)));
         if completes {
             body.push(self.pending_completion(function));
         }
@@ -552,7 +566,18 @@ impl<'a> Generator<'a> {
             None if completes => {
                 let started = format_ident!("{}", if function.role == Role::Release { "released" } else { "started" });
                 body.push(quote!(let #started = #call;));
-                body.extend(self.forward(function, &started)?);
+                let ready = if let Some(TypeRef::Started(_)) = &function.result {
+                    let word = c_abi::result_word(self.model, function)?;
+                    let out = format_ident!("{}", out(word));
+                    let handles = self.krate_module("handles");
+                    let comment =
+                        self.comment("The completion may run before this call returns, and read the handle there.");
+                    body.push(quote! { #comment *#out = #handles::insert(#started.object)?; });
+                    quote!(#started.ready)
+                } else {
+                    quote!(#started)
+                };
+                body.extend(self.forward(function, &ready)?);
             }
             None => body.push(quote!(#call;)),
         }
@@ -666,7 +691,7 @@ impl<'a> Generator<'a> {
     /// parameters' and before the call: a command's is optional.
     fn pending_completion(&mut self, function: &Function) -> TokenStream {
         let pending_type = self.krate("completion", "PendingCompletion");
-        let constructor = if function.execution == Execution::Command { quote!(optional) } else { quote!(new) };
+        let constructor = if c_abi::completion_nullable(function) { quote!(optional) } else { quote!(new) };
         let comment = self.comment("SAFETY: the caller's contract.");
         quote! { #comment let pending = unsafe { #pending_type::#constructor(completion) }?; }
     }
@@ -675,35 +700,41 @@ impl<'a> Generator<'a> {
     /// stands for to the caller's completion. A release retires the handle
     /// once it has started, and its table entry lives until the completion
     /// runs.
-    fn forward(&mut self, function: &Function, started: &syn::Ident) -> Result<Vec<TokenStream>, String> {
+    fn forward(&mut self, function: &Function, started: &TokenStream) -> Result<Vec<TokenStream>, String> {
         let completion = self.krate_module("completion");
-        let generations = self.krate("completion", "Generations");
         let error = self.error();
-        let sink = if function.execution == Execution::Command {
+        let sink = if c_abi::completion_nullable(function) {
             let pending_type = self.krate("completion", "PendingCompletion");
             quote!(pending.map(#pending_type::accept))
         } else {
             quote!(Some(pending.accept()))
         };
-        // A value crosses as one C item, which the result lends until the
-        // callback returns (`c_abi::completion_value`).
+        // The value's items and the memory they point to, which the result
+        // lends until the callback returns (`c_abi::completion_value`).
         let value = match &function.result {
             Some(TypeRef::Completion(Some(value))) => {
-                c_abi::completion_value(self.model, value)?;
-                let plain = self.krate("completion", "Plain");
-                if let TypeRef::Ref(id) = &**value {
-                    self.request(Helper::Encode(id.clone()));
-                    let encode = format_ident!("encode_{id}");
-                    quote!(.map(|value| #plain(#encode(value))))
-                } else {
+                let form = c_abi::completion_value(self.model, value)?;
+                let (constructor, item) = match (form.count, &**value) {
+                    (c_abi::ValueCount::Optional, TypeRef::Optional(item)) => (quote!(optional), &**item),
+                    (c_abi::ValueCount::List, TypeRef::List(item)) => (quote!(list), &**item),
+                    (c_abi::ValueCount::List, TypeRef::Bytes) => (quote!(list), &TypeRef::Prim(Prim::U8)),
+                    (_, item) => (quote!(one), item),
+                };
+                let encode = self.item_encoder(item, &function.id)?;
+                if form.count == c_abi::ValueCount::One && encode.to_string() == quote!(|value, _| value).to_string() {
+                    // A value that is its C item lends nothing else.
+                    let plain = self.krate("completion", "Plain");
                     quote!(.map(#plain))
+                } else {
+                    let lending = self.krate("completion", "Lending");
+                    quote!(.map(|value| #lending::#constructor(value, #encode)))
                 }
             }
             _ => quote!(),
         };
         if function.role != Role::Release {
             return Ok(vec![quote! {
-                #completion::forward(#started, #sink, |result| (result #value .map_err(#error::from), #generations::default()));
+                #completion::forward(#started, #sink, |result| result #value .map_err(#error::from));
             }]);
         }
         let Some(owner) = &function.owner else { return Err(format!("`{}`: a release has no owner", function.id)) };
@@ -719,7 +750,7 @@ impl<'a> Generator<'a> {
             #completion::forward(#started, #sink, move |result| {
                 #lives
                 drop(entry);
-                (result #value .map_err(#error::from), #generations::default())
+                result #value .map_err(#error::from)
             });
         }])
     }
@@ -781,6 +812,15 @@ impl<'a> Generator<'a> {
         let out = format_ident!("{}", out(word));
         let out_name = out.to_string();
         let result = format_ident!("{word}");
+        if let TypeRef::Started(_) = value {
+            // The export writes the handle once the work has started.
+            let handles = self.krate_module("handles");
+            let comment = self.comment(contract);
+            return Ok((vec![quote! { #comment let #out = unsafe { #handles::out_handle(#out, #out_name) }?; }], None));
+        }
+        if let TypeRef::List(item) = value {
+            return self.list_output(function, item, (&out, &result));
+        }
         if let TypeRef::Ref(id) = value
             && let TypeKind::Object { .. } = self.model.ty(id)?.kind
         {
@@ -802,12 +842,18 @@ impl<'a> Generator<'a> {
         let encoded = if optional { quote!(value) } else { quote!(#result) };
         let encoded = self.encode(value, &encoded, word)?;
         let mut checks = Vec::new();
+        // A value that points to memory keeps it in the receiver's handle.
+        let (lend, encoded) = if c_abi::lent_result(self.model, function) {
+            (self.lent(function, &encoded)?, quote!(encoded))
+        } else {
+            (quote!(), encoded)
+        };
         let write_value = if sized {
             let abi = self.krate_module("abi");
             let check = self.comment(contract);
             checks.push(quote! { #check unsafe { #abi::check_out_size(#out) }?; });
             let write = self.comment(contract);
-            quote! { #write unsafe { #abi::write_sized(#out, &#encoded) }?; }
+            quote! { #lend #write unsafe { #abi::write_sized(#out, &#encoded) }?; }
         } else {
             let error = self.error();
             let must = format!("{out_name} must not be null");
@@ -817,7 +863,7 @@ impl<'a> Generator<'a> {
                 }
             });
             let write = self.comment(contract);
-            quote! { #write unsafe { #out.write(#encoded) }; }
+            quote! { #lend #write unsafe { #out.write(#encoded) }; }
         };
         if !optional {
             return Ok((checks, Some((result, write_value))));
@@ -846,6 +892,94 @@ impl<'a> Generator<'a> {
         ))
     }
 
+    /// The statements that bind `encoded` to the C value of expression
+    /// `encoded`, which copies what it points to into `memory`, and keep that
+    /// memory in the receiver's handle in place of what the function's last
+    /// result there lent.
+    fn lent(&mut self, function: &Function, encoded: &TokenStream) -> Result<TokenStream, String> {
+        let Some(owner) = &function.owner else {
+            return Err(format!("`{}`: a free function has no receiver to lend memory from", function.id));
+        };
+        let def = self.model.ty(owner)?;
+        let ty = self.api(&def.rust);
+        let handle = format_ident!("{}", receiver(def)?);
+        let lend = self.krate_module("lend");
+        let handles = self.krate_module("handles");
+        let symbol = &function.c;
+        Ok(quote! {
+            let (encoded, memory) = #lend::encode(|memory| #encoded);
+            #handles::lend_result::<#ty>(#handle, #symbol, memory)?;
+        })
+    }
+
+    /// The checks and write of a returned list of `item`: to the caller's
+    /// array, as long as the parameter that `result_len` names, or as a view
+    /// of items that the receiver lends.
+    fn list_output(
+        &mut self,
+        function: &Function,
+        item: &TypeRef,
+        (out, result): (&syn::Ident, &syn::Ident),
+    ) -> Result<Output, String> {
+        let error = self.error();
+        let out_name = out.to_string();
+        let contract = "SAFETY: the caller's contract.";
+        let Some(param) = &function.result_len else {
+            let TypeRef::Ref(id) = item else {
+                return Err(format!("`{}`: the C emitter doesn't return a list of {item:?} yet", function.id));
+            };
+            let def = self.model.ty(id)?;
+            let view = def.c.list.as_deref().ok_or_else(|| format!("`{id}` has no C list view"))?;
+            let view = self.c(view);
+            let c_item = self.c(&def.c.name);
+            let abi = self.krate_module("abi");
+            let items = self.encode_list(item, &quote!(#result), &function.id)?;
+            let encoded = quote! {
+                {
+                    let (items, count) = #items;
+                    #view { size: 0, item_size: size_of::<#c_item>() as u32, items, count }
+                }
+            };
+            let lend = self.lent(function, &encoded)?;
+            let check = self.comment(contract);
+            let write = self.comment(contract);
+            return Ok((
+                vec![quote! { #check unsafe { #abi::check_out_size(#out) }?; }],
+                Some((result.clone(), quote! { #lend #write unsafe { #abi::write_sized(#out, &encoded) }?; })),
+            ));
+        };
+        let count = function
+            .params
+            .iter()
+            .find(|known| known.name == *param)
+            .and_then(|param| param.c_count.as_deref())
+            .ok_or_else(|| format!("`{}`: `{param}` has no C count", function.id))?;
+        let count = format_ident!("{count}");
+        let must = format!("{out_name} must not be null");
+        let encoded = self.encode_field(item, &quote!(value), &function.id)?;
+        let mismatch = format!("{} returned {{}} values for {{}} {param}", function.c);
+        let comment = self.comment(&format!("SAFETY: the caller's contract: `{out_name}` holds `{count}` items."));
+        Ok((
+            vec![quote! {
+                if #out.is_null() {
+                    return Err(#error::invalid_argument(#must));
+                }
+            }],
+            Some((
+                result.clone(),
+                quote! {
+                    if #result.len() != #count {
+                        return Err(#error::failed(format!(#mismatch, #result.len(), #count)));
+                    }
+                    for (index, value) in #result.into_iter().enumerate() {
+                        #comment
+                        unsafe { #out.add(index).write(#encoded) };
+                    }
+                },
+            )),
+        ))
+    }
+
     /// The C value of `value`, an expression of the surface's `ty`, for the
     /// caller, named `name` in errors.
     fn encode(&mut self, ty: &TypeRef, value: &TokenStream, name: &str) -> Result<TokenStream, String> {
@@ -855,6 +989,8 @@ impl<'a> Generator<'a> {
                 let status = self.krate_module("error");
                 Ok(quote!(#status::status(#value)))
             }
+            TypeRef::String => Ok(quote!(memory.text(&#value))),
+            TypeRef::Json => Ok(quote!(memory.text(&#value.0))),
             TypeRef::Ref(id) => match &self.model.ty(id)?.kind {
                 TypeKind::Enum { .. } => {
                     self.vocab("Enumeration");
@@ -865,12 +1001,33 @@ impl<'a> Generator<'a> {
                 TypeKind::Record { .. } => {
                     self.request(Helper::Encode(id.clone()));
                     let encode = format_ident!("encode_{id}");
-                    Ok(quote!(#encode(#value)))
+                    if c_abi::holds_memory(self.model, ty) {
+                        Ok(quote!(#encode(#value, memory)))
+                    } else {
+                        Ok(quote!(#encode(#value)))
+                    }
                 }
                 _ => Err(format!("`{name}`: the C emitter doesn't encode a `{id}` yet")),
             },
             ty => Err(format!("`{name}`: the C emitter doesn't encode a {ty:?} yet")),
         }
+    }
+
+    /// The closure that encodes each item of a list of `item` into the
+    /// memory it's given, for `Memory::list` and `Lending`.
+    fn item_encoder(&mut self, item: &TypeRef, name: &str) -> Result<TokenStream, String> {
+        let encoded = self.encode_field(item, &quote!(value), name)?;
+        let memory = if c_abi::holds_memory(self.model, item) { quote!(memory) } else { quote!(_) };
+        Ok(quote!(|value, #memory| #encoded))
+    }
+
+    /// The pointer and count of the list `values` of `item`, in `memory`.
+    fn encode_list(&mut self, item: &TypeRef, values: &TokenStream, name: &str) -> Result<TokenStream, String> {
+        if let TypeRef::Prim(_) = item {
+            return Ok(quote!(memory.items(#values)));
+        }
+        let encode = self.item_encoder(item, name)?;
+        Ok(quote!(memory.list(#values, #encode)))
     }
 
     /// The binding of a C parameter to the surface's value.
@@ -1394,6 +1551,12 @@ impl<'a> Generator<'a> {
         }
         let mut values = Vec::new();
         for field in fields {
+            if field.capacity.is_some() || field.c.as_ref().is_some_and(|c| c.stride.is_some()) {
+                return Err(format!(
+                    "`{}.{}`: the C emitter doesn't decode a caller's fixed or strided list yet",
+                    def.id, field.name
+                ));
+            }
             let var = format_ident!("{}", field.name);
             let bit = match field.bit.get() {
                 Some(_) => Some(self.c(field_bit(def, field)?)),
@@ -1518,6 +1681,9 @@ impl<'a> Generator<'a> {
         let c_type = self.c(c_name);
         let rust_type = self.api(&def.rust);
         let encode = format_ident!("encode_{id}");
+        // The statements that copy the record's lists into the memory before
+        // the struct points to them.
+        let mut statements = Vec::new();
         let mut values = Vec::new();
         if *sized {
             values.push(quote!(size: 0));
@@ -1527,14 +1693,47 @@ impl<'a> Generator<'a> {
             let name = format_ident!("{}", field.name);
             let value = quote!(value.#name);
             let what = format!("{}.{}", def.id, field.name);
-            let encoded = match &field.ty {
-                TypeRef::Optional(inner) => {
-                    if field.bit.get().is_some() {
-                        let bit = self.c(field_bit(def, field)?);
-                        bits.push(quote!(if #value.is_some() { #bit } else { 0 }));
-                    }
-                    let item = self.encode_field(inner, &quote!(value), &what)?;
-                    let none = self.none(inner, &what)?;
+            let (ty, optional) = match &field.ty {
+                TypeRef::Optional(inner) => (&**inner, true),
+                ty => (ty, false),
+            };
+            if optional && field.bit.get().is_some() {
+                let bit = self.c(field_bit(def, field)?);
+                bits.push(quote!(if #value.is_some() { #bit } else { 0 }));
+            }
+            let item = match ty {
+                TypeRef::List(item) => Some(&**item),
+                TypeRef::Bytes => Some(&TypeRef::Prim(Prim::U8)),
+                _ => None,
+            };
+            if let Some(item) = item {
+                // None is the empty list.
+                let list = if optional { quote!(#value.unwrap_or_default()) } else { value.clone() };
+                let count = Member::of(field).count.ok_or_else(|| format!("`{what}` has no C count"))?;
+                let count = format_ident!("{count}");
+                if let Some(capacity) = &field.capacity {
+                    statements.extend(self.fixed_list(item, &list, (&name, &count), capacity, &what)?);
+                } else {
+                    let encoded = self.encode_list(item, &list, &what)?;
+                    statements.push(quote!(let (#name, #count) = #encoded;));
+                }
+                values.push(quote!(#name));
+                values.push(quote!(#count));
+                if let Some(stride) = field.c.as_ref().and_then(|c| c.stride.as_deref()) {
+                    let stride = format_ident!("{stride}");
+                    let c_item = c_abi::value(self.model, item, c_abi::Place::Field)?;
+                    let c_item = self.ctype(&c_item);
+                    values.push(quote!(#stride: size_of::<#c_item>() as u32));
+                }
+                continue;
+            }
+            let encoded = match (ty, optional) {
+                // None is empty text.
+                (TypeRef::String, true) => quote!(memory.optional_text(#value.as_deref())),
+                (TypeRef::Json, true) => quote!(memory.optional_text(#value.as_ref().map(|json| json.0.as_str()))),
+                (ty, true) => {
+                    let item = self.encode_field(ty, &quote!(value), &what)?;
+                    let none = self.none(ty, &what)?;
                     // A value that encodes as itself holds none as its
                     // type's default.
                     if item.to_string() == "value" {
@@ -1543,7 +1742,7 @@ impl<'a> Generator<'a> {
                         quote!(if let Some(value) = #value { #item } else { #none })
                     }
                 }
-                ty => self.encode_field(ty, &value, &what)?,
+                (ty, false) => self.encode_field(ty, &value, &what)?,
             };
             values.push(quote!(#name: #encoded));
         }
@@ -1551,20 +1750,53 @@ impl<'a> Generator<'a> {
             let bits = if bits.is_empty() { vec![quote!(0)] } else { bits };
             values.insert(usize::from(*sized), quote!(fields: #(#bits)|*));
         }
-        let doc = if *sized {
-            format!(
-                "Encodes a `{c_name}` for the caller. Its `size` stays the caller's, as `abi::write_sized` writes it."
-            )
-        } else {
-            format!("Encodes a `{c_name}` for the caller.")
-        };
+        let lends = c_abi::holds_memory(self.model, &TypeRef::Ref(id.to_owned()));
+        let mut doc = format!("Encodes a `{c_name}` for the caller");
+        doc.push_str(if lends { ", copying what it points to into `memory`." } else { "." });
+        if *sized {
+            doc.push_str(" Its `size` stays the caller's, as `abi::write_sized` writes it.");
+        }
         let doc = doc_attrs(&doc);
+        let memory = if lends {
+            let memory_type = self.krate("lend", "Memory");
+            quote!(, memory: &mut #memory_type)
+        } else {
+            quote!()
+        };
         Ok(quote! {
             #doc
-            fn #encode(value: #rust_type) -> #c_type {
+            fn #encode(value: #rust_type #memory) -> #c_type {
+                #(#statements)*
                 #c_type { #(#values),* }
             }
         })
+    }
+
+    /// The statements that copy list `values` of `item` into the array
+    /// `name` of `capacity` items, and set its count: the surface keeps the
+    /// list within the capacity, and the array holds as much of it as fits.
+    fn fixed_list(
+        &mut self,
+        item: &TypeRef,
+        values: &TokenStream,
+        (name, count): (&syn::Ident, &syn::Ident),
+        capacity: &str,
+        what: &str,
+    ) -> Result<Vec<TokenStream>, String> {
+        let len = self.model.constant(capacity).ok_or_else(|| format!("no constant `{capacity}`"))?.c.clone();
+        let len = self.c(&len);
+        let empty = self.none(item, what)?;
+        let encoded = self.encode_field(item, &quote!(value), what)?;
+        Ok(vec![
+            quote!(let mut #name = [#empty; #len as usize];),
+            quote!(let mut #count = 0;),
+            quote! {
+                for (slot, value) in #name.iter_mut().zip(#values) {
+                    *slot = #encoded;
+                    #count += 1;
+                }
+            },
+        ])
     }
 
     /// The C value of a record's field `value` of `ty`. A sized record in a

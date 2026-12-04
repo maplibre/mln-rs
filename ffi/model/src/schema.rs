@@ -251,6 +251,10 @@ pub struct CNames {
     /// A union's data union, `mln_<id>_data`, when a variant has a payload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<String>,
+    /// The view of a list of the type that a function returns,
+    /// `mln_<id>_list`, when one does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<String>,
     /// A flags type's bit enum, `mln_<stem>_flag`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flag: Option<String>,
@@ -456,6 +460,11 @@ pub struct Field {
     /// bit, and is absent otherwise, as a registration's field is.
     #[serde(default, skip_serializing_if = "Bit::is_absent")]
     pub bit: Bit,
+    /// For a list field of a record, the id of the constant that bounds its
+    /// length: the record holds its items inline, at most that many, which
+    /// the surface checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacity: Option<String>,
     /// The field's C names, when it has a bit or a count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub c: Option<CField>,
@@ -474,6 +483,11 @@ pub struct CField {
     /// bytes, `<name>_size`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<String>,
+    /// The member that holds the distance between a list's items in bytes,
+    /// `<stem>_size`, when they are sized records, which a newer library can
+    /// make larger than a binding's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stride: Option<String>,
 }
 
 /// An options' or record's field's bit.
@@ -619,8 +633,14 @@ pub struct Function {
     pub result: Option<TypeRef>,
     /// Whether the function returns `Result<_, Error>`.
     pub fallible: bool,
+    /// The name of the list parameter whose length the returned list has,
+    /// from `#[ffi(result_len = param)]`: C writes the result to the
+    /// caller's array of that length rather than lending it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_len: Option<String>,
     /// The word of the C out parameter that a function writes its result to,
-    /// `out_<c_result>`: the receiver of a returned object or record, or
+    /// `out_<c_result>`: the receiver of a returned object or record, the
+    /// plural of the item's receiver for a list, or
     /// `#[ffi(c_result = "..")]`, which a returned primitive names and any
     /// other value may. `None` when C returns the result otherwise: text into
     /// the caller's buffer, a completion through its callback, or a scalar
@@ -741,9 +761,48 @@ pub enum TypeRef {
     /// or `None` for none. The host owns the value once the completion
     /// resolves.
     Completion(Option<Box<TypeRef>>),
+    /// An object that a constructor or method returns at once, with the
+    /// completion of the work that readies it, `Started<T>`: only returned,
+    /// of an object.
+    Started(Box<TypeRef>),
     /// The kind of an error, `mln_style::error::ErrorKind`, as a value: only
     /// as `Option<ErrorKind>`, a record's field, whose none is no error.
     ErrorKind,
+}
+
+impl TypeRef {
+    /// Whether a value of the type holds memory of its own: text, JSON,
+    /// bytes or a list, in itself or in a record, options or union that it
+    /// holds. `kind` gives the kind of a type by id. A completion or an
+    /// object holds none: the one's value crosses when it resolves, and the
+    /// other is a handle.
+    #[must_use]
+    pub fn holds_memory<'a>(&self, kind: &impl Fn(&str) -> Option<&'a TypeKind>) -> bool {
+        match self {
+            Self::String | Self::Json | Self::Bytes | Self::List(_) => true,
+            Self::Optional(inner) => inner.holds_memory(kind),
+            Self::Ref(id) => match kind(id) {
+                Some(TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. }) => {
+                    fields.iter().any(|field| match (&field.capacity, &field.ty) {
+                        // The struct holds a list of fixed capacity itself.
+                        (Some(_), Self::List(item)) => item.holds_memory(kind),
+                        (_, ty) => ty.holds_memory(kind),
+                    })
+                }
+                Some(TypeKind::Union { variants, .. }) => {
+                    variants.iter().filter_map(|variant| variant.payload.as_ref()).any(|ty| ty.holds_memory(kind))
+                }
+                _ => false,
+            },
+            Self::Prim(_)
+            | Self::NativePointer
+            | Self::NativeId(_)
+            | Self::WebObject
+            | Self::Completion(_)
+            | Self::Started(_)
+            | Self::ErrorKind => false,
+        }
+    }
 }
 
 /// A primitive type.
@@ -820,9 +879,15 @@ mod tests {
 
     #[test]
     fn options_fields_carry_a_bit_or_null_and_other_fields_none() {
-        let field =
-            |bit, c| Field { name: "zoom".to_owned(), ty: TypeRef::Prim(Prim::F64), bit, c, doc: Doc::default() };
-        let named = Some(CField { bit: Some("MLN_CAMERA_OPTION_ZOOM".to_owned()), count: None });
+        let field = |bit, c| Field {
+            name: "zoom".to_owned(),
+            ty: TypeRef::Prim(Prim::F64),
+            bit,
+            capacity: None,
+            c,
+            doc: Doc::default(),
+        };
+        let named = Some(CField { bit: Some("MLN_CAMERA_OPTION_ZOOM".to_owned()), count: None, stride: None });
         let cases = [
             (Bit::Absent, None, r#"{"name":"zoom","type":{"prim":"f64"}}"#),
             (Bit::None(()), None, r#"{"name":"zoom","type":{"prim":"f64"},"bit":null}"#),
@@ -920,6 +985,7 @@ mod tests {
             }],
             result: None,
             fallible: false,
+            result_len: None,
             c_result: None,
             errors: Vec::new(),
             completion_errors: Vec::new(),

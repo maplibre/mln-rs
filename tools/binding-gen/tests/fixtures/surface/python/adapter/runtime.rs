@@ -28,9 +28,86 @@ pub(crate) fn encode_runtime_info(
     runtime_info_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
+/// The class `mln.runtime.Region`.
+pub(crate) fn region_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "Region")
+}
+
+/// `value` as an instance of `Region`.
+pub(crate) fn encode_region(
+    py: Python<'_>,
+    value: api::runtime::Region,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.id)?,
+        runtime::value::encode(py, value.name)?,
+    ];
+    region_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.runtime.RegionBatch`.
+pub(crate) fn region_batch_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RegionBatch")
+}
+
+/// `value` as an instance of `RegionBatch`.
+pub(crate) fn encode_region_batch(
+    py: Python<'_>,
+    value: api::runtime::RegionBatch,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_list(
+            py,
+            value.regions,
+            |py, item| encode_region(py, item),
+        )?,
+    ];
+    region_batch_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.runtime.ZoomLevels`.
+pub(crate) fn zoom_levels_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "ZoomLevels")
+}
+
+/// `value` as an instance of `ZoomLevels`.
+pub(crate) fn encode_zoom_levels(
+    py: Python<'_>,
+    value: api::runtime::ZoomLevels,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_list(
+            py,
+            value.levels,
+            |py, item| runtime::value::encode(py, item),
+        )?,
+    ];
+    zoom_levels_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
 /// A registry of plugins.
 #[pyclass(frozen, weakref, module = "mln.runtime", name = "Registry")]
 pub(crate) struct PyRegistry(runtime::object::Handle<api::runtime::Registry>);
+
+/// The Python object of each registry.
+static REGISTRY_OBJECTS: runtime::object::Identity<api::runtime::Registry> = runtime::object::Identity::new();
+
+/// The Python object of `object`: the `Registry` that holds it, or a new one.
+pub(crate) fn encode_registry(
+    py: Python<'_>,
+    object: api::runtime::Registry,
+) -> PyResult<Bound<'_, PyAny>> {
+    let python = REGISTRY_OBJECTS
+        .wrap(
+            py,
+            object,
+            |object| PyRegistry(runtime::object::Handle::new(object, "registry")),
+        )?;
+    Ok(python.into_any())
+}
 
 /// The registry that `value`, a `Registry`, holds.
 pub(crate) fn decode_registry(
@@ -41,6 +118,28 @@ pub(crate) fn decode_registry(
         .cast::<PyRegistry>()
         .map_err(|_| runtime::value::type_error(value, name, "a Registry"))?;
     python.get().0.get(value.py())
+}
+
+#[pymethods]
+impl PyRegistry {
+    /// Loads the plugins at ``path``, which the registry holds once it's ready.
+    ///
+    /// Returns the object once it's ready.
+    #[staticmethod]
+    #[pyo3(signature = (path))]
+    async fn load(path: Py<PyAny>) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let path = path.bind(py);
+            let path = runtime::value::lent_text(path, Name::Arg("path"))?;
+            runtime::call(py, move || api::runtime::Registry::load(&path))
+        })?;
+        let ready = runtime::completion::settle(started.ready).await;
+        let object = started.object;
+        Python::attach(|py| {
+            ready.map_err(|error| runtime::raise(py, error))?;
+            Ok(encode_registry(py, object)?.unbind())
+        })
+    }
 }
 
 /// A runtime, which owns maps and their resources.
@@ -310,6 +409,125 @@ impl PyRuntime {
         };
         let object = self.0.get(py)?;
         runtime::call(py, move || object.set_request_filter(param_handler))
+    }
+
+    /// Limits the runtime's cache database to ``bytes``.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    #[pyo3(signature = (bytes))]
+    fn set_cache_limit<'py>(
+        &self,
+        py: Python<'py>,
+        bytes: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let bytes = runtime::value::extract(bytes, Name::Arg("bytes"))?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.set_cache_limit(bytes))?;
+        runtime::completion::sent(py, started, |py, ()| Ok(py.None().into_bound(py)))
+    }
+
+    /// Finds the :class:`region <mln.runtime.Region>` named ``name``, if there is one.
+    #[pyo3(signature = (name))]
+    async fn find_region(&self, name: Py<PyAny>) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let name = name.bind(py);
+            let name = runtime::value::lent_text(name, Name::Arg("name"))?;
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.find_region(&name))
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                runtime::value::encode_optional(
+                        py,
+                        value,
+                        |py, value| encode_region(py, value),
+                    )?
+                    .unbind(),
+            )
+        })
+    }
+
+    /// Lists the runtime's regions once its pending commands have run.
+    #[pyo3(signature = ())]
+    async fn list_regions(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.list_regions())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                runtime::value::encode_list(
+                        py,
+                        value,
+                        |py, item| encode_region(py, item),
+                    )?
+                    .unbind(),
+            )
+        })
+    }
+
+    /// Reads the runtime's settings, as JSON.
+    #[pyo3(signature = ())]
+    async fn read_settings(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.read_settings())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(runtime::value::encode_json(py, &value)?.unbind())
+        })
+    }
+
+    /// The regions that the runtime knows of now.
+    #[pyo3(signature = ())]
+    fn regions<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || Ok(object.regions()))?;
+        runtime::value::encode_list(py, result, |py, item| encode_region(py, item))
+    }
+
+    /// The regions that the runtime's last download fetched.
+    #[pyo3(signature = ())]
+    fn get_last_batch<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || Ok(object.get_last_batch()))?;
+        encode_region_batch(py, result)
+    }
+
+    /// The zoom levels that the runtime downloads.
+    #[pyo3(signature = ())]
+    fn get_zoom_levels<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || Ok(object.get_zoom_levels()))?;
+        encode_zoom_levels(py, result)
+    }
+
+    /// The size of each region of ``ids`` in the cache database, in bytes.
+    #[pyo3(signature = (ids))]
+    fn measure_regions<'py>(
+        &self,
+        py: Python<'py>,
+        ids: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let ids = runtime::value::list(
+            ids,
+            Name::Arg("ids"),
+            |item, name| runtime::value::extract(item, name),
+        )?;
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.measure_regions(&ids))?;
+        runtime::value::encode_list(
+            py,
+            result,
+            |py, item| runtime::value::encode(py, item),
+        )
     }
 
     /// Returns the runtime.

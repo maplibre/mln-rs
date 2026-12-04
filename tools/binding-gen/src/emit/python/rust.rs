@@ -9,7 +9,10 @@
 //! - A function decodes its arguments, calls the surface through
 //!   `runtime::call`, with the GIL released, and encodes its result. One
 //!   whose result is a completion is an `async fn`, whose coroutine awaits
-//!   `runtime::completion::settle`.
+//!   `runtime::completion::settle`, but a command, which sends its call
+//!   before it returns an awaitable of its completion,
+//!   `runtime::completion::sent`. One whose result is a started object
+//!   awaits its readiness, then returns the object.
 //! - A stream callback is a struct that copies each call into an item and
 //!   sends it through a `runtime::stream::Sender`; a synchronous callback's
 //!   rules take its place. The call that registers a stream callback runs
@@ -963,13 +966,41 @@ impl Generator<'_, '_> {
                     },
                 )
             }
-            Returns::Completion(_) => return Err(format!("`{}` is a coroutine", function.model.id)),
+            Returns::Completion(value) if function.is_command() => {
+                let encode = if let Some(ty) = value {
+                    self.encode(ty, &quote!(value))
+                } else {
+                    quote!(Ok(py.None().into_bound(py)))
+                };
+                let value = if value.is_some() { quote!(value) } else { quote!(()) };
+                (
+                    quote!(PyResult<Bound<'py, PyAny>>),
+                    quote! {
+                        let started = runtime::call(py, move || #call)?;
+                        runtime::completion::sent(py, started, |py, #value| #encode)
+                    },
+                )
+            }
+            Returns::Completion(_) | Returns::Started(_) => {
+                return Err(format!("`{}` is a coroutine", function.model.id));
+            }
         })
     }
 
     /// The statements that await a coroutine's completion and return its
     /// value.
     fn settle(&self, function: &PyFunction<'_>) -> TokenStream {
+        if let Returns::Started(ty) = function.returns {
+            let encode = self.encode(ty, &quote!(object));
+            return quote! {
+                let ready = runtime::completion::settle(started.ready).await;
+                let object = started.object;
+                Python::attach(|py| {
+                    ready.map_err(|error| runtime::raise(py, error))?;
+                    Ok(#encode?.unbind())
+                })
+            };
+        }
         let value = if let Returns::Completion(Some(ty)) = function.returns {
             let encode = self.encode(ty, &quote!(value));
             quote!(Ok(#encode?.unbind()))
@@ -1031,7 +1062,7 @@ impl Generator<'_, '_> {
             TypeRef::NativeId(_) => quote!(runtime::value::native_id(#value, #name)),
             TypeRef::WebObject => quote!(runtime::value::web_object(#value, #name)),
             TypeRef::ErrorKind => quote!(crate::generated::errors::decode_kind(#value, #name)),
-            TypeRef::Completion(_) => quote!(compile_error!("a completion isn't an argument")),
+            TypeRef::Completion(_) | TypeRef::Started(_) => quote!(compile_error!("a completion isn't an argument")),
         }
     }
 
@@ -1075,7 +1106,7 @@ impl Generator<'_, '_> {
             TypeRef::NativeId(_) => quote!(runtime::value::encode_native_id(py, #value)),
             TypeRef::WebObject => quote!(runtime::value::encode_web_object(py, #value)),
             TypeRef::ErrorKind => quote!(crate::generated::errors::encode_kind(py, #value)),
-            TypeRef::Completion(_) => quote!(compile_error!("a completion isn't a value")),
+            TypeRef::Completion(_) | TypeRef::Started(_) => quote!(compile_error!("a completion isn't a value")),
         }
     }
 
@@ -1112,6 +1143,10 @@ impl Generator<'_, '_> {
             TypeRef::Completion(value) => {
                 let value = value.as_deref().map_or_else(|| quote!(()), |value| self.rust_type(value, Pass::Owned));
                 quote!(mln_runtime::Completion<#value>)
+            }
+            TypeRef::Started(object) => {
+                let object = self.rust_type(object, Pass::Owned);
+                quote!(mln_ffi_runtime::vocab::Started<#object>)
             }
         }
     }
@@ -1157,7 +1192,7 @@ fn signature(function: &PyFunction<'_>) -> TokenStream {
 /// A synchronous function's lifetime parameter and `Python` token: `'py`,
 /// unless neither its arguments nor its result borrow the GIL.
 fn lifetime(function: &PyFunction<'_>) -> (TokenStream, TokenStream) {
-    let returns = matches!(function.returns, Returns::Value(_) | Returns::Stream { .. });
+    let returns = matches!(function.returns, Returns::Value(_) | Returns::Stream { .. }) || function.is_command();
     if function.args.is_empty() && !returns {
         (quote!(), quote!(Python<'_>))
     } else {

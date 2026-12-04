@@ -77,8 +77,9 @@ void receive_completion(
   {
     const auto lock = std::scoped_lock{probe->mutex};
     probe->status = result->status;
-    probe->generation = result->generation;
-    probe->render_update_generation = result->render_update_generation;
+    const mln_map_update update = mln_test_map_update(result);
+    probe->generation = update.generation;
+    probe->render_update_generation = update.render_update_generation;
     probe->diagnostic.assign(
       static_cast<const char*>(result->diagnostic.data), result->diagnostic.size
     );

@@ -165,6 +165,103 @@ pub fn items(comptime T: type, raw: anytype, count: usize) []const T {
     return @as([*]const T, @ptrCast(raw))[0..count];
 }
 
+/// The item of type `T` whose C form is the `size` bytes at `data`: text
+/// for `[]const u8`, the value of a type that decodes its C form with
+/// `fromC`, or else a value whose Zig form is its C one. A C form larger
+/// than this binding's, of a newer library's, is read as far as this binding
+/// knows it, and a smaller one is read as zeros beyond its end.
+fn itemOf(comptime T: type, data: [*]const u8, size: usize) T {
+    if (T == []const u8) return slice(rawOf(c.mln_buffer_view, data, size));
+    switch (@typeInfo(T)) {
+        .@"struct", .@"enum", .@"union" => if (@hasDecl(T, "fromC")) {
+            const Raw = @typeInfo(@TypeOf(T.fromC)).@"fn".param_types[0].?;
+            return T.fromC(rawOf(Raw, data, size));
+        },
+        else => {},
+    }
+    return rawOf(T, data, size);
+}
+
+fn rawOf(comptime Raw: type, data: [*]const u8, size: usize) Raw {
+    var raw = std.mem.zeroes(Raw);
+    const known = @min(size, @sizeOf(Raw));
+    @memcpy(std.mem.asBytes(&raw)[0..known], data[0..known]);
+    return raw;
+}
+
+/// Whether an item of type `T` decodes its C form rather than being it.
+fn decodes(comptime T: type) bool {
+    if (T == []const u8) return true;
+    return switch (@typeInfo(T)) {
+        .@"struct", .@"enum", .@"union" => @hasDecl(T, "fromC"),
+        else => false,
+    };
+}
+
+/// A list of `T` that the library lends: its items are `item_size` bytes
+/// apart, which a newer library's larger records make more than this
+/// binding's size of them. `at` reads an item, and the items, with what they
+/// point to, live as long as the library says they do.
+pub fn Strided(comptime T: type) type {
+    return struct {
+        items: ?*const anyopaque = null,
+        item_size: usize = 0,
+        len: usize = 0,
+
+        const Self = @This();
+
+        /// The list that a C list view, `mln_<item>_list`, describes.
+        pub fn fromList(raw: anytype) Self {
+            return .{ .items = raw.items, .item_size = raw.item_size, .len = raw.count };
+        }
+
+        /// The item at `index`, which is less than `len`.
+        pub fn at(self: Self, index: usize) T {
+            std.debug.assert(index < self.len);
+            const data: [*]const u8 = @ptrCast(self.items.?);
+            return itemOf(T, data + index * self.item_size, self.item_size);
+        }
+    };
+}
+
+/// At most `capacity` items of `T`, which a struct holds in place of a
+/// pointer to them. `T`'s Zig form is its C form.
+pub fn Fixed(comptime T: type, comptime capacity: usize) type {
+    return struct {
+        buffer: [capacity]T = undefined,
+        len: usize = 0,
+
+        const Self = @This();
+
+        /// A copy of `values`, which number at most `capacity`.
+        pub fn init(values: []const T) error{Overflow}!Self {
+            if (values.len > capacity) return error.Overflow;
+            var self: Self = .{ .len = values.len };
+            @memcpy(self.buffer[0..values.len], values);
+            return self;
+        }
+
+        /// The items.
+        pub fn slice(self: *const Self) []const T {
+            return self.buffer[0..self.len];
+        }
+
+        /// The first `count` items of C array `raw`, as many as fit.
+        pub fn fromC(raw: anytype, count: usize) Self {
+            var self: Self = .{ .len = @min(count, capacity) };
+            @memcpy(std.mem.sliceAsBytes(self.buffer[0..self.len]), std.mem.sliceAsBytes(raw[0..self.len]));
+            return self;
+        }
+
+        /// The items as a C array of `Raw`, their C form, zero after them.
+        pub fn toC(self: Self, comptime Raw: type) [capacity]Raw {
+            var raw = std.mem.zeroes([capacity]Raw);
+            @memcpy(std.mem.sliceAsBytes(raw[0..self.len]), std.mem.sliceAsBytes(self.buffer[0..self.len]));
+            return raw;
+        }
+    };
+}
+
 /// `context`, a pointer, as the context of a callback struct.
 pub fn erase(context: anytype) ?*anyopaque {
     return switch (@typeInfo(@TypeOf(context))) {
@@ -367,8 +464,12 @@ pub fn Completion(comptime T: type) type {
 
         /// How the asynchronous work ended.
         pub const Result = struct {
-            /// The work's value, or its error. Text and lists that the value
-            /// holds are valid only until `complete` returns.
+            /// The work's value, or its error. The value is borrowed: it,
+            /// with the text and lists that it holds, is valid only until
+            /// `complete` returns. A list of values that decode their C form
+            /// is decoded into memory of `std.heap.c_allocator`'s, which the
+            /// binding frees then; when it runs out, the value is
+            /// `error.Failed`.
             value: Error!T,
             /// The message that explains a failure, valid only until
             /// `complete` returns. Empty on success.
@@ -416,30 +517,55 @@ pub fn Completion(comptime T: type) type {
         fn trampoline(user_data: ?*anyopaque, raw: [*c]const c.mln_completion_result) callconv(.c) void {
             const self = callback(Self, user_data);
             const result: *const c.mln_completion_result = raw;
-            self.complete(self.context, .{
-                .value = if (errorOf(result.status)) |err| err else completionValue(T, result),
-                .message = slice(result.diagnostic),
-            });
+            const value = if (errorOf(result.status)) |err| err else completionValue(T, result);
+            defer if (value) |decoded| freeCompletionValue(T, decoded) else |_| {};
+            self.complete(self.context, .{ .value = value, .message = slice(result.diagnostic) });
         }
     };
 }
 
-/// The value of a completion that succeeded: nothing for `void`, the value
-/// of a type that decodes its C form with `fromC`, or else a value whose Zig
-/// form is its C one. A result without the value that the function promises
-/// is `error.Failed`.
+/// The value of a completion that succeeded, from its items
+/// (`mln_completion_result.value`): nothing for `void`, the one item or
+/// null of an optional, a slice of every item for a slice but text, and
+/// otherwise the one item (`itemOf`). A result without the value that the
+/// function promises is `error.Failed`.
 fn completionValue(comptime T: type, result: *const c.mln_completion_result) Error!T {
     if (T == void) return {};
-    const data = result.value orelse return error.Failed;
-    if (result.value_count < 1) return error.Failed;
+    const data: ?[*]const u8 = @ptrCast(result.value);
+    const count = result.value_count;
+    const size = result.value_size;
     switch (@typeInfo(T)) {
-        .@"struct", .@"enum", .@"union" => if (@hasDecl(T, "fromC")) {
-            const Raw = @typeInfo(@TypeOf(T.fromC)).@"fn".param_types[0].?;
-            return T.fromC(@as(*const Raw, @ptrCast(@alignCast(data))).*);
+        .optional => |optional| {
+            if (count == 0) return null;
+            return itemOf(optional.child, data orelse return error.Failed, size);
+        },
+        .pointer => |pointer| if (T != []const u8 and pointer.size == .slice) {
+            const Item = pointer.child;
+            if (count == 0) return &.{};
+            const first = data orelse return error.Failed;
+            if (!comptime decodes(Item)) {
+                // The items are their C form, which no newer library grows.
+                if (size != @sizeOf(Item)) return error.Failed;
+                return @as([*]const Item, @ptrCast(@alignCast(first)))[0..count];
+            }
+            const decoded = std.heap.c_allocator.alloc(Item, count) catch return error.Failed;
+            for (decoded, 0..) |*item, index| item.* = itemOf(Item, first + index * size, size);
+            return decoded;
         },
         else => {},
     }
-    return @as(*const T, @ptrCast(@alignCast(data))).*;
+    if (count < 1) return error.Failed;
+    return itemOf(T, data orelse return error.Failed, size);
+}
+
+/// Frees what `completionValue` decoded `value` into.
+fn freeCompletionValue(comptime T: type, value: T) void {
+    switch (@typeInfo(T)) {
+        .pointer => |pointer| if (T != []const u8 and pointer.size == .slice and comptime decodes(pointer.child)) {
+            if (value.len != 0) std.heap.c_allocator.free(value);
+        },
+        else => {},
+    }
 }
 
 /// A handle to a JavaScript object of a browser's, which only the browser
@@ -448,3 +574,117 @@ pub const WebObject = enum(c.mln_web_object) {
     none = 0,
     _,
 };
+
+const testing = std.testing;
+
+/// The C form of a test record, which a newer library's `Newer` extends.
+const RawRecord = extern struct { size: u32, id: i64 };
+const Newer = extern struct { record: RawRecord, extra: u64 };
+
+const Record = struct {
+    id: i64,
+
+    pub fn fromC(raw: RawRecord) Record {
+        return .{ .id = raw.id };
+    }
+};
+
+/// Calls `completion` as the library would, with `count` items of `size`
+/// bytes at `value`, then releases it.
+fn completeWith(completion: anytype, value: ?*const anyopaque, size: usize, count: usize) !void {
+    const raw = try completion.intoC();
+    defer raw.release_user_data.?(raw.user_data);
+    var result = std.mem.zeroes(c.mln_completion_result);
+    result.size = @sizeOf(c.mln_completion_result);
+    result.status = c.MLN_STATUS_OK;
+    result.value = value;
+    result.value_size = @intCast(size);
+    result.value_count = count;
+    raw.callback.?(raw.user_data, &result);
+}
+
+test "a completion's optional value is its one item, or null for none" {
+    const Seen = struct {
+        calls: u32 = 0,
+        id: ?i64 = null,
+
+        fn complete(self: *@This(), result: Completion(?Record).Result) void {
+            self.calls += 1;
+            const value = result.value catch return;
+            self.id = if (value) |record| record.id else null;
+        }
+    };
+    var seen: Seen = .{};
+    const one = Newer{ .record = .{ .size = @sizeOf(Newer), .id = 7 }, .extra = 1 };
+    try completeWith(Completion(?Record).init(&seen, Seen.complete, null), &one, @sizeOf(Newer), 1);
+    try testing.expectEqual(@as(?i64, 7), seen.id);
+    try completeWith(Completion(?Record).init(&seen, Seen.complete, null), null, @sizeOf(Newer), 0);
+    try testing.expectEqual(@as(?i64, null), seen.id);
+    try testing.expectEqual(@as(u32, 2), seen.calls);
+}
+
+test "a completion's list steps through a newer library's larger items" {
+    const Seen = struct {
+        ids: [4]i64 = undefined,
+        len: usize = 0,
+
+        fn complete(self: *@This(), result: Completion([]const Record).Result) void {
+            // The list is lent until this returns.
+            const records = result.value catch return;
+            for (records, 0..) |record, index| self.ids[index] = record.id;
+            self.len = records.len;
+        }
+    };
+    var seen: Seen = .{};
+    const newer = [_]Newer{
+        .{ .record = .{ .size = @sizeOf(Newer), .id = 7 }, .extra = 1 },
+        .{ .record = .{ .size = @sizeOf(Newer), .id = 9 }, .extra = 2 },
+    };
+    try completeWith(Completion([]const Record).init(&seen, Seen.complete, null), &newer, @sizeOf(Newer), newer.len);
+    try testing.expectEqualSlices(i64, &.{ 7, 9 }, seen.ids[0..seen.len]);
+}
+
+test "a completion's list of C values is the library's items, and text its view" {
+    const Seen = struct {
+        sum: u32 = 0,
+        text: [8]u8 = undefined,
+        length: usize = 0,
+
+        fn completeCounts(self: *@This(), result: Completion([]const u32).Result) void {
+            for (result.value catch return) |count| self.sum += count;
+        }
+
+        fn completeText(self: *@This(), result: Completion([]const u8).Result) void {
+            const text = result.value catch return;
+            @memcpy(self.text[0..text.len], text);
+            self.length = text.len;
+        }
+    };
+    var seen: Seen = .{};
+    const counts = [_]u32{ 3, 4 };
+    try completeWith(Completion([]const u32).init(&seen, Seen.completeCounts, null), &counts, @sizeOf(u32), 2);
+    try testing.expectEqual(@as(u32, 7), seen.sum);
+    const json = view("{}");
+    try completeWith(Completion([]const u8).init(&seen, Seen.completeText, null), &json, @sizeOf(c.mln_buffer_view), 1);
+    try testing.expectEqualStrings("{}", seen.text[0..seen.length]);
+}
+
+test "a lent list reads each item at its stride" {
+    const newer = [_]Newer{
+        .{ .record = .{ .size = @sizeOf(Newer), .id = 7 }, .extra = 1 },
+        .{ .record = .{ .size = @sizeOf(Newer), .id = 9 }, .extra = 2 },
+    };
+    const list: Strided(Record) = .{ .items = &newer, .item_size = @sizeOf(Newer), .len = newer.len };
+    try testing.expectEqual(@as(i64, 9), list.at(1).id);
+}
+
+test "a fixed list holds at most its capacity, and crosses as a C array" {
+    const Levels = Fixed(u16, 4);
+    try testing.expectError(error.Overflow, Levels.init(&.{ 1, 2, 3, 4, 5 }));
+    const levels = try Levels.init(&.{ 3, 5 });
+    const raw = levels.toC(u16);
+    try testing.expectEqualSlices(u16, &.{ 3, 5, 0, 0 }, &raw);
+    const back = Levels.fromC(&raw, 9);
+    try testing.expectEqual(@as(usize, 4), back.len);
+    try testing.expectEqualSlices(u16, &.{ 3, 5 }, back.slice()[0..2]);
+}

@@ -26,12 +26,26 @@
 //! | optional object, text or JSON parameter | its value's form: a null handle or empty text is none |
 //! | other optional parameter | `const T*` of its value's field form, null for none |
 //! | list parameter or field | `const T*` and its C count |
+//! | record's list of sized records | also its C stride, `uint32_t` |
+//! | record's list with a capacity | `T name[CAP]` and its C count |
 //! | bytes parameter or field | `const uint8_t*` and its C size |
 //! | `&self` | the owner's handle, named for its C receiver |
-//! | returned value but text | `T* out_<c_result>` |
+//! | returned value but text or a list | `T* out_<c_result>` |
 //! | returned optional value but an object or text | also `bool* out_has_<c_result>` |
 //! | returned text or JSON | `char* out_x`, `x_capacity`, `out_x_length` |
-//! | returned completion | `const mln_completion* completion` |
+//! | returned list | `mln_<item>_list* out_<c_result>`, a view |
+//! | returned list of a parameter's length | `T* out_<c_result>`, the caller's array of that length |
+//! | returned completion | `const mln_completion* completion`, null for none of a command's |
+//! | returned `Started<T>` | `T* out_<c_result>` and the completion |
+//!
+//! A method lends the text, bytes and lists of the value it returns,
+//! however deep, and a returned list's items, from its receiver: they stay
+//! valid until the next call of the same function on the same handle, or
+//! until the handle is retired ([`lent_result`]). A completion's value is
+//! lent until its callback returns ([`completion_value`]). A list that the
+//! library lends of sized records gives the distance between its items,
+//! which a newer library's larger records make greater than the caller's
+//! size of them.
 //!
 //! Every function returns `mln_status` and takes `mln_diagnostic*
 //! out_diagnostic` last, but the release that a single-phase object gains,
@@ -41,7 +55,8 @@
 //! Some members have fixed names, which every consumer may name too: a
 //! sized struct's `size`; a union's `kind` and `data`; a registration's
 //! [`REGISTRATION_CALLBACK`], `user_data`, `release_user_data` and `queue`;
-//! a record's or options type's presence mask `fields`; and the out
+//! a record's or options type's presence mask `fields`; a list view's
+//! `size`, `item_size`, `items` and `count` ([`list_members`]); and the out
 //! parameters `out_<c_result>` and `out_has_<c_result>`.
 //!
 //! Every handle can be stale and every delivery queue released, so any C
@@ -51,8 +66,8 @@
 use mln_ffi_model::c;
 use mln_ffi_model::index::Index as Model;
 use mln_ffi_model::schema::{
-    ErrorKind, Field, Function, IdWidth, Param, Pass, Phases, Prim, REGISTRATION_CALLBACK, Role, TypeDef, TypeKind,
-    TypeRef,
+    ErrorKind, Execution, Field, Function, IdWidth, Param, Pass, Phases, Prim, REGISTRATION_CALLBACK, Role, TypeDef,
+    TypeKind, TypeRef,
 };
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -66,6 +81,9 @@ pub(crate) enum CType {
     Named(String),
     /// A pointer to const data, or to mutable data.
     Pointer { to: Box<CType>, mutable: bool },
+    /// An array of `len` items in a struct, where `len` is a constant's C
+    /// name.
+    Array { of: Box<CType>, len: String },
     /// `void`, behind a pointer.
     Void,
 }
@@ -82,7 +100,10 @@ impl CType {
     /// The declaration of `name` of this type: `const mln_log_handler*
     /// handler`.
     pub(crate) fn declare(&self, name: &str) -> String {
-        format!("{} {name}", self.c())
+        match self {
+            Self::Array { of, len } => format!("{} {name}[{len}]", of.c()),
+            _ => format!("{} {name}", self.c()),
+        }
     }
 
     /// The type as C spells it.
@@ -93,6 +114,7 @@ impl CType {
             Self::Void => "void".to_owned(),
             Self::Pointer { to, mutable: false } => format!("const {}*", to.c()),
             Self::Pointer { to, mutable: true } => format!("{}*", to.c()),
+            Self::Array { of, len } => format!("{}[{len}]", of.c()),
         }
     }
 
@@ -116,6 +138,11 @@ impl CType {
             Self::Pointer { to, mutable: true } => {
                 let to = to.rust();
                 quote!(*mut #to)
+            }
+            Self::Array { of, len } => {
+                let of = of.rust();
+                let len = format_ident!("{len}");
+                quote!([#of; #len as usize])
             }
         }
     }
@@ -330,7 +357,19 @@ pub(crate) fn union_members(model: &Model<'_>, def: &TypeDef) -> Result<(Vec<Mem
 /// When its type has no C form in a field.
 pub(crate) fn field_members(model: &Model<'_>, field: &Field) -> Result<Vec<Member>, String> {
     let count = field.c.as_ref().and_then(|c| c.count.as_deref());
-    members(model, &field.name, &field.ty, count)
+    if let (Some(capacity), TypeRef::List(item)) = (&field.capacity, &field.ty) {
+        let count = count.ok_or_else(|| format!("the list `{}` has no C count", field.name))?;
+        let len = model.constant(capacity).ok_or_else(|| format!("no constant `{capacity}`"))?.c.clone();
+        return Ok(vec![
+            Member::new(&field.name, CType::Array { of: Box::new(value(model, item, Place::Field)?), len }),
+            Member::new(count, scalar(Prim::Usize)),
+        ]);
+    }
+    let mut members = members(model, &field.name, &field.ty, count)?;
+    if let Some(stride) = field.c.as_ref().and_then(|c| c.stride.as_deref()) {
+        members.push(Member::new(stride, scalar(Prim::U32)));
+    }
+    Ok(members)
 }
 
 /// The members that value `name` of type `ty` is, in a struct or a
@@ -397,6 +436,63 @@ pub(crate) fn callback_params(model: &Model<'_>, params: &[Param]) -> Result<Vec
     Ok(members)
 }
 
+/// The members of the view of a returned list of `def`, `mln_<id>_list`: its
+/// size, the distance between its items, which a newer library's larger
+/// sized records make greater than the caller's size of them, its items and
+/// their count.
+///
+/// # Errors
+///
+/// When `def` has no list view, or no C form in a field.
+pub(crate) fn list_members(model: &Model<'_>, def: &TypeDef) -> Result<Vec<Member>, String> {
+    if def.c.list.is_none() {
+        return Err(format!("`{}` has no C list view", def.id));
+    }
+    let item = value(model, &TypeRef::Ref(def.id.clone()), Place::Field)?;
+    Ok(vec![
+        Member::new("size", size()),
+        Member::new("item_size", size()),
+        Member::new("items", CType::pointer(item, false)),
+        Member::new("count", scalar(Prim::Usize)),
+    ])
+}
+
+/// Whether a value of `ty` holds text, bytes or lists, which the library
+/// lends rather than gives.
+pub(crate) fn holds_memory(model: &Model<'_>, ty: &TypeRef) -> bool {
+    ty.holds_memory(&|id| model.ty(id).ok().map(|def| &def.kind))
+}
+
+/// Whether `function`'s returned value lends its caller memory from the
+/// receiver ([`lent_result_lifetimes`]): a list that C doesn't write to the
+/// caller's array, or a value that holds text, bytes or lists, but text
+/// itself, which C writes to the caller's buffer.
+pub(crate) fn lent_result(model: &Model<'_>, function: &Function) -> bool {
+    if function.result_len.is_some() || returned_text(function).is_some() {
+        return false;
+    }
+    match &function.result {
+        Some(TypeRef::Completion(_) | TypeRef::Started(_)) | None => false,
+        Some(result) => holds_memory(model, result),
+    }
+}
+
+/// How long the memory that `function`'s returned value lends stays valid,
+/// for a function that [`lent_result`] says lends some.
+///
+/// # Errors
+///
+/// When the function names no out parameter.
+pub(crate) fn lent_result_lifetimes(model: &Model<'_>, function: &Function) -> Result<String, String> {
+    let word = result_word(model, function)?;
+    let owner = function.owner.as_deref().ok_or_else(|| format!("`{}` has no receiver to lend from", function.id))?;
+    let receiver = receiver(model.ty(owner)?)?;
+    Ok(format!(
+        "What `out_{word}` points to stays valid until the next call of this function with the same `{receiver}`, or \
+         until `{receiver}` is released."
+    ))
+}
+
 /// The word that names a value of `def` in C: an object's receiver, and the
 /// parameter of a struct.
 ///
@@ -423,13 +519,19 @@ pub(crate) fn result_word<'a>(model: &Model<'a>, function: &'a Function) -> Resu
         return Ok(word);
     }
     let value = match &function.result {
-        Some(TypeRef::Optional(inner)) => Some(&**inner),
+        Some(TypeRef::Optional(inner) | TypeRef::Started(inner)) => Some(&**inner),
         result => result.as_ref(),
     };
     match value {
         Some(TypeRef::Ref(id)) => receiver(model.ty(id)?),
         _ => Err(format!("`{}` names no C out parameter for its result", function.id)),
     }
+}
+
+/// Whether `function`'s completion may be null, as a command's is: its
+/// caller needn't learn when it finishes.
+pub(crate) fn completion_nullable(function: &Function) -> bool {
+    function.execution == Execution::Command
 }
 
 /// Whether `function` returns its result itself in C.
@@ -527,13 +629,32 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
         Some(TypeRef::Optional(inner)) => Some(&**inner),
         result => result.as_ref(),
     };
+    let completion = Member::new("completion", CType::pointer(CType::named("mln_completion"), false));
     match result {
         None => {}
         Some(TypeRef::Completion(value)) => {
             if let Some(value) = value {
                 completion_value(model, value).map_err(|error| format!("`{}`: {error}", function.id))?;
             }
-            params.push(Member::new("completion", CType::pointer(CType::named("mln_completion"), false)));
+            params.push(completion);
+        }
+        Some(TypeRef::Started(object)) => {
+            let word = result_word(model, function)?;
+            params.push(Member::new(out(word), CType::pointer(value(model, object, Place::Field)?, true)));
+            params.push(completion);
+        }
+        Some(TypeRef::List(item)) => {
+            let word = result_word(model, function)?;
+            let ty = if function.result_len.is_some() {
+                value(model, item, Place::Field)?
+            } else {
+                let TypeRef::Ref(id) = &**item else {
+                    return not_yet(&format!("a returned list of {item:?}"));
+                };
+                let def = model.ty(id)?;
+                CType::named(def.c.list.clone().ok_or_else(|| format!("`{id}` has no C list view"))?)
+            };
+            params.push(Member::new(out(word), CType::pointer(ty, true)));
         }
         Some(TypeRef::String | TypeRef::Json) => {
             let name = returned_text(function).unwrap_or("text");
@@ -542,10 +663,10 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
             params.push(Member::new(format!("out_{name}_length"), CType::pointer(scalar(Prim::Usize), true)));
         }
         Some(value @ (TypeRef::Prim(_) | TypeRef::Ref(_))) => {
-            // The library would lend the memory of the value's text, bytes
-            // and lists to its caller, and the model doesn't say for how long.
-            if lends_memory(model, value)? {
-                return not_yet("a returned value that holds text, bytes or lists");
+            // A method lends the memory of the value's text, bytes and lists
+            // from its receiver.
+            if holds_memory(model, value) && function.owner.is_none() {
+                return Err(format!("`{}`: a free function has no receiver to lend memory from", function.id));
             }
             let word = result_word(model, function)?;
             let ty = self::value(model, value, Place::Field)?;
@@ -560,69 +681,59 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
     Ok(Signature { returns: Returns::Status, params })
 }
 
-/// The C type of the one item that a completion's result points to on
-/// success, `mln_completion_result.value`, for a completion of `ty`.
+/// How many items a completion's result lends as its value, by the form
+/// of the value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ValueCount {
+    /// One item.
+    One,
+    /// One item, or none for none.
+    Optional,
+    /// Any number of items, each `value_size` bytes apart.
+    List,
+}
+
+/// The value of a completion as its result lends it,
+/// `mln_completion_result.value`: the C type of its items and how many
+/// there are. The items, and what they point to, stay valid until the
+/// callback returns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CompletionValue {
+    pub(crate) item: CType,
+    pub(crate) count: ValueCount,
+}
+
+/// The value that a completion of `ty` lends its callback.
 ///
 /// # Errors
 ///
-/// When `ty` has no C form there yet: only a primitive or a record that
-/// holds no memory of its own has one, as the result lends what it points to
-/// only until the callback returns.
-pub(crate) fn completion_value(model: &Model<'_>, ty: &TypeRef) -> Result<CType, String> {
-    match ty {
-        TypeRef::Prim(prim) => Ok(scalar(*prim)),
+/// When `ty` has no C form there yet, as an object has none.
+pub(crate) fn completion_value(model: &Model<'_>, ty: &TypeRef) -> Result<CompletionValue, String> {
+    let (item, count) = match ty {
+        TypeRef::Optional(inner) => (&**inner, ValueCount::Optional),
+        TypeRef::List(inner) => (&**inner, ValueCount::List),
+        TypeRef::Bytes => (&TypeRef::Prim(Prim::U8), ValueCount::List),
+        ty => (ty, ValueCount::One),
+    };
+    let item = match item {
         TypeRef::Ref(id) => {
             let def = model.ty(id)?;
             match &def.kind {
-                TypeKind::Record { fields, .. } if !fields.iter().any(|field| holds_memory(&field.ty)) => {
-                    Ok(CType::named(def.c.name.clone()))
-                }
-                _ => Err(format!("no C form for a completion with a `{id}` yet")),
+                TypeKind::Record { .. }
+                | TypeKind::Options { .. }
+                | TypeKind::Union { .. }
+                | TypeKind::Enum { .. }
+                | TypeKind::Flags { .. }
+                | TypeKind::Newtype { .. } => CType::named(def.c.name.clone()),
+                _ => return Err(format!("no C form for a completion with a `{id}` yet")),
             }
         }
-        other => Err(format!("no C form for a completion with a {other:?} yet")),
-    }
-}
-
-/// Whether a value of `ty` points to memory of its own.
-fn holds_memory(ty: &TypeRef) -> bool {
-    match ty {
-        TypeRef::String | TypeRef::Json | TypeRef::Bytes | TypeRef::List(_) => true,
-        TypeRef::Optional(inner) => holds_memory(inner),
-        _ => false,
-    }
-}
-
-/// Whether a value of `ty` that the library writes for its caller would
-/// point to memory of its own, in itself or in a record or union it holds.
-fn lends_memory(model: &Model<'_>, ty: &TypeRef) -> Result<bool, String> {
-    if holds_memory(ty) {
-        return Ok(true);
-    }
-    let ty = match ty {
-        TypeRef::Optional(inner) => &**inner,
-        ty => ty,
+        TypeRef::Prim(_) | TypeRef::String | TypeRef::Json | TypeRef::NativeId(_) | TypeRef::WebObject => {
+            value(model, item, Place::Field)?
+        }
+        other => return Err(format!("no C form for a completion with a {other:?} yet")),
     };
-    let TypeRef::Ref(id) = ty else { return Ok(false) };
-    match &model.ty(id)?.kind {
-        TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } => {
-            for field in fields {
-                if lends_memory(model, &field.ty)? {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
-        }
-        TypeKind::Union { variants, .. } => {
-            for payload in variants.iter().filter_map(|variant| variant.payload.as_ref()) {
-                if lends_memory(model, payload)? {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
-        }
-        _ => Ok(false),
-    }
+    Ok(CompletionValue { item, count })
 }
 
 /// A function of a module's C API.
@@ -677,7 +788,7 @@ pub(crate) fn single_phase_release(owner: &TypeDef) -> Result<Signature, String>
 #[cfg(test)]
 mod tests {
     use mln_ffi_model::c::{Overrides, project};
-    use mln_ffi_model::schema::{Api, CField, CNames, Doc, Execution, FORMAT, Overflow, Repr, Stream};
+    use mln_ffi_model::schema::{Api, CField, CNames, Doc, FORMAT, Overflow, Repr, Stream};
 
     use super::*;
 
@@ -707,6 +818,7 @@ mod tests {
                     name: (*name).to_owned(),
                     ty: TypeRef::Prim(Prim::U32),
                     bit: mln_ffi_model::schema::Bit::Absent,
+                    capacity: None,
                     c: None,
                     doc: Doc::default(),
                 })
@@ -768,6 +880,7 @@ mod tests {
             params,
             result,
             fallible: true,
+            result_len: None,
             c_result: None,
             errors: Vec::new(),
             completion_errors: Vec::new(),
@@ -949,7 +1062,6 @@ mod tests {
                 }],
                 None,
             ),
-            function(None, "read", Vec::new(), Some(TypeRef::Completion(Some(Box::new(TypeRef::Json))))),
         ];
         for function in not_yet {
             let error = signature(&model, &function).err().unwrap_or_default();
@@ -988,7 +1100,8 @@ mod tests {
                 name: name.to_owned(),
                 ty,
                 bit: mln_ffi_model::schema::Bit::Absent,
-                c: Some(CField { bit: None, count }),
+                capacity: None,
+                c: Some(CField { bit: None, count, stride: None }),
                 doc: Doc::default(),
             };
             let members = field_members(&model, &field).unwrap();
@@ -1021,5 +1134,196 @@ mod tests {
             })
             .collect();
         assert_eq!(order, ["create", "get_info", "parse", "style_expression release", "evaluate", "registry release"]);
+    }
+
+    /// The surface of the lent shapes: a sized record that holds text, a
+    /// record of a list of them, one of a list of fixed capacity, and the
+    /// functions that return them.
+    fn lending_api() -> Api {
+        let mut api = api();
+        let field = |name: &str, ty: TypeRef| Field {
+            name: name.to_owned(),
+            ty,
+            bit: mln_ffi_model::schema::Bit::Absent,
+            capacity: None,
+            c: None,
+            doc: Doc::default(),
+        };
+        let r = |id: &str| TypeRef::Ref(id.to_owned());
+        let list = |ty: TypeRef| TypeRef::List(Box::new(ty));
+        api.types.extend([
+            def(
+                "region",
+                TypeKind::Record {
+                    sized: true,
+                    fields: vec![field("id", TypeRef::Prim(Prim::I64)), field("name", TypeRef::String)],
+                },
+            ),
+            def("region_batch", TypeKind::Record { sized: false, fields: vec![field("regions", list(r("region")))] }),
+            def(
+                "zoom_levels",
+                TypeKind::Record {
+                    sized: false,
+                    fields: vec![Field {
+                        capacity: Some("max_zoom_levels".to_owned()),
+                        ..field("levels", list(TypeRef::Prim(Prim::U16)))
+                    }],
+                },
+            ),
+            def("registry", TypeKind::Object { phases: Phases::One }),
+        ]);
+        api.constants.push(mln_ffi_model::schema::Constant {
+            id: "max_zoom_levels".to_owned(),
+            module: "logging".to_owned(),
+            rust: String::new(),
+            ty: Prim::U32,
+            value: 8,
+            c: String::new(),
+            doc: Doc::default(),
+        });
+        let method = |name: &str, result| function(Some("style_expression"), name, Vec::new(), Some(result));
+        api.functions = vec![
+            method("regions", list(r("region"))),
+            Function {
+                result_len: Some("ids".to_owned()),
+                ..function(
+                    Some("style_expression"),
+                    "measure",
+                    vec![Param {
+                        name: "ids".to_owned(),
+                        ty: list(TypeRef::Prim(Prim::I64)),
+                        pass: Pass::Lent,
+                        c_count: None,
+                    }],
+                    Some(list(TypeRef::Prim(Prim::U64))),
+                )
+            },
+            method("get_region", r("region")),
+            Function {
+                role: Role::Constructor,
+                execution: Execution::Operation,
+                ..function(Some("registry"), "load", Vec::new(), Some(TypeRef::Started(Box::new(r("registry")))))
+            },
+            Function { execution: Execution::Command, ..method("set_limit", TypeRef::Completion(None)) },
+            function(None, "get_any_region", Vec::new(), Some(r("region"))),
+        ];
+        let mut overrides = Overrides::default();
+        overrides.counts.insert(("measure".to_owned(), "ids".to_owned()), "id_count".to_owned());
+        overrides.results.insert("measure".to_owned(), "sizes".to_owned());
+        project(&mut api, &overrides).unwrap();
+        api
+    }
+
+    #[test]
+    fn lent_results_lower_to_views_caller_arrays_and_handles() {
+        let api = lending_api();
+        let model = Model::new(&api);
+        let of = |name: &str| api.functions.iter().find(|function| function.name == name).unwrap();
+        let cases = [
+            (
+                "regions",
+                vec![
+                    "mln_style_expression expression",
+                    "mln_region_list* out_regions",
+                    "mln_diagnostic* out_diagnostic",
+                ],
+            ),
+            (
+                "measure",
+                vec![
+                    "mln_style_expression expression",
+                    "const int64_t* ids",
+                    "size_t id_count",
+                    "uint64_t* out_sizes",
+                    "mln_diagnostic* out_diagnostic",
+                ],
+            ),
+            (
+                "get_region",
+                vec!["mln_style_expression expression", "mln_region* out_region", "mln_diagnostic* out_diagnostic"],
+            ),
+            (
+                "load",
+                vec![
+                    "mln_registry* out_registry",
+                    "const mln_completion* completion",
+                    "mln_diagnostic* out_diagnostic",
+                ],
+            ),
+            (
+                "set_limit",
+                vec![
+                    "mln_style_expression expression",
+                    "const mln_completion* completion",
+                    "mln_diagnostic* out_diagnostic",
+                ],
+            ),
+        ];
+        for (name, expected) in cases {
+            let signature = signature(&model, of(name)).unwrap();
+            assert_eq!(declared(&signature), expected, "{name}");
+        }
+        // A method's result that holds memory lends it from the receiver; a
+        // free function has none to lend it from.
+        let lends: Vec<bool> = ["regions", "measure", "get_region", "load", "set_limit"]
+            .into_iter()
+            .map(|name| lent_result(&model, of(name)))
+            .collect();
+        assert_eq!(lends, [true, false, true, false, false]);
+        assert!(signature(&model, of("get_any_region")).err().unwrap_or_default().contains("no receiver"));
+        assert_eq!(
+            lent_result_lifetimes(&model, of("get_region")).as_deref(),
+            Ok("What `out_region` points to stays valid until the next call of this function with the same \
+                 `expression`, or until `expression` is released.")
+        );
+        let nullable: Vec<bool> = ["set_limit", "load"].into_iter().map(|name| completion_nullable(of(name))).collect();
+        assert_eq!(nullable, [true, false]);
+    }
+
+    #[test]
+    fn lent_lists_carry_their_stride_and_fixed_lists_their_capacity() {
+        let api = lending_api();
+        let model = Model::new(&api);
+        let members = |id: &str| -> Vec<String> {
+            let def = model.ty(id).unwrap();
+            record_members(&model, def).unwrap().iter().map(|member| member.ty.declare(&member.name)).collect()
+        };
+        assert_eq!(
+            members("region_batch"),
+            ["const mln_region* regions", "size_t region_count", "uint32_t region_size"]
+        );
+        assert_eq!(members("zoom_levels"), ["uint16_t levels[MLN_MAX_ZOOM_LEVELS]", "size_t level_count"]);
+        let view: Vec<String> = list_members(&model, model.ty("region").unwrap())
+            .unwrap()
+            .iter()
+            .map(|member| member.ty.declare(&member.name))
+            .collect();
+        assert_eq!(view, ["uint32_t size", "uint32_t item_size", "const mln_region* items", "size_t count"]);
+        assert!(list_members(&model, model.ty("lat_lng").unwrap()).is_err());
+        // A list of fixed capacity is inside its struct: no memory to lend.
+        assert!(!holds_memory(&model, &TypeRef::Ref("zoom_levels".to_owned())));
+        assert!(holds_memory(&model, &TypeRef::Ref("region_batch".to_owned())));
+    }
+
+    #[test]
+    fn completion_values_lend_their_items_by_form() {
+        let api = lending_api();
+        let model = Model::new(&api);
+        let r = |id: &str| TypeRef::Ref(id.to_owned());
+        let cases = [
+            (TypeRef::Prim(Prim::U64), "uint64_t", ValueCount::One),
+            (TypeRef::Json, "mln_buffer_view", ValueCount::One),
+            (r("region"), "mln_region", ValueCount::One),
+            (TypeRef::Optional(Box::new(r("region"))), "mln_region", ValueCount::Optional),
+            (TypeRef::Optional(Box::new(TypeRef::String)), "mln_buffer_view", ValueCount::Optional),
+            (TypeRef::List(Box::new(r("region"))), "mln_region", ValueCount::List),
+            (TypeRef::Bytes, "uint8_t", ValueCount::List),
+            (r("log_severity"), "mln_log_severity", ValueCount::One),
+        ];
+        for (ty, item, count) in cases {
+            let value = completion_value(&model, &ty).unwrap();
+            assert_eq!((value.item.c(), value.count), (item.to_owned(), count), "{ty:?}");
+        }
+        assert!(completion_value(&model, &r("style_expression")).is_err());
     }
 }

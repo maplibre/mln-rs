@@ -24,8 +24,16 @@
 //! | registration | `struct` of the callback, its queue and its settings |
 //! | text, JSON, bytes | `[]const u8` |
 //! | list | `[]const T` |
+//! | list of a fixed capacity | `support.Fixed(T, capacity)` |
 //! | returned text | `[]u8` that the caller frees |
-//! | completion | a `Completion(T)` parameter, `T` its value or `void` |
+//! | returned list | `support.Strided(T)`, or the caller's `[]T` as long as a parameter |
+//! | completion | a `Completion(T)` parameter, `T` its value or `void`; a command's `?Completion(T)` |
+//! | started object | the object, with a `Completion(void)` of its readiness |
+//!
+//! A method's result that holds text, bytes or lists borrows them from the
+//! library until the next call of the method on the same object, or until
+//! the object is released, and a completion's value until `complete`
+//! returns.
 //! | constant | `pub const` |
 
 mod docs;
@@ -604,8 +612,10 @@ impl<'m, 'a> Emitter<'m, 'a> {
         for field in fields {
             source.push_str(&docs::comment(self.model, &field.doc, &Extra::default(), 4));
             let ident = names::ident(&field.name);
-            let ty = self.zig_type(&field.ty)?;
-            let default = self.default(&field.ty, options)?;
+            let (ty, default) = match self.fixed_type(field)? {
+                Some(ty) => (ty, if options { " = .{}" } else { "" }),
+                None => (self.zig_type(&field.ty)?, self.default(&field.ty, options)?),
+            };
             let _ = writeln!(source, "    {ident}: {ty}{default},");
             dump.push(format!("    {ident}: {ty}{default},"));
         }
@@ -700,11 +710,23 @@ impl<'m, 'a> Emitter<'m, 'a> {
         }
         let count = field.c.as_ref().and_then(|c| c.count.as_deref());
         match &field.ty {
+            TypeRef::List(item) if field.capacity.is_some() => {
+                let count = count.ok_or_else(|| format!("`{}.{}` has no C count", def.id, field.name))?;
+                let c_item = ctype(&c_abi::value(self.model, item, Place::Field)?);
+                let _ =
+                    writeln!(out, "        raw.{member} = {value}.toC({c_item});\n        raw.{count} = {value}.len;");
+            }
             TypeRef::List(_) | TypeRef::Bytes => {
                 let count = count.ok_or_else(|| format!("`{}.{}` has no C count", def.id, field.name))?;
                 let (pointer, length, statements) = self.list_to_c(&field.ty, &value, &format!("c_{}", field.name))?;
                 out.push_str(&statements);
                 let _ = writeln!(out, "        raw.{member} = {pointer};\n        raw.{count} = {length};");
+                if let (Some(stride), TypeRef::List(item)) =
+                    (field.c.as_ref().and_then(|c| c.stride.as_deref()), &field.ty)
+                {
+                    let c_item = ctype(&c_abi::value(self.model, item, Place::Field)?);
+                    let _ = writeln!(out, "        raw.{stride} = @sizeOf({c_item});");
+                }
             }
             TypeRef::Optional(inner) => {
                 let converted = match &**inner {
@@ -793,6 +815,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
             field.c.as_ref().and_then(|c| c.count.as_deref()).ok_or_else(|| format!("`{}` has no C count", field.name))
         };
         match &field.ty {
+            TypeRef::List(_) if field.capacity.is_some() => Ok(format!(".fromC(&{member}, raw.{})", count()?)),
             TypeRef::Bytes => Ok(format!("support.items(u8, {member}, raw.{})", count()?)),
             TypeRef::List(item) if self.same_layout(item)? => {
                 Ok(format!("support.items({}, {member}, raw.{})", self.zig_type(item)?, count()?))
@@ -902,7 +925,19 @@ impl<'m, 'a> Emitter<'m, 'a> {
             TypeRef::WebObject => "WebObject".to_owned(),
             TypeRef::ErrorKind => "Error".to_owned(),
             TypeRef::Completion(_) => return Err("a completion is no value".to_owned()),
+            TypeRef::Started(object) => self.zig_type(object)?,
         })
+    }
+
+    /// The Zig type of a list field of a fixed capacity, whose items' Zig
+    /// form is their C form.
+    fn fixed_type(&self, field: &Field) -> Result<Option<String>, String> {
+        let (Some(capacity), TypeRef::List(item)) = (&field.capacity, &field.ty) else { return Ok(None) };
+        if !self.same_layout(item)? {
+            return Err(format!("`{}`: the Zig emitter has no fixed list of {item:?} yet", field.name));
+        }
+        let len = &self.model.constant(capacity).ok_or_else(|| format!("no constant `{capacity}`"))?.c;
+        Ok(Some(format!("support.Fixed({}, c.{len})", self.zig_type(item)?)))
     }
 
     fn union(&self, def: &TypeDef, variants: &[Variant]) -> Result<Item, String> {
@@ -1308,23 +1343,81 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let mut returns = "void".to_owned();
         let mut ending = None;
         let mut text = false;
+        let mut notes = Vec::new();
         match &function.result {
             None => {}
             Some(TypeRef::Completion(value)) => {
-                if function.execution == Execution::Command {
-                    return Err("the Zig emitter takes no optional completion of a command yet".to_owned());
-                }
-                let value = match value {
+                let value = match value.as_deref() {
+                    // Text and bytes are both `[]const u8`, which a
+                    // completion decodes as text.
+                    Some(TypeRef::Bytes) => return Err("the Zig emitter has no completion of bytes yet".to_owned()),
                     Some(value) => self.zig_type(value)?,
                     None => "void".to_owned(),
                 };
                 allocates = true;
-                params.push(format!("completion: Completion({value})"));
+                if function.execution == Execution::Command {
+                    notes.push("`completion` may be null when the caller doesn't need the result.".to_owned());
+                    params.push(format!("completion: ?Completion({value})"));
+                    statements
+                        .push("const raw_completion = if (completion) |value| try value.intoC() else null;".to_owned());
+                    if fallible {
+                        statements.push(
+                            "errdefer if (raw_completion) |raw| support.releaseUserData(raw.user_data);".to_owned(),
+                        );
+                    }
+                    args.push("if (raw_completion) |*raw| raw else null".to_owned());
+                } else {
+                    params.push(format!("completion: Completion({value})"));
+                    statements.push("const raw_completion = try completion.intoC();".to_owned());
+                    if fallible {
+                        statements.push("errdefer support.releaseUserData(raw_completion.user_data);".to_owned());
+                    }
+                    args.push("&raw_completion".to_owned());
+                }
+            }
+            Some(TypeRef::Started(object)) => {
+                returns = self.zig_type(object)?;
+                let c_type = ctype(&c_abi::value(self.model, object, Place::Field)?);
+                allocates = true;
+                notes.push("Returns the new object at once; `completion` runs once it's ready.".to_owned());
+                params.push("completion: Completion(void)".to_owned());
+                statements.push(format!("var out: {c_type} = 0;"));
                 statements.push("const raw_completion = try completion.intoC();".to_owned());
                 if fallible {
                     statements.push("errdefer support.releaseUserData(raw_completion.user_data);".to_owned());
                 }
+                args.push("&out".to_owned());
                 args.push("&raw_completion".to_owned());
+                ending = Some("return .{ .handle = out };".to_owned());
+            }
+            Some(TypeRef::List(item)) if function.result_len.is_some() => {
+                // The caller's array, as long as the list parameter.
+                if !fallible {
+                    return Err("the Zig emitter writes no caller's array of an infallible function yet".to_owned());
+                }
+                if !self.same_layout(item)? {
+                    return Err(format!("the Zig emitter writes no list of {item:?} to the caller's array yet"));
+                }
+                let word = c_abi::result_word(self.model, function)?;
+                let ident = names::ident(word);
+                let input = names::ident(function.result_len.as_deref().unwrap_or_default());
+                let c_item = ctype(&c_abi::value(self.model, item, Place::Field)?);
+                params.push(format!("{ident}: []{}", self.zig_type(item)?));
+                statements.push(format!("if ({ident}.len != {input}.len) return error.InvalidArgument;"));
+                args.push(format!("@as([*c]{c_item}, @ptrCast({ident}.ptr))"));
+                notes.push(format!("`{ident}` holds as many values as `{input}`, which the call writes."));
+            }
+            Some(TypeRef::List(item)) => {
+                let TypeRef::Ref(id) = &**item else {
+                    return Err(format!("the Zig emitter returns no list of {item:?}"));
+                };
+                let def = self.model.ty(id)?;
+                let view = def.c.list.as_deref().ok_or_else(|| format!("`{id}` has no C list view"))?;
+                returns = format!("support.Strided({})", self.zig_type(item)?);
+                statements.push(format!("var out = std.mem.zeroes(c.{view});"));
+                statements.push(format!("out.size = @sizeOf(c.{view});"));
+                args.push("&out".to_owned());
+                ending = Some("return .fromList(out);".to_owned());
             }
             Some(TypeRef::String | TypeRef::Json) => {
                 if !fallible {
@@ -1414,9 +1507,15 @@ impl<'m, 'a> Emitter<'m, 'a> {
             errors_doc
                 .push(ErrorDoc { kind: ErrorKind::InvalidState, doc: format!("when `{name}`'s queue was released.") });
         }
-        let mut notes = Vec::new();
         if text {
             notes.push("The caller frees the result with `allocator`.".to_owned());
+        }
+        if c_abi::lent_result(self.model, function) {
+            notes.push(
+                "The result borrows its text, bytes and lists from the library until the next call of this function \
+                 on `self`, or until `self` is released."
+                    .to_owned(),
+            );
         }
         let extra = Extra {
             errors: &errors_doc,
@@ -1490,6 +1589,7 @@ fn ctype(ty: &CType) -> String {
         CType::Scalar("char", _) => "u8".to_owned(),
         CType::Scalar(_, rust) => (*rust).to_owned(),
         CType::Named(name) => format!("c.{name}"),
+        CType::Array { of, len } => format!("[c.{len}]{}", ctype(of)),
         CType::Void => "anyopaque".to_owned(),
         CType::Pointer { to, mutable } => match (&**to, mutable) {
             (CType::Void, true) => "?*anyopaque".to_owned(),

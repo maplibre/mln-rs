@@ -525,8 +525,13 @@ impl Writer<'_, '_> {
         }
         let returns = match function.returns {
             _ if function.shape == Shape::Class => "None".to_owned(),
+            Returns::Completion(value) if function.is_command() => {
+                self.imports.abc.insert("Awaitable");
+                let value = value.map_or_else(|| "None".to_owned(), |value| self.py_type(value));
+                format!("Awaitable[{value}]")
+            }
             Returns::Nothing | Returns::Completion(None) => "None".to_owned(),
-            Returns::Value(ty) | Returns::Completion(Some(ty)) => self.py_type(ty),
+            Returns::Value(ty) | Returns::Completion(Some(ty)) | Returns::Started(ty) => self.py_type(ty),
             Returns::Stream { stream, .. } => {
                 self.imports.package.entry(String::new()).or_default().insert("Stream".to_owned());
                 format!("Stream[{}]", names::pascal(&stream.item))
@@ -577,6 +582,7 @@ impl Writer<'_, '_> {
             TypeRef::Completion(value) => {
                 value.as_deref().map_or_else(|| "None".to_owned(), |value| self.py_type(value))
             }
+            TypeRef::Started(object) => self.py_type(object),
         }
     }
 }

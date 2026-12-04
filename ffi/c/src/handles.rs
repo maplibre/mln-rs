@@ -12,6 +12,10 @@
 //! Releasing a handle advances its slot's generation, and a slot whose
 //! generation runs out is never filled again, so no handle value ever names a
 //! second object.
+//!
+//! A slot also keeps the memory that a function's result lends its caller
+//! ([`lend_result`]) until the next call of that function on the handle, or
+//! until the handle is retired.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -20,6 +24,7 @@ use mln_style::error::ErrorKind;
 use parking_lot::Mutex;
 
 use crate::error::Error;
+use crate::lend::Memory;
 
 /// `MLN_HANDLE_NULL`: the handle that names no object.
 pub(crate) const NULL: u64 = 0;
@@ -130,6 +135,9 @@ struct Slots<T> {
 struct Slot<T> {
     generation: u64,
     object: Option<Arc<T>>,
+    /// The memory that each function's latest result lends, by the
+    /// function's C name.
+    lent: Vec<(&'static str, Memory)>,
 }
 
 impl<T> HandleTable<T> {
@@ -150,7 +158,7 @@ impl<T> HandleTable<T> {
             drop(table);
             return Err(Error::failed(format!("the {} handle table is full", self.kind.name())));
         }
-        table.slots.push(Slot { generation: 1, object: Some(object) });
+        table.slots.push(Slot { generation: 1, object: Some(object), lent: Vec::new() });
         Ok(encode(self.kind, index, 1))
     }
 
@@ -168,12 +176,12 @@ impl<T> HandleTable<T> {
     pub(crate) fn remove(&self, handle: u64) -> Result<Arc<T>, Error> {
         let mut table = self.slots.lock();
         let index = index_of(handle);
-        let object = match table.live_mut(self.kind, handle) {
+        let (object, lent) = match table.live_mut(self.kind, handle) {
             Some(slot) => {
                 slot.generation += 1;
-                slot.object.take()
+                (slot.object.take(), core::mem::take(&mut slot.lent))
             }
-            None => None,
+            None => (None, Vec::new()),
         };
         let Some(object) = object else {
             return Err(self.fault(&table, handle));
@@ -182,7 +190,33 @@ impl<T> HandleTable<T> {
             table.free.push(index as u32);
         }
         drop(table);
+        drop(lent);
         Ok(object)
+    }
+
+    /// Keeps `memory`, which the latest result of `function` on `handle`
+    /// lends, in place of what its result lent before, which it frees.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the exports of the methods whose results lend memory call it, as the surface's functions migrate"
+        )
+    )]
+    pub(crate) fn lend(&self, handle: u64, function: &'static str, memory: Memory) -> Result<(), Error> {
+        let mut table = self.slots.lock();
+        let Some(slot) = table.live_mut(self.kind, handle) else {
+            return Err(self.fault(&table, handle));
+        };
+        let earlier = if let Some((_, lent)) = slot.lent.iter_mut().find(|(known, _)| *known == function) {
+            Some(core::mem::replace(lent, memory))
+        } else {
+            slot.lent.push((function, memory));
+            None
+        };
+        drop(table);
+        drop(earlier);
+        Ok(())
     }
 
     fn fault(&self, table: &Slots<T>, handle: u64) -> Error {
@@ -275,6 +309,17 @@ pub(crate) fn remove<T: CObject>(handle: u64) -> Result<Arc<T::Entry>, Error> {
     T::table().remove(handle)
 }
 
+/// Keeps `memory`, which the result of `function` lends to the caller of
+/// `handle`, until the next call of `function` on `handle` or until `handle`
+/// is retired, as the header promises.
+#[expect(
+    dead_code,
+    reason = "the exports of the methods whose results lend memory call it, as the surface's functions migrate"
+)]
+pub(crate) fn lend_result<T: CObject>(handle: u64, function: &'static str, memory: Memory) -> Result<(), Error> {
+    T::table().lend(handle, function, memory)
+}
+
 /// Retires `handle` and returns the object it named.
 pub(crate) fn take<T: CObject>(handle: u64) -> Result<T, Error> {
     remove::<T>(handle).map(|entry| T::object(&entry))
@@ -302,6 +347,8 @@ pub(crate) unsafe fn out_handle<'a>(out: *mut u64, name: &'static str) -> Result
 
 #[cfg(test)]
 mod tests {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
     use crate::generated::types::{MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE};
 
@@ -327,6 +374,34 @@ mod tests {
         let ahead = table.get(second + 1).unwrap_err();
         assert_eq!(ahead.status(), MLN_STATUS_INVALID_ARGUMENT);
         assert!(ahead.message().contains("never created"), "{ahead}");
+    }
+
+    #[test]
+    fn a_handle_keeps_lent_memory_until_the_next_call_or_its_retirement() {
+        struct Freed(Arc<AtomicUsize>);
+        impl Drop for Freed {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let freed = Arc::new(AtomicUsize::new(0));
+        let lent = || {
+            let mut memory = Memory::default();
+            let _ = memory.items(vec![Freed(Arc::clone(&freed))]);
+            memory
+        };
+        let table = HandleTable::new(HandleKind::Map);
+        let handle = table.insert(Arc::new(())).unwrap();
+        table.lend(handle, "a", lent()).unwrap();
+        table.lend(handle, "b", lent()).unwrap();
+        assert_eq!(freed.load(Ordering::Relaxed), 0);
+        // The next call of `a` frees what its last call lent, not what `b`'s
+        // did.
+        table.lend(handle, "a", lent()).unwrap();
+        assert_eq!(freed.load(Ordering::Relaxed), 1);
+        table.remove(handle).unwrap();
+        assert_eq!(freed.load(Ordering::Relaxed), 3);
+        assert_eq!(table.lend(handle, "a", lent()).unwrap_err().status(), MLN_STATUS_INVALID_STATE);
     }
 
     #[test]

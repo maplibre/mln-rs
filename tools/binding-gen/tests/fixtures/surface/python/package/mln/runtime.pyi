@@ -3,17 +3,23 @@
 """Runtimes."""
 
 import enum
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass
 from types import TracebackType
-from typing import Self, final
+from typing import Final, Self, final
+
+from mln import Json
 
 __all__ = [
     "CacheDatabaseOperation",
+    "MAX_ZOOM_LEVELS",
+    "Region",
+    "RegionBatch",
     "Registry",
     "RequestRules",
     "Runtime",
     "RuntimeInfo",
+    "ZoomLevels",
     "reset",
 ]
 
@@ -26,6 +32,27 @@ class RuntimeInfo:
     snapshot: bytes
     """The runtime's cache database, as it is on disk."""
 
+@dataclass(frozen=True, slots=True)
+class Region:
+    """An offline region of a runtime's cache database."""
+
+    id: int
+    name: str
+
+@dataclass(frozen=True, slots=True)
+class RegionBatch:
+    """The regions that one download fetched."""
+
+    regions: Sequence[Region]
+
+@dataclass(frozen=True, slots=True)
+class ZoomLevels:
+    """The zoom levels that a runtime downloads, at most
+    :data:`~mln.runtime.MAX_ZOOM_LEVELS`.
+    """
+
+    levels: Sequence[int]
+
 class CacheDatabaseOperation(enum.IntEnum):
     """A maintenance action on a runtime's cache database."""
 
@@ -36,6 +63,13 @@ class CacheDatabaseOperation(enum.IntEnum):
 @final
 class Registry:
     """A registry of plugins."""
+
+    @staticmethod
+    async def load(path: str) -> Registry:
+        """Loads the plugins at ``path``, which the registry holds once it's ready.
+
+        Returns the object once it's ready.
+        """
 
 @final
 class Runtime:
@@ -117,6 +151,36 @@ class Runtime:
             host's own code can't.
         """
 
+    def set_cache_limit(self, bytes: int) -> Awaitable[None]:
+        """Limits the runtime's cache database to ``bytes``.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+        """
+
+    async def find_region(self, name: str) -> Region | None:
+        """Finds the :class:`region <mln.runtime.Region>` named ``name``, if there is
+        one.
+        """
+
+    async def list_regions(self) -> Sequence[Region]:
+        """Lists the runtime's regions once its pending commands have run."""
+
+    async def read_settings(self) -> Json:
+        """Reads the runtime's settings, as JSON."""
+
+    def regions(self) -> Sequence[Region]:
+        """The regions that the runtime knows of now."""
+
+    def get_last_batch(self) -> RegionBatch:
+        """The regions that the runtime's last download fetched."""
+
+    def get_zoom_levels(self) -> ZoomLevels:
+        """The zoom levels that the runtime downloads."""
+
+    def measure_regions(self, ids: Sequence[int]) -> Sequence[int]:
+        """The size of each region of ``ids`` in the cache database, in bytes."""
+
     async def __aenter__(self) -> Self:
         """Returns the runtime."""
 
@@ -139,6 +203,9 @@ class RequestRules:
     """
 
     allowed_hosts: Sequence[str]
+
+MAX_ZOOM_LEVELS: Final = 8
+"""The most zoom levels that :class:`~mln.runtime.ZoomLevels` holds."""
 
 def reset() -> None:
     """Resets every runtime, unlike :func:`~mln.log.reset`; see

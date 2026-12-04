@@ -17,7 +17,8 @@
 //! header's functions live in the module of its name, which reads the
 //! caller's structs, checks their fields and views, and owns the handles. The
 //! modules the headers share hold the C-only rules: `export!` bodies,
-//! `handles`, struct versioning (`abi`), `buffer`s, `callback` registrations,
+//! `handles`, struct versioning (`abi`), `buffer`s, the memory that a returned
+//! value points to (`lend`), `callback` registrations,
 //! `delivery` queues and `completion`s, the event batches that handlers
 //! receive (`events`), and the headers' geometry values (`geo`).
 //!
@@ -71,6 +72,7 @@ mod geo;
 mod gesture;
 mod gpu_device;
 mod handles;
+mod lend;
 mod logging;
 mod map;
 mod offline;

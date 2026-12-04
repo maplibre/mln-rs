@@ -32,6 +32,25 @@ pub fn optionalView(text: ?[]const u8) c.mln_buffer_view;
 pub fn slice(raw: c.mln_buffer_view) []const u8;
 pub fn optionalSlice(raw: c.mln_buffer_view) ?[]const u8;
 pub fn items(comptime T: type, raw: anytype, count: usize) []const T;
+pub fn Strided(comptime T: type) type {
+    return struct {
+        items: ?*const anyopaque = null,
+        item_size: usize = 0,
+        len: usize = 0,
+        pub fn fromList(raw: anytype) Self;
+        pub fn at(self: Self, index: usize) T;
+    };
+}
+pub fn Fixed(comptime T: type, comptime capacity: usize) type {
+    return struct {
+        buffer: [capacity]T = undefined,
+        len: usize = 0,
+        pub fn init(values: []const T) error{Overflow}!Self;
+        pub fn slice(self: *const Self) []const T;
+        pub fn fromC(raw: anytype, count: usize) Self;
+        pub fn toC(self: Self, comptime Raw: type) [capacity]Raw;
+    };
+}
 pub fn erase(context: anytype) ?*anyopaque;
 pub fn unerase(comptime Context: type, context: ?*anyopaque) Context;
 pub fn userData(value: anytype) Allocator.Error!*anyopaque;

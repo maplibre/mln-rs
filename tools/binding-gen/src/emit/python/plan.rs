@@ -14,7 +14,10 @@
 //!   and a synchronous one gives way to its rules, a positional argument. The
 //!   registration's other fields are keyword-only arguments, as options' are.
 //! - A function whose result is a completion is a coroutine of the
-//!   completion's value.
+//!   completion's value, but a command, which the call sends at once and
+//!   which returns an awaitable of its completion's value. A function that
+//!   returns a started object is a coroutine of the object once it's ready,
+//!   and a constructor that does is a static method, not the class's call.
 //! - Options inside another value are a dataclass of keyword-only fields,
 //!   each with the default that its argument would have.
 //! - Records, the items of streams, and union variants whose payload no other
@@ -28,7 +31,9 @@
 use std::collections::BTreeSet;
 
 use mln_ffi_model::index::Index;
-use mln_ffi_model::schema::{Doc, Field, Function, Pass, Phases, Role, Stream, TypeDef, TypeKind, TypeRef, Variant};
+use mln_ffi_model::schema::{
+    Doc, Execution, Field, Function, Pass, Phases, Role, Stream, TypeDef, TypeKind, TypeRef, Variant,
+};
 
 use super::names;
 
@@ -67,8 +72,11 @@ pub(crate) enum Shape {
 pub(crate) enum Returns<'a> {
     Nothing,
     Value(&'a TypeRef),
-    /// A coroutine of the completion's value, if it has one.
+    /// A coroutine of the completion's value, if it has one, or for a
+    /// command, an awaitable of it.
     Completion(Option<&'a TypeRef>),
+    /// A coroutine of the object, once it's ready.
+    Started(&'a TypeRef),
     /// An async iterator of a stream callback's items.
     Stream {
         callback: &'a TypeDef,
@@ -141,8 +149,18 @@ pub(crate) struct PyFunction<'a> {
 }
 
 impl PyFunction<'_> {
-    /// Whether Python awaits the call.
+    /// Whether the call is a coroutine.
     pub(crate) fn is_async(&self) -> bool {
+        matches!(self.returns, Returns::Started(_)) || (self.completes() && !self.is_command())
+    }
+
+    /// Whether the call sends a command and returns an awaitable of its
+    /// completion.
+    pub(crate) fn is_command(&self) -> bool {
+        self.completes() && self.model.execution == Execution::Command
+    }
+
+    fn completes(&self) -> bool {
         matches!(self.returns, Returns::Completion(_))
     }
 }
@@ -253,7 +271,9 @@ impl<'a> Plan<'a> {
                     .iter()
                     .filter(|other| other.owner.as_ref() == Some(owner) && other.role == Role::Constructor)
                     .count();
-                if constructors == 1 { Shape::Class } else { Shape::Static }
+                // The class's call can't await the object.
+                let started = matches!(function.result, Some(TypeRef::Started(_)));
+                if constructors == 1 && !started { Shape::Class } else { Shape::Static }
             }
             (Role::Free, _) => Shape::Free,
             _ => Shape::Method,
@@ -370,6 +390,7 @@ impl<'a> Plan<'a> {
             (Some(_), Some(_)) => return Err(fail("a stream callback with a result")),
             (None, None) => Returns::Nothing,
             (Some(TypeRef::Completion(value)), None) => Returns::Completion(value.as_deref()),
+            (Some(TypeRef::Started(object)), None) => Returns::Started(object),
             (Some(result), None) => Returns::Value(result),
         };
         let offset = positional.len();
@@ -419,7 +440,9 @@ impl<'a> Plan<'a> {
             }
         }
         match returns {
-            Returns::Value(ty) | Returns::Completion(Some(ty)) if shape != Shape::Class => self.encode(ty)?,
+            Returns::Value(ty) | Returns::Completion(Some(ty)) | Returns::Started(ty) if shape != Shape::Class => {
+                self.encode(ty)?;
+            }
             _ => {}
         }
         let name = match shape {
@@ -454,7 +477,10 @@ impl<'a> Plan<'a> {
     /// Adds the types that a value of `ty` holds to `found`.
     fn walk(&self, ty: &TypeRef, found: &mut BTreeSet<&'a str>) -> Result<(), String> {
         match ty {
-            TypeRef::List(item) | TypeRef::Optional(item) | TypeRef::Completion(Some(item)) => self.walk(item, found),
+            TypeRef::List(item)
+            | TypeRef::Optional(item)
+            | TypeRef::Completion(Some(item))
+            | TypeRef::Started(item) => self.walk(item, found),
             TypeRef::Ref(id) => {
                 let def = self.index.ty(id)?;
                 if !found.insert(def.id.as_str()) {

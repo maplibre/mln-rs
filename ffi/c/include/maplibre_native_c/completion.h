@@ -28,16 +28,6 @@ typedef struct mln_completion_result {
   uint32_t size;
   mln_status status;
   uint32_t value_size;
-  /**
-   * For a map command, the first mln_map_snapshot generation that includes the
-   * change.
-   */
-  uint64_t generation;
-  /**
-   * For a map command, the first mln_render_frame_result map update generation
-   * that includes the change.
-   */
-  uint64_t render_update_generation;
   /** A message that explains a failure. Empty on success. */
   mln_buffer_view diagnostic;
   const void* value;

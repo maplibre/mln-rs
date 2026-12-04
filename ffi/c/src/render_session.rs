@@ -19,7 +19,7 @@ use parking_lot::Mutex;
 
 use crate::abi::{self, Fields};
 use crate::callback::Wake;
-use crate::completion::{self, CompletionValue, Generations, PendingCompletion, Plain};
+use crate::completion::{self, CompletionValue, PendingCompletion, Plain};
 use crate::error::Error;
 use crate::generated::abi::{KNOWN_FRAME_DEMAND_FLAGS, KNOWN_FRAME_PACING_OPTION_FIELDS, KNOWN_GPU_SYNC_KIND_FLAGS};
 use crate::generated::types::{
@@ -508,8 +508,8 @@ pub(crate) fn release_batch(batch: mln_render_frame_batch) -> Result<(), Error> 
 
 // MARK: - Work
 
-/// Sends a session operation, whose completion `value` gives the result of,
-/// with the generations of the map's latest snapshot. The session's driver
+/// Sends a session operation, whose completion `value` gives the result
+/// of. The session's driver
 /// delivers the completion inside its driver call, even when the operation
 /// runs before this returns.
 ///
@@ -525,19 +525,12 @@ pub(crate) unsafe fn operation<T: Send + 'static, V: CompletionValue>(
     let object = resolve(session)?;
     // SAFETY: the caller's contract.
     let pending = unsafe { PendingCompletion::new(completion) }?;
-    let map = object.map.clone();
-    send_then(&object.session, send, Some(pending), move |result| {
-        let generations = map.snapshot().map_or(Generations::default(), |snapshot| Generations {
-            snapshot: snapshot.generation,
-            render_update: snapshot.update_generation,
-        });
-        (result.map(value).map_err(Error::from), generations)
-    })
+    send_then(&object.session, send, Some(pending), move |result| result.map(value).map_err(Error::from))
 }
 
 /// Sends a command to `session` with `send`, and completes `pending` with
-/// its result, which `finish` turns into the completion's result and
-/// generations. The session's driver delivers the completion inside its
+/// its result, which `finish` turns into the completion's result. The
+/// session's driver delivers the completion inside its
 /// driver call, even when the command runs before this returns: a
 /// completion attached after the send returned would run on this thread
 /// then. A send that fails leaves `pending` unaccepted. Without `pending`,
@@ -546,13 +539,12 @@ pub(crate) fn send_then<T: Send + 'static, V: CompletionValue>(
     session: &RenderSession,
     send: impl FnOnce(&RenderSession) -> Result<::mln_runtime::Completion<T>, mln_style::error::Error>,
     pending: Option<PendingCompletion>,
-    finish: impl FnOnce(Result<T, mln_style::error::Error>) -> (Result<V, Error>, Generations) + Send + 'static,
+    finish: impl FnOnce(Result<T, mln_style::error::Error>) -> Result<V, Error> + Send + 'static,
 ) -> Result<(), Error> {
     // The callback runs once when the send succeeds, and is dropped unrun,
     // with the completion unaccepted, when it fails.
     session.send_then(send, move |result| {
-        let (result, generations) = finish(result);
-        completion::complete_or_log(pending.map(PendingCompletion::accept), result, generations);
+        completion::complete_or_log(pending.map(PendingCompletion::accept), finish(result));
     })?;
     Ok(())
 }
@@ -575,12 +567,8 @@ pub(crate) unsafe extern "C" fn mln_render_session_resize(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let size = Size::new(extent.width, extent.height);
-        let map = object.map.clone();
         let resize = |session: &RenderSession| session.resize(LogicalExtent::new(size, extent.scale_factor));
-        send_then(&object.session, resize, pending, move |result| {
-            let generations = map::generations(&map, &result);
-            (result.map(drop).map_err(Error::from), generations)
-        })
+        send_then(&object.session, resize, pending, |result| result.map(map::update).map_err(Error::from))
     })
 }
 
@@ -797,9 +785,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_detach(
         let object = resolve(session)?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
-        send_then(&object.session, RenderSession::detach, Some(pending), |result| {
-            (result.map_err(Error::from), Generations::default())
-        })
+        send_then(&object.session, RenderSession::detach, Some(pending), |result| result.map_err(Error::from))
     })
 }
 
@@ -875,9 +861,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_release(
             let _ = SESSIONS.remove(session);
             Ok(released)
         };
-        send_then(&object.session, release, Some(pending), |result| {
-            (result.map_err(Error::from), Generations::default())
-        })
+        send_then(&object.session, release, Some(pending), |result| result.map_err(Error::from))
     })
 }
 
@@ -1152,8 +1136,7 @@ pub(crate) mod tests {
     fn a_session_command_without_a_completion_logs_its_failure_as_a_warning() {
         let (runtime, map, session) = rendered_session();
         let object = resolve(session).unwrap();
-        let finish =
-            |result: Result<(), mln_style::error::Error>| (result.map_err(Error::from), Generations::default());
+        let finish = |result: Result<(), mln_style::error::Error>| result.map_err(Error::from);
         // A command that fails without the session's thread completes on
         // this one, whose warnings the test reads.
         let fail = |_: &RenderSession| {

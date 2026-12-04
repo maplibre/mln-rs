@@ -1,0 +1,5 @@
+error: `Started` is only returned, as `Result<Started<Object>, Error>`
+  --> tests/ui/fail/started_in_a_parameter.rs:21:32
+   |
+21 |     pub fn adopt(&self, other: Started<Session>) {}
+   |                                ^^^^^^^^^^^^^^^^

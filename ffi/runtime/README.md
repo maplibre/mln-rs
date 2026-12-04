@@ -36,9 +36,11 @@ each item as the crate compiles, with the rules that the extractor reads it by
 | `#[ffi::constant]`                            | `pub const NAME: <integer> = <literal>;`                       |
 
 Helpers follow the item attribute: `#[ffi(bit = n)]` on an options or record
-field, `#[ffi(platforms(..))]` on a function or a union variant,
-`#[ffi(execution = ..)]` on a function that returns a `Completion`, and the C
-names below.
+field, `#[ffi(capacity = CONSTANT)]` on a record's list field,
+`#[ffi(platforms(..))]` on a function or a union variant,
+`#[ffi(execution = ..)]` on a function that returns a `Completion` or `Started`,
+`#[ffi(result_len = param)]` on a function that returns a list as long as a list
+parameter, and the C names below.
 
 ## Names
 
@@ -85,16 +87,18 @@ The rest comes from types and names:
 - Every field, parameter and result is of the binding vocabulary
   (`src/vocab.rs`): primitives, `String`, `Json`, bytes (`Vec<u8>`), the
   platform objects `NativePointer`, `NativeId<u32>`, `NativeId<u64>` and
-  `WebObject`, `Option`, `Vec`, the surface's items, and `Result<_, Error>` and
-  `Completion` in a returned result. A platform object is never null or 0: the
-  adapter checks that as it decodes one, and vouches for what it points to.
+  `WebObject`, `Option`, `Vec`, the surface's items, and `Result<_, Error>`,
+  `Completion` and `Started` in a returned result. A platform object is never
+  null or 0: the adapter checks that as it decodes one, and vouches for what it
+  points to.
 - A flags value's bit is `1 << (value - offset)`. A value below the offset, such
   as one that names none, has no bit. Flags with `bits(NAME = n, ..)` name their
   own bits instead, in upper snake case, each below the width of their `u32` or
   `u64`, and the macro gives them the methods of a set.
-- An associated function that returns `Self` or `Result<Self, Error>` is a
-  constructor. An object with `release(&self) -> Result<Completion<()>, Error>`
-  and `dispose(&self) -> Result<(), Error>` is torn down in two phases; one with
+- An associated function that returns `Self`, `Result<Self, Error>` or
+  `Result<Started<Self>, Error>` is a constructor. An object with
+  `release(&self) -> Result<Completion<()>, Error>` and
+  `dispose(&self) -> Result<(), Error>` is torn down in two phases; one with
   neither is released by dropping it. Dropping an object never blocks, so an
   adapter may drop one on any thread: a two-phase object disposes of itself when
   its last clone drops unless it was released or disposed.
@@ -144,7 +148,36 @@ own terms:
   An infallible free function of no parameters returns it directly.
 - Bytes are `Vec<u8>`, or `&[u8]` in a parameter. C passes them as a pointer and
   their length, `<name>_size`.
-- The host owns the value that a `Completion<T>` resolves with.
+- A method's result that holds text, bytes or lists lends them: in C, what
+  `out_<word>` points to stays valid until the next call of the same function on
+  the same handle, or until the handle is released, and Zig borrows it as long.
+  A free function has no receiver to lend from, so it returns such a value only
+  as text itself, which C writes to the caller's buffer. Python and other
+  managed bindings copy every value into their own.
+- A returned `Vec` of records is a view in C, `mln_<item>_list`, of its size,
+  its items' stride `item_size`, its items and their count, lent as above. Every
+  list that the library lends of sized records carries its stride, which a newer
+  library's larger records make greater than the caller's size of them: a
+  record's list field adds `<stem>_size`, and a completion's value `value_size`.
+- `#[ffi(capacity = CONSTANT)]` on a `Vec` field holds at most that many items
+  inside the struct, as C's `T name[CAPACITY]` and its count, so the list lends
+  no memory. The surface keeps the list within the capacity, a constant from 1
+  to 65535.
+- `#[ffi(result_len = param)]` writes a returned list as long as the list
+  parameter `param` to the caller's array of that length, C's `T* out_<word>`,
+  so its items hold no memory and aren't sized records.
+- A completion's value crosses as items that it lends until its callback
+  returns: one for a value, one or none for an `Option`, and one for each item
+  of a `Vec`, each `value_size` bytes apart. The host owns the value that a
+  `Completion<T>` resolves with once it copies it. A command's completion may be
+  null in C, and a Python command is sent as it's called, returning an awaitable
+  of its completion.
+- `Started<T>` is an object that a constructor or method returns at once, with
+  the completion of the work that makes it ready: C writes the handle to
+  `out_<receiver>` before it returns and calls the completion once the object is
+  ready, and Python awaits the readiness before it returns the object.
+- A map's command completes with `mln_map_update` in C: the map's generation and
+  render update generation once the command ran.
 - Objects compare by identity: clones of an object are equal, and objects made
   apart differ, as do their handles in a binding. An object that a callback, an
   event or a result names equals the host's own.

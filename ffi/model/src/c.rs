@@ -23,6 +23,10 @@
 //!   `mln_<k>`, whose values are `MLN_<K>_<VARIANT>`.
 //! - A list's length is `<stem>_count`, from the list's name, and the
 //!   length of bytes `<name>_size`, or either is `#[ffi(c_count = "name")]`.
+//!   A record's list of sized records has the distance between its items
+//!   too, `<stem>_size`, from its count's stem.
+//! - A list of type `t` that a function returns is lent as the view
+//!   `mln_<t>_list`.
 //! - A function of an object is `mln_<owner>_<name>`, a free function
 //!   `mln_<module>_<name>`, and either is `mln_<c_name>` with
 //!   `#[ffi(c_name = "c_name")]`. A single-phase object gains the release
@@ -36,7 +40,8 @@
 //! - A function that returns a value through an out parameter names it
 //!   `out_<c_result>`: the receiver of an object, record or union, the last
 //!   word of another type's id, or `#[ffi(c_result = "word")]`, which a
-//!   primitive needs. An optional value other than an object's or text's
+//!   primitive needs, and a list the plural of its item's word, with an
+//!   `s`. An optional value other than an object's or text's
 //!   adds `out_has_<c_result>`. An infallible free function of no
 //!   parameters returns a primitive, enumeration, flags or newtype itself.
 //! - A constant `NAME` is `MLN_<NAME>`.
@@ -150,6 +155,19 @@ pub fn union_constant(id: &str, variant: &str) -> String {
     enum_constant(&format!("{id}_kind"), variant)
 }
 
+/// The view of a returned list of type `id`.
+#[must_use]
+pub fn list_type(id: &str) -> String {
+    format!("mln_{id}_list")
+}
+
+/// The member that holds the distance between the items of a list whose
+/// count is `count`: `<stem>_size` for `<stem>_count`.
+#[must_use]
+pub fn stride(count: &str) -> String {
+    format!("{}_size", count.strip_suffix("_count").unwrap_or(count))
+}
+
 /// The out parameter that writes whether an optional result `word` was set.
 #[must_use]
 pub fn has(word: &str) -> String {
@@ -255,6 +273,8 @@ pub fn project(api: &mut Api, overrides: &Overrides) -> Result<(), Vec<Error>> {
         }
     }
     flag_bits(api);
+    strides(api);
+    lists(api);
     let kinds: BTreeMap<String, TypeKind> = api.types.iter().map(|def| (def.id.clone(), def.kind.clone())).collect();
     for function in &mut api.functions {
         function.c = symbol(function, overrides.symbols.get(&function.id).map(String::as_str));
@@ -290,7 +310,7 @@ fn collisions(api: &Api, errors: &mut Vec<Error>) {
     for def in &api.types {
         let id = def.id.as_str();
         let c = &def.c;
-        let kinds = [&c.release, &c.kind, &c.data, &c.flag, &c.field, &c.fields];
+        let kinds = [&c.release, &c.kind, &c.data, &c.list, &c.flag, &c.field, &c.fields];
         for name in core::iter::once(&c.name).chain(kinds.into_iter().flatten()) {
             names.push((name, id, format!("`{id}`")));
         }
@@ -368,6 +388,25 @@ fn result(
             given.cloned()
         }
         Some(TypeRef::Ref(id)) => Some(receivers.get(id).cloned().unwrap_or_else(|| receiver(id).to_owned())),
+        Some(TypeRef::Started(object)) => match &**object {
+            TypeRef::Ref(id) => Some(receivers.get(id).cloned().unwrap_or_else(|| receiver(id).to_owned())),
+            _ => None,
+        },
+        Some(TypeRef::List(item)) => {
+            if let TypeRef::Ref(id) = &**item {
+                Some(format!("{}s", receivers.get(id).map_or_else(|| receiver(id), String::as_str)))
+            } else {
+                if given.is_none() {
+                    errors.push(Error {
+                        id: function.id.clone(),
+                        message: "C returns the list through an out parameter, which a list of a type of the \
+                              vocabulary can't name: give the function `#[ffi(c_result = \"..\")]`"
+                            .to_owned(),
+                    });
+                }
+                given.cloned()
+            }
+        }
         _ => None,
     };
     match (derived, given) {
@@ -495,7 +534,7 @@ fn fields(id: &str, fields: &mut [Field], mask: Option<&str>, overrides: &Overri
     for field in fields {
         let bit = mask.filter(|_| field.bit.get().is_some()).map(|stem| mask_bit(stem, &field.name));
         let count = list_count(id, &field.name, &field.ty, overrides, errors);
-        field.c = (bit.is_some() || count.is_some()).then_some(CField { bit, count });
+        field.c = (bit.is_some() || count.is_some()).then_some(CField { bit, count, stride: None });
     }
 }
 
@@ -534,6 +573,53 @@ fn list_count(id: &str, name: &str, ty: &TypeRef, overrides: &Overrides, errors:
         });
     }
     stem.map(count)
+}
+
+/// Names the strides of the records' lists of sized records, from their
+/// counts.
+fn strides(api: &mut Api) {
+    let sized: Vec<String> = api
+        .types
+        .iter()
+        .filter(|def| matches!(def.kind, TypeKind::Record { sized: true, .. }))
+        .map(|def| def.id.clone())
+        .collect();
+    for def in &mut api.types {
+        let TypeKind::Record { fields, .. } = &mut def.kind else { continue };
+        for field in fields {
+            let TypeRef::List(item) = &field.ty else { continue };
+            if field.capacity.is_some() || !matches!(&**item, TypeRef::Ref(id) if sized.contains(id)) {
+                continue;
+            }
+            if let Some(c) = &mut field.c
+                && let Some(count) = &c.count
+            {
+                c.stride = Some(stride(count));
+            }
+        }
+    }
+}
+
+/// Names the list view of each type that a function returns a list of,
+/// which C lends rather than writes to its caller's array.
+fn lists(api: &mut Api) {
+    let listed: Vec<String> = api
+        .functions
+        .iter()
+        .filter(|function| function.result_len.is_none())
+        .filter_map(|function| match &function.result {
+            Some(TypeRef::List(item)) => match &**item {
+                TypeRef::Ref(id) => Some(id.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    for def in &mut api.types {
+        if listed.contains(&def.id) {
+            def.c.list = Some(list_type(&def.id));
+        }
+    }
 }
 
 /// Names the bits of the flags types of `api`, from their enums' values or

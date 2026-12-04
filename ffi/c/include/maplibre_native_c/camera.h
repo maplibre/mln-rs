@@ -19,7 +19,7 @@ extern "C" {
 #endif
 
 /** Logs debugging information about the map's style and sources. */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_dump_debug_logs(
   mln_map map, const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
@@ -28,7 +28,7 @@ MLN_API mln_status mln_map_dump_debug_logs(
  *
  * Settings that `options` doesn't set keep their current values.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_viewport_options(
   mln_map map, const mln_map_viewport_options* options,
   const mln_completion* completion, mln_diagnostic* out_diagnostic
@@ -38,7 +38,7 @@ MLN_API mln_status mln_map_set_viewport_options(
  *
  * Settings that `options` doesn't set keep their current values.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_tile_options(
   mln_map map, const mln_map_tile_options* options,
   const mln_completion* completion, mln_diagnostic* out_diagnostic
@@ -53,7 +53,7 @@ MLN_API mln_status mln_map_set_tile_options(
  * animation ends, set an mln_camera_transition_handler in its animation
  * options.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_update_camera(
   mln_map map, const mln_camera_update* update,
   const mln_completion* completion, mln_diagnostic* out_diagnostic
@@ -73,7 +73,7 @@ MLN_API mln_status mln_map_update_camera(
  * the camera, so the rest of the replaced change never happens. To reach an
  * exact camera, use mln_map_update_camera().
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_apply_camera_delta(
   mln_map map, const mln_camera_delta* delta, const mln_completion* completion,
   mln_diagnostic* out_diagnostic
@@ -85,7 +85,7 @@ MLN_API mln_status mln_map_apply_camera_delta(
  * The end handler of each stopped animation reports
  * MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_cancel_camera_transitions(
   mln_map map, const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
@@ -97,7 +97,7 @@ MLN_API mln_status mln_map_cancel_camera_transitions(
  * Other animations keep running. The end handler of each stopped animation
  * reports MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_cancel_camera_transitions_with_id(
   mln_map map, uint64_t transition_id, const mln_completion* completion,
   mln_diagnostic* out_diagnostic
@@ -201,7 +201,7 @@ MLN_API mln_status mln_camera_for_tile(
  * - MLN_STATUS_INVALID_ARGUMENT when the padding and margin leave no room for
  *   the area. The camera doesn't move.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_fit_camera_to_lat_lng_bounds(
   mln_map map, mln_lat_lng_bounds bounds, const mln_camera_fit_update* update,
   const mln_completion* completion, mln_diagnostic* out_diagnostic
@@ -220,7 +220,7 @@ MLN_API mln_status mln_map_fit_camera_to_lat_lng_bounds(
  * - MLN_STATUS_INVALID_ARGUMENT when the padding and margin leave no room for
  *   the area. The camera doesn't move.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_fit_camera_to_lat_lngs(
   mln_map map,
   const mln_lat_lng* coordinates MLN_BINDING("length=coordinate_count"),
@@ -241,7 +241,7 @@ MLN_API mln_status mln_map_fit_camera_to_lat_lngs(
  * - MLN_STATUS_INVALID_ARGUMENT when the padding and margin leave no room for
  *   the area. The camera doesn't move.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_fit_camera_to_geometry(
   mln_map map, mln_buffer_view geometry MLN_BINDING("encoding=json"),
   const mln_camera_fit_update* update, const mln_completion* completion,
@@ -272,7 +272,7 @@ MLN_API mln_status mln_map_lat_lng_bounds_for_camera(
  *   be above the maximum zoom, the minimum pitch above the maximum pitch, or
  *   the maximum zoom below the lowest zoom the map can show at its size.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_bounds(
   mln_map map, const mln_bound_options* options,
   const mln_completion* completion, mln_diagnostic* out_diagnostic
@@ -285,7 +285,7 @@ MLN_API mln_status mln_map_set_bounds(
  * animations first, and their end handlers report
  * MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_free_camera_options(
   mln_map map, const mln_free_camera_options* options,
   const mln_completion* completion, mln_diagnostic* out_diagnostic
@@ -297,7 +297,7 @@ MLN_API mln_status mln_map_set_free_camera_options(
  *
  * Settings that `options` doesn't set keep their current values.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_projection_mode(
   mln_map map, const mln_projection_mode_options* options,
   const mln_completion* completion, mln_diagnostic* out_diagnostic

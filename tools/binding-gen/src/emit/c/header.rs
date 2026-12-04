@@ -92,7 +92,12 @@ fn dependencies(def: &TypeDef) -> Vec<String> {
     fn refs(ty: &TypeRef, out: &mut Vec<String>) {
         match ty {
             TypeRef::Ref(id) => out.push(id.clone()),
-            TypeRef::List(inner) | TypeRef::Optional(inner) | TypeRef::Completion(Some(inner)) => refs(inner, out),
+            TypeRef::List(inner)
+            | TypeRef::Optional(inner)
+            | TypeRef::Completion(Some(inner))
+            | TypeRef::Started(inner) => {
+                refs(inner, out);
+            }
             _ => {}
         }
     }
@@ -162,6 +167,22 @@ impl Header<'_> {
     }
 
     fn type_def(&mut self, def: &TypeDef) -> Result<(), String> {
+        self.type_body(def)?;
+        if let Some(list) = &def.c.list {
+            let members = c_abi::list_members(self.model, def)?;
+            let summary = format!("A list of {} that a function lends.", def.c.name);
+            let body = format!(
+                "Step through `items` by `item_size` bytes, as MLN_STRIDED_AT() does: a newer library's items can be \
+                 larger than the {} in these headers.",
+                def.c.name
+            );
+            self.doc(&Doc { summary, body, ..Doc::default() }, "");
+            self.aggregate("struct", list, &members, &[]);
+        }
+        Ok(())
+    }
+
+    fn type_body(&mut self, def: &TypeDef) -> Result<(), String> {
         let name = def.c.name.as_str();
         match &def.kind {
             TypeKind::Object { .. } => {}
@@ -319,14 +340,53 @@ impl Header<'_> {
         if let Some(word) = c_abi::returned_text(function) {
             lifetimes.push(c_abi::returned_text_lifetimes(word));
         }
-        if let Some(TypeRef::Completion(Some(value))) = &function.result {
-            let item = c_abi::completion_value(self.model, value)?;
-            self.note(&item);
+        if let Some(TypeRef::Completion(Some(ty))) = &function.result {
+            let value = c_abi::completion_value(self.model, ty)?;
+            self.note(&value.item);
+            let item = value.item.c();
+            let (points, verb) = match value.count {
+                c_abi::ValueCount::One => (format!("one `{item}`"), "stays"),
+                c_abi::ValueCount::Optional => (format!("one `{item}`, or none with a `value_count` of 0"), "stays"),
+                c_abi::ValueCount::List => {
+                    (format!("`value_count` `{item}` items, each `value_size` bytes apart"), "stay")
+                }
+            };
+            let item_type = match &**ty {
+                TypeRef::Optional(item) | TypeRef::List(item) => &**item,
+                ty => ty,
+            };
+            let lent = match (c_abi::holds_memory(self.model, item_type), verb) {
+                (false, _) => "",
+                (true, "stay") => ", with what they point to,",
+                (true, _) => ", with what it points to,",
+            };
             lifetimes.push(format!(
-                "On success, the completion result's `value` points to one `{}`, which stays valid until the callback \
-                 returns.",
-                item.c()
+                "On success, the completion result's `value` points to {points}, which {verb} valid{lent} until the \
+                 callback returns."
             ));
+        }
+        if let Some(TypeRef::Started(_)) = &function.result {
+            let word = c_abi::result_word(self.model, function)?;
+            lifetimes.push(format!(
+                "On success, `out_{word}` holds the new handle when the function returns, and the completion runs \
+                 once the object is ready."
+            ));
+        }
+        if c_abi::completion_nullable(function) {
+            lifetimes.push("`completion` may be null when the caller doesn't need the result.".to_owned());
+        }
+        if c_abi::lent_result(self.model, function) {
+            lifetimes.push(c_abi::lent_result_lifetimes(self.model, function)?);
+        }
+        if let Some(len) = &function.result_len {
+            let word = c_abi::result_word(self.model, function)?;
+            let count = function
+                .params
+                .iter()
+                .find(|param| param.name == *len)
+                .and_then(|param| param.c_count.as_deref())
+                .ok_or_else(|| format!("`{}`: `{len}` has no C count", function.id))?;
+            lifetimes.push(format!("The function writes `{count}` items to `out_{word}`, one for each of `{len}`."));
         }
         self.doc_with(&function.doc, &function.errors, &function.completion_errors, &lifetimes, "");
         self.declare_function(&function.c, &signature);
@@ -375,7 +435,7 @@ impl Header<'_> {
             CType::Named(name) => {
                 self.used.insert(name.clone());
             }
-            CType::Pointer { to, .. } => self.note(to),
+            CType::Pointer { to, .. } | CType::Array { of: to, .. } => self.note(to),
             CType::Void => {}
         }
     }

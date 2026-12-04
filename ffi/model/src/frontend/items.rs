@@ -361,8 +361,11 @@ pub(super) fn fields(item: &ItemStruct, of: FieldsOf, errors: &mut Errors) -> (V
         if of != FieldsOf::Mirror {
             require_pub(&field.vis, ident, "a field", errors);
         }
-        let allowed: &[Key] =
-            if matches!(of, FieldsOf::Options | FieldsOf::Record) { &[Key::Bit, Key::CCount] } else { &[Key::CCount] };
+        let allowed: &[Key] = match of {
+            FieldsOf::Record => &[Key::Bit, Key::CCount, Key::Capacity],
+            FieldsOf::Options => &[Key::Bit, Key::CCount],
+            FieldsOf::Registration | FieldsOf::Mirror => &[Key::CCount],
+        };
         let helpers = attrs::helpers(&field.attrs, allowed, "this field", errors);
         if of == FieldsOf::Registration && types::callback_box(&field.ty).is_some() {
             continue;
@@ -372,6 +375,13 @@ pub(super) fn fields(item: &ItemStruct, of: FieldsOf, errors: &mut Errors) -> (V
         if let Some(count) = count(&ty, helpers.c_count, errors) {
             counts.push((ident.to_string(), count));
         }
+        let capacity = helpers.capacity.and_then(|constant| {
+            if !matches!(ty, TypeRef::List(_)) {
+                errors.at(&constant, "only a list field holds its items inline, up to a `capacity`");
+                return None;
+            }
+            Some(snake(&constant.to_string()))
+        });
         let error_kind = match (&ty, of) {
             (TypeRef::Optional(inner), FieldsOf::Record | FieldsOf::Mirror) => {
                 **inner != TypeRef::ErrorKind && types::has_error_kind(inner)
@@ -404,7 +414,7 @@ pub(super) fn fields(item: &ItemStruct, of: FieldsOf, errors: &mut Errors) -> (V
         {
             errors.push(syn::Error::new(span, format!("{other} has bit {bit} already")));
         }
-        fields.push(Field { name: ident.to_string(), ty, bit, c: None, doc });
+        fields.push(Field { name: ident.to_string(), ty, bit, capacity, c: None, doc });
     }
     (fields, counts)
 }

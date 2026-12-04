@@ -88,10 +88,7 @@ pub(crate) unsafe fn fail_in_order(map: mln_map, completion: *const mln_completi
     // SAFETY: the caller's contract.
     let pending = unsafe { PendingCompletion::optional(completion) }?;
     let sent = object.map.with_core(|_| ())?;
-    let handle = object.map.clone();
-    completion::forward(sent, pending.map(PendingCompletion::accept), move |_| {
-        (Err::<(), _>(error), map::snapshot_generations(&handle))
-    });
+    completion::forward(sent, pending.map(PendingCompletion::accept), move |_| Err::<(), _>(error));
     Ok(())
 }
 

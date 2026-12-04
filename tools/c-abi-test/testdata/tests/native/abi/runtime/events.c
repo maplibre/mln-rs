@@ -193,7 +193,7 @@ static void order_completion(
   event_completion_order* order = user_data;
   order->style_loaded_first = order->style_loaded;
   order->completion_status = result->status;
-  order->completion_generation = result->generation;
+  order->completion_generation = mln_test_map_update(result).generation;
   order->completed = true;
 }
 

@@ -315,7 +315,7 @@ MLN_API mln_status mln_registry_builder_register_expression_function(
  * color ramps, and tiled sources referencing at least one named function are
  * invalidated.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_invalidate_expression_functions(
   mln_map map,
   const mln_buffer_view* function_names MLN_BINDING("length=function_count"),

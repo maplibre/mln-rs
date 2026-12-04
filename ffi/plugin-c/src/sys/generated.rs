@@ -96,12 +96,6 @@ pub struct mln_completion_result {
     pub size: u32,
     pub status: mln_status,
     pub value_size: u32,
-    /** For a map command, the first mln_map_snapshot generation that includes the
- change.*/
-    pub generation: u64,
-    /** For a map command, the first mln_render_frame_result map update generation
- that includes the change.*/
-    pub render_update_generation: u64,
     /// A message that explains a failure. Empty on success.
     pub diagnostic: mln_buffer_view,
     pub value: *const ::core::ffi::c_void,
@@ -2377,14 +2371,6 @@ unsafe extern "C" {
         desc: *const mln_plugin_expr_function_desc,
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
-    /** Invalidates host-dependent (`MLN_PLUGIN_EXPR_CAPABILITY_HOST`) expression
- functions on `map` so affected style properties, color ramps, and tiled
- layouts re-evaluate on the next frame.
-
- Pass `function_count == 0` (`function_names` may be NULL) to invalidate all
- host-dependent expression functions on `map`. Otherwise, only properties,
- color ramps, and tiled sources referencing at least one named function are
- invalidated.*/
     pub fn mln_map_invalidate_expression_functions(
         map: mln_map,
         function_names: *const mln_buffer_view,
@@ -3467,14 +3453,6 @@ unsafe extern "C" {
     ) -> mln_status;
     /// Releases a tile request without answering it, failing the tile load.
     pub fn mln_tile_request_release(request: mln_tile_request);
-    /** Makes a plugin source ask for a tile again when the map needs it.
-
- `tile_id` uses the source's configured `scheme`.
-
- Completes with:
- - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
- - MLN_STATUS_INVALID_ARGUMENT when `tile_id` is out of range or the source
-   named `source_id` is not a plugin source.*/
     pub fn mln_map_invalidate_source_tile(
         map: mln_map,
         source_id: mln_buffer_view,
@@ -3482,13 +3460,6 @@ unsafe extern "C" {
         completion: *const mln_completion,
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
-    /** Makes a plugin source ask again for the tiles intersecting `bounds` that the
- map still needs.
-
- Completes with:
- - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
- - MLN_STATUS_INVALID_ARGUMENT when `bounds` is invalid or the source named
-   `source_id` is not a plugin source.*/
     pub fn mln_map_invalidate_source_region(
         map: mln_map,
         source_id: mln_buffer_view,
@@ -3496,12 +3467,6 @@ unsafe extern "C" {
         completion: *const mln_completion,
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
-    /** Clears all live and cached tiles of a plugin source so they load anew.
-
- Completes with:
- - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
- - MLN_STATUS_INVALID_ARGUMENT when the source named `source_id` is not a
-   plugin source.*/
     pub fn mln_map_clear_source_tiles(
         map: mln_map,
         source_id: mln_buffer_view,

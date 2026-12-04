@@ -203,6 +203,89 @@
       ]
     },
     {
+      "id": "region",
+      "module": "runtime",
+      "rust": "runtime::Region",
+      "c": {
+        "name": "mln_region",
+        "receiver": "region",
+        "list": "mln_region_list"
+      },
+      "doc": {
+        "summary": "An offline region of a runtime's cache database."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "prim": "i64"
+          }
+        },
+        {
+          "name": "name",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "id": "region_batch",
+      "module": "runtime",
+      "rust": "runtime::RegionBatch",
+      "c": {
+        "name": "mln_region_batch",
+        "receiver": "batch"
+      },
+      "doc": {
+        "summary": "The regions that one download fetched."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "regions",
+          "type": {
+            "list": {
+              "ref": "region"
+            }
+          },
+          "c": {
+            "count": "region_count",
+            "stride": "region_size"
+          }
+        }
+      ]
+    },
+    {
+      "id": "zoom_levels",
+      "module": "runtime",
+      "rust": "runtime::ZoomLevels",
+      "c": {
+        "name": "mln_zoom_levels",
+        "receiver": "levels"
+      },
+      "doc": {
+        "summary": "The zoom levels that a runtime downloads, at most [[max_zoom_levels]]."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "levels",
+          "type": {
+            "list": {
+              "prim": "u16"
+            }
+          },
+          "capacity": "max_zoom_levels",
+          "c": {
+            "count": "level_count"
+          }
+        }
+      ]
+    },
+    {
       "id": "cache_database_operation",
       "module": "runtime",
       "rust": "runtime::CacheDatabaseOperation",
@@ -984,6 +1067,218 @@
       }
     },
     {
+      "id": "runtime.set_cache_limit",
+      "name": "set_cache_limit",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_cache_limit",
+      "c": "mln_runtime_set_cache_limit",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "bytes",
+          "type": {
+            "prim": "u64"
+          }
+        }
+      ],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Limits the runtime's cache database to `bytes`."
+      }
+    },
+    {
+      "id": "runtime.find_region",
+      "name": "find_region",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::find_region",
+      "c": "mln_runtime_find_region",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "name",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "optional": {
+            "ref": "region"
+          }
+        }
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Finds the [[region|region]] named `name`, if there is one."
+      }
+    },
+    {
+      "id": "runtime.list_regions",
+      "name": "list_regions",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::list_regions",
+      "c": "mln_runtime_list_regions",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": {
+          "list": {
+            "ref": "region"
+          }
+        }
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Lists the runtime's regions once its pending commands have run."
+      }
+    },
+    {
+      "id": "runtime.read_settings",
+      "name": "read_settings",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::read_settings",
+      "c": "mln_runtime_read_settings",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": "json"
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Reads the runtime's settings, as JSON."
+      }
+    },
+    {
+      "id": "runtime.regions",
+      "name": "regions",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::regions",
+      "c": "mln_runtime_regions",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "list": {
+          "ref": "region"
+        }
+      },
+      "fallible": false,
+      "c_result": "regions",
+      "doc": {
+        "summary": "The regions that the runtime knows of now."
+      }
+    },
+    {
+      "id": "runtime.get_last_batch",
+      "name": "get_last_batch",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::get_last_batch",
+      "c": "mln_runtime_get_last_batch",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "region_batch"
+      },
+      "fallible": false,
+      "c_result": "batch",
+      "doc": {
+        "summary": "The regions that the runtime's last download fetched."
+      }
+    },
+    {
+      "id": "runtime.get_zoom_levels",
+      "name": "get_zoom_levels",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::get_zoom_levels",
+      "c": "mln_runtime_get_zoom_levels",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "zoom_levels"
+      },
+      "fallible": false,
+      "c_result": "levels",
+      "doc": {
+        "summary": "The zoom levels that the runtime downloads."
+      }
+    },
+    {
+      "id": "runtime.measure_regions",
+      "name": "measure_regions",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::measure_regions",
+      "c": "mln_runtime_measure_regions",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "ids",
+          "type": {
+            "list": {
+              "prim": "i64"
+            }
+          },
+          "pass": "lent",
+          "c_count": "id_count"
+        }
+      ],
+      "result": {
+        "list": {
+          "prim": "u64"
+        }
+      },
+      "fallible": true,
+      "result_len": "ids",
+      "c_result": "sizes",
+      "doc": {
+        "summary": "The size of each region of `ids` in the cache database, in bytes."
+      }
+    },
+    {
+      "id": "registry.load",
+      "name": "load",
+      "module": "runtime",
+      "owner": "registry",
+      "rust": "runtime::Registry::load",
+      "c": "mln_registry_load",
+      "role": "constructor",
+      "execution": "operation",
+      "params": [
+        {
+          "name": "path",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "started": {
+          "ref": "registry"
+        }
+      },
+      "fallible": true,
+      "c_result": "plugins",
+      "doc": {
+        "summary": "Loads the plugins at `path`, which the registry holds once it's ready."
+      }
+    },
+    {
       "id": "map.new",
       "name": "new",
       "module": "values",
@@ -1234,6 +1529,17 @@
       "c": "MLN_MAX_QUEUED_MESSAGES",
       "doc": {
         "summary": "The most messages that wait for a [[log_callback]]."
+      }
+    },
+    {
+      "id": "max_zoom_levels",
+      "module": "runtime",
+      "rust": "runtime::MAX_ZOOM_LEVELS",
+      "type": "u32",
+      "value": 8,
+      "c": "MLN_MAX_ZOOM_LEVELS",
+      "doc": {
+        "summary": "The most zoom levels that [[zoom_levels]] holds."
       }
     }
   ]

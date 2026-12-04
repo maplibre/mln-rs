@@ -129,12 +129,6 @@ pub struct mln_completion_result {
     pub size: u32,
     pub status: mln_status,
     pub value_size: u32,
-    /** For a map command, the first mln_map_snapshot generation that includes the
- change.*/
-    pub generation: u64,
-    /** For a map command, the first mln_render_frame_result map update generation
- that includes the change.*/
-    pub render_update_generation: u64,
     /// A message that explains a failure. Empty on success.
     pub diagnostic: mln_buffer_view,
     pub value: *const ::core::ffi::c_void,
@@ -1822,6 +1816,17 @@ pub struct mln_map_snapshot {
 pub struct mln_camera_query_result {
     pub generation: u64,
     pub camera: mln_camera,
+}
+/** What a command of a map or its render session changed, which its
+ completion's result points to on success.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_map_update {
+    /// The first mln_map_snapshot generation that includes the change.
+    pub generation: u64,
+    /** The first mln_render_frame_result map update generation that includes the
+ change.*/
+    pub render_update_generation: u64,
 }
 pub const MLN_STYLE_SOURCE_TYPE_UNKNOWN: mln_style_source_type = 0;
 pub const MLN_STYLE_SOURCE_TYPE_VECTOR: mln_style_source_type = 1;

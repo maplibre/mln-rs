@@ -1278,6 +1278,20 @@ typedef struct mln_camera_query_result {
 } mln_camera_query_result;
 
 /**
+ * What a command of a map or its render session changed, which its
+ * completion's result points to on success.
+ */
+typedef struct mln_map_update {
+  /** The first mln_map_snapshot generation that includes the change. */
+  uint64_t generation;
+  /**
+   * The first mln_render_frame_result map update generation that includes the
+   * change.
+   */
+  uint64_t render_update_generation;
+} mln_map_update;
+
+/**
  * Creates a map on `runtime`.
  *
  * Asynchronous calls on the map before the completion runs wait for it, and
@@ -1328,14 +1342,14 @@ MLN_API mln_status mln_map_get_snapshot(
  * - MLN_STATUS_INVALID_STATE when a render session attached to the map before
  *   the resize applied.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_resize(
   mln_map map, mln_logical_extent extent, const mln_completion* completion,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /** Renders a new frame of a continuous map, even when nothing changed. */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_request_repaint(
   mln_map map, const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
@@ -1346,13 +1360,13 @@ MLN_API mln_status mln_map_request_repaint(
  *
  * Groups nest, and the changes render when the outermost group ends.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_begin_command_group(
   mln_map map, const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /** Ends the group that mln_map_begin_command_group() began. */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_end_command_group(
   mln_map map, const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
@@ -1371,7 +1385,7 @@ MLN_API mln_status mln_map_end_command_group(
  * mln_map_set_style_json() completes. The style load removes state set before
  * then.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_feature_state(
   mln_map map, const mln_feature_state_selector* selector,
   mln_buffer_view state MLN_BINDING("encoding=json"),
@@ -1392,7 +1406,7 @@ MLN_API mln_status mln_map_get_feature_state(
 ) MLN_NOEXCEPT;
 
 /** Removes the feature state that `selector` selects. */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_remove_feature_state(
   mln_map map, const mln_feature_state_selector* selector,
   const mln_completion* completion, mln_diagnostic* out_diagnostic
@@ -1464,7 +1478,7 @@ mln_map_dispose(mln_map map, mln_diagnostic* out_diagnostic) MLN_NOEXCEPT;
  *   mln_map_set_style_json() loads another style, before the style document
  *   parses.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_style_url(
   mln_map map, mln_buffer_view url, const mln_completion* completion,
   mln_diagnostic* out_diagnostic
@@ -1481,7 +1495,7 @@ MLN_API mln_status mln_map_set_style_url(
  * - MLN_STATUS_INVALID_ARGUMENT when `json` isn't a valid style. The map keeps
  *   its current style.
  */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_style_json(
   mln_map map, mln_buffer_view json MLN_BINDING("encoding=json"),
   const mln_completion* completion, mln_diagnostic* out_diagnostic
@@ -1508,7 +1522,7 @@ MLN_API mln_status mln_map_get_style_url(
 ) MLN_NOEXCEPT;
 
 /** Selects the events that the map reports. */
-MLN_BINDING("execution=command")
+MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_event_mask(
   mln_map map, mln_runtime_event_flags mask, const mln_completion* completion,
   mln_diagnostic* out_diagnostic

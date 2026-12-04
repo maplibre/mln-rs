@@ -1486,8 +1486,7 @@ unsafe fn source_command<T: Send + 'static>(
     let sent = object.map.with_core(run)?;
     let handle = object.map.clone();
     completion::forward(sent, Some(pending.accept()), move |result| {
-        let result = result.and_then(|inner| inner).map_err(Error::from);
-        (result, map::snapshot_generations(&handle))
+        result.and_then(|inner| inner).map(|()| map::snapshot_update(&handle)).map_err(Error::from)
     });
     Ok(())
 }

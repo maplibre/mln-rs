@@ -19,10 +19,21 @@ pub(crate) enum Key {
     CName,
     CCount,
     CResult,
+    Capacity,
+    ResultLen,
 }
 
 impl Key {
-    const ALL: [Self; 6] = [Self::Bit, Self::Platforms, Self::Execution, Self::CName, Self::CCount, Self::CResult];
+    const ALL: [Self; 8] = [
+        Self::Bit,
+        Self::Platforms,
+        Self::Execution,
+        Self::CName,
+        Self::CCount,
+        Self::CResult,
+        Self::Capacity,
+        Self::ResultLen,
+    ];
 
     fn name(self) -> &'static str {
         match self {
@@ -32,6 +43,8 @@ impl Key {
             Self::CName => "c_name",
             Self::CCount => "c_count",
             Self::CResult => "c_result",
+            Self::Capacity => "capacity",
+            Self::ResultLen => "result_len",
         }
     }
 }
@@ -54,6 +67,12 @@ pub(crate) struct Helpers {
     /// `c_result = ".."`: the word of a function's C out parameter, as in
     /// `out_<word>`.
     pub(crate) c_result: Option<(String, Span)>,
+    /// `capacity = CONST`: the constant that bounds a list field's length,
+    /// whose items the record holds inline.
+    pub(crate) capacity: Option<Ident>,
+    /// `result_len = param`: the list parameter whose length a returned list
+    /// has.
+    pub(crate) result_len: Option<Ident>,
 }
 
 /// Parses the helpers among `attrs`, rejecting the keys that `allowed`
@@ -63,7 +82,9 @@ pub(crate) fn helpers(attrs: &[Attribute], allowed: &[Key], what: &str, errors: 
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("ffi")) {
         let parsed = attr.parse_nested_meta(|meta| {
             let key = Key::ALL.into_iter().find(|key| meta.path.is_ident(key.name())).ok_or_else(|| {
-                meta.error("unknown helper: use bit, platforms, execution, c_name, c_count or c_result")
+                meta.error(
+                    "unknown helper: use bit, platforms, execution, c_name, c_count, c_result, capacity or result_len",
+                )
             })?;
             if !allowed.contains(&key) {
                 return Err(meta.error(format!("{what} takes no `{}` helper", key.name())));
@@ -127,6 +148,14 @@ pub(crate) fn helpers(attrs: &[Attribute], allowed: &[Key], what: &str, errors: 
                 Key::CResult => {
                     let name = c_name(&meta.value()?.parse()?)?;
                     set(&mut helpers.c_result, name, &meta)?;
+                }
+                Key::Capacity => {
+                    let constant: Ident = meta.value()?.parse()?;
+                    set(&mut helpers.capacity, constant, &meta)?;
+                }
+                Key::ResultLen => {
+                    let param: Ident = meta.value()?.parse()?;
+                    set(&mut helpers.result_len, param, &meta)?;
                 }
             }
             Ok(())

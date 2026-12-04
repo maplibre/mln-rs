@@ -12,7 +12,7 @@ use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle, WindowHandle,
 };
 
-use crate::completion::{self, Generations, PendingCompletion, Plain};
+use crate::completion::{self, PendingCompletion, Plain};
 use crate::error::Error;
 use crate::exports::render_target::read_render_target;
 use crate::generated::types::{
@@ -814,9 +814,7 @@ pub(crate) unsafe extern "C" fn mln_map_attach(
             // The completion may run before this call returns, and the caller
             // may read the handle there.
             *out_session = handle;
-            completion::forward(attached, Some(pending.accept()), |result| {
-                (result.map_err(Error::from), Generations::default())
-            });
+            completion::forward(attached, Some(pending.accept()), |result| result.map_err(Error::from));
         })
     })
 }
@@ -870,15 +868,12 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_target(
             Target::Borrowed { size, ring } => {
                 // SAFETY: the caller's contract.
                 let ring = unsafe { ring.into_ring() };
-                let map = object.map.clone();
-                return render_session::send_then(&object.session, |session| session.set_ring(size, ring), pending, {
-                    move |result| {
-                        let applied = result.as_ref().map(|(applied, _)| *applied).map_err(Clone::clone);
-                        let generations = map::generations(&map, &applied);
-                        let value = result.map(|(_, sync)| Some(Plain(acquired_frame::c_sync(sync))));
-                        (value.map_err(Error::from), generations)
-                    }
-                });
+                return render_session::send_then(
+                    &object.session,
+                    |session| session.set_ring(size, ring),
+                    pending,
+                    |result| result.map(|(_, sync)| Some(Plain(acquired_frame::c_sync(sync)))).map_err(Error::from),
+                );
             }
             Target::Exported { .. } => {
                 return Err(unsupported("an exported ring is no replacement target: resize the session instead"));
@@ -886,13 +881,12 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_target(
             Target::Unsupported(message) => return Err(unsupported(message)),
             Target::Offscreen(_) => return Err(unsupported("an offscreen target replaces no window")),
         };
-        let map = object.map.clone();
-        render_session::send_then(&object.session, |session| session.set_surface(size, surface), pending, {
-            move |result| {
-                let generations = map::generations(&map, &result);
-                (result.map(|_| None::<Plain<mln_gpu_sync>>).map_err(Error::from), generations)
-            }
-        })
+        render_session::send_then(
+            &object.session,
+            |session| session.set_surface(size, surface),
+            pending,
+            |result| result.map(|_| None::<Plain<mln_gpu_sync>>).map_err(Error::from),
+        )
     })
 }
 

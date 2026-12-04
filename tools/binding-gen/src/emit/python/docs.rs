@@ -51,6 +51,16 @@ pub(crate) fn platforms(platforms: &[Platform]) -> String {
 pub(crate) fn function(plan: &Plan<'_>, function: &PyFunction<'_>, width: usize) -> Vec<String> {
     let model = function.model;
     let mut extra = Vec::new();
+    if function.is_command() {
+        extra.push(
+            "Sends the command before it returns. Await the result to learn when the command finishes, and whether \
+             it failed."
+                .to_owned(),
+        );
+    }
+    if let Returns::Started(_) = function.returns {
+        extra.push("Returns the object once it's ready.".to_owned());
+    }
     if let Returns::Stream { stream, revoke, .. } = function.returns {
         let item = names::pascal(&stream.item);
         let dropped = match stream.overflow {

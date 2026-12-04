@@ -117,7 +117,8 @@ static void record_generation(
   void* user_data, const mln_completion_result* result
 ) {
   record(
-    user_data, result->status == MLN_STATUS_OK ? 'C' : 'F', result->generation
+    user_data, result->status == MLN_STATUS_OK ? 'C' : 'F',
+    mln_test_map_update(result).generation
   );
 }
 

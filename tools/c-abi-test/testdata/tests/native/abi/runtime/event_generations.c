@@ -323,15 +323,21 @@ static void a_command_calls_back_with_its_events_before_it_completes(void) {
   assert_command_events_precede_completion(true);
 }
 
-static void a_failed_command_reports_the_generation_of_its_events(void) {
+static void a_failed_commands_events_carry_the_maps_latest_generation(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_OK(mln_test_map_fence(map));
   recorder_reset(runtime, false);
   recorder_drain();
 
-  const probed_result failed = run_probed(map, set_malformed_style);
+  probed_result failed = run_probed(map, set_malformed_style);
   MLN_TEST_STATUS(MLN_STATUS_INVALID_ARGUMENT, failed.status);
+  // A failure completes without an update, and its events carry the
+  // generation of the map's latest snapshot.
+  TEST_ASSERT_EQUAL_UINT64(0, failed.generation);
+  mln_map_snapshot snapshot = {.size = sizeof(snapshot)};
+  MLN_TEST_OK(mln_map_get_snapshot(map, &snapshot, NULL));
+  failed.generation = snapshot.generation;
   TEST_ASSERT_GREATER_THAN_UINT64(0, failed.generation);
   TEST_ASSERT_EQUAL_size_t(
     1, count_in_range(&failed, map, MLN_RUNTIME_EVENT_MAP_LOADING_FAILED)
@@ -472,6 +478,6 @@ static void state_events_follow_a_snapshot_that_includes_them(void) {
 MLN_TEST_GROUP {
   RUN_TEST(a_command_queues_its_events_before_it_completes);
   RUN_TEST(a_command_calls_back_with_its_events_before_it_completes);
-  RUN_TEST(a_failed_command_reports_the_generation_of_its_events);
+  RUN_TEST(a_failed_commands_events_carry_the_maps_latest_generation);
   RUN_TEST(state_events_follow_a_snapshot_that_includes_them);
 }

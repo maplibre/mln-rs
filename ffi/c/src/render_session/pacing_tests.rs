@@ -16,7 +16,7 @@ use super::tests::{
 };
 use super::*;
 use crate::generated::types::{
-    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_UNSUPPORTED, mln_completion_result, mln_map, mln_runtime,
+    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_UNSUPPORTED, mln_completion_result, mln_map, mln_map_update, mln_runtime,
 };
 use crate::map::mln_map_set_style_json;
 use crate::map::tests::{create_map, options, release_map, view};
@@ -160,10 +160,16 @@ fn set_frame_pacing_checks_its_session() {
 
 unsafe extern "C" fn send_update_generation(user_data: *mut c_void, result: *const mln_completion_result) {
     // SAFETY: the sender that `channel_completion` boxed, and the library's
-    // result.
+    // result, whose value on success is one `mln_map_update`.
     unsafe {
         let sender = &*user_data.cast::<mpsc::Sender<(mln_status, u64)>>();
-        let _ = sender.send(((*result).status, (*result).render_update_generation));
+        let result = &*result;
+        let generation = if result.status == MLN_STATUS_OK && result.value_count == 1 {
+            (*result.value.cast::<mln_map_update>()).render_update_generation
+        } else {
+            0
+        };
+        let _ = sender.send((result.status, generation));
     }
 }
 
