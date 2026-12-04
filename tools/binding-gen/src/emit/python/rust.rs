@@ -963,7 +963,7 @@ impl Generator<'_, '_> {
                     },
                 )
             }
-            Returns::Stream { revoke, .. } => {
+            Returns::Stream { revoke, command, .. } => {
                 let (hold, revoked) = match revoke {
                     Some(revoke) => {
                         let infallible = !revoke.fallible && revoke.result.is_none();
@@ -982,11 +982,19 @@ impl Generator<'_, '_> {
                     }
                     None => (quote!(), quote!()),
                 };
+                let register = if command {
+                    quote! {
+                        let sent = runtime::call(py, move || runtime::stream::register(|| #call))?;
+                        let stream = stream.registered_by(sent);
+                    }
+                } else {
+                    quote!(runtime::call(py, move || runtime::stream::register(|| #call))?;)
+                };
                 (
                     quote!(PyResult<Bound<#lifetime, PyAny>>),
                     quote! {
                         #hold
-                        runtime::call(py, move || runtime::stream::register(|| #call))?;
+                        #register
                         #revoked
                         Ok(Bound::new(py, stream)?.into_any())
                     },

@@ -461,11 +461,15 @@ pub const Runtime = struct {
     /// Errors:
     /// - `error.InvalidState` when `handler`'s queue was released.
     ///
+    /// `completion` may be null when the caller doesn't need the result.
+    ///
     /// C: `mln_runtime_set_event_handler`
-    pub fn setEventHandler(self: Runtime, handler: RuntimeEventHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+    pub fn setEventHandler(self: Runtime, handler: RuntimeEventHandler, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
         const raw_handler = try handler.intoC();
         errdefer support.releaseUserData(raw_handler.user_data);
-        try support.call(c.mln_runtime_set_event_handler, .{ self.handle, &raw_handler }, diagnostic);
+        const raw_completion = if (completion) |value| try value.intoC() else null;
+        errdefer if (raw_completion) |raw| support.releaseUserData(raw.user_data);
+        try support.call(c.mln_runtime_set_event_handler, .{ self.handle, &raw_handler, if (raw_completion) |*raw| raw else null }, diagnostic);
     }
 
     /// Stops sending the runtime's events.

@@ -1029,17 +1029,20 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_request_callback(
 ///
 /// # Safety
 ///
-/// `handler` and `out_diagnostic` are null or valid for the header's use of them.
+/// `handler`, `completion` and `out_diagnostic` are null or valid for the header's use of them.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_runtime_set_event_handler(
     runtime: mln_runtime,
     handler: *const mln_runtime_event_handler,
+    completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
         let runtime = handles::resolve::<Runtime>(runtime)?;
         // SAFETY: the caller's contract.
         let (handler, registration) = unsafe { read_runtime_event_handler(handler) }?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
         // The library owns the user data from before the call, which may drop the registration
         // before it returns.
         registration.accept();
@@ -1048,7 +1051,12 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_event_handler(
             // A call that fails leaves the user data with the caller.
             registration.revoke();
         }
-        result?;
+        let started = result?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| result.map_err(Error::from),
+        );
         Ok(())
     })
 }

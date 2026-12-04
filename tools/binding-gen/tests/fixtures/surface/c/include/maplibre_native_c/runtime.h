@@ -452,10 +452,15 @@ MLN_API mln_status mln_runtime_set_request_callback(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
-/** Sends the runtime's events to a handler. */
+/**
+ * Sends the runtime's events to a handler.
+ *
+ * Lifetimes:
+ * `completion` may be null when the caller doesn't need the result.
+ */
 MLN_API mln_status mln_runtime_set_event_handler(
   mln_runtime runtime, const mln_runtime_event_handler* handler,
-  mln_diagnostic* out_diagnostic
+  const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**

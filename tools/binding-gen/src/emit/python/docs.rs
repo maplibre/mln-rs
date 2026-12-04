@@ -61,7 +61,7 @@ pub(crate) fn function(plan: &Plan<'_>, function: &PyFunction<'_>, width: usize)
     if let Returns::Started(_) = function.returns {
         extra.push("Returns the object once it's ready.".to_owned());
     }
-    if let Returns::Stream { stream, revoke, .. } = function.returns {
+    if let Returns::Stream { stream, revoke, command, .. } = function.returns {
         let item = names::pascal(&stream.item);
         let item_module = plan.index.ty(&stream.item).map_or(model.module.as_str(), |def| def.module.as_str());
         extra.push(format!(
@@ -69,6 +69,13 @@ pub(crate) fn function(plan: &Plan<'_>, function: &PyFunction<'_>, width: usize)
              stops sending them, as when another call takes its place.",
             names::module(item_module)
         ));
+        if command {
+            extra.push(
+                "Sends the command that registers the stream before it returns: when the command fails, the stream \
+                 raises its error after the items that wait."
+                    .to_owned(),
+            );
+        }
         if let Some(reference) = revoke.and_then(|revoke| plan.function_of(revoke)).and_then(|revoke| {
             function_reference(
                 revoke.shape,

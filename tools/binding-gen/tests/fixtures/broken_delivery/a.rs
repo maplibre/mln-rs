@@ -122,3 +122,31 @@ pub struct Watcher {
 /// Watches codes with `wake`.
 #[ffi::export]
 pub fn watch(wake: Wake) {}
+
+/// Receives a mode.
+#[ffi::callback(stream(capacity = 1, overflow = drop_newest, item = ModeMessage))]
+pub trait ModeCallback: Send + Sync {
+    fn mode(&self, mode: Mode);
+}
+
+/// A mode, as a stream yields it.
+#[ffi::record]
+pub struct ModeMessage {
+    pub mode: Mode,
+}
+
+/// A mode handler, which a command revokes.
+#[ffi::registration(revoke = clear_mode_handler)]
+pub struct ModeHandler {
+    pub callback: Box<dyn ModeCallback>,
+}
+
+/// Sends modes to a handler, at once rather than in order with its revocation.
+#[ffi::export]
+#[ffi(stream = "modes")]
+pub fn set_mode_handler(handler: ModeHandler) -> Result<(), Error> {}
+
+/// Stops sending modes.
+#[ffi::export]
+#[ffi(execution = command)]
+pub fn clear_mode_handler() -> Result<Completion<()>, Error> {}

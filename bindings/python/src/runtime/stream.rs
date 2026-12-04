@@ -13,6 +13,10 @@
 //! item becomes a Python object. The sender's drop, when the library drops
 //! the callback, ends the iteration once the queue is empty.
 //!
+//! A stream that a command registers ([`Stream::registered_by`]) waits
+//! for the command before it ends, and raises the command's error, if any,
+//! after the items that wait.
+//!
 //! The consumer ends a stream with `aclose`, or by dropping it: the queue
 //! empties, later calls are dropped uncopied, and the registration's
 //! revocation runs, unless the library dropped the callback already.
@@ -22,6 +26,8 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+use mln_runtime::Completion;
+use mln_style::error::Error;
 use parking_lot::Mutex;
 use pyo3::exceptions::{PyRuntimeError, PyStopAsyncIteration};
 use pyo3::prelude::*;
@@ -72,6 +78,12 @@ struct Queue {
     /// Whether a stream that can't drop items overflowed, which its
     /// consumer learns after the items that wait.
     overflowed: bool,
+    /// Whether the command that registers the callback is still running,
+    /// so that a sender's drop doesn't end the stream before its failure.
+    registering: bool,
+    /// The failure of the command that registers the callback, which its
+    /// consumer learns after the items that wait.
+    failure: Option<Error>,
     /// How many items a full queue dropped.
     dropped: u64,
     /// The future of the consumer's pending `__anext__`, on its loop.
@@ -115,6 +127,8 @@ pub(crate) fn channel(capacity: usize, overflow: Overflow) -> (Sender, Stream) {
             closed: false,
             ended: false,
             overflowed: false,
+            registering: false,
+            failure: None,
             dropped: 0,
             waiter: None,
         }),
@@ -198,11 +212,12 @@ fn wake(shared: &Arc<Shared>, waiter: Option<Waiter>) {
 }
 
 /// What a consumer's wait gets: an item, the end of the stream, its
-/// overflow, or nothing yet, when it waits.
+/// overflow, its registration's failure, or nothing yet, when it waits.
 enum Next {
     Item(Box<dyn Item>),
     End,
     Overflow,
+    Failed(Error),
     Wait,
 }
 
@@ -215,7 +230,12 @@ fn next(queue: &mut Queue, event_loop: &Bound<'_, PyAny>, future: &Bound<'_, PyA
             queue.ended = true;
             Next::Overflow
         }
-        None if queue.closed || queue.ended => Next::End,
+        // So does the registration's failure.
+        None if queue.failure.is_some() && !queue.ended => {
+            queue.ended = true;
+            queue.failure.take().map_or(Next::End, Next::Failed)
+        }
+        None if queue.ended || (queue.closed && !queue.registering) => Next::End,
         None => {
             queue.waiter = Some(Waiter { event_loop: event_loop.clone().unbind(), future: future.clone().unbind() });
             Next::Wait
@@ -246,6 +266,7 @@ fn settle(py: Python<'_>, future: &Bound<'_, PyAny>, next: Next) -> PyResult<()>
             let error = py.import("mln.errors")?.getattr("StreamOverflowError")?.call1((message,))?;
             future.call_method1("set_exception", (error,)).map(drop)
         }
+        Next::Failed(error) => future.call_method1("set_exception", (super::raise(py, error).value(py),)).map(drop),
         Next::Wait => Ok(()),
     }
 }
@@ -268,6 +289,29 @@ impl Stream {
     /// consumer ends the stream.
     pub(crate) fn revoked_by(self, revoke: impl FnOnce() + Send + 'static) -> Self {
         *self.revoke.lock() = Some(Box::new(revoke));
+        self
+    }
+
+    /// The stream, which `completion`, of the command that registers its
+    /// callback, ends with its failure, after the items that wait. Until the
+    /// command finishes, the library's drop of the callback doesn't end the
+    /// stream.
+    pub(crate) fn registered_by(self, completion: Completion<()>) -> Self {
+        self.shared.queue.lock().registering = true;
+        let shared = Arc::clone(&self.shared);
+        completion.on_complete(move |result| {
+            let waiter = {
+                let mut queue = shared.queue.lock();
+                queue.registering = false;
+                if let Err(error) = result
+                    && !queue.ended
+                {
+                    queue.failure = Some(error);
+                }
+                queue.waiter.take()
+            };
+            wake(&shared, waiter);
+        });
         self
     }
 
@@ -393,4 +437,19 @@ pub(crate) fn synthetic(capacity: usize, overflow: &str, items: Vec<Py<PyAny>>) 
         sender.send(item, |py, item| Ok(item.into_bound(py)));
     }
     Ok(stream)
+}
+
+/// A stream of `items`, for the binding's own tests, whose callback a
+/// command registered and the library dropped since: the command succeeded,
+/// or failed with `failure`.
+#[pyfunction]
+#[pyo3(signature = (items, failure = None))]
+pub(crate) fn registered(items: Vec<Py<PyAny>>, failure: Option<String>) -> Stream {
+    let (sender, stream) = channel(items.len().max(1), Overflow::Fail);
+    for item in items {
+        sender.send(item, |py, item| Ok(item.into_bound(py)));
+    }
+    drop(sender);
+    let result = failure.map_or(Ok(()), |message| Err(Error::failed(message)));
+    stream.registered_by(Completion::ready(result))
 }

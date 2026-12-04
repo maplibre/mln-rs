@@ -101,6 +101,7 @@ unsafe extern "C" {
     fn mln_runtime_set_event_handler(
         runtime: mln_runtime,
         handler: *const mln_runtime_event_handler,
+        completion: *const mln_completion,
         d: *mut mln_diagnostic,
     ) -> mln_status;
     fn mln_delivery_queue_dispatch(queue: mln_delivery_queue, d: *mut mln_diagnostic) -> mln_status;
@@ -366,8 +367,7 @@ fn a_callbacks_list_of_records_lives_until_its_queued_call_returns() {
                 // SAFETY: `count` items, `item_size` bytes apart, and their messages, valid until the callback
                 // returns.
                 unsafe {
-                    let event =
-                        &*events.items.cast::<u8>().add(index * events.item_size as usize).cast::<mln_runtime_event>();
+                    let event = &*events.items.byte_add(index * events.item_size as usize);
                     (event.region, text(event.message))
                 }
             })
@@ -386,7 +386,7 @@ fn a_callbacks_list_of_records_lives_until_its_queued_call_returns() {
         queue,
     };
     // SAFETY: valid arguments.
-    assert_eq!(unsafe { mln_runtime_set_event_handler(handle, &raw const handler, null_mut()) }, MLN_STATUS_OK);
+    assert_eq!(unsafe { mln_runtime_set_event_handler(handle, &raw const handler, null(), null_mut()) }, MLN_STATUS_OK);
     let event = |region, message: &str| RuntimeEvent { region, message: message.to_owned() };
     runtime.send_events(&[event(1, "loaded"), event(2, "")]);
     runtime.send_events(&[]);

@@ -88,6 +88,8 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
                  `Option<..>` field without a bit",
                 "a.rs:118:12: `watcher` holds a `Wake`, which is only an options field of its own, without a bit",
                 "a.rs:124:8: `a::watch` takes or returns a `Wake`, which is only an options field",
+                "a.rs:147:8: `a::set_mode_handler` takes `mode_handler`, whose revocation `a::clear_mode_handler` is a \
+                 command, so it is a command too",
             ]),
         ),
         (

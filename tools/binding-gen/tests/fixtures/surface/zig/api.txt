@@ -176,7 +176,7 @@ pub const Runtime = struct {
     pub fn take(self: Runtime, registry: ?Registry, diagnostic: ?*Diagnostic) Error!void;
     pub fn setRequestFilter(self: Runtime, allocator: Allocator, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setRequestCallback(self: Runtime, questioner: RequestQuestioner, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
-    pub fn setEventHandler(self: Runtime, handler: RuntimeEventHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setEventHandler(self: Runtime, handler: RuntimeEventHandler, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn clearEventHandler(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setCacheLimit(self: Runtime, bytes: u64, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn findRegion(self: Runtime, name: []const u8, completion: Completion(?Region), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;

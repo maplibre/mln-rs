@@ -361,10 +361,10 @@ pub struct RuntimeEventHandler {
 #[ffi::export]
 impl Runtime {
     /// Sends the runtime's events to a handler.
-    #[ffi(stream = "events")]
-    pub fn set_event_handler(&self, handler: RuntimeEventHandler) -> Result<(), Error> {
+    #[ffi(stream = "events", execution = command)]
+    pub fn set_event_handler(&self, handler: RuntimeEventHandler) -> Result<Completion<()>, Error> {
         *self.0.events.lock() = Some(Arc::from(handler.callback));
-        Ok(())
+        Ok(Completion::ready(Ok(())))
     }
 
     /// Stops sending the runtime's events.

@@ -564,6 +564,9 @@ impl PyRuntime {
     /// Returns a :class:`~mln.Stream` of :class:`~mln.runtime.RuntimeEvent` items, which ends when the
     /// library stops sending them, as when another call takes its place.
     ///
+    /// Sends the command that registers the stream before it returns: when the command fails, the
+    /// stream raises its error after the items that wait.
+    ///
     /// Closing the stream, or dropping it, ends it too, and calls
     /// :meth:`~mln.runtime.Runtime.clear_event_handler` unless it ended already.
     ///
@@ -580,10 +583,11 @@ impl PyRuntime {
         };
         let object = self.0.get(py)?;
         let revoked = object.clone();
-        runtime::call(
+        let sent = runtime::call(
             py,
             move || runtime::stream::register(|| object.set_event_handler(param_handler)),
         )?;
+        let stream = stream.registered_by(sent);
         let stream = stream.revoked_by(move || drop(revoked.clear_event_handler()));
         Ok(Bound::new(py, stream)?.into_any())
     }

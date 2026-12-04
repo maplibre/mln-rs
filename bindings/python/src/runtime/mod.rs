@@ -31,6 +31,7 @@ pub(crate) fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<stream::Stream>()?;
     let testing = PyModule::new(py, "_testing")?;
     testing.add_function(wrap_pyfunction!(stream::synthetic, &testing)?)?;
+    testing.add_function(wrap_pyfunction!(stream::registered, &testing)?)?;
     testing.add_function(wrap_pyfunction!(completion::ready, &testing)?)?;
     module.add_submodule(&testing)?;
     let stop = wrap_pyfunction!(dispatch::stop, module)?;

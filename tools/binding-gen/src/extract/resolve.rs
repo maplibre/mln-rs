@@ -15,8 +15,8 @@ use mln_ffi_model::c::Overrides;
 use mln_ffi_model::frontend::Lowered;
 use mln_ffi_model::naming::snake;
 use mln_ffi_model::schema::{
-    Api, Bit, Constant, Doc, Field, Function, Param, Pass, Phases, REGISTRATION_CALLBACK, Role, TypeDef, TypeKind,
-    TypeRef,
+    Api, Bit, Constant, Doc, Execution, Field, Function, Param, Pass, Phases, REGISTRATION_CALLBACK, Role, TypeDef,
+    TypeKind, TypeRef,
 };
 
 use super::Location;
@@ -174,6 +174,24 @@ pub(super) fn resolve(
                  value, and `{revoke}` isn't one",
                 def.id
             ));
+        }
+    }
+    // A registration whose revocation is a command is taken by a command, as
+    // a binding sends the revocation after the call that registered it, in
+    // order only on the queue that runs both.
+    for (at, function) in &functions {
+        for param in &function.params {
+            let TypeRef::Ref(id) = unoptional(&param.ty) else { continue };
+            let Some(TypeKind::Registration { revoke: Some(revoke), .. }) = kinds.get(id) else { continue };
+            let revoked_by_command =
+                functions.iter().any(|(_, other)| &other.id == revoke && other.execution == Execution::Command);
+            if revoked_by_command && function.execution != Execution::Command {
+                errors.push(format!(
+                    "{at}: `{}` takes `{id}`, whose revocation `{revoke}` is a command, so it is a command too, \
+                     which runs in order with the revocation",
+                    function.id
+                ));
+            }
         }
     }
     // A synchronous callback without rules is registered only where a

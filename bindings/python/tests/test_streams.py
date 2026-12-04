@@ -155,6 +155,20 @@ async def test_a_full_stream_that_cant_drop_items_ends_with_an_error() -> None:
     assert stream.dropped == 1
 
 
+async def test_a_failed_registration_ends_the_stream_with_its_error() -> None:
+    testing = importlib.import_module("mln._native")._testing
+    for failure, error in [
+        (None, StopAsyncIteration),
+        ("no handler", errors.FailedError),
+    ]:
+        stream = testing.registered(["first"], failure)
+        assert await anext(stream) == "first"
+        with pytest.raises(error):
+            await anext(stream)
+        with pytest.raises(StopAsyncIteration):
+            await anext(stream)
+
+
 def test_a_stream_annotates_its_items() -> None:
     assert typing.get_origin(mln.Stream[log.LogMessage]) is mln.Stream
 

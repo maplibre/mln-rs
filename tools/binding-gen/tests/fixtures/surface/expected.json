@@ -1730,7 +1730,7 @@
       "rust": "runtime::Runtime::set_event_handler",
       "c": "mln_runtime_set_event_handler",
       "role": "method",
-      "execution": "immediate",
+      "execution": "command",
       "params": [
         {
           "name": "handler",
@@ -1739,7 +1739,9 @@
           }
         }
       ],
-      "result": null,
+      "result": {
+        "completion": null
+      },
       "fallible": true,
       "stream_name": "events",
       "doc": {

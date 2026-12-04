@@ -233,7 +233,11 @@ stream when it drops the callback. `revoke = f` names the function that revokes
 the registration, of no parameters and no value but a `Completion<()>`: a free
 function of the module, or a method of the object whose method takes it. A
 binding that hides the library's threads calls it when the consumer ends the
-callback's stream, unless the library dropped the callback already.
+callback's stream, unless the library dropped the callback already. When `f` is
+a command, so is each function that takes the registration, as only the queue
+that runs both keeps a revocation after the registration it ends. Python sends
+such a function as it returns the stream, which raises the command's error, if
+it fails, after the items that wait.
 
 A callback is delivered in one of two ways:
 

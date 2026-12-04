@@ -11,7 +11,8 @@
 //!   `__init__` stub lists it with the reason.
 //! - A registration's callback leaves the arguments. A stream callback's calls
 //!   become the function's result, an async iterator of its stream's item
-//!   records, which the function is named for, and a synchronous one gives
+//!   records, which the function is named for, and which a command that
+//!   registers the callback ends with its failure, and a synchronous one gives
 //!   way to its rules, a positional argument. The registration's other fields
 //!   are keyword-only arguments, as options' are.
 //! - A function whose result is a completion is a coroutine of the
@@ -85,6 +86,9 @@ pub(crate) enum Returns<'a> {
         /// What revokes the registration once its consumer ends the
         /// stream.
         revoke: Option<&'a Function>,
+        /// Whether the function is a command, which the call sends, and
+        /// whose failure ends the stream with its error.
+        command: bool,
     },
 }
 
@@ -391,8 +395,13 @@ impl<'a> Plan<'a> {
             }
         }
         let returns = match (&function.result, stream) {
-            (None, Some((callback, stream, revoke))) => Returns::Stream { callback, stream, revoke },
-            (Some(_), Some(_)) => return Err(fail("a stream callback with a result")),
+            (None, Some((callback, stream, revoke))) => Returns::Stream { callback, stream, revoke, command: false },
+            (Some(TypeRef::Completion(None)), Some((callback, stream, revoke)))
+                if function.execution == Execution::Command =>
+            {
+                Returns::Stream { callback, stream, revoke, command: true }
+            }
+            (Some(_), Some(_)) => return Err(fail("a stream callback with a result but a command's")),
             (None, None) => Returns::Nothing,
             (Some(TypeRef::Completion(value)), None) => Returns::Completion(value.as_deref()),
             (Some(TypeRef::Started(object)), None) => Returns::Started(object),
