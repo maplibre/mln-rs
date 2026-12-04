@@ -66,6 +66,9 @@ they can't or shouldn't:
   functions, instead of the last word of its name, which none of its methods'
   parameters may take.
 
+Docs name items by intra-doc links, which each binding renders in its own terms,
+and never by their C names, which the extractor rejects.
+
 The rest comes from types and names:
 
 - Every field, parameter and result is of the binding vocabulary

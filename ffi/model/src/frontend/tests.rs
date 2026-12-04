@@ -715,6 +715,13 @@ fn items_that_break_a_rule_are_errors() {
             "is on `pub const",
         ),
         (
+            ItemKind::Record,
+            quote!(),
+            parse_quote! { /// Has `mln_r`.
+            pub struct R { pub a: u32 } },
+            "link the item instead",
+        ),
+        (
             ItemKind::Callback,
             quote!(reentrant = false),
             parse_quote! { /// C.

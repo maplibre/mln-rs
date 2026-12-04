@@ -5,6 +5,11 @@
 //! `# Completion errors`, whose bullets each start with the
 //! [`ErrorKind`] they describe, and `# Threads` and `# Lifetimes`.
 //! Intra-doc links become `[[RustPath]]`, or `[[RustPath|text]]`.
+//!
+//! A doc names the surface's items by intra-doc links, which each binding
+//! renders in its own language, and never by their C names, such as
+//! `mln_runtime_options` or `maplibre_native_c/base.h`, which are one
+//! binding's.
 
 use core::fmt::Write as _;
 
@@ -39,6 +44,7 @@ pub(crate) fn item(
     errors: &mut Errors,
 ) -> ItemDoc {
     let lines = lines(attrs);
+    lint(&lines, &at, errors);
     let (pre, sections) = split(&lines);
     let (summary, body) = summary_and_body(&pre, owner);
     if summary.is_empty() {
@@ -82,6 +88,7 @@ pub(crate) fn item(
 /// sections.
 pub(crate) fn member(attrs: &[Attribute], at: impl ToTokens, errors: &mut Errors) -> Doc {
     let lines = lines(attrs);
+    lint(&lines, &at, errors);
     let (pre, sections) = split(&lines);
     if !sections.is_empty() {
         errors.at(&at, "a member's doc comment has no sections");
@@ -99,6 +106,9 @@ pub(crate) fn member(attrs: &[Attribute], at: impl ToTokens, errors: &mut Errors
 /// it.
 pub(crate) fn module(attrs: &[Attribute], at: proc_macro2::Span) -> syn::Result<Doc> {
     let lines = lines(attrs);
+    if let Some(name) = c_names(&lines).next() {
+        return Err(syn::Error::new(at, c_name_message(name)));
+    }
     let (pre, sections) = split(&lines);
     let (summary, body) = summary_and_body(&pre, None);
     if summary.is_empty() {
@@ -111,6 +121,61 @@ pub(crate) fn module(attrs: &[Attribute], at: proc_macro2::Span) -> syn::Result<
         return Err(syn::Error::new(at, "a module's doc comment has no sections"));
     }
     Ok(Doc { summary, body, sections: Sections::default() })
+}
+
+/// Rejects the C names among `lines`.
+fn lint(lines: &[String], at: &impl ToTokens, errors: &mut Errors) {
+    for name in c_names(lines) {
+        errors.at(at, c_name_message(name));
+    }
+}
+
+/// The C names among `lines`, outside URLs.
+fn c_names(lines: &[String]) -> impl Iterator<Item = &str> {
+    lines.iter().flat_map(|line| line.split_whitespace()).filter(|word| !word.contains("://")).filter_map(c_name)
+}
+
+fn c_name_message(name: &str) -> String {
+    format!("`{name}` is a C name: link the item instead, e.g. [`RuntimeOptions::cache_path`]")
+}
+
+/// The C name in `word`, if it has one: an identifier that starts with
+/// `mln_` or `MLN_`, or a header's file name, `<name>.h`.
+fn c_name(word: &str) -> Option<&str> {
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let bytes = word.as_bytes();
+    for (start, _) in word.char_indices() {
+        let rest = &word[start..];
+        let starts = start == 0 || !is_word(char::from(bytes[start - 1]));
+        if !starts {
+            continue;
+        }
+        let lower = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
+        let upper = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
+        if let Some(name) = identifier(rest, "mln_", lower).or_else(|| identifier(rest, "MLN_", upper)) {
+            return Some(name);
+        }
+    }
+    let is_path = |c: char| is_word(c) || c == '/' || c == '-';
+    let mut search = 0;
+    while let Some(dot) = word[search..].find(".h").map(|dot| search + dot) {
+        search = dot + 2;
+        let ends = !word[dot + 2..].starts_with(is_word);
+        let start = word[..dot].rfind(|c: char| !is_path(c)).map_or(0, |start| start + 1);
+        if ends && word[start..dot].chars().any(is_word) {
+            return Some(&word[start..dot + 2]);
+        }
+    }
+    None
+}
+
+/// The identifier at the start of `text` that starts with `prefix`, whose
+/// other characters are `allowed`.
+fn identifier<'a>(text: &'a str, prefix: &str, allowed: impl Fn(char) -> bool) -> Option<&'a str> {
+    let tail = text.strip_prefix(prefix)?;
+    let len = tail.find(|c: char| !allowed(c)).unwrap_or(tail.len());
+    let ends = !tail[len..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    (len > 0 && ends).then(|| &text[..prefix.len() + len])
 }
 
 /// The lines of the doc attributes, without the space after `///`.
@@ -348,6 +413,29 @@ mod tests {
             &mut errors,
         );
         assert!(errors.finish(()).unwrap_err().to_string().contains("only a function's doc"));
+    }
+
+    #[test]
+    fn docs_name_no_c_items() {
+        let cases = [
+            ("the file that mln_runtime_options.cache_path names", Some("mln_runtime_options")),
+            ("`MLN_STATUS_INVALID_ARGUMENT`, as it says", Some("MLN_STATUS_INVALID_ARGUMENT")),
+            ("see maplibre_native_c/base.h.", Some("maplibre_native_c/base.h")),
+            ("see `vulkan.h`", Some("vulkan.h")),
+            ("see [the header](https://example.org/x/mln_base.h)", None),
+            ("unmln_like and MLN_ alone", None),
+            ("Math.hypot, e.g. this", None),
+            ("[`RuntimeOptions::cache_path`]", None),
+        ];
+        for (text, expected) in cases {
+            let found = c_names(&[text.to_owned()]).next().map(ToOwned::to_owned);
+            let expected = expected.map(ToOwned::to_owned);
+            assert_eq!(found, expected, "{text}");
+        }
+        let mut errors = Errors::default();
+        item(&attrs("Reads mln_runtime_options."), quote::quote!(x), None, Allowed { errors: false }, &mut errors);
+        let error = errors.finish(()).unwrap_err().to_string();
+        assert!(error.contains("link the item instead, e.g. [`RuntimeOptions::cache_path`]"), "{error}");
     }
 
     #[test]

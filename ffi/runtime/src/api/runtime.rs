@@ -14,8 +14,8 @@ use crate::{ffi, network, process_exit};
 
 /// A maintenance action on a runtime's cache database.
 ///
-/// The cache database is the file that mln_runtime_options.cache_path names. It
-/// holds the ambient cache, meaning the resources that maps loaded, and the
+/// The cache database is the file that [`RuntimeOptions::cache_path`] names.
+/// It holds the ambient cache, meaning the resources that maps loaded, and the
 /// offline regions.
 #[ffi::remote(mln_runtime::CacheDatabaseOperation)]
 #[repr(u32)]

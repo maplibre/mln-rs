@@ -1810,7 +1810,7 @@
       },
       "doc": {
         "summary": "A maintenance action on a runtime's cache database.",
-        "body": "The cache database is the file that mln_runtime_options.cache_path names. It\nholds the ambient cache, meaning the resources that maps loaded, and the\noffline regions."
+        "body": "The cache database is the file that [[runtime_options.cache_path]] names.\nIt holds the ambient cache, meaning the resources that maps loaded, and the\noffline regions."
       },
       "kind": "enum",
       "repr": "u32",
