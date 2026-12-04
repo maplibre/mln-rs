@@ -1,0 +1,495 @@
+//! The binding surface in Python's shapes, which the Python modules and the
+//! Rust adapter both follow.
+//!
+//! - An object is a class. Its one constructor is the class's call, and
+//!   several constructors are static methods.
+//! - A function's parameter of an options type becomes the options' fields,
+//!   as keyword-only arguments: `T | None = None` for a field with a bit or a
+//!   nullable type, an empty sequence for a list, required otherwise.
+//! - A registration's callback leaves the arguments. A stream callback's calls
+//!   become the function's result, an async iterator of its stream's item,
+//!   and a synchronous one gives way to its rules, a positional argument. The
+//!   registration's other fields are keyword-only arguments, as options' are.
+//! - A function whose result is a completion is a coroutine of the
+//!   completion's value.
+//! - Records, the items of streams, and union variants whose payload no other
+//!   variant of the union carries are dataclasses. A variant of another
+//!   payload is a dataclass of its own that holds it as `value`.
+//!
+//! [`Plan::decoded`] and [`Plan::encoded`] are the types that values cross
+//! into Rust and out of it as, which the adapter converts.
+
+use std::collections::BTreeSet;
+
+use mln_ffi_model::index::Index;
+use mln_ffi_model::schema::{Doc, Field, Function, Pass, Phases, Role, Stream, TypeDef, TypeKind, TypeRef, Variant};
+
+use super::names;
+
+/// The Python form of the surface.
+pub(crate) struct Plan<'a> {
+    pub(crate) index: &'a Index<'a>,
+    pub(crate) functions: Vec<PyFunction<'a>>,
+    /// The types whose values cross from Python into Rust.
+    pub(crate) decoded: BTreeSet<&'a str>,
+    /// The types whose values cross from Rust into Python.
+    pub(crate) encoded: BTreeSet<&'a str>,
+    /// The objects that a call consumes as an argument.
+    pub(crate) consumed: BTreeSet<&'a str>,
+}
+
+/// How Python calls a function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shape {
+    /// The class's call: its object's only constructor.
+    Class,
+    /// A static method of the class: one of several constructors.
+    Static,
+    /// A method of an object.
+    Method,
+    /// A function of a module.
+    Free,
+}
+
+/// What a call returns to Python.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Returns<'a> {
+    Nothing,
+    Value(&'a TypeRef),
+    /// A coroutine of the completion's value, if it has one.
+    Completion(Option<&'a TypeRef>),
+    /// An async iterator of a stream callback's items.
+    Stream {
+        callback: &'a TypeDef,
+        stream: &'a Stream,
+    },
+}
+
+/// When an argument may be left out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Default {
+    Required,
+    /// `None`, for an optional value.
+    None,
+    /// An empty sequence, for a list.
+    Empty,
+}
+
+/// A Python argument of a function.
+pub(crate) struct Arg<'a> {
+    pub(crate) name: String,
+    pub(crate) ty: TypeRef,
+    pub(crate) pass: Pass,
+    pub(crate) keyword: bool,
+    pub(crate) default: Default,
+    pub(crate) doc: Option<&'a Doc>,
+}
+
+/// How the adapter makes a parameter's value from the arguments, by their
+/// indices in [`PyFunction::args`].
+pub(crate) enum ParamPlan<'a> {
+    Value {
+        arg: usize,
+    },
+    Options {
+        name: &'a str,
+        def: &'a TypeDef,
+        fields: Vec<(&'a Field, usize)>,
+    },
+    Registration {
+        name: &'a str,
+        def: &'a TypeDef,
+        callback: &'a TypeDef,
+        delivery: Delivery<'a>,
+        fields: Vec<(&'a Field, usize)>,
+    },
+}
+
+/// How a registration's callback reaches the library.
+pub(crate) enum Delivery<'a> {
+    /// Its calls queue for the function's result.
+    Stream(&'a Stream),
+    /// Its rules, from an argument, decide in its place.
+    Rules { def: &'a TypeDef, arg: usize },
+}
+
+/// A function as Python calls it.
+pub(crate) struct PyFunction<'a> {
+    pub(crate) model: &'a Function,
+    pub(crate) name: String,
+    pub(crate) shape: Shape,
+    /// The positional arguments, then the keyword-only ones.
+    pub(crate) args: Vec<Arg<'a>>,
+    pub(crate) params: Vec<ParamPlan<'a>>,
+    pub(crate) returns: Returns<'a>,
+}
+
+impl PyFunction<'_> {
+    /// Whether Python awaits the call.
+    pub(crate) fn is_async(&self) -> bool {
+        matches!(self.returns, Returns::Completion(_))
+    }
+}
+
+/// A union variant's class: its payload's, or one of its own.
+pub(crate) struct VariantClass<'a> {
+    pub(crate) name: String,
+    /// The payload record, when the record is the variant's class.
+    pub(crate) record: Option<&'a TypeDef>,
+}
+
+impl<'a> Plan<'a> {
+    pub(crate) fn new(index: &'a Index<'a>) -> Result<Self, String> {
+        let mut plan = Self {
+            index,
+            functions: Vec::new(),
+            decoded: BTreeSet::new(),
+            encoded: BTreeSet::new(),
+            consumed: BTreeSet::new(),
+        };
+        for function in &index.api.functions {
+            let function = plan.function(function)?;
+            plan.functions.push(function);
+        }
+        for def in &index.api.types {
+            if let TypeKind::Union { variants, .. } = &def.kind {
+                for variant in variants {
+                    let class = plan.variant_class(def, variant)?;
+                    if class.record.is_none() && index.ty(&names_id(&class.name)).is_ok() {
+                        return Err(format!("`{}`'s variant class `{}` names another type", def.id, class.name));
+                    }
+                }
+            }
+        }
+        Ok(plan)
+    }
+
+    /// The functions of `module`'s module, or of the object `owner`.
+    pub(crate) fn functions_of(&self, owner: Option<&str>, module: &str) -> impl Iterator<Item = &PyFunction<'a>> {
+        self.functions
+            .iter()
+            .filter(move |function| function.model.owner.as_deref() == owner && function.model.module == module)
+    }
+
+    /// The function that Python calls for `function`.
+    pub(crate) fn function_of(&self, function: &Function) -> Option<&PyFunction<'a>> {
+        self.functions.iter().find(|candidate| candidate.model.id == function.id)
+    }
+
+    /// The function whose parameter has the options or registration `id`.
+    pub(crate) fn taker(&self, id: &str) -> Option<&PyFunction<'a>> {
+        let mut takers = self.functions.iter().filter(|function| {
+            function.params.iter().any(|param| match param {
+                ParamPlan::Options { def, .. } => def.id == id,
+                ParamPlan::Registration { def, callback, .. } => def.id == id || callback.id == id,
+                ParamPlan::Value { .. } => false,
+            })
+        });
+        let taker = takers.next();
+        if takers.next().is_some() { None } else { taker }
+    }
+
+    /// The class of `union`'s `variant`.
+    pub(crate) fn variant_class(&self, union: &'a TypeDef, variant: &Variant) -> Result<VariantClass<'a>, String> {
+        let TypeKind::Union { variants, .. } = &union.kind else {
+            return Err(format!("`{}` isn't a union", union.id));
+        };
+        if let TypeRef::Ref(id) = &variant.payload {
+            let def = self.index.ty(id)?;
+            let shared = variants.iter().filter(|other| other.payload == variant.payload).count() > 1;
+            if matches!(def.kind, TypeKind::Record { .. }) && !shared {
+                return Ok(VariantClass { name: names::pascal(&def.id), record: Some(def) });
+            }
+        }
+        Ok(VariantClass { name: format!("{}{}", names::pascal(&variant.name), names::pascal(&union.id)), record: None })
+    }
+
+    fn function(&mut self, function: &'a Function) -> Result<PyFunction<'a>, String> {
+        let index = self.index;
+        let fail = |what: &str| format!("`{}`: the Python emitter generates no form for {what} yet", function.id);
+        let shape = match (function.role, &function.owner) {
+            (Role::Constructor, Some(owner)) => {
+                let constructors = index
+                    .api
+                    .functions
+                    .iter()
+                    .filter(|other| other.owner.as_ref() == Some(owner) && other.role == Role::Constructor)
+                    .count();
+                if constructors == 1 { Shape::Class } else { Shape::Static }
+            }
+            (Role::Free, _) => Shape::Free,
+            _ => Shape::Method,
+        };
+        let mut positional = Vec::new();
+        let mut keyword = Vec::new();
+        // Each parameter's plan, with its arguments' indices among their
+        // kind, positional or keyword, until both lists are known.
+        let mut params = Vec::new();
+        let mut stream = None;
+        for param in &function.params {
+            let def = match &param.ty {
+                TypeRef::Ref(id) => Some(index.ty(id)?),
+                _ => None,
+            };
+            match def.map(|def| (def, &def.kind)) {
+                Some((def, TypeKind::Options { fields })) => {
+                    let fields = fields
+                        .iter()
+                        .map(|field| {
+                            keyword.push(field_arg(field));
+                            (field, Slot::Keyword(keyword.len() - 1))
+                        })
+                        .collect();
+                    params.push(PendingParam::Options { name: &param.name, def, fields });
+                }
+                Some((def, TypeKind::Registration { callback, fields })) => {
+                    let callback = index.ty(callback)?;
+                    let TypeKind::Callback { stream: callback_stream, rules, params: callback_params, returns, .. } =
+                        &callback.kind
+                    else {
+                        return Err(format!("`{}`'s callback `{}` isn't a callback", def.id, callback.id));
+                    };
+                    let delivery = if let Some(callback_stream) = callback_stream {
+                        if stream.is_some() {
+                            return Err(fail("two stream callbacks"));
+                        }
+                        if returns.is_some() {
+                            return Err(fail("a stream callback with a result"));
+                        }
+                        stream = Some((callback, callback_stream));
+                        for callback_param in callback_params {
+                            self.encode(&callback_param.ty)?;
+                        }
+                        PendingDelivery::Stream(callback_stream)
+                    } else if let Some(rules) = rules {
+                        let rules = index.ty(rules)?;
+                        if !matches!(rules.kind, TypeKind::Record { .. }) {
+                            return Err(fail("rules of an options type"));
+                        }
+                        positional.push(Arg {
+                            name: "rules".to_owned(),
+                            ty: TypeRef::Ref(rules.id.clone()),
+                            pass: Pass::Owned,
+                            keyword: false,
+                            default: Default::Required,
+                            doc: Some(&rules.doc),
+                        });
+                        PendingDelivery::Rules { def: rules, slot: Slot::Positional(positional.len() - 1) }
+                    } else {
+                        return Err(fail("a callback that is neither a stream nor synchronous with rules"));
+                    };
+                    let fields = fields
+                        .iter()
+                        .map(|field| {
+                            keyword.push(field_arg(field));
+                            (field, Slot::Keyword(keyword.len() - 1))
+                        })
+                        .collect();
+                    params.push(PendingParam::Registration { name: &param.name, def, callback, delivery, fields });
+                }
+                Some((def, TypeKind::Callback { .. })) => return Err(fail(&format!("the bare callback `{}`", def.id))),
+                _ => {
+                    positional.push(Arg {
+                        name: names::snake(&param.name),
+                        ty: param.ty.clone(),
+                        pass: param.pass,
+                        keyword: false,
+                        default: Default::Required,
+                        doc: None,
+                    });
+                    params.push(PendingParam::Value { slot: Slot::Positional(positional.len() - 1) });
+                }
+            }
+        }
+        let returns = match (&function.result, stream) {
+            (None, Some((callback, stream))) => Returns::Stream { callback, stream },
+            (Some(_), Some(_)) => return Err(fail("a stream callback with a result")),
+            (None, None) => Returns::Nothing,
+            (Some(TypeRef::Completion(value)), None) => Returns::Completion(value.as_deref()),
+            (Some(result), None) => Returns::Value(result),
+        };
+        let offset = positional.len();
+        let resolve = |slot: Slot| match slot {
+            Slot::Positional(index) => index,
+            Slot::Keyword(index) => offset + index,
+        };
+        let params = params
+            .into_iter()
+            .map(|param| match param {
+                PendingParam::Value { slot } => ParamPlan::Value { arg: resolve(slot) },
+                PendingParam::Options { name, def, fields } => ParamPlan::Options {
+                    name,
+                    def,
+                    fields: fields.into_iter().map(|(field, slot)| (field, resolve(slot))).collect(),
+                },
+                PendingParam::Registration { name, def, callback, delivery, fields } => ParamPlan::Registration {
+                    name,
+                    def,
+                    callback,
+                    delivery: match delivery {
+                        PendingDelivery::Stream(stream) => Delivery::Stream(stream),
+                        PendingDelivery::Rules { def, slot } => Delivery::Rules { def, arg: resolve(slot) },
+                    },
+                    fields: fields.into_iter().map(|(field, slot)| (field, resolve(slot))).collect(),
+                },
+            })
+            .collect();
+        let mut args = positional;
+        args.extend(keyword);
+        let mut seen = BTreeSet::new();
+        for arg in &args {
+            if !seen.insert(arg.name.as_str()) {
+                return Err(format!("`{}` takes two arguments named `{}` in Python", function.id, arg.name));
+            }
+            self.decode(&arg.ty)?;
+            if arg.pass == Pass::Consumed
+                && let TypeRef::Ref(id) = &arg.ty
+            {
+                self.consumed.insert(index.ty(id)?.id.as_str());
+            }
+        }
+        match returns {
+            Returns::Value(ty) | Returns::Completion(Some(ty)) if shape != Shape::Class => self.encode(ty)?,
+            _ => {}
+        }
+        let name = match shape {
+            Shape::Class => "__init__".to_owned(),
+            _ => names::snake(&function.name),
+        };
+        Ok(PyFunction { model: function, name, shape, args, params, returns })
+    }
+
+    /// Records that values of `ty` cross into Rust.
+    fn decode(&mut self, ty: &TypeRef) -> Result<(), String> {
+        let mut found = BTreeSet::new();
+        self.walk(ty, &mut found)?;
+        self.decoded.extend(found);
+        Ok(())
+    }
+
+    /// Records that values of `ty` cross out of Rust.
+    fn encode(&mut self, ty: &TypeRef) -> Result<(), String> {
+        let mut found = BTreeSet::new();
+        self.walk(ty, &mut found)?;
+        self.encoded.extend(found);
+        Ok(())
+    }
+
+    /// Adds the types that a value of `ty` holds to `found`.
+    fn walk(&self, ty: &TypeRef, found: &mut BTreeSet<&'a str>) -> Result<(), String> {
+        match ty {
+            TypeRef::List(item) | TypeRef::Optional(item) | TypeRef::Completion(Some(item)) => self.walk(item, found),
+            TypeRef::Ref(id) => {
+                let def = self.index.ty(id)?;
+                if !found.insert(def.id.as_str()) {
+                    return Ok(());
+                }
+                match &def.kind {
+                    TypeKind::Record { fields, .. } => {
+                        for field in fields {
+                            self.walk(&field.ty, found)?;
+                        }
+                        Ok(())
+                    }
+                    TypeKind::Union { variants, .. } => {
+                        for variant in variants {
+                            self.walk(&variant.payload, found)?;
+                        }
+                        Ok(())
+                    }
+                    TypeKind::Newtype { inner } => self.walk(inner, found),
+                    TypeKind::Flags { of, .. } => {
+                        found.insert(self.index.ty(of)?.id.as_str());
+                        Ok(())
+                    }
+                    TypeKind::Object { .. } | TypeKind::Enum { .. } => Ok(()),
+                    TypeKind::Options { .. } | TypeKind::Registration { .. } | TypeKind::Callback { .. } => {
+                        Err(format!(
+                            "`{}`: the Python emitter generates no form for a value of the {} kind yet",
+                            def.id,
+                            kind_name(&def.kind)
+                        ))
+                    }
+                }
+            }
+            TypeRef::Prim(_)
+            | TypeRef::String
+            | TypeRef::Json
+            | TypeRef::Bytes
+            | TypeRef::NativePointer
+            | TypeRef::NativeId(_)
+            | TypeRef::WebObject
+            | TypeRef::Completion(None) => Ok(()),
+        }
+    }
+}
+
+/// Whether `def` is an object torn down in two phases.
+pub(crate) fn two_phase(def: &TypeDef) -> bool {
+    matches!(def.kind, TypeKind::Object { phases: Phases::Two })
+}
+
+/// The kind's name in messages.
+pub(crate) fn kind_name(kind: &TypeKind) -> &'static str {
+    match kind {
+        TypeKind::Object { .. } => "object",
+        TypeKind::Record { .. } => "record",
+        TypeKind::Options { .. } => "options",
+        TypeKind::Enum { .. } => "enum",
+        TypeKind::Flags { .. } => "flags",
+        TypeKind::Union { .. } => "union",
+        TypeKind::Newtype { .. } => "newtype",
+        TypeKind::Callback { .. } => "callback",
+        TypeKind::Registration { .. } => "registration",
+    }
+}
+
+/// The snake-case id that a class name would be the type of.
+fn names_id(class: &str) -> String {
+    mln_ffi_model::naming::snake(class)
+}
+
+/// The keyword-only argument of an options or registration field.
+fn field_arg(field: &Field) -> Arg<'_> {
+    let default = match &field.ty {
+        TypeRef::Optional(_) => Default::None,
+        TypeRef::List(_) | TypeRef::Bytes => Default::Empty,
+        _ => Default::Required,
+    };
+    Arg {
+        name: names::snake(&field.name),
+        ty: field.ty.clone(),
+        pass: Pass::Owned,
+        keyword: true,
+        default,
+        doc: Some(&field.doc),
+    }
+}
+
+enum Slot {
+    Positional(usize),
+    Keyword(usize),
+}
+
+enum PendingParam<'a> {
+    Value {
+        slot: Slot,
+    },
+    Options {
+        name: &'a str,
+        def: &'a TypeDef,
+        fields: Vec<(&'a Field, Slot)>,
+    },
+    Registration {
+        name: &'a str,
+        def: &'a TypeDef,
+        callback: &'a TypeDef,
+        delivery: PendingDelivery<'a>,
+        fields: Vec<(&'a Field, Slot)>,
+    },
+}
+
+enum PendingDelivery<'a> {
+    Stream(&'a Stream),
+    Rules { def: &'a TypeDef, slot: Slot },
+}
