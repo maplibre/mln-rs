@@ -1051,6 +1051,15 @@
         {
           "name": "message",
           "type": "string"
+        },
+        {
+          "name": "levels",
+          "type": {
+            "ref": "zoom_levels"
+          },
+          "doc": {
+            "summary": "The zoom levels that the region downloads."
+          }
         }
       ]
     },
@@ -2119,6 +2128,29 @@
       "c_result": "levels",
       "doc": {
         "summary": "The zoom levels that the runtime downloads."
+      }
+    },
+    {
+      "id": "runtime.download_zoom_levels",
+      "name": "download_zoom_levels",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::download_zoom_levels",
+      "c": "mln_runtime_download_zoom_levels",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "levels",
+          "type": {
+            "ref": "zoom_levels"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Downloads `levels` from now on."
       }
     },
     {

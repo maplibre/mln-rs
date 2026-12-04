@@ -22,7 +22,7 @@ use parking_lot::Mutex;
 use crate::delivery::{self, Call, Hold, Queue};
 use crate::error::Error;
 use crate::generated::types::{mln_delivery_queue, mln_user_data_release, mln_wake, mln_wake_callback};
-use crate::{handles, process_exit};
+use crate::{handles, log_target, process_exit};
 
 /// A host's `user_data`, which the library passes back to the host's
 /// callbacks on whichever thread runs them.
@@ -68,6 +68,24 @@ fn retire(user_data: UserData, release: mln_user_data_release, queue: Option<&Ar
             // A released queue refuses the call, and reported the user data
             // abandoned when it closed.
             let _ = queue.push_last(Call::new(move || call_release(release, user_data)), hold);
+        }
+    }
+}
+
+/// Whether the arguments of a host's callback fit C, after `checked`, the
+/// check of their lists that C holds inline: a call whose argument holds a
+/// list longer than its capacity, which the surface keeps it within, is
+/// logged and dropped rather than given to the host cut short.
+#[expect(
+    dead_code,
+    reason = "the exports of callbacks whose arguments hold lists that C holds inline call it, and the surface has none yet"
+)]
+pub(crate) fn fits(checked: Result<(), Error>) -> bool {
+    match checked {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::error!(target: log_target::GENERAL, error = error.message(), "A callback's call was dropped");
+            false
         }
     }
 }

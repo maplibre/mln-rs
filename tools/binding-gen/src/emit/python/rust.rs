@@ -281,12 +281,36 @@ impl Generator<'_, '_> {
                         );
                         quote!(#name: #value?)
                     });
+                    // A list that C holds inline is refused beyond its
+                    // capacity here too, so that every binding takes the
+                    // same lists.
+                    let checks: Vec<TokenStream> = fields
+                        .iter()
+                        .filter_map(|field| {
+                            let constant = self.plan.index.constant(field.capacity.as_deref()?)?;
+                            let capacity: syn::Path = syn::parse_str(&format!("api::{}", constant.rust)).ok()?;
+                            let name = ident(&field.name);
+                            let python = names::snake(&field.name);
+                            Some(quote! {
+                                runtime::value::fits_capacity(decoded.#name.len(), #capacity, name.field(#python))?;
+                            })
+                        })
+                        .collect();
                     let doc = doc_attrs(&format!("`value`, an instance of `{}`.", names::pascal(id)));
+                    let body = if checks.is_empty() {
+                        quote!(Ok(#rust { #(#values),* }))
+                    } else {
+                        quote! {
+                            let decoded = #rust { #(#values),* };
+                            #(#checks)*
+                            Ok(decoded)
+                        }
+                    };
                     self.items.push(quote! {
                         #doc
                         pub(crate) fn #decode(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<#rust> {
                             runtime::value::instance(value, #class(value.py())?, name)?;
-                            Ok(#rust { #(#values),* })
+                            #body
                         }
                     });
                 }

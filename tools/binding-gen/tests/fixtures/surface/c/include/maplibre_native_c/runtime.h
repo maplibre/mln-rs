@@ -342,6 +342,8 @@ typedef struct mln_runtime_event {
   /** The id of the region that the event concerns. */
   int64_t region;
   mln_buffer_view message;
+  /** The zoom levels that the region downloads. */
+  mln_zoom_levels levels;
 } mln_runtime_event;
 
 /**
@@ -654,6 +656,11 @@ MLN_API mln_status mln_runtime_get_last_batch(
 MLN_API mln_status mln_runtime_get_zoom_levels(
   mln_runtime runtime, mln_zoom_levels* out_levels,
   mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** Downloads `levels` from now on. */
+MLN_API mln_status mln_runtime_download_zoom_levels(
+  mln_runtime runtime, mln_zoom_levels levels, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**

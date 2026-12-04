@@ -61,6 +61,11 @@ const _: unsafe extern "C" fn(
 const _: unsafe extern "C" fn(mln_runtime, *mut mln_diagnostic) -> mln_status = crate::exports::runtime::mln_runtime_dispose;
 const _: unsafe extern "C" fn(
     mln_runtime,
+    mln_zoom_levels,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::runtime::mln_runtime_download_zoom_levels;
+const _: unsafe extern "C" fn(
+    mln_runtime,
     mln_buffer_view,
     *const mln_completion,
     *mut mln_diagnostic,

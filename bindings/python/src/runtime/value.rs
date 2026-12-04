@@ -20,7 +20,7 @@ use core::ffi::c_void;
 use mln_ffi_runtime::vocab::{Enumeration, Json, NativeId, NativePointer, WebObject};
 use mln_style::error::Error;
 use pyo3::BoundObject;
-use pyo3::exceptions::{PyOverflowError, PyTypeError};
+use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::pybacked::{PyBackedBytes, PyBackedStr};
 use pyo3::types::{IntoPyDict, PyByteArray, PyBytes, PyString, PyTuple, PyType};
@@ -39,6 +39,18 @@ pub(crate) fn within_capacity(py: Python<'_>, len: usize, capacity: impl TryInto
             py,
             Error::failed(format!("{name} holds {len} items, more than its capacity of {capacity}")),
         ));
+    }
+    Ok(())
+}
+
+/// Fails with `ValueError` when a list of `len` items that the host gives
+/// is longer than its `capacity`, as C holds it inline: every binding takes
+/// the same lists. `name` names the list.
+#[expect(dead_code, reason = "the surface's records take no list that C holds inline from the host yet")]
+pub(crate) fn fits_capacity(len: usize, capacity: impl TryInto<usize>, name: Name<'_>) -> PyResult<()> {
+    let capacity = capacity.try_into().unwrap_or(usize::MAX);
+    if len > capacity {
+        return Err(PyValueError::new_err(format!("{name} holds {len} items, more than its capacity of {capacity}")));
     }
     Ok(())
 }

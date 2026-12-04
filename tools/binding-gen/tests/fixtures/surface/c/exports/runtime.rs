@@ -17,7 +17,7 @@ use mln_ffi_runtime::api::runtime::{
 
 use crate::abi::{self, Fields};
 use crate::buffer::{self, LentText};
-use crate::callback::{Answer, Held, Registration};
+use crate::callback::{self, Answer, Held, Registration};
 use crate::completion::{self, Lending, PendingCompletion, Plain};
 use crate::error::Error;
 use crate::export::catch_and_log;
@@ -442,6 +442,15 @@ impl RuntimeEventCallback for CRuntimeEventCallback {
     fn events(&self, events: &[RuntimeEvent]) {
         let registration = &self.registration;
         let callback = self.callback;
+        let checked = (|| -> Result<(), Error> {
+            for value in events {
+                check_runtime_event(value)?;
+            }
+            Ok(())
+        })();
+        if !callback::fits(checked) {
+            return;
+        }
         let events = LentList::new(events.to_vec(), encode_runtime_event);
         // A call that the registration's released queue refuses is dropped.
         let _ = registration
@@ -700,6 +709,34 @@ unsafe fn read_watch_options(
     Ok((WatchOptions { wake, interval }, held))
 }
 
+/// Decodes a caller's `mln_zoom_levels`.
+///
+/// # Safety
+///
+/// The views and arrays of `value` are valid for the header's use of them.
+unsafe fn decode_zoom_levels(value: mln_zoom_levels) -> Result<ZoomLevels, Error> {
+    if value.level_count > MLN_MAX_ZOOM_LEVELS as usize {
+        return Err(
+            Error::invalid_argument(
+                format!(
+                    "mln_zoom_levels.level_count is {}, more than mln_zoom_levels.levels's capacity, MLN_MAX_ZOOM_LEVELS",
+                    value.level_count
+                ),
+            ),
+        );
+    }
+    // SAFETY: the caller's array.
+    let levels = unsafe {
+        buffer::items(
+            value.levels.as_ptr(),
+            value.level_count,
+            ("mln_zoom_levels.levels", "mln_zoom_levels.level_count"),
+        )
+    }?
+        .to_vec();
+    Ok(ZoomLevels { levels })
+}
+
 /// Decodes a caller's `mln_request_header`.
 ///
 /// # Safety
@@ -823,6 +860,7 @@ fn encode_runtime_event(value: RuntimeEvent, memory: &mut Memory) -> mln_runtime
     mln_runtime_event {
         region: value.region,
         message: memory.text(&value.message),
+        levels: encode_zoom_levels(value.levels),
     }
 }
 
@@ -839,6 +877,13 @@ fn check_zoom_levels(value: &ZoomLevels) -> Result<(), Error> {
             ),
         );
     }
+    Ok(())
+}
+
+/// Fails when a list of a `mln_runtime_event` that C holds inline is longer than its capacity,
+/// which the surface keeps it within.
+fn check_runtime_event(value: &RuntimeEvent) -> Result<(), Error> {
+    check_zoom_levels(&value.levels)?;
     Ok(())
 }
 
@@ -1621,6 +1666,26 @@ pub(crate) unsafe extern "C" fn mln_runtime_get_zoom_levels(
         check_zoom_levels(&levels)?;
         // SAFETY: the caller's contract.
         unsafe { out_levels.write(encode_zoom_levels(levels)) };
+        Ok(())
+    })
+}
+
+/// Downloads `levels` from now on.
+///
+/// # Safety
+///
+/// `out_diagnostic` is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_download_zoom_levels(
+    runtime: mln_runtime,
+    levels: mln_zoom_levels,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract: its views and arrays are valid.
+        let levels = unsafe { decode_zoom_levels(levels) }?;
+        runtime.download_zoom_levels(levels)?;
         Ok(())
     })
 }

@@ -67,6 +67,27 @@ pub(crate) fn zoom_levels_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> 
     CLASS.import(py, "mln.runtime", "ZoomLevels")
 }
 
+/// `value`, an instance of `ZoomLevels`.
+pub(crate) fn decode_zoom_levels(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::ZoomLevels> {
+    runtime::value::instance(value, zoom_levels_class(value.py())?, name)?;
+    let decoded = api::runtime::ZoomLevels {
+        levels: runtime::value::list(
+            &runtime::value::field(value, "levels")?,
+            name.field("levels"),
+            runtime::value::extract,
+        )?,
+    };
+    runtime::value::fits_capacity(
+        decoded.levels.len(),
+        api::runtime::MAX_ZOOM_LEVELS,
+        name.field("levels"),
+    )?;
+    Ok(decoded)
+}
+
 /// `value` as an instance of `ZoomLevels`.
 pub(crate) fn encode_zoom_levels(
     py: Python<'_>,
@@ -716,6 +737,18 @@ impl PyRuntime {
         encode_zoom_levels(py, result)
     }
 
+    /// Downloads ``levels`` from now on.
+    #[pyo3(signature = (levels))]
+    fn download_zoom_levels<'py>(
+        &self,
+        py: Python<'py>,
+        levels: &Bound<'py, PyAny>,
+    ) -> PyResult<()> {
+        let levels = decode_zoom_levels(levels, Name::Arg("levels"))?;
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.download_zoom_levels(levels))
+    }
+
     /// The size of each region of ``ids`` in the cache database, in bytes.
     #[pyo3(signature = (ids))]
     fn measure_regions<'py>(
@@ -1021,6 +1054,7 @@ pub(crate) fn encode_runtime_event(
     let fields = [
         runtime::value::encode(py, value.region)?,
         runtime::value::encode(py, value.message)?,
+        encode_zoom_levels(py, value.levels)?,
     ];
     runtime_event_class(py)?.call1(PyTuple::new(py, fields)?)
 }

@@ -10,7 +10,7 @@ use core::ptr::{null, null_mut};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use mln_binding_fixture::api::runtime::{Region, Runtime, RuntimeEvent};
+use mln_binding_fixture::api::runtime::{MAX_ZOOM_LEVELS, Region, Runtime, RuntimeEvent, ZoomLevels};
 use mln_binding_fixture::generated::types::*;
 use mln_binding_fixture::testing;
 use parking_lot::Mutex;
@@ -125,6 +125,11 @@ unsafe extern "C" {
     ) -> mln_status;
     fn mln_delivery_queue_dispatch(queue: mln_delivery_queue, d: *mut mln_diagnostic) -> mln_status;
     fn mln_delivery_queue_release(queue: mln_delivery_queue);
+    fn mln_runtime_download_zoom_levels(
+        runtime: mln_runtime,
+        levels: mln_zoom_levels,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
     fn mln_host_work_new(services: u32, out_work: *mut mln_host_work, d: *mut mln_diagnostic) -> mln_status;
     fn mln_host_work_release(
         work: mln_host_work,
@@ -418,9 +423,13 @@ fn a_callbacks_list_of_records_lives_until_its_queued_call_returns() {
     };
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_runtime_set_event_handler(handle, &raw const handler, null(), null_mut()) }, MLN_STATUS_OK);
-    let event = |region, message: &str| RuntimeEvent { region, message: message.to_owned() };
+    let event =
+        |region, message: &str| RuntimeEvent { region, message: message.to_owned(), levels: ZoomLevels::default() };
     runtime.send_events(&[event(1, "loaded"), event(2, "")]);
     runtime.send_events(&[]);
+    // A list longer than C's capacity for it drops the call.
+    let too_many = ZoomLevels { levels: vec![0; MAX_ZOOM_LEVELS as usize + 1] };
+    runtime.send_events(&[RuntimeEvent { levels: too_many, ..event(3, "dropped") }]);
     // SAFETY: valid arguments; the calls run after the events they copied are gone.
     assert_eq!(unsafe { mln_delivery_queue_dispatch(queue, null_mut()) }, MLN_STATUS_OK);
     assert_eq!(*batches.lock(), [vec![(1, "loaded".to_owned()), (2, String::new())], vec![]]);
@@ -483,6 +492,14 @@ fn a_list_over_its_capacity_fails_rather_than_shortens() {
     runtime.set_zoom_levels((0..9).collect());
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_runtime_get_zoom_levels(handle, &raw mut levels, null_mut()) }, MLN_STATUS_NATIVE_ERROR);
+    // A caller's count beyond the capacity is refused before the array is read.
+    let given = mln_zoom_levels { levels: [4; 8], level_count: 9 };
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_download_zoom_levels(handle, given, null_mut()) }, MLN_STATUS_INVALID_ARGUMENT);
+    let given = mln_zoom_levels { level_count: 2, ..given };
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_download_zoom_levels(handle, given, null_mut()) }, MLN_STATUS_OK);
+    assert_eq!(runtime.get_zoom_levels().levels, [4, 4]);
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_runtime_dispose(handle, null_mut()) }, MLN_STATUS_OK);
 }

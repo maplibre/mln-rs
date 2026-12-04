@@ -273,6 +273,9 @@ class Runtime:
     def get_zoom_levels(self) -> ZoomLevels:
         """The zoom levels that the runtime downloads."""
 
+    def download_zoom_levels(self, levels: ZoomLevels) -> None:
+        """Downloads ``levels`` from now on."""
+
     def measure_regions(self, ids: Sequence[int]) -> Sequence[int]:
         """The size of each region of ``ids`` in the cache database, in bytes."""
 
@@ -386,6 +389,8 @@ class RuntimeEvent:
     region: int
     """The id of the region that the event concerns."""
     message: str
+    levels: ZoomLevels
+    """The zoom levels that the region downloads."""
 
 @final
 class HostWork:

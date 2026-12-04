@@ -194,6 +194,7 @@ pub const Runtime = struct {
     pub fn regions(self: Runtime) support.Strided(Region);
     pub fn getLastBatch(self: Runtime) RegionBatch;
     pub fn getZoomLevels(self: Runtime) ZoomLevels;
+    pub fn downloadZoomLevels(self: Runtime, levels: ZoomLevels, diagnostic: ?*Diagnostic) Error!void;
     pub fn measureRegions(self: Runtime, ids: []const i64, sizes: []u64, diagnostic: ?*Diagnostic) Error!void;
     pub fn request(self: Runtime, url: []const u8, diagnostic: ?*Diagnostic) Error!void;
     pub fn setLogSeverity(self: Runtime, severity: LogSeverity, diagnostic: ?*Diagnostic) Error!void;
@@ -294,6 +295,7 @@ pub const RequestQuestioner = struct {
 pub const RuntimeEvent = struct {
     region: i64,
     message: []const u8,
+    levels: ZoomLevels,
     pub fn toC(self: RuntimeEvent) c.mln_runtime_event;
     pub fn fromC(raw: c.mln_runtime_event) RuntimeEvent;
 };

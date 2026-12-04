@@ -206,9 +206,13 @@ own terms:
   declares.
 - `#[ffi(capacity = CONSTANT)]` on a `Vec` field holds at most that many items
   inside the struct, as C's `T name[CAPACITY]` and its count, so the list lends
-  no memory. The surface keeps the list within the capacity, a constant from 1
-  to 65535, and a binding fails a call whose result holds a longer list with
-  `ErrorKind::Failed` rather than cut it short or read more than C would.
+  no memory. The capacity is a constant from 1 to 65535, and every binding takes
+  and gives the same lists, never one cut short: a host's longer list fails the
+  call as an invalid argument (C's count, Python's `ValueError`, and Zig's
+  `support.Fixed`, which can't hold it); the surface keeps the lists it gives
+  within the capacity, and a binding fails a call whose result holds a longer
+  one with `ErrorKind::Failed`. C logs and drops a callback's call whose
+  arguments hold one, and Python's stream raises `FailedError` for such an item.
 - `#[ffi(thread_bound)]` binds an object to the first thread that calls one of
   its thread-bound methods, until it's released, as an object whose work lives
   in that thread's locals needs. The binding checks the thread, since the

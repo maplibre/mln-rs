@@ -29,7 +29,7 @@ pub struct RegionBatch {
 
 /// The zoom levels that a runtime downloads, at most [`MAX_ZOOM_LEVELS`].
 #[ffi::record]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ZoomLevels {
     #[ffi(capacity = MAX_ZOOM_LEVELS)]
     pub levels: Vec<u16>,

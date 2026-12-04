@@ -166,6 +166,8 @@ class RuntimeEvent:
     region: int
     """The id of the region that the event concerns."""
     message: str
+    levels: ZoomLevels
+    """The zoom levels that the region downloads."""
 
 
 HostWork = _native.runtime.HostWork

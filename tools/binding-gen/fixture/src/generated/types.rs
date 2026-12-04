@@ -541,6 +541,8 @@ pub struct mln_runtime_event {
     /// The id of the region that the event concerns.
     pub region: i64,
     pub message: mln_buffer_view,
+    /// The zoom levels that the region downloads.
+    pub levels: mln_zoom_levels,
 }
 /** A list of mln_runtime_event that the library lends.
 

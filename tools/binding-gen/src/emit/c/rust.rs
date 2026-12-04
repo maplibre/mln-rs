@@ -609,7 +609,7 @@ impl<'a> Generator<'a> {
             Some((result, write)) => {
                 body.push(quote!(let #result = #call;));
                 if let Some(result_type) = &function.result
-                    && let Some(check) = self.capacity(result_type, &quote!(#result))?
+                    && let Some(check) = self.capacity(result_type, &quote!(#result), false)?
                 {
                     body.push(check);
                 }
@@ -765,7 +765,7 @@ impl<'a> Generator<'a> {
         // lends until the callback returns (`c_abi::completion_value`).
         let value = match &function.result {
             Some(TypeRef::Completion(Some(value))) => {
-                let checked = match self.capacity(value, &quote!(value))? {
+                let checked = match self.capacity(value, &quote!(value), false)? {
                     Some(check) => quote!(.and_then(|value| { #check Ok(value) })),
                     None => quote!(),
                 };
@@ -2115,23 +2115,25 @@ impl<'a> Generator<'a> {
     /// the capacity that C holds it in, if it holds one: the surface keeps
     /// such lists within their capacities, and a C caller gets
     /// `ErrorKind::Failed` rather than a list cut short when it doesn't.
-    fn capacity(&mut self, ty: &TypeRef, value: &TokenStream) -> Result<Option<TokenStream>, String> {
+    /// `value` is a reference to the value when `lent` is set.
+    fn capacity(&mut self, ty: &TypeRef, value: &TokenStream, lent: bool) -> Result<Option<TokenStream>, String> {
         if !self.holds_capacity(ty)? {
             return Ok(None);
         }
+        let borrowed = if lent { value.clone() } else { quote!(&#value) };
         Ok(Some(match ty {
             TypeRef::Optional(inner) => {
-                let check = self.capacity(inner, &quote!(value))?;
-                quote!(if let Some(value) = &#value { #check })
+                let check = self.capacity(inner, &quote!(value), true)?;
+                quote!(if let Some(value) = #borrowed { #check })
             }
             TypeRef::List(item) => {
-                let check = self.capacity(item, &quote!(value))?;
-                quote!(for value in &#value { #check })
+                let check = self.capacity(item, &quote!(value), true)?;
+                quote!(for value in #borrowed { #check })
             }
             TypeRef::Ref(id) => {
                 self.request(Helper::Capacity(id.clone()));
                 let check = format_ident!("check_{id}");
-                quote!(#check(&#value)?;)
+                quote!(#check(#borrowed)?;)
             }
             _ => return Ok(None),
         }))
@@ -2159,7 +2161,7 @@ impl<'a> Generator<'a> {
                     }
                 });
             }
-            if let Some(nested) = self.capacity(&field.ty, &quote!(value.#name))? {
+            if let Some(nested) = self.capacity(&field.ty, &quote!(value.#name), false)? {
                 statements.push(nested);
             }
         }
@@ -2531,13 +2533,6 @@ impl<'a> Generator<'a> {
         let mut rust_params = Vec::new();
         let mut converts = Vec::new();
         let mut arguments = Vec::new();
-        for param in params {
-            let name = format_ident!("{}", param.name);
-            let (ty, convert, argument) = self.callback_param(&def.id, param)?;
-            rust_params.push(quote!(#name: #ty));
-            converts.extend(convert);
-            arguments.push(argument);
-        }
         let arc = self.std("std::sync", "Arc");
         let (result_type, absent) = match returns {
             Some(returns) => {
@@ -2547,6 +2542,33 @@ impl<'a> Generator<'a> {
             }
             None => (quote!(), quote!(return)),
         };
+        let mut checks = Vec::new();
+        for param in params {
+            let name = format_ident!("{}", param.name);
+            if let Some(check) = self.capacity(&param.ty, &quote!(#name), param.pass == Pass::Lent)? {
+                checks.push(check);
+            }
+        }
+        if !checks.is_empty() {
+            let error = self.error();
+            let fits = self.krate_module("callback");
+            converts.push(quote! {
+                let checked = (|| -> Result<(), #error> {
+                    #(#checks)*
+                    Ok(())
+                })();
+                if !#fits::fits(checked) {
+                    #absent;
+                }
+            });
+        }
+        for param in params {
+            let name = format_ident!("{}", param.name);
+            let (ty, convert, argument) = self.callback_param(&def.id, param)?;
+            rust_params.push(quote!(#name: #ty));
+            converts.extend(convert);
+            arguments.push(argument);
+        }
         let (registration_field, registration, forbid, drop_impl) = if reentrant {
             (
                 quote!(registration: #arc<#registration_type>),

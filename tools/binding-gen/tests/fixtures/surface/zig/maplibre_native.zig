@@ -619,6 +619,13 @@ pub const Runtime = struct {
         return ZoomLevels.fromC(out);
     }
 
+    /// Downloads `levels` from now on.
+    ///
+    /// C: `mln_runtime_download_zoom_levels`
+    pub fn downloadZoomLevels(self: Runtime, levels: ZoomLevels, diagnostic: ?*Diagnostic) Error!void {
+        try support.call(c.mln_runtime_download_zoom_levels, .{ self.handle, levels.toC() }, diagnostic);
+    }
+
     /// The size of each region of `ids` in the cache database, in bytes.
     ///
     /// `sizes` holds as many values as `ids`, which the call writes.
@@ -1191,12 +1198,15 @@ pub const RuntimeEvent = struct {
     /// The id of the region that the event concerns.
     region: i64,
     message: []const u8,
+    /// The zoom levels that the region downloads.
+    levels: ZoomLevels,
 
     /// The C value of `self`.
     pub fn toC(self: RuntimeEvent) c.mln_runtime_event {
         var raw = std.mem.zeroes(c.mln_runtime_event);
         raw.region = self.region;
         raw.message = support.view(self.message);
+        raw.levels = self.levels.toC();
         return raw;
     }
 
@@ -1205,6 +1215,7 @@ pub const RuntimeEvent = struct {
         return .{
             .region = raw.region,
             .message = support.slice(raw.message),
+            .levels = ZoomLevels.fromC(raw.levels),
         };
     }
 };

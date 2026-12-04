@@ -400,6 +400,8 @@ pub struct RuntimeEvent {
     /// The id of the region that the event concerns.
     pub region: i64,
     pub message: String,
+    /// The zoom levels that the region downloads.
+    pub levels: ZoomLevels,
 }
 
 /// Receives a runtime's [events](RuntimeEvent), each batch in the order they
@@ -472,6 +474,12 @@ impl Runtime {
     /// The zoom levels that the runtime downloads.
     pub fn get_zoom_levels(&self) -> ZoomLevels {
         self.0.zoom_levels.lock().clone()
+    }
+
+    /// Downloads `levels` from now on.
+    pub fn download_zoom_levels(&self, levels: ZoomLevels) -> Result<(), Error> {
+        *self.0.zoom_levels.lock() = levels;
+        Ok(())
     }
 
     /// The size of each region of `ids` in the cache database, in bytes.
