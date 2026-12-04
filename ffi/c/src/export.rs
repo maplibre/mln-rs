@@ -95,6 +95,10 @@ thread_local! {
     static REFUSAL: Cell<Option<&'static str>> = const { Cell::new(None) };
 }
 
+/// The diagnostic of a call from a callback that isn't reentrant, or from the
+/// release of its user data: the thread may hold a lock that the call needs.
+pub(crate) const REENTRY: &str = "the C API cannot be called from a log callback, wake, or release";
+
 /// A scope around a host callback that must not call back into the library,
 /// because the thread holds something that the call could need again, such as
 /// a lock that isn't reentrant. Until it ends, every [`export!`] entry point on

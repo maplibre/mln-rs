@@ -64,7 +64,7 @@
             "warning"
           ],
           "doc": {
-            "summary": "Info and warning: the severities logged on a background thread until a host selects others."
+            "summary": "The severities logged on a background thread until [[log_set_async_severity_mask]] changes them."
           }
         },
         {
@@ -146,6 +146,71 @@
       ]
     },
     {
+      "id": "log_callback",
+      "module": "logging",
+      "rust": "logging::LogCallback",
+      "doc": {
+        "summary": "Receives a log message.",
+        "sections": {
+          "threads": "Runs on the thread that logged the message, or on a background thread for\nthe severities that [[log_set_async_severity_mask]] selects. The callback can't\ncall the library.",
+          "lifetimes": "`message` stays valid until the callback returns."
+        }
+      },
+      "kind": "callback",
+      "method": "log",
+      "params": [
+        {
+          "name": "severity",
+          "type": {
+            "ref": "log_severity"
+          }
+        },
+        {
+          "name": "event",
+          "type": {
+            "ref": "log_event"
+          }
+        },
+        {
+          "name": "code",
+          "type": {
+            "prim": "i64"
+          }
+        },
+        {
+          "name": "message",
+          "type": "string"
+        }
+      ],
+      "reentrant": false,
+      "synchronous": false,
+      "stream": {
+        "capacity": 1024,
+        "overflow": "drop_oldest"
+      }
+    },
+    {
+      "id": "log_handler",
+      "module": "logging",
+      "rust": "logging::LogHandler",
+      "doc": {
+        "summary": "A log callback, for [[log_set_callback]]."
+      },
+      "kind": "registration",
+      "callback": "log_callback",
+      "fields": [
+        {
+          "name": "platform_severities",
+          "type": {
+            "ref": "log_severities"
+          },
+          "doc": {
+            "summary": "The severities that also go to the platform's log, as they do without a callback. 0 sends none. A message of these severities goes to the platform's log even when the handler's queue can't accept it."
+          }
+        }
+      ]
+    },
+    {
       "id": "logical_size",
       "module": "map",
       "rust": "map::LogicalSize",
@@ -213,5 +278,64 @@
       ]
     }
   ],
-  "functions": []
+  "functions": [
+    {
+      "id": "log_set_callback",
+      "name": "log_set_callback",
+      "module": "logging",
+      "rust": "logging::set_callback",
+      "role": "free",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "handler",
+          "type": {
+            "ref": "log_handler"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": false,
+      "doc": {
+        "summary": "Sends the log messages of every runtime in the process to a callback.",
+        "body": "The callback replaces the one set before."
+      }
+    },
+    {
+      "id": "log_clear_callback",
+      "name": "log_clear_callback",
+      "module": "logging",
+      "rust": "logging::clear_callback",
+      "role": "free",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": false,
+      "doc": {
+        "summary": "Sends log messages to the platform's log again, instead of a callback."
+      }
+    },
+    {
+      "id": "log_set_async_severity_mask",
+      "name": "log_set_async_severity_mask",
+      "module": "logging",
+      "rust": "logging::set_async_severity_mask",
+      "role": "free",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "mask",
+          "type": {
+            "ref": "log_severities"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": false,
+      "doc": {
+        "summary": "Selects the severities that the library logs on a background thread.",
+        "body": "The library logs other severities on the thread that logged them. `mask`\napplies to every runtime in the process."
+      }
+    }
+  ]
 }

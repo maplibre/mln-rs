@@ -1,4 +1,4 @@
-//! The process's log records, sent to a host's [`LogHandler`].
+//! The process's log records, sent to a host's [`LogCallback`].
 //!
 //! The library logs through `tracing`. [`install`] makes `Bridge` the
 //! process's subscriber, which forwards events to the host's handler: on the
@@ -26,7 +26,7 @@ use tracing::span::{Attributes, Id, Record as SpanRecord};
 use tracing::{Event, Level, Metadata, Subscriber};
 use tracing_log::NormalizeEvent;
 
-pub use crate::api::logging::{LogEvent, LogSeverities, LogSeverity};
+pub use crate::api::logging::{LogCallback, LogEvent, LogSeverities, LogSeverity};
 
 impl LogEvent {
     /// The event's name in the platform's log.
@@ -51,16 +51,12 @@ impl LogEvent {
     }
 }
 
-/// A host's receiver of log records.
-pub trait LogHandler: Send + Sync {
-    /// Takes a record: its severity, event, code (`-1` for none) and message.
-    /// The record's thread may hold this module's lock, so the handler can't
-    /// replace itself; a record that it logs goes to the platform's log.
-    fn log(&self, severity: LogSeverity, event: LogEvent, code: i64, message: &str);
-}
-
+/// The host's callback, with the severities that go to the platform's log
+/// too. The record's thread may hold this module's lock while it calls the
+/// callback, so the callback can't replace itself; a record that it logs goes
+/// to the platform's log.
 struct Handler {
-    handler: Box<dyn LogHandler>,
+    handler: Box<dyn LogCallback>,
     platform_severities: LogSeverities,
 }
 
@@ -389,7 +385,7 @@ pub fn install() {
 /// `platform_severities` go to the platform's log too, and returns the one it
 /// replaces. The caller drops that one, after no record reaches it.
 #[must_use = "the replaced handler is dropped wherever the caller drops it"]
-pub fn set_handler(handler: Box<dyn LogHandler>, platform_severities: LogSeverities) -> Option<Box<dyn LogHandler>> {
+pub fn set_handler(handler: Box<dyn LogCallback>, platform_severities: LogSeverities) -> Option<Box<dyn LogCallback>> {
     // Before the log thread can call the host.
     crate::process_exit::watch();
     replace(Some(Handler { handler, platform_severities }))
@@ -398,11 +394,11 @@ pub fn set_handler(handler: Box<dyn LogHandler>, platform_severities: LogSeverit
 /// Removes the host's handler, and returns it. Records go to the platform's
 /// log until a host sets another.
 #[must_use = "the removed handler is dropped wherever the caller drops it"]
-pub fn clear_handler() -> Option<Box<dyn LogHandler>> {
+pub fn clear_handler() -> Option<Box<dyn LogCallback>> {
     replace(None)
 }
 
-fn replace(handler: Option<Handler>) -> Option<Box<dyn LogHandler>> {
+fn replace(handler: Option<Handler>) -> Option<Box<dyn LogCallback>> {
     core::mem::replace(&mut *HANDLER.write(), handler).map(|previous| previous.handler)
 }
 
@@ -427,7 +423,7 @@ mod tests {
         records: Records,
     }
 
-    impl LogHandler for Probe {
+    impl LogCallback for Probe {
         fn log(&self, severity: LogSeverity, event: LogEvent, code: i64, message: &str) {
             if message.contains(self.marker) {
                 self.records.lock().push((severity, event, code, message.to_owned()));

@@ -11,6 +11,10 @@ platform, and generates bindings for other languages from the headers here.
 
 - After editing a header, run `mise run generate:c-abi`. `src/lib.rs` explains
   what it generates and how to implement a function.
+- The functions of the binding surface, the annotated items in
+  ffi/runtime/src/api, have exports that `mise run generate:bindings` writes in
+  `src/exports`. Change those functions there, not in `src/exports`, and run
+  `mise run generate:bindings` and then `mise run generate:c-abi`.
 - Put logic that isn't particular to C, which other language bindings would
   share, in the internal FFI runtime (ffi/runtime) instead of this crate.
 - Wrap every non-trivial `extern "C"` entry point in `export!` (for

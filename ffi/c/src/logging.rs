@@ -1,159 +1,6 @@
-//! `logging.h`: the process's log records, sent to a host's callback.
-//!
-//! The FFI runtime's log bridge (`mln_ffi_runtime::logging`) routes the
-//! library's events; this module hands its records to the C callback, as the
-//! `MLN_LOG_*` values of their severities and events.
-
-use mln_ffi_runtime::logging::{self as bridge, LogEvent, LogHandler, LogSeverities, LogSeverity};
-
-use crate::abi::{self, Fields};
-use crate::buffer::LentText;
-use crate::callback::Registration;
-use crate::error::Error;
-use crate::export::ForbidReentry;
-use crate::generated::abi::KNOWN_LOG_SEVERITY_FLAGS;
-use crate::generated::types::{
-    MLN_LOG_EVENT_CRASH, MLN_LOG_EVENT_DATABASE, MLN_LOG_EVENT_GENERAL, MLN_LOG_EVENT_GLYPH,
-    MLN_LOG_EVENT_GRAPHICS_BACKEND, MLN_LOG_EVENT_HTTP_REQUEST, MLN_LOG_EVENT_IMAGE, MLN_LOG_EVENT_PARSE_STYLE,
-    MLN_LOG_EVENT_PARSE_TILE, MLN_LOG_EVENT_RENDER, MLN_LOG_EVENT_SETUP, MLN_LOG_EVENT_SPRITE, MLN_LOG_EVENT_STYLE,
-    MLN_LOG_EVENT_TIMING, MLN_LOG_SEVERITY_ERROR, MLN_LOG_SEVERITY_FLAG_ERROR, MLN_LOG_SEVERITY_FLAG_INFO,
-    MLN_LOG_SEVERITY_FLAG_WARNING, MLN_LOG_SEVERITY_INFO, MLN_LOG_SEVERITY_WARNING, mln_buffer_view, mln_diagnostic,
-    mln_log_event, mln_log_handler, mln_log_severity, mln_log_severity_flags, mln_status,
-};
-
-/// A log callback can't call the library: the record's thread may hold the
-/// log bridge's lock.
-const REENTRY: &str = "the C API cannot be called from a log callback, wake, or release";
-
-type Callback = unsafe extern "C" fn(*mut core::ffi::c_void, mln_log_severity, mln_log_event, i64, mln_buffer_view);
-
-/// The header's value for a severity.
-fn abi_severity(severity: LogSeverity) -> mln_log_severity {
-    match severity {
-        LogSeverity::Info => MLN_LOG_SEVERITY_INFO,
-        LogSeverity::Warning => MLN_LOG_SEVERITY_WARNING,
-        LogSeverity::Error => MLN_LOG_SEVERITY_ERROR,
-    }
-}
-
-/// The header's value for an event.
-fn abi_event(event: LogEvent) -> mln_log_event {
-    match event {
-        LogEvent::General => MLN_LOG_EVENT_GENERAL,
-        LogEvent::Setup => MLN_LOG_EVENT_SETUP,
-        LogEvent::ParseStyle => MLN_LOG_EVENT_PARSE_STYLE,
-        LogEvent::ParseTile => MLN_LOG_EVENT_PARSE_TILE,
-        LogEvent::Render => MLN_LOG_EVENT_RENDER,
-        LogEvent::Style => MLN_LOG_EVENT_STYLE,
-        LogEvent::Database => MLN_LOG_EVENT_DATABASE,
-        LogEvent::HttpRequest => MLN_LOG_EVENT_HTTP_REQUEST,
-        LogEvent::Sprite => MLN_LOG_EVENT_SPRITE,
-        LogEvent::Image => MLN_LOG_EVENT_IMAGE,
-        LogEvent::GraphicsBackend => MLN_LOG_EVENT_GRAPHICS_BACKEND,
-        LogEvent::Crash => MLN_LOG_EVENT_CRASH,
-        LogEvent::Glyph => MLN_LOG_EVENT_GLYPH,
-        LogEvent::Timing => MLN_LOG_EVENT_TIMING,
-    }
-}
-
-/// The severities of a mask of `MLN_LOG_SEVERITY_FLAG_*` bits.
-fn severities(mask: mln_log_severity_flags) -> LogSeverities {
-    [
-        (MLN_LOG_SEVERITY_FLAG_INFO, LogSeverity::Info),
-        (MLN_LOG_SEVERITY_FLAG_WARNING, LogSeverity::Warning),
-        (MLN_LOG_SEVERITY_FLAG_ERROR, LogSeverity::Error),
-    ]
-    .into_iter()
-    .filter_map(|(flag, severity)| (mask & flag != 0).then_some(severity))
-    .collect()
-}
-
-/// A host's log callback, its user data and its queue.
-struct CLogHandler {
-    callback: Callback,
-    registration: Registration,
-}
-
-impl LogHandler for CLogHandler {
-    fn log(&self, severity: LogSeverity, event: LogEvent, code: i64, message: &str) {
-        let callback = self.callback;
-        let _forbid = ForbidReentry::enter(REENTRY);
-        let message = LentText::new(message);
-        let (severity, event) = (abi_severity(severity), abi_event(event));
-        // A record that the handler's released queue refuses is dropped.
-        let _ = self.registration.deliver(move |user_data| {
-            // SAFETY: the host's callback, with its user data and a message
-            // that lives until it returns.
-            unsafe { callback(user_data.get(), severity, event, code, message.view()) };
-        });
-    }
-}
-
-/// Releases a handler that the bridge no longer calls as a log callback's
-/// release runs: unable to call the library.
-fn release(previous: Option<Box<dyn LogHandler>>) {
-    let _forbid = ForbidReentry::enter(REENTRY);
-    drop(previous);
-}
-
-/// `mln_log_set_callback()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_log_set_callback(
-    handler: *const mln_log_handler,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        if handler.is_null() {
-            return Err(Error::invalid_argument("log handler must not be null"));
-        }
-        // SAFETY: the caller's contract.
-        let handler = unsafe { abi::read_sized(handler) }?;
-        Fields::new(handler.platform_severities, KNOWN_LOG_SEVERITY_FLAGS, "log handler platform_severities")?;
-        let Some(callback) = handler.callback else {
-            return Err(Error::invalid_argument("log handler requires a callback"));
-        };
-        let registration =
-            Registration::new("log handler", true, handler.user_data, handler.release_user_data, handler.queue)?;
-        registration.accept();
-        let platform = severities(handler.platform_severities);
-        release(bridge::set_handler(Box::new(CLogHandler { callback, registration }), platform));
-        Ok(())
-    })
-}
-
-/// `mln_log_clear_callback()`.
-///
-/// # Safety
-///
-/// `out_diagnostic` is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_log_clear_callback(out_diagnostic: *mut mln_diagnostic) -> mln_status {
-    export!(out_diagnostic, {
-        release(bridge::clear_handler());
-        Ok(())
-    })
-}
-
-/// `mln_log_set_async_severity_mask()`.
-///
-/// # Safety
-///
-/// `out_diagnostic` is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_log_set_async_severity_mask(
-    mask: mln_log_severity_flags,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        Fields::new(mask, KNOWN_LOG_SEVERITY_FLAGS, "log async severity mask")?;
-        bridge::set_async_severities(severities(mask));
-        Ok(())
-    })
-}
+//! `logging.h`'s tests. Its functions are the binding surface's
+//! (`mln_ffi_runtime::api::logging`), whose exports tools/binding-gen
+//! generates in `crate::exports::logging`.
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -161,10 +8,20 @@ pub(crate) mod tests {
     use std::sync::Arc;
     use std::thread::ThreadId;
 
+    use mln_ffi_runtime::api::logging::{LogEvent, LogSeverities, LogSeverity};
+    use mln_ffi_runtime::vocab::Enumeration;
     use parking_lot::{Mutex, MutexGuard};
 
-    use super::*;
-    use crate::generated::types::{MLN_LOG_SEVERITY_FLAG_ALL, MLN_LOG_SEVERITY_FLAG_DEFAULT, MLN_STATUS_OK};
+    use crate::exports::logging::{mln_log_clear_callback, mln_log_set_async_severity_mask, mln_log_set_callback};
+    use crate::generated::types::{
+        MLN_LOG_EVENT_CRASH, MLN_LOG_EVENT_DATABASE, MLN_LOG_EVENT_GENERAL, MLN_LOG_EVENT_GLYPH,
+        MLN_LOG_EVENT_GRAPHICS_BACKEND, MLN_LOG_EVENT_HTTP_REQUEST, MLN_LOG_EVENT_IMAGE, MLN_LOG_EVENT_PARSE_STYLE,
+        MLN_LOG_EVENT_PARSE_TILE, MLN_LOG_EVENT_RENDER, MLN_LOG_EVENT_SETUP, MLN_LOG_EVENT_SPRITE, MLN_LOG_EVENT_STYLE,
+        MLN_LOG_EVENT_TIMING, MLN_LOG_SEVERITY_ERROR, MLN_LOG_SEVERITY_FLAG_ALL, MLN_LOG_SEVERITY_FLAG_DEFAULT,
+        MLN_LOG_SEVERITY_FLAG_ERROR, MLN_LOG_SEVERITY_FLAG_INFO, MLN_LOG_SEVERITY_FLAG_WARNING, MLN_LOG_SEVERITY_INFO,
+        MLN_LOG_SEVERITY_WARNING, MLN_STATUS_OK, mln_buffer_view, mln_diagnostic, mln_log_event, mln_log_handler,
+        mln_log_severity, mln_log_severity_flags, mln_status,
+    };
     use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_release};
 
     const NULL_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
@@ -269,12 +126,11 @@ pub(crate) mod tests {
             (LogSeverity::Error, MLN_LOG_SEVERITY_ERROR, MLN_LOG_SEVERITY_FLAG_ERROR),
         ];
         for (severity, value, flag) in severities_table {
-            assert_eq!(abi_severity(severity), value);
-            assert_eq!(severities(flag), LogSeverities::of(severity));
+            assert_eq!(severity.value(), value);
+            assert_eq!(LogSeverities::of(severity).bits(), flag);
         }
-        assert_eq!(severities(0), LogSeverities::NONE);
-        assert_eq!(severities(MLN_LOG_SEVERITY_FLAG_DEFAULT), LogSeverities::DEFAULT);
-        assert_eq!(severities(MLN_LOG_SEVERITY_FLAG_ALL), LogSeverities::ALL);
+        assert_eq!(LogSeverities::DEFAULT.bits(), MLN_LOG_SEVERITY_FLAG_DEFAULT);
+        assert_eq!(LogSeverities::ALL.bits(), MLN_LOG_SEVERITY_FLAG_ALL);
         let events = [
             (LogEvent::General, MLN_LOG_EVENT_GENERAL),
             (LogEvent::Setup, MLN_LOG_EVENT_SETUP),
@@ -292,7 +148,7 @@ pub(crate) mod tests {
             (LogEvent::Timing, MLN_LOG_EVENT_TIMING),
         ];
         for (event, value) in events {
-            assert_eq!(abi_event(event), value);
+            assert_eq!(event.value(), value);
         }
     }
 

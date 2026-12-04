@@ -194,15 +194,15 @@ const _: unsafe extern "C" fn(
     *mut mln_lat_lng,
     *mut mln_diagnostic,
 ) -> mln_status = crate::projection::mln_lat_lng_for_projected_meters;
-const _: unsafe extern "C" fn(*mut mln_diagnostic) -> mln_status = crate::logging::mln_log_clear_callback;
+const _: unsafe extern "C" fn(*mut mln_diagnostic) -> mln_status = crate::exports::logging::mln_log_clear_callback;
 const _: unsafe extern "C" fn(
     mln_log_severity_flags,
     *mut mln_diagnostic,
-) -> mln_status = crate::logging::mln_log_set_async_severity_mask;
+) -> mln_status = crate::exports::logging::mln_log_set_async_severity_mask;
 const _: unsafe extern "C" fn(
     *const mln_log_handler,
     *mut mln_diagnostic,
-) -> mln_status = crate::logging::mln_log_set_callback;
+) -> mln_status = crate::exports::logging::mln_log_set_callback;
 const _: unsafe extern "C" fn(
     mln_logical_extent,
     *mut u32,
