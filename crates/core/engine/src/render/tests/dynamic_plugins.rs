@@ -198,6 +198,7 @@ impl DynamicLayerHandler for GeomLayerHandler {
             ranges: vec![DrawRange::indexes(0)],
             metadata: vec![1, 2, 3, 4],
             max_elevation: 0.0,
+            ..DynamicBucket::default()
         };
         bucket.add_vertices(vec![0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3, 4);
         bucket.add_indexes(vec![0, 1, 2]);
@@ -332,6 +333,7 @@ fn dynamic_overlay_layer_receives_time_point_and_signals_repaints_through_render
             default: DynamicDefault::Float(1.0),
             attribute: None,
             paint_lays_out: false,
+            resource: None,
         }],
     })
     .unwrap();
@@ -392,6 +394,7 @@ fn dynamic_geometry_source_and_layer_deliver_tiles_build_buckets_and_prepare() {
                 default: DynamicDefault::Float(4.0),
                 attribute: Some("a_radius"),
                 paint_lays_out: false,
+                resource: None,
             }],
         })
         .unwrap()
@@ -445,4 +448,299 @@ fn dynamic_geometry_source_and_layer_deliver_tiles_build_buckets_and_prepare() {
         layer_probe.lock().prepared_metadata_lens.contains(&4),
         "DynamicLayerInstance::prepare must read tile state back"
     );
+}
+
+// -- A plugin layer's draw resources --
+
+#[derive(Default)]
+struct ModelProbe {
+    decoded: Vec<(u32, String)>,
+    /// What each `create_tile_resources` saw of the tile's draw resource 0.
+    tile_resources: Vec<Option<String>>,
+    /// Weak handles recorded when tiles saw their resources, to verify drop timing.
+    weak_handles: Vec<mln_plugin::WeakResource>,
+}
+
+struct ModelPlugin {
+    probe: Arc<Mutex<ModelProbe>>,
+    computed_url: Option<(u32, String)>,
+}
+
+struct ModelInstance {
+    probe: Arc<Mutex<ModelProbe>>,
+}
+
+const MODEL_PROPERTIES: &[mln_plugin::PropertyDesc<'static>] =
+    &[mln_plugin::PropertyDesc::resource("model", "", mln_plugin::ResourceUse::DRAW)];
+
+impl mln_plugin::LayerPlugin for ModelPlugin {
+    type Instance = ModelInstance;
+
+    fn desc(&self) -> mln_plugin::LayerDesc<'_> {
+        mln_plugin::LayerDesc {
+            name: "test:model",
+            input: mln_plugin::LayerInput::GeometryTiles,
+            tile_order: mln_plugin::TileOrder::ById,
+            terrain_mode: mln_plugin::TerrainMode::Flat,
+            is_volume: false,
+            properties: MODEL_PROPERTIES,
+        }
+    }
+
+    fn create_instance(&self, _evaluated: mln_plugin::EvaluatedLayer<'_>) -> mln_plugin::Result<ModelInstance> {
+        Ok(ModelInstance { probe: Arc::clone(&self.probe) })
+    }
+
+    fn decode_resource(
+        &self,
+        cx: &mln_plugin::ResourceDecodeCx<'_>,
+        out: &mut mln_plugin::ResourceBuilder<'_>,
+    ) -> mln_plugin::Result<()> {
+        self.probe.lock().decoded.push((cx.kind(), cx.url().to_owned()));
+        let text = std::str::from_utf8(cx.bytes()).map_err(|_| mln_plugin::Error::invalid_argument("not UTF-8"))?;
+        out.set_metadata(text.as_bytes())?;
+        Ok(())
+    }
+
+    fn build_tile_geometry(
+        &self,
+        cx: &mut mln_plugin::TileBuildCx<'_>,
+        _out: &mut mln_plugin::TileGeometryBuilder<'_>,
+    ) -> mln_plugin::Result<()> {
+        for feature in 0..cx.feature_count() {
+            cx.load_feature(feature)?;
+            if let Some((kind, ref url)) = self.computed_url {
+                cx.request_draw_resource(kind, url)?;
+            } else {
+                cx.eval_draw_resource(0, 0, true)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl mln_plugin::LayerInstance for ModelInstance {
+    type TileResources = ();
+
+    fn evaluate(&mut self, _cx: mln_plugin::EvaluateCx<'_>) -> mln_plugin::Evaluation {
+        mln_plugin::Evaluation::passes(mln_plugin::RenderPasses::TRANSLUCENT)
+    }
+
+    fn create_tile_resources(
+        &mut self,
+        cx: &mut mln_plugin::TileCx<'_>,
+        _previous: Option<&mut ()>,
+    ) -> mln_plugin::Result<Option<()>> {
+        let model = cx.resource(0).map(|resource| {
+            self.probe.lock().weak_handles.push(resource.downgrade());
+            String::from_utf8(resource.metadata().to_vec()).unwrap()
+        });
+        self.probe.lock().tile_resources.push(model);
+        Ok(Some(()))
+    }
+}
+
+/// Draws frames of `style` with `file_source` until the renderer's work
+/// settles, and returns the last frame's mode.
+fn render_until_settled(
+    renderer: &mut TestRenderer,
+    pool: &crate::exec::pool::Pool,
+    style: &Arc<Style>,
+    transform: &Transform,
+    file_source: &Arc<dyn crate::storage::FileSource>,
+) -> crate::render::events::RenderMode {
+    let mut mode = None;
+    for _ in 0..8 {
+        let params = UpdateParameters {
+            fade_duration: Some(Duration::ZERO),
+            file_source: Some(Arc::clone(file_source)),
+            ..update_parameters(Arc::clone(style), transform.view().clone(), MapMode::Continuous)
+        };
+        for event in renderer.frame(&Arc::new(params)) {
+            if let RendererEvent::RenderFrameFinished { mode: frame_mode, .. } = event {
+                mode = Some(frame_mode);
+            }
+        }
+        pool.run_all();
+    }
+    mode.expect("a frame")
+}
+
+#[test]
+fn a_draw_resource_loads_after_its_tile_draws_and_remakes_the_tiles_resources() {
+    use crate::render::events::RenderMode;
+    use crate::storage::stub_file_source::{ResponseType, StubFileSource};
+
+    let probe = Arc::new(Mutex::new(ModelProbe::default()));
+    let style_src = DynamicStyleSourceType::leak(
+        SourceTypeInfo { name: "test:model-src", layer_kind: SourceKind::Geometry, from_json: true },
+        None,
+    )
+    .unwrap();
+    let source_probe = Arc::new(Mutex::new(SourceProbe::default()));
+    let engine_src = DynamicSourceType::leak(style_src, Arc::new(StubSourceHandler { probe: source_probe })).unwrap();
+    let mut builder = RegistryBuilder::new();
+    mln_style::expression::functions::register_builtin_functions(builder.functions_mut()).unwrap();
+    builder.add_dynamic_source_type(engine_src).unwrap();
+    builder.add_layer_plugin(ModelPlugin { probe: Arc::clone(&probe), computed_url: None }).unwrap();
+    let registry = builder.build();
+    let style = Arc::new(
+        Style::from_json(
+            registry.style(),
+            r#"{
+                "version": 8,
+                "sources": { "s": { "type": "test:model-src", "radius": 14 } },
+                "layers": [{
+                    "id": "models",
+                    "type": "test:model",
+                    "source": "s",
+                    "source-layer": "pts",
+                    "layout": { "model": ["concat", "https://example.com/", ["to-string", ["get", "r"]], ".glb"] }
+                }]
+            }"#,
+        )
+        .unwrap(),
+    );
+
+    let stub = Arc::new(StubFileSource::new(ResponseType::Manual));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&requests);
+    stub.set_response(crate::storage::Kind::Plugin, move |resource| {
+        recorded.lock().push(resource.url.clone());
+        let mut response = crate::storage::Response::new();
+        response.data = Some(Arc::new(b"car".to_vec()));
+        Some(response)
+    });
+    let file_source: Arc<dyn crate::storage::FileSource> = Arc::<StubFileSource>::clone(&stub);
+
+    let pool = crate::exec::pool::Pool::local();
+    let mut renderer = TestRenderer::with_registry(Size::new(64, 64), Arc::clone(&registry), &pool);
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
+    transform.resize(Size::new(64, 64)).unwrap();
+    transform.jump_to(&CameraOptions::default());
+
+    // The tile draws while its file loads, and the map hasn't loaded yet.
+    let mode = render_until_settled(&mut renderer, &pool, &style, &transform, &file_source);
+    assert_eq!(probe.lock().tile_resources.first(), Some(&None), "the tile draws before its file arrives");
+    assert_eq!(mode, RenderMode::Partial);
+
+    stub.respond_to_all();
+    let mode = render_until_settled(&mut renderer, &pool, &style, &transform, &file_source);
+    {
+        let recorded = probe.lock();
+        assert_eq!(*requests.lock(), ["https://example.com/14.glb"]);
+        assert_eq!(recorded.decoded, [(0, "https://example.com/14.glb".to_owned())]);
+        assert_eq!(
+            recorded.tile_resources.last(),
+            Some(&Some("car".to_owned())),
+            "the tile's resources are made again"
+        );
+        assert!(recorded.weak_handles.last().unwrap().is_alive(), "tile still holds the resource");
+    }
+    assert_eq!(mode, RenderMode::Full);
+
+    // Clearing the style drops the tile and releases the resource.
+    let empty_style =
+        Arc::new(Style::from_json(registry.style(), r#"{ "version": 8, "sources": {}, "layers": [] }"#).unwrap());
+    render_until_settled(&mut renderer, &pool, &empty_style, &transform, &file_source);
+    assert!(!probe.lock().weak_handles.last().unwrap().is_alive(), "resource drops when no tile holds it");
+}
+
+#[test]
+fn computed_draw_resource_and_literal_match_over_file_url_both_load() {
+    use crate::render::events::RenderMode;
+    use crate::storage::stub_file_source::{ResponseType, StubFileSource};
+
+    // 1. Style-authored `match` over `file://` literals is trusted.
+    let probe_match = Arc::new(Mutex::new(ModelProbe::default()));
+    let style_src = DynamicStyleSourceType::leak(
+        SourceTypeInfo { name: "test:model-src-match", layer_kind: SourceKind::Geometry, from_json: true },
+        None,
+    )
+    .unwrap();
+    let engine_src = DynamicSourceType::leak(
+        style_src,
+        Arc::new(StubSourceHandler { probe: Arc::new(Mutex::new(SourceProbe::default())) }),
+    )
+    .unwrap();
+    let mut builder = RegistryBuilder::new();
+    mln_style::expression::functions::register_builtin_functions(builder.functions_mut()).unwrap();
+    builder.add_dynamic_source_type(engine_src).unwrap();
+    builder.add_layer_plugin(ModelPlugin { probe: Arc::clone(&probe_match), computed_url: None }).unwrap();
+    let registry = builder.build();
+
+    let style = Arc::new(
+        Style::from_json(
+            registry.style(),
+            r#"{
+                "version": 8,
+                "sources": { "s": { "type": "test:model-src-match", "radius": 14 } },
+                "layers": [{
+                    "id": "models",
+                    "type": "test:model",
+                    "source": "s",
+                    "source-layer": "pts",
+                    "layout": {
+                        "model": ["match", ["get", "r"], 14, "file:///models/car.glb", "file:///models/fallback.glb"]
+                    }
+                }]
+            }"#,
+        )
+        .unwrap(),
+    );
+
+    let stub = Arc::new(StubFileSource::new(ResponseType::Synchronous));
+    stub.set_response(crate::storage::Kind::Plugin, |resource| {
+        let mut response = crate::storage::Response::new();
+        response.data = Some(Arc::new(resource.url.as_bytes().to_vec()));
+        Some(response)
+    });
+    let file_source: Arc<dyn crate::storage::FileSource> = Arc::<StubFileSource>::clone(&stub);
+    let pool = crate::exec::pool::Pool::local();
+    let mut renderer = TestRenderer::with_registry(Size::new(64, 64), Arc::clone(&registry), &pool);
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
+    transform.resize(Size::new(64, 64)).unwrap();
+    transform.jump_to(&CameraOptions::default());
+
+    let mode = render_until_settled(&mut renderer, &pool, &style, &transform, &file_source);
+    assert_eq!(mode, RenderMode::Full);
+    assert_eq!(
+        probe_match.lock().tile_resources.last(),
+        Some(&Some("file:///models/car.glb".to_owned())),
+        "style-authored match over file:// literals must be allowed"
+    );
+
+    // 2. Computed URL via `request_draw_resource(kind, url)` with an explicit `kind`.
+    let probe_computed = Arc::new(Mutex::new(ModelProbe::default()));
+    let mut builder2 = RegistryBuilder::new();
+    mln_style::expression::functions::register_builtin_functions(builder2.functions_mut()).unwrap();
+    builder2.add_dynamic_source_type(engine_src).unwrap();
+    builder2
+        .add_layer_plugin(ModelPlugin {
+            probe: Arc::clone(&probe_computed),
+            computed_url: Some((42, "https://example.com/computed.glb".to_owned())),
+        })
+        .unwrap();
+    let registry2 = builder2.build();
+    let style2 = Arc::new(
+        Style::from_json(
+            registry2.style(),
+            r#"{
+                "version": 8,
+                "sources": { "s": { "type": "test:model-src-match", "radius": 14 } },
+                "layers": [{
+                    "id": "models",
+                    "type": "test:model",
+                    "source": "s",
+                    "source-layer": "pts"
+                }]
+            }"#,
+        )
+        .unwrap(),
+    );
+    let mut renderer2 = TestRenderer::with_registry(Size::new(64, 64), Arc::clone(&registry2), &pool);
+    let mode2 = render_until_settled(&mut renderer2, &pool, &style2, &transform, &file_source);
+    assert_eq!(mode2, RenderMode::Full);
+    assert_eq!(probe_computed.lock().decoded, [(42, "https://example.com/computed.glb".to_owned())]);
+    assert_eq!(probe_computed.lock().tile_resources.last(), Some(&Some("https://example.com/computed.glb".to_owned())));
 }

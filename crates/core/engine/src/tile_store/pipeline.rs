@@ -118,7 +118,12 @@ pub(crate) fn outdated_by(result: &JobResult, then: &VecSet<String>, now: &VecSe
     let deps = match result {
         JobResult::Laid(output) => &output.deps,
         JobResult::NeedsDeps(needs) => needs,
-        JobResult::NeedsData | JobResult::Raster(_) | JobResult::Dem(_) | JobResult::Failed(_) => return false,
+        JobResult::NeedsData
+        | JobResult::Raster(_)
+        | JobResult::Dem(_)
+        | JobResult::Failed(_)
+        | JobResult::Resource(_)
+        | JobResult::ResourceNeeds(_) => return false,
     };
     deps.unavailable_images.iter().any(|id| now.contains(id))
         || deps.images.keys().any(|id| then.contains(id) && !now.contains(id))

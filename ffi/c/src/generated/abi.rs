@@ -222,6 +222,10 @@ const _: () = assert!(core::mem::offset_of!(mln_plugin_composite, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_composite {
     const NAME: &'static str = "mln_plugin_composite";
 }
+const _: () = assert!(core::mem::offset_of!(mln_plugin_decoded_image, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_decoded_image {
+    const NAME: &'static str = "mln_plugin_decoded_image";
+}
 const _: () = assert!(core::mem::offset_of!(mln_plugin_draw_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_draw_options {
     const NAME: &'static str = "mln_plugin_draw_options";
@@ -583,6 +587,7 @@ pub const KNOWN_PLUGIN_PROPERTY_FLAGS: mln_plugin_property_flags = MLN_PLUGIN_PR
 pub const KNOWN_PLUGIN_RASTER_DEM_SOURCE_OPTION_FIELDS: mln_plugin_raster_dem_source_option_fields = MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING;
 pub const KNOWN_PLUGIN_RENDER_PASS_FLAGS: mln_plugin_render_pass_flags = MLN_PLUGIN_RENDER_PASS_OPAQUE
     | MLN_PLUGIN_RENDER_PASS_TRANSLUCENT;
+pub const KNOWN_PLUGIN_RESOURCE_USE_FLAGS: mln_plugin_resource_use_flags = MLN_PLUGIN_RESOURCE_USE_DRAW;
 pub const KNOWN_PLUGIN_SOURCE_TYPE_OPTION_FIELDS: mln_plugin_source_type_option_fields = MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM
     | MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM | MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE
     | MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME | MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS
@@ -622,7 +627,8 @@ pub const KNOWN_RESOURCE_KIND_FLAGS: mln_resource_kind_flags = MLN_RESOURCE_KIND
     | MLN_RESOURCE_KIND_FLAG_STYLE | MLN_RESOURCE_KIND_FLAG_SOURCE
     | MLN_RESOURCE_KIND_FLAG_TILE | MLN_RESOURCE_KIND_FLAG_GLYPHS
     | MLN_RESOURCE_KIND_FLAG_SPRITE_IMAGE | MLN_RESOURCE_KIND_FLAG_SPRITE_JSON
-    | MLN_RESOURCE_KIND_FLAG_IMAGE | MLN_RESOURCE_KIND_FLAG_ALL;
+    | MLN_RESOURCE_KIND_FLAG_IMAGE | MLN_RESOURCE_KIND_FLAG_PLUGIN
+    | MLN_RESOURCE_KIND_FLAG_ALL;
 pub const KNOWN_RESOURCE_REQUEST_FIELDS: mln_resource_request_fields = MLN_RESOURCE_REQUEST_RANGE
     | MLN_RESOURCE_REQUEST_PRIOR_MODIFIED | MLN_RESOURCE_REQUEST_PRIOR_EXPIRES;
 pub const KNOWN_RESOURCE_RESPONSE_FIELDS: mln_resource_response_fields = MLN_RESOURCE_RESPONSE_MODIFIED

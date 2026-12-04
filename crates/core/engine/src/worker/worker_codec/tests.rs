@@ -88,7 +88,7 @@ fn style_in(layers: &[Arc<dyn ErasedEvaluatedLayer>], world: WorldMapping) -> Ar
 /// The job id of tile 0/0/0's `generation`.
 fn id(generation: u64) -> JobId {
     let tile = TileKey { source: SourceKey(1), id: OverscaledTileID::new(0, 0, CanonicalTileID::new(0, 0, 0)) };
-    JobId { tile, generation }
+    JobId::Tile { tile, generation }
 }
 
 /// The key of `load` of tile 0/0/0's data.
@@ -177,7 +177,9 @@ fn lay_out(style: &Arc<SourceStyle>, data: &TileData, mut run: impl FnMut(Run) -
             JobResult::Laid(output) => return output,
             JobResult::NeedsDeps(needs) => resolved = answer(&needs),
             JobResult::NeedsData => panic!("the job carried its data"),
-            JobResult::Raster(_) | JobResult::Dem(_) => panic!("a decode's result"),
+            JobResult::Raster(_) | JobResult::Dem(_) | JobResult::Resource(_) | JobResult::ResourceNeeds(_) => {
+                panic!("a decode's result")
+            }
             JobResult::Failed(error) => panic!("{error}"),
         }
     }
@@ -880,4 +882,123 @@ fn malformed_dems_fail() {
         panic!("a well-formed DEM fails");
     };
     assert_eq!((dem.dim, dem.stride), (2, 4));
+}
+
+/// A plugin resource decode job crosses the wire codec with sub-resource
+/// discovery, transferable large buffers, and host-decoded images.
+#[test]
+fn resource_decodes_cross() {
+    use mln_style::error::Error;
+    use mln_style::layer::dynamic::{
+        DynamicDefault, DynamicLayerDesc, DynamicPropertyDesc, DynamicStyleLayerType, ResourceSpec, ResourceUse,
+    };
+    use mln_style::layer::{LayerTypeInfo, PropertyScope, SourceKind};
+
+    use crate::RegistryBuilder;
+    use crate::layer::dynamic::{
+        DynamicLayerConfig, DynamicLayerHandler, DynamicLayerInstance, DynamicLayerType, DynamicLayerValues,
+    };
+    use crate::layer::layer_resource::{ResourceDecodeBuilder, SubResourceBytes};
+
+    struct WireResourceHandler;
+    struct EmptyInstance;
+    impl DynamicLayerInstance for EmptyInstance {}
+    impl DynamicLayerHandler for WireResourceHandler {
+        fn create_instance(&self, _values: &DynamicLayerValues) -> Box<dyn DynamicLayerInstance> {
+            Box::new(EmptyInstance)
+        }
+
+        fn decode_resource(
+            &self,
+            kind: u32,
+            url: &str,
+            bytes: &[u8],
+            sub_resources: &[SubResourceBytes],
+            out: &mut ResourceDecodeBuilder,
+        ) -> Result<(), Error> {
+            if bytes == b"need-bin" && sub_resources.is_empty() {
+                out.need_resource("mesh.bin");
+                return Ok(());
+            }
+            out.set_layout(&[kind as u8]);
+            out.set_metadata(url.as_bytes());
+            let mut large_buf = vec![0xAB; 8192];
+            if let Some(sub) = sub_resources.first() {
+                large_buf[..sub.bytes.len()].copy_from_slice(&sub.bytes);
+            }
+            out.add_buffer(&large_buf);
+            let encoded_png = png(16, 16);
+            out.add_encoded_image(&encoded_png, true);
+            out.add_encoded_image(&encoded_png, false);
+            Ok(())
+        }
+    }
+
+    let style = DynamicStyleLayerType::leak(DynamicLayerDesc {
+        info: LayerTypeInfo { name: "test:wire-resource", source: SourceKind::Geometry, from_json: true },
+        properties: vec![DynamicPropertyDesc {
+            name: "model",
+            scope: PropertyScope::Layout,
+            data_driven: true,
+            default: DynamicDefault::String(""),
+            attribute: None,
+            paint_lays_out: false,
+            resource: Some(ResourceSpec { usage: ResourceUse::DRAW, kind: 7 }),
+        }],
+    })
+    .unwrap();
+    let layer_type = DynamicLayerType::leak(DynamicLayerConfig::new(style), Arc::new(WireResourceHandler));
+    let mut builder = RegistryBuilder::new();
+    builder.add_dynamic_layer_type(layer_type).unwrap();
+    let registry = builder.build();
+
+    let mut codec = ThroughCodec::of(&registry);
+    // Round 1: needs sub-resource.
+    let run1 = Run {
+        id: JobId::Resource(1),
+        job: Job::Resource {
+            layer_type,
+            kind: 7,
+            url: "https://example.com/a.gltf".to_owned(),
+            bytes: Arc::new(b"need-bin".to_vec()),
+            sub_resources: Vec::new(),
+        },
+        superseded: Arc::default(),
+    };
+    let JobResult::ResourceNeeds(needs) = codec.run(&run1) else {
+        panic!("expected ResourceNeeds");
+    };
+    assert_eq!(needs, ["mesh.bin"]);
+
+    // Round 2: with sub-resource attached, decodes buffer + premul & straight images.
+    let run2 = Run {
+        id: JobId::Resource(2),
+        job: Job::Resource {
+            layer_type,
+            kind: 7,
+            url: "https://example.com/a.gltf".to_owned(),
+            bytes: Arc::new(b"need-bin".to_vec()),
+            sub_resources: vec![SubResourceBytes {
+                request: "mesh.bin".to_owned(),
+                url: "https://example.com/mesh.bin".to_owned(),
+                bytes: Arc::new(b"GEOM".to_vec()),
+            }],
+        },
+        superseded: Arc::default(),
+    };
+    let request = codec.map.encode_run(&run2).unwrap();
+    let reply = codec.reply(&request);
+    assert!(!reply.payloads.is_empty(), "large buffer / images travel as transferable payloads");
+    let (reply_id, JobResult::Resource(decoded)) = codec.decode(reply) else {
+        panic!("expected Resource");
+    };
+    assert_eq!(reply_id, JobId::Resource(2));
+    assert_eq!(decoded.layout, [7]);
+    assert_eq!(decoded.metadata, b"https://example.com/a.gltf");
+    assert_eq!(decoded.buffers.len(), 1);
+    assert_eq!(decoded.buffers[0].bytes.len(), 8192);
+    assert_eq!(&decoded.buffers[0].bytes[..4], b"GEOM");
+    assert_eq!(decoded.images.len(), 2);
+    assert_eq!((decoded.images[0].width, decoded.images[0].height, decoded.images[0].premultiplied), (16, 16, true));
+    assert_eq!((decoded.images[1].width, decoded.images[1].height, decoded.images[1].premultiplied), (16, 16, false));
 }

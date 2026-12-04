@@ -22,9 +22,11 @@ use crate::draw::identity::SimpleIdentity;
 use crate::draw::tile_render_data::TileAtlasTextures;
 use crate::exec::pool::TaskGroup;
 use crate::image::image_store::ImageType;
-use crate::layer::bucket::{ErasedBucket, LayerFeatureStates};
+use crate::layer::bucket::{ErasedBucket, LayerFeatureStates, dynamic_bucket, dynamic_bucket_mut};
 use crate::layer::bucket_geometry::BucketGeometry;
+use crate::layer::dynamic::{DynamicEvaluatedLayer, DynamicLayerType};
 use crate::layer::layer_drawing::{BucketChanges, ChangedBuckets};
+use crate::layer::layer_resource::{DrawResourceRef, HeldResources};
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::render_layer::ErasedLayerBucket;
 use crate::layer::tile_layout::{Dependencies, Resolved};
@@ -89,6 +91,28 @@ impl LayoutBuckets {
         if used {
             self.buckets.push(bucket);
         }
+    }
+
+    /// Gives each dynamic bucket the resources of its draw resources, which
+    /// `hold` makes for the bucket's layer type.
+    pub(crate) fn hold_resources(
+        &mut self,
+        mut hold: impl FnMut(&'static DynamicLayerType, &[DrawResourceRef]) -> HeldResources,
+    ) {
+        for laid in &self.laid {
+            let Some(bucket) = dynamic_bucket_mut(&mut *self.buckets[laid.bucket]) else { continue };
+            if bucket.draw_resources.is_empty() || !bucket.held.is_empty() {
+                continue;
+            }
+            let Some(layer) = DynamicEvaluatedLayer::recover_ref(&*laid.layer) else { continue };
+            bucket.held = hold(layer.dynamic_type(), &bucket.draw_resources);
+        }
+    }
+
+    /// Whether every file that the dynamic buckets draw with has loaded or
+    /// failed.
+    pub(crate) fn resources_settled(&self) -> bool {
+        self.buckets.iter().filter_map(|bucket| dynamic_bucket(&**bucket)).all(|bucket| bucket.held.are_settled())
     }
 
     /// Frees the room for the values of layers that weren't laid out.
@@ -566,7 +590,9 @@ impl Contents {
     pub(crate) fn stamp(&self, place: ViewPlace) -> Option<(SimpleIdentity, [u64; 2])> {
         match (self, place) {
             (Contents::Geometry(contents), ViewPlace::Laid(index)) => {
-                Some((contents.result.layer_render_data.laid(index)?.bucket.id(), [0, 0]))
+                let bucket = contents.result.layer_render_data.laid(index)?.bucket;
+                let resources = dynamic_bucket(bucket).map_or(0, |bucket| bucket.held.revision());
+                Some((bucket.id(), [resources, 0]))
             }
             (Contents::Raster(raster), ViewPlace::Own) => Some(raster.stamp()),
             (Contents::Dem(dem), ViewPlace::Own) => Some(dem.stamp()),

@@ -229,7 +229,12 @@ impl Jobs {
         match result {
             JobResult::NeedsDeps(_) => self.stats.needs_deps += 1,
             JobResult::NeedsData => self.stats.needs_data += 1,
-            JobResult::Laid(_) | JobResult::Raster(_) | JobResult::Dem(_) | JobResult::Failed(_) => {}
+            JobResult::Laid(_)
+            | JobResult::Raster(_)
+            | JobResult::Dem(_)
+            | JobResult::Resource(_)
+            | JobResult::ResourceNeeds(_)
+            | JobResult::Failed(_) => {}
         }
         Some(result)
     }

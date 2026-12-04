@@ -316,7 +316,10 @@ impl<'a> TileMut<'a> {
     }
 
     pub(crate) fn apply_reply(&mut self, lane: Lane, id: JobId, body: ReplyBody) {
-        if id.generation != self.tile.pipeline.generation() {
+        let JobId::Tile { generation, .. } = id else {
+            return;
+        };
+        if generation != self.tile.pipeline.generation() {
             // The work goes on with the current generation.
             match &mut self.tile.pipeline {
                 Pipeline::Layout(layout) => layout.work = LayoutWork::Outdated,
@@ -364,6 +367,7 @@ impl<'a> TileMut<'a> {
     /// Shows `contents`, with the source's feature state applied.
     fn install(&mut self, contents: Option<Contents>) {
         let shown = contents.map(|mut contents| {
+            self.store.hold_resources(&mut contents);
             let mut version = 0;
             if let Some(geometry) = contents.geometry_mut() {
                 // New buckets, which no draws copied yet.
@@ -478,7 +482,7 @@ impl<'a> TileMut<'a> {
                     params: LayoutParams { first_load: shown.is_none_or(|shown| shown.world_copy), ..layout.params },
                     resolved: Arc::clone(&answer.resolved),
                 });
-                let id = JobId { tile, generation: layout.generation };
+                let id = JobId::Tile { tile, generation: layout.generation };
                 layout.work = LayoutWork::Running(Running { job: in_flight(id, lane), known, answer, images });
                 (lane, id, job)
             }
@@ -493,7 +497,7 @@ impl<'a> TileMut<'a> {
                     Some(encoding) => Job::Dem { data, encoding },
                     None => Job::Raster { data },
                 };
-                let id = JobId { tile, generation: decode.generation };
+                let id = JobId::Tile { tile, generation: decode.generation };
                 decode.work = DecodeWork::Running { job: in_flight(id, lane), image: Some(image) };
                 (lane, id, job)
             }
@@ -503,7 +507,10 @@ impl<'a> TileMut<'a> {
 
     /// Applies `result`, the reply to job `id` of the current generation.
     fn apply_result(&mut self, id: JobId, result: JobResult) {
-        debug_assert_eq!(id.generation, self.tile.pipeline.generation(), "a reply of the current generation");
+        let JobId::Tile { generation, .. } = id else {
+            return;
+        };
+        debug_assert_eq!(generation, self.tile.pipeline.generation(), "a reply of the current generation");
         let layout = match &mut self.tile.pipeline {
             Pipeline::Layout(layout) => layout,
             Pipeline::Decode(decode) => {
@@ -516,7 +523,11 @@ impl<'a> TileMut<'a> {
                         self.install(Some(Contents::Dem(DemContents::new(dem))));
                     }
                     JobResult::Failed(error) => self.fail_work(error),
-                    JobResult::Laid(_) | JobResult::NeedsDeps(_) | JobResult::NeedsData => {
+                    JobResult::Laid(_)
+                    | JobResult::NeedsDeps(_)
+                    | JobResult::NeedsData
+                    | JobResult::Resource(_)
+                    | JobResult::ResourceNeeds(_) => {
                         self.fail_work(Error::failed("a raster tile's decode answered as a layout"));
                     }
                 };
@@ -577,7 +588,7 @@ impl<'a> TileMut<'a> {
                 layout.work = LayoutWork::Current;
                 tracing::error!(
                     target: log_target::GENERAL,
-                    tile = %job.id.tile.id,
+                    tile = %self.tile.id,
                     "A tile asked again for the dependencies it was given"
                 );
                 self.fail_work(Error::failed("a layout asked again for the dependencies it was given"));
@@ -586,7 +597,7 @@ impl<'a> TileMut<'a> {
                 layout.work = LayoutWork::Current;
                 self.fail_work(error);
             }
-            JobResult::Raster(_) | JobResult::Dem(_) => {
+            JobResult::Raster(_) | JobResult::Dem(_) | JobResult::Resource(_) | JobResult::ResourceNeeds(_) => {
                 layout.work = LayoutWork::Current;
                 self.fail_work(Error::failed("a geometry tile's layout answered as a decode"));
             }

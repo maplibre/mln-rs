@@ -124,7 +124,7 @@ fn run(layers: &[Arc<dyn ErasedEvaluatedLayer>], available: &[&str], resolved: R
         params: params(),
         resolved: Arc::new(resolved),
     };
-    let run = Run { id: JobId { tile, generation: 1 }, job: Job::Layout(job), superseded: Arc::default() };
+    let run = Run { id: JobId::Tile { tile, generation: 1 }, job: Job::Layout(job), superseded: Arc::default() };
     InlineWorkers::run(run).result
 }
 

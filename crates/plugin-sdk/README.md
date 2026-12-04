@@ -11,6 +11,13 @@ A plugin crate written against `mln_plugin` has zero dependencies on
   `add_source_plugin`, `add_expression_plugin`) on native and Wasm targets, or
 - over the MapLibre Native C Plugin ABI via `mln_plugin_c::RegistryBuilder`.
 
+A layer plugin loads files, such as 3D models, through the map's file source by
+declaring a resource property (`PropertyDesc::resource`) or requesting computed
+URLs (`TileBuildCx::request_draw_resource`): the engine loads each URL once,
+decodes it once on a worker (worker thread natively, Web Worker in the browser)
+with `LayerPlugin::decode_resource`, and hands the decoded buffers and images to
+every tile that draws with it.
+
 On Wasm (`wasm32-unknown-unknown`), compiled Rust plugins link into the app's
 `.wasm` module through `mln_engine::RegistryBuilder` (or static-linked
 `mln_plugin_c`); separately compiled `.wasm` plugin modules require an external

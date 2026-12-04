@@ -47,6 +47,7 @@ use crate::layer::bucket::{Bucket, ErasedBucket, FeatureStates, Stored, Upload};
 use crate::layer::bucket_geometry::{BucketGeometry, GeometryVec};
 use crate::layer::bucket_parameters::BucketParameters;
 use crate::layer::layer_drawing::{BucketChanges, ChangedBuckets, MadeFrom, TileMap};
+use crate::layer::layer_resource::{DrawResourceRef, HeldResources, ResourceDecodeBuilder, SubResourceBytes};
 use crate::layer::layer_type::{ErasedEvaluatedLayer, ErasedLayerType, ErasedLayout};
 use crate::layer::layout::{LayoutParameters, source_layer};
 use crate::layer::paint_property_binder::{
@@ -292,6 +293,13 @@ pub struct DynamicBucket {
     /// Opaque plugin-defined per-bucket payload (e.g., ground center points).
     pub metadata: Vec<u8>,
     pub max_elevation: f32,
+    /// The files the bucket's features draw with, each once
+    /// ([`add_draw_resource`](Self::add_draw_resource)).
+    pub draw_resources: Vec<DrawResourceRef>,
+    /// The resources of `draw_resources`, at the same indexes, once the
+    /// bucket's tile is on the render thread.
+    #[wire(skip)]
+    pub held: HeldResources,
 }
 
 impl DynamicBucket {
@@ -307,6 +315,27 @@ impl DynamicBucket {
         let index = self.indexes.len();
         self.indexes.push(GeometryVec::new(indexes));
         index
+    }
+
+    /// Adds `(kind, url)` to the bucket's draw resources, unless it has it
+    /// already, and returns its index there. A URL that both the style and
+    /// the tile's data name counts as the tile data's.
+    pub fn add_draw_resource(&mut self, kind: u32, url: &str, from_tile_data: bool) -> usize {
+        if let Some(index) =
+            self.draw_resources.iter().position(|resource| resource.kind == kind && resource.url == url)
+        {
+            self.draw_resources[index].from_tile_data |= from_tile_data;
+            return index;
+        }
+        self.draw_resources.push(DrawResourceRef { kind, url: url.to_owned(), from_tile_data });
+        self.draw_resources.len() - 1
+    }
+
+    /// Whether the bucket has something to draw: geometry, plugin metadata
+    /// or a file.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.vertices.is_empty() && self.metadata.is_empty() && self.draw_resources.is_empty()
     }
 }
 
@@ -504,7 +533,7 @@ impl DynamicTileData<'_> {
     pub(crate) fn made_from(&self) -> Option<MadeFrom> {
         match *self {
             Self::None => None,
-            Self::Geometry { bucket_id, .. } => Some((bucket_id, [0, 0])),
+            Self::Geometry { bucket, bucket_id, .. } => Some((bucket_id, [bucket.held.revision(), 0])),
             Self::Raster(RasterTile::Tile(r)) => Some(r.stamp()),
             Self::Raster(RasterTile::Image(i)) => Some(i.stamp()),
             Self::Dem(d) => Some(d.stamp()),
@@ -797,6 +826,21 @@ pub trait DynamicLayerHandler: Send + Sync + 'static {
         Duration::ZERO
     }
 
+    /// Decodes `bytes`, the file at `url` (with plugin-defined format tag
+    /// `kind` and any fetched `sub_resources`), into wire-native layout and
+    /// draw data in `out`. Runs once per `(layer_type, kind, url)` on a
+    /// worker (worker thread natively, Web Worker in the browser).
+    fn decode_resource(
+        &self,
+        _kind: u32,
+        _url: &str,
+        _bytes: &[u8],
+        _sub_resources: &[SubResourceBytes],
+        _out: &mut ResourceDecodeBuilder,
+    ) -> Result<(), Error> {
+        Err(Error::failed("the layer type decodes no resources"))
+    }
+
     fn build_bucket(&self, _cx: &mut DynamicBuildCx<'_>) -> Result<Option<DynamicBucket>, Error> {
         Ok(None)
     }
@@ -861,6 +905,10 @@ pub struct DynamicLayerType {
 }
 
 impl DynamicLayerType {
+    pub(crate) fn handler(&self) -> &dyn DynamicLayerHandler {
+        &*self.handler
+    }
+
     /// Leaks a process-lifetime [`DynamicLayerType`] from `config` and `handler`.
     #[must_use]
     pub fn leak(config: DynamicLayerConfig, handler: Arc<dyn DynamicLayerHandler>) -> &'static Self {
@@ -1145,6 +1193,10 @@ impl ErasedLayerType for DynamicLayerType {
             return r.fail("a bucket of a dynamic layer type without geometry");
         }
         Some(Box::new(Stored::new(DynamicBucket::read(r)?)))
+    }
+
+    fn dynamic(&self) -> Option<&'static DynamicLayerType> {
+        self.static_ref()
     }
 }
 
@@ -1611,6 +1663,7 @@ mod tests {
                         default: DynamicDefault::Float(5.0),
                         attribute: Some("a_radius"),
                         paint_lays_out: false,
+                        resource: None,
                     },
                     DynamicPropertyDesc {
                         name: "tint",
@@ -1619,6 +1672,7 @@ mod tests {
                         default: DynamicDefault::Color(Color::white()),
                         attribute: Some("a_tint"),
                         paint_lays_out: false,
+                        resource: None,
                     },
                     DynamicPropertyDesc {
                         name: "opacity",
@@ -1627,6 +1681,7 @@ mod tests {
                         default: DynamicDefault::Float(1.0),
                         attribute: None,
                         paint_lays_out: false,
+                        resource: None,
                     },
                 ],
             })
@@ -1705,9 +1760,11 @@ mod tests {
             ranges: vec![DrawRange::indexes(0)],
             metadata: vec![9, 8, 7],
             max_elevation: 1.5,
+            ..DynamicBucket::default()
         };
         bucket.add_vertices(vec![0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3, 4);
         bucket.add_indexes(vec![0, 1, 2]);
+        bucket.add_draw_resource(0, "https://example.com/car.glb", true);
         let mut w = Writer::new();
         bucket.write(&mut w);
         let bytes = w.finish().unwrap();
@@ -1718,6 +1775,10 @@ mod tests {
         assert_eq!(decoded.vertices[0].vertex_count, 3);
         assert_eq!(decoded.metadata, vec![9, 8, 7]);
         assert_eq!(decoded.max_elevation, 1.5);
+        assert_eq!(
+            decoded.draw_resources,
+            [DrawResourceRef { kind: 0, url: "https://example.com/car.glb".to_owned(), from_tile_data: true }]
+        );
         assert_eq!(decoded.binders.get("b").unwrap().statistics_max_f32(0), Some(20.0));
 
         // paint() emits attribute buffer for data-driven `radius` and marks constant `tint` as uniform.
@@ -1761,6 +1822,7 @@ mod tests {
                 default: DynamicDefault::Float(1.0),
                 data_driven: false,
                 paint_lays_out: false,
+                resource: None,
                 attribute: None,
             }],
         })

@@ -3056,6 +3056,7 @@ dependencies = [
  "mln-rs-plugin",
  "mln-rs-render-test",
  "mln-rs-style",
+ "parking_lot",
  "serde_json",
  "tempfile",
 ]

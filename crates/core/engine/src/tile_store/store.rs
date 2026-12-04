@@ -34,13 +34,14 @@ use crate::source::source_state::SourceFeatureState;
 use crate::storage::FileSource;
 use crate::text::glyph_store::GlyphStore;
 use crate::tile::OverscaledTileID;
-use crate::tile_store::contents::{Answer, TileAtlases};
+use crate::tile_store::contents::{Answer, Contents, TileAtlases};
 use crate::tile_store::inbox::{Inbox, InboxSender, TileEvent, Waker};
+use crate::tile_store::layer_resources::{LayerResourceStore, LoadCx};
 use crate::tile_store::loading::Load;
 use crate::tile_store::pipeline::{Pipeline, Resume, Waiting};
 use crate::tile_store::source_tiles::{Slot, SourceTiles};
 use crate::tile_store::tile::{Tile, TileLoadOrder, TileOperation};
-use crate::worker::job::{SourceKey, TileKey};
+use crate::worker::job::{JobId, SourceKey, TileKey};
 use crate::worker::tile_workers::{Jobs, TileWorkers};
 
 #[derive(Debug)]
@@ -66,12 +67,14 @@ pub(crate) struct StoreContext {
     pub(crate) glyphs: GlyphStore,
     pub(crate) images: ImageStore,
     pub(crate) atlas: DynamicTextureAtlas,
+    pub(crate) layer_resources: LayerResourceStore,
     /// The renderer's workers, which free what tiles let go of.
     pub(crate) pool: TaskGroup,
-    /// Where glyphs load from.
+    /// Where glyphs and layer resources load from.
     pub(crate) file_source: Option<Arc<dyn FileSource>>,
     events: Vec<StoreEvent>,
-    /// What the glyph and image stores reported, in the order they did.
+    /// What the glyph, image and layer resource stores reported, in the
+    /// order they did.
     resource_events: Vec<RendererEvent>,
 }
 
@@ -88,11 +91,25 @@ impl StoreContext {
         self.events.push(StoreEvent::Action { op, tile, source: source.to_owned() });
     }
 
-    /// Takes what the glyph and image stores reported, after a call to one
-    /// of them, so that their events keep the order they happened in.
+    /// Takes what the glyph, image and layer resource stores reported,
+    /// after a call to one of them, so that their events keep the order they
+    /// happened in.
     fn collect_resource_events(&mut self) {
         self.resource_events.extend(self.glyphs.take_events());
         self.resource_events.extend(self.images.take_events());
+        self.resource_events.extend(self.layer_resources.take_events());
+    }
+
+    /// The resources of the draw resources of the dynamic buckets in
+    /// `contents`, which a tile is about to show.
+    pub(crate) fn hold_resources(&mut self, contents: &mut Contents) {
+        let Some(geometry) = contents.geometry_mut() else { return };
+        let cx = LoadCx { file_source: self.file_source.as_ref(), inbox: &self.inbox };
+        geometry
+            .result
+            .layer_render_data
+            .hold_resources(|layer_type, urls| self.layer_resources.hold(layer_type, urls, &cx));
+        self.collect_resource_events();
     }
 
     /// The resume of `waiting`'s job, once the stores have all it needs or
@@ -240,6 +257,7 @@ impl TileStore {
             glyphs,
             images,
             atlas: DynamicTextureAtlas::new(),
+            layer_resources: LayerResourceStore::default(),
             pool,
             file_source: None,
             events: Vec::new(),
@@ -276,6 +294,7 @@ impl TileStore {
     /// Runs the tiles' jobs in `workers`, where those in flight run again.
     pub(crate) fn set_workers(&mut self, workers: Box<dyn TileWorkers>) {
         self.ctx.jobs.set_workers(workers, &self.ctx.inbox);
+        self.ctx.layer_resources.workers_replaced();
         for source in self.sources.values_mut() {
             source.update_each(
                 &mut self.ctx,
@@ -357,6 +376,7 @@ impl TileStore {
         while let Some(event) = self.inbox.next() {
             self.take(event);
         }
+        self.ctx.layer_resources.sweep();
         self.glyphs_recovered();
     }
 
@@ -387,16 +407,33 @@ impl TileStore {
                     drop_on_workers(&self.ctx.pool, body);
                     return;
                 }
-                let running = |tile: &Tile| tile.pipeline.in_flight().is_some_and(|job| job.id == id);
-                match find(&mut self.sources, id.tile, running) {
-                    Some((source, tile)) => {
-                        source.update(&tile, &mut self.ctx, |tile| tile.apply_reply(lane, id, body));
+                match id {
+                    JobId::Tile { tile, .. } => {
+                        let running = |tile: &Tile| tile.pipeline.in_flight().is_some_and(|job| job.id == id);
+                        match find(&mut self.sources, tile, running) {
+                            Some((source, tile)) => {
+                                source.update(&tile, &mut self.ctx, |tile| tile.apply_reply(lane, id, body));
+                            }
+                            None => drop_on_workers(&self.ctx.pool, body),
+                        }
                     }
-                    None => drop_on_workers(&self.ctx.pool, body),
+                    JobId::Resource(job_id) => {
+                        let Some(result) = self.ctx.jobs.decode(lane, body) else {
+                            return;
+                        };
+                        let StoreContext { layer_resources, file_source, inbox, .. } = &mut self.ctx;
+                        let cx = LoadCx { file_source: file_source.as_ref(), inbox };
+                        let settled = layer_resources.take_decoded(job_id, result, &cx);
+                        self.ctx.collect_resource_events();
+                        if settled {
+                            self.ctx.changed();
+                        }
+                    }
                 }
             }
             TileEvent::LaneLost(lane) => {
                 self.ctx.jobs.lost(lane);
+                self.ctx.layer_resources.lane_lost(lane);
                 for source in self.sources.values_mut() {
                     let holds = |slot: &Slot| slot.tile.pipeline.lane() == Some(lane);
                     source.update_each(&mut self.ctx, holds, |tile| tile.lane_lost(lane));
@@ -415,12 +452,21 @@ impl TileStore {
                 self.ctx.glyphs.take_device_fonts(&font_stack, faces);
                 self.ctx.collect_resource_events();
             }
+            TileEvent::LayerResource { url, id, result } => {
+                let settled = self.ctx.layer_resources.take_response(&url, id, result);
+                self.ctx.collect_resource_events();
+                if settled {
+                    self.ctx.changed();
+                }
+            }
         }
     }
 
     /// Moves the tiles' work on, the view's first. Returns whether a tile of
     /// a synchronous source laid out.
     pub(crate) fn drive(&mut self) -> bool {
+        let StoreContext { layer_resources, jobs, inbox, .. } = &mut self.ctx;
+        layer_resources.drive(jobs, inbox);
         let mut tiles: Vec<(TileLoadOrder, usize, OverscaledTileID)> = Vec::new();
         for (index, key) in self.order.iter().enumerate() {
             if let Some(source) = self.sources.get(key) {
