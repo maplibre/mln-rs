@@ -7,32 +7,36 @@ use core::ptr::from_ref;
 use std::sync::Arc;
 
 use mln_ffi_runtime::api::runtime::{
-    self, CacheView, HeaderRules, HeaderSource, HeaderSourcing, Region, RegionBatch,
-    Registry, RequestCallback, RequestFilter, RequestHandler, RequestHeader,
-    RequestQuestion, RequestQuestioner, RequestRules, Runtime, RuntimeEvent,
-    RuntimeEventCallback, RuntimeEventHandler, RuntimeInfo, RuntimeOptions, WatchOptions,
-    ZoomLevels,
+    self, CacheView, HeaderRules, HeaderSource, HeaderSourcing, PrefetchOptions,
+    PriorityPicker, PriorityPicking, Region, RegionBatch, Registry, RequestCallback,
+    RequestFilter, RequestHandler, RequestHeader, RequestQuestion, RequestQuestioner,
+    RequestRules, Runtime, RuntimeEvent, RuntimeEventCallback, RuntimeEventHandler,
+    RuntimeInfo, RuntimeOptions, WatchOptions, ZoomLevels,
 };
 
 use crate::abi::{self, Fields};
 use crate::buffer::{self, LentText};
-use crate::callback::{Answer, Registration, Wakes};
+use crate::callback::{Answer, Held, Registration};
 use crate::completion::{self, Lending, PendingCompletion, Plain};
 use crate::error::Error;
 use crate::export::catch_and_log;
 use crate::generated::types::{
-    MLN_MAX_ZOOM_LEVELS, MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE, MLN_STATUS_OK,
-    MLN_WATCH_OPTION_INTERVAL, mln_buffer_view, mln_cache_database_operation,
-    mln_cache_view, mln_completion, mln_diagnostic, mln_header_source_response,
-    mln_header_sourcing, mln_region, mln_region_batch, mln_region_list, mln_registry,
-    mln_request_handler, mln_request_header, mln_request_question,
-    mln_request_questioner, mln_runtime, mln_runtime_event, mln_runtime_event_handler,
-    mln_runtime_event_list, mln_runtime_info, mln_runtime_option_fields,
-    mln_runtime_options, mln_status, mln_watch_option_fields, mln_watch_options,
-    mln_zoom_levels,
+    MLN_MAX_ZOOM_LEVELS, MLN_PREFETCH_OPTION_LIMIT,
+    MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE, MLN_STATUS_OK, MLN_WATCH_OPTION_INTERVAL,
+    mln_buffer_view, mln_cache_database_operation, mln_cache_view, mln_completion,
+    mln_diagnostic, mln_header_source_response, mln_header_sourcing,
+    mln_prefetch_option_fields, mln_prefetch_options, mln_priority_picking, mln_region,
+    mln_region_batch, mln_region_list, mln_registry, mln_request_handler,
+    mln_request_header, mln_request_question, mln_request_questioner, mln_runtime,
+    mln_runtime_event, mln_runtime_event_handler, mln_runtime_event_list,
+    mln_runtime_info, mln_runtime_option_fields, mln_runtime_options, mln_status,
+    mln_watch_option_fields, mln_watch_options, mln_zoom_levels,
 };
 use crate::handles;
 use crate::lend::{self, LentList, Memory};
+
+/// The bits of `mln_prefetch_option_fields` that name a field.
+const KNOWN_PREFETCH_OPTION_FIELDS: mln_prefetch_option_fields = MLN_PREFETCH_OPTION_LIMIT;
 
 /// The bits of `mln_runtime_option_fields` that name a field.
 const KNOWN_RUNTIME_OPTION_FIELDS: mln_runtime_option_fields = MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE;
@@ -369,6 +373,58 @@ unsafe fn read_runtime_event_handler(
     Ok((handler, registration))
 }
 
+/// A host's `mln_priority_picker`, with its user data.
+struct CPriorityPicker {
+    callback: unsafe extern "C" fn(*mut c_void, mln_buffer_view, *mut u32) -> mln_status,
+    registration: Arc<Registration>,
+}
+
+impl PriorityPicker for CPriorityPicker {
+    fn priority(&self, url: &str) -> u32 {
+        let registration = &self.registration;
+        let callback = self.callback;
+        let url = LentText::new(url);
+        let mut result = 0;
+        let status = registration
+            .call(|user_data| {
+                // SAFETY: the host's callback, with its user data, and arguments that live until it
+                // returns.
+                unsafe { callback(user_data.get(), url.view(), &raw mut result) }
+            });
+        // A call that fails, or that doesn't run once the process is exiting, has the default
+        // answer.
+        if status != Some(MLN_STATUS_OK) {
+            return 0;
+        }
+        result
+    }
+}
+
+/// Reads a caller's `mln_priority_picking`, and the registration of its user data, which stays the
+/// caller's until the call that takes it accepts it.
+///
+/// # Safety
+///
+/// `picking` is null or points to a readable `mln_priority_picking` of the size it declares.
+unsafe fn read_priority_picking(
+    picking: *const mln_priority_picking,
+) -> Result<(PriorityPicking, Arc<Registration>), Error> {
+    // SAFETY: the caller's contract.
+    let picking = unsafe { abi::read_sized(picking) }?;
+    let Some(callback) = picking.callback else {
+        return Err(Error::invalid_argument("priority picking requires a callback"));
+    };
+    let registration = Arc::new(
+        Registration::new(picking.user_data, picking.release_user_data, handles::NULL)?,
+    );
+    let callback = Box::new(CPriorityPicker {
+        callback,
+        registration: Arc::clone(&registration),
+    });
+    let picking = PriorityPicking { callback };
+    Ok((picking, registration))
+}
+
 /// Reads a caller's `mln_runtime_options`, where null means the defaults.
 ///
 /// # Safety
@@ -452,8 +508,50 @@ unsafe fn read_runtime_options(
     })
 }
 
-/// Reads a caller's `mln_watch_options`, where null means the defaults, and the wakes it holds,
-/// whose user data stays the caller's until the call that takes them accepts them.
+/// Reads a caller's `mln_prefetch_options`, where null means the defaults, and the user data of the
+/// wakes and registrations it holds, which stays the caller's until the call that takes them
+/// accepts it.
+///
+/// # Safety
+///
+/// `options` is null or points to a readable `mln_prefetch_options` of the size it declares, whose
+/// members are valid for the header's use of them.
+unsafe fn read_prefetch_options(
+    options: *const mln_prefetch_options,
+) -> Result<(PrefetchOptions, Held), Error> {
+    let mut held = Held::default();
+    if options.is_null() {
+        return Ok((PrefetchOptions::default(), held));
+    }
+    // SAFETY: the caller's contract.
+    let copy = unsafe { abi::read_sized_uninit(options) }?;
+    let options = copy.as_ptr();
+    // SAFETY: the caller's contract: `fields` is initialized.
+    let fields = Fields::new(
+        unsafe { (*options).fields },
+        KNOWN_PREFETCH_OPTION_FIELDS,
+        "mln_prefetch_options.fields",
+    )?;
+    // SAFETY: the caller's contract: a member without a bit is initialized.
+    let picker = unsafe { (*options).picker };
+    let picker = if picker.is_null() {
+        None
+    } else {
+        // SAFETY: the caller's contract: a registration that isn't null is valid.
+        let (picker, registration) = unsafe { read_priority_picking(picker) }?;
+        held.registration(registration);
+        Some(picker)
+    };
+    // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
+    let limit = unsafe {
+        fields.read(MLN_PREFETCH_OPTION_LIMIT, &raw const (*options).limit)
+    };
+    Ok((PrefetchOptions { picker, limit }, held))
+}
+
+/// Reads a caller's `mln_watch_options`, where null means the defaults, and the user data of the
+/// wakes and registrations it holds, which stays the caller's until the call that takes them
+/// accepts it.
 ///
 /// # Safety
 ///
@@ -461,10 +559,10 @@ unsafe fn read_runtime_options(
 /// members are valid for the header's use of them.
 unsafe fn read_watch_options(
     options: *const mln_watch_options,
-) -> Result<(WatchOptions, Wakes), Error> {
-    let mut wakes = Wakes::default();
+) -> Result<(WatchOptions, Held), Error> {
+    let mut held = Held::default();
     if options.is_null() {
-        return Ok((WatchOptions::default(), wakes));
+        return Ok((WatchOptions::default(), held));
     }
     // SAFETY: the caller's contract.
     let copy = unsafe { abi::read_sized_uninit(options) }?;
@@ -477,12 +575,12 @@ unsafe fn read_watch_options(
     )?;
     // SAFETY: the caller's contract: a member without a bit is initialized.
     let wake = unsafe { (*options).wake };
-    let wake = wakes.take(wake)?;
+    let wake = held.wake(wake)?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
     let interval = unsafe {
         fields.read(MLN_WATCH_OPTION_INTERVAL, &raw const (*options).interval)
     };
-    Ok((WatchOptions { wake, interval }, wakes))
+    Ok((WatchOptions { wake, interval }, held))
 }
 
 /// Decodes a caller's `mln_request_header`.
@@ -949,6 +1047,34 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_header_source(
     })
 }
 
+/// Prefetches tiles as `mln_prefetch_options` say.
+///
+/// # Safety
+///
+/// `options` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_prefetch(
+    runtime: mln_runtime,
+    options: *const mln_prefetch_options,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let (options, options_held) = unsafe { read_prefetch_options(options) }?;
+        // The library owns the user data from before the call, which may drop the registration
+        // before it returns.
+        options_held.accept();
+        let result = runtime.prefetch(options);
+        if result.is_err() {
+            // A call that fails leaves the user data with the caller.
+            options_held.revoke();
+        }
+        result?;
+        Ok(())
+    })
+}
+
 /// Watches the runtime's cache as `mln_watch_options` say.
 ///
 /// # Safety
@@ -963,14 +1089,14 @@ pub(crate) unsafe extern "C" fn mln_runtime_watch(
     export!(out_diagnostic, {
         let runtime = handles::resolve::<Runtime>(runtime)?;
         // SAFETY: the caller's contract.
-        let (options, options_wakes) = unsafe { read_watch_options(options) }?;
+        let (options, options_held) = unsafe { read_watch_options(options) }?;
         // The library owns the user data from before the call, which may drop the registration
         // before it returns.
-        options_wakes.accept();
+        options_held.accept();
         let result = runtime.watch(options);
         if result.is_err() {
             // A call that fails leaves the user data with the caller.
-            options_wakes.revoke();
+            options_held.revoke();
         }
         result?;
         Ok(())

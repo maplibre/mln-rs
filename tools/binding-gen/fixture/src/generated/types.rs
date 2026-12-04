@@ -367,6 +367,25 @@ pub struct mln_priority_picking {
     pub user_data: *mut ::core::ffi::c_void,
     pub release_user_data: mln_user_data_release,
 }
+/// The most tiles to prefetch.
+pub const MLN_PREFETCH_OPTION_LIMIT: mln_prefetch_option_field = 1;
+/// The fields that mln_prefetch_options sets.
+pub type mln_prefetch_option_field = u32;
+/// A set of mln_prefetch_option_field bits.
+pub type mln_prefetch_option_fields = u32;
+/// How a runtime prefetches tiles.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_prefetch_options {
+    pub size: u32,
+    pub fields: mln_prefetch_option_fields,
+    /** What picks each tile's priority, or none for the order of requests.
+
+ Null for none.*/
+    pub picker: *const mln_priority_picking,
+    /// The most tiles to prefetch.
+    pub limit: u32,
+}
 /// The least time between two calls, in milliseconds.
 pub const MLN_WATCH_OPTION_INTERVAL: mln_watch_option_field = 1;
 /// The fields that mln_watch_options sets.

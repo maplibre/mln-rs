@@ -585,10 +585,23 @@ impl Header<'_> {
     /// A struct whose last members are those of `fields`, each field's doc
     /// on its first member.
     fn structure(&mut self, name: &str, members: &[Member], fields: &[Field]) -> Result<(), String> {
-        let mut docs = Vec::new();
+        // A registration that a field points to is none when null.
+        let mut owned = Vec::new();
         for field in fields {
+            let mut doc = field.doc.clone();
+            if let TypeRef::Optional(inner) = &field.ty
+                && let TypeRef::Ref(id) = &**inner
+                && let TypeKind::Registration { .. } = self.model.ty(id)?.kind
+            {
+                let note = "Null for none.";
+                doc.body = if doc.body.is_empty() { note.to_owned() } else { format!("{}\n\n{note}", doc.body) };
+            }
+            owned.push(doc);
+        }
+        let mut docs = Vec::new();
+        for (field, doc) in fields.iter().zip(&owned) {
             let count = c_abi::field_members(self.model, field)?.len();
-            docs.push(Some(&field.doc));
+            docs.push(Some(doc));
             docs.extend(core::iter::repeat_n(None, count - 1));
         }
         let mut all_docs = vec![None; members.len() - docs.len()];

@@ -30,6 +30,10 @@ const _: () = assert!(core::mem::offset_of!(mln_log_handler, size) == 0);
 unsafe impl crate::abi::Versioned for mln_log_handler {
     const NAME: &'static str = "mln_log_handler";
 }
+const _: () = assert!(core::mem::offset_of!(mln_prefetch_options, size) == 0);
+unsafe impl crate::abi::Versioned for mln_prefetch_options {
+    const NAME: &'static str = "mln_prefetch_options";
+}
 const _: () = assert!(core::mem::offset_of!(mln_priority_picking, size) == 0);
 unsafe impl crate::abi::Versioned for mln_priority_picking {
     const NAME: &'static str = "mln_priority_picking";
@@ -81,6 +85,7 @@ pub const KNOWN_EDGE_FIELDS: mln_edge_fields = MLN_EDGE_TOP | MLN_EDGE_BOTTOM;
 pub const KNOWN_LOG_SEVERITY_FLAGS: mln_log_severity_flags = MLN_LOG_SEVERITY_FLAG_INFO
     | MLN_LOG_SEVERITY_FLAG_WARNING | MLN_LOG_SEVERITY_FLAG_ERROR
     | MLN_LOG_SEVERITY_FLAG_DEFAULT | MLN_LOG_SEVERITY_FLAG_ALL;
+pub const KNOWN_PREFETCH_OPTION_FIELDS: mln_prefetch_option_fields = MLN_PREFETCH_OPTION_LIMIT;
 pub const KNOWN_RENDER_BACKEND_FLAGS: mln_render_backend_flags = MLN_RENDER_BACKEND_FLAG_METAL
     | MLN_RENDER_BACKEND_FLAG_VULKAN | MLN_RENDER_BACKEND_FLAG_OPEN_GL
     | MLN_RENDER_BACKEND_FLAG_WEB_GPU | MLN_RENDER_BACKEND_FLAG_D3D12;

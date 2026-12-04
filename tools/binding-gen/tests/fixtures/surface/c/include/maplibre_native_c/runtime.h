@@ -146,6 +146,29 @@ typedef struct mln_priority_picking {
   mln_user_data_release release_user_data;
 } mln_priority_picking;
 
+/** The fields that mln_prefetch_options sets. */
+typedef enum mln_prefetch_option_field : uint32_t {
+  /** The most tiles to prefetch. */
+  MLN_PREFETCH_OPTION_LIMIT = 1U << 0,
+} mln_prefetch_option_field;
+
+/** A set of mln_prefetch_option_field bits. */
+typedef uint32_t mln_prefetch_option_fields;
+
+/** How a runtime prefetches tiles. */
+typedef struct mln_prefetch_options {
+  uint32_t size;
+  mln_prefetch_option_fields fields;
+  /**
+   * What picks each tile's priority, or none for the order of requests.
+   *
+   * Null for none.
+   */
+  const mln_priority_picking* picker;
+  /** The most tiles to prefetch. */
+  uint32_t limit;
+} mln_prefetch_options;
+
 /** The fields that mln_watch_options sets. */
 typedef enum mln_watch_option_field : uint32_t {
   /** The least time between two calls, in milliseconds. */
@@ -434,6 +457,12 @@ MLN_API mln_status mln_runtime_set_header_source(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
+/** Prefetches tiles as mln_prefetch_options say. */
+MLN_API mln_status mln_runtime_prefetch(
+  mln_runtime runtime, const mln_prefetch_options* options,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
 /** Watches the runtime's cache as mln_watch_options say. */
 MLN_API mln_status mln_runtime_watch(
   mln_runtime runtime, const mln_watch_options* options,
@@ -608,13 +637,6 @@ MLN_API void mln_runtime_cache_view_end(mln_cache_view view) MLN_NOEXCEPT;
 MLN_API void mln_request_question_release(
   mln_request_question question
 ) MLN_NOEXCEPT;
-
-/*
- * Left out, with no C form yet:
- * - mln_prefetch_options: no C form for a `priority_picking` in a field
- * - mln_runtime_prefetch(): `mln_prefetch_options.picker`: an optional
- *   Ref("priority_picking") without a bit has no C form
- */
 
 #ifdef __cplusplus
 }

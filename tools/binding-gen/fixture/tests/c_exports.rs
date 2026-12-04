@@ -71,6 +71,11 @@ unsafe extern "C" {
         out_sizes: *mut u64,
         d: *mut mln_diagnostic,
     ) -> mln_status;
+    fn mln_runtime_prefetch(
+        runtime: mln_runtime,
+        options: *const mln_prefetch_options,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
     fn mln_runtime_watch(runtime: mln_runtime, options: *const mln_watch_options, d: *mut mln_diagnostic)
     -> mln_status;
     fn mln_registry_load(
@@ -522,6 +527,54 @@ fn a_wake_runs_once_the_options_that_hold_it_are_accepted() {
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_runtime_restore(handle, b"x".as_ptr(), 1, null_mut()) }, MLN_STATUS_OK);
     assert_eq!(WAKES.load(Ordering::SeqCst), 1);
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_dispose(handle, null_mut()) }, MLN_STATUS_OK);
+}
+
+#[test]
+fn an_options_registration_is_optional_and_the_library_releases_one_it_accepts() {
+    struct Picks {
+        urls: Mutex<Vec<String>>,
+        released: AtomicUsize,
+    }
+    unsafe extern "C" fn pick(user_data: *mut c_void, url: mln_buffer_view, out: *mut u32) -> mln_status {
+        // SAFETY: the test's `Picks`, and a view valid for the call.
+        unsafe { (*user_data.cast::<Picks>()).urls.lock().push(text(url)) };
+        // SAFETY: the library's out-param.
+        unsafe { out.write(1) };
+        MLN_STATUS_OK
+    }
+    unsafe extern "C" fn release(user_data: *mut c_void) {
+        // SAFETY: the test's `Picks`.
+        unsafe { (*user_data.cast::<Picks>()).released.fetch_add(1, Ordering::SeqCst) };
+    }
+    let (handle, runtime) = runtime();
+    runtime.set_regions(vec![Region { id: 1, name: "one".to_owned() }, Region { id: 2, name: "two".to_owned() }]);
+    let picks = Picks { urls: Mutex::new(Vec::new()), released: AtomicUsize::new(0) };
+    let picking = |size: usize| mln_priority_picking {
+        size: size as u32,
+        callback: Some(pick),
+        user_data: (&raw const picks).cast_mut().cast(),
+        release_user_data: Some(release),
+    };
+    let prefetch = |picker: *const mln_priority_picking| {
+        let options = mln_prefetch_options {
+            size: size_of::<mln_prefetch_options>() as u32,
+            fields: MLN_PREFETCH_OPTION_LIMIT,
+            picker,
+            limit: 1,
+        };
+        // SAFETY: valid arguments.
+        unsafe { mln_runtime_prefetch(handle, &raw const options, null_mut()) }
+    };
+    assert_eq!(prefetch(null()), MLN_STATUS_OK);
+    let accepted = picking(size_of::<mln_priority_picking>());
+    assert_eq!(prefetch(&raw const accepted), MLN_STATUS_OK);
+    assert_eq!(*picks.urls.lock(), ["one"]);
+    assert_eq!(picks.released.load(Ordering::SeqCst), 1);
+    let refused = picking(1);
+    assert_ne!(prefetch(&raw const refused), MLN_STATUS_OK);
+    assert_eq!(picks.released.load(Ordering::SeqCst), 1);
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_runtime_dispose(handle, null_mut()) }, MLN_STATUS_OK);
 }

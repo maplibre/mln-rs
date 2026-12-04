@@ -234,7 +234,10 @@ pub(crate) fn value(model: &Model<'_>, ty: &TypeRef, place: Place) -> Result<CTy
                     | TypeKind::Options { sized: true, .. }
                     | TypeKind::Registration { .. },
                     Place::Param,
-                ) => Ok(CType::pointer(name(), false)),
+                )
+                // An options type's registration, null for none, which keeps
+                // a size of its own.
+                | (TypeKind::Registration { .. }, Place::Field) => Ok(CType::pointer(name(), false)),
                 _ => Err(format!("no C form for a `{id}` in a {}", place.what())),
             }
         }

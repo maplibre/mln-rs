@@ -249,12 +249,16 @@ impl Drop for Wake {
     }
 }
 
-/// The wakes that a caller's options hold, which the function that takes
-/// them accepts and revokes together, as it does a registration.
+/// The wakes and registrations that a caller's options hold, whose user
+/// data the function that takes them accepts and revokes together, as it
+/// does a registration's.
 #[derive(Default)]
-pub(crate) struct Wakes(Vec<Arc<Wake>>);
+pub(crate) struct Held {
+    wakes: Vec<Arc<Wake>>,
+    registrations: Vec<Arc<Registration>>,
+}
 
-impl Wakes {
+impl Held {
     /// The surface's wake of a caller's `wake`, which these keep: off when
     /// it has no callback.
     ///
@@ -265,14 +269,20 @@ impl Wakes {
         not(test),
         expect(dead_code, reason = "the exports of options with wakes call it, and the surface has none yet")
     )]
-    pub(crate) fn take(&mut self, wake: mln_wake) -> Result<mln_ffi_runtime::vocab::Wake, Error> {
+    pub(crate) fn wake(&mut self, wake: mln_wake) -> Result<mln_ffi_runtime::vocab::Wake, Error> {
         let wake = Wake::new(&wake)?;
         if wake.callback.is_none() {
             return Ok(mln_ffi_runtime::vocab::Wake::off());
         }
         let wake = Arc::new(wake);
-        self.0.push(Arc::clone(&wake));
+        self.wakes.push(Arc::clone(&wake));
         Ok(mln_ffi_runtime::vocab::Wake::new(move || wake.notify()))
+    }
+
+    /// Keeps `registration`, of a registration that the options hold.
+    #[expect(dead_code, reason = "the exports of options with registrations call it, and the surface has none yet")]
+    pub(crate) fn registration(&mut self, registration: Arc<Registration>) {
+        self.registrations.push(registration);
     }
 
     /// Takes ownership of each wake's user data, and turns it on.
@@ -281,7 +291,8 @@ impl Wakes {
         expect(dead_code, reason = "the exports of options with wakes call it, and the surface has none yet")
     )]
     pub(crate) fn accept(&self) {
-        self.0.iter().for_each(|wake| wake.accept());
+        self.wakes.iter().for_each(|wake| wake.accept());
+        self.registrations.iter().for_each(|registration| registration.accept());
     }
 
     /// Gives each wake's user data back to the caller, for a call that fails
@@ -291,7 +302,8 @@ impl Wakes {
         expect(dead_code, reason = "the exports of options with wakes call it, and the surface has none yet")
     )]
     pub(crate) fn revoke(&self) {
-        self.0.iter().for_each(|wake| wake.revoke());
+        self.wakes.iter().for_each(|wake| wake.revoke());
+        self.registrations.iter().for_each(|registration| registration.revoke());
     }
 }
 
@@ -468,10 +480,10 @@ mod tests {
             release_user_data: Some(Log::release),
             queue: 0,
         };
-        let mut wakes = Wakes::default();
+        let mut wakes = Held::default();
         let off = mln_wake { callback: None, user_data: core::ptr::null_mut(), release_user_data: None, queue: 0 };
-        assert!(wakes.take(off).unwrap().is_off());
-        let wake = wakes.take(host(log.pointer('w'))).unwrap();
+        assert!(wakes.wake(off).unwrap().is_off());
+        let wake = wakes.wake(host(log.pointer('w'))).unwrap();
         wake.notify();
         assert_eq!(log.take(), "");
         wakes.accept();
@@ -481,8 +493,8 @@ mod tests {
         assert_eq!(log.take(), "wr");
 
         // A call that fails gives the user data back.
-        let mut wakes = Wakes::default();
-        let wake = wakes.take(host(log.pointer('u'))).unwrap();
+        let mut wakes = Held::default();
+        let wake = wakes.wake(host(log.pointer('u'))).unwrap();
         wakes.accept();
         wakes.revoke();
         drop((wake, wakes));

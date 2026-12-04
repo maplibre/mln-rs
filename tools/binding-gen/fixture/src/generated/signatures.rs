@@ -88,6 +88,11 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::exports::runtime::mln_runtime_new;
 const _: unsafe extern "C" fn(
     mln_runtime,
+    *const mln_prefetch_options,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::runtime::mln_runtime_prefetch;
+const _: unsafe extern "C" fn(
+    mln_runtime,
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::runtime::mln_runtime_read_info;

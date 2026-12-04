@@ -21,7 +21,7 @@
 //! | newtype | `enum(T) { _ }` |
 //! | object | `struct { handle }`, with `deinit` or `release` and `dispose` |
 //! | callback | a context, a function per call and a `deinit` |
-//! | registration | `struct` of the callback, its queue and its settings |
+//! | registration | `struct` of the callback, its queue and its settings, and an options field `?T = null` that the function that takes the options gives C |
 //! | wake | an options field `?Wake = null`, which the function that takes the options gives C |
 //! | text, JSON, bytes | `[]const u8` |
 //! | list | `[]const T` |
@@ -748,8 +748,10 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let count = field.c.as_ref().and_then(|c| c.count.as_deref());
         match &field.ty {
             // The function that takes the options gives the library the
-            // wake, which `toC` can't release when the call fails.
+            // wake or registration, which `toC` can't release when the call
+            // fails.
             TypeRef::Wake => {}
+            TypeRef::Optional(inner) if self.is_registration(inner) => {}
             TypeRef::List(item) if field.capacity.is_some() => {
                 let count = count.ok_or_else(|| format!("`{}.{}` has no C count", def.id, field.name))?;
                 let c_item = ctype(&c_abi::value(self.model, item, Place::Field)?);
@@ -921,15 +923,35 @@ impl<'m, 'a> Emitter<'m, 'a> {
         })
     }
 
+    /// Whether `ty` is a registration.
+    fn is_registration(&self, ty: &TypeRef) -> bool {
+        let TypeRef::Ref(id) = ty else { return false };
+        matches!(self.model.ty(id).map(|def| &def.kind), Ok(TypeKind::Registration { .. }))
+    }
+
+    /// Whether options `fields` hold a wake or a registration, whose user
+    /// data the function that takes them gives C.
+    fn holds_user_data(&self, fields: &[Field]) -> bool {
+        fields.iter().any(|field| match &field.ty {
+            TypeRef::Wake => true,
+            TypeRef::Optional(inner) => self.is_registration(inner),
+            _ => false,
+        })
+    }
+
     /// Whether converting a value of `ty` to C needs memory for a list.
     fn needs_arena(&self, ty: &TypeRef) -> bool {
         match ty {
             TypeRef::List(item) => !self.same_layout(item).unwrap_or(false),
             TypeRef::Optional(inner) => self.needs_arena(inner),
             TypeRef::Ref(id) => match self.model.ty(id).map(|def| &def.kind) {
-                Ok(TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. }) => {
-                    fields.iter().any(|field| self.needs_arena(&field.ty))
-                }
+                Ok(TypeKind::Record { fields, .. }) => fields.iter().any(|field| self.needs_arena(&field.ty)),
+                // The function that takes options converts their
+                // registrations, as `toC` leaves them out.
+                Ok(TypeKind::Options { fields, .. }) => fields.iter().any(|field| match &field.ty {
+                    TypeRef::Optional(inner) if self.is_registration(inner) => false,
+                    ty => self.needs_arena(ty),
+                }),
                 // A registration holds its callback's rules too.
                 Ok(TypeKind::Registration { callback, fields, .. }) => {
                     let rules = c_abi::rules_fields(self.model, callback).unwrap_or_default();
@@ -1466,19 +1488,43 @@ impl<'m, 'a> Emitter<'m, 'a> {
                             }
                             args.push(self.to_c(&param.ty, &ident)?);
                         }
-                        TypeKind::Options { fields, .. } if fields.iter().any(|field| field.ty == TypeRef::Wake) => {
+                        TypeKind::Options { fields, .. } if self.holds_user_data(fields) => {
                             if self.needs_arena(&param.ty) {
                                 arena = true;
                             }
                             allocates = true;
                             statements.push(format!("var {raw} = {};", self.to_c(&param.ty, &ident)?));
-                            // Each wake's user data is the caller's until the
-                            // call succeeds, as a registration's is.
-                            for field in fields.iter().filter(|field| field.ty == TypeRef::Wake) {
+                            // Each wake's and registration's user data is the
+                            // caller's until the call succeeds.
+                            for field in fields {
                                 let member = names::ident(&field.name);
-                                statements
-                                    .push(format!("if ({ident}.{member}) |wake| {raw}.{member} = try wake.intoC();"));
-                                statements.push(format!("errdefer support.releaseUserData({raw}.{member}.user_data);"));
+                                if field.ty == TypeRef::Wake {
+                                    statements.push(format!(
+                                        "if ({ident}.{member}) |wake| {raw}.{member} = try wake.intoC();"
+                                    ));
+                                    statements
+                                        .push(format!("errdefer support.releaseUserData({raw}.{member}.user_data);"));
+                                } else if let TypeRef::Optional(inner) = &field.ty
+                                    && self.is_registration(inner)
+                                {
+                                    let with = if self.needs_arena(inner) {
+                                        arena = true;
+                                        "arena"
+                                    } else {
+                                        ""
+                                    };
+                                    let TypeRef::Ref(id) = &**inner else { continue };
+                                    let c_type = &self.model.ty(id)?.c.name;
+                                    let held = format!("{raw}_{}", field.name);
+                                    statements.push(format!("var {held}: c.{c_type} = undefined;"));
+                                    statements.push(format!(
+                                        "if ({ident}.{member}) |registration| {{\n    {held} = try \
+                                         registration.intoC({with});\n    {raw}.{member} = &{held};\n}}"
+                                    ));
+                                    statements.push(format!(
+                                        "errdefer if ({raw}.{member} != null) support.releaseUserData({held}.user_data);"
+                                    ));
+                                }
                             }
                             args.push(format!("&{raw}"));
                         }

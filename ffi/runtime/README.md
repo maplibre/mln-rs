@@ -229,20 +229,20 @@ A registration (`#[ffi::registration]`) hands a callback to the library:
 that means something without one, which C leaves null and which then carries no
 user data or queue. A function takes a registration, or an options type's
 `Option<Registration>` field without a bit holds one, which Python leaves none
-and C and Zig don't generate yet. The function that takes it owns the callback
-only once the call succeeds; when it fails, it drops the callback without
-calling it. The library drops a callback after its last call, on any thread, a
-library thread included. C accepts and revokes the host's user data in ffi/c,
-and a managed adapter releases its reference to the host's callback and ends its
-stream when it drops the callback. `revoke = f` names the function that revokes
-the registration, of no parameters and no value but a `Completion<()>`: a free
-function of the module, or a method of the object whose method takes it. A
-binding that hides the library's threads calls it when the consumer ends the
-callback's stream, unless the library dropped the callback already. When `f` is
-a command, so is each function that takes the registration, as only the queue
-that runs both keeps a revocation after the registration it ends. Python sends
-such a function as it returns the stream, which raises the command's error, if
-it fails, after the items that wait.
+and C and Zig pass as a nullable pointer and an optional field. The function
+that takes it owns the callback only once the call succeeds; when it fails, it
+drops the callback without calling it. The library drops a callback after its
+last call, on any thread, a library thread included. C accepts and revokes the
+host's user data in ffi/c, and a managed adapter releases its reference to the
+host's callback and ends its stream when it drops the callback. `revoke = f`
+names the function that revokes the registration, of no parameters and no value
+but a `Completion<()>`: a free function of the module, or a method of the object
+whose method takes it. A binding that hides the library's threads calls it when
+the consumer ends the callback's stream, unless the library dropped the callback
+already. When `f` is a command, so is each function that takes the registration,
+as only the queue that runs both keeps a revocation after the registration it
+ends. Python sends such a function as it returns the stream, which raises the
+command's error, if it fails, after the items that wait.
 
 A callback is delivered in one of two ways:
 

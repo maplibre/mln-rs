@@ -176,6 +176,7 @@ pub const Runtime = struct {
     pub fn beginCacheView(self: Runtime, diagnostic: ?*Diagnostic) Error!CacheView;
     pub fn take(self: Runtime, registry: ?Registry, diagnostic: ?*Diagnostic) Error!void;
     pub fn setRequestFilter(self: Runtime, allocator: Allocator, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn prefetch(self: Runtime, options: PrefetchOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn watch(self: Runtime, options: WatchOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setRequestCallback(self: Runtime, questioner: RequestQuestioner, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setEventHandler(self: Runtime, handler: RuntimeEventHandler, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
@@ -219,6 +220,11 @@ pub const PriorityPicker = struct {
 pub const PriorityPicking = struct {
     callback: PriorityPicker,
     pub fn intoC(self: PriorityPicking) Allocator.Error!c.mln_priority_picking;
+};
+pub const PrefetchOptions = struct {
+    picker: ?PriorityPicking = null,
+    limit: ?u32 = null,
+    pub fn toC(self: PrefetchOptions) c.mln_prefetch_options;
 };
 pub const WatchOptions = struct {
     wake: ?Wake = null,
@@ -322,8 +328,6 @@ pub const values = struct {
 // Left out: the model's items that this binding has no form for yet, and why.
 // header_source: the Zig emitter doesn't answer a synchronous callback with a list yet
 // header_sourcing: `header_source` is left out: the Zig emitter doesn't answer a synchronous callback with a list yet
-// prefetch_options: no C form for a `priority_picking` in a field
 // region_batch: the Zig emitter decodes no list of Ref("region")
 // runtime.get_last_batch: `region_batch` is left out: the Zig emitter decodes no list of Ref("region")
-// runtime.prefetch: `prefetch_options` is left out: no C form for a `priority_picking` in a field
 // runtime.set_header_source: `header_sourcing` is left out: `header_source` is left out: the Zig emitter doesn't answer a synchronous callback with a list yet

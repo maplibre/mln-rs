@@ -444,6 +444,20 @@ pub const Runtime = struct {
         try support.call(c.mln_runtime_set_request_filter, .{ self.handle, &raw_handler }, diagnostic);
     }
 
+    /// Prefetches tiles as `PrefetchOptions` say.
+    ///
+    /// C: `mln_runtime_prefetch`
+    pub fn prefetch(self: Runtime, options: PrefetchOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        var raw_options = options.toC();
+        var raw_options_picker: c.mln_priority_picking = undefined;
+        if (options.picker) |registration| {
+            raw_options_picker = try registration.intoC();
+            raw_options.picker = &raw_options_picker;
+        }
+        errdefer if (raw_options.picker != null) support.releaseUserData(raw_options_picker.user_data);
+        try support.call(c.mln_runtime_prefetch, .{ self.handle, &raw_options }, diagnostic);
+    }
+
     /// Watches the runtime's cache as `WatchOptions` say.
     ///
     /// C: `mln_runtime_watch`
@@ -758,6 +772,27 @@ pub const PriorityPicking = struct {
         raw.callback = PriorityPicker.trampoline;
         raw.user_data = try support.userData(self.callback);
         raw.release_user_data = support.releaseUserData;
+        return raw;
+    }
+};
+
+/// How a runtime prefetches tiles.
+///
+/// C: `mln_prefetch_options`
+pub const PrefetchOptions = struct {
+    /// What picks each tile's priority, or none for the order of requests.
+    picker: ?PriorityPicking = null,
+    /// The most tiles to prefetch.
+    limit: ?u32 = null,
+
+    /// The C value of `self`.
+    pub fn toC(self: PrefetchOptions) c.mln_prefetch_options {
+        var raw = std.mem.zeroes(c.mln_prefetch_options);
+        raw.size = @sizeOf(c.mln_prefetch_options);
+        if (self.limit) |value| {
+            raw.fields |= c.MLN_PREFETCH_OPTION_LIMIT;
+            raw.limit = value;
+        }
         return raw;
     }
 };
