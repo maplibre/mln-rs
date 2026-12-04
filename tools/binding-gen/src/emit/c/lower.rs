@@ -25,7 +25,9 @@
 //! which returns nothing.
 
 use mln_ffi_model::index::Index as Model;
-use mln_ffi_model::schema::{Field, Function, IdWidth, Param, Pass, Phases, Prim, Role, TypeDef, TypeKind, TypeRef};
+use mln_ffi_model::schema::{
+    Field, Function, IdWidth, Param, Pass, Phases, Prim, REGISTRATION_CALLBACK, Role, TypeDef, TypeKind, TypeRef,
+};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
@@ -284,7 +286,7 @@ pub(crate) fn registration_members(
 ) -> Result<Vec<Member>, String> {
     let mut members = vec![
         Member::new("size", size()),
-        Member::new("callback", CType::named(model.ty(callback_id)?.c.name.clone())),
+        Member::new(REGISTRATION_CALLBACK, CType::named(model.ty(callback_id)?.c.name.clone())),
         Member::new("user_data", CType::pointer(CType::Void, true)),
         Member::new("release_user_data", CType::named("mln_user_data_release")),
     ];

@@ -8,7 +8,7 @@ use super::items::{self, FieldsOf, counted, fields, type_doc};
 use super::types::{self, TypeCx};
 use super::{Context, Errors, ItemKind, Lowered, forbid_cfg, no_args, no_generics, require_pub};
 use crate::naming::snake;
-use crate::schema::{Param, Pass, TypeKind, TypeRef};
+use crate::schema::{Param, Pass, REGISTRATION_CALLBACK, TypeKind, TypeRef};
 
 pub(super) fn callback(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
     let args = CallbackArgs::parse(args).map_err(|error| errors.push(error)).ok();
@@ -117,11 +117,15 @@ pub(super) fn registration(cx: &Context<'_>, args: TokenStream, item: &Item, err
     require_pub(&item.vis, &item.ident, "a registration", errors);
     attrs::helpers(&item.attrs, &[], "a registration", errors);
     let doc = type_doc(&item.attrs, &item.ident, errors);
-    let callbacks: Vec<_> = item.fields.iter().filter_map(|field| types::callback_box(&field.ty)).collect();
-    let [callback] = callbacks.as_slice() else {
+    let callbacks: Vec<_> =
+        item.fields.iter().filter_map(|field| Some((field, types::callback_box(&field.ty)?))).collect();
+    let [(field, callback)] = callbacks.as_slice() else {
         errors.at(&item.ident, "a registration has one `Box<dyn Callback>` field");
         return None;
     };
+    if field.ident.as_ref().is_none_or(|ident| ident != REGISTRATION_CALLBACK) {
+        errors.at(field, "a registration's callback field is named `callback`");
+    }
     let (fields, counts) = fields(item, FieldsOf::Registration, errors);
     let kind = TypeKind::Registration { callback: snake(&callback.to_string()), fields };
     Some(counted(cx.type_def(&item.ident, doc, kind), counts))

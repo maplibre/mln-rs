@@ -790,6 +790,13 @@ fn items_that_break_a_rule_are_errors() {
             "one `Box<dyn Callback>` field",
         ),
         (
+            ItemKind::Registration,
+            quote!(),
+            parse_quote! { /// R.
+            pub struct R { pub handler: Box<dyn C> } },
+            "callback field is named `callback`",
+        ),
+        (
             ItemKind::Callback,
             quote!(stream(capacity = 8, overflow = drop_newest, item = M)),
             parse_quote! { /// C.

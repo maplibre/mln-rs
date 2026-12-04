@@ -354,13 +354,18 @@ pub enum TypeKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rules: Option<String>,
     },
-    /// A callback with its settings, as a host registers it.
+    /// A callback with its settings, as a host registers it. The callback is
+    /// the field [`REGISTRATION_CALLBACK`], which `fields` leaves out.
     Registration {
         /// The id of the callback.
         callback: String,
         fields: Vec<Field>,
     },
 }
+
+/// The name of a registration's callback field, in Rust and in every
+/// binding that keeps registrations as values.
+pub const REGISTRATION_CALLBACK: &str = "callback";
 
 /// How an object is torn down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

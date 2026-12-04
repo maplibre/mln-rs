@@ -60,7 +60,7 @@ use std::fmt::Write as _;
 use mln_ffi_model::index::Index as Model;
 use mln_ffi_model::naming::upper;
 use mln_ffi_model::schema::{
-    Doc, Execution, Field, Function, Module, Param, Pass, Prim, Role, TypeDef, TypeKind, TypeRef,
+    Doc, Execution, Field, Function, Module, Param, Pass, Prim, REGISTRATION_CALLBACK, Role, TypeDef, TypeKind, TypeRef,
 };
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -1331,6 +1331,7 @@ impl Generator<'_> {
         let abi = self.krate_module("abi");
         let registration_type = self.krate("callback", "Registration");
         let param = format_ident!("{}", receiver(def)?);
+        let callback = format_ident!("{REGISTRATION_CALLBACK}");
         let source = Source::Value(param.clone());
         let mut checks = Vec::new();
         let mut values = Vec::new();
@@ -1356,13 +1357,13 @@ impl Generator<'_> {
             unsafe fn #read(#param: *const #c_type) -> Result<(#rust_type, #arc<#registration_type>), #error> {
                 #read_comment
                 let #param = unsafe { #abi::read_sized(#param) }?;
-                let Some(callback) = #param.callback else {
+                let Some(callback) = #param.#callback else {
                     return Err(#error::invalid_argument(#requires));
                 };
                 #(#checks)*
                 let registration = #arc::new(#registration_type::new(#param.user_data, #param.release_user_data, #param.queue)?);
                 let #param = #rust_type {
-                    callback: Box::new(#c_callback { callback, #registration }),
+                    #callback: Box::new(#c_callback { callback, #registration }),
                     #(#values),*
                 };
                 Ok((#param, registration))

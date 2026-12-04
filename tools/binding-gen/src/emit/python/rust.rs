@@ -21,7 +21,9 @@
 //! The code is formatted with prettyplease.
 
 use mln_ffi_model::naming::upper;
-use mln_ffi_model::schema::{ErrorKind, Field, IdWidth, Overflow, Pass, Prim, Role, TypeDef, TypeKind, TypeRef};
+use mln_ffi_model::schema::{
+    ErrorKind, Field, IdWidth, Overflow, Pass, Prim, REGISTRATION_CALLBACK, Role, TypeDef, TypeKind, TypeRef,
+};
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
 
@@ -708,9 +710,8 @@ impl Generator<'_, '_> {
                             quote!(Box::new(#var))
                         }
                     };
-                    // A registration's callback is its `callback` field, as
-                    // the C emitter has it too.
-                    decodes.push(quote!(let #var = #rust { callback: #boxed, #(#members),* };));
+                    let callback = format_ident!("{REGISTRATION_CALLBACK}");
+                    decodes.push(quote!(let #var = #rust { #callback: #boxed, #(#members),* };));
                     values.push(quote!(#var));
                 }
             }

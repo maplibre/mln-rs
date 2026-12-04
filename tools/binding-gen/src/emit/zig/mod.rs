@@ -36,8 +36,8 @@ use std::path::PathBuf;
 
 use mln_ffi_model::index::Index as Model;
 use mln_ffi_model::schema::{
-    Api, Constant, Doc, ErrorDoc, ErrorKind, Execution, Field, Function, IdWidth, Param, Pass, Phases, Prim, Role,
-    TypeDef, TypeKind, TypeRef, Variant,
+    Api, Constant, Doc, ErrorDoc, ErrorKind, Execution, Field, Function, IdWidth, Param, Pass, Phases, Prim,
+    REGISTRATION_CALLBACK, Role, TypeDef, TypeKind, TypeRef, Variant,
 };
 
 use self::docs::Extra;
@@ -887,13 +887,14 @@ impl<'m, 'a> Emitter<'m, 'a> {
         }
         lower::registration_members(self.model, callback, synchronous, fields)?;
         let callback_type = names::ty(callback);
+        let field = names::ident(REGISTRATION_CALLBACK);
         let mut source = self.doc(&def.doc, &def.c.name, 0);
         let mut dump = vec![format!("pub const {name} = struct {{")];
         let _ = writeln!(
             source,
-            "pub const {name} = struct {{\n    /// The callback that the library calls.\n    callback: {callback_type},"
+            "pub const {name} = struct {{\n    /// The callback that the library calls.\n    {field}: {callback_type},"
         );
-        dump.push(format!("    callback: {callback_type},"));
+        dump.push(format!("    {field}: {callback_type},"));
         if !synchronous {
             source.push_str(
                 "    /// The queue whose dispatch runs the callback and its `deinit`, or null to\n    /// run them on \
@@ -922,8 +923,8 @@ impl<'m, 'a> Emitter<'m, 'a> {
         }
         let _ = writeln!(
             source,
-            "        raw.callback = {callback_type}.trampoline;\n        raw.user_data = try \
-             support.userData(self.callback);\n        raw.release_user_data = support.releaseUserData;"
+            "        raw.{field} = {callback_type}.trampoline;\n        raw.user_data = try \
+             support.userData(self.{field});\n        raw.release_user_data = support.releaseUserData;"
         );
         if !synchronous {
             source.push_str("        raw.queue = DeliveryQueue.handleOf(self.queue);\n");
