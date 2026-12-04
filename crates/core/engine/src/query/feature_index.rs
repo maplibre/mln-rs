@@ -87,6 +87,8 @@ pub struct QueryRegion<'a> {
     pub view: &'a View,
     pub projector: &'a TileProjector<'a>,
     pub pixels_to_tile_units: f32,
+    /// Style global state for evaluating `global-state` expressions during hit tests.
+    pub global_state: Option<&'a GlobalStateMap>,
     /// How far around the geometry the layers' features may reach, in
     /// pixels.
     pub(crate) padding: f32,

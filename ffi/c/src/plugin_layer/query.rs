@@ -8,13 +8,11 @@ use mln_engine::layer::QueryRegion;
 use mln_engine::layer::dynamic::{DynamicFrameQuery, DynamicLayerValues};
 use mln_engine::query::translate_query_geometry;
 use mln_engine::tile::feature::Feature;
-use mln_style::PropertyEvaluationParameters;
 use mln_style::error::ErrorKind;
 use mln_style::expression::{EvaluationContext, ValueConverter};
 use mln_style::feature::{FeatureState, GeometryCollection, GeometryCoordinate, GeometryTileFeature};
 use mln_style::geometry::Point;
 use mln_style::layer::dynamic::{DynamicDefault, DynamicPropertyValue};
-use mln_style::property::evaluated::Evaluated;
 use mln_style::property::value::PropertyValue;
 use mln_style::types::{AlignmentType, CirclePitchScaleType};
 
@@ -79,6 +77,7 @@ impl<'a> CHitCx<'a> {
             Some(self.feature),
             Some(self.feature_state),
         )
+        .with_global_state(self.region.global_state)
         .with_canonical_tile_id(Some(&self.region.projector.tile_id().canonical))
         .with_world(Some(self.region.view.world()))
     }
@@ -101,13 +100,14 @@ impl<'a> CHitCx<'a> {
             .ok_or_else(|| Error::invalid_argument(format!("layout slot {slot} out of range")))?;
         let (pv, default) = extract(prop, &desc.default)
             .ok_or_else(|| Error::invalid_argument(format!("layout slot {slot} has mismatched property type")))?;
-        let params = PropertyEvaluationParameters::new(self.region.view.zoom());
-        let evaluated = Evaluated::plain(pv, &params, default);
-        if let Some(val) = evaluated.constant() {
-            return Ok(val);
+        match pv {
+            PropertyValue::Undefined => Ok(default),
+            PropertyValue::Constant(val) => Ok(val.clone()),
+            PropertyValue::Expression(expr) => {
+                let eval_cx = self.eval_context();
+                Ok(expr.evaluate(&eval_cx, default))
+            }
         }
-        let eval_cx = self.eval_context();
-        Ok(evaluated.evaluate(&eval_cx))
     }
 }
 

@@ -220,6 +220,9 @@ fn phase1_c_plugin_abi_surface() {
         "version": 8,
         "center": [0, 0],
         "zoom": 0,
+        "state": {
+            "hitSize": { "default": 9.5 }
+        },
         "light": {
             "anchor": "map",
             "color": "#ff8000",
@@ -254,7 +257,7 @@ fn phase1_c_plugin_abi_surface() {
             "type": "org.maplibre.test-phase1",
             "source": "pts",
             "layout": {
-                "l-f32": ["get", "lf"],
+                "l-f32": ["global-state", "hitSize"],
                 "l-bool": ["get", "lb"],
                 "l-color": ["get", "lc"],
                 "l-vec2": ["get", "lv"],

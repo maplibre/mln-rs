@@ -2405,6 +2405,7 @@ impl<'a> EngineHitCx<'a> {
             Some(self.feature),
             Some(self.feature_state),
         )
+        .with_global_state(self.region.global_state)
         .with_canonical_tile_id(Some(&self.region.projector.tile_id().canonical))
         .with_world(Some(self.region.view.world()))
     }
@@ -2429,13 +2430,14 @@ impl<'a> EngineHitCx<'a> {
             .ok_or_else(|| PluginError::invalid_argument(format!("layout slot {slot} out of range")))?;
         let (pv, default) = extract(prop, &desc.default)
             .ok_or_else(|| PluginError::invalid_argument(format!("layout slot {slot} has mismatched property type")))?;
-        let params = PropertyEvaluationParameters::new(self.region.view.zoom());
-        let evaluated = Evaluated::plain(pv, &params, default);
-        if let Some(val) = evaluated.constant() {
-            return Ok(val);
+        match pv {
+            PropertyValue::Undefined => Ok(default),
+            PropertyValue::Constant(val) => Ok(val.clone()),
+            PropertyValue::Expression(expr) => {
+                let eval_cx = self.eval_context();
+                Ok(expr.evaluate(&eval_cx, default))
+            }
         }
-        let eval_cx = self.eval_context();
-        Ok(evaluated.evaluate(&eval_cx))
     }
 }
 

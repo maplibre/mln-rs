@@ -2163,3 +2163,120 @@ fn layout_resource_and_late_style_image_dependency_resolve_in_two_stages() {
     assert_eq!(probe.lock().seen_names.last(), Some(&Some("late-badge".to_owned())));
     assert_eq!(probe.lock().prepared_images.last(), Some(&Some(badge_px.to_vec())));
 }
+
+#[test]
+fn hit_cx_evaluates_global_state_layout_property() {
+    struct GlobalStateHitPlugin(Arc<Mutex<Option<f32>>>);
+    struct GlobalStateHitInstance(Arc<Mutex<Option<f32>>>);
+
+    const HIT_PROPS: &[mln_plugin::PropertyDesc<'static>] =
+        &[mln_plugin::PropertyDesc::layout("hit-size", mln_plugin::PropertyDefault::Float(1.0))];
+
+    impl mln_plugin::LayerPlugin for GlobalStateHitPlugin {
+        type Instance = GlobalStateHitInstance;
+
+        fn desc(&self) -> mln_plugin::LayerDesc<'_> {
+            mln_plugin::LayerDesc {
+                name: "test:global-state-hit-layer",
+                input: mln_plugin::LayerInput::GeometryTiles,
+                properties: HIT_PROPS,
+                ..mln_plugin::LayerDesc::default()
+            }
+        }
+
+        fn create_instance(&self, _evaluated: mln_plugin::EvaluatedLayer<'_>) -> mln_plugin::Result<Self::Instance> {
+            Ok(GlobalStateHitInstance(Arc::clone(&self.0)))
+        }
+
+        fn build_tile_geometry(
+            &self,
+            cx: &mut mln_plugin::TileBuildCx<'_>,
+            out: &mut mln_plugin::TileGeometryBuilder<'_>,
+        ) -> mln_plugin::Result<()> {
+            for i in 0..cx.feature_count() {
+                cx.load_feature(i)?;
+                cx.index_current_feature()?;
+            }
+            out.set_metadata(b"hit")?;
+            Ok(())
+        }
+    }
+
+    impl mln_plugin::LayerInstance for GlobalStateHitInstance {
+        type TileResources = ();
+
+        fn evaluate(&mut self, _cx: mln_plugin::EvaluateCx<'_>) -> mln_plugin::Evaluation {
+            mln_plugin::Evaluation::passes(mln_plugin::RenderPasses::TRANSLUCENT)
+        }
+
+        fn prepare(&mut self, _cx: &mut mln_plugin::PrepareCx<'_, ()>, _out: &mut mln_plugin::Draws<'_>) {}
+
+        fn hit(&self, cx: mln_plugin::HitCx<'_>) -> mln_plugin::Hit {
+            *self.0.lock() = cx.eval_layout_f32(0).ok();
+            mln_plugin::Hit::InPlace
+        }
+    }
+
+    let style_src = DynamicStyleSourceType::leak(
+        SourceTypeInfo { name: "test:gs-hit-src", layer_kind: SourceKind::Geometry, from_json: true },
+        None,
+    )
+    .unwrap();
+    let engine_src = DynamicSourceType::leak(
+        style_src,
+        Arc::new(StubSourceHandler { probe: Arc::new(Mutex::new(SourceProbe::default())) }),
+    )
+    .unwrap();
+
+    let seen = Arc::new(Mutex::new(None));
+    let mut builder = RegistryBuilder::new();
+    mln_style::expression::functions::register_builtin_functions(builder.functions_mut()).unwrap();
+    builder.add_dynamic_source_type(engine_src).unwrap();
+    builder.add_layer_plugin(GlobalStateHitPlugin(Arc::clone(&seen))).unwrap();
+    let registry = builder.build();
+
+    let style = Arc::new(
+        Style::from_json(
+            registry.style(),
+            r#"{
+                "version": 8,
+                "state": { "hitSize": { "default": 17.5 } },
+                "sources": { "s": { "type": "test:gs-hit-src" } },
+                "layers": [{
+                    "id": "gs-hit",
+                    "type": "test:global-state-hit-layer",
+                    "source": "s",
+                    "source-layer": "pts",
+                    "layout": { "hit-size": ["global-state", "hitSize"] }
+                }]
+            }"#,
+        )
+        .unwrap(),
+    );
+
+    let pool = crate::exec::pool::Pool::local();
+    let mut renderer = TestRenderer::with_registry(Size::new(64, 64), Arc::clone(&registry), &pool);
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
+    transform.resize(Size::new(64, 64)).unwrap();
+    transform.jump_to(&CameraOptions::default());
+
+    for _ in 0..4 {
+        let params = UpdateParameters {
+            fade_duration: Some(Duration::ZERO),
+            ..update_parameters(Arc::clone(&style), transform.view().clone(), MapMode::Continuous)
+        };
+        renderer.frame(&Arc::new(params));
+        pool.run_all();
+    }
+
+    let query = crate::query::RenderedQueryOptions { layer_ids: Some(vec!["gs-hit".to_owned()]), filter: None };
+    let hits = renderer
+        .renderer
+        .query_rendered_features(
+            &[crate::geo::ScreenCoordinate::new(0.0, 0.0), crate::geo::ScreenCoordinate::new(64.0, 64.0)],
+            &query,
+        )
+        .unwrap();
+    assert_eq!(hits.len(), 1, "expected feature hit from plugin layer");
+    assert_eq!(*seen.lock(), Some(17.5), "EngineHitCx::eval_layout_f32 must evaluate global-state expressions");
+}
