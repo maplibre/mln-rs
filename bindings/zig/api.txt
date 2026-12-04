@@ -392,6 +392,7 @@ pub const Runtime = struct {
     handle: c.mln_runtime,
     pub fn create(options: RuntimeOptions, diagnostic: ?*Diagnostic) Error!Runtime;
     pub fn runCacheDatabaseOperation(self: Runtime, operation: CacheDatabaseOperation, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn clearEventHandler(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn release(self: Runtime, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn dispose(self: Runtime, diagnostic: ?*Diagnostic) Error!void;
 };

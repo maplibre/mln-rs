@@ -119,25 +119,6 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_event_handler(
     })
 }
 
-/// `mln_runtime_clear_event_handler()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_runtime_clear_event_handler(
-    runtime: mln_runtime,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        let object = resolve(runtime)?;
-        // SAFETY: the caller's contract.
-        let pending = unsafe { PendingCompletion::optional(completion) }?;
-        complete_command(object.runtime.inner().clear_event_handler(), pending)
-    })
-}
-
 /// `mln_runtime_set_maximum_ambient_cache_size()`.
 ///
 /// # Safety

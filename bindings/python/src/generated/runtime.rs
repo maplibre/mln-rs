@@ -105,6 +105,19 @@ impl PyRuntime {
         })
     }
 
+    /// Stops sending the events of the runtime and its maps to a callback.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    #[pyo3(signature = ())]
+    fn clear_event_handler<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.clear_event_handler())?;
+        runtime::completion::sent(py, started, |py, ()| Ok(py.None().into_bound(py)))
+    }
+
     /// Releases a runtime.
     ///
     /// Release the runtime's maps first.

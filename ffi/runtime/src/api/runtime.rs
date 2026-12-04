@@ -128,6 +128,16 @@ impl Runtime {
         self.0.runtime.run_cache_database_operation(operation)
     }
 
+    /// Stops sending the events of the runtime and its maps to a callback.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when the runtime was released.
+    #[ffi(execution = command)]
+    pub fn clear_event_handler(&self) -> Result<Completion<()>, Error> {
+        self.0.runtime.clear_event_handler()
+    }
+
     /// Releases a runtime.
     ///
     /// Release the runtime's maps first.

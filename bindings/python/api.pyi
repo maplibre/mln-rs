@@ -931,6 +931,7 @@ events.
 """
 
 import enum
+from collections.abc import Awaitable
 from types import TracebackType
 from typing import Self, final
 
@@ -1009,6 +1010,15 @@ class Runtime:
         :raises ~mln.errors.StateError: when the runtime was released.
         :raises ~mln.errors.UnsupportedError: without a cache database: in a
             browser, or in a build without SQLite.
+        """
+
+    def clear_event_handler(self) -> Awaitable[None]:
+        """Stops sending the events of the runtime and its maps to a callback.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.StateError: when the runtime was released.
         """
 
     async def release(self) -> None:

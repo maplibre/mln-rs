@@ -63,3 +63,28 @@ def test_each_thread_awaits_on_its_own_loop() -> None:
     for thread in threads:
         thread.join(timeout=30)
     assert len(released) == 4
+
+
+async def test_a_command_is_sent_before_it_is_awaited() -> None:
+    rt = runtime.Runtime()
+    cleared = rt.clear_event_handler()
+    assert not asyncio.iscoroutine(cleared)
+    # The release follows the command, which ran first.
+    await rt.release()
+    await cleared
+
+
+async def test_a_command_that_fails_to_send_raises_at_once() -> None:
+    rt = runtime.Runtime()
+    await rt.release()
+    with pytest.raises(errors.StateError, match="released"):
+        rt.clear_event_handler()
+
+
+async def test_a_sent_command_is_awaited_once() -> None:
+    rt = runtime.Runtime()
+    cleared = rt.clear_event_handler()
+    await cleared
+    with pytest.raises(RuntimeError, match="awaited already"):
+        await cleared
+    await rt.release()

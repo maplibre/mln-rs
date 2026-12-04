@@ -2560,6 +2560,30 @@
       }
     },
     {
+      "id": "runtime.clear_event_handler",
+      "name": "clear_event_handler",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::clear_event_handler",
+      "c": "mln_runtime_clear_event_handler",
+      "role": "method",
+      "execution": "command",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        }
+      ],
+      "doc": {
+        "summary": "Stops sending the events of the runtime and its maps to a callback."
+      }
+    },
+    {
       "id": "runtime.release",
       "name": "release",
       "module": "runtime",
