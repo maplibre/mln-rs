@@ -474,15 +474,10 @@ pub(crate) fn callback_out(model: &Model<'_>, def: &TypeDef) -> Result<Option<Me
 }
 
 /// The C name of the answer that synchronous callback `def` fills, when its
-/// result is a list: `mln_<callback>_response`.
+/// result is a list: `mln_<callback>_response`, an opaque struct that only
+/// the library makes, whose pointer names the call that it answers.
 pub(crate) fn response(def: &TypeDef) -> String {
     format!("{}_response", def.c.name)
-}
-
-/// The members of [`response`]'s struct: its size, and the library's
-/// context, which names the call that it answers.
-pub(crate) fn response_members() -> Vec<Member> {
-    vec![Member::new("size", size()), Member::new("context", CType::pointer(CType::Void, true))]
 }
 
 /// The name and signature of the function that adds an item of type `item`

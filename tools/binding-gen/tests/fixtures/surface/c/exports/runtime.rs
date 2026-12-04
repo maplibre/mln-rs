@@ -143,15 +143,13 @@ impl HeaderSource for CHeaderSource {
         let callback = self.callback;
         let url = LentText::new(url);
         let answer = Answer::<RequestHeader>::start();
-        let mut response = mln_header_source_response {
-            size: size_of::<mln_header_source_response>() as u32,
-            context: answer.context(),
-        };
+        // The response is the answer's id, which no host reads through.
+        let response = answer.context().cast::<mln_header_source_response>();
         let status = registration
             .call(|user_data| {
                 // SAFETY: the host's callback, with its user data, and arguments that live until it
                 // returns.
-                unsafe { callback(user_data.get(), url.view(), &raw mut response) }
+                unsafe { callback(user_data.get(), url.view(), response) }
             });
         // A call that fails, or that doesn't run once the process is exiting, has the default
         // answer.
@@ -162,7 +160,7 @@ impl HeaderSource for CHeaderSource {
     }
 }
 
-/// Adds a copy of `item` to the answer of the `mln_header_source` that wrote `out_response`.
+/// Adds a copy of `item` to the answer of the `mln_header_source` that received `out_response`.
 ///
 /// # Safety
 ///
@@ -174,10 +172,9 @@ pub(crate) unsafe extern "C" fn mln_header_source_response_push(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let Some(response) = (unsafe { response.as_ref() }) else {
+        if response.is_null() {
             return Err(Error::invalid_argument("response must not be null"));
-        };
+        }
         if item.is_null() {
             return Err(Error::invalid_argument("item must not be null"));
         }
@@ -185,7 +182,7 @@ pub(crate) unsafe extern "C" fn mln_header_source_response_push(
         let item = unsafe { item.read() };
         // SAFETY: the caller's contract: its views and arrays are valid.
         let item = unsafe { decode_request_header(item) }?;
-        Answer::push(response.context, item)
+        Answer::push(response.cast(), item)
     })
 }
 

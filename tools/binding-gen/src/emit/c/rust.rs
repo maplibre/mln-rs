@@ -2256,11 +2256,10 @@ impl<'a> Generator<'a> {
         let binding = self.bind(&item_ident, item, None, &Source::Params, member, "item")?;
         let decode = binding.into_statements(&item_ident);
         let answer = self.krate("callback", "Answer");
-        let response_comment = self.comment("SAFETY: the caller's contract.");
         let status = self.c("mln_status");
         let ident = format_ident!("{name}");
         let doc = doc_attrs(&format!(
-            "Adds a copy of `item` to the answer of the `{}` that wrote `out_response`.\n\n# Safety\n\n`response`, `item` and `out_diagnostic` are null or valid for the header's use of them.",
+            "Adds a copy of `item` to the answer of the `{}` that received `out_response`.\n\n# Safety\n\n`response`, `item` and `out_diagnostic` are null or valid for the header's use of them.",
             def.c.name
         ));
         Ok(quote! {
@@ -2268,13 +2267,12 @@ impl<'a> Generator<'a> {
             #[unsafe(no_mangle)]
             pub(crate) unsafe extern "C" fn #ident(#(#params),*) -> #status {
                 __export({
-                    #response_comment
-                    let Some(response) = (unsafe { response.as_ref() }) else {
+                    if response.is_null() {
                         return Err(#error::invalid_argument("response must not be null"));
-                    };
+                    }
                     #read
                     #(#decode)*
-                    #answer::push(response.context, item)
+                    #answer::push(response.cast(), item)
                 })
             }
         })
@@ -2448,14 +2446,13 @@ impl<'a> Generator<'a> {
                 let item_type = self.rust_type(item)?;
                 let answer_type = self.krate("callback", "Answer");
                 let response_type = self.c(&c_abi::response(def));
-                arguments.push(quote!(&raw mut response));
+                arguments.push(quote!(response));
+                let comment = self.comment("The response is the answer's id, which no host reads through.");
                 (
                     quote! {
                         let answer = #answer_type::<#item_type>::start();
-                        let mut response = #response_type {
-                            size: size_of::<#response_type>() as u32,
-                            context: answer.context(),
-                        };
+                        #comment
+                        let response = answer.context().cast::<#response_type>();
                     },
                     quote!(answer.finish()),
                 )

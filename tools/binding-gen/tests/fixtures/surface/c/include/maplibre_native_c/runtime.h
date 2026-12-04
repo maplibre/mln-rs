@@ -174,14 +174,13 @@ typedef struct mln_request_header {
 /**
  * The answer that a mln_header_source fills with
  * mln_header_source_response_push().
+ *
+ * The library makes each one, for one call of the callback.
  */
-typedef struct mln_header_source_response {
-  uint32_t size;
-  void* context;
-} mln_header_source_response;
+typedef struct mln_header_source_response mln_header_source_response;
 
 /**
- * Adds a copy of `item` to the answer of the mln_header_source that wrote
+ * Adds a copy of `item` to the answer of the mln_header_source that received
  * `out_response`.
  *
  * Returns:

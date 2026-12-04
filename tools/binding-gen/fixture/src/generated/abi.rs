@@ -22,10 +22,6 @@ const _: () = assert!(core::mem::offset_of!(mln_diagnostic, size) == 0);
 unsafe impl crate::abi::Versioned for mln_diagnostic {
     const NAME: &'static str = "mln_diagnostic";
 }
-const _: () = assert!(core::mem::offset_of!(mln_header_source_response, size) == 0);
-unsafe impl crate::abi::Versioned for mln_header_source_response {
-    const NAME: &'static str = "mln_header_source_response";
-}
 const _: () = assert!(core::mem::offset_of!(mln_header_sourcing, size) == 0);
 unsafe impl crate::abi::Versioned for mln_header_sourcing {
     const NAME: &'static str = "mln_header_sourcing";

@@ -514,9 +514,10 @@ impl Header<'_> {
         let response = c_abi::response(def);
         let (push, signature) = c_abi::response_push(self.model, def, item)?;
         let summary = format!("The answer that a {} fills with {push}().", def.c.name);
-        self.doc(&Doc { summary, ..Doc::default() }, "");
-        self.aggregate("struct", &response, &c_abi::response_members(), &[]);
-        let summary = format!("Adds a copy of `item` to the answer of the {} that wrote `{out}`.", def.c.name);
+        let body = "The library makes each one, for one call of the callback.".to_owned();
+        self.doc(&Doc { summary, body, ..Doc::default() }, "");
+        let _ = writeln!(self.body, "typedef struct {response} {response};\n");
+        let summary = format!("Adds a copy of `item` to the answer of the {} that received `{out}`.", def.c.name);
         let returns =
             vec![ErrorDoc { kind: ErrorKind::InvalidState, doc: "when that callback has returned.".to_owned() }];
         self.doc_with(&Doc { summary, ..Doc::default() }, &returns, &[], &[], "");

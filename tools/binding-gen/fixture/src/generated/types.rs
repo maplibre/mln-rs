@@ -392,12 +392,13 @@ pub struct mln_request_header {
     pub value: mln_buffer_view,
 }
 /** The answer that a mln_header_source fills with
- mln_header_source_response_push().*/
+ mln_header_source_response_push().
+
+ The library makes each one, for one call of the callback.*/
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug)]
 pub struct mln_header_source_response {
-    pub size: u32,
-    pub context: *mut ::core::ffi::c_void,
+    _unused: [u8; 0],
 }
 /** Adds headers to a request before it goes out.
 
