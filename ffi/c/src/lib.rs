@@ -10,20 +10,25 @@
 //! signature. Tests of the API go in this crate, and maplibre-native-ffi's
 //! ABI suite also runs against the library (`mise run test:c-abi`).
 //!
-//! Each header's functions live in the module of its name. The modules the
-//! headers share hold the C-only rules: `export!` bodies, `handles`, struct
-//! versioning (`abi`), `buffer`s, `callback` registrations, `delivery` queues
-//! and `completion`s, the event batches that handlers receive (`events`), and
-//! the headers' geometry values (`geo`). The rules that every language
-//! binding shares, such as process exit, the thread that parses for callers
-//! that wait, URL rules and the log bridge, live in `mln_ffi_runtime`
-//! (ffi/runtime).
+//! Each header's functions live in the module of its name, which reads the
+//! caller's structs, checks their fields and views, and owns the handles. The
+//! modules the headers share hold the C-only rules: `export!` bodies,
+//! `handles`, struct versioning (`abi`), `buffer`s, `callback` registrations,
+//! `delivery` queues and `completion`s, the event batches that handlers
+//! receive (`events`), and the headers' geometry values (`geo`).
+//!
+//! The rules that every language binding shares live in `mln_ffi_runtime`
+//! (ffi/runtime): resource routes' and transforms' URL rules, the log bridge,
+//! gesture recognizers bound to a map, standalone expressions' parsing and
+//! evaluation, GeoJSON geometries, the checks on offline regions'
+//! definitions, and the process-wide services (process exit, the parse
+//! thread, the network status, the default registry and platform setup).
 //!
 //! In the browser, the library is a wasm-bindgen package per backend (`mise
 //! run c-web:build webgpu` or `gl`): its instance's exports are the raw
-//! functions and its memory, and `web` holds what a JavaScript host needs beside them, such
-//! as the object handles of `web.h` and the callback trampolines that
-//! tools/c-abi-gen generates. Everything runs on the thread that loaded the
+//! functions and its memory, and `web` holds what a JavaScript host needs
+//! beside them, such as the object handles of `web.h` and the callback
+//! trampolines that tools/c-abi-gen generates. Everything runs on the thread that loaded the
 //! module, and nothing waits.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

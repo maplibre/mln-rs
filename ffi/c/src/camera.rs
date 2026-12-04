@@ -654,7 +654,7 @@ unsafe fn coordinates_area(coordinates: *const mln_lat_lng, count: usize) -> Res
 /// As for [`buffer::text`].
 unsafe fn geometry_area(geometry: mln_buffer_view) -> Result<CameraFitArea, Error> {
     // SAFETY: the caller's contract.
-    let geometry = geo::geometry(unsafe { buffer::text(geometry, "geometry") }?, "geometry")?;
+    let geometry = mln_ffi_runtime::geometry::parse(unsafe { buffer::text(geometry, "geometry") }?, "geometry")?;
     let mut empty = true;
     for_each_point(&geometry, &mut |_| empty = false);
     if empty {

@@ -1,18 +1,15 @@
 //! `style_expression.h`: style expressions parsed and evaluated without a map.
 //!
-//! Both run on the [`parse_thread`](crate::parse_thread), so a deep expression
-//! needs no stack from the caller's thread.
+//! `mln_ffi_runtime::style_expression` parses and evaluates them on the parse
+//! thread; this module reads the caller's options and inputs and owns the
+//! handles.
 
 use core::ffi::c_char;
 use std::sync::Arc;
 
+use mln_ffi_runtime::style_expression::{self, ExpressionInputs};
 use mln_style::collections::VecSet;
-use mln_style::conversion::Convertible;
-use mln_style::expression::{
-    CameraContext, Dependency, EvaluationContext, Expr, Functions, ParsingContext, Type, TypeAnnotationOption,
-};
-use mln_style::feature::{Feature, Value as JsonValue, ValueObject};
-use mln_style::tile_id::CanonicalTileID;
+use mln_style::expression::{CameraContext, Dependency, Expr, Functions, Type};
 
 use crate::abi::{self, Fields};
 use crate::error::Error;
@@ -29,7 +26,7 @@ use crate::generated::types::{
     mln_style_expression_options, mln_style_expression_type, mln_style_expression_type_kind,
 };
 use crate::handles::{self, HandleKind, HandleTable};
-use crate::{buffer, geo, parse_thread, registry};
+use crate::{buffer, geo, registry};
 
 /// Parsed expressions, which only evaluation reads, so any number of threads
 /// may evaluate one at once.
@@ -60,10 +57,6 @@ unsafe fn optional_text(view: mln_buffer_view, name: &str) -> Result<Option<Stri
     }
     // SAFETY: the caller's contract.
     unsafe { owned_text(view, name) }.map(Some)
-}
-
-fn parse_json(text: &str, name: &str) -> Result<serde_json::Value, Error> {
-    serde_json::from_str(text).map_err(|error| Error::invalid_argument(format!("{name} is not valid JSON: {error}")))
 }
 
 fn type_kind(kind: mln_style_expression_type_kind) -> Option<Type> {
@@ -128,26 +121,6 @@ unsafe fn read_options(options: *const mln_style_expression_options) -> Result<(
     Ok((expected, functions))
 }
 
-fn parse(json: &str, expected: Option<Type>, functions: &Arc<Functions>) -> Result<Expr, Error> {
-    let document = parse_json(json, "expression")?;
-    // A result that must be a string is coerced rather than asserted, as a
-    // string layer property's is.
-    let annotation = (expected == Some(Type::String)).then_some(TypeAnnotationOption::Coerce);
-    let mut context = match expected {
-        Some(expected) => ParsingContext::with_expected(functions, expected),
-        None => ParsingContext::new(functions),
-    };
-    let Some(parsed) = context.parse_expression(&Convertible::from(&document), annotation) else {
-        return Err(Error::invalid_argument(format!("expression: {}", context.combined_errors())));
-    };
-    // No value of another type holds a collator, so checking the result's
-    // type keeps every result serializable.
-    if parsed.ty() == Type::Collator {
-        return Err(Error::invalid_argument("expression: a collator result has no JSON form"));
-    }
-    Ok(parsed)
-}
-
 /// `mln_style_expression_create()`.
 ///
 /// # Safety
@@ -167,7 +140,7 @@ pub(crate) unsafe extern "C" fn mln_style_expression_create(
         let (expected, functions) = unsafe { read_options(options) }?;
         // SAFETY: the caller's contract.
         let json = unsafe { owned_text(expression, "expression") }?;
-        let parsed = parse_thread::run(move || parse(&json, expected, &functions))??;
+        let parsed = style_expression::create(json, expected, functions)?;
         *out_expression = EXPRESSIONS.insert(Arc::new(parsed))?;
         Ok(())
     })
@@ -208,20 +181,6 @@ pub(crate) unsafe extern "C" fn mln_style_expression_get_info(
     })
 }
 
-/// The inputs of one evaluation, copied from the caller's for the parse
-/// thread. The JSON ones are still text.
-#[derive(Default)]
-struct Inputs {
-    zoom: Option<f64>,
-    color_ramp_parameter: Option<f64>,
-    feature: Option<String>,
-    feature_state: Option<String>,
-    global_state: Option<String>,
-    canonical_tile_id: Option<CanonicalTileID>,
-    available_images: VecSet<String>,
-    camera: Option<CameraContext>,
-}
-
 fn finite(value: Option<f64>, name: &str) -> Result<Option<f64>, Error> {
     match value {
         Some(value) if !value.is_finite() => Err(Error::invalid_argument(format!("{name} must be finite"))),
@@ -258,9 +217,9 @@ fn read_camera(camera: mln_style_expression_camera) -> Result<CameraContext, Err
 ///
 /// `inputs` is null or valid for [`abi::read_sized`], and its views and its
 /// image array are valid for the header's use of them.
-unsafe fn read_inputs(inputs: *const mln_style_expression_inputs) -> Result<Inputs, Error> {
+unsafe fn read_inputs(inputs: *const mln_style_expression_inputs) -> Result<ExpressionInputs, Error> {
     if inputs.is_null() {
-        return Ok(Inputs::default());
+        return Ok(ExpressionInputs::default());
     }
     // SAFETY: non-null, and the caller's contract. Keep uninitialized optional
     // members (such as `camera` with its `bool is_globe`) unread until their
@@ -312,7 +271,7 @@ unsafe fn read_inputs(inputs: *const mln_style_expression_inputs) -> Result<Inpu
         .then(|| unsafe { core::ptr::addr_of!((*ptr).camera).read() })
         .map(read_camera)
         .transpose()?;
-    Ok(Inputs {
+    Ok(ExpressionInputs {
         zoom,
         color_ramp_parameter,
         feature,
@@ -322,50 +281,6 @@ unsafe fn read_inputs(inputs: *const mln_style_expression_inputs) -> Result<Inpu
         available_images,
         camera,
     })
-}
-
-fn parse_feature(text: &str) -> Result<Feature<f64>, Error> {
-    let invalid = |error: geojson::Error| Error::invalid_argument(format!("feature is invalid: {error}"));
-    match serde_json::from_value(parse_json(text, "feature")?).map_err(geojson::Error::from).map_err(invalid)? {
-        geojson::GeoJson::Feature(feature) => Feature::try_from(feature).map_err(invalid),
-        _ => Err(Error::invalid_argument("feature must contain one GeoJSON Feature")),
-    }
-}
-
-fn parse_object(text: Option<&str>, name: &str) -> Result<Option<ValueObject>, Error> {
-    let Some(text) = text else { return Ok(None) };
-    let document = parse_json(text, name)?;
-    if !document.is_object() {
-        return Err(Error::invalid_argument(format!("{name} must contain a JSON object")));
-    }
-    match JsonValue::from(document) {
-        JsonValue::Object(object) => Ok(Some(object)),
-        _ => Err(Error::invalid_argument(format!("{name} must contain a JSON object"))),
-    }
-}
-
-/// Evaluates `expression` and writes its result as JSON.
-fn evaluate(expression: &Expr, inputs: &Inputs) -> Result<String, Error> {
-    let feature = inputs.feature.as_deref().map(parse_feature).transpose()?;
-    let feature_state = parse_object(inputs.feature_state.as_deref(), "feature_state")?;
-    let global_state = parse_object(inputs.global_state.as_deref(), "global_state")?;
-    let context = EvaluationContext {
-        zoom: inputs.zoom,
-        color_ramp_parameter: inputs.color_ramp_parameter,
-        feature_state: feature_state.as_ref(),
-        global_state: global_state.as_ref(),
-        canonical: inputs.canonical_tile_id.as_ref(),
-        available_images: Some(&inputs.available_images),
-        camera: inputs.camera,
-        ..EvaluationContext::default()
-    };
-    let result = match &feature {
-        Some(feature) => mln_style::expression::evaluate_feature_with_context(expression, feature, context),
-        None => expression.evaluate(&context),
-    };
-    let result = result.map_err(|error| Error::invalid_argument(format!("expression: {}", error.message())))?;
-    // A NaN or infinite number becomes null, as `JSON.stringify()` writes it.
-    Ok(mln_style::conversion::value_to_json(&mln_style::expression::value::to_feature_value(&result)).to_string())
 }
 
 /// `mln_style_expression_evaluate()`.
@@ -389,7 +304,7 @@ pub(crate) unsafe extern "C" fn mln_style_expression_evaluate(
         let expression = EXPRESSIONS.get(expression)?;
         // SAFETY: the caller's contract.
         let inputs = unsafe { read_inputs(inputs) }?;
-        let json = parse_thread::run(move || evaluate(&expression, &inputs))??;
+        let json = style_expression::evaluate_json(expression, inputs)?;
         // SAFETY: the caller's contract.
         unsafe { buffer::write_text(&json, out_json, json_capacity, out_json_length, ("out_json", "out_json_length")) }
     })
@@ -399,43 +314,6 @@ pub(crate) unsafe extern "C" fn mln_style_expression_evaluate(
 mod tests {
     use super::*;
     use crate::generated::types::MLN_STATUS_OK;
-
-    /// What `json` evaluates to without inputs, as JSON.
-    fn evaluate(json: &str) -> String {
-        let text = mln_buffer_view { data: json.as_ptr().cast(), size: json.len() };
-        let mut expression = handles::NULL;
-        let mut result = [0 as c_char; 64];
-        let mut length = 0;
-        // SAFETY: locals that outlive the calls, the capacity of `result`,
-        // and null diagnostics.
-        unsafe {
-            let status =
-                mln_style_expression_create(text, core::ptr::null(), &raw mut expression, core::ptr::null_mut());
-            assert_eq!(status, MLN_STATUS_OK);
-            let status = mln_style_expression_evaluate(
-                expression,
-                core::ptr::null(),
-                result.as_mut_ptr(),
-                result.len(),
-                &raw mut length,
-                core::ptr::null_mut(),
-            );
-            assert_eq!(status, MLN_STATUS_OK);
-        }
-        mln_style_expression_release(expression);
-        String::from_utf8(result[..length].iter().map(|byte| byte.to_ne_bytes()[0]).collect()).unwrap()
-    }
-
-    #[test]
-    fn the_deepest_expression_parses_and_evaluates_on_a_small_stack() {
-        // serde_json's recursion limit, as nested sums, from a thread with
-        // musl's default stack.
-        let depth = 126;
-        let json = format!("{}1{}", r#"["+", 1, "#.repeat(depth), "]".repeat(depth));
-        let result =
-            std::thread::Builder::new().stack_size(128 << 10).spawn(move || evaluate(&json)).unwrap().join().unwrap();
-        assert_eq!(result, format!("{}.0", depth + 1));
-    }
 
     #[test]
     fn unset_camera_input_is_never_materialized() {

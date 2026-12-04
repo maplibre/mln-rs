@@ -26,6 +26,10 @@ d3d12 = ["mln_runtime/d3d12"]
 gl = ["mln_runtime/gl"]
 
 [dependencies]
+# The GeoJSON geometries and features that callers pass as text.
+geo-types.workspace = true
+geojson.workspace = true
+serde_json.workspace = true
 # The built-in registrations and bundled layer plugins of the default
 # registry.
 mln_builtins.workspace = true
@@ -48,9 +52,6 @@ libc.workspace = true
 # The app's languages, which android_init() reads for the system fonts.
 [target.'cfg(target_os = "android")'.dependencies]
 mln_engine = { workspace = true, features = ["system-fonts"] }
-
-[dev-dependencies]
-serde_json.workspace = true
 
 [lints]
 workspace = true

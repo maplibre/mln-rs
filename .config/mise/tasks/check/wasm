@@ -14,10 +14,11 @@
 # in a C build (`cc`) that would need that clang, or if either of the map's
 # modules gets the other's backend (mln_gl and its GL
 # bindings, mln_webgpu and wgpu), or if the browser build brings in ICU4X: it
-# takes its locale services from the browser's `Intl`. Then the C library
-# (ffi/c, with mln_runtime) as its browser package builds it, once per
-# backend, with the same checks on what it brings in, and neither backend's
-# package may carry the other's.
+# takes its locale services from the browser's `Intl`. Then the FFI runtime
+# (ffi/runtime) and the C library over it (ffi/c, with mln_runtime) as its
+# browser package builds it, once per backend, with the same checks on what
+# the C library brings in, and neither backend's package may carry the
+# other's.
 set -euo pipefail
 source tools/dev-shell.sh
 
@@ -51,6 +52,7 @@ lacks '^(mln-rs-webgpu|wgpu) ' -p mln-rs-web --no-default-features --features we
 lacks '^icu_' -p mln-rs-web --edges normal
 lacks '^tracing-subscriber ' -p mln-rs-web --edges normal
 for backend in webgpu gl; do
+    cargo clippy --target wasm32-unknown-unknown -p mln-rs-ffi-runtime --no-default-features --features "$backend"
     cargo clippy --target wasm32-unknown-unknown -p mln-rs-c --no-default-features --features "$backend"
     lacks '^(rusqlite|icu_) ' -p mln-rs-c --no-default-features --features "$backend" --edges normal
     lacks '^cc ' -p mln-rs-c --no-default-features --features "$backend" --edges normal,build

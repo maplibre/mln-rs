@@ -43,9 +43,9 @@ tracing.workspace = true
 mln_gfx.workspace = true
 # The GeoJSON tiling of plugin sources' features.
 mln_builtins.workspace = true
-# The rules that every language binding shares: process exit, the parse
-# thread, the network status, the default registry, platform init, URL rules
-# and the log bridge.
+# The rules that every language binding shares: URL rules, the log bridge,
+# gesture recognizers, standalone expressions, GeoJSON geometries, offline
+# regions' checks, and the process-wide services.
 mln_ffi_runtime.workspace = true
 # The plugin layer and source types, and the engine types that the C API names.
 mln_engine.workspace = true

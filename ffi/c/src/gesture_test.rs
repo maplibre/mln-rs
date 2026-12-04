@@ -74,7 +74,7 @@ fn options() -> mln_gesture_options {
 
 /// The options that `recognizer` holds.
 fn held(recognizer: mln_gesture_recognizer) -> GestureOptions {
-    RECOGNIZERS.get(recognizer).unwrap().lock().gestures.options().clone()
+    RECOGNIZERS.get(recognizer).unwrap().lock().recognizer.options().clone()
 }
 
 #[test]

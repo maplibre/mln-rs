@@ -97,8 +97,9 @@ the suite owns its own contracts:
   through its public API.
 - `mln_runtime`'s tests own threads, sessions, frame pacing and teardown.
 - `mln_ffi_runtime`'s tests own the rules that every language binding shares,
-  such as the parse thread, process exit, the default registry, URL rules and
-  log routing, and `mln_c`'s own the C API's contract.
+  such as the parse thread, process exit, the default registry, URL rules, log
+  routing and the checks on expressions, geometries and offline regions, and
+  `mln_c`'s own the C API's contract.
 
 A test:
 

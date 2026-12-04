@@ -1,8 +1,8 @@
 //! `gesture.h`: a gesture recognizer that moves a map's camera.
 //!
-//! Each recognizer is an `mln_engine::gestures::GestureRecognizer` with the runtime
-//! map it moves, behind a lock: calls run on the caller's thread, and the
-//! camera moves they make go to the map as commands.
+//! Each recognizer is an `mln_ffi_runtime::gesture::Recognizer` with the
+//! runtime map it moves, behind a lock: calls run on the caller's thread, and
+//! the camera moves they make go to the map as commands.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -11,9 +11,10 @@ use ::mln_engine::camera::{MomentumDecay, MomentumDecayModel, MomentumEasing, Mo
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{
     AxisOptions, BoxZoomOptions, DeltaOptions, DragAction, DragOptions, Fling, GestureAnchor, GestureBehavior,
-    GestureEvent, GestureMetrics, GestureOptions, GestureRecognizer, Input, Modes, NextTick, Notch, PinchOptions,
-    PointerFlags, PointerKind, TapDragOptions, TapZoomOptions,
+    GestureEvent, GestureMetrics, GestureOptions, Input, Modes, NextTick, Notch, PinchOptions, PointerFlags,
+    PointerKind, TapDragOptions, TapZoomOptions,
 };
+use mln_ffi_runtime::gesture::GestureOutcome;
 use parking_lot::Mutex;
 
 use crate::abi::{self, Fields};
@@ -70,7 +71,7 @@ use crate::{geo, map};
 /// A recognizer, the map it moves, and the events that a call couldn't fit
 /// in its result, which the next one reports first.
 struct Recognizer {
-    gestures: GestureRecognizer<::mln_runtime::Map>,
+    recognizer: mln_ffi_runtime::gesture::Recognizer,
     events: VecDeque<GestureEvent>,
 }
 
@@ -714,17 +715,17 @@ fn event(event: GestureEvent) -> mln_gesture_event {
 
 impl Recognizer {
     /// What the call just made did, with as many of the events as fit.
-    fn result(&mut self, handled: bool, next_tick: Option<NextTick>) -> mln_gesture_result {
-        self.events.extend(self.gestures.take_events());
+    fn result(&mut self, outcome: GestureOutcome) -> mln_gesture_result {
+        self.events.extend(outcome.events);
         // SAFETY: zeros are a valid result: no events, no box.
         let mut result: mln_gesture_result = unsafe { core::mem::zeroed() };
-        result.handled = handled;
-        (result.next_tick, result.next_tick_ms) = match next_tick {
+        result.handled = outcome.handled;
+        (result.next_tick, result.next_tick_ms) = match outcome.next_tick {
             None => (MLN_GESTURE_NEXT_TICK_NONE, 0.0),
             Some(NextTick::Frame) => (MLN_GESTURE_NEXT_TICK_FRAME, 0.0),
             Some(NextTick::At(ms)) => (MLN_GESTURE_NEXT_TICK_AT, ms),
         };
-        if let Some([a, b]) = self.gestures.box_zoom() {
+        if let Some([a, b]) = outcome.box_zoom {
             result.box_zoom_active = true;
             result.box_zoom = mln_screen_box { min: geo::from_screen_point(a), max: geo::from_screen_point(b) };
         }
@@ -764,9 +765,8 @@ pub(crate) unsafe extern "C" fn mln_gesture_recognizer_create(
             // and each axis's notches.
             unsafe { self::options(raw.as_ptr(), &GestureOptions::default()) }?
         };
-        let gestures = GestureRecognizer::with_options(map, gesture_options)
-            .map_err(|error| Error::invalid_argument(error.to_string()))?;
-        let recognizer = Recognizer { gestures, events: VecDeque::new() };
+        let recognizer = mln_ffi_runtime::gesture::Recognizer::new(map, gesture_options)?;
+        let recognizer = Recognizer { recognizer, events: VecDeque::new() };
         *out_recognizer = RECOGNIZERS.insert(Arc::new(Mutex::new(recognizer)))?;
         Ok(())
     })
@@ -801,8 +801,8 @@ pub(crate) unsafe extern "C" fn mln_gesture_recognizer_set_options(
         let mut recognizer = recognizer.lock();
         // SAFETY: the caller's contract covers the masks, selected members,
         // and each axis's notches.
-        let next = unsafe { self::options(raw.as_ptr(), recognizer.gestures.options()) }?;
-        recognizer.gestures.set_options(next).map_err(|error| Error::invalid_argument(error.to_string()))
+        let next = unsafe { self::options(raw.as_ptr(), recognizer.recognizer.options()) }?;
+        Ok(recognizer.recognizer.set_options(next)?)
     })
 }
 
@@ -829,9 +829,8 @@ pub(crate) unsafe extern "C" fn mln_gesture_recognizer_handle(
         let input = unsafe { self::input(raw.as_ptr()) }?;
         let time = finite(time_ms, "time_ms")?;
         let mut recognizer = recognizer.lock();
-        let handled = recognizer.gestures.handle(input, time);
-        let next_tick = recognizer.gestures.next_tick();
-        let result = recognizer.result(handled, next_tick);
+        let outcome = recognizer.recognizer.handle(input, time);
+        let result = recognizer.result(outcome);
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_result, &result) }
     })
@@ -855,8 +854,8 @@ pub(crate) unsafe extern "C" fn mln_gesture_recognizer_tick(
         unsafe { abi::check_out_size(out_result) }?;
         let time = finite(time_ms, "time_ms")?;
         let mut recognizer = recognizer.lock();
-        let next_tick = recognizer.gestures.tick(time);
-        let result = recognizer.result(false, next_tick);
+        let outcome = recognizer.recognizer.tick(time);
+        let result = recognizer.result(outcome);
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_result, &result) }
     })

@@ -2,14 +2,13 @@
 //! their downloads, and the events that a download reports.
 
 use ::mln_runtime::{EventMask, Offline};
-use geo_types::Geometry;
 use mln_engine::storage::chrono::Timestamp;
 use mln_engine::storage::offline::{
     OfflineGeometryRegionDefinition, OfflineRegion, OfflineRegionDefinition, OfflineRegionDownloadState,
     OfflineRegionExpiry, OfflineRegionStatus, OfflineTilePyramidRegionDefinition,
 };
+use mln_ffi_runtime::offline;
 use mln_style::geo::LatLngBounds;
-use mln_style::geometry::for_each_point;
 
 use crate::buffer::LentText;
 use crate::completion::{self, CompletionValue, Generations, PendingCompletion};
@@ -214,38 +213,15 @@ unsafe fn metadata(metadata: *const u8, size: usize) -> Result<Vec<u8>, Error> {
 /// As for [`buffer::text`].
 unsafe fn style_url(view: mln_buffer_view) -> Result<String, Error> {
     // SAFETY: the caller's contract.
-    let url = unsafe { buffer::text(view, "offline region style URL") }?;
-    if url.is_empty() {
-        return Err(Error::invalid_argument("offline region style URL must not be empty"));
-    }
-    Ok(url.to_owned())
+    Ok(offline::style_url(unsafe { buffer::text(view, "offline region style URL") }?)?)
 }
 
-/// The bounds of a tile pyramid, whose southwest corner must not be north or
-/// east of its northeast corner.
+/// The bounds of a tile pyramid, whose corners must be coordinates in order.
 fn bounds(bounds: mln_lat_lng_bounds) -> Result<LatLngBounds, Error> {
-    let invalid = || Error::invalid_argument("offline region bounds are invalid");
-    let southwest = geo::lat_lng(bounds.southwest).map_err(|_| invalid())?;
-    let northeast = geo::lat_lng(bounds.northeast).map_err(|_| invalid())?;
-    if southwest.latitude() > northeast.latitude() || southwest.longitude() > northeast.longitude() {
-        return Err(invalid());
-    }
-    Ok(LatLngBounds::hull(southwest, northeast))
-}
-
-/// The GeoJSON geometry of a geometry region, parsed on the parse thread. It
-/// must have at least one coordinate.
-fn geometry(json: &str) -> Result<Geometry<f64>, Error> {
-    if json.is_empty() {
-        return Err(Error::invalid_argument("geometry must not be empty"));
-    }
-    let geometry = geo::geometry(json, "geometry")?;
-    let mut points = 0usize;
-    for_each_point(&geometry, &mut |_| points += 1);
-    if points == 0 {
-        return Err(Error::invalid_argument("offline region geometry must contain at least one coordinate"));
-    }
-    Ok(geometry)
+    let invalid = |_| Error::invalid_argument("offline region bounds are invalid");
+    let southwest = geo::lat_lng(bounds.southwest).map_err(invalid)?;
+    let northeast = geo::lat_lng(bounds.northeast).map_err(invalid)?;
+    Ok(offline::bounds(southwest, northeast)?)
 }
 
 /// The definition that a caller's `mln_offline_region_definition` gives.
@@ -280,7 +256,7 @@ unsafe fn definition(definition: *const mln_offline_region_definition) -> Result
             // SAFETY: the caller's contract.
             let style_url = unsafe { style_url(shaped.style_url) }?;
             // SAFETY: the caller's contract.
-            let geometry = geometry(unsafe { buffer::text(shaped.geometry, "geometry") }?)?;
+            let geometry = offline::geometry(unsafe { buffer::text(shaped.geometry, "geometry") }?)?;
             Ok(OfflineGeometryRegionDefinition::new(
                 style_url,
                 geometry,
@@ -671,18 +647,5 @@ mod tests {
         assert_eq!(message(&ratio), "offline region pixel ratio is invalid");
         assert_eq!(message(&no_style), "offline region style URL must not be empty");
         assert!(message(&mln_offline_region_definition { type_: 3, ..pyramid() }).contains("names no type"));
-    }
-
-    #[test]
-    fn a_geometry_is_one_geojson_geometry_with_a_coordinate() {
-        assert!(message(&shaped("not json")).starts_with("geometry is not valid JSON"));
-        assert!(message(&shaped(r#"{"type":"Point"}"#)).starts_with("geometry is invalid"));
-        let feature = r#"{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[1,2]}}"#;
-        assert_eq!(message(&shaped(feature)), "geometry must contain one GeoJSON Geometry");
-        assert_eq!(
-            message(&shaped(r#"{"type":"GeometryCollection","geometries":[]}"#)),
-            "offline region geometry must contain at least one coordinate"
-        );
-        assert_eq!(message(&shaped("")), "geometry must not be empty");
     }
 }
