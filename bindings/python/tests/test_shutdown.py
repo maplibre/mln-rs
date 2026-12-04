@@ -55,24 +55,28 @@ def test_the_interpreter_exits_with_the_library_live(corrupt_cache: Path) -> Non
         assert "Traceback" not in exited.stderr, f"{case}: {exited.stderr}"
 
 
+# The parent's dispatcher runs as it forks, and the child awaits through one of
+# its own. The awaitables complete through the dispatcher without the library's
+# work, which macOS's system libraries don't allow in a forked child.
 FORK = """
 import asyncio
+import importlib
 import os
 
-from mln import runtime
+testing = importlib.import_module("mln._native")._testing
 
 
-async def clear() -> None:
-    rt = runtime.Runtime()
-    await rt.run_cache_database_operation(runtime.CacheDatabaseOperation.CLEAR)
-    await rt.release()
+async def ready(value: int) -> int:
+    result: int = await testing.ready(value)
+    return result
 
 
-asyncio.run(clear())
+assert asyncio.run(ready(1)) == 1
 child = os.fork()
 if child == 0:
-    asyncio.run(asyncio.wait_for(clear(), timeout=30))
-    os._exit(0)
+    value = asyncio.run(asyncio.wait_for(ready(2), timeout=30))
+    os._exit(0 if value == 2 else 1)
+assert asyncio.run(ready(3)) == 3
 _, status = os.waitpid(child, 0)
 assert os.waitstatus_to_exitcode(status) == 0
 """

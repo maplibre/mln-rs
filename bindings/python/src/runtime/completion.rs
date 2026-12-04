@@ -93,6 +93,14 @@ pub(crate) fn sent<T: Send + 'static>(
     Ok(Bound::new(py, Sent(Mutex::new(Some(Box::pin(waiting)))))?.into_any())
 }
 
+/// For the binding's own tests: an awaitable of `value`, whose completion
+/// goes through the dispatcher as a library thread's does, without any of
+/// the library's work.
+#[pyfunction]
+pub(crate) fn ready(py: Python<'_>, value: Py<PyAny>) -> PyResult<Bound<'_, PyAny>> {
+    sent(py, Completion::ready(Ok(value)), |py, value| Ok(value.into_bound(py)))
+}
+
 #[pymethods]
 impl Sent {
     /// Awaits the command, through a coroutine of [`Sent::wait`].

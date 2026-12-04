@@ -57,9 +57,10 @@ and a callback's calls are an `mln.Stream`, an async iterator bounded as the
 surface's stream says, which counts what it drops. Closing a stream, or dropping
 it, revokes its callback. Library threads never run Python code or wait for the
 GIL, and stop handing anything to Python when the interpreter exits; a forked
-child starts its own thread to hand them over. An object compares by identity,
-and a two-phase object is an async context manager that releases it unless it
-was released already; dropping one never blocks.
+child starts its own thread to hand them over, though on macOS the library's
+work uses system libraries that don't work in a child that `os.fork()` made. An
+object compares by identity, and a two-phase object is an async context manager
+that releases it unless it was released already; dropping one never blocks.
 
 ## Build and test
 
