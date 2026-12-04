@@ -253,7 +253,8 @@ export interface StartPreviews {
   width: number;
   height: number;
   ratio: number;
-  camera: Camera;
+  /** Each preview's camera, in `previews`'s order. */
+  cameras: Camera[];
   /** The projection in place of the styles' own, as ToMap's. */
   projection: ProjectionType | null;
   /** As Start's. */
@@ -264,8 +265,8 @@ export interface StartPreviews {
 /** From the page to the previews' Web Worker. */
 export type ToPreviews =
   | StartPreviews
-  // The camera every preview shows from its next frame on.
-  | { type: "camera"; camera: Camera }
+  // Each preview's camera, in `previews`'s order, from its next frame on.
+  | { type: "camera"; cameras: Camera[] }
   | { type: "projection"; projection: ProjectionType | null }
   | { type: "resize"; width: number; height: number }
   | { type: "pixelRatio"; ratio: number };

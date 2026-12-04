@@ -2,7 +2,9 @@
 // styles.ts, grouped by who makes it. Each preview is a map of its own that
 // shows the area the map shows, in the map's shape, zoomed out to fit, and
 // follows the map's camera while the picker is open: the dialog takes no
-// input from the map around it, which stays in use.
+// input from the map around it, which stays in use. A style that opens
+// somewhere of its own (styles.ts's `camera`) shows that place instead,
+// unless the map shows that style.
 //
 // The previews' maps run in one Web Worker (preview-worker.ts) with tile
 // workers' Web Workers of its own, on the module the page compiled. They
@@ -156,16 +158,29 @@ export function createStylePicker(options: StylePickerOptions): StylePicker {
 
   const post = (message: ToPreviews, transfer: Transferable[] = []) =>
     previews?.worker.postMessage(message, transfer);
-  // The camera a preview shows for the map's: zoomed out until the preview
-  // holds all that the map shows, which is more than that along one axis
-  // where their shapes differ, and at zoom 0.
-  function previewCamera(): Camera {
+  // The camera a preview of `style` shows for the map's: zoomed out until
+  // the preview holds all that the map shows, which is more than that along
+  // one axis where their shapes differ, and at zoom 0. Picking a style with a
+  // `camera` jumps there with the map's bearing and pitch (main.ts), and so
+  // does its preview.
+  function previewCamera(style: Style): Camera {
     const [lat, lon, zoom, bearing, pitch] = camera;
+    const own = style.key === current?.key ? undefined : style.camera;
+    const [centerLat, centerLon, centerZoom] = own
+      ? [own.center[1], own.center[0], own.zoom]
+      : [lat, lon, zoom];
     const smaller = Math.max(mapSize[0] / size[0], mapSize[1] / size[1], 1);
-    return [lat, lon, Math.max(0, zoom - Math.log2(smaller)), bearing, pitch];
+    return [
+      centerLat,
+      centerLon,
+      Math.max(0, centerZoom - Math.log2(smaller)),
+      bearing,
+      pitch,
+    ];
   }
+  const previewCameras = () => entries.map(({ style }) => previewCamera(style));
   const sendCamera = () => {
-    if (previews?.started) post({ type: "camera", camera: previewCamera() });
+    if (previews?.started) post({ type: "camera", cameras: previewCameras() });
   };
 
   // Lays the previews out in as many columns as fit the list, in the map's
@@ -254,7 +269,7 @@ export function createStylePicker(options: StylePickerOptions): StylePicker {
             width: size[0],
             height: size[1],
             ratio,
-            camera: previewCamera(),
+            cameras: previewCameras(),
             projection,
             fallbackFontFaces: options.fallbackFontFaces,
             localIdeographs: options.localIdeographs,
@@ -314,6 +329,7 @@ export function createStylePicker(options: StylePickerOptions): StylePicker {
           "aria-current",
           String(entry.style.key === style.key),
         );
+      sendCamera();
     },
     setCamera(next) {
       camera = next;
