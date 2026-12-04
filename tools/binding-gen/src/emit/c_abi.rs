@@ -502,8 +502,9 @@ pub(crate) fn response_push(model: &Model<'_>, def: &TypeDef, item: &TypeRef) ->
 }
 
 /// A callback typedef's parameters: the user data, then the callback's. A
-/// list is a pointer to its items and their count, which a list of sized
-/// items can't be, as their size is the C library's own.
+/// list of records is a pointer to its list view (`mln_<item>_list`), whose
+/// stride lets a newer library's items grow, and any other list a pointer
+/// to its items and their count.
 ///
 /// # Errors
 ///
@@ -512,35 +513,32 @@ pub(crate) fn callback_params(model: &Model<'_>, params: &[Param]) -> Result<Vec
     let mut members = vec![Member::new("user_data", CType::pointer(CType::Void, true))];
     for param in params {
         match &param.ty {
-            TypeRef::List(item) if !sized(model, item)? => {
-                members.extend(self::members(model, &param.name, &param.ty, param.c_count.as_deref())?);
-            }
+            TypeRef::List(item) => match &**item {
+                TypeRef::Ref(id) if let Some(list) = &model.ty(id)?.c.list => {
+                    members.push(Member::new(&param.name, CType::pointer(CType::named(list.clone()), false)));
+                }
+                TypeRef::Ref(id)
+                    if matches!(
+                        model.ty(id)?.kind,
+                        TypeKind::Record { .. } | TypeKind::Options { .. } | TypeKind::Union { .. }
+                    ) =>
+                {
+                    return Err(format!(
+                        "no C form for a list of `{id}` without a list view in a callback's parameter"
+                    ));
+                }
+                _ => members.extend(self::members(model, &param.name, &param.ty, param.c_count.as_deref())?),
+            },
             ty => members.push(Member::new(&param.name, value(model, ty, Place::CallbackParam)?)),
         }
     }
     Ok(members)
 }
 
-/// Whether a value of `ty` is a sized struct, which a newer library can make
-/// larger.
-///
-/// # Errors
-///
-/// When `ty` names a type that the model lacks.
-pub(crate) fn sized(model: &Model<'_>, ty: &TypeRef) -> Result<bool, String> {
-    let TypeRef::Ref(id) = ty else { return Ok(false) };
-    Ok(matches!(
-        model.ty(id)?.kind,
-        TypeKind::Record { sized: true, .. }
-            | TypeKind::Options { sized: true, .. }
-            | TypeKind::Union { sized: true, .. }
-    ))
-}
-
-/// The members of the view of a returned list of `def`, `mln_<id>_list`: its
+/// The members of the view of a lent list of `def`, `mln_<id>_list`: its
 /// size, the distance between its items, which a newer library's larger
-/// sized records make greater than the caller's size of them, its items and
-/// their count.
+/// records make greater than the caller's size of them, its items and their
+/// count.
 ///
 /// # Errors
 ///

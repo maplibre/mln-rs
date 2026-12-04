@@ -163,13 +163,6 @@ pub fn Strided(comptime T: type) type {
             return .{ .items = raw.items, .item_size = raw.item_size, .len = raw.count };
         }
 
-        /// The `count` items at `items`, a C array of this binding's own
-        /// size of them.
-        pub fn fromItems(raw: anytype, count: usize) Self {
-            const Raw = @typeInfo(@TypeOf(raw)).pointer.child;
-            return .{ .items = raw, .item_size = @sizeOf(Raw), .len = count };
-        }
-
         /// The item at `index`, which is less than `len`.
         pub fn at(self: Self, index: usize) T {
             std.debug.assert(index < self.len);

@@ -920,9 +920,9 @@ pub const RuntimeEventCallback = struct {
         };
     }
 
-    fn trampoline(user_data: ?*anyopaque, events: [*c]const c.mln_runtime_event, event_count: usize) callconv(.c) void {
+    fn trampoline(user_data: ?*anyopaque, events: [*c]const c.mln_runtime_event_list) callconv(.c) void {
         const self = support.callback(RuntimeEventCallback, user_data);
-        self.events(self.context, support.Strided(RuntimeEvent).fromItems(events, event_count));
+        self.events(self.context, support.Strided(RuntimeEvent).fromList(events.*));
     }
 };
 

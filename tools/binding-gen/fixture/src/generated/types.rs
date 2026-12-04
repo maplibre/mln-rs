@@ -259,7 +259,7 @@ pub struct mln_region {
     pub id: i64,
     pub name: mln_buffer_view,
 }
-/** A list of mln_region that a function lends.
+/** A list of mln_region that the library lends.
 
  Step through `items` by `item_size` bytes, as MLN_STRIDED_AT() does: a newer
  library's items can be larger than the mln_region in these headers.*/
@@ -465,6 +465,18 @@ pub struct mln_runtime_event {
     pub region: i64,
     pub message: mln_buffer_view,
 }
+/** A list of mln_runtime_event that the library lends.
+
+ Step through `items` by `item_size` bytes, as MLN_STRIDED_AT() does: a newer
+ library's items can be larger than the mln_runtime_event in these headers.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_runtime_event_list {
+    pub size: u32,
+    pub item_size: u32,
+    pub items: *const mln_runtime_event,
+    pub count: usize,
+}
 /** Receives a runtime's events, each batch in the order they happened.
 
  Lifetimes:
@@ -472,8 +484,7 @@ pub struct mln_runtime_event {
 pub type mln_runtime_event_callback = ::core::option::Option<
     unsafe extern "C" fn(
         user_data: *mut ::core::ffi::c_void,
-        events: *const mln_runtime_event,
-        event_count: usize,
+        events: *const mln_runtime_event_list,
     ),
 >;
 /// A runtime's event handler, for mln_runtime_set_event_handler().

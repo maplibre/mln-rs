@@ -27,7 +27,7 @@
 //! | list of a fixed capacity | `support.Fixed(T, capacity)` |
 //! | returned text | `[]u8` that the caller frees |
 //! | returned list | `support.Strided(T)`, or the caller's `[]T` as long as a parameter |
-//! | callback's list | `support.Strided(T)` of the library's items, or `[]const T` of a `T` whose Zig form is its C one |
+//! | callback's list | `support.Strided(T)` of records, or `[]const T` of a `T` whose Zig form is its C one |
 //! | completion | a `Completion(T)` parameter, `T` its value or `void`; a command's `?Completion(T)` |
 //! | started object | the object, with a `Completion(void)` of its readiness |
 //!
@@ -1079,18 +1079,25 @@ impl<'m, 'a> Emitter<'m, 'a> {
         for param in params {
             let ident = names::ident(&param.name);
             let (ty, value) = match &param.ty {
-                // A list is its items and their count, which a list of
-                // values that decode the library's reads as it's read.
+                // A list of records is the library's list view, read as it's
+                // read, and any other list its items and their count.
                 TypeRef::List(item_ty) => {
-                    let count = param.c_count.as_deref().ok_or_else(|| format!("`{}` has no C count", param.name))?;
-                    let count = names::ident(count);
                     let item = self.zig_type(item_ty)?;
-                    if self.same_layout(item_ty)? {
+                    let view = match &**item_ty {
+                        TypeRef::Ref(id) => self.model.ty(id)?.c.list.is_some(),
+                        _ => false,
+                    };
+                    if view {
+                        let ty = format!("support.Strided({item})");
+                        let value = format!("{ty}.fromList({ident}.*)");
+                        (ty, value)
+                    } else if self.same_layout(item_ty)? {
+                        let count =
+                            param.c_count.as_deref().ok_or_else(|| format!("`{}` has no C count", param.name))?;
+                        let count = names::ident(count);
                         (format!("[]const {item}"), format!("support.items({item}, {ident}, {count})"))
                     } else {
-                        let ty = format!("support.Strided({item})");
-                        let value = format!("{ty}.fromItems({ident}, {count})");
-                        (ty, value)
+                        return Err(format!("the Zig emitter passes no list of {item_ty:?} to a callback yet"));
                     }
                 }
                 ty => (self.zig_type(ty)?, self.callback_value(ty, &ident)?),

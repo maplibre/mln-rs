@@ -39,7 +39,7 @@ typedef struct mln_region {
 } mln_region;
 
 /**
- * A list of mln_region that a function lends.
+ * A list of mln_region that the library lends.
  *
  * Step through `items` by `item_size` bytes, as MLN_STRIDED_AT() does: a newer
  * library's items can be larger than the mln_region in these headers.
@@ -258,13 +258,26 @@ typedef struct mln_runtime_event {
 } mln_runtime_event;
 
 /**
+ * A list of mln_runtime_event that the library lends.
+ *
+ * Step through `items` by `item_size` bytes, as MLN_STRIDED_AT() does: a newer
+ * library's items can be larger than the mln_runtime_event in these headers.
+ */
+typedef struct mln_runtime_event_list {
+  uint32_t size;
+  uint32_t item_size;
+  const mln_runtime_event* items;
+  size_t count;
+} mln_runtime_event_list;
+
+/**
  * Receives a runtime's events, each batch in the order they happened.
  *
  * Lifetimes:
  * `events` stays valid until the callback returns.
  */
 typedef void (*mln_runtime_event_callback)(
-  void* user_data, const mln_runtime_event* events, size_t event_count
+  void* user_data, const mln_runtime_event_list* events
 );
 
 /** A runtime's event handler, for mln_runtime_set_event_handler(). */

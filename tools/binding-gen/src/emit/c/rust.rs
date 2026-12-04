@@ -2609,17 +2609,37 @@ impl<'a> Generator<'a> {
                     _ => Err(format!("`{callback}`: the C emitter doesn't pass a `{id}` to a callback yet")),
                 }
             }
-            // The items and their count, in memory that the closure that
-            // calls the host holds.
+            // The items, in memory that the closure that calls the host
+            // holds, and their count, or a list view of them that lives until
+            // the host returns.
             TypeRef::List(item) => {
                 let item_type = self.rust_type(item)?;
                 let lent = self.krate("lend", "LentList");
                 let encode = self.item_encoder(item, callback)?;
-                Ok((
-                    quote!(&[#item_type]),
-                    Some(quote!(let #name = #lent::new(#name.to_vec(), #encode);)),
-                    quote!(#name.items(), #name.count()),
-                ))
+                let convert = quote!(let #name = #lent::new(#name.to_vec(), #encode););
+                let view = match &**item {
+                    TypeRef::Ref(id) => {
+                        let def = self.model.ty(id)?;
+                        def.c.list.as_deref().map(|view| (view, def.c.name.as_str()))
+                    }
+                    _ => None,
+                };
+                let argument = if let Some((view, c_item)) = view {
+                    let view = self.c(view);
+                    let c_item = self.c(c_item);
+                    let from_ref = self.std("core::ptr", "from_ref");
+                    quote! {
+                        #from_ref(&#view {
+                            size: size_of::<#view>() as u32,
+                            item_size: size_of::<#c_item>() as u32,
+                            items: #name.items(),
+                            count: #name.count(),
+                        })
+                    }
+                } else {
+                    quote!(#name.items(), #name.count())
+                };
+                Ok((quote!(&[#item_type]), Some(convert), argument))
             }
             // Text's none is empty text, and another value's a null pointer
             // to it, which the closure that calls the host holds.

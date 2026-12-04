@@ -900,7 +900,8 @@
       "rust": "runtime::RuntimeEvent",
       "c": {
         "name": "mln_runtime_event",
-        "receiver": "event"
+        "receiver": "event",
+        "list": "mln_runtime_event_list"
       },
       "doc": {
         "summary": "Something that happened to a runtime."

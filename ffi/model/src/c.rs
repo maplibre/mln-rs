@@ -25,8 +25,8 @@
 //!   length of bytes `<name>_size`, or either is `#[ffi(c_count = "name")]`.
 //!   A record's list of sized records has the distance between its items
 //!   too, `<stem>_size`, from its count's stem.
-//! - A list of type `t` that a function returns is lent as the view
-//!   `mln_<t>_list`.
+//! - A list of type `t` that a function returns, or of record `t` that a
+//!   callback takes, is lent as the view `mln_<t>_list`.
 //! - A function of an object is `mln_<owner>_<name>`, a free function
 //!   `mln_<module>_<name>`, and either is `mln_<c_name>` with
 //!   `#[ffi(c_name = "c_name")]`. A single-phase object gains the release
@@ -709,20 +709,37 @@ fn strides(api: &mut Api) {
 }
 
 /// Names the list view of each type that a function returns a list of,
-/// which C lends rather than writes to its caller's array.
+/// which C lends rather than writes to its caller's array, and of each
+/// record that a callback takes a list of, whose items a newer library can
+/// make larger.
 fn lists(api: &mut Api) {
-    let listed: Vec<String> = api
-        .functions
-        .iter()
-        .filter(|function| function.result_len.is_none())
-        .filter_map(|function| match &function.result {
+    let records: Vec<&str> =
+        api.types.iter().filter(|def| matches!(def.kind, TypeKind::Record { .. })).map(|def| def.id.as_str()).collect();
+    let returned = api.functions.iter().filter(|function| function.result_len.is_none()).filter_map(|function| {
+        match &function.result {
             Some(TypeRef::List(item)) => match &**item {
                 TypeRef::Ref(id) => Some(id.clone()),
                 _ => None,
             },
             _ => None,
+        }
+    });
+    let taken = api
+        .types
+        .iter()
+        .filter_map(|def| match &def.kind {
+            TypeKind::Callback { params, .. } => Some(params),
+            _ => None,
         })
-        .collect();
+        .flatten()
+        .filter_map(|param| match &param.ty {
+            TypeRef::List(item) => match &**item {
+                TypeRef::Ref(id) if records.contains(&id.as_str()) => Some(id.clone()),
+                _ => None,
+            },
+            _ => None,
+        });
+    let listed: Vec<String> = returned.chain(taken).collect();
     for def in &mut api.types {
         if listed.contains(&def.id) {
             def.c.list = Some(list_type(&def.id));

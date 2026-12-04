@@ -152,14 +152,15 @@ own terms:
   tears nothing down. A method that consumes its receiver has no receiver to
   lend its result from (below), so it returns no value that lends memory. A
   callback lends its text, lists, bytes and `&Object`s, which stay valid until
-  it returns, and gives records by value. C passes a callback's list as a
-  pointer to its items and their count, so its items can't be sized records,
-  whose size a newer library can grow. An object that a callback takes by value,
-  such as a question that the host answers, becomes the host's own: a new handle
-  in C, which the host releases, and the host's object in Python. Dropping it
-  gives the object's default answer, so the object's doc says what that is. An
-  object inside a record that a callback passes is lent, as a C callback finds
-  the host's handle of an object, or lends one until it returns.
+  it returns, and gives records by value. C passes a callback's list of records
+  as a pointer to its list view, `mln_<item>_list`, as it returns one, and any
+  other list as a pointer to its items and their count. An object that a
+  callback takes by value, such as a question that the host answers, becomes the
+  host's own: a new handle in C, which the host releases, and the host's object
+  in Python. Dropping it gives the object's default answer, so the object's doc
+  says what that is. An object inside a record that a callback passes is lent,
+  as a C callback finds the host's handle of an object, or lends one until it
+  returns.
 - `Option` holds a primitive, an enum, flags, a record, a union, an object, text
   or JSON, as a parameter, a result or a callback's parameter. An empty list is
   a list's none, so `Option<Vec<_>>` is an error. In C, an object's none is the

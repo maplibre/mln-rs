@@ -212,7 +212,7 @@ impl Header<'_> {
         self.type_body(def)?;
         if let Some(list) = &def.c.list {
             let members = c_abi::list_members(self.model, def)?;
-            let summary = format!("A list of {} that a function lends.", def.c.name);
+            let summary = format!("A list of {} that the library lends.", def.c.name);
             let body = format!(
                 "Step through `items` by `item_size` bytes, as MLN_STRIDED_AT() does: a newer library's items can be \
                  larger than the {} in these headers.",

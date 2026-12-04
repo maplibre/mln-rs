@@ -3,6 +3,7 @@
 //! `runtime.h`: runtimes.
 
 use core::ffi::c_void;
+use core::ptr::from_ref;
 use std::sync::Arc;
 
 use mln_ffi_runtime::api::runtime::{
@@ -26,8 +27,9 @@ use crate::generated::types::{
     mln_header_sourcing, mln_region, mln_region_batch, mln_region_list, mln_registry,
     mln_request_handler, mln_request_header, mln_request_question,
     mln_request_questioner, mln_runtime, mln_runtime_event, mln_runtime_event_handler,
-    mln_runtime_info, mln_runtime_option_fields, mln_runtime_options, mln_status,
-    mln_watch_option_fields, mln_watch_options, mln_zoom_levels,
+    mln_runtime_event_list, mln_runtime_info, mln_runtime_option_fields,
+    mln_runtime_options, mln_status, mln_watch_option_fields, mln_watch_options,
+    mln_zoom_levels,
 };
 use crate::handles;
 use crate::lend::{self, LentList, Memory};
@@ -314,7 +316,7 @@ unsafe fn read_request_questioner(
 
 /// A host's `mln_runtime_event_callback`, with its user data and queue.
 struct CRuntimeEventCallback {
-    callback: unsafe extern "C" fn(*mut c_void, *const mln_runtime_event, usize),
+    callback: unsafe extern "C" fn(*mut c_void, *const mln_runtime_event_list),
     registration: Arc<Registration>,
 }
 
@@ -329,7 +331,17 @@ impl RuntimeEventCallback for CRuntimeEventCallback {
                 // SAFETY: the host's callback, with its user data, and arguments that live until it
                 // returns.
                 unsafe {
-                    callback(user_data.get(), events.items(), events.count());
+                    callback(
+                        user_data.get(),
+                        from_ref(
+                            &mln_runtime_event_list {
+                                size: size_of::<mln_runtime_event_list>() as u32,
+                                item_size: size_of::<mln_runtime_event>() as u32,
+                                items: events.items(),
+                                count: events.count(),
+                            },
+                        ),
+                    );
                 }
             });
     }

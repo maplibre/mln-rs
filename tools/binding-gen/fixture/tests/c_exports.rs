@@ -357,16 +357,21 @@ fn an_object_that_a_callback_gives_is_the_hosts_and_an_undelivered_one_drops() {
 
 #[test]
 fn a_callbacks_list_of_records_lives_until_its_queued_call_returns() {
-    unsafe extern "C" fn events(user_data: *mut c_void, events: *const mln_runtime_event, count: usize) {
-        // SAFETY: the test's batches, and `count` events valid until the callback returns.
-        let (batches, events) = unsafe {
-            (
-                &*user_data.cast::<Mutex<Vec<Vec<(i64, String)>>>>(),
-                if count == 0 { &[][..] } else { core::slice::from_raw_parts(events, count) },
-            )
-        };
-        // SAFETY: each event's message is valid until the callback returns.
-        let batch = events.iter().map(|event| (event.region, unsafe { text(event.message) })).collect();
+    unsafe extern "C" fn events(user_data: *mut c_void, events: *const mln_runtime_event_list) {
+        // SAFETY: the test's batches, and a list view valid until the callback returns.
+        let (batches, events) = unsafe { (&*user_data.cast::<Mutex<Vec<Vec<(i64, String)>>>>(), &*events) };
+        assert_eq!(events.size as usize, size_of::<mln_runtime_event_list>());
+        let batch = (0..events.count)
+            .map(|index| {
+                // SAFETY: `count` items, `item_size` bytes apart, and their messages, valid until the callback
+                // returns.
+                unsafe {
+                    let event =
+                        &*events.items.cast::<u8>().add(index * events.item_size as usize).cast::<mln_runtime_event>();
+                    (event.region, text(event.message))
+                }
+            })
+            .collect();
         batches.lock().push(batch);
     }
 

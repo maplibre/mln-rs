@@ -58,6 +58,10 @@ const _: () = assert!(core::mem::offset_of!(mln_runtime_event_handler, size) == 
 unsafe impl crate::abi::Versioned for mln_runtime_event_handler {
     const NAME: &'static str = "mln_runtime_event_handler";
 }
+const _: () = assert!(core::mem::offset_of!(mln_runtime_event_list, size) == 0);
+unsafe impl crate::abi::Versioned for mln_runtime_event_list {
+    const NAME: &'static str = "mln_runtime_event_list";
+}
 const _: () = assert!(core::mem::offset_of!(mln_runtime_info, size) == 0);
 unsafe impl crate::abi::Versioned for mln_runtime_info {
     const NAME: &'static str = "mln_runtime_info";
