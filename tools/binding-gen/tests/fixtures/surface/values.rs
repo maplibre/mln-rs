@@ -33,7 +33,7 @@ pub struct DebugOverlays(u64);
 
 /// Space around the map's center, in pixels.
 #[ffi::options(unsized, c_mask = "edge")]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Edges {
     #[ffi(bit = 0)]
     pub top: Option<f64>,
@@ -43,7 +43,7 @@ pub struct Edges {
 
 /// How the camera moves.
 #[ffi::options(c_mask = "camera_option")]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct CameraOptions {
     /// Where the camera looks, or none to keep its center.
     #[ffi(bit = 0)]
@@ -64,6 +64,7 @@ pub struct SourceState {
 
 /// Where a map draws.
 #[ffi::union(sized, c_kind = "surface_kind")]
+#[derive(Clone, Copy)]
 #[repr(u32)]
 pub enum Surface {
     /// Nowhere, until it gets a surface.
