@@ -36,7 +36,12 @@ pub(crate) fn log_message_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> 
 pub(crate) struct LogCallbackStream(runtime::stream::Sender);
 
 impl api::logging::LogCallback for LogCallbackStream {
-    fn log(&self, severity: api::logging::LogSeverity, code: i64, message: &str) {
+    fn log(
+        &self,
+        severity: api::logging::LogSeverity,
+        code: Option<i64>,
+        message: &str,
+    ) {
         if self.0.is_open() {
             self.0
                 .send(LogMessage {
@@ -51,7 +56,7 @@ impl api::logging::LogCallback for LogCallbackStream {
 /// A call of the callback, as its stream queues it: a `LogMessage`.
 struct LogMessage {
     severity: api::logging::LogSeverity,
-    code: i64,
+    code: Option<i64>,
     message: String,
 }
 
@@ -59,7 +64,7 @@ impl runtime::stream::Item for LogMessage {
     fn into_py(self: Box<Self>, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let fields = [
             runtime::value::encode_enumeration(log_severity_class(py)?, self.severity)?,
-            runtime::value::encode(py, self.code)?,
+            runtime::value::encode_optional(py, self.code, runtime::value::encode)?,
             runtime::value::encode(py, self.message)?,
         ];
         Ok(log_message_class(py)?.call1(PyTuple::new(py, fields)?)?.unbind())

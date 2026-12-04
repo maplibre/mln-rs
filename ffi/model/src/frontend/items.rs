@@ -7,14 +7,15 @@ use proc_macro2::TokenStream;
 use quote::ToTokens;
 use syn::{Attribute, Expr, ExprLit, ExprUnary, Item, ItemEnum, ItemStruct, Lit, UnOp};
 
-use super::attrs::{self, FlagsArgs, Key, ObjectArgs, OptionsArgs, RecordArgs, RemoteArgs};
+use super::attrs::{self, FlagsArgs, Key, ObjectArgs, OptionsArgs, RecordArgs, RemoteArgs, UnionArgs};
 use super::docs::{self, Allowed};
 use super::types::{self, TypeCx};
 use super::{Context, Errors, ItemKind, Lowered, forbid_cfg, no_args, no_generics, require_pub};
 use crate::c::Overrides;
 use crate::naming::snake;
 use crate::schema::{
-    Bit, Constant, Doc, EnumValue, Field, FlagConstant, Phases, Prim, Repr, TypeDef, TypeKind, TypeRef, Variant,
+    Bit, Constant, Doc, EnumValue, Field, FlagBit, FlagConstant, Phases, Prim, Repr, TypeDef, TypeKind, TypeRef,
+    Variant,
 };
 
 pub(super) fn object(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
@@ -42,7 +43,15 @@ pub(super) fn record(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &
     let item = expect_struct(item, ItemKind::Record, errors)?;
     let doc = type_doc(&item.attrs, &item.ident, errors);
     let (fields, counts) = fields(item, FieldsOf::Record, errors);
-    Some(counted(cx.type_def(&item.ident, doc, TypeKind::Record { sized: args.sized, fields }), counts))
+    let mut lowered = counted(cx.type_def(&item.ident, doc, TypeKind::Record { sized: args.sized, fields }), counts);
+    let id = lowered.types[0].id.clone();
+    if let Some(mask) = args.c_mask {
+        lowered.overrides.masks.insert(id.clone(), mask);
+    }
+    if let Some(receiver) = args.c_receiver {
+        lowered.overrides.receivers.insert(id, receiver);
+    }
+    Some(lowered)
 }
 
 pub(super) fn options(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
@@ -50,7 +59,7 @@ pub(super) fn options(cx: &Context<'_>, args: TokenStream, item: &Item, errors: 
     let item = expect_struct(item, ItemKind::Options, errors)?;
     let doc = type_doc(&item.attrs, &item.ident, errors);
     let (fields, counts) = fields(item, FieldsOf::Options, errors);
-    let mut lowered = counted(cx.type_def(&item.ident, doc, TypeKind::Options { fields }), counts);
+    let mut lowered = counted(cx.type_def(&item.ident, doc, TypeKind::Options { sized: args.sized, fields }), counts);
     if let Some(mask) = args.c_mask {
         lowered.overrides.masks.insert(lowered.types[0].id.clone(), mask);
     }
@@ -120,37 +129,83 @@ pub(super) fn enumeration(cx: &Context<'_>, args: TokenStream, item: &Item, erro
 pub(super) fn flags(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
     let args = FlagsArgs::parse(args).map_err(|error| errors.push(error)).ok();
     let Item::Struct(item) = item else {
-        errors.at(item, "`#[ffi::flags]` is on `pub struct Xs(u32);`");
+        errors.at(item, "`#[ffi::flags]` is on `pub struct Xs(u32);` or `pub struct Xs(u64);`");
         return None;
     };
     common(item, errors);
-    let is_bits = matches!(&item.fields, syn::Fields::Unnamed(fields)
-        if fields.unnamed.len() == 1 && matches!(&fields.unnamed[0].ty, syn::Type::Path(ty) if ty.path.is_ident("u32")));
-    if !is_bits {
-        errors.at(&item.fields, "a flags type is a tuple struct of its bits: `pub struct Xs(u32);`");
+    let repr = match &item.fields {
+        syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1 => match &fields.unnamed[0].ty {
+            syn::Type::Path(ty) if ty.path.is_ident("u32") => Some(Repr::U32),
+            syn::Type::Path(ty) if ty.path.is_ident("u64") => Some(Repr::U64),
+            _ => None,
+        },
+        _ => None,
+    };
+    if repr.is_none() {
+        errors.at(&item.fields, "a flags type is a tuple struct of its bits: `pub struct Xs(u32);` or `(u64)`");
     }
     let doc = type_doc(&item.attrs, &item.ident, errors);
     let args = args?;
+    let repr = repr.unwrap_or(Repr::U32);
+    let mut bits: Vec<FlagBit> = Vec::new();
+    for (index, bit) in args.bits.iter().enumerate() {
+        let rust = bit.name.to_string();
+        if !rust.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
+            errors.at(&bit.name, "a bit is a constant of its flags type, whose name is in upper snake case");
+        }
+        let name = snake(&rust);
+        if bit.bit >= repr.bits() {
+            errors.push(syn::Error::new(bit.span, format!("a bit of a `u{0}` is less than {0}", repr.bits())));
+        }
+        if bits.iter().any(|known| known.name == name) {
+            errors.at(&bit.name, "bit named twice");
+        }
+        if let Some(other) = args.bits[..index].iter().find(|known| known.bit == bit.bit) {
+            errors.push(syn::Error::new(bit.span, format!("{} has bit {} already", other.name, bit.bit)));
+        }
+        bits.push(FlagBit { name, bit: bit.bit, doc: bit.doc(errors) });
+    }
+    bits.sort_by_key(|bit| bit.bit);
+    if args.of.is_some() && repr == Repr::U64 {
+        errors.at(&item.fields, "the flags of an enum are a `u32`, as the enum is");
+    }
     let mut constants: Vec<FlagConstant> = Vec::new();
     for constant in &args.constants {
         let name = snake(&constant.name.to_string());
         if constant.name == "NONE" {
             errors.at(&constant.name, "`NONE`, the empty set, is every flags type's own");
-        } else if constants.iter().any(|known| known.name == name) {
+        } else if constants.iter().any(|known| known.name == name) || bits.iter().any(|bit| bit.name == name) {
             errors.at(&constant.name, "constant named twice");
         }
         if constant.values.is_empty() {
             errors.at(&constant.name, "a constant names at least one value");
         }
-        let values = constant.values.iter().map(|value| snake(&value.to_string())).collect();
+        let values: Vec<String> = constant.values.iter().map(|value| snake(&value.to_string())).collect();
+        if args.of.is_none() {
+            for (value, ident) in values.iter().zip(&constant.values) {
+                if !bits.iter().any(|bit| bit.name == *value) {
+                    errors.at(ident, "a constant names the flags' bits");
+                }
+            }
+        }
         constants.push(FlagConstant { name, values, c: String::new(), doc: constant.doc(errors) });
     }
-    let kind = TypeKind::Flags { of: snake(&args.of.to_string()), offset: args.offset, constants };
-    Some(one(cx.type_def(&item.ident, doc, kind)))
+    let kind = TypeKind::Flags {
+        of: args.of.as_ref().map(|of| snake(&of.to_string())),
+        offset: args.offset,
+        repr,
+        bits,
+        constants,
+    };
+    let mut lowered = one(cx.type_def(&item.ident, doc, kind));
+    if let Some(prefix) = args.c_bit_prefix {
+        lowered.overrides.flag_prefixes.insert(lowered.types[0].id.clone(), prefix);
+    }
+    Some(lowered)
 }
 
 pub(super) fn union(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
-    no_args(ItemKind::Union, args, errors);
+    let args = UnionArgs::parse(args).map_err(|error| errors.push(error)).unwrap_or_default();
     let Item::Enum(item) = item else {
         errors.at(item, "`#[ffi::union]` is on an enum");
         return None;
@@ -165,10 +220,16 @@ pub(super) fn union(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &m
         let value = values.discriminant(variant, errors);
         let payload = match &variant.fields {
             syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
-                types::lower(&fields.unnamed[0].ty, TypeCx::default(), errors)
+                let ty = &fields.unnamed[0].ty;
+                let payload = types::lower(ty, TypeCx::default(), errors);
+                if payload.as_ref().is_some_and(types::has_error_kind) {
+                    errors.at(ty, types::ERROR_KIND);
+                }
+                payload.map(Some)
             }
-            _ => {
-                errors.at(variant, "a union variant holds one payload: `Variant(Payload) = n`");
+            syn::Fields::Unit => Some(None),
+            syn::Fields::Unnamed(_) | syn::Fields::Named(_) => {
+                errors.at(variant, "a union variant holds one payload, `Variant(Payload) = n`, or none, `Variant = n`");
                 None
             }
         };
@@ -183,7 +244,12 @@ pub(super) fn union(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &m
             });
         }
     }
-    Some(one(cx.type_def(&item.ident, doc, TypeKind::Union { repr: Repr::U32, variants })))
+    let mut lowered =
+        one(cx.type_def(&item.ident, doc, TypeKind::Union { repr: Repr::U32, sized: args.sized, variants }));
+    if let Some(kind) = args.c_kind {
+        lowered.overrides.kinds.insert(lowered.types[0].id.clone(), kind);
+    }
+    Some(lowered)
 }
 
 pub(super) fn newtype(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
@@ -295,7 +361,8 @@ pub(super) fn fields(item: &ItemStruct, of: FieldsOf, errors: &mut Errors) -> (V
         if of != FieldsOf::Mirror {
             require_pub(&field.vis, ident, "a field", errors);
         }
-        let allowed: &[Key] = if of == FieldsOf::Options { &[Key::Bit, Key::CCount] } else { &[Key::CCount] };
+        let allowed: &[Key] =
+            if matches!(of, FieldsOf::Options | FieldsOf::Record) { &[Key::Bit, Key::CCount] } else { &[Key::CCount] };
         let helpers = attrs::helpers(&field.attrs, allowed, "this field", errors);
         if of == FieldsOf::Registration && types::callback_box(&field.ty).is_some() {
             continue;
@@ -305,15 +372,28 @@ pub(super) fn fields(item: &ItemStruct, of: FieldsOf, errors: &mut Errors) -> (V
         if let Some(count) = count(&ty, helpers.c_count, errors) {
             counts.push((ident.to_string(), count));
         }
+        let error_kind = match (&ty, of) {
+            (TypeRef::Optional(inner), FieldsOf::Record | FieldsOf::Mirror) => {
+                **inner != TypeRef::ErrorKind && types::has_error_kind(inner)
+            }
+            (ty, _) => types::has_error_kind(ty),
+        };
+        if error_kind {
+            errors.at(&field.ty, types::ERROR_KIND);
+        }
         let bit = match of {
             FieldsOf::Options => options_bit(&ty, helpers.bit, &field.ty, errors),
-            FieldsOf::Record | FieldsOf::Registration | FieldsOf::Mirror => {
+            FieldsOf::Record => match options_bit(&ty, helpers.bit, &field.ty, errors) {
+                Bit::Set(bit) => Bit::Set(bit),
+                Bit::None(()) | Bit::Absent => Bit::Absent,
+            },
+            FieldsOf::Registration | FieldsOf::Mirror => {
                 if let TypeRef::Optional(inner) = &ty
                     && types::encodes_none(inner) == Some(false)
                 {
                     errors.at(
                         &field.ty,
-                        "a record's `Option` field holds text, JSON or an object, which can hold none itself",
+                        "a registration's `Option` field holds text, JSON or an object, which can hold none itself",
                     );
                 }
                 Bit::Absent
@@ -345,8 +425,8 @@ pub(super) fn count(ty: &TypeRef, count: Option<(String, proc_macro2::Span)>, er
     }
 }
 
-/// An options field's bit: an `Option` has one unless its type can hold
-/// none, a `Vec` defaults to empty, and other fields are required.
+/// An options' or record's field's bit: an `Option` has one unless its type
+/// can hold none, a `Vec` defaults to empty, and other fields are required.
 fn options_bit(ty: &TypeRef, bit: Option<(u32, proc_macro2::Span)>, at: &syn::Type, errors: &mut Errors) -> Bit {
     match (ty, bit) {
         (TypeRef::Optional(_), Some((bit, _))) => Bit::Set(bit),

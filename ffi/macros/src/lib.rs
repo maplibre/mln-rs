@@ -39,14 +39,19 @@ pub fn object(args: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// Helpers: `#[ffi(execution = command | query | operation | snapshot)]` on
 /// a function that returns a `Completion`, `#[ffi(platforms(..))]`,
-/// `#[ffi(c_name = "..")]`, the C symbol without `mln_`, and
-/// `#[ffi(c_count = "..")]` on a list parameter.
+/// `#[ffi(c_name = "..")]`, the C symbol without `mln_`,
+/// `#[ffi(c_result = "..")]`, the word of the C out parameter of its result,
+/// which a returned primitive needs, and `#[ffi(c_count = "..")]` on a list
+/// parameter.
 #[proc_macro_attribute]
 pub fn export(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(ItemKind::Export, args.into(), item.into()).into()
 }
 
-/// A struct of public fields. `record(sized)` begins with a size in C.
+/// A struct of public fields. `record(sized)` begins with a size in C. An
+/// `Option` field carries `#[ffi(bit = n)]` unless its type can hold none
+/// itself. `record(c_mask = "..")` names the stem of its C presence mask,
+/// and `record(c_receiver = "..")` the word that names its values in C.
 #[proc_macro_attribute]
 pub fn record(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(ItemKind::Record, args.into(), item.into()).into()
@@ -54,7 +59,8 @@ pub fn record(args: TokenStream, item: TokenStream) -> TokenStream {
 
 /// A `Default` struct of a call's settings. An `Option` field carries
 /// `#[ffi(bit = n)]` unless its type can hold none itself.
-/// `options(c_mask = "..")` names the stem of its C presence mask.
+/// `options(c_mask = "..")` names the stem of its C presence mask, and
+/// `options(unsized)` is one that is only a field or a union's payload.
 #[proc_macro_attribute]
 pub fn options(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(ItemKind::Options, args.into(), item.into()).into()
@@ -68,14 +74,19 @@ pub fn enumeration(args: TokenStream, item: TokenStream) -> TokenStream {
 
 /// A set of an enumeration's values, on `pub struct Xs(u32);`:
 /// `flags(of = E, offset = N, constants(NAME = [A, B], ..))`. A value's bit
-/// is `1 << (value - offset)`, and a value below the offset has none.
+/// is `1 << (value - offset)`, and a value below the offset has none. Or a
+/// set of its own bits, on `pub struct Xs(u32);` or `(u64)`:
+/// `flags(bits(A = 0, B = 1), constants(NAME = [A, B], ..))`, each bit a
+/// constant of the type. `flags(c_bit_prefix = "..")` names the stem of its
+/// C names.
 #[proc_macro_attribute]
 pub fn flags(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(ItemKind::Flags, args.into(), item.into()).into()
 }
 
-/// A `#[repr(u32)]` enum whose variants each hold one payload. Helper:
-/// `#[ffi(platforms(..))]` on a variant.
+/// A `#[repr(u32)]` enum whose variants each hold one payload or none.
+/// `union(sized)` begins with a size in C, and `union(c_kind = "..")` names
+/// its C kind enum. Helper: `#[ffi(platforms(..))]` on a variant.
 #[proc_macro_attribute]
 pub fn union(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(ItemKind::Union, args.into(), item.into()).into()
@@ -171,25 +182,28 @@ fn generate(kind: ItemKind, args: TokenStream2, item: &Item) -> TokenStream2 {
                 }
             }
         }
-        (ItemKind::Record | ItemKind::Registration, Item::Struct(item)) => {
+        (ItemKind::Registration, Item::Struct(item)) => {
             let ffi_type = ffi_type(&item.ident, false);
             let checks = assert_types(item.fields.iter().map(|field| field.ty.clone()));
             quote!(#ffi_type #checks)
+        }
+        (ItemKind::Record, Item::Struct(item)) => {
+            let ffi_type = ffi_type(&item.ident, false);
+            let checks = assert_types(item.fields.iter().map(|field| field.ty.clone()));
+            let nullable = nullable_checks(item);
+            quote! {
+                #ffi_type
+                #checks
+                const _: () = {
+                    #(#nullable)*
+                };
+            }
         }
         (ItemKind::Options, Item::Struct(item)) => {
             let ident = &item.ident;
             let ffi_type = ffi_type(ident, false);
             let checks = assert_types(item.fields.iter().map(|field| field.ty.clone()));
-            // An `Option` field without a bit is one whose type can hold none.
-            let nullable = item.fields.iter().filter(|field| !has_bit(field)).filter_map(|field| {
-                let syn::PathArguments::AngleBracketed(args) = &option_args(&field.ty)? else { return None };
-                let Some(syn::GenericArgument::Type(inner)) = args.args.first() else { return None };
-                let message = format!(
-                    "`{}` needs `#[ffi(bit = n)]`: its type can't hold none itself",
-                    field.ident.as_ref().map(ToString::to_string).unwrap_or_default()
-                );
-                Some(quote!(assert!(<#inner as crate::vocab::FfiType>::NULLABLE, #message);))
-            });
+            let nullable = nullable_checks(item);
             quote! {
                 #ffi_type
                 #checks
@@ -215,7 +229,10 @@ fn generate(kind: ItemKind, args: TokenStream2, item: &Item) -> TokenStream2 {
             }
         }
         (ItemKind::Flags, Item::Struct(item)) => match FlagsArgs::parse(args) {
-            Ok(args) => flags_api(&item.ident, &args),
+            Ok(args) => match &args.of {
+                Some(of) => flags_api(&item.ident, of, &args),
+                None => bits_api(item, &args),
+            },
             Err(error) => error.to_compile_error(),
         },
         (ItemKind::Union, Item::Enum(item)) => {
@@ -274,7 +291,22 @@ fn generate(kind: ItemKind, args: TokenStream2, item: &Item) -> TokenStream2 {
     }
 }
 
-/// Whether an options field carries `#[ffi(bit = n)]`.
+/// Constant checks that each `Option` field of a record or options type
+/// without a bit is of a type that can hold none itself, which only rustc
+/// can tell of a type of the surface.
+fn nullable_checks(item: &syn::ItemStruct) -> impl Iterator<Item = TokenStream2> + '_ {
+    item.fields.iter().filter(|field| !has_bit(field)).filter_map(|field| {
+        let syn::PathArguments::AngleBracketed(args) = &option_args(&field.ty)? else { return None };
+        let Some(syn::GenericArgument::Type(inner)) = args.args.first() else { return None };
+        let message = format!(
+            "`{}` needs `#[ffi(bit = n)]`: its type can't hold none itself",
+            field.ident.as_ref().map(ToString::to_string).unwrap_or_default()
+        );
+        Some(quote!(assert!(<#inner as crate::vocab::FfiType>::NULLABLE, #message);))
+    })
+}
+
+/// Whether a record's or options' field carries `#[ffi(bit = n)]`.
 fn has_bit(field: &syn::Field) -> bool {
     field.attrs.iter().filter(|attr| attr.path().is_ident("ffi")).any(|attr| {
         let mut bit = false;
@@ -348,9 +380,8 @@ impl VisitMut for ReplaceSelf<'_> {
     }
 }
 
-/// A flags type's set API and constants.
-fn flags_api(ident: &syn::Ident, args: &FlagsArgs) -> TokenStream2 {
-    let of = &args.of;
+/// A flags type's set API and constants, for the flags of the enum `of`.
+fn flags_api(ident: &syn::Ident, of: &syn::Ident, args: &FlagsArgs) -> TokenStream2 {
     let of_fn = match args.offset {
         0 => quote! {
             /// The set of `value` alone.
@@ -459,6 +490,106 @@ fn flags_api(ident: &syn::Ident, args: &FlagsArgs) -> TokenStream2 {
                 values.into_iter().for_each(|value| set.insert(value));
                 set
             }
+        }
+
+        #ffi_type
+    }
+}
+
+/// A flags type's set API and constants, for flags of their own bits, each
+/// of which is a constant of the type.
+fn bits_api(item: &syn::ItemStruct, args: &FlagsArgs) -> TokenStream2 {
+    let ident = &item.ident;
+    let repr = match &item.fields {
+        Fields::Unnamed(fields) => fields.unnamed.first().map(|field| field.ty.clone()),
+        _ => None,
+    };
+    let repr = repr.unwrap_or_else(|| syn::parse_quote!(u32));
+    let bits = args.bits.iter().map(|bit| {
+        let docs = bit.attrs.iter().filter(|attr| attr.path().is_ident("doc"));
+        let name = &bit.name;
+        let shift = bit.bit;
+        quote! {
+            #(#docs)*
+            pub const #name: Self = Self(1 << #shift);
+        }
+    });
+    let constants = args.constants.iter().map(|constant| {
+        let docs = constant.attrs.iter().filter(|attr| attr.path().is_ident("doc"));
+        let name = &constant.name;
+        let values = &constant.values;
+        quote! {
+            #(#docs)*
+            pub const #name: Self = Self(#(Self::#values.0)|*);
+        }
+    });
+    let names = args.bits.iter().map(|bit| &bit.name);
+    let ffi_type = ffi_type(ident, false);
+    quote! {
+        impl #ident {
+            /// The empty set.
+            pub const NONE: Self = Self(0);
+            #(#bits)*
+            #(#constants)*
+
+            /// Whether the set holds every bit of `other`.
+            #[must_use]
+            pub const fn contains(self, other: Self) -> bool {
+                self.0 & other.0 == other.0
+            }
+
+            /// Adds the bits of `other` to the set.
+            pub fn insert(&mut self, other: Self) {
+                self.0 |= other.0;
+            }
+
+            /// Removes the bits of `other` from the set.
+            pub fn remove(&mut self, other: Self) {
+                self.0 &= !other.0;
+            }
+
+            /// The set of the bits of both `self` and `other`.
+            #[must_use]
+            pub const fn union(self, other: Self) -> Self {
+                Self(self.0 | other.0)
+            }
+
+            /// Whether the set holds no bit.
+            #[must_use]
+            pub const fn is_empty(self) -> bool {
+                self.0 == 0
+            }
+
+            /// The set's bits.
+            #[must_use]
+            pub const fn bits(self) -> #repr {
+                self.0
+            }
+
+            /// The set of `bits`, each of which a constant of the type names.
+            ///
+            /// # Errors
+            ///
+            /// Fails with `ErrorKind::InvalidArgument`, whose message names the
+            /// bits `name`, when a bit is unknown.
+            pub fn from_bits(bits: #repr, name: &str) -> Result<Self, crate::vocab::Error> {
+                let unknown = bits & !Self::KNOWN.0;
+                if unknown != 0 {
+                    return Err(crate::vocab::Error::invalid_argument(format!(
+                        "{name} has unknown bits {unknown:#x}"
+                    )));
+                }
+                Ok(Self(bits))
+            }
+
+            /// The set of the known bits of `bits`, without its others.
+            #[must_use]
+            pub const fn from_bits_truncate(bits: #repr) -> Self {
+                Self(bits & Self::KNOWN.0)
+            }
+
+            /// Every bit that a constant names.
+            const KNOWN: Self = Self(0 #(| Self::#names.0)*);
         }
 
         #ffi_type

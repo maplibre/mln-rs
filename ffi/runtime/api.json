@@ -94,7 +94,7 @@
       },
       "kind": "flags",
       "of": "log_severity",
-      "offset": 0,
+      "repr": "u32",
       "constants": [
         {
           "name": "default",
@@ -286,7 +286,8 @@
       "rust": "map::LogicalSize",
       "remote": "mln_style::size::Size",
       "c": {
-        "name": "mln_logical_size"
+        "name": "mln_logical_size",
+        "receiver": "size"
       },
       "doc": {
         "summary": "A size in logical pixels, which the map's scale factor turns into pixels."
@@ -313,7 +314,8 @@
       "module": "map",
       "rust": "map::LatLng",
       "c": {
-        "name": "mln_lat_lng"
+        "name": "mln_lat_lng",
+        "receiver": "coordinate"
       },
       "doc": {
         "summary": "A geographic coordinate, in degrees."
@@ -449,6 +451,7 @@
       "kind": "flags",
       "of": "gpu_export_kind",
       "offset": 1,
+      "repr": "u32",
       "constants": []
     },
     {
@@ -467,6 +470,7 @@
       },
       "kind": "union",
       "repr": "u32",
+      "sized": true,
       "variants": [
         {
           "name": "offscreen",
@@ -733,7 +737,8 @@
       "module": "render_target",
       "rust": "render_target::OffscreenTarget",
       "c": {
-        "name": "mln_offscreen_target"
+        "name": "mln_offscreen_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "An image that the session allocates and renders at the map's scale factor, which you read back from the session."
@@ -754,7 +759,8 @@
       "module": "render_target",
       "rust": "render_target::MetalLayerTarget",
       "c": {
-        "name": "mln_metal_layer_target"
+        "name": "mln_metal_layer_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "A `CAMetalLayer` to present to.",
@@ -783,7 +789,8 @@
       "module": "render_target",
       "rust": "render_target::Win32WindowTarget",
       "c": {
-        "name": "mln_win32_window_target"
+        "name": "mln_win32_window_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "A Win32 window to present to.",
@@ -812,7 +819,8 @@
       "module": "render_target",
       "rust": "render_target::XlibWindowTarget",
       "c": {
-        "name": "mln_xlib_window_target"
+        "name": "mln_xlib_window_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "An X11 window to present to, through Xlib.",
@@ -850,7 +858,8 @@
       "module": "render_target",
       "rust": "render_target::WaylandSurfaceTarget",
       "c": {
-        "name": "mln_wayland_surface_target"
+        "name": "mln_wayland_surface_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "A Wayland surface to present to.",
@@ -886,7 +895,8 @@
       "module": "render_target",
       "rust": "render_target::AndroidWindowTarget",
       "c": {
-        "name": "mln_android_window_target"
+        "name": "mln_android_window_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "An Android window to present to.",
@@ -915,7 +925,8 @@
       "module": "render_target",
       "rust": "render_target::OhosWindowTarget",
       "c": {
-        "name": "mln_ohos_window_target"
+        "name": "mln_ohos_window_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "An OpenHarmony window to present to.",
@@ -944,7 +955,8 @@
       "module": "render_target",
       "rust": "render_target::WebCanvasTarget",
       "c": {
-        "name": "mln_web_canvas_target"
+        "name": "mln_web_canvas_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "A canvas to present to.",
@@ -982,7 +994,8 @@
       "module": "render_target",
       "rust": "render_target::VulkanSurfaceTarget",
       "c": {
-        "name": "mln_vulkan_surface_target"
+        "name": "mln_vulkan_surface_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "Your Vulkan surface to present to.",
@@ -1013,7 +1026,8 @@
       "module": "render_target",
       "rust": "render_target::OpenGlSurfaceTarget",
       "c": {
-        "name": "mln_open_gl_surface_target"
+        "name": "mln_open_gl_surface_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "Your OpenGL surface to present to, with the context that the OpenGL device you attach on wraps.",
@@ -1042,7 +1056,8 @@
       "module": "render_target",
       "rust": "render_target::MetalBorrowedTexture",
       "c": {
-        "name": "mln_metal_borrowed_texture"
+        "name": "mln_metal_borrowed_texture",
+        "receiver": "texture"
       },
       "doc": {
         "summary": "A Metal texture of a borrowed ring."
@@ -1064,7 +1079,8 @@
       "module": "render_target",
       "rust": "render_target::MetalBorrowedTexturesTarget",
       "c": {
-        "name": "mln_metal_borrowed_textures_target"
+        "name": "mln_metal_borrowed_textures_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "A ring of your Metal textures to render into, on the Metal device that you attach on.",
@@ -1120,7 +1136,8 @@
       "module": "render_target",
       "rust": "render_target::VulkanBorrowedTexture",
       "c": {
-        "name": "mln_vulkan_borrowed_texture"
+        "name": "mln_vulkan_borrowed_texture",
+        "receiver": "texture"
       },
       "doc": {
         "summary": "A Vulkan image of a borrowed ring."
@@ -1193,7 +1210,8 @@
       "module": "render_target",
       "rust": "render_target::VulkanBorrowedTexturesTarget",
       "c": {
-        "name": "mln_vulkan_borrowed_textures_target"
+        "name": "mln_vulkan_borrowed_textures_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "A ring of your Vulkan images to render into, on the Vulkan device that you attach on.",
@@ -1291,7 +1309,8 @@
       "module": "render_target",
       "rust": "render_target::OpenGlBorrowedTexture",
       "c": {
-        "name": "mln_open_gl_borrowed_texture"
+        "name": "mln_open_gl_borrowed_texture",
+        "receiver": "texture"
       },
       "doc": {
         "summary": "An OpenGL texture of a borrowed ring."
@@ -1315,7 +1334,8 @@
       "module": "render_target",
       "rust": "render_target::OpenGlBorrowedTexturesTarget",
       "c": {
-        "name": "mln_open_gl_borrowed_textures_target"
+        "name": "mln_open_gl_borrowed_textures_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "A ring of your OpenGL textures to render into, on an OpenGL device that wraps your context.",
@@ -1380,7 +1400,8 @@
       "module": "render_target",
       "rust": "render_target::WebGlBorrowedTexture",
       "c": {
-        "name": "mln_web_gl_borrowed_texture"
+        "name": "mln_web_gl_borrowed_texture",
+        "receiver": "texture"
       },
       "doc": {
         "summary": "A WebGL2 texture of a borrowed ring."
@@ -1402,7 +1423,8 @@
       "module": "render_target",
       "rust": "render_target::WebGlBorrowedTexturesTarget",
       "c": {
-        "name": "mln_web_gl_borrowed_textures_target"
+        "name": "mln_web_gl_borrowed_textures_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "A ring of your WebGL2 textures to render into, on an OpenGL device that wraps your `WebGL2RenderingContext`.",
@@ -1458,7 +1480,8 @@
       "module": "render_target",
       "rust": "render_target::WebGpuBorrowedTexture",
       "c": {
-        "name": "mln_web_gpu_borrowed_texture"
+        "name": "mln_web_gpu_borrowed_texture",
+        "receiver": "texture"
       },
       "doc": {
         "summary": "A WebGPU texture of a borrowed ring."
@@ -1480,7 +1503,8 @@
       "module": "render_target",
       "rust": "render_target::WebGpuBorrowedTexturesTarget",
       "c": {
-        "name": "mln_web_gpu_borrowed_textures_target"
+        "name": "mln_web_gpu_borrowed_textures_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "A ring of your WebGPU textures to render into, on a WebGPU device that wraps yours.",
@@ -1552,7 +1576,8 @@
       "module": "render_target",
       "rust": "render_target::D3d12BorrowedTexture",
       "c": {
-        "name": "mln_d3d12_borrowed_texture"
+        "name": "mln_d3d12_borrowed_texture",
+        "receiver": "texture"
       },
       "doc": {
         "summary": "A D3D12 texture of a borrowed ring."
@@ -1574,7 +1599,8 @@
       "module": "render_target",
       "rust": "render_target::D3d12BorrowedTexturesTarget",
       "c": {
-        "name": "mln_d3d12_borrowed_textures_target"
+        "name": "mln_d3d12_borrowed_textures_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "A ring of your D3D12 textures to render into, on the D3D12 device that you attach on.",
@@ -1679,7 +1705,8 @@
       "module": "render_target",
       "rust": "render_target::D3d12CompositionTarget",
       "c": {
-        "name": "mln_d3d12_composition_target"
+        "name": "mln_d3d12_composition_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "A composition swap chain to present to, which your DirectComposition visual or XAML `SwapChainPanel` shows.",
@@ -1714,7 +1741,8 @@
       "module": "render_target",
       "rust": "render_target::DmaBufFormat",
       "c": {
-        "name": "mln_dma_buf_format"
+        "name": "mln_dma_buf_format",
+        "receiver": "format"
       },
       "doc": {
         "summary": "A DRM format and modifier that you can import."
@@ -1747,7 +1775,8 @@
       "module": "render_target",
       "rust": "render_target::ExportedRingTarget",
       "c": {
-        "name": "mln_exported_ring_target"
+        "name": "mln_exported_ring_target",
+        "receiver": "target"
       },
       "doc": {
         "summary": "A ring of textures that the session allocates on its device and shares with you, in one of the ways that you can import.",
@@ -1866,6 +1895,7 @@
         "summary": "Options for [[runtime.create]]."
       },
       "kind": "options",
+      "sized": true,
       "fields": [
         {
           "name": "asset_path",
@@ -1920,7 +1950,8 @@
       "module": "style",
       "rust": "style::CanonicalTileId",
       "c": {
-        "name": "mln_canonical_tile_id"
+        "name": "mln_canonical_tile_id",
+        "receiver": "id"
       },
       "doc": {
         "summary": "A tile's zoom level `z`, column `x`, and row `y`, with row 0 at the north."
@@ -2026,7 +2057,8 @@
       "module": "style_expression",
       "rust": "style_expression::StyleExpressionType",
       "c": {
-        "name": "mln_style_expression_type"
+        "name": "mln_style_expression_type",
+        "receiver": "type"
       },
       "doc": {
         "summary": "The type of a style expression's result."
@@ -2074,6 +2106,7 @@
         "summary": "Options for parsing a style expression."
       },
       "kind": "options",
+      "sized": true,
       "fields": [
         {
           "name": "expected_type",
@@ -2112,7 +2145,8 @@
       "module": "style_expression",
       "rust": "style_expression::StyleExpressionCamera",
       "c": {
-        "name": "mln_style_expression_camera"
+        "name": "mln_style_expression_camera",
+        "receiver": "camera"
       },
       "doc": {
         "summary": "Camera state supplied when evaluating a standalone style expression."
@@ -2232,6 +2266,7 @@
         "summary": "The inputs that a style expression reads while it evaluates."
       },
       "kind": "options",
+      "sized": true,
       "fields": [
         {
           "name": "zoom",
@@ -2468,6 +2503,7 @@
         "ref": "runtime"
       },
       "fallible": true,
+      "c_result": "runtime",
       "errors": [
         {
           "kind": "invalid_argument",
@@ -2594,6 +2630,7 @@
         "ref": "style_expression"
       },
       "fallible": true,
+      "c_result": "expression",
       "errors": [
         {
           "kind": "invalid_argument",
@@ -2618,6 +2655,7 @@
         "ref": "style_expression_info"
       },
       "fallible": false,
+      "c_result": "info",
       "doc": {
         "summary": "Reads what a style expression's result depends on."
       }

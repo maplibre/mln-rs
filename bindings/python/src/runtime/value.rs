@@ -159,9 +159,12 @@ pub(crate) fn encode_enumeration<'py, E: Enumeration>(
 
 /// Checks that `bits` set no bit but `known`'s, which a flags type's values
 /// name.
-pub(crate) fn flags(py: Python<'_>, bits: u32, known: u32, name: Name<'_>) -> PyResult<u32> {
+pub(crate) fn flags<T>(py: Python<'_>, bits: T, known: T, name: Name<'_>) -> PyResult<T>
+where
+    T: Copy + Default + PartialEq + core::ops::BitAnd<Output = T> + core::ops::Not<Output = T> + core::fmt::LowerHex,
+{
     let unknown = bits & !known;
-    if unknown != 0 {
+    if unknown != T::default() {
         return Err(raise(py, Error::invalid_argument(format!("{name} has unknown bits {unknown:#x}"))));
     }
     Ok(bits)

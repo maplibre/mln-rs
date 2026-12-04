@@ -236,8 +236,8 @@ pub struct TypeDef {
 pub struct CNames {
     /// The typedef: `mln_<id>`, or a flags type's set, `mln_<of>_flags`.
     pub name: String,
-    /// The word that names one value of an object, sized record, options,
-    /// union or registration in C: an object's receiver and the out handle
+    /// The word that names one value of an object, record, options, union
+    /// or registration in C: an object's receiver and the out handle
     /// `out_<receiver>` that returns one, a record's out parameter, and the
     /// parameter of a struct's reader.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -245,23 +245,25 @@ pub struct CNames {
     /// A single-phase object's release, `mln_<id>_release`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<String>,
-    /// A union's kind enum, `mln_<id>_kind`.
+    /// A union's kind enum, `mln_<id>_kind`, or `mln_<c_kind>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// A union's data union, `mln_<id>_data`.
+    /// A union's data union, `mln_<id>_data`, when a variant has a payload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<String>,
-    /// A flags type's bit enum, `mln_<of>_flag`.
+    /// A flags type's bit enum, `mln_<stem>_flag`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flag: Option<String>,
-    /// A flags type's bits, `MLN_<OF>_FLAG_<VALUE>`, by the name of the
-    /// enum's value, in value order. A value below the offset has none.
+    /// A flags type's bits, `MLN_<STEM>_FLAG_<NAME>`, by the name of the
+    /// enum's value or of the bit, in bit order. A value below the offset
+    /// has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bits: Option<NameMap>,
-    /// The bit enum of an options type's presence mask, `mln_<stem>_field`.
+    /// The bit enum of an options type's or a record's presence mask,
+    /// `mln_<stem>_field`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
-    /// An options type's presence mask, `mln_<stem>_fields`.
+    /// An options type's or a record's presence mask, `mln_<stem>_fields`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fields: Option<String>,
 }
@@ -317,23 +319,38 @@ pub enum TypeKind {
     /// A handle to state that the library owns.
     Object { phases: Phases },
     /// A value with fields. A sized record begins with a size in ABIs that
-    /// version structs by their size.
+    /// version structs by their size. A field with a bit is optional, and a
+    /// record with bits has a presence mask, as options do.
     Record { sized: bool, fields: Vec<Field> },
-    /// The settings of a call, each with its default. Always sized.
-    Options { fields: Vec<Field> },
+    /// The settings of a call, each with its default. Sized options are a
+    /// parameter's, and begin with a size in ABIs that version structs by
+    /// their size; unsized options are a field of a record or options, or a
+    /// union variant's payload, and their bindings default them as a whole.
+    Options { sized: bool, fields: Vec<Field> },
     /// A closed set of named values.
     Enum { repr: Repr, values: Vec<EnumValue> },
-    /// A set of an enum's values, each a bit: `1 << (value - offset)`. A
-    /// value below the offset, such as one that names none, has no bit.
+    /// A set of bits: an enum's values, each `1 << (value - offset)`, where a
+    /// value below the offset, such as one that names none, has no bit; or
+    /// bits of their own, each named.
     Flags {
-        /// The id of the enum.
-        of: String,
+        /// The id of the enum whose values are the bits, or `None` when the
+        /// flags name their own `bits`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<String>,
+        #[serde(default, skip_serializing_if = "is_zero")]
         offset: u32,
+        /// The integer that holds the set: `u32` or `u64`.
+        repr: Repr,
+        /// The named bits, when there is no enum: by bit, ascending.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        bits: Vec<FlagBit>,
         /// Named sets.
         constants: Vec<FlagConstant>,
     },
-    /// One of several kinds of value, each with its payload.
-    Union { repr: Repr, variants: Vec<Variant> },
+    /// One of several kinds of value, each with its payload or none. A
+    /// sized union begins with a size in ABIs that version structs by their
+    /// size.
+    Union { repr: Repr, sized: bool, variants: Vec<Variant> },
     /// A primitive with a name of its own.
     Newtype { inner: TypeRef },
     /// A host's code that the library calls.
@@ -394,11 +411,38 @@ pub enum Phases {
     Two,
 }
 
-/// An enum's or a union kind's underlying integer.
+/// An enum's, a union kind's or a flags type's underlying integer. Only
+/// flags may be `u64`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Repr {
     U32,
+    U64,
+}
+
+impl Repr {
+    /// How many bits the integer has.
+    #[must_use]
+    pub fn bits(self) -> u32 {
+        match self {
+            Self::U32 => 32,
+            Self::U64 => 64,
+        }
+    }
+
+    /// The integer as a primitive.
+    #[must_use]
+    pub fn prim(self) -> Prim {
+        match self {
+            Self::U32 => Prim::U32,
+            Self::U64 => Prim::U64,
+        }
+    }
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if passes a reference")]
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 /// A record's, options' or registration's field, in ABI order.
@@ -408,7 +452,8 @@ pub struct Field {
     #[serde(rename = "type")]
     pub ty: TypeRef,
     /// For an options field, its bit in the options' mask, or `None` when it
-    /// has none. Absent from other fields.
+    /// has none. A record's field has a bit only when it is optional by its
+    /// bit, and is absent otherwise, as a registration's field is.
     #[serde(default, skip_serializing_if = "Bit::is_absent")]
     pub bit: Bit,
     /// The field's C names, when it has a bit or a count.
@@ -421,7 +466,8 @@ pub struct Field {
 /// The C names of a field.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CField {
-    /// An options field's bit in the mask, `MLN_<STEM>_<FIELD>`.
+    /// An options' or record's field's bit in the mask,
+    /// `MLN_<STEM>_<FIELD>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bit: Option<String>,
     /// The member that holds the length of a list, `<stem>_count`, or of
@@ -430,11 +476,11 @@ pub struct CField {
     pub count: Option<String>,
 }
 
-/// An options field's bit.
+/// An options' or record's field's bit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Bit {
-    /// Not an options field.
+    /// A field of a record or registration without a bit.
     #[default]
     #[serde(skip)]
     Absent,
@@ -482,13 +528,23 @@ pub struct EnumValue {
     pub doc: Doc,
 }
 
+/// A named bit of a flags type that has no enum.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FlagBit {
+    pub name: String,
+    /// The bit's number: its value is `1 << bit`.
+    pub bit: u32,
+    #[serde(default, skip_serializing_if = "Doc::is_empty")]
+    pub doc: Doc,
+}
+
 /// A named set of a flags type's values.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FlagConstant {
     pub name: String,
-    /// The names of the enum's values in the set.
+    /// The names of the enum's values, or of the flags' bits, in the set.
     pub values: Vec<String>,
-    /// The C constant, `MLN_<OF>_FLAG_<NAME>`.
+    /// The C constant, `MLN_<STEM>_FLAG_<NAME>`.
     pub c: String,
     #[serde(default, skip_serializing_if = "Doc::is_empty")]
     pub doc: Doc,
@@ -499,9 +555,12 @@ pub struct FlagConstant {
 pub struct Variant {
     pub name: String,
     pub value: u32,
-    /// The C constant of the variant's kind, `MLN_<UNION>_KIND_<VARIANT>`.
+    /// The C constant of the variant's kind, `MLN_<UNION>_KIND_<VARIANT>`,
+    /// or `MLN_<C_KIND>_<VARIANT>`.
     pub c: String,
-    pub payload: TypeRef,
+    /// What the variant holds, or `None` for a variant of no value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<TypeRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platforms: Option<Vec<Platform>>,
     #[serde(default, skip_serializing_if = "Doc::is_empty")]
@@ -560,6 +619,14 @@ pub struct Function {
     pub result: Option<TypeRef>,
     /// Whether the function returns `Result<_, Error>`.
     pub fallible: bool,
+    /// The word of the C out parameter that a function writes its result to,
+    /// `out_<c_result>`: the receiver of a returned object or record, or
+    /// `#[ffi(c_result = "..")]`, which a returned primitive names and any
+    /// other value may. `None` when C returns the result otherwise: text into
+    /// the caller's buffer, a completion through its callback, or a scalar
+    /// that the function returns itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub c_result: Option<String>,
     /// The errors that the call returns, from `# Errors`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<ErrorDoc>,
@@ -657,11 +724,10 @@ pub enum TypeRef {
     /// Bytes, `Vec<u8>` or `&[u8]`.
     Bytes,
     List(Box<TypeRef>),
-    /// A value or none. A parameter or a result is optional only when it is
-    /// an object, where none is the null handle, text or JSON, where none is
-    /// empty, or a record, where none is a null pointer; an empty list is
-    /// none of a list. An options field is optional by its bit, or as its
-    /// value's own none.
+    /// A value or none. An empty list is a list's none, so a list is never
+    /// optional. A field of options or a record is optional by its bit, or as
+    /// its value's own none, as text's, JSON's, an object's or an error
+    /// kind's.
     Optional(Box<TypeRef>),
     /// A type of the binding surface, by id.
     Ref(String),
@@ -675,6 +741,9 @@ pub enum TypeRef {
     /// or `None` for none. The host owns the value once the completion
     /// resolves.
     Completion(Option<Box<TypeRef>>),
+    /// The kind of an error, `mln_style::error::ErrorKind`, as a value: only
+    /// as `Option<ErrorKind>`, a record's field, whose none is no error.
+    ErrorKind,
 }
 
 /// A primitive type.
@@ -851,6 +920,7 @@ mod tests {
             }],
             result: None,
             fallible: false,
+            c_result: None,
             errors: Vec::new(),
             completion_errors: Vec::new(),
             platforms: None,

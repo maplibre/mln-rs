@@ -7,13 +7,16 @@
 //! `Returns:` and `# Completion errors` `Completes with:`.
 //!
 //! An object's handle is declared in `base.h`, which every header includes.
+//!
+//! A function that has no C form yet is left out, and a comment at the end
+//! of the header lists it with the reason.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use mln_ffi_model::index::Index as Model;
 use mln_ffi_model::schema::{
-    Constant, Doc, ErrorDoc, Field, Function, Module, Param, Pass, Prim, TypeDef, TypeKind, TypeRef,
+    Constant, Doc, ErrorDoc, Field, Function, Module, Param, Pass, Prim, Repr, TypeDef, TypeKind, TypeRef,
 };
 
 use super::text;
@@ -29,7 +32,8 @@ const WIDTH: usize = 80;
 ///
 /// When an item has no C form.
 pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<String, String> {
-    let mut header = Header { model, module: &module.name, body: String::new(), used: BTreeSet::new() };
+    let mut header =
+        Header { model, module: &module.name, body: String::new(), used: BTreeSet::new(), left_out: Vec::new() };
     for constant in model.api.constants.iter().filter(|constant| constant.module == module.name) {
         header.constant(constant);
     }
@@ -38,7 +42,11 @@ pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<String, Strin
     }
     for item in c_abi::module_functions(model, &module.name) {
         match item {
-            c_abi::ModuleFunction::Function(function) => header.function(function)?,
+            c_abi::ModuleFunction::Function(function) => {
+                if let Err(error) = header.function(function) {
+                    header.left_out.push((function.c.clone(), unprefixed(&function.id, &error)));
+                }
+            }
             c_abi::ModuleFunction::Release(owner) => header.single_phase_release(owner)?,
         }
     }
@@ -90,7 +98,7 @@ fn dependencies(def: &TypeDef) -> Vec<String> {
     }
     let mut out = Vec::new();
     match &def.kind {
-        TypeKind::Record { fields, .. } | TypeKind::Options { fields } => {
+        TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } => {
             for field in fields {
                 refs(&field.ty, &mut out);
             }
@@ -101,10 +109,10 @@ fn dependencies(def: &TypeDef) -> Vec<String> {
                 refs(&field.ty, &mut out);
             }
         }
-        TypeKind::Flags { of, .. } => out.push(of.clone()),
+        TypeKind::Flags { of, .. } => out.extend(of.iter().cloned()),
         TypeKind::Union { variants, .. } => {
-            for variant in variants {
-                refs(&variant.payload, &mut out);
+            for payload in variants.iter().filter_map(|variant| variant.payload.as_ref()) {
+                refs(payload, &mut out);
             }
         }
         TypeKind::Newtype { inner } => refs(inner, &mut out),
@@ -127,6 +135,13 @@ struct Header<'a> {
     body: String,
     /// The C types that the declarations name.
     used: BTreeSet<String>,
+    /// The functions left out, by C name, with the reason.
+    left_out: Vec<(String, String)>,
+}
+
+/// `error` without the prefix of the function `id` that it concerns.
+fn unprefixed(id: &str, error: &str) -> String {
+    error.strip_prefix(&format!("`{id}`: ")).unwrap_or(error).to_owned()
 }
 
 /// A name of the model's C projection that a kind has.
@@ -156,66 +171,51 @@ impl Header<'_> {
                     .map(|value| (&value.doc, format!("{} = {}", value.c, value.value)))
                     .collect::<Vec<_>>();
                 self.doc(&def.doc, "");
-                self.enumeration(name, &constants);
+                self.enumeration(name, "uint32_t", &constants);
             }
-            TypeKind::Flags { of, offset, constants } => {
-                let of_def = self.model.ty(of)?;
-                let TypeKind::Enum { values, .. } = &of_def.kind else {
-                    return Err(format!("`{}` is a set of `{of}`, which is no enum", def.id));
-                };
+            TypeKind::Flags { of, offset, repr, bits: own, constants } => {
                 let bits = def.c.bits.as_ref().ok_or_else(|| format!("`{}` has no C bits", def.id))?;
                 let flag = |value: &str| {
-                    bits.get(value).map(ToOwned::to_owned).ok_or_else(|| format!("`{of}.{value}` has no bit"))
+                    bits.get(value).map(ToOwned::to_owned).ok_or_else(|| format!("`{}.{value}` has no bit", def.id))
                 };
-                let bit = |value: &str| match offset {
-                    0 => format!("1U << {value}"),
-                    offset => format!("1U << ({value} - {offset}U)"),
+                let (int, one) = match repr {
+                    Repr::U32 => ("uint32_t", "1U"),
+                    Repr::U64 => ("uint64_t", "1ULL"),
                 };
-                // A value below the offset has no bit.
                 let mut items: Vec<(&Doc, String)> = Vec::new();
-                for value in values.iter().filter(|value| value.value >= *offset) {
-                    items.push((&value.doc, format!("{} = {}", flag(&value.name)?, bit(&value.c))));
-                }
+                let summary = if let Some(of) = of {
+                    let of_def = self.model.ty(of)?;
+                    let TypeKind::Enum { values, .. } = &of_def.kind else {
+                        return Err(format!("`{}` is a set of `{of}`, which is no enum", def.id));
+                    };
+                    let bit = |value: &str| match offset {
+                        0 => format!("{one} << {value}"),
+                        offset => format!("{one} << ({value} - {offset}U)"),
+                    };
+                    // A value below the offset has no bit.
+                    for value in values.iter().filter(|value| value.value >= *offset) {
+                        items.push((&value.doc, format!("{} = {}", flag(&value.name)?, bit(&value.c))));
+                    }
+                    format!("A bit of {name}: one {}.", of_def.c.name)
+                } else {
+                    for bit in own {
+                        items.push((&bit.doc, format!("{} = {one} << {}", flag(&bit.name)?, bit.bit)));
+                    }
+                    format!("A bit of {name}.")
+                };
                 for constant in constants {
                     let terms = constant.values.iter().map(|value| flag(value)).collect::<Result<Vec<_>, _>>()?;
                     items.push((&constant.doc, format!("{} = {}", constant.c, terms.join(" | "))));
                 }
                 let flag_type = c_name(def.c.flag.as_ref(), def, "bit enum")?;
-                let summary = format!("A bit of {name}: one {}.", of_def.c.name);
                 self.doc(&Doc { summary, ..Doc::default() }, "");
-                self.enumeration(flag_type, &items);
+                self.enumeration(flag_type, int, &items);
                 self.doc(&def.doc, "");
-                let _ = writeln!(self.body, "typedef uint32_t {name};\n");
+                let _ = writeln!(self.body, "typedef {int} {name};\n");
             }
-            TypeKind::Record { sized, fields } => {
-                let members = c_abi::record_members(self.model, *sized, fields)?;
-                self.doc(&def.doc, "");
-                self.structure(name, &members, fields)?;
-            }
-            TypeKind::Options { fields } => {
-                let bits: Vec<(&Field, u32)> =
-                    fields.iter().filter_map(|field| field.bit.get().map(|bit| (field, bit))).collect();
-                let mut members = vec![Member { name: "size".to_owned(), ty: c_abi::size() }];
-                if !bits.is_empty() {
-                    let mut constants = Vec::new();
-                    for (field, bit) in &bits {
-                        let constant = field.c.as_ref().and_then(|c| c.bit.as_ref());
-                        let constant = constant.ok_or_else(|| format!("`{}.{}` has no C bit", def.id, field.name))?;
-                        constants.push((&field.doc, format!("{constant} = 1U << {bit}")));
-                    }
-                    let field_type = c_name(def.c.field.as_ref(), def, "mask bit enum")?;
-                    let fields_type = c_name(def.c.fields.as_ref(), def, "mask")?;
-                    let summary = format!("The fields that {name} sets.");
-                    self.doc(&Doc { summary, ..Doc::default() }, "");
-                    self.enumeration(field_type, &constants);
-                    let summary = format!("A set of {field_type} bits.");
-                    self.doc(&Doc { summary, ..Doc::default() }, "");
-                    let _ = writeln!(self.body, "typedef uint32_t {fields_type};\n");
-                    members.push(Member { name: "fields".to_owned(), ty: CType::named(fields_type) });
-                }
-                for field in fields {
-                    members.extend(c_abi::field_members(self.model, field)?);
-                }
+            TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } => {
+                self.mask(def, fields)?;
+                let members = c_abi::record_members(self.model, def)?;
                 self.doc(&def.doc, "");
                 self.structure(name, &members, fields)?;
             }
@@ -225,25 +225,15 @@ impl Header<'_> {
                     .map(|variant| (&variant.doc, format!("{} = {}", variant.c, variant.value)))
                     .collect::<Vec<_>>();
                 let kind = c_name(def.c.kind.as_ref(), def, "kind enum")?;
-                let data = c_name(def.c.data.as_ref(), def, "data union")?;
                 let summary = format!("The kind of a {name}.");
                 self.doc(&Doc { summary, ..Doc::default() }, "");
-                self.enumeration(kind, &kinds);
-                let mut members = Vec::new();
-                for variant in variants {
-                    members.push(Member {
-                        name: variant.name.clone(),
-                        ty: c_abi::value(self.model, &variant.payload, Place::Field)?,
-                    });
+                self.enumeration(kind, "uint32_t", &kinds);
+                let (data, members) = c_abi::union_members(self.model, def)?;
+                if let Some(data_name) = &def.c.data {
+                    let summary = format!("The data of a {name}, which its kind selects.");
+                    self.doc(&Doc { summary, ..Doc::default() }, "");
+                    self.aggregate("union", data_name, &data, &[]);
                 }
-                let summary = format!("The data of a {name}, which its kind selects.");
-                self.doc(&Doc { summary, ..Doc::default() }, "");
-                self.aggregate("union", data, &members, &[]);
-                let members = [
-                    Member { name: "size".to_owned(), ty: c_abi::size() },
-                    Member { name: "kind".to_owned(), ty: CType::named(kind) },
-                    Member { name: "data".to_owned(), ty: CType::named(data) },
-                ];
                 self.doc(&def.doc, "");
                 self.aggregate("struct", name, &members, &[]);
             }
@@ -253,13 +243,23 @@ impl Header<'_> {
                 let _ = writeln!(self.body, "typedef {};\n", inner.declare(name));
             }
             TypeKind::Callback { params, returns, .. } => {
-                let lifetimes: Vec<String> = lent(params)
-                    .map(|(names, several)| {
-                        let verb = if several { "stay" } else { "stays" };
-                        format!("{names} {verb} valid until the callback returns.")
-                    })
-                    .into_iter()
-                    .collect();
+                // An optional value that C passes as a pointer points to the
+                // library's memory, as a lent view does.
+                let mut pointed = Vec::new();
+                for param in params {
+                    pointed.push(match &param.ty {
+                        TypeRef::Optional(inner) => !c_abi::holds_none(self.model, inner)?,
+                        _ => false,
+                    });
+                }
+                let lifetimes: Vec<String> =
+                    lent_where(params, |index, param| param.pass == Pass::Lent || pointed[index])
+                        .map(|(names, several)| {
+                            let verb = if several { "stay" } else { "stays" };
+                            format!("{names} {verb} valid until the callback returns.")
+                        })
+                        .into_iter()
+                        .collect();
                 let params = c_abi::callback_params(self.model, params)?;
                 let returns = match returns {
                     Some(returns) => c_abi::value(self.model, returns, Place::Field)?.c(),
@@ -282,7 +282,35 @@ impl Header<'_> {
         Ok(())
     }
 
+    /// The presence mask of a record or options type whose `fields` have
+    /// bits: its bit enum and its set.
+    fn mask(&mut self, def: &TypeDef, fields: &[Field]) -> Result<(), String> {
+        let bits: Vec<(&Field, u32)> =
+            fields.iter().filter_map(|field| field.bit.get().map(|bit| (field, bit))).collect();
+        if bits.is_empty() {
+            return Ok(());
+        }
+        let mut constants = Vec::new();
+        for (field, bit) in &bits {
+            let constant = field.c.as_ref().and_then(|c| c.bit.as_ref());
+            let constant = constant.ok_or_else(|| format!("`{}.{}` has no C bit", def.id, field.name))?;
+            constants.push((&field.doc, format!("{constant} = 1U << {bit}")));
+        }
+        let field_type = c_name(def.c.field.as_ref(), def, "mask bit enum")?;
+        let fields_type = c_name(def.c.fields.as_ref(), def, "mask")?;
+        let summary = format!("The fields that {} sets.", def.c.name);
+        self.doc(&Doc { summary, ..Doc::default() }, "");
+        self.enumeration(field_type, "uint32_t", &constants);
+        let summary = format!("A set of {field_type} bits.");
+        self.doc(&Doc { summary, ..Doc::default() }, "");
+        let _ = writeln!(self.body, "typedef uint32_t {fields_type};\n");
+        Ok(())
+    }
+
     fn function(&mut self, function: &Function) -> Result<(), String> {
+        if let Some(error) = super::rust::unexported(self.model, function) {
+            return Err(error);
+        }
         let signature = c_abi::signature(self.model, function)?;
         let mut lifetimes = Vec::new();
         if let Some((names, _)) = lent(&function.params) {
@@ -314,11 +342,16 @@ impl Header<'_> {
     }
 
     fn declare_function(&mut self, name: &str, signature: &Signature) {
-        let returns = match signature.returns {
-            Returns::Status => "mln_status",
-            Returns::Void => "void",
+        let returns = match &signature.returns {
+            Returns::Status => "mln_status".to_owned(),
+            Returns::Void => "void".to_owned(),
+            Returns::Value(ty) => {
+                self.note(ty);
+                ty.c()
+            }
         };
         let params = self.declare_all(&signature.params);
+        let params = if params.is_empty() { vec!["void".to_owned()] } else { params };
         let declaration = call_like(&format!("MLN_API {returns} {name}"), &params, " MLN_NOEXCEPT;");
         let _ = writeln!(self.body, "{declaration}\n");
     }
@@ -347,9 +380,9 @@ impl Header<'_> {
         }
     }
 
-    /// `typedef enum name : uint32_t { .. } name;`.
-    fn enumeration(&mut self, name: &str, constants: &[(&Doc, String)]) {
-        let _ = writeln!(self.body, "typedef enum {name} : uint32_t {{");
+    /// `typedef enum name : int { .. } name;`, of the integer `int`.
+    fn enumeration(&mut self, name: &str, int: &str, constants: &[(&Doc, String)]) {
+        let _ = writeln!(self.body, "typedef enum {name} : {int} {{");
         for (doc, constant) in constants {
             self.doc(doc, "  ");
             let _ = writeln!(self.body, "{},", wrap_terms(&format!("  {constant}")));
@@ -490,6 +523,16 @@ impl Header<'_> {
         }
         let _ = writeln!(out, "\n#ifdef __cplusplus\nextern \"C\" {{\n#endif\n");
         out.push_str(&self.body);
+        if !self.left_out.is_empty() {
+            let _ = writeln!(out, "/*\n * Left out, with no C form yet:");
+            for (name, reason) in &self.left_out {
+                for (index, line) in reflow(&format!("{name}(): {reason}"), WIDTH - 5).concat().iter().enumerate() {
+                    let bullet = if index == 0 { "-" } else { " " };
+                    let _ = writeln!(out, " * {bullet} {line}");
+                }
+            }
+            let _ = writeln!(out, " */\n");
+        }
         let _ = writeln!(out, "#ifdef __cplusplus\n}}\n#endif\n\n#endif  // {guard}");
         out
     }
@@ -528,8 +571,17 @@ impl Header<'_> {
 /// The lent parameters among `params`, as a list of their names in code
 /// spans, and whether there are several, or `None` when none is lent.
 fn lent(params: &[Param]) -> Option<(String, bool)> {
-    let names: Vec<String> =
-        params.iter().filter(|param| param.pass == Pass::Lent).map(|param| format!("`{}`", param.name)).collect();
+    lent_where(params, |_, param| param.pass == Pass::Lent)
+}
+
+/// The names of the `params` that `lends` picks, as [`lent`] lists them.
+fn lent_where(params: &[Param], lends: impl Fn(usize, &Param) -> bool) -> Option<(String, bool)> {
+    let names: Vec<String> = params
+        .iter()
+        .enumerate()
+        .filter(|(index, param)| lends(*index, param))
+        .map(|(_, param)| format!("`{}`", param.name))
+        .collect();
     let (last, others) = names.split_last()?;
     let list = if others.is_empty() { last.clone() } else { format!("{} and {last}", others.join(", ")) };
     Some((list, !others.is_empty()))

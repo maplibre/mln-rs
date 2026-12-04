@@ -5,16 +5,22 @@
 //!   several constructors are static methods.
 //! - A function's parameter of an options type becomes the options' fields,
 //!   as keyword-only arguments: `T | None = None` for a field with a bit or a
-//!   nullable type, an empty sequence for a list, required otherwise.
+//!   nullable type, an empty sequence for a list, required otherwise. An
+//!   optional parameter is a keyword-only `T | None = None` too.
+//! - A function that has no Python form yet is left out, and the package's
+//!   `__init__` stub lists it with the reason.
 //! - A registration's callback leaves the arguments. A stream callback's calls
 //!   become the function's result, an async iterator of its stream's item,
 //!   and a synchronous one gives way to its rules, a positional argument. The
 //!   registration's other fields are keyword-only arguments, as options' are.
 //! - A function whose result is a completion is a coroutine of the
 //!   completion's value.
+//! - Options inside another value are a dataclass of keyword-only fields,
+//!   each with the default that its argument would have.
 //! - Records, the items of streams, and union variants whose payload no other
 //!   variant of the union carries are dataclasses. A variant of another
-//!   payload is a dataclass of its own that holds it as `value`.
+//!   payload is a dataclass of its own that holds it as `value`, and a
+//!   variant without a payload one without fields.
 //!
 //! [`Plan::decoded`] and [`Plan::encoded`] are the types that values cross
 //! into Rust and out of it as, which the adapter converts.
@@ -36,6 +42,11 @@ pub(crate) struct Plan<'a> {
     pub(crate) encoded: BTreeSet<&'a str>,
     /// The objects that a call consumes as an argument.
     pub(crate) consumed: BTreeSet<&'a str>,
+    /// The functions left out, by id, with the reason.
+    pub(crate) skipped: Vec<(&'a str, String)>,
+    /// Whether a value that crosses into Rust, and one that crosses out of
+    /// it, holds an error kind.
+    pub(crate) error_kind: (bool, bool),
 }
 
 /// How Python calls a function.
@@ -76,6 +87,8 @@ pub(crate) enum Default {
     None,
     /// An empty sequence, for a list.
     Empty,
+    /// `None`, for the defaults of options.
+    Defaults,
 }
 
 /// A Python argument of a function.
@@ -149,14 +162,33 @@ impl<'a> Plan<'a> {
             decoded: BTreeSet::new(),
             encoded: BTreeSet::new(),
             consumed: BTreeSet::new(),
+            skipped: Vec::new(),
+            error_kind: (false, false),
         };
         for module in &index.api.modules {
             names::check_module(&module.name)?;
         }
         for function in &index.api.functions {
-            let function = plan.function(function)?;
-            plan.functions.push(function);
+            // A function's types count only once the function is in.
+            let saved = (plan.decoded.clone(), plan.encoded.clone(), plan.consumed.clone());
+            match plan.function(function) {
+                Ok(function) => plan.functions.push(function),
+                Err(error) => {
+                    (plan.decoded, plan.encoded, plan.consumed) = saved;
+                    let error = error.strip_prefix(&format!("`{}`: ", function.id)).unwrap_or(&error).to_owned();
+                    plan.skipped.push((&function.id, error));
+                }
+            }
         }
+        let error_kind = |ids: &BTreeSet<&str>| {
+            ids.iter().any(|id| {
+                matches!(
+                    index.ty(id).map(|def| &def.kind),
+                    Ok(TypeKind::Record { fields, .. }) if fields.iter().any(|field| holds_error_kind(&field.ty))
+                )
+            })
+        };
+        plan.error_kind = (error_kind(&plan.decoded), error_kind(&plan.encoded));
         for def in &index.api.types {
             if let TypeKind::Union { variants, .. } = &def.kind {
                 for variant in variants {
@@ -200,7 +232,7 @@ impl<'a> Plan<'a> {
         let TypeKind::Union { variants, .. } = &union.kind else {
             return Err(format!("`{}` isn't a union", union.id));
         };
-        if let TypeRef::Ref(id) = &variant.payload {
+        if let Some(TypeRef::Ref(id)) = &variant.payload {
             let def = self.index.ty(id)?;
             let shared = variants.iter().filter(|other| other.payload == variant.payload).count() > 1;
             if matches!(def.kind, TypeKind::Record { .. }) && !shared {
@@ -238,11 +270,11 @@ impl<'a> Plan<'a> {
                 _ => None,
             };
             match def.map(|def| (def, &def.kind)) {
-                Some((def, TypeKind::Options { fields })) => {
+                Some((def, TypeKind::Options { fields, .. })) => {
                     let fields = fields
                         .iter()
                         .map(|field| {
-                            keyword.push(field_arg(field));
+                            keyword.push(field_arg(index, field));
                             (field, Slot::Keyword(keyword.len() - 1))
                         })
                         .collect();
@@ -302,13 +334,24 @@ impl<'a> Plan<'a> {
                     let fields = fields
                         .iter()
                         .map(|field| {
-                            keyword.push(field_arg(field));
+                            keyword.push(field_arg(index, field));
                             (field, Slot::Keyword(keyword.len() - 1))
                         })
                         .collect();
                     params.push(PendingParam::Registration { name: &param.name, def, callback, delivery, fields });
                 }
                 Some((def, TypeKind::Callback { .. })) => return Err(fail(&format!("the bare callback `{}`", def.id))),
+                _ if matches!(param.ty, TypeRef::Optional(_)) => {
+                    keyword.push(Arg {
+                        name: names::snake(&param.name),
+                        ty: param.ty.clone(),
+                        pass: param.pass,
+                        keyword: true,
+                        default: Default::None,
+                        doc: None,
+                    });
+                    params.push(PendingParam::Value { slot: Slot::Keyword(keyword.len() - 1) });
+                }
                 _ => {
                     positional.push(Arg {
                         name: names::snake(&param.name),
@@ -398,6 +441,12 @@ impl<'a> Plan<'a> {
     fn encode(&mut self, ty: &TypeRef) -> Result<(), String> {
         let mut found = BTreeSet::new();
         self.walk(ty, &mut found)?;
+        for id in &found {
+            let def = self.index.ty(id)?;
+            if matches!(def.kind, TypeKind::Options { .. }) {
+                return Err(format!("`{id}`: the Python emitter generates no form for options that Rust returns yet"));
+            }
+        }
         self.encoded.extend(found);
         Ok(())
     }
@@ -412,24 +461,24 @@ impl<'a> Plan<'a> {
                     return Ok(());
                 }
                 match &def.kind {
-                    TypeKind::Record { fields, .. } => {
+                    TypeKind::Record { fields, .. } | TypeKind::Options { sized: false, fields } => {
                         for field in fields {
                             self.walk(&field.ty, found)?;
                         }
                         Ok(())
                     }
                     TypeKind::Union { variants, .. } => {
-                        for variant in variants {
-                            self.walk(&variant.payload, found)?;
+                        for payload in variants.iter().filter_map(|variant| variant.payload.as_ref()) {
+                            self.walk(payload, found)?;
                         }
                         Ok(())
                     }
                     TypeKind::Newtype { inner } => self.walk(inner, found),
-                    TypeKind::Flags { of, .. } => {
+                    TypeKind::Flags { of: Some(of), .. } => {
                         found.insert(self.index.ty(of)?.id.as_str());
                         Ok(())
                     }
-                    TypeKind::Object { .. } | TypeKind::Enum { .. } => Ok(()),
+                    TypeKind::Flags { of: None, .. } | TypeKind::Object { .. } | TypeKind::Enum { .. } => Ok(()),
                     TypeKind::Options { .. } | TypeKind::Registration { .. } | TypeKind::Callback { .. } => {
                         Err(format!(
                             "`{}`: the Python emitter generates no form for a value of the {} kind yet",
@@ -446,8 +495,18 @@ impl<'a> Plan<'a> {
             | TypeRef::NativePointer
             | TypeRef::NativeId(_)
             | TypeRef::WebObject
+            | TypeRef::ErrorKind
             | TypeRef::Completion(None) => Ok(()),
         }
+    }
+}
+
+/// Whether a value of `ty` is or holds an error kind.
+fn holds_error_kind(ty: &TypeRef) -> bool {
+    match ty {
+        TypeRef::ErrorKind => true,
+        TypeRef::Optional(inner) | TypeRef::List(inner) => holds_error_kind(inner),
+        _ => false,
     }
 }
 
@@ -483,19 +542,27 @@ fn names_id(class: &str) -> String {
 }
 
 /// The keyword-only argument of an options or registration field.
-fn field_arg(field: &Field) -> Arg<'_> {
-    let default = match &field.ty {
-        TypeRef::Optional(_) => Default::None,
-        TypeRef::List(_) | TypeRef::Bytes => Default::Empty,
-        _ => Default::Required,
-    };
+fn field_arg<'a>(index: &Index<'_>, field: &'a Field) -> Arg<'a> {
     Arg {
         name: names::snake(&field.name),
         ty: field.ty.clone(),
         pass: Pass::Owned,
         keyword: true,
-        default,
+        default: field_default(index, field),
         doc: Some(&field.doc),
+    }
+}
+
+/// When the field of options, a registration or a class of options may be
+/// left out.
+pub(crate) fn field_default(index: &Index<'_>, field: &Field) -> Default {
+    match &field.ty {
+        TypeRef::Optional(_) => Default::None,
+        TypeRef::List(_) | TypeRef::Bytes => Default::Empty,
+        TypeRef::Ref(id) if matches!(index.ty(id).map(|def| &def.kind), Ok(TypeKind::Options { .. })) => {
+            Default::Defaults
+        }
+        _ => Default::Required,
     }
 }
 

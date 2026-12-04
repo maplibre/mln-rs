@@ -102,7 +102,8 @@ fn lower_fn(
     if let Some(variadic) = &sig.variadic {
         errors.at(variadic, "an exported function isn't variadic");
     }
-    let helpers = attrs::helpers(attrs, &[Key::Execution, Key::Platforms, Key::CName], "a function", errors);
+    let helpers =
+        attrs::helpers(attrs, &[Key::Execution, Key::Platforms, Key::CName, Key::CResult], "a function", errors);
     let owner_name = owner.map(ToString::to_string);
     let doc = docs::item(attrs, &sig.ident, owner_name.as_deref(), Allowed { errors: true }, errors);
 
@@ -199,6 +200,25 @@ fn lower_fn(
     if !completes && !doc.completion_errors.is_empty() {
         errors.at(&sig.ident, "only a function that returns a `Completion` has `# Completion errors`");
     }
+    // C writes a returned value other than text to an out parameter, which a
+    // primitive's type can't name, but returns a scalar of an infallible free
+    // function of no parameters itself.
+    let direct = owner.is_none() && params.is_empty() && !fallible;
+    match (&result, &helpers.c_result) {
+        (Some(TypeRef::Prim(_)), None) if !direct => errors.at(
+            &sig.output,
+            "C returns the value through an out parameter, which a primitive can't name: `#[ffi(c_result = \"..\")]`",
+        ),
+        (Some(TypeRef::Optional(inner)), None) if matches!(**inner, TypeRef::Prim(_)) => errors.at(
+            &sig.output,
+            "C returns the value through an out parameter, which a primitive can't name: `#[ffi(c_result = \"..\")]`",
+        ),
+        (None | Some(TypeRef::String | TypeRef::Json | TypeRef::Completion(_)), Some((_, span))) => {
+            errors
+                .push(syn::Error::new(*span, "only a value that C returns through an out parameter has a `c_result`"));
+        }
+        _ => {}
+    }
     if errors.len() != start {
         return None;
     }
@@ -210,6 +230,9 @@ fn lower_fn(
     };
     if let Some((c_name, _)) = helpers.c_name {
         overrides.symbols.insert(id.clone(), c_name);
+    }
+    if let Some((c_result, _)) = helpers.c_result {
+        overrides.results.insert(id.clone(), c_result);
     }
     for (param, count) in counts {
         overrides.counts.insert((id.clone(), param), count);
@@ -227,6 +250,7 @@ fn lower_fn(
         params,
         result,
         fallible,
+        c_result: None,
         errors: doc.errors,
         completion_errors: doc.completion_errors,
         platforms: helpers.platforms,

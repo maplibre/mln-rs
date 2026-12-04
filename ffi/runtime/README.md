@@ -19,23 +19,24 @@ Its items carry the attribute macros of [ffi/macros](../macros), which check
 each item as the crate compiles, with the rules that the extractor reads it by
 (`mln_ffi_model`'s front-end):
 
-| Attribute                                 | Item                                                       |
-| ----------------------------------------- | ---------------------------------------------------------- |
-| `#[ffi::object]`                          | A `Clone + Send + Sync` newtype of an `Arc`                |
-| `#[ffi::export]`                          | An inherent impl whose functions are exported, or a fn     |
-| `#[ffi::record]`, `#[ffi::record(sized)]` | A struct of public fields; `sized` begins with a size in C |
-| `#[ffi::options]`                         | A `Default` struct of a call's settings                    |
-| `#[ffi::enumeration]`                     | A `#[repr(u32)]` enum with explicit discriminants          |
-| `#[ffi::flags(of, offset, constants)]`    | `pub struct Xs(u32);`, a set of an enumeration's values    |
-| `#[ffi::union]`                           | A `#[repr(u32)]` enum whose variants each hold one payload |
-| `#[ffi::newtype]`                         | A tuple struct of one primitive                            |
-| `#[ffi::callback(..)]`                    | A `Send + Sync` trait of one `&self` method                |
-| `#[ffi::registration(revoke)]`            | A struct of a `Box<dyn Callback>` and its settings         |
-| `#[ffi::remote(path)]`                    | A mirror of another crate's enum or struct                 |
-| `#[ffi::constant]`                        | `pub const NAME: <integer> = <literal>;`                   |
+| Attribute                                     | Item                                                           |
+| --------------------------------------------- | -------------------------------------------------------------- |
+| `#[ffi::object]`                              | A `Clone + Send + Sync` newtype of an `Arc`                    |
+| `#[ffi::export]`                              | An inherent impl whose functions are exported, or a fn         |
+| `#[ffi::record]`, `#[ffi::record(sized)]`     | A struct of public fields; `sized` begins with a size in C     |
+| `#[ffi::options]`, `#[ffi::options(unsized)]` | A `Default` struct of settings; `unsized` has no size in C     |
+| `#[ffi::enumeration]`                         | A `#[repr(u32)]` enum with explicit discriminants              |
+| `#[ffi::flags(of, offset, constants)]`        | `pub struct Xs(u32);`, a set of an enumeration's values        |
+| `#[ffi::flags(bits(..), constants)]`          | `pub struct Xs(u32);` or `(u64)`, a set of bits of its own     |
+| `#[ffi::union]`, `#[ffi::union(sized)]`       | A `#[repr(u32)]` enum whose variants hold one payload, or none |
+| `#[ffi::newtype]`                             | A tuple struct of one primitive                                |
+| `#[ffi::callback(..)]`                        | A `Send + Sync` trait of one `&self` method                    |
+| `#[ffi::registration(revoke)]`                | A struct of a `Box<dyn Callback>` and its settings             |
+| `#[ffi::remote(path)]`                        | A mirror of another crate's enum or struct                     |
+| `#[ffi::constant]`                            | `pub const NAME: <integer> = <literal>;`                       |
 
-Helpers follow the item attribute: `#[ffi(bit = n)]` on an options field,
-`#[ffi(platforms(..))]` on a function or a union variant,
+Helpers follow the item attribute: `#[ffi(bit = n)]` on an options or record
+field, `#[ffi(platforms(..))]` on a function or a union variant,
 `#[ffi(execution = ..)]` on a function that returns a `Completion`, and the C
 names below.
 
@@ -64,7 +65,17 @@ they can't or shouldn't:
   mask, `mln_<stem>_fields`, instead of the stem of its name.
 - `#[ffi::object(c_receiver = "..")]` names an object's handle in its C
   functions, instead of the last word of its name, which none of its methods'
-  parameters may take.
+  parameters may take. `#[ffi::record(c_receiver = "..")]` names a returned
+  record's out-parameter, `out_<word>`, the same way.
+- `#[ffi(c_result = "..")]` on a function names the out-parameter of its result
+  when that is a primitive, which has no name to take one from.
+- `#[ffi::record(c_mask = "..")]` gives a record's presence mask as `c_mask`
+  does an options type's.
+- `#[ffi::union(c_kind = "..")]` gives the stem of a union's kind enum,
+  `mln_<stem>`, instead of `mln_<union>_kind`.
+- `#[ffi::flags(bits(..), c_bit_prefix = "..")]` gives the stem of the bits'
+  constants, `MLN_<STEM>_FLAG_<BIT>`, instead of the singular of the flags'
+  name.
 
 Docs name items by intra-doc links, which each binding renders in its own terms,
 and never by their C names, which the extractor rejects.
@@ -78,16 +89,21 @@ The rest comes from types and names:
   `Completion` in a returned result. A platform object is never null or 0: the
   adapter checks that as it decodes one, and vouches for what it points to.
 - A flags value's bit is `1 << (value - offset)`. A value below the offset, such
-  as one that names none, has no bit.
+  as one that names none, has no bit. Flags with `bits(NAME = n, ..)` name their
+  own bits instead, in upper snake case, each below the width of their `u32` or
+  `u64`, and the macro gives them the methods of a set.
 - An associated function that returns `Self` or `Result<Self, Error>` is a
   constructor. An object with `release(&self) -> Result<Completion<()>, Error>`
   and `dispose(&self) -> Result<(), Error>` is torn down in two phases; one with
   neither is released by dropping it. Dropping an object never blocks, so an
   adapter may drop one on any thread: a two-phase object disposes of itself when
   its last clone drops unless it was released or disposed.
-- An options field of type `Option<T>` has a bit unless `T` can hold "none"
-  itself, as text, JSON or an object can. A `Vec` field defaults to empty, and
-  any other field is required.
+- An options or record field of type `Option<T>` has a bit unless `T` can hold
+  "none" itself, as text, JSON, an object or an error kind can. A `Vec` field
+  defaults to empty, options inside options to their defaults, and any other
+  field is required.
+- `ErrorKind` is a value only as a record's `Option<ErrorKind>`, such as why
+  something failed; C holds it as a status, whose OK is none.
 - Rustdoc is the bindings' documentation. An item's doc starts with a summary,
   and may end with the sections `# Errors` and `# Completion errors` (bullets of
   ``[`ErrorKind::X`] when ..``), `# Threads` and `# Web`. Intra-doc links name
@@ -112,11 +128,20 @@ own terms:
   retired whatever the call returns, as a method that takes `self` does with its
   receiver (`consumes`). A callback lends its text, lists, bytes and objects, so
   they stay valid until it returns, and takes records by value.
-- An `Option` parameter or result is an object, whose none is the null handle,
-  text or JSON, whose none is empty, or a record, whose none is a null pointer.
-  An empty list is a list's none, so `Option<Vec<_>>` is an error, and an
-  optional primitive, enum, flags or union belongs in an options struct, whose
-  fields say by their bits whether they are set.
+- `Option` holds a primitive, an enum, flags, a record, a union, an object, text
+  or JSON, as a parameter, a result or a callback's parameter. An empty list is
+  a list's none, so `Option<Vec<_>>` is an error. In C, an object's none is the
+  null handle and text's or JSON's is empty; any other optional parameter is a
+  pointer to its value, null for none, and an optional result adds
+  `bool* out_has_<word>`. Zig takes `?T`, and Python `T | None`, as a
+  keyword-only argument that defaults to `None`.
+- C passes a record that has no size by value, and a sized record, options, a
+  union and a registration by pointer. Options with `unsized` have no size of
+  their own, so they cross only inside what holds them, as a field or a union's
+  payload. A union is sized when it can grow; its kind enum selects the member
+  of its data, which a variant without a payload leaves out.
+- A result of a primitive, enum, flags or newtype goes to C's `T* out_<word>`.
+  An infallible free function of no parameters returns it directly.
 - Bytes are `Vec<u8>`, or `&[u8]` in a parameter. C passes them as a pointer and
   their length, `<name>_size`.
 - The host owns the value that a `Completion<T>` resolves with.

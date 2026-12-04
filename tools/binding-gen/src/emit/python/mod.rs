@@ -62,7 +62,10 @@ pub fn emit(api: &Api) -> Result<Vec<Output>, String> {
     }
     for (stub, extension) in [(false, "py"), (true, "pyi")] {
         outputs.push(Output { path: package.join(format!("__init__.{extension}")), contents: py::init(&plan, stub) });
-        outputs.push(Output { path: package.join(format!("errors.{extension}")), contents: py::errors(stub) });
+        outputs.push(Output {
+            path: package.join(format!("errors.{extension}")),
+            contents: py::errors(stub, plan.error_kind.0 || plan.error_kind.1),
+        });
     }
     outputs.push(Output { path: package.join("py.typed"), contents: String::new() });
     Ok(outputs)
@@ -77,7 +80,7 @@ pub fn adapter(api: &Api) -> Result<Vec<Output>, String> {
     let index = Index::new(api);
     let plan = plan::Plan::new(&index)?;
     let dir = PathBuf::from(ADAPTER_DIR);
-    let mut outputs = vec![Output { path: dir.join("errors.rs"), contents: rust::errors_rs() }];
+    let mut outputs = vec![Output { path: dir.join("errors.rs"), contents: rust::errors_rs(plan.error_kind) }];
     let mut modules = Vec::new();
     for module in &api.modules {
         if let Some((contents, registers)) = rust::module(&plan, &module.name)? {

@@ -16,7 +16,7 @@ use mln_ffi_model::schema::{Constant, Doc, ErrorKind, Module, TypeDef, TypeKind,
 
 use super::docs::{self, PACKAGE, WIDTH};
 use super::names;
-use super::plan::{Default, Plan, PyFunction, Returns, Shape, two_phase};
+use super::plan::{Default, Plan, PyFunction, Returns, Shape, field_default, two_phase};
 use crate::emit::text;
 
 /// The first line of every generated Python file.
@@ -85,6 +85,14 @@ pub(crate) fn init(plan: &Plan<'_>, stub: bool) -> String {
     let mut all = vec!["Json".to_owned(), "Stream".to_owned()];
     all.extend(modules.iter().cloned());
     out.push_str(&all_list(&all));
+    if stub && !plan.skipped.is_empty() {
+        out.push_str(
+            "\n# Left out: the functions of the binding surface that this binding has no form for yet, and why.\n",
+        );
+        for (id, reason) in &plan.skipped {
+            let _ = writeln!(out, "# {id}: {reason}");
+        }
+    }
     out
 }
 
@@ -122,11 +130,16 @@ class Stream[T]:
         """How many items the stream dropped because it was full."""
 "#;
 
-/// `mln.errors`: an exception class for each kind of error.
-pub(crate) fn errors(stub: bool) -> String {
+/// `mln.errors`: an exception class for each kind of error, and, when the
+/// surface's values hold `kinds` of errors, their enum.
+pub(crate) fn errors(stub: bool, kinds: bool) -> String {
     let gap = if stub { "\n" } else { "\n\n" };
     let mut out = String::from(BANNER);
-    out.push_str("\n\"\"\"The exceptions that the library's calls raise.\"\"\"\n");
+    if kinds {
+        out.push_str("\n\"\"\"The exceptions that the library's calls raise, and their kinds.\"\"\"\n\nimport enum\n");
+    } else {
+        out.push_str("\n\"\"\"The exceptions that the library's calls raise.\"\"\"\n");
+    }
     let mut all = vec!["Error".to_owned()];
     let _ = writeln!(out, "{gap}class Error(Exception):");
     let doc = "A call of the library failed: an instance of a subclass for each kind of failure.";
@@ -137,6 +150,17 @@ pub(crate) fn errors(stub: bool) -> String {
         let _ = writeln!(out, "{gap}class {name}({bases}):");
         docstring(&mut out, 1, &wrap_plain(kind.summary(), doc_width(1)));
         all.push(name.to_owned());
+    }
+    if kinds {
+        let _ = writeln!(out, "{gap}class ErrorKind(enum.Enum):");
+        let doc = "The kind of a failure, as a value: a member named after the exception of each kind.";
+        docstring(&mut out, 1, &wrap_plain(doc, doc_width(1)));
+        out.push('\n');
+        for (_, kind) in ErrorKind::ALL {
+            let (name, _) = names::exception(kind);
+            let _ = writeln!(out, "    {name} = \"{name}\"");
+        }
+        all.push("ErrorKind".to_owned());
     }
     out.push_str(gap);
     out.push_str(&all_list(&all));
@@ -250,26 +274,30 @@ impl Writer<'_, '_> {
                     .collect();
                 self.class(&name, "enum.IntEnum", &def.doc, members);
             }
-            TypeKind::Flags { of, offset, constants } => {
+            TypeKind::Flags { of, offset, bits, constants, .. } => {
                 self.imports.enum_ = true;
-                let TypeKind::Enum { values, .. } = &self.plan.index.ty(of)?.kind else {
-                    return Err(format!("`{}` is a set of `{of}`, which is no enum", def.id));
+                // Each bit's name, shift and doc.
+                let shifts: Vec<(&str, u32, &Doc)> = match of {
+                    Some(of) => {
+                        let TypeKind::Enum { values, .. } = &self.plan.index.ty(of)?.kind else {
+                            return Err(format!("`{}` is a set of `{of}`, which is no enum", def.id));
+                        };
+                        values
+                            .iter()
+                            .filter(|value| value.value >= *offset)
+                            .map(|value| (value.name.as_str(), value.value - offset, &value.doc))
+                            .collect()
+                    }
+                    None => bits.iter().map(|bit| (bit.name.as_str(), bit.bit, &bit.doc)).collect(),
                 };
                 // A stub gives each member's value as an integer; the
                 // module, as the bits and sets that it is.
-                let bit = |name: &str| {
-                    values
-                        .iter()
-                        .find(|value| value.name == name && value.value >= *offset)
-                        .map(|value| value.value - offset)
-                };
-                let mut members: Vec<(String, String, &Doc)> = values
+                let bit = |name: &str| shifts.iter().find(|(bit, ..)| *bit == name).map(|(_, shift, _)| *shift);
+                let mut members: Vec<(String, String, &Doc)> = shifts
                     .iter()
-                    .filter(|value| value.value >= *offset)
-                    .map(|value| {
-                        let shift = value.value - offset;
+                    .map(|(name, shift, doc)| {
                         let member = if self.stub { (1u64 << shift).to_string() } else { format!("1 << {shift}") };
-                        (names::constant(&value.name), member, &value.doc)
+                        (names::constant(name), member, *doc)
                     })
                     .collect();
                 for constant in constants {
@@ -303,7 +331,10 @@ impl Writer<'_, '_> {
                     if class.record.is_none() {
                         let doc = docs::lines(self.plan, &variant.doc, &[], &[], doc_width(1));
                         let none = Doc::default();
-                        self.dataclass(&class.name, &doc, &[("value".to_owned(), &variant.payload, &none)]);
+                        match &variant.payload {
+                            Some(payload) => self.dataclass(&class.name, &doc, &[("value".to_owned(), payload, &none)]),
+                            None => self.dataclass(&class.name, &doc, &[]),
+                        }
                     }
                     classes.push(class.name);
                 }
@@ -334,6 +365,16 @@ impl Writer<'_, '_> {
                 let lines = docs::lines(self.plan, doc, &[], &[], doc_width(1));
                 self.dataclass(&item, &lines, &fields);
             }
+            TypeKind::Options { sized: false, fields } if self.plan.decoded.contains(def.id.as_str()) => {
+                let fields: Vec<(String, &TypeRef, &Doc, Default)> = fields
+                    .iter()
+                    .map(|field| {
+                        (names::snake(&field.name), &field.ty, &field.doc, field_default(self.plan.index, field))
+                    })
+                    .collect();
+                let doc = docs::lines(self.plan, &def.doc, &[], &[], doc_width(1));
+                self.options(&name, &doc, &fields);
+            }
             TypeKind::Options { .. } | TypeKind::Registration { .. } | TypeKind::Callback { .. } => {}
         }
         Ok(())
@@ -358,6 +399,29 @@ impl Writer<'_, '_> {
         for (field, ty, doc) in fields {
             let ty = self.py_type(ty);
             let _ = writeln!(self.body, "    {field}: {ty}");
+            docstring(&mut self.body, 1, &docs::lines(self.plan, doc, &[], &[], doc_width(1)));
+        }
+        self.all.push(name.to_owned());
+    }
+
+    /// A frozen dataclass of keyword-only `fields`, each with its default.
+    fn options(&mut self, name: &str, doc: &[String], fields: &[(String, &TypeRef, &Doc, Default)]) {
+        self.imports.dataclass = true;
+        let _ = write!(self.body, "{}@dataclass(frozen=True, slots=True, kw_only=True)\nclass {name}:\n", self.gap());
+        docstring(&mut self.body, 1, doc);
+        if !fields.is_empty() {
+            self.body.push('\n');
+        }
+        for (field, ty, doc, default) in fields {
+            let ty = self.py_type(ty);
+            let field = match default {
+                Default::Required => format!("{field}: {ty}"),
+                Default::None => format!("{field}: {ty} = None"),
+                Default::Empty if ty == "bytes" => format!("{field}: {ty} = b\"\""),
+                Default::Empty => format!("{field}: {ty} = ()"),
+                Default::Defaults => format!("{field}: {ty} | None = None"),
+            };
+            let _ = writeln!(self.body, "    {field}");
             docstring(&mut self.body, 1, &docs::lines(self.plan, doc, &[], &[], doc_width(1)));
         }
         self.all.push(name.to_owned());
@@ -456,6 +520,7 @@ impl Writer<'_, '_> {
                 Default::None => format!("{}: {ty} = None", arg.name),
                 Default::Empty if arg.ty == TypeRef::Bytes => format!("{}: {ty} = b\"\"", arg.name),
                 Default::Empty => format!("{}: {ty} = ()", arg.name),
+                Default::Defaults => format!("{}: {ty} | None = None", arg.name),
             });
         }
         let returns = match function.returns {
@@ -505,6 +570,10 @@ impl Writer<'_, '_> {
                 name
             }
             TypeRef::NativePointer | TypeRef::NativeId(_) | TypeRef::WebObject => "int".to_owned(),
+            TypeRef::ErrorKind => {
+                self.imports.package.entry("errors".to_owned()).or_default().insert("ErrorKind".to_owned());
+                "ErrorKind".to_owned()
+            }
             TypeRef::Completion(value) => {
                 value.as_deref().map_or_else(|| "None".to_owned(), |value| self.py_type(value))
             }

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::schema::{Api, Constant, EnumValue, Field, FlagConstant, Function, TypeDef, TypeKind, Variant};
+use crate::schema::{Api, Constant, Doc, EnumValue, Field, FlagConstant, Function, TypeDef, TypeKind, Variant};
 
 /// The items of a model, by id.
 pub struct Index<'a> {
@@ -39,6 +39,18 @@ pub enum Target<'a> {
         owner: &'a TypeDef,
         variant: &'a Variant,
     },
+}
+
+/// A bit of a flags type: an enum's value's, or one of the flags' own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlagBitRef<'a> {
+    /// The value's or bit's name.
+    pub name: &'a str,
+    /// The bit's number: its value is `1 << bit`.
+    pub bit: u32,
+    pub doc: &'a Doc,
+    /// The bit's C constant, from the flags' C names.
+    pub c: Option<&'a str>,
 }
 
 /// A piece of doc text.
@@ -83,6 +95,42 @@ impl<'a> Index<'a> {
         self.constants.get(id).copied()
     }
 
+    /// The bits of flags type `def`, ascending: its enum's values at or above
+    /// its offset, or its own bits.
+    ///
+    /// # Errors
+    ///
+    /// When `def` isn't a flags type, or its enum isn't one of the model.
+    pub fn flag_bits(&self, def: &'a TypeDef) -> Result<Vec<FlagBitRef<'a>>, String> {
+        let TypeKind::Flags { of, offset, bits, .. } = &def.kind else {
+            return Err(format!("`{}` isn't a flags type", def.id));
+        };
+        let c = |name: &str| {
+            let bits = def.c.bits.as_ref()?;
+            bits.get(name)
+        };
+        let mut out: Vec<FlagBitRef<'a>> = match of {
+            Some(of) => {
+                let TypeKind::Enum { values, .. } = &self.ty(of)?.kind else {
+                    return Err(format!("`{}` is a set of `{of}`, which is no enum", def.id));
+                };
+                values
+                    .iter()
+                    .filter_map(|value| {
+                        let bit = value.value.checked_sub(*offset)?;
+                        Some(FlagBitRef { name: &value.name, bit, doc: &value.doc, c: c(&value.name) })
+                    })
+                    .collect()
+            }
+            None => bits
+                .iter()
+                .map(|bit| FlagBitRef { name: &bit.name, bit: bit.bit, doc: &bit.doc, c: c(&bit.name) })
+                .collect(),
+        };
+        out.sort_by_key(|bit| bit.bit);
+        Ok(out)
+    }
+
     /// The item that `id` names: a type, function or constant, or a member
     /// of a type as `type.member`.
     #[must_use]
@@ -99,7 +147,9 @@ impl<'a> Index<'a> {
         let (owner, member) = id.rsplit_once('.')?;
         let owner = *self.types.get(owner)?;
         match &owner.kind {
-            TypeKind::Record { fields, .. } | TypeKind::Options { fields } | TypeKind::Registration { fields, .. } => {
+            TypeKind::Record { fields, .. }
+            | TypeKind::Options { fields, .. }
+            | TypeKind::Registration { fields, .. } => {
                 fields.iter().find(|field| field.name == member).map(|field| Target::Field { owner, field })
             }
             TypeKind::Enum { values, .. } => {
@@ -152,7 +202,7 @@ impl<'a> Index<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schema::{CNames, Doc, FORMAT, Repr};
+    use crate::schema::{CNames, FORMAT, Repr};
 
     fn api() -> Api {
         Api {

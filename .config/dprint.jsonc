@@ -50,6 +50,7 @@
     "../ffi/runtime/api.json",
     "../tools/binding-gen/tests/fixtures/*/expected.json",
     "../tools/binding-gen/tests/fixtures/*/python/**",
+    "../tools/binding-gen/tests/fixtures/*/c/**",
     "../bindings/python/src/generated/**",
     "../ffi/plugin-c/src/sys/generated.rs",
     "../crates/core/style/src/layers/*_layer_properties.rs",

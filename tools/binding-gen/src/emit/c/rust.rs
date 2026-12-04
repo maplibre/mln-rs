@@ -109,8 +109,7 @@ pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<Option<String
     if functions.is_empty() && unions.is_empty() {
         return Ok(None);
     }
-    let mut generator =
-        Generator { model, uses: Uses::default(), known: BTreeMap::new(), helpers: Vec::new(), comments: Vec::new() };
+    let mut generator = Generator::new(model);
     // A union's reader is the crate's, for the handwritten exports that take
     // one too.
     for id in unions {
@@ -119,7 +118,12 @@ pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<Option<String
     let mut exports = Vec::new();
     for function in functions {
         exports.push(match function {
-            ModuleFunction::Function(function) => generator.export(function)?,
+            ModuleFunction::Function(function) => {
+                if unexported(model, function).is_some() {
+                    continue;
+                }
+                generator.export(function)?
+            }
             ModuleFunction::Release(owner) => generator.release(owner)?,
         });
     }
@@ -144,6 +148,23 @@ pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<Option<String
         doc.push_str(&text(model, &module.doc.body));
     }
     Ok(Some(finish(&doc, &generator.uses, &items, &generator.comments)?))
+}
+
+/// Why `function` has no export, which the header then leaves out too: it
+/// has no C form, or one that the emitter doesn't generate yet.
+pub(crate) fn unexported(model: &Model<'_>, function: &Function) -> Option<String> {
+    let mut generator = Generator::new(model);
+    if let Err(error) = generator.export(function) {
+        return Some(error);
+    }
+    let mut index = 0;
+    while let Some(helper) = generator.helpers.get(index).cloned() {
+        if let Err(error) = generator.helper(&helper) {
+            return Some(error);
+        }
+        index += 1;
+    }
+    None
 }
 
 /// The paths that a module imports, by the module that each is in.
@@ -189,6 +210,8 @@ impl Uses {
 enum Helper {
     /// The reader of a caller's options.
     Options(String),
+    /// The decoder of unsized options in a caller's struct.
+    NestedOptions(String),
     /// The reader of a caller's union, which the crate's other modules call
     /// too.
     Union(String),
@@ -205,7 +228,7 @@ impl Helper {
     fn order(&self) -> u8 {
         match self {
             Self::Registration(_) => 0,
-            Self::Options(_) => 1,
+            Self::Options(_) | Self::NestedOptions(_) => 1,
             Self::Union(_) => 2,
             Self::Decode(_) => 3,
             Self::Encode(_) => 4,
@@ -261,7 +284,10 @@ impl Binding {
     /// The binding with its value in its variable.
     fn into_statements(self, var: &syn::Ident) -> Vec<TokenStream> {
         let mut statements = self.statements;
-        if let Some(value) = self.value {
+        // A value that is its variable already needs no statement.
+        if let Some(value) = self.value
+            && *var != value.to_string()
+        {
             statements.push(quote!(let #var = #value;));
         }
         statements
@@ -303,7 +329,11 @@ struct Generator<'a> {
     comments: Vec<String>,
 }
 
-impl Generator<'_> {
+impl<'a> Generator<'a> {
+    fn new(model: &'a Model<'a>) -> Self {
+        Self { model, uses: Uses::default(), known: BTreeMap::new(), helpers: Vec::new(), comments: Vec::new() }
+    }
+
     /// A comment, as a statement that [`finish`] turns into one.
     fn comment(&mut self, text: &str) -> TokenStream {
         let index = proc_macro2::Literal::usize_unsuffixed(self.comments.len());
@@ -399,7 +429,8 @@ impl Generator<'_> {
 
     fn helper(&mut self, helper: &Helper) -> Result<TokenStream, String> {
         match helper {
-            Helper::Options(id) => self.options_reader(id),
+            Helper::Options(id) => self.options_reader(id, false),
+            Helper::NestedOptions(id) => self.options_reader(id, true),
             Helper::Union(id) => self.union_reader(id),
             Helper::Decode(id) => self.record_decoder(id),
             Helper::Encode(id) => self.record_encoder(id),
@@ -409,6 +440,9 @@ impl Generator<'_> {
 
     fn export(&mut self, function: &Function) -> Result<TokenStream, String> {
         let signature = c_abi::signature(self.model, function)?;
+        if let c_abi::Returns::Value(ty) = &signature.returns {
+            return Ok(self.direct_export(function, ty));
+        }
         let mut params = Vec::new();
         for member in &signature.params {
             let ident = format_ident!("{}", member.name);
@@ -454,10 +488,16 @@ impl Generator<'_> {
                 // Lent text and lists of primitives decode to borrows already.
                 let borrowed = matches!(&param.ty, TypeRef::String | TypeRef::Bytes)
                     || matches!(&param.ty, TypeRef::List(item) if matches!(**item, TypeRef::Prim(_)));
-                if param.pass == Pass::Lent && !borrowed {
-                    arguments.push(quote!(&#var));
-                } else {
-                    arguments.push(quote!(#var));
+                match &param.ty {
+                    TypeRef::Optional(inner) if param.pass == Pass::Lent => {
+                        if matches!(**inner, TypeRef::String) {
+                            arguments.push(quote!(#var.as_deref()));
+                        } else {
+                            arguments.push(quote!(#var.as_ref()));
+                        }
+                    }
+                    _ if param.pass == Pass::Lent && !borrowed => arguments.push(quote!(&#var)),
+                    _ => arguments.push(quote!(#var)),
                 }
             }
         }
@@ -517,6 +557,42 @@ impl Generator<'_> {
             None => body.push(quote!(#call;)),
         }
         Ok(self.export_fn(function, &signature, &params, &body))
+    }
+
+    /// The export of an infallible free function of no parameters that
+    /// returns the scalar of C type `ty` itself, whose panic is logged and
+    /// returns zero.
+    fn direct_export(&mut self, function: &Function, ty: &CType) -> TokenStream {
+        let name = format_ident!("{}", function.c);
+        let c_type = self.ctype(ty);
+        let catch_and_log = self.krate("export", "catch_and_log");
+        let callee = self.api_function(&function.rust);
+        let encoded = if let Some(TypeRef::Ref(id)) = &function.result {
+            match self.model.ty(id).map(|def| &def.kind) {
+                Ok(TypeKind::Enum { .. }) => {
+                    self.vocab("Enumeration");
+                    quote!(value.value())
+                }
+                Ok(TypeKind::Flags { .. }) => quote!(value.bits()),
+                Ok(TypeKind::Newtype { .. }) => quote!(value.0),
+                _ => quote!(value),
+            }
+        } else {
+            quote!(value)
+        };
+        let doc = doc_attrs(&format!("{}\n\nA panic is logged, and returns zero.", self.doc_text(&function.doc)));
+        quote! {
+            #doc
+            #[unsafe(no_mangle)]
+            pub(crate) extern "C" fn #name() -> #c_type {
+                let mut result = <#c_type>::default();
+                #catch_and_log(|| {
+                    let value = #callee();
+                    result = #encoded;
+                });
+                result
+            }
+        }
     }
 
     /// The parameters of `function` that are registrations, each with the
@@ -667,64 +743,133 @@ impl Generator<'_> {
         let Some(result) = function.result.as_ref().filter(|result| !matches!(result, TypeRef::Completion(_))) else {
             return Ok((Vec::new(), None));
         };
+        let (value, optional) = match result {
+            TypeRef::Optional(inner) => (&**inner, true),
+            result => (result, false),
+        };
         let contract = "SAFETY: the caller's contract.";
-        match result {
-            TypeRef::Ref(id) => {
-                let def = self.model.ty(id)?;
-                let out = format_ident!("{}", out(receiver(def)?));
-                let out_name = out.to_string();
-                match &def.kind {
-                    TypeKind::Object { .. } => {
-                        let handles = self.krate_module("handles");
-                        let comment = self.comment(contract);
-                        let result = format_ident!("created");
-                        Ok((
-                            vec![quote! { #comment let #out = unsafe { #handles::out_handle(#out, #out_name) }?; }],
-                            Some((result.clone(), quote!(*#out = #handles::insert(#result)?;))),
-                        ))
-                    }
-                    TypeKind::Record { sized: true, .. } => {
-                        self.request(Helper::Encode(id.clone()));
-                        let abi = self.krate_module("abi");
-                        let encode = format_ident!("encode_{id}");
-                        let result = format_ident!("{}", receiver(def)?);
-                        let check = self.comment(contract);
-                        let write = self.comment(contract);
-                        Ok((
-                            vec![quote! { #check unsafe { #abi::check_out_size(#out) }?; }],
-                            Some((
-                                result.clone(),
-                                quote! { #write unsafe { #abi::write_sized(#out, &#encode(#result)) }?; },
-                            )),
-                        ))
-                    }
-                    _ => Err(format!("`{}`: the C emitter doesn't return a `{id}` yet", function.id)),
+        if let TypeRef::String | TypeRef::Json = value {
+            let json = matches!(value, TypeRef::Json);
+            let word = if json { "json" } else { "text" };
+            let out = format_ident!("out_{word}");
+            let capacity = format_ident!("{word}_capacity");
+            let length = format_ident!("out_{word}_length");
+            let names = (out.to_string(), length.to_string());
+            let (out_name, length_name) = (&names.0, &names.1);
+            let buffer = self.krate_module("buffer");
+            let result = format_ident!("{word}");
+            // None is empty text.
+            let text = match (json, optional) {
+                (false, false) => quote!(&#result),
+                (true, false) => quote!(&#result.0),
+                (false, true) => quote!(#result.as_deref().unwrap_or_default()),
+                (true, true) => quote!(#result.as_ref().map_or("", |json| json.0.as_str())),
+            };
+            let comment = self.comment(contract);
+            return Ok((
+                vec![quote!(#buffer::check_text_output(#out, #capacity, #length, (#out_name, #length_name))?;)],
+                Some((
+                    result,
+                    quote! {
+                        #comment
+                        unsafe { #buffer::write_text(#text, #out, #capacity, #length, (#out_name, #length_name)) }?;
+                    },
+                )),
+            ));
+        }
+        let word = c_abi::result_word(self.model, function)?;
+        let out = format_ident!("{}", out(word));
+        let out_name = out.to_string();
+        let result = format_ident!("{word}");
+        if let TypeRef::Ref(id) = value
+            && let TypeKind::Object { .. } = self.model.ty(id)?.kind
+        {
+            let handles = self.krate_module("handles");
+            let comment = self.comment(contract);
+            // None is the null handle.
+            let write = if optional {
+                quote!(*#out = match #result { Some(object) => #handles::insert(object)?, None => #handles::NULL };)
+            } else {
+                quote!(*#out = #handles::insert(#result)?;)
+            };
+            return Ok((
+                vec![quote! { #comment let #out = unsafe { #handles::out_handle(#out, #out_name) }?; }],
+                Some((result, write)),
+            ));
+        }
+        let sized = matches!(value, TypeRef::Ref(id) if matches!(self.model.ty(id)?.kind, TypeKind::Record { sized: true, .. }));
+        // An optional result's value is `value` inside its `Some`.
+        let encoded = if optional { quote!(value) } else { quote!(#result) };
+        let encoded = self.encode(value, &encoded, word)?;
+        let mut checks = Vec::new();
+        let write_value = if sized {
+            let abi = self.krate_module("abi");
+            let check = self.comment(contract);
+            checks.push(quote! { #check unsafe { #abi::check_out_size(#out) }?; });
+            let write = self.comment(contract);
+            quote! { #write unsafe { #abi::write_sized(#out, &#encoded) }?; }
+        } else {
+            let error = self.error();
+            let must = format!("{out_name} must not be null");
+            checks.push(quote! {
+                if #out.is_null() {
+                    return Err(#error::invalid_argument(#must));
                 }
+            });
+            let write = self.comment(contract);
+            quote! { #write unsafe { #out.write(#encoded) }; }
+        };
+        if !optional {
+            return Ok((checks, Some((result, write_value))));
+        }
+        let has = format_ident!("{}", mln_ffi_model::c::has(word));
+        let error = self.error();
+        let must = format!("{has} must not be null");
+        checks.push(quote! {
+            if #has.is_null() {
+                return Err(#error::invalid_argument(#must));
             }
-            TypeRef::String | TypeRef::Json => {
-                let json = matches!(result, TypeRef::Json);
-                let word = if json { "json" } else { "text" };
-                let out = format_ident!("out_{word}");
-                let capacity = format_ident!("{word}_capacity");
-                let length = format_ident!("out_{word}_length");
-                let names = (out.to_string(), length.to_string());
-                let (out_name, length_name) = (&names.0, &names.1);
-                let buffer = self.krate_module("buffer");
-                let result = format_ident!("{word}");
-                let text = if json { quote!(&#result.0) } else { quote!(&#result) };
-                let comment = self.comment(contract);
-                Ok((
-                    vec![quote!(#buffer::check_text_output(#out, #capacity, #length, (#out_name, #length_name))?;)],
-                    Some((
-                        result,
-                        quote! {
-                            #comment
-                            unsafe { #buffer::write_text(#text, #out, #capacity, #length, (#out_name, #length_name)) }?;
-                        },
-                    )),
-                ))
+        });
+        let comment = self.comment(contract);
+        Ok((
+            checks,
+            Some((
+                result.clone(),
+                quote! {
+                    #comment
+                    unsafe { #has.write(#result.is_some()) };
+                    if let Some(value) = #result {
+                        #write_value
+                    }
+                },
+            )),
+        ))
+    }
+
+    /// The C value of `value`, an expression of the surface's `ty`, for the
+    /// caller, named `name` in errors.
+    fn encode(&mut self, ty: &TypeRef, value: &TokenStream, name: &str) -> Result<TokenStream, String> {
+        match ty {
+            TypeRef::Prim(_) => Ok(value.clone()),
+            TypeRef::ErrorKind => {
+                let status = self.krate_module("error");
+                Ok(quote!(#status::status(#value)))
             }
-            other => Err(format!("`{}`: the C emitter doesn't return a {other:?} yet", function.id)),
+            TypeRef::Ref(id) => match &self.model.ty(id)?.kind {
+                TypeKind::Enum { .. } => {
+                    self.vocab("Enumeration");
+                    Ok(quote!(#value.value()))
+                }
+                TypeKind::Flags { .. } => Ok(quote!(#value.bits())),
+                TypeKind::Newtype { .. } => Ok(quote!(#value.0)),
+                TypeKind::Record { .. } => {
+                    self.request(Helper::Encode(id.clone()));
+                    let encode = format_ident!("encode_{id}");
+                    Ok(quote!(#encode(#value)))
+                }
+                _ => Err(format!("`{name}`: the C emitter doesn't encode a `{id}` yet")),
+            },
+            ty => Err(format!("`{name}`: the C emitter doesn't encode a {ty:?} yet")),
         }
     }
 
@@ -746,12 +891,70 @@ impl Generator<'_> {
                     let comment = self.comment("SAFETY: the caller's contract.");
                     return Ok(Binding::bound(vec![quote! { #comment let #ident = unsafe { #read(#ident) }?; }]));
                 }
+                TypeKind::Record { sized: true, .. } => {
+                    let abi = self.krate_module("abi");
+                    let comment = self.comment("SAFETY: the caller's contract.");
+                    let mut statements = vec![quote! { #comment let #ident = unsafe { #abi::read_sized(#ident) }?; }];
+                    let member = Member { name: &param.name, count: None, lent: false };
+                    let binding = self
+                        .bind(&ident, &param.ty, None, &Source::Params, member, &param.name)
+                        .map_err(|error| format!("`{}`: {error}", function.id))?;
+                    statements.extend(binding.into_statements(&ident));
+                    return Ok(Binding::bound(statements));
+                }
                 _ => {}
             }
+        }
+        if let TypeRef::Optional(inner) = &param.ty
+            && !c_abi::holds_none(self.model, inner)?
+        {
+            return self
+                .optional_param(&ident, inner, &param.name)
+                .map_err(|error| format!("`{}`: {error}", function.id));
         }
         let member = Member { name: &param.name, count: param.c_count.as_deref(), lent: param.pass == Pass::Lent };
         self.bind(&ident, &param.ty, None, &Source::Params, member, &param.name)
             .map_err(|error| format!("`{}`: {error}", function.id))
+    }
+
+    /// The binding of an optional parameter `var` of `inner`, which C
+    /// passes as a pointer to its value, null for none.
+    fn optional_param(&mut self, var: &syn::Ident, inner: &TypeRef, name: &str) -> Result<Binding, String> {
+        let contract = "SAFETY: the caller's contract.";
+        let mut statements = Vec::new();
+        if let TypeRef::Ref(id) = inner {
+            match &self.model.ty(id)?.kind {
+                TypeKind::Union { .. } => {
+                    self.request(Helper::Union(id.clone()));
+                    let read = format_ident!("read_{id}");
+                    let comment = self.comment(contract);
+                    statements.push(quote! { #comment Some(unsafe { #read(#var) }?) });
+                }
+                TypeKind::Record { sized: true, .. } => {
+                    let abi = self.krate_module("abi");
+                    let comment = self.comment(contract);
+                    statements.push(quote! { #comment let #var = unsafe { #abi::read_sized(#var) }?; });
+                }
+                _ => {}
+            }
+        }
+        if statements.is_empty() {
+            let comment = self.comment("SAFETY: the caller's contract: a pointer that isn't null is readable.");
+            statements.push(quote! { #comment let #var = unsafe { #var.read() }; });
+        }
+        if !matches!(inner, TypeRef::Ref(id) if matches!(self.model.ty(id)?.kind, TypeKind::Union { .. })) {
+            let member = Member { name, count: None, lent: false };
+            let binding = self.bind(var, inner, None, &Source::Params, member, name)?;
+            statements.extend(binding.into_statements(var));
+            statements.push(quote!(Some(#var)));
+        }
+        Ok(Binding::bound(vec![quote! {
+            let #var = if #var.is_null() {
+                None
+            } else {
+                #(#statements)*
+            };
+        }]))
     }
 
     /// How a C value of `ty`, which isn't a list or an option, decodes, named
@@ -838,7 +1041,8 @@ impl Generator<'_> {
             TypeRef::Optional(inner) => self.fallible(inner)?,
             TypeRef::Ref(id) => match &self.model.ty(id)?.kind {
                 TypeKind::Record { fields, .. } => {
-                    let mut fallible = false;
+                    // A mask can have unknown bits.
+                    let mut fallible = self.model.ty(id)?.c.fields.is_some();
                     for field in fields {
                         fallible |= self.fallible(&field.ty)?;
                     }
@@ -909,16 +1113,21 @@ impl Generator<'_> {
             }
             TypeRef::Optional(inner) => {
                 if let Some(bit) = bit {
-                    let Source::Pointer(pointer) = source else {
-                        return Err(format!("`{name}` has a bit outside an options struct"));
-                    };
                     let member_ident = format_ident!("{member}");
-                    let comment = self.comment(
-                        "SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.",
-                    );
-                    let mut statements = vec![
-                        quote! { #comment let #var = unsafe { fields.read(#bit, &raw const (*#pointer).#member_ident) }; },
-                    ];
+                    let mut statements = match source {
+                        Source::Pointer(pointer) => {
+                            let comment = self.comment(
+                                "SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.",
+                            );
+                            vec![
+                                quote! { #comment let #var = unsafe { fields.read(#bit, &raw const (*#pointer).#member_ident) }; },
+                            ]
+                        }
+                        Source::Value(value) => vec![quote! { let #var = fields.get(#bit, #value.#member_ident); }],
+                        Source::Params | Source::Expr(_) => {
+                            return Err(format!("`{name}` has a bit outside a struct"));
+                        }
+                    };
                     let value = match self.optional_decode(inner, name)? {
                         None => None,
                         Some(OptionalDecode::Map(map)) => Some(quote!(#var #map)),
@@ -966,6 +1175,18 @@ impl Generator<'_> {
                     }
                     other => Err(format!("`{name}`: an optional {other:?} without a bit has no C form")),
                 }
+            }
+            TypeRef::Ref(id) if matches!(self.model.ty(id)?.kind, TypeKind::Options { sized: false, .. }) => {
+                self.request(Helper::NestedOptions(id.clone()));
+                let decode = format_ident!("decode_{id}");
+                let member = format_ident!("{member}");
+                let pointer = match source {
+                    Source::Pointer(pointer) => quote!(&raw const (*#pointer).#member),
+                    Source::Value(value) => quote!(&raw const #value.#member),
+                    Source::Params | Source::Expr(_) => return Err(format!("`{name}`: options outside a struct")),
+                };
+                let comment = self.comment("SAFETY: the caller's contract: the options' members are valid.");
+                Ok(Binding::bound(vec![quote! { #comment let #var = unsafe { #decode(#pointer) }?; }]))
             }
             ty => match self.decode(ty, name)? {
                 Decode::Text { json } => {
@@ -1083,16 +1304,18 @@ impl Generator<'_> {
         Ok(known)
     }
 
-    /// The reader of a caller's options `id`, where null means the defaults.
-    fn options_reader(&mut self, id: &str) -> Result<TokenStream, String> {
+    /// The reader of a caller's options `id`, where null means the defaults,
+    /// or for `nested` options, the decoder of the options in a caller's
+    /// struct that a pointer points to.
+    fn options_reader(&mut self, id: &str, nested: bool) -> Result<TokenStream, String> {
         let def = self.model.ty(id)?;
-        let TypeKind::Options { fields } = &def.kind else { return Err(format!("`{id}` is no options type")) };
+        let TypeKind::Options { fields, .. } = &def.kind else { return Err(format!("`{id}` is no options type")) };
         let c_name = def.c.name.as_str();
         let c_type = self.c(c_name);
         let rust_type = self.api(&def.rust);
         let error = self.error();
         let abi = self.krate_module("abi");
-        let read = format_ident!("read_{id}");
+        let read = if nested { format_ident!("decode_{id}") } else { format_ident!("read_{id}") };
         let param = format_ident!("{}", receiver(def)?);
         let mut statements = Vec::new();
         let has_bits = fields.iter().any(|field| field.bit.get().is_some());
@@ -1118,6 +1341,18 @@ impl Generator<'_> {
             let binding = self.bind(&var, &field.ty, bit.as_ref(), &source, Member::of(field), &name)?;
             statements.extend(binding.statements.iter().cloned());
             values.push(binding.field(&var));
+        }
+        if nested {
+            let doc = doc_attrs(&format!(
+                "Decodes the `{c_name}` in a caller's struct.\n\n# Safety\n\n`{param}` points to a readable `{c_name}`, whose members are valid for the header's use of them."
+            ));
+            return Ok(quote! {
+                #doc
+                unsafe fn #read(#param: *const #c_type) -> Result<#rust_type, #error> {
+                    #(#statements)*
+                    Ok(#rust_type { #(#values),* })
+                }
+            });
         }
         let doc = doc_attrs(&format!(
             "Reads a caller's `{c_name}`, where null means the defaults.\n\n# Safety\n\n`{param}` is null or points to a readable `{c_name}` of the size it declares, whose members are valid for the header's use of them."
@@ -1151,11 +1386,27 @@ impl Generator<'_> {
         let value = format_ident!("value");
         let source = Source::Value(value.clone());
         let mut statements = Vec::new();
+        if def.c.fields.is_some() {
+            let known = self.known_fields(def, fields)?;
+            let fields_type = self.krate("abi", "Fields");
+            let mask_name = format!("{c_name}.fields");
+            statements.push(quote!(let fields = #fields_type::new(#value.fields, #known, #mask_name)?;));
+        }
         let mut values = Vec::new();
         for field in fields {
             let var = format_ident!("{}", field.name);
-            let binding =
-                self.bind(&var, &field.ty, None, &source, Member::of(field), &format!("{c_name}.{}", field.name))?;
+            let bit = match field.bit.get() {
+                Some(_) => Some(self.c(field_bit(def, field)?)),
+                None => None,
+            };
+            let binding = self.bind(
+                &var,
+                &field.ty,
+                bit.as_ref(),
+                &source,
+                Member::of(field),
+                &format!("{c_name}.{}", field.name),
+            )?;
             statements.extend(binding.statements.iter().cloned());
             values.push(binding.field(&var));
         }
@@ -1192,7 +1443,7 @@ impl Generator<'_> {
     /// from the member of its data that the kind selects.
     fn union_reader(&mut self, id: &str) -> Result<TokenStream, String> {
         let def = self.model.ty(id)?;
-        let TypeKind::Union { variants, .. } = &def.kind else { return Err(format!("`{id}` is no union")) };
+        let TypeKind::Union { variants, sized, .. } = &def.kind else { return Err(format!("`{id}` is no union")) };
         let c_name = def.c.name.as_str();
         let c_type = self.c(c_name);
         let rust_type = self.api(&def.rust);
@@ -1206,9 +1457,13 @@ impl Generator<'_> {
             let constant = self.c(&variant.c);
             let member = format_ident!("{}", variant.name);
             let rust_variant = format_ident!("{}", camel(&variant.name));
+            let Some(payload) = &variant.payload else {
+                arms.push(quote!(#constant => Ok(#rust_type::#rust_variant),));
+                continue;
+            };
             let binding = self.bind(
                 &data,
-                &variant.payload,
+                payload,
                 None,
                 &Source::Expr(quote!(#data)),
                 Member::NONE,
@@ -1231,11 +1486,22 @@ impl Generator<'_> {
             "Reads a caller's `{c_name}`: the variant that its kind names.\n\n# Safety\n\n`{param}` is null or points to a readable `{c_name}` of the size it declares, whose kind names the member of its data that is initialized, with views and arrays that are valid for the header's use of them."
         ));
         let read_comment = self.comment("SAFETY: the caller's contract.");
+        let copy = if *sized {
+            quote! { #read_comment let #param = unsafe { #abi::read_sized(#param) }?; }
+        } else {
+            let must = format!("{param} must not be null");
+            quote! {
+                if #param.is_null() {
+                    return Err(#error::invalid_argument(#must));
+                }
+                #read_comment
+                let #param = unsafe { #param.read() };
+            }
+        };
         Ok(quote! {
             #doc
             pub(crate) unsafe fn #read(#param: *const #c_type) -> Result<#rust_type, #error> {
-                #read_comment
-                let #param = unsafe { #abi::read_sized(#param) }?;
+                #copy
                 match #param.kind {
                     #(#arms)*
                     kind => Err(#abi::unknown(kind, #kind_name)),
@@ -1256,27 +1522,34 @@ impl Generator<'_> {
         if *sized {
             values.push(quote!(size: 0));
         }
+        let mut bits = Vec::new();
         for field in fields {
             let name = format_ident!("{}", field.name);
             let value = quote!(value.#name);
+            let what = format!("{}.{}", def.id, field.name);
             let encoded = match &field.ty {
-                TypeRef::Prim(_) => value,
-                TypeRef::Ref(id) => match &self.model.ty(id)?.kind {
-                    TypeKind::Enum { .. } => {
-                        self.vocab("Enumeration");
-                        quote!(#value.value())
+                TypeRef::Optional(inner) => {
+                    if field.bit.get().is_some() {
+                        let bit = self.c(field_bit(def, field)?);
+                        bits.push(quote!(if #value.is_some() { #bit } else { 0 }));
                     }
-                    TypeKind::Flags { .. } => quote!(#value.bits()),
-                    TypeKind::Record { .. } => {
-                        self.request(Helper::Encode(id.clone()));
-                        let encode = format_ident!("encode_{id}");
-                        quote!(#encode(#value))
+                    let item = self.encode_field(inner, &quote!(value), &what)?;
+                    let none = self.none(inner, &what)?;
+                    // A value that encodes as itself holds none as its
+                    // type's default.
+                    if item.to_string() == "value" {
+                        quote!(#value.unwrap_or_default())
+                    } else {
+                        quote!(if let Some(value) = #value { #item } else { #none })
                     }
-                    _ => return Err(format!("`{}.{}`: the C emitter doesn't encode a `{id}` yet", def.id, field.name)),
-                },
-                ty => return Err(format!("`{}.{}`: the C emitter doesn't encode a {ty:?} yet", def.id, field.name)),
+                }
+                ty => self.encode_field(ty, &value, &what)?,
             };
             values.push(quote!(#name: #encoded));
+        }
+        if def.c.fields.is_some() {
+            let bits = if bits.is_empty() { vec![quote!(0)] } else { bits };
+            values.insert(usize::from(*sized), quote!(fields: #(#bits)|*));
         }
         let doc = if *sized {
             format!(
@@ -1292,6 +1565,46 @@ impl Generator<'_> {
                 #c_type { #(#values),* }
             }
         })
+    }
+
+    /// The C value of a record's field `value` of `ty`. A sized record in a
+    /// field declares its whole size.
+    fn encode_field(&mut self, ty: &TypeRef, value: &TokenStream, name: &str) -> Result<TokenStream, String> {
+        if let TypeRef::Ref(id) = ty
+            && let TypeKind::Record { sized: true, .. } = self.model.ty(id)?.kind
+        {
+            let encoded = self.encode(ty, value, name)?;
+            let c_type = self.c(&self.model.ty(id)?.c.name);
+            return Ok(quote! {
+                {
+                    let mut encoded = #encoded;
+                    encoded.size = size_of::<#c_type>() as u32;
+                    encoded
+                }
+            });
+        }
+        self.encode(ty, value, name)
+    }
+
+    /// The C value of a field of `ty` that holds none, which its bit leaves
+    /// out or its value says.
+    fn none(&mut self, ty: &TypeRef, name: &str) -> Result<TokenStream, String> {
+        match ty {
+            TypeRef::Prim(Prim::Bool) => Ok(quote!(false)),
+            TypeRef::Prim(Prim::F32 | Prim::F64) => Ok(quote!(0.0)),
+            TypeRef::Prim(_) => Ok(quote!(0)),
+            TypeRef::ErrorKind => Ok(self.c("MLN_STATUS_OK")),
+            TypeRef::Ref(id) => match &self.model.ty(id)?.kind {
+                TypeKind::Enum { .. } | TypeKind::Flags { .. } => Ok(quote!(0)),
+                TypeKind::Record { .. } => {
+                    let comment = self.comment("SAFETY: zero is a valid value of a header struct.");
+                    let zeroed = self.std("core::mem", "zeroed");
+                    Ok(quote!({ #comment unsafe { #zeroed() } }))
+                }
+                _ => Err(format!("`{name}`: the C emitter doesn't encode an optional `{id}` yet")),
+            },
+            ty => Err(format!("`{name}`: the C emitter doesn't encode an optional {ty:?} yet")),
+        }
     }
 
     /// The release of single-phase object `owner`, which retires its handle.
@@ -1496,6 +1809,49 @@ impl Generator<'_> {
                     _ => Err(format!("`{callback}`: the C emitter doesn't pass a `{id}` to a callback yet")),
                 }
             }
+            // Text's none is empty text, and another value's a null pointer
+            // to it, which the closure that calls the host holds.
+            TypeRef::Optional(inner) => match &**inner {
+                TypeRef::String => {
+                    let lent = self.krate("buffer", "LentText");
+                    Ok((
+                        quote!(Option<&str>),
+                        Some(quote!(let #name = #lent::new(#name.unwrap_or_default());)),
+                        quote!(#name.view()),
+                    ))
+                }
+                inner => {
+                    let (ty, convert) = match inner {
+                        TypeRef::Prim(prim) => (c_abi::scalar(*prim).rust(), None),
+                        TypeRef::Ref(id) => {
+                            let def = self.model.ty(id)?;
+                            let ty = self.api(&def.rust);
+                            match &def.kind {
+                                TypeKind::Enum { .. } => {
+                                    self.vocab("Enumeration");
+                                    (ty, Some(quote!(let #name = #name.map(|value| value.value());)))
+                                }
+                                TypeKind::Flags { .. } => {
+                                    (ty, Some(quote!(let #name = #name.map(|value| value.bits());)))
+                                }
+                                _ => {
+                                    return Err(format!(
+                                        "`{callback}`: the C emitter doesn't pass an optional `{id}` to a callback yet"
+                                    ));
+                                }
+                            }
+                        }
+                        ty => {
+                            return Err(format!(
+                                "`{callback}`: the C emitter doesn't pass an optional {ty:?} to a callback yet"
+                            ));
+                        }
+                    };
+                    let null = self.std("core::ptr", "null");
+                    let from_ref = self.std("core::ptr", "from_ref");
+                    Ok((quote!(Option<#ty>), convert, quote!(#name.as_ref().map_or(#null(), #from_ref))))
+                }
+            },
             ty => Err(format!("`{callback}`: the C emitter doesn't pass a {ty:?} to a callback yet")),
         }
     }

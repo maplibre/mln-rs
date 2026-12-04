@@ -1,0 +1,181 @@
+/**
+ * @file maplibre_native_c/values.h
+ * Values of every shape.
+ */
+
+#ifndef MAPLIBRE_NATIVE_C_VALUES_H
+#define MAPLIBRE_NATIVE_C_VALUES_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "base.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** A point on the map. */
+typedef struct mln_lat_lng {
+  double latitude;
+  double longitude;
+} mln_lat_lng;
+
+/** A bit of mln_debug_overlay_flags. */
+typedef enum mln_debug_overlay_flag : uint64_t {
+  /** The borders of each tile. */
+  MLN_DEBUG_OVERLAY_FLAG_TILE_BORDERS = 1ULL << 0,
+  MLN_DEBUG_OVERLAY_FLAG_COLLISION = 1ULL << 40,
+  /** Every overlay. */
+  MLN_DEBUG_OVERLAY_FLAG_ALL = MLN_DEBUG_OVERLAY_FLAG_TILE_BORDERS |
+    MLN_DEBUG_OVERLAY_FLAG_COLLISION,
+} mln_debug_overlay_flag;
+
+/** The overlays that show how the map draws, each a bit of its own. */
+typedef uint64_t mln_debug_overlay_flags;
+
+/** The fields that mln_edges sets. */
+typedef enum mln_edge_field : uint32_t {
+  MLN_EDGE_TOP = 1U << 0,
+  MLN_EDGE_BOTTOM = 1U << 1,
+} mln_edge_field;
+
+/** A set of mln_edge_field bits. */
+typedef uint32_t mln_edge_fields;
+
+/** Space around the map's center, in pixels. */
+typedef struct mln_edges {
+  mln_edge_fields fields;
+  double top;
+  double bottom;
+} mln_edges;
+
+/** The fields that mln_camera_options sets. */
+typedef enum mln_camera_option_field : uint32_t {
+  /** Where the camera looks, or none to keep its center. */
+  MLN_CAMERA_OPTION_CENTER = 1U << 0,
+} mln_camera_option_field;
+
+/** A set of mln_camera_option_field bits. */
+typedef uint32_t mln_camera_option_fields;
+
+/** How the camera moves. */
+typedef struct mln_camera_options {
+  uint32_t size;
+  mln_camera_option_fields fields;
+  /** Where the camera looks, or none to keep its center. */
+  mln_lat_lng center;
+  mln_edges padding;
+} mln_camera_options;
+
+/** The fields that mln_source_state sets. */
+typedef enum mln_source_state_field : uint32_t {
+  /** The zoom that the source has loaded, if any. */
+  MLN_SOURCE_STATE_ZOOM = 1U << 0,
+} mln_source_state_field;
+
+/** A set of mln_source_state_field bits. */
+typedef uint32_t mln_source_state_fields;
+
+/** What a source reports about itself. */
+typedef struct mln_source_state {
+  mln_source_state_fields fields;
+  /** The zoom that the source has loaded, if any. */
+  double zoom;
+  /** Why the source failed, or none. */
+  mln_status error;
+} mln_source_state;
+
+/** The kind of a mln_surface. */
+typedef enum mln_surface_kind : uint32_t {
+  /** Nowhere, until it gets a surface. */
+  MLN_SURFACE_KIND_DETACHED = 0,
+  /** Around a point. */
+  MLN_SURFACE_KIND_ANCHORED = 1,
+} mln_surface_kind;
+
+/** The data of a mln_surface, which its kind selects. */
+typedef union mln_surface_data {
+  mln_lat_lng anchored;
+} mln_surface_data;
+
+/** Where a map draws. */
+typedef struct mln_surface {
+  uint32_t size;
+  mln_surface_kind kind;
+  mln_surface_data data;
+} mln_surface;
+
+/** Creates a map. */
+MLN_API mln_status mln_map_new(
+  const mln_surface* surface, mln_map* out_map, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** Releases a mln_map. */
+MLN_API void mln_map_release(mln_map map) MLN_NOEXCEPT;
+
+/** Moves the camera. */
+MLN_API mln_status mln_map_jump_to(
+  mln_map map, const mln_camera_options* options, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Centers the map, or keeps its center for none, at a zoom, or its zoom for
+ * none, and shows overlays, or keeps its overlays for none.
+ */
+MLN_API mln_status mln_map_set_center(
+  mln_map map, const mln_lat_lng* center, const double* zoom,
+  const mln_debug_overlay_flags* overlays, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** Reads the map's center. */
+MLN_API mln_status mln_map_get_center(
+  mln_map map, mln_lat_lng* out_coordinate, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** Reads the map's zoom, if it has one. */
+MLN_API mln_status mln_map_get_zoom(
+  mln_map map, double* out_zoom, bool* out_has_zoom,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** Reads the overlays that the map shows. */
+MLN_API mln_status mln_map_get_debug(
+  mln_map map, mln_debug_overlay_flags* out_overlays,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Reads a source's state, or none when the map has no such source.
+ *
+ * Lifetimes:
+ * The library uses `id` only until the function returns.
+ */
+MLN_API mln_status mln_map_get_source_state(
+  mln_map map, mln_buffer_view id, mln_source_state* out_state,
+  bool* out_has_state, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** Reads the map that this one follows, if any. */
+MLN_API mln_status mln_map_get_leader(
+  mln_map map, mln_map* out_map, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Follows another map, or stops following for none.
+ *
+ * Lifetimes:
+ * The library uses `leader` only until the function returns.
+ */
+MLN_API mln_status mln_map_follow(
+  mln_map map, mln_map leader, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** The most maps at once. */
+MLN_API uint32_t mln_values_max_maps(void) MLN_NOEXCEPT;
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif  // MAPLIBRE_NATIVE_C_VALUES_H

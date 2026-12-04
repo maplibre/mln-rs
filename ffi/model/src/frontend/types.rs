@@ -38,6 +38,7 @@ pub(crate) fn lower(ty: &Type, cx: TypeCx<'_>, errors: &mut Errors) -> Option<Ty
                 "Json" => no_args(ty, &args, errors).then_some(TypeRef::Json),
                 "NativePointer" => no_args(ty, &args, errors).then_some(TypeRef::NativePointer),
                 "WebObject" => no_args(ty, &args, errors).then_some(TypeRef::WebObject),
+                "ErrorKind" => no_args(ty, &args, errors).then_some(TypeRef::ErrorKind),
                 "NativeId" => match one_arg(ty, &args, errors)? {
                     Type::Path(width) if width.path.is_ident("u32") => Some(TypeRef::NativeId(IdWidth::U32)),
                     Type::Path(width) if width.path.is_ident("u64") => Some(TypeRef::NativeId(IdWidth::U64)),
@@ -109,7 +110,24 @@ pub(crate) fn param(ty: &Type, cx: TypeCx<'_>, errors: &mut Errors) -> Option<(T
             _ => (lower(ty, cx, errors)?, Pass::Owned),
         },
     };
+    if has_error_kind(&lowered.0) {
+        errors.at(ty, ERROR_KIND);
+        return None;
+    }
     optional_rule(&lowered.0, ty, "parameter", errors).then_some(lowered)
+}
+
+/// Why an `ErrorKind` is out of place.
+pub(crate) const ERROR_KIND: &str =
+    "an `ErrorKind` is a value only as a record's `Option<ErrorKind>` field, whose none is no error";
+
+/// Whether `ty` holds an `ErrorKind`.
+pub(crate) fn has_error_kind(ty: &TypeRef) -> bool {
+    match ty {
+        TypeRef::ErrorKind => true,
+        TypeRef::List(inner) | TypeRef::Optional(inner) | TypeRef::Completion(Some(inner)) => has_error_kind(inner),
+        _ => false,
+    }
 }
 
 /// The type reference of the value that `reference` lends.
@@ -148,29 +166,25 @@ fn optional(item: TypeRef, at: &Type, errors: &mut Errors) -> Option<TypeRef> {
     Some(TypeRef::Optional(Box::new(item)))
 }
 
-/// Checks that an optional parameter or result, `what`, holds a value whose
-/// none every language can spell: an object's null handle, empty text or
-/// JSON, or a record's null pointer. The extractor checks which types of the
-/// surface those are.
+/// Checks that an optional parameter or result, `what`, holds a value that
+/// every binding can leave out: a primitive, text, JSON or a type of the
+/// surface, which the extractor checks. A list's none is the empty list,
+/// and a platform object is never none.
 fn optional_rule(ty: &TypeRef, at: &Type, what: &str, errors: &mut Errors) -> bool {
     let TypeRef::Optional(inner) = ty else { return true };
     match &**inner {
-        TypeRef::String | TypeRef::Json | TypeRef::Ref(_) => true,
+        TypeRef::Prim(_) | TypeRef::String | TypeRef::Json | TypeRef::Ref(_) => true,
         TypeRef::List(_) | TypeRef::Bytes => {
             errors.at(at, format!("an empty list is none: take the list itself as the {what}, not `Option<Vec<_>>`"));
             false
         }
-        TypeRef::Prim(_) => {
+        _ => {
             errors.at(
                 at,
                 format!(
-                    "an optional primitive has no none of its own: use an options struct instead of an `Option` {what}"
+                    "an `Option` {what} holds a primitive, text, JSON or a type of the surface, not a platform object"
                 ),
             );
-            false
-        }
-        _ => {
-            errors.at(at, format!("an `Option` {what} holds an object, text, JSON or a record"));
             false
         }
     }
@@ -191,6 +205,10 @@ pub(crate) fn lower_return(
     let ReturnType::Type(_, ty) = output else { return Some((None, false)) };
     let result = |ty: &Type, errors: &mut Errors| {
         let lowered = lower(ty, cx, errors)?;
+        if has_error_kind(&lowered) {
+            errors.at(ty, ERROR_KIND);
+            return None;
+        }
         optional_rule(&lowered, ty, "result", errors).then_some(lowered)
     };
     if let Some(args) = path_named(ty, "Result") {
@@ -235,13 +253,12 @@ pub(crate) fn callback_box(ty: &Type) -> Option<&syn::Ident> {
     })
 }
 
-/// Whether a reference's type can hold "none" itself, as empty text or a
-/// null handle: `Some(true)` or `Some(false)` when the
-/// reference shows it, and `None` for a type of the surface, which only an
-/// object can.
+/// Whether a reference's type can hold "none" itself, as empty text, no
+/// error or a null handle: `Some(true)` or `Some(false)` when the reference
+/// shows it, and `None` for a type of the surface, which only an object can.
 pub(crate) fn encodes_none(ty: &TypeRef) -> Option<bool> {
     match ty {
-        TypeRef::String | TypeRef::Json => Some(true),
+        TypeRef::String | TypeRef::Json | TypeRef::ErrorKind => Some(true),
         TypeRef::Ref(_) => None,
         _ => Some(false),
     }
@@ -325,7 +342,7 @@ mod tests {
         let cx = TypeCx { owner: Some(&owner) };
         let r = |id: &str| TypeRef::Ref(id.to_owned());
         let optional = |ty| TypeRef::Optional(Box::new(ty));
-        let cases: [(Type, TypeRef, Pass); 9] = [
+        let cases: [(Type, TypeRef, Pass); 11] = [
             (parse_quote!(u32), TypeRef::Prim(Prim::U32), Pass::Owned),
             (parse_quote!(String), TypeRef::String, Pass::Owned),
             (parse_quote!(&str), TypeRef::String, Pass::Lent),
@@ -335,6 +352,8 @@ mod tests {
             (parse_quote!(Registry), r("registry"), Pass::Owned),
             (parse_quote!(Option<&Registry>), optional(r("registry")), Pass::Lent),
             (parse_quote!(Option<Json>), optional(TypeRef::Json), Pass::Owned),
+            (parse_quote!(Option<u32>), optional(TypeRef::Prim(Prim::U32)), Pass::Owned),
+            (parse_quote!(Option<LatLng>), optional(r("lat_lng")), Pass::Owned),
         ];
         for (ty, expected, pass) in cases {
             let mut errors = Errors::default();
@@ -364,10 +383,10 @@ mod tests {
         let cases: [(Type, &str); 8] = [
             (parse_quote!(&mut String), "never `&mut`"),
             (parse_quote!(&Json), "`&str`, `&[T]` or an object's `&Object`"),
-            (parse_quote!(Option<u32>), "use an options struct"),
+            (parse_quote!(Option<ErrorKind>), "only as a record's `Option<ErrorKind>` field"),
             (parse_quote!(Option<Vec<String>>), "an empty list is none"),
             (parse_quote!(Option<&[u8]>), "an empty list is none"),
-            (parse_quote!(Option<NativePointer>), "holds an object, text, JSON or a record"),
+            (parse_quote!(Option<NativePointer>), "not a platform object"),
             (parse_quote!(Option<&Option<Registry>>), "or an object's `&Object`"),
             (parse_quote!(Self), "names an impl's type"),
         ];
@@ -381,7 +400,7 @@ mod tests {
 
     #[test]
     fn returns_lower_with_their_fallibility() {
-        let cases: [(ReturnType, Option<TypeRef>, bool); 6] = [
+        let cases: [(ReturnType, Option<TypeRef>, bool); 7] = [
             (parse_quote!(), None, false),
             (parse_quote!(-> u32), Some(TypeRef::Prim(Prim::U32)), false),
             (parse_quote!(-> Result<(), Error>), None, true),
@@ -392,6 +411,7 @@ mod tests {
                 true,
             ),
             (parse_quote!(-> Option<String>), Some(TypeRef::Optional(Box::new(TypeRef::String))), false),
+            (parse_quote!(-> Option<f64>), Some(TypeRef::Optional(Box::new(TypeRef::Prim(Prim::F64)))), false),
         ];
         for (output, result, fallible) in cases {
             let mut errors = Errors::default();
@@ -400,7 +420,7 @@ mod tests {
         }
         let cases: [(ReturnType, &str); 3] = [
             (parse_quote!(-> Result<u32, String>), "fails with `mln_style::error::Error`"),
-            (parse_quote!(-> Option<f64>), "use an options struct"),
+            (parse_quote!(-> ErrorKind), "only as a record's"),
             (parse_quote!(-> Result<Option<Vec<u32>>, Error>), "an empty list is none"),
         ];
         for (output, message) in cases {

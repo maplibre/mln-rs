@@ -12,7 +12,7 @@ pub struct LogicalSize {
 }
 
 /// A geographic coordinate, in degrees.
-#[ffi::record]
+#[ffi::record(c_receiver = "coordinate")]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LatLng {
     pub latitude: f64,

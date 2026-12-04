@@ -280,13 +280,13 @@ fn link(plan: &Plan<'_>, target: Target<'_>, label: Option<&str>) -> String {
             .ok()
             .map(|class| ("class", format!("{PACKAGE}.{}.{}", names::module(&owner.module), class.name))),
     };
-    // Options, registrations and callbacks have no class: a link to one
+    // A function's options, registrations and callbacks have no class: a link to one
     // names it, and leads to the function that takes it.
     let label = label.map(str::to_owned).or_else(|| match target {
         Target::Type(def)
             if matches!(
                 def.kind,
-                TypeKind::Options { .. } | TypeKind::Registration { .. } | TypeKind::Callback { .. }
+                TypeKind::Options { sized: true, .. } | TypeKind::Registration { .. } | TypeKind::Callback { .. }
             ) =>
         {
             Some(names::pascal(&def.id))
@@ -308,13 +308,13 @@ fn def_of<'a>(plan: &Plan<'a>, owner: Option<&str>) -> Option<&'a TypeDef> {
     plan.index.ty(owner).ok()
 }
 
-/// The role and path of a type: options, registrations and callbacks are
+/// The role and path of a type: a function's options, registrations and callbacks are
 /// the function's that takes them.
 fn type_reference(plan: &Plan<'_>, def: &TypeDef) -> Option<(&'static str, String)> {
     let path = format!("{PACKAGE}.{}.{}", names::module(&def.module), names::pascal(&def.id));
     match def.kind {
         TypeKind::Union { .. } => Some(("data", path)),
-        TypeKind::Options { .. } | TypeKind::Registration { .. } | TypeKind::Callback { .. } => {
+        TypeKind::Options { sized: true, .. } | TypeKind::Registration { .. } | TypeKind::Callback { .. } => {
             let taker = plan.taker(&def.id)?;
             taker_reference(plan, taker)
         }

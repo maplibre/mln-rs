@@ -67,8 +67,8 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
         let out_runtime = unsafe { handles::out_handle(out_runtime, "out_runtime") }?;
         // SAFETY: the caller's contract.
         let options = unsafe { read_runtime_options(options) }?;
-        let created = Runtime::create(options)?;
-        *out_runtime = handles::insert(created)?;
+        let runtime = Runtime::create(options)?;
+        *out_runtime = handles::insert(runtime)?;
         Ok(())
     })
 }

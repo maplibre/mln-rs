@@ -53,6 +53,23 @@ pub fn errorOf(status: c.mln_status) ?Error {
     };
 }
 
+/// The status of an error, or `MLN_STATUS_OK` for null.
+pub fn statusOf(err: ?Error) c.mln_status {
+    const value = err orelse return c.MLN_STATUS_OK;
+    return switch (value) {
+        error.InvalidArgument => c.MLN_STATUS_INVALID_ARGUMENT,
+        error.InvalidState => c.MLN_STATUS_INVALID_STATE,
+        error.WrongThread => c.MLN_STATUS_WRONG_THREAD,
+        error.Unsupported => c.MLN_STATUS_UNSUPPORTED,
+        error.Failed => c.MLN_STATUS_NATIVE_ERROR,
+        error.Cancelled => c.MLN_STATUS_CANCELLED,
+        error.Busy => c.MLN_STATUS_BUSY,
+        error.TargetLost => c.MLN_STATUS_TARGET_LOST,
+        error.NotFound => c.MLN_STATUS_NOT_FOUND,
+        error.AlreadyExists => c.MLN_STATUS_ALREADY_EXISTS,
+    };
+}
+
 /// The message that explains why a call failed.
 ///
 /// A function that can fail takes an optional `*Diagnostic` last. When the

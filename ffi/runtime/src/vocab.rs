@@ -4,7 +4,8 @@
 //! A field, parameter or result of the surface has a type that implements
 //! [`FfiType`]: a primitive, `String` (or `&str` in a parameter), [`Json`],
 //! the platform objects [`NativePointer`], [`NativeId`] and [`WebObject`],
-//! `Option` and `Vec` of such types (`&[T]` in a parameter, and `Vec<u8>`
+//! [`ErrorKind`] as a record's `Option<ErrorKind>` field, `Option` and `Vec`
+//! of such types (`&[T]` in a parameter, and `Vec<u8>`
 //! or `&[u8]` for bytes), `Result<_, Error>` and [`Completion`] in a
 //! returned result, and the surface's annotated items, whose attribute
 //! macros implement it, an object also as `&Object` in a parameter. The
@@ -16,7 +17,7 @@ use core::num::NonZeroU32;
 use core::ptr::NonNull;
 
 pub use mln_runtime::Completion;
-pub use mln_style::error::Error;
+pub use mln_style::error::{Error, ErrorKind};
 
 /// A type that the binding surface can carry across languages.
 pub trait FfiType: sealed::Sealed {
@@ -142,7 +143,7 @@ macro_rules! ffi_types {
 
 ffi_types!(false: (), bool, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, usize);
 ffi_types!(true: String, &str, Json);
-ffi_types!(false: NativePointer, NativeId<u32>, NativeId<u64>, WebObject);
+ffi_types!(false: NativePointer, NativeId<u32>, NativeId<u64>, WebObject, ErrorKind);
 
 impl<T: FfiType> sealed::Sealed for Option<T> {}
 impl<T: FfiType> FfiType for Option<T> {

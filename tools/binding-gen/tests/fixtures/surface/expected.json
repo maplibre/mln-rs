@@ -13,6 +13,12 @@
       "doc": {
         "summary": "Runtimes."
       }
+    },
+    {
+      "name": "values",
+      "doc": {
+        "summary": "Values of every shape."
+      }
     }
   ],
   "types": [
@@ -64,7 +70,7 @@
       },
       "kind": "flags",
       "of": "log_severity",
-      "offset": 0,
+      "repr": "u32",
       "constants": [
         {
           "name": "default",
@@ -113,7 +119,9 @@
         {
           "name": "code",
           "type": {
-            "prim": "i64"
+            "optional": {
+              "prim": "i64"
+            }
           }
         },
         {
@@ -266,6 +274,7 @@
         "summary": "The settings of a new runtime."
       },
       "kind": "options",
+      "sized": true,
       "fields": [
         {
           "name": "cache_path",
@@ -368,7 +377,8 @@
       "module": "runtime",
       "rust": "runtime::RequestRules",
       "c": {
-        "name": "mln_request_rules"
+        "name": "mln_request_rules",
+        "receiver": "rules"
       },
       "doc": {
         "summary": "The hosts that requests may go to, which decide for a [[request_filter]] where a host's own code can't."
@@ -401,6 +411,255 @@
       "kind": "registration",
       "callback": "request_filter",
       "fields": []
+    },
+    {
+      "id": "lat_lng",
+      "module": "values",
+      "rust": "values::LatLng",
+      "c": {
+        "name": "mln_lat_lng",
+        "receiver": "coordinate"
+      },
+      "doc": {
+        "summary": "A point on the map."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "latitude",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "longitude",
+          "type": {
+            "prim": "f64"
+          }
+        }
+      ]
+    },
+    {
+      "id": "debug_overlays",
+      "module": "values",
+      "rust": "values::DebugOverlays",
+      "c": {
+        "name": "mln_debug_overlay_flags",
+        "flag": "mln_debug_overlay_flag",
+        "bits": {
+          "tile_borders": "MLN_DEBUG_OVERLAY_FLAG_TILE_BORDERS",
+          "collision": "MLN_DEBUG_OVERLAY_FLAG_COLLISION"
+        }
+      },
+      "doc": {
+        "summary": "The overlays that show how the map draws, each a bit of its own."
+      },
+      "kind": "flags",
+      "repr": "u64",
+      "bits": [
+        {
+          "name": "tile_borders",
+          "bit": 0,
+          "doc": {
+            "summary": "The borders of each tile."
+          }
+        },
+        {
+          "name": "collision",
+          "bit": 40
+        }
+      ],
+      "constants": [
+        {
+          "name": "all",
+          "values": [
+            "tile_borders",
+            "collision"
+          ],
+          "c": "MLN_DEBUG_OVERLAY_FLAG_ALL",
+          "doc": {
+            "summary": "Every overlay."
+          }
+        }
+      ]
+    },
+    {
+      "id": "edges",
+      "module": "values",
+      "rust": "values::Edges",
+      "c": {
+        "name": "mln_edges",
+        "receiver": "edges",
+        "field": "mln_edge_field",
+        "fields": "mln_edge_fields"
+      },
+      "doc": {
+        "summary": "Space around the map's center, in pixels."
+      },
+      "kind": "options",
+      "sized": false,
+      "fields": [
+        {
+          "name": "top",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_EDGE_TOP"
+          }
+        },
+        {
+          "name": "bottom",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_EDGE_BOTTOM"
+          }
+        }
+      ]
+    },
+    {
+      "id": "camera_options",
+      "module": "values",
+      "rust": "values::CameraOptions",
+      "c": {
+        "name": "mln_camera_options",
+        "receiver": "options",
+        "field": "mln_camera_option_field",
+        "fields": "mln_camera_option_fields"
+      },
+      "doc": {
+        "summary": "How the camera moves."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "center",
+          "type": {
+            "optional": {
+              "ref": "lat_lng"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_CAMERA_OPTION_CENTER"
+          },
+          "doc": {
+            "summary": "Where the camera looks, or none to keep its center."
+          }
+        },
+        {
+          "name": "padding",
+          "type": {
+            "ref": "edges"
+          },
+          "bit": null
+        }
+      ]
+    },
+    {
+      "id": "source_state",
+      "module": "values",
+      "rust": "values::SourceState",
+      "c": {
+        "name": "mln_source_state",
+        "receiver": "state",
+        "field": "mln_source_state_field",
+        "fields": "mln_source_state_fields"
+      },
+      "doc": {
+        "summary": "What a source reports about itself."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "zoom",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_SOURCE_STATE_ZOOM"
+          },
+          "doc": {
+            "summary": "The zoom that the source has loaded, if any."
+          }
+        },
+        {
+          "name": "error",
+          "type": {
+            "optional": "error_kind"
+          },
+          "doc": {
+            "summary": "Why the source failed, or none."
+          }
+        }
+      ]
+    },
+    {
+      "id": "surface",
+      "module": "values",
+      "rust": "values::Surface",
+      "c": {
+        "name": "mln_surface",
+        "receiver": "surface",
+        "kind": "mln_surface_kind",
+        "data": "mln_surface_data"
+      },
+      "doc": {
+        "summary": "Where a map draws."
+      },
+      "kind": "union",
+      "repr": "u32",
+      "sized": true,
+      "variants": [
+        {
+          "name": "detached",
+          "value": 0,
+          "c": "MLN_SURFACE_KIND_DETACHED",
+          "doc": {
+            "summary": "Nowhere, until it gets a surface."
+          }
+        },
+        {
+          "name": "anchored",
+          "value": 1,
+          "c": "MLN_SURFACE_KIND_ANCHORED",
+          "payload": {
+            "ref": "lat_lng"
+          },
+          "doc": {
+            "summary": "Around a point."
+          }
+        }
+      ]
+    },
+    {
+      "id": "map",
+      "module": "values",
+      "rust": "values::Map",
+      "c": {
+        "name": "mln_map",
+        "receiver": "map",
+        "release": "mln_map_release"
+      },
+      "doc": {
+        "summary": "A map."
+      },
+      "kind": "object",
+      "phases": "one"
     }
   ],
   "functions": [
@@ -468,6 +727,7 @@
         "ref": "runtime"
       },
       "fallible": true,
+      "c_result": "runtime",
       "doc": {
         "summary": "Creates a runtime."
       }
@@ -577,6 +837,7 @@
         "ref": "runtime_info"
       },
       "fallible": false,
+      "c_result": "info",
       "doc": {
         "summary": "Reads the runtime's [[runtime_info|info]]; see [[runtime.dispose]]."
       }
@@ -720,6 +981,246 @@
       "fallible": true,
       "doc": {
         "summary": "Filters the runtime's requests."
+      }
+    },
+    {
+      "id": "map.new",
+      "name": "new",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::new",
+      "c": "mln_map_new",
+      "role": "constructor",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "surface",
+          "type": {
+            "ref": "surface"
+          }
+        }
+      ],
+      "result": {
+        "ref": "map"
+      },
+      "fallible": true,
+      "c_result": "map",
+      "doc": {
+        "summary": "Creates a map."
+      }
+    },
+    {
+      "id": "map.jump_to",
+      "name": "jump_to",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::jump_to",
+      "c": "mln_map_jump_to",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "camera_options"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Moves the camera."
+      }
+    },
+    {
+      "id": "map.set_center",
+      "name": "set_center",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::set_center",
+      "c": "mln_map_set_center",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "center",
+          "type": {
+            "optional": {
+              "ref": "lat_lng"
+            }
+          }
+        },
+        {
+          "name": "zoom",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          }
+        },
+        {
+          "name": "overlays",
+          "type": {
+            "optional": {
+              "ref": "debug_overlays"
+            }
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Centers the map, or keeps its center for none, at a zoom, or its zoom for none, and shows overlays, or keeps its overlays for none."
+      }
+    },
+    {
+      "id": "map.get_center",
+      "name": "get_center",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_center",
+      "c": "mln_map_get_center",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "lat_lng"
+      },
+      "fallible": false,
+      "c_result": "coordinate",
+      "doc": {
+        "summary": "Reads the map's center."
+      }
+    },
+    {
+      "id": "map.get_zoom",
+      "name": "get_zoom",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_zoom",
+      "c": "mln_map_get_zoom",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "optional": {
+          "prim": "f64"
+        }
+      },
+      "fallible": false,
+      "c_result": "zoom",
+      "doc": {
+        "summary": "Reads the map's zoom, if it has one."
+      }
+    },
+    {
+      "id": "map.get_debug",
+      "name": "get_debug",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_debug",
+      "c": "mln_map_get_debug",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "debug_overlays"
+      },
+      "fallible": false,
+      "c_result": "overlays",
+      "doc": {
+        "summary": "Reads the overlays that the map shows."
+      }
+    },
+    {
+      "id": "map.get_source_state",
+      "name": "get_source_state",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_source_state",
+      "c": "mln_map_get_source_state",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "id",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "optional": {
+          "ref": "source_state"
+        }
+      },
+      "fallible": true,
+      "c_result": "state",
+      "doc": {
+        "summary": "Reads a source's state, or none when the map has no such source."
+      }
+    },
+    {
+      "id": "map.get_leader",
+      "name": "get_leader",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_leader",
+      "c": "mln_map_get_leader",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "optional": {
+          "ref": "map"
+        }
+      },
+      "fallible": false,
+      "c_result": "map",
+      "doc": {
+        "summary": "Reads the map that this one follows, if any."
+      }
+    },
+    {
+      "id": "map.follow",
+      "name": "follow",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::follow",
+      "c": "mln_map_follow",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "leader",
+          "type": {
+            "optional": {
+              "ref": "map"
+            }
+          },
+          "pass": "lent"
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Follows another map, or stops following for none."
+      }
+    },
+    {
+      "id": "values::max_maps",
+      "name": "max_maps",
+      "module": "values",
+      "rust": "values::max_maps",
+      "c": "mln_values_max_maps",
+      "role": "free",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "prim": "u32"
+      },
+      "fallible": false,
+      "doc": {
+        "summary": "The most maps at once."
       }
     }
   ],

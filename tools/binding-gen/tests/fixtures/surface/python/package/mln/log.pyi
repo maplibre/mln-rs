@@ -39,7 +39,7 @@ class LogMessage:
     """Receives a log message, of the :data:`~mln.log.MAX_QUEUED_MESSAGES` that wait."""
 
     severity: LogSeverity
-    code: int
+    code: int | None
     message: str
 
 MAX_QUEUED_MESSAGES: Final = 1024

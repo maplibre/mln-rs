@@ -266,8 +266,7 @@ impl Check<'_> {
 
     fn type_def(&self, at: &Location, def: &TypeDef, errors: &mut Vec<String>) {
         match &def.kind {
-            TypeKind::Record { fields, .. } => self.fields(at, fields, false, errors),
-            TypeKind::Options { fields } => self.fields(at, fields, true, errors),
+            TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } => self.fields(at, fields, true, errors),
             TypeKind::Registration { callback, fields, .. } => {
                 if !matches!(self.kinds.get(callback), Some(TypeKind::Callback { .. })) {
                     errors.push(format!(
@@ -277,8 +276,9 @@ impl Check<'_> {
                 self.fields(at, fields, false, errors);
             }
             TypeKind::Union { variants, .. } => {
-                for variant in variants {
-                    self.type_ref(at, &variant.payload, errors);
+                for payload in variants.iter().filter_map(|variant| variant.payload.as_ref()) {
+                    self.type_ref(at, payload, errors);
+                    self.nested(at, &format!("`{}`'s payload", def.id), payload, errors);
                 }
             }
             TypeKind::Newtype { inner } => self.type_ref(at, inner, errors),
@@ -307,25 +307,39 @@ impl Check<'_> {
                     self.optional(at, "result", returns, errors);
                 }
             }
-            TypeKind::Flags { of, offset, constants } => self.flags(at, of, *offset, constants, errors),
-            TypeKind::Object { .. } | TypeKind::Enum { .. } => {}
+            TypeKind::Flags { of: Some(of), offset, constants, .. } => self.flags(at, of, *offset, constants, errors),
+            // The front-end checks flags of their own bits.
+            TypeKind::Flags { of: None, .. } | TypeKind::Object { .. } | TypeKind::Enum { .. } => {}
         }
     }
 
-    fn fields(&self, at: &Location, fields: &[Field], options: bool, errors: &mut Vec<String>) {
+    fn fields(&self, at: &Location, fields: &[Field], bits: bool, errors: &mut Vec<String>) {
         for field in fields {
             self.type_ref(at, &field.ty, errors);
+            self.nested(at, &format!("`{}`", field.name), &field.ty, errors);
             if let (TypeRef::Optional(inner), Bit::None(()) | Bit::Absent) = (&field.ty, field.bit)
                 && let TypeRef::Ref(id) = &**inner
                 && self.kinds.get(id).is_some_and(|kind| !matches!(kind, TypeKind::Object { .. }))
             {
-                let fix = if options {
+                let fix = if bits {
                     "give it `#[ffi(bit = n)]`"
                 } else {
-                    "a record's `Option` holds text, JSON or an object"
+                    "a registration's `Option` holds text, JSON or an object"
                 };
                 errors.push(format!("{at}: `{}`: a `{id}` can't hold none itself: {fix}", field.name));
             }
+        }
+    }
+
+    /// Checks that options in another type's field or payload, `what`, are
+    /// `#[ffi::options(unsized)]`, which crosses inside the type's own size.
+    fn nested(&self, at: &Location, what: &str, ty: &TypeRef, errors: &mut Vec<String>) {
+        if let TypeRef::Ref(id) = unoptional(ty)
+            && let Some(TypeKind::Options { sized: true, .. }) = self.kinds.get(id)
+        {
+            errors.push(format!(
+                "{at}: {what} holds options `{id}`, which cross inside the size of what holds them:                  `#[ffi::options(unsized)]`"
+            ));
         }
     }
 
@@ -391,15 +405,12 @@ impl Check<'_> {
         direct.extend(&function.result);
         for ty in direct {
             self.type_ref(at, ty, errors);
-            let ty = match ty {
-                TypeRef::Optional(inner) => inner,
-                ty => ty,
-            };
-            if let TypeRef::Ref(id) = ty
-                && let Some(TypeKind::Record { sized: false, .. }) = self.kinds.get(id)
+            if let TypeRef::Ref(id) = unoptional(ty)
+                && let Some(TypeKind::Options { sized: false, .. }) = self.kinds.get(id)
             {
                 errors.push(format!(
-                    "{at}: `{}` takes or returns `{id}` itself, so the record is `#[ffi::record(sized)]`",
+                    "{at}: `{}` takes or returns options `{id}`, which are `#[ffi::options(unsized)]` and so only \
+                     a field or a payload: drop `unsized`",
                     function.id
                 ));
             }
@@ -427,16 +438,21 @@ impl Check<'_> {
     }
 
     /// Checks that an optional parameter or result, `what`, of a type of the
-    /// surface holds an object or a record, whose none is a null handle or
-    /// pointer. The front-end checks the vocabulary's types.
+    /// surface holds a value: an object, a record, a union, an enumeration,
+    /// flags or a newtype. The front-end checks the vocabulary's types.
     fn optional(&self, at: &Location, what: &str, ty: &TypeRef, errors: &mut Vec<String>) {
         let TypeRef::Optional(inner) = ty else { return };
         let TypeRef::Ref(id) = &**inner else { return };
         let fix = match self.kinds.get(id) {
-            None | Some(TypeKind::Object { .. } | TypeKind::Record { .. }) => return,
-            Some(
-                TypeKind::Enum { .. } | TypeKind::Flags { .. } | TypeKind::Union { .. } | TypeKind::Newtype { .. },
-            ) => "use an options struct",
+            None
+            | Some(
+                TypeKind::Object { .. }
+                | TypeKind::Record { .. }
+                | TypeKind::Enum { .. }
+                | TypeKind::Flags { .. }
+                | TypeKind::Union { .. }
+                | TypeKind::Newtype { .. },
+            ) => return,
             Some(TypeKind::Options { .. }) => "options are their defaults when none is given: take them as they are",
             Some(TypeKind::Callback { .. } | TypeKind::Registration { .. }) => {
                 "an `Option` holds an object, text, JSON or a record"
@@ -465,6 +481,7 @@ impl Check<'_> {
             | TypeRef::NativePointer
             | TypeRef::NativeId(_)
             | TypeRef::WebObject
+            | TypeRef::ErrorKind
             | TypeRef::Completion(None) => {}
         }
     }
@@ -496,7 +513,7 @@ impl Resolver {
             items.insert(ident.clone(), def.id.clone());
             let names: Vec<&str> = match &def.kind {
                 TypeKind::Record { fields, .. }
-                | TypeKind::Options { fields }
+                | TypeKind::Options { fields, .. }
                 | TypeKind::Registration { fields, .. } => fields.iter().map(|field| field.name.as_str()).collect(),
                 TypeKind::Enum { values, .. } => values.iter().map(|value| value.name.as_str()).collect(),
                 TypeKind::Flags { constants, .. } => constants.iter().map(|constant| constant.name.as_str()).collect(),
@@ -528,7 +545,9 @@ impl Resolver {
         let module = def.module.clone();
         self.doc(&mut def.doc, &module, at, errors);
         match &mut def.kind {
-            TypeKind::Record { fields, .. } | TypeKind::Options { fields } | TypeKind::Registration { fields, .. } => {
+            TypeKind::Record { fields, .. }
+            | TypeKind::Options { fields, .. }
+            | TypeKind::Registration { fields, .. } => {
                 for field in fields {
                     self.doc(&mut field.doc, &module, at, errors);
                 }

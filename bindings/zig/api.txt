@@ -18,6 +18,7 @@ pub const Error = error{
     AlreadyExists,
 };
 pub fn errorOf(status: c.mln_status) ?Error;
+pub fn statusOf(err: ?Error) c.mln_status;
 pub const Diagnostic = struct {
     raw: c.mln_diagnostic = .{ .size = @sizeOf(c.mln_diagnostic), .message = @splat(0) },
     pub fn message(self: *const Diagnostic) []const u8;

@@ -7,7 +7,19 @@ use pyo3::prelude::*;
 
 /// The exception of `error`'s kind, from `mln.errors`, with its message.
 pub(crate) fn exception(py: Python<'_>, error: Error) -> PyErr {
-    let class = match error.kind {
+    let exception = py
+        .import("mln.errors")
+        .and_then(|errors| errors.getattr(class_name(error.kind)))
+        .and_then(|class| class.call1((error.message,)));
+    match exception {
+        Ok(exception) => PyErr::from_value(exception),
+        Err(error) => error,
+    }
+}
+
+/// The name of the exception class of `kind`, in `mln.errors`.
+fn class_name(kind: ErrorKind) -> &'static str {
+    match kind {
         ErrorKind::InvalidArgument => "InvalidArgumentError",
         ErrorKind::InvalidState => "StateError",
         ErrorKind::Unsupported => "UnsupportedError",
@@ -17,13 +29,5 @@ pub(crate) fn exception(py: Python<'_>, error: Error) -> PyErr {
         ErrorKind::TargetLost => "TargetLostError",
         ErrorKind::NotFound => "NotFoundError",
         ErrorKind::AlreadyExists => "AlreadyExistsError",
-    };
-    let exception = py
-        .import("mln.errors")
-        .and_then(|errors| errors.getattr(class))
-        .and_then(|class| class.call1((error.message,)));
-    match exception {
-        Ok(exception) => PyErr::from_value(exception),
-        Err(error) => error,
     }
 }

@@ -3,8 +3,8 @@ use syn::parse_quote;
 
 use super::*;
 use crate::schema::{
-    Bit, EnumValue, Execution, Field, FlagConstant, Overflow, Param, Pass, Phases, Platform, Prim, Repr, Role, Stream,
-    TypeRef, Variant,
+    Bit, EnumValue, Execution, Field, FlagBit, FlagConstant, Overflow, Param, Pass, Phases, Platform, Prim, Repr, Role,
+    Stream, TypeRef, Variant,
 };
 
 fn lowered(kind: ItemKind, args: TokenStream, item: &Item) -> Lowered {
@@ -72,8 +72,10 @@ fn data_items_lower_to_their_kinds() {
                 pub struct LogSeverities(u32);
             },
             TypeKind::Flags {
-                of: "log_severity".to_owned(),
+                of: Some("log_severity".to_owned()),
                 offset: 0,
+                repr: Repr::U32,
+                bits: Vec::new(),
                 constants: vec![
                     FlagConstant {
                         name: "default".to_owned(),
@@ -125,6 +127,7 @@ fn data_items_lower_to_their_kinds() {
                 }
             },
             TypeKind::Options {
+                sized: true,
                 fields: vec![
                     field("zoom", TypeRef::Optional(Box::new(TypeRef::Prim(Prim::F64))), Bit::Set(0)),
                     field("feature", TypeRef::Optional(Box::new(TypeRef::Json)), Bit::None(())),
@@ -149,12 +152,13 @@ fn data_items_lower_to_their_kinds() {
             },
             TypeKind::Union {
                 repr: Repr::U32,
+                sized: false,
                 variants: vec![
                     Variant {
                         name: "metal_layer".to_owned(),
                         value: 1,
                         c: String::new(),
-                        payload: r("metal_layer_target"),
+                        payload: Some(r("metal_layer_target")),
                         platforms: Some(vec![Platform::Ios, Platform::Macos]),
                         doc: Doc::default(),
                     },
@@ -162,7 +166,112 @@ fn data_items_lower_to_their_kinds() {
                         name: "headless".to_owned(),
                         value: 10,
                         c: String::new(),
-                        payload: r("headless_target"),
+                        payload: Some(r("headless_target")),
+                        platforms: None,
+                        doc: Doc::default(),
+                    },
+                ],
+            },
+        ),
+        (
+            ItemKind::Record,
+            quote!(c_mask = "source_info"),
+            parse_quote! {
+                /// A source's state.
+                pub struct SourceInfo {
+                    #[ffi(bit = 0)]
+                    pub zoom: Option<f64>,
+                    pub attribution: Option<String>,
+                    #[ffi(bit = 1)]
+                    pub error: Option<ErrorKind>,
+                }
+            },
+            TypeKind::Record {
+                sized: false,
+                fields: vec![
+                    field("zoom", TypeRef::Optional(Box::new(TypeRef::Prim(Prim::F64))), Bit::Set(0)),
+                    field("attribution", TypeRef::Optional(Box::new(TypeRef::String)), Bit::Absent),
+                    field("error", TypeRef::Optional(Box::new(TypeRef::ErrorKind)), Bit::Set(1)),
+                ],
+            },
+        ),
+        (
+            ItemKind::Options,
+            quote!(unsized),
+            parse_quote! {
+                /// Padding.
+                pub struct Padding {
+                    #[ffi(bit = 0)]
+                    pub top: Option<f64>,
+                }
+            },
+            TypeKind::Options {
+                sized: false,
+                fields: vec![field("top", TypeRef::Optional(Box::new(TypeRef::Prim(Prim::F64))), Bit::Set(0))],
+            },
+        ),
+        (
+            ItemKind::Flags,
+            quote!(
+                bits(
+                    /// Draws tile borders.
+                    TILE_BORDERS = 0,
+                    COLLISION = 33
+                ),
+                constants(ALL = [TILE_BORDERS, COLLISION])
+            ),
+            parse_quote! {
+                /// Debug overlays.
+                pub struct DebugOptions(u64);
+            },
+            TypeKind::Flags {
+                of: None,
+                offset: 0,
+                repr: Repr::U64,
+                bits: vec![
+                    FlagBit {
+                        name: "tile_borders".to_owned(),
+                        bit: 0,
+                        doc: Doc { summary: "Draws tile borders.".to_owned(), ..Doc::default() },
+                    },
+                    FlagBit { name: "collision".to_owned(), bit: 33, doc: Doc::default() },
+                ],
+                constants: vec![FlagConstant {
+                    name: "all".to_owned(),
+                    values: vec!["tile_borders".to_owned(), "collision".to_owned()],
+                    c: String::new(),
+                    doc: Doc::default(),
+                }],
+            },
+        ),
+        (
+            ItemKind::Union,
+            quote!(sized),
+            parse_quote! {
+                /// A platform.
+                #[repr(u32)]
+                pub enum Platform {
+                    Default = 0,
+                    Custom(CustomPlatform) = 1,
+                }
+            },
+            TypeKind::Union {
+                repr: Repr::U32,
+                sized: true,
+                variants: vec![
+                    Variant {
+                        name: "default".to_owned(),
+                        value: 0,
+                        c: String::new(),
+                        payload: None,
+                        platforms: None,
+                        doc: Doc::default(),
+                    },
+                    Variant {
+                        name: "custom".to_owned(),
+                        value: 1,
+                        c: String::new(),
+                        payload: Some(r("custom_platform")),
                         platforms: None,
                         doc: Doc::default(),
                     },
@@ -392,6 +501,35 @@ fn items_give_their_c_overrides() {
             pub stretch_x: Vec<f32>,
         }
     };
+    let function: Item = parse_quote! {
+        impl Map {
+            /// Reads the zoom.
+            #[ffi(c_result = "zoom")]
+            pub fn get_zoom(&self) -> f64 {}
+        }
+    };
+    let function = lowered(ItemKind::Export, quote!(), &function);
+    assert_eq!(function.overrides.results.get("map.get_zoom").map(String::as_str), Some("zoom"));
+    let union: Item = parse_quote! {
+        /// A platform.
+        #[repr(u32)]
+        pub enum Platform { Default = 0 }
+    };
+    let union = lowered(ItemKind::Union, quote!(c_kind = "open_gl_platform"), &union);
+    assert_eq!(union.overrides.kinds.get("platform").map(String::as_str), Some("open_gl_platform"));
+    let record: Item = parse_quote! {
+        /// A coordinate.
+        pub struct LatLng { pub latitude: f64 }
+    };
+    let record = lowered(ItemKind::Record, quote!(c_receiver = "coordinate"), &record);
+    assert_eq!(record.overrides.receivers.get("lat_lng").map(String::as_str), Some("coordinate"));
+    let flags: Item = parse_quote! {
+        /// Overlays.
+        pub struct DebugOptions(u32);
+    };
+    let flags = lowered(ItemKind::Flags, quote!(bits(A = 0), c_bit_prefix = "debug"), &flags);
+    assert_eq!(flags.overrides.flag_prefixes.get("debug_options").map(String::as_str), Some("debug"));
+
     let options = lowered(ItemKind::Options, quote!(c_mask = "camera_config"), &options);
     assert_eq!(options.overrides.masks.get("camera_config").map(String::as_str), Some("camera_config"));
     let count = ("camera_config".to_owned(), "stretch_x".to_owned());
@@ -478,7 +616,7 @@ fn items_that_break_a_rule_are_errors() {
             quote!(big),
             parse_quote! { /// R.
             pub struct R { pub a: u32 } },
-            "takes `sized` or nothing",
+            "takes `sized`, `c_mask` and `c_receiver`",
         ),
         (
             ItemKind::Record,
@@ -499,14 +637,28 @@ fn items_that_break_a_rule_are_errors() {
             quote!(),
             parse_quote! { /// R.
             pub struct R { pub a: Option<u32> } },
-            "can hold none",
+            "has `#[ffi(bit = n)]` unless",
         ),
         (
             ItemKind::Record,
             quote!(),
             parse_quote! { /// R.
-            pub struct R { #[ffi(bit = 0)] pub a: Option<u32> } },
-            "takes no `bit` helper",
+            pub struct R { #[ffi(bit = 0)] pub a: u32 } },
+            "only an `Option` field has a bit",
+        ),
+        (
+            ItemKind::Record,
+            quote!(),
+            parse_quote! { /// R.
+            pub struct R { pub a: Option<Option<ErrorKind>>, pub b: Vec<ErrorKind> } },
+            "only as a record's `Option<ErrorKind>` field",
+        ),
+        (
+            ItemKind::Options,
+            quote!(),
+            parse_quote! { /// O.
+            pub struct O { pub error: Option<ErrorKind> } },
+            "only as a record's `Option<ErrorKind>` field",
         ),
         (
             ItemKind::Options,
@@ -832,8 +984,67 @@ fn items_that_break_a_rule_are_errors() {
             ItemKind::Export,
             quote!(),
             parse_quote! { /// Sets.
-            pub fn set(zoom: Option<f64>) {} },
-            "use an options struct",
+            pub fn set(kind: ErrorKind) {} },
+            "only as a record's `Option<ErrorKind>` field",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { impl R {
+                /// Reads.
+                pub fn zoom(&self) -> f64 {}
+            } },
+            "`#[ffi(c_result = \"..\")]`",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { /// Reads.
+            pub fn zoom() -> Option<f64> {} },
+            "`#[ffi(c_result = \"..\")]`",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { /// Reads.
+            #[ffi(c_result = "name")]
+            pub fn name() -> String {} },
+            "only a value that C returns through an out parameter",
+        ),
+        (
+            ItemKind::Flags,
+            quote!(bits(A = 32)),
+            parse_quote! { /// F.
+            pub struct F(u32); },
+            "less than 32",
+        ),
+        (
+            ItemKind::Flags,
+            quote!(bits(A = 0, B = 0)),
+            parse_quote! { /// F.
+            pub struct F(u64); },
+            "A has bit 0 already",
+        ),
+        (
+            ItemKind::Flags,
+            quote!(of = E),
+            parse_quote! { /// F.
+            pub struct F(u64); },
+            "the flags of an enum are a `u32`",
+        ),
+        (
+            ItemKind::Flags,
+            quote!(bits(A = 0), constants(BOTH = [A, B])),
+            parse_quote! { /// F.
+            pub struct F(u32); },
+            "names the flags' bits",
+        ),
+        (
+            ItemKind::Union,
+            quote!(),
+            parse_quote! { /// U.
+            #[repr(u32)] pub enum U { A(ErrorKind) = 1 } },
+            "only as a record's `Option<ErrorKind>` field",
         ),
         (
             ItemKind::Export,

@@ -18,6 +18,7 @@ pub const Error = error{
     AlreadyExists,
 };
 pub fn errorOf(status: c.mln_status) ?Error;
+pub fn statusOf(err: ?Error) c.mln_status;
 pub const Diagnostic = struct {
     raw: c.mln_diagnostic = .{ .size = @sizeOf(c.mln_diagnostic), .message = @splat(0) },
     pub fn message(self: *const Diagnostic) []const u8;
@@ -86,9 +87,9 @@ pub const LogSeverities = packed struct(u32) {
 };
 pub const LogCallback = struct {
     context: ?*anyopaque,
-    log: *const fn (context: ?*anyopaque, severity: LogSeverity, code: i64, message: []const u8) void,
+    log: *const fn (context: ?*anyopaque, severity: LogSeverity, code: ?i64, message: []const u8) void,
     deinit: ?*const fn (context: ?*anyopaque) void = null,
-    pub fn init(context: anytype, comptime log: fn (@TypeOf(context), LogSeverity, i64, []const u8) void, comptime deinit: ?fn (@TypeOf(context)) void) LogCallback;
+    pub fn init(context: anytype, comptime log: fn (@TypeOf(context), LogSeverity, ?i64, []const u8) void, comptime deinit: ?fn (@TypeOf(context)) void) LogCallback;
 };
 pub const LogHandler = struct {
     callback: LogCallback,
@@ -153,8 +154,60 @@ pub const RequestHandler = struct {
 pub const runtime = struct {
     pub fn reset() void;
 };
+pub const LatLng = struct {
+    latitude: f64,
+    longitude: f64,
+    pub fn toC(self: LatLng) c.mln_lat_lng;
+    pub fn fromC(raw: c.mln_lat_lng) LatLng;
+};
+pub const DebugOverlays = packed struct(u64) {
+    tile_borders: bool = false, // bit 0
+    collision: bool = false, // bit 40
+    pub const all: DebugOverlays = .{ .tile_borders = true, .collision = true };
+};
+pub const Edges = struct {
+    top: ?f64 = null,
+    bottom: ?f64 = null,
+    pub fn toC(self: Edges) c.mln_edges;
+};
+pub const CameraOptions = struct {
+    center: ?LatLng = null,
+    padding: Edges = .{},
+    pub fn toC(self: CameraOptions) c.mln_camera_options;
+};
+pub const SourceState = struct {
+    zoom: ?f64 = null,
+    @"error": ?Error = null,
+    pub fn toC(self: SourceState) c.mln_source_state;
+    pub fn fromC(raw: c.mln_source_state) SourceState;
+};
+pub const Surface = union(Surface.Kind) {
+    detached: void,
+    anchored: LatLng,
+    pub const Kind = enum(u32) {
+        detached = 0,
+        anchored = 1,
+    };
+    pub fn toC(self: Surface) c.mln_surface;
+};
+pub const Map = struct {
+    handle: c.mln_map,
+    pub fn new(surface: Surface, diagnostic: ?*Diagnostic) Error!Map;
+    pub fn deinit(self: Map) void;
+    pub fn jumpTo(self: Map, options: CameraOptions, diagnostic: ?*Diagnostic) Error!void;
+    pub fn setCenter(self: Map, center: ?LatLng, zoom: ?f64, overlays: ?DebugOverlays, diagnostic: ?*Diagnostic) Error!void;
+    pub fn getCenter(self: Map) LatLng;
+    pub fn getZoom(self: Map) ?f64;
+    pub fn getDebug(self: Map) DebugOverlays;
+    pub fn getSourceState(self: Map, id: []const u8, diagnostic: ?*Diagnostic) Error!?SourceState;
+    pub fn getLeader(self: Map) ?Map;
+    pub fn follow(self: Map, leader: ?Map, diagnostic: ?*Diagnostic) Error!void;
+};
+pub const values = struct {
+    pub fn maxMaps() u32;
+};
 
 // Left out: the model's items that this binding has no form for yet, and why.
-// runtime.get_info: `runtime.get_info`: no C form for a returned `runtime_info` that holds text, bytes or lists yet
+// runtime.get_info: `runtime.get_info`: no C form for a returned value that holds text, bytes or lists yet
 // runtime.merge_into: `runtime.merge_into`: no C form for a consuming receiver yet
 // runtime.read_info: `runtime.read_info`: no C form for a completion with a `runtime_info` yet

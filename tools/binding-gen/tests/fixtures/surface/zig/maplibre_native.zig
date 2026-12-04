@@ -81,7 +81,7 @@ pub const LogSeverities = packed struct(u32) {
 /// C: `mln_log_callback`
 pub const LogCallback = struct {
     context: ?*anyopaque,
-    log: *const fn (context: ?*anyopaque, severity: LogSeverity, code: i64, message: []const u8) void,
+    log: *const fn (context: ?*anyopaque, severity: LogSeverity, code: ?i64, message: []const u8) void,
     /// Runs once, after the library's last call, or when the function that
     /// takes the callback fails.
     deinit: ?*const fn (context: ?*anyopaque) void = null,
@@ -90,12 +90,12 @@ pub const LogCallback = struct {
     /// `deinit(context)`.
     pub fn init(
         context: anytype,
-        comptime log: fn (@TypeOf(context), LogSeverity, i64, []const u8) void,
+        comptime log: fn (@TypeOf(context), LogSeverity, ?i64, []const u8) void,
         comptime deinit: ?fn (@TypeOf(context)) void,
     ) LogCallback {
         const Context = @TypeOf(context);
         const Erased = struct {
-            fn erasedCall(ptr: ?*anyopaque, severity: LogSeverity, code: i64, message: []const u8) void {
+            fn erasedCall(ptr: ?*anyopaque, severity: LogSeverity, code: ?i64, message: []const u8) void {
                 return log(support.unerase(Context, ptr), severity, code, message);
             }
 
@@ -110,9 +110,9 @@ pub const LogCallback = struct {
         };
     }
 
-    fn trampoline(user_data: ?*anyopaque, severity: c.mln_log_severity, code: i64, message: c.mln_buffer_view) callconv(.c) void {
+    fn trampoline(user_data: ?*anyopaque, severity: c.mln_log_severity, code: [*c]const i64, message: c.mln_buffer_view) callconv(.c) void {
         const self = support.callback(LogCallback, user_data);
-        self.log(self.context, @fromBackingInt(severity), code, support.slice(message));
+        self.log(self.context, @fromBackingInt(severity), if (code == null) null else code.*, support.slice(message));
     }
 };
 
@@ -437,5 +437,260 @@ pub const runtime = struct {
     /// C: `mln_runtime_reset`
     pub fn reset() void {
         support.callInfallible("mln_runtime_reset", c.mln_runtime_reset, .{});
+    }
+};
+
+/// A point on the map.
+///
+/// C: `mln_lat_lng`
+pub const LatLng = struct {
+    latitude: f64,
+    longitude: f64,
+
+    /// The C value of `self`.
+    pub fn toC(self: LatLng) c.mln_lat_lng {
+        var raw = std.mem.zeroes(c.mln_lat_lng);
+        raw.latitude = self.latitude;
+        raw.longitude = self.longitude;
+        return raw;
+    }
+
+    /// The value of `raw`, whose text and lists stay the library's.
+    pub fn fromC(raw: c.mln_lat_lng) LatLng {
+        return .{
+            .latitude = raw.latitude,
+            .longitude = raw.longitude,
+        };
+    }
+};
+
+/// The overlays that show how the map draws, each a bit of its own.
+///
+/// C: `mln_debug_overlay_flags`
+pub const DebugOverlays = packed struct(u64) {
+    /// The borders of each tile.
+    tile_borders: bool = false,
+    _1: u39 = 0,
+    collision: bool = false,
+    _41: u23 = 0,
+
+    /// Every overlay.
+    pub const all: DebugOverlays = .{ .tile_borders = true, .collision = true };
+
+    comptime {
+        // Each bit and set is the C API's.
+        std.debug.assert(@as(u64, @bitCast(DebugOverlays{ .tile_borders = true })) == c.MLN_DEBUG_OVERLAY_FLAG_TILE_BORDERS);
+        std.debug.assert(@as(u64, @bitCast(DebugOverlays{ .collision = true })) == c.MLN_DEBUG_OVERLAY_FLAG_COLLISION);
+        std.debug.assert(@as(u64, @bitCast(DebugOverlays.all)) == c.MLN_DEBUG_OVERLAY_FLAG_ALL);
+    }
+};
+
+/// Space around the map's center, in pixels.
+///
+/// C: `mln_edges`
+pub const Edges = struct {
+    top: ?f64 = null,
+    bottom: ?f64 = null,
+
+    /// The C value of `self`.
+    pub fn toC(self: Edges) c.mln_edges {
+        var raw = std.mem.zeroes(c.mln_edges);
+        if (self.top) |value| {
+            raw.fields |= c.MLN_EDGE_TOP;
+            raw.top = value;
+        }
+        if (self.bottom) |value| {
+            raw.fields |= c.MLN_EDGE_BOTTOM;
+            raw.bottom = value;
+        }
+        return raw;
+    }
+};
+
+/// How the camera moves.
+///
+/// C: `mln_camera_options`
+pub const CameraOptions = struct {
+    /// Where the camera looks, or none to keep its center.
+    center: ?LatLng = null,
+    padding: Edges = .{},
+
+    /// The C value of `self`.
+    pub fn toC(self: CameraOptions) c.mln_camera_options {
+        var raw = std.mem.zeroes(c.mln_camera_options);
+        raw.size = @sizeOf(c.mln_camera_options);
+        if (self.center) |value| {
+            raw.fields |= c.MLN_CAMERA_OPTION_CENTER;
+            raw.center = value.toC();
+        }
+        raw.padding = self.padding.toC();
+        return raw;
+    }
+};
+
+/// What a source reports about itself.
+///
+/// C: `mln_source_state`
+pub const SourceState = struct {
+    /// The zoom that the source has loaded, if any.
+    zoom: ?f64 = null,
+    /// Why the source failed, or none.
+    @"error": ?Error = null,
+
+    /// The C value of `self`.
+    pub fn toC(self: SourceState) c.mln_source_state {
+        var raw = std.mem.zeroes(c.mln_source_state);
+        if (self.zoom) |value| {
+            raw.fields |= c.MLN_SOURCE_STATE_ZOOM;
+            raw.zoom = value;
+        }
+        raw.@"error" = support.statusOf(self.@"error");
+        return raw;
+    }
+
+    /// The value of `raw`, whose text and lists stay the library's.
+    pub fn fromC(raw: c.mln_source_state) SourceState {
+        return .{
+            .zoom = if (raw.fields & c.MLN_SOURCE_STATE_ZOOM != 0) raw.zoom else null,
+            .@"error" = support.errorOf(raw.@"error"),
+        };
+    }
+};
+
+/// Where a map draws.
+///
+/// C: `mln_surface`
+pub const Surface = union(Surface.Kind) {
+    /// Nowhere, until it gets a surface.
+    detached: void,
+    /// Around a point.
+    anchored: LatLng,
+
+    /// The kind of a surface.
+    ///
+    /// C: `mln_surface_kind`
+    pub const Kind = enum(u32) {
+        detached = c.MLN_SURFACE_KIND_DETACHED,
+        anchored = c.MLN_SURFACE_KIND_ANCHORED,
+    };
+
+    /// The C value of `self`.
+    pub fn toC(self: Surface) c.mln_surface {
+        var raw = std.mem.zeroes(c.mln_surface);
+        raw.size = @sizeOf(c.mln_surface);
+        raw.kind = @backingInt(std.meta.activeTag(self));
+        switch (self) {
+            .detached => {},
+            .anchored => |payload| raw.data.anchored = payload.toC(),
+        }
+        return raw;
+    }
+};
+
+/// A map.
+///
+/// C: `mln_map`
+pub const Map = struct {
+    /// The C API's handle.
+    handle: c.mln_map,
+
+    /// Creates a map.
+    ///
+    /// C: `mln_map_new`
+    pub fn new(surface: Surface, diagnostic: ?*Diagnostic) Error!Map {
+        const raw_surface = surface.toC();
+        var out: c.mln_map = 0;
+        try support.call(c.mln_map_new, .{ &raw_surface, &out }, diagnostic);
+        return .{ .handle = out };
+    }
+
+    /// Releases the map.
+    ///
+    /// C: `mln_map_release`
+    pub fn deinit(self: Map) void {
+        c.mln_map_release(self.handle);
+    }
+
+    /// Moves the camera.
+    ///
+    /// C: `mln_map_jump_to`
+    pub fn jumpTo(self: Map, options: CameraOptions, diagnostic: ?*Diagnostic) Error!void {
+        const raw_options = options.toC();
+        try support.call(c.mln_map_jump_to, .{ self.handle, &raw_options }, diagnostic);
+    }
+
+    /// Centers the map, or keeps its center for none, at a zoom, or its zoom
+    /// for none, and shows overlays, or keeps its overlays for none.
+    ///
+    /// C: `mln_map_set_center`
+    pub fn setCenter(self: Map, center: ?LatLng, zoom: ?f64, overlays: ?DebugOverlays, diagnostic: ?*Diagnostic) Error!void {
+        const raw_center: ?c.mln_lat_lng = if (center) |value| value.toC() else null;
+        const raw_zoom: ?f64 = if (zoom) |value| value else null;
+        const raw_overlays: ?c.mln_debug_overlay_flags = if (overlays) |value| @bitCast(value) else null;
+        try support.call(c.mln_map_set_center, .{ self.handle, if (raw_center) |*value| value else null, if (raw_zoom) |*value| value else null, if (raw_overlays) |*value| value else null }, diagnostic);
+    }
+
+    /// Reads the map's center.
+    ///
+    /// C: `mln_map_get_center`
+    pub fn getCenter(self: Map) LatLng {
+        var out = std.mem.zeroes(c.mln_lat_lng);
+        support.callInfallible("mln_map_get_center", c.mln_map_get_center, .{ self.handle, &out });
+        return LatLng.fromC(out);
+    }
+
+    /// Reads the map's zoom, if it has one.
+    ///
+    /// C: `mln_map_get_zoom`
+    pub fn getZoom(self: Map) ?f64 {
+        var out = std.mem.zeroes(f64);
+        var has = false;
+        support.callInfallible("mln_map_get_zoom", c.mln_map_get_zoom, .{ self.handle, &out, &has });
+        return if (has) out else null;
+    }
+
+    /// Reads the overlays that the map shows.
+    ///
+    /// C: `mln_map_get_debug`
+    pub fn getDebug(self: Map) DebugOverlays {
+        var out = std.mem.zeroes(c.mln_debug_overlay_flags);
+        support.callInfallible("mln_map_get_debug", c.mln_map_get_debug, .{ self.handle, &out });
+        return @bitCast(out);
+    }
+
+    /// Reads a source's state, or none when the map has no such source.
+    ///
+    /// C: `mln_map_get_source_state`
+    pub fn getSourceState(self: Map, id: []const u8, diagnostic: ?*Diagnostic) Error!?SourceState {
+        var out = std.mem.zeroes(c.mln_source_state);
+        var has = false;
+        try support.call(c.mln_map_get_source_state, .{ self.handle, support.view(id), &out, &has }, diagnostic);
+        return if (has) SourceState.fromC(out) else null;
+    }
+
+    /// Reads the map that this one follows, if any.
+    ///
+    /// C: `mln_map_get_leader`
+    pub fn getLeader(self: Map) ?Map {
+        var out: c.mln_map = 0;
+        support.callInfallible("mln_map_get_leader", c.mln_map_get_leader, .{ self.handle, &out });
+        return if (out == 0) null else .{ .handle = out };
+    }
+
+    /// Follows another map, or stops following for none.
+    ///
+    /// C: `mln_map_follow`
+    pub fn follow(self: Map, leader: ?Map, diagnostic: ?*Diagnostic) Error!void {
+        try support.call(c.mln_map_follow, .{ self.handle, if (leader) |value| value.handle else 0 }, diagnostic);
+    }
+};
+
+/// Values of every shape.
+pub const values = struct {
+    /// The most maps at once.
+    ///
+    /// C: `mln_values_max_maps`
+    pub fn maxMaps() u32 {
+        return c.mln_values_max_maps();
     }
 };

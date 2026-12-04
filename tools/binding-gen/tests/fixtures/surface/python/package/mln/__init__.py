@@ -11,6 +11,7 @@ from mln import (
     errors,
     log,
     runtime,
+    values,
 )
 from mln._native import Stream
 
@@ -23,4 +24,5 @@ __all__ = [
     "errors",
     "log",
     "runtime",
+    "values",
 ]

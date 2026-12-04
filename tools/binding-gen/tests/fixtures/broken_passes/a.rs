@@ -7,10 +7,10 @@ pub struct Point {
 }
 
 /// A mode.
-#[ffi::enumeration]
-#[repr(u32)]
-pub enum Mode {
-    On = 1,
+#[ffi::options]
+#[derive(Default)]
+pub struct Mode {
+    pub on: bool,
 }
 
 /// A session.

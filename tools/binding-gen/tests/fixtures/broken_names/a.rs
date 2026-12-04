@@ -42,5 +42,5 @@ pub struct Expression(Arc<Inner>);
 #[ffi::export]
 impl Expression {
     /// Compares the expression with another, which C would name like it.
-    pub fn compare(&self, expression: Json) -> bool {}
+    pub fn compare(&self, expression: Json) {}
 }

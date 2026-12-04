@@ -22,11 +22,7 @@ pub(crate) fn encode_runtime_info(
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode(py, value.map_count)?,
-        runtime::value::encode_optional(
-            py,
-            value.cache_path,
-            |py, value| runtime::value::encode(py, value),
-        )?,
+        runtime::value::encode_optional(py, value.cache_path, runtime::value::encode)?,
         runtime::value::encode_bytes(py, &value.snapshot)?,
     ];
     runtime_info_class(py)?.call1(PyTuple::new(py, fields)?)

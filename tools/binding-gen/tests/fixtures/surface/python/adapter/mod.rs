@@ -5,6 +5,7 @@
 pub(crate) mod errors;
 pub(crate) mod logging;
 pub(crate) mod runtime;
+pub(crate) mod values;
 
 use pyo3::prelude::*;
 
@@ -13,5 +14,6 @@ use pyo3::prelude::*;
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     logging::register(module)?;
     runtime::register(module)?;
+    values::register(module)?;
     Ok(())
 }

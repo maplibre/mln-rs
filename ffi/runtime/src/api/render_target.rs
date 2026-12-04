@@ -51,7 +51,7 @@ pub struct GpuExportKinds(u32);
 /// completes, or an abandon of it returns, except as a kind's descriptor says.
 /// A window target presents without waiting for the display, so demand at most
 /// one frame per display refresh.
-#[ffi::union]
+#[ffi::union(sized)]
 #[derive(Clone, Debug, PartialEq)]
 #[repr(u32)]
 pub enum RenderTarget {

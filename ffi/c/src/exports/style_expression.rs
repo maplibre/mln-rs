@@ -266,8 +266,8 @@ pub(crate) unsafe extern "C" fn mln_style_expression_create(
         );
         // SAFETY: the caller's contract.
         let options = unsafe { read_style_expression_options(options) }?;
-        let created = StyleExpression::create(expression, options)?;
-        *out_expression = handles::insert(created)?;
+        let expression = StyleExpression::create(expression, options)?;
+        *out_expression = handles::insert(expression)?;
         Ok(())
     })
 }

@@ -35,7 +35,7 @@ use quote::{format_ident, quote};
 
 use super::docs::{self, PACKAGE};
 use super::names;
-use super::plan::{Default, Delivery, ParamPlan, Plan, PyFunction, Returns, Shape, two_phase};
+use super::plan::{Default, Delivery, ParamPlan, Plan, PyFunction, Returns, Shape, field_default, two_phase};
 use crate::emit::text;
 
 /// The first line of every generated file.
@@ -75,33 +75,84 @@ pub(crate) fn mod_rs(modules: &[(String, bool)]) -> String {
 }
 
 /// `errors.rs`: an error's exception.
-pub(crate) fn errors_rs() -> String {
+pub(crate) fn errors_rs((decoded, encoded): (bool, bool)) -> String {
     let arms = ErrorKind::ALL.iter().map(|(rust, kind)| {
         let variant = format_ident!("{rust}");
         let class = docs::exception(*kind);
         quote!(ErrorKind::#variant => #class)
     });
     let module = format!("{PACKAGE}.errors");
+    let reverse: Vec<TokenStream> = ErrorKind::ALL
+        .iter()
+        .map(|(rust, kind)| {
+            let variant = format_ident!("{rust}");
+            let class = docs::exception(*kind);
+            quote!(#class => Ok(ErrorKind::#variant))
+        })
+        .collect();
+    let decode = decoded.then(|| {
+        quote! {
+            /// `value`, a member of `mln.errors.ErrorKind`.
+            pub(crate) fn decode_kind(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<ErrorKind> {
+                let kind = value.is_instance(&py_kind_class(value.py())?)?;
+                let class: Option<String> = if kind { value.getattr("value")?.extract()? } else { None };
+                match class.as_deref().unwrap_or_default() {
+                    #(#reverse,)*
+                    _ => Err(runtime::value::type_error(value, name, "an ErrorKind")),
+                }
+            }
+        }
+    });
+    let encode = encoded.then(|| {
+        quote! {
+            /// `kind` as its member of `mln.errors.ErrorKind`.
+            pub(crate) fn encode_kind(py: Python<'_>, kind: ErrorKind) -> PyResult<Bound<'_, PyAny>> {
+                py_kind_class(py)?.getattr(class_name(kind))
+            }
+        }
+    });
+    let class = (decoded || encoded).then(|| {
+        quote! {
+            /// The class `mln.errors.ErrorKind`.
+            fn py_kind_class(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+                py.import(#module)?.getattr("ErrorKind")
+            }
+        }
+    });
+    let imports = decoded.then(|| {
+        quote!(
+            use crate::runtime::{self, value::Name};
+        )
+    });
     let file = quote! {
         #![doc = " The exceptions of the library's errors."]
 
         use mln_style::error::{Error, ErrorKind};
         use pyo3::prelude::*;
+        #imports
 
         /// The exception of `error`'s kind, from `mln.errors`, with its message.
         pub(crate) fn exception(py: Python<'_>, error: Error) -> PyErr {
-            let class = match error.kind {
-                #(#arms),*
-            };
             let exception = py
                 .import(#module)
-                .and_then(|errors| errors.getattr(class))
+                .and_then(|errors| errors.getattr(class_name(error.kind)))
                 .and_then(|class| class.call1((error.message,)));
             match exception {
                 Ok(exception) => PyErr::from_value(exception),
                 Err(error) => error,
             }
         }
+
+        /// The name of the exception class of `kind`, in `mln.errors`.
+        fn class_name(kind: ErrorKind) -> &'static str {
+            match kind {
+                #(#arms),*
+            }
+        }
+
+        #class
+        #decode
+        #encode
     };
     format(&file)
 }
@@ -258,18 +309,19 @@ impl Generator<'_, '_> {
                     self.class_fn(def, &names::pascal(id));
                 }
             }
-            TypeKind::Flags { .. } => {
+            TypeKind::Flags { repr, .. } => {
                 if encoded {
                     self.class_fn(def, &names::pascal(id));
                 }
                 if decoded {
                     let decode = format_ident!("decode_{id}");
+                    let int = prim_type(repr.prim());
                     let doc = doc_attrs(&format!("`value`, an integer of `{}`'s bits.", names::pascal(id)));
                     self.items.push(quote! {
                         #doc
                         pub(crate) fn #decode(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<#rust> {
-                            let bits = runtime::value::extract::<u32>(value, name)?;
-                            let known = #rust::from_bits_truncate(u32::MAX).bits();
+                            let bits = runtime::value::extract::<#int>(value, name)?;
+                            let known = #rust::from_bits_truncate(#int::MAX).bits();
                             runtime::value::flags(value.py(), bits, known, name).map(#rust::from_bits_truncate)
                         }
                     });
@@ -296,13 +348,22 @@ impl Generator<'_, '_> {
                     } else {
                         (quote!(&runtime::value::field(value, "value")?), quote!(name.field("value")))
                     };
-                    let decode = self.decode(&variant.payload, Pass::Owned, &payload_value, &payload_name);
+                    let Some(payload) = &variant.payload else {
+                        checks.push(quote! {
+                            if value.is_instance(#class_fn(py)?)? {
+                                return Ok(#rust::#variant_ident);
+                            }
+                        });
+                        arms.push(quote!(#rust::#variant_ident => #class_fn(py)?.call0()));
+                        continue;
+                    };
+                    let decode = self.decode(payload, Pass::Owned, &payload_value, &payload_name);
                     checks.push(quote! {
                         if value.is_instance(#class_fn(py)?)? {
                             return Ok(#rust::#variant_ident(#decode?));
                         }
                     });
-                    let encode = self.encode(&variant.payload, &quote!(payload));
+                    let encode = self.encode(payload, &quote!(payload));
                     arms.push(if class.record.is_some() {
                         quote!(#rust::#variant_ident(payload) => #encode)
                     } else {
@@ -418,6 +479,33 @@ impl Generator<'_, '_> {
                             let fields = [#(#encodes),*];
                             Ok(#item_class(py)?.call1(PyTuple::new(py, fields)?)?.unbind())
                         }
+                    }
+                });
+            }
+            TypeKind::Options { sized: false, fields } if decoded => {
+                self.class_fn(def, &names::pascal(id));
+                let decode = format_ident!("decode_{id}");
+                let class = format_ident!("{id}_class");
+                let values = fields.iter().map(|field| {
+                    let name = ident(&field.name);
+                    let python = names::snake(&field.name);
+                    let value = quote!(&runtime::value::field(value, #python)?);
+                    let field_name = quote!(name.field(#python));
+                    let value = match field_default(self.plan.index, field) {
+                        Default::Defaults => {
+                            let inner = self.decode(&field.ty, Pass::Owned, &quote!(value), &field_name);
+                            quote!(runtime::value::optional(#value, |value| #inner).map(Option::unwrap_or_default))
+                        }
+                        _ => self.decode(&field.ty, Pass::Owned, &value, &field_name),
+                    };
+                    quote!(#name: #value?)
+                });
+                let doc = doc_attrs(&format!("`value`, an instance of `{}`.", names::pascal(id)));
+                self.items.push(quote! {
+                    #doc
+                    pub(crate) fn #decode(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<#rust> {
+                        runtime::value::instance(value, #class(value.py())?, name)?;
+                        Ok(#rust { #(#values),* })
                     }
                 });
             }
@@ -709,7 +797,13 @@ impl Generator<'_, '_> {
                     let arg = &function.args[*arg];
                     let var = ident(&arg.name);
                     let python = &arg.name;
-                    let decode = self.decode(&arg.ty, arg.pass, &quote!(#var), &quote!(Name::Arg(#python)));
+                    let decode = match (arg.default, &arg.ty) {
+                        (Default::None, TypeRef::Optional(inner)) => {
+                            let inner = self.decode(inner, arg.pass, &quote!(value), &quote!(Name::Arg(#python)));
+                            quote!(runtime::value::optional_arg(#var, |value| #inner))
+                        }
+                        (_, ty) => self.decode(ty, arg.pass, &quote!(#var), &quote!(Name::Arg(#python))),
+                    };
                     decodes.push(quote!(let #var = #decode?;));
                     values.push(match (arg.pass, &arg.ty) {
                         (Pass::Lent, TypeRef::Optional(inner)) if matches!(**inner, TypeRef::Ref(_)) => {
@@ -787,7 +881,7 @@ impl Generator<'_, '_> {
                         let inner = self.decode(inner, Pass::Owned, &quote!(value), &name);
                         quote!(runtime::value::optional_arg(#var, |value| #inner))
                     }
-                    (Default::Empty, ty) => {
+                    (Default::Empty | Default::Defaults, ty) => {
                         let value = self.decode(ty, Pass::Owned, &quote!(value), &name);
                         quote!(#var.map(|value| #value).transpose().map(Option::unwrap_or_default))
                     }
@@ -936,6 +1030,7 @@ impl Generator<'_, '_> {
             TypeRef::NativePointer => quote!(runtime::value::native_pointer(#value, #name)),
             TypeRef::NativeId(_) => quote!(runtime::value::native_id(#value, #name)),
             TypeRef::WebObject => quote!(runtime::value::web_object(#value, #name)),
+            TypeRef::ErrorKind => quote!(crate::generated::errors::decode_kind(#value, #name)),
             TypeRef::Completion(_) => quote!(compile_error!("a completion isn't an argument")),
         }
     }
@@ -950,6 +1045,10 @@ impl Generator<'_, '_> {
             TypeRef::List(item) => {
                 let item = self.encode(item, &quote!(item));
                 quote!(runtime::value::encode_list(py, #value, |py, item| #item))
+            }
+            // A value that encodes as it is needs no closure.
+            TypeRef::Optional(inner) if matches!(**inner, TypeRef::Prim(_) | TypeRef::String) => {
+                quote!(runtime::value::encode_optional(py, #value, runtime::value::encode))
             }
             TypeRef::Optional(inner) => {
                 let inner = self.encode(inner, &quote!(value));
@@ -975,6 +1074,7 @@ impl Generator<'_, '_> {
             TypeRef::NativePointer => quote!(runtime::value::encode_native_pointer(py, #value)),
             TypeRef::NativeId(_) => quote!(runtime::value::encode_native_id(py, #value)),
             TypeRef::WebObject => quote!(runtime::value::encode_web_object(py, #value)),
+            TypeRef::ErrorKind => quote!(crate::generated::errors::encode_kind(py, #value)),
             TypeRef::Completion(_) => quote!(compile_error!("a completion isn't a value")),
         }
     }
@@ -1008,6 +1108,7 @@ impl Generator<'_, '_> {
                 quote!(mln_ffi_runtime::vocab::NativeId<#width>)
             }
             TypeRef::WebObject => quote!(mln_ffi_runtime::vocab::WebObject),
+            TypeRef::ErrorKind => quote!(mln_ffi_runtime::vocab::ErrorKind),
             TypeRef::Completion(value) => {
                 let value = value.as_deref().map_or_else(|| quote!(()), |value| self.rust_type(value, Pass::Owned));
                 quote!(mln_runtime::Completion<#value>)
@@ -1047,7 +1148,7 @@ fn signature(function: &PyFunction<'_>) -> TokenStream {
         let name = ident(&arg.name);
         items.push(match arg.default {
             Default::Required => quote!(#name),
-            Default::None | Default::Empty => quote!(#name = None),
+            Default::None | Default::Empty | Default::Defaults => quote!(#name = None),
         });
     }
     quote!(#[pyo3(signature = (#(#items),*))])
@@ -1083,7 +1184,7 @@ fn sync_params(function: &PyFunction<'_>) -> Vec<TokenStream> {
             let name = ident(&arg.name);
             match arg.default {
                 Default::Required => quote!(#name: &Bound<'py, PyAny>),
-                Default::None | Default::Empty => quote!(#name: Option<&Bound<'py, PyAny>>),
+                Default::None | Default::Empty | Default::Defaults => quote!(#name: Option<&Bound<'py, PyAny>>),
             }
         })
         .collect()
@@ -1098,7 +1199,7 @@ fn async_params(function: &PyFunction<'_>) -> Vec<TokenStream> {
             let name = ident(&arg.name);
             match arg.default {
                 Default::Required => quote!(#name: Py<PyAny>),
-                Default::None | Default::Empty => quote!(#name: Option<Py<PyAny>>),
+                Default::None | Default::Empty | Default::Defaults => quote!(#name: Option<Py<PyAny>>),
             }
         })
         .collect()
@@ -1113,7 +1214,9 @@ fn async_binds(function: &PyFunction<'_>) -> Vec<TokenStream> {
             let name = ident(&arg.name);
             match arg.default {
                 Default::Required => quote!(let #name = #name.bind(py);),
-                Default::None | Default::Empty => quote!(let #name = #name.as_ref().map(|value| value.bind(py));),
+                Default::None | Default::Empty | Default::Defaults => {
+                    quote!(let #name = #name.as_ref().map(|value| value.bind(py));)
+                }
             }
         })
         .collect()

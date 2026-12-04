@@ -18,10 +18,11 @@ pub(crate) enum Key {
     Execution,
     CName,
     CCount,
+    CResult,
 }
 
 impl Key {
-    const ALL: [Self; 5] = [Self::Bit, Self::Platforms, Self::Execution, Self::CName, Self::CCount];
+    const ALL: [Self; 6] = [Self::Bit, Self::Platforms, Self::Execution, Self::CName, Self::CCount, Self::CResult];
 
     fn name(self) -> &'static str {
         match self {
@@ -30,6 +31,7 @@ impl Key {
             Self::Execution => "execution",
             Self::CName => "c_name",
             Self::CCount => "c_count",
+            Self::CResult => "c_result",
         }
     }
 }
@@ -37,7 +39,7 @@ impl Key {
 /// The helpers of a field, variant or function.
 #[derive(Default)]
 pub(crate) struct Helpers {
-    /// `bit = n`: an options field's bit.
+    /// `bit = n`: an options' or record's field's bit.
     pub(crate) bit: Option<(u32, Span)>,
     /// `platforms(..)`: the platforms that a function or variant is limited
     /// to.
@@ -49,6 +51,9 @@ pub(crate) struct Helpers {
     /// `c_count = ".."`: the C member or parameter that holds a list's
     /// length.
     pub(crate) c_count: Option<(String, Span)>,
+    /// `c_result = ".."`: the word of a function's C out parameter, as in
+    /// `out_<word>`.
+    pub(crate) c_result: Option<(String, Span)>,
 }
 
 /// Parses the helpers among `attrs`, rejecting the keys that `allowed`
@@ -57,10 +62,9 @@ pub(crate) fn helpers(attrs: &[Attribute], allowed: &[Key], what: &str, errors: 
     let mut helpers = Helpers::default();
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("ffi")) {
         let parsed = attr.parse_nested_meta(|meta| {
-            let key = Key::ALL
-                .into_iter()
-                .find(|key| meta.path.is_ident(key.name()))
-                .ok_or_else(|| meta.error("unknown helper: use bit, platforms, execution, c_name or c_count"))?;
+            let key = Key::ALL.into_iter().find(|key| meta.path.is_ident(key.name())).ok_or_else(|| {
+                meta.error("unknown helper: use bit, platforms, execution, c_name, c_count or c_result")
+            })?;
             if !allowed.contains(&key) {
                 return Err(meta.error(format!("{what} takes no `{}` helper", key.name())));
             }
@@ -120,6 +124,10 @@ pub(crate) fn helpers(attrs: &[Attribute], allowed: &[Key], what: &str, errors: 
                     let name = c_name(&meta.value()?.parse()?)?;
                     set(&mut helpers.c_count, name, &meta)?;
                 }
+                Key::CResult => {
+                    let name = c_name(&meta.value()?.parse()?)?;
+                    set(&mut helpers.c_result, name, &meta)?;
+                }
             }
             Ok(())
         });
@@ -153,26 +161,68 @@ fn set<T>(slot: &mut Option<T>, value: T, meta: &syn::meta::ParseNestedMeta<'_>)
     Ok(())
 }
 
-/// `#[ffi::record]`'s arguments: `sized` or nothing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// `#[ffi::record]`'s arguments: `sized`, `c_mask = ".."` and
+/// `c_receiver = ".."`, or nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RecordArgs {
     /// Whether the record begins with a size in C.
     pub sized: bool,
+    /// The stem of the C names of the record's presence mask, instead of
+    /// its id.
+    pub c_mask: Option<String>,
+    /// The word that names a value of the record in C, instead of its id's
+    /// last word.
+    pub c_receiver: Option<String>,
 }
 
 impl RecordArgs {
     /// # Errors
     ///
-    /// When `args` isn't `sized` or empty.
+    /// When `args` aren't a record's arguments.
     pub fn parse(args: TokenStream) -> syn::Result<Self> {
         let mut parsed = Self::default();
         syn::meta::parser(|meta| {
             if meta.path.is_ident("sized") {
                 parsed.sized = true;
-                Ok(())
+            } else if meta.path.is_ident("c_mask") {
+                parsed.c_mask = Some(c_name(&meta.value()?.parse()?)?.0);
+            } else if meta.path.is_ident("c_receiver") {
+                parsed.c_receiver = Some(c_name(&meta.value()?.parse()?)?.0);
             } else {
-                Err(meta.error("`#[ffi::record]` takes `sized` or nothing"))
+                return Err(meta.error("`#[ffi::record]` takes `sized`, `c_mask` and `c_receiver`"));
             }
+            Ok(())
+        })
+        .parse2(args)?;
+        Ok(parsed)
+    }
+}
+
+/// `#[ffi::union]`'s arguments: `sized` and `c_kind = ".."`, or nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UnionArgs {
+    /// Whether the union begins with a size in C.
+    pub sized: bool,
+    /// The C name of the union's kind enum, without `mln_`, instead of
+    /// `<id>_kind`.
+    pub c_kind: Option<String>,
+}
+
+impl UnionArgs {
+    /// # Errors
+    ///
+    /// When `args` aren't a union's arguments.
+    pub fn parse(args: TokenStream) -> syn::Result<Self> {
+        let mut parsed = Self::default();
+        syn::meta::parser(|meta| {
+            if meta.path.is_ident("sized") {
+                parsed.sized = true;
+            } else if meta.path.is_ident("c_kind") {
+                parsed.c_kind = Some(c_name(&meta.value()?.parse()?)?.0);
+            } else {
+                return Err(meta.error("`#[ffi::union]` takes `sized` and `c_kind`"));
+            }
+            Ok(())
         })
         .parse2(args)?;
         Ok(parsed)
@@ -240,12 +290,22 @@ impl RegistrationArgs {
     }
 }
 
-/// `#[ffi::options]`'s arguments: `c_mask = ".."` or nothing.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// `#[ffi::options]`'s arguments: `unsized` and `c_mask = ".."`, or
+/// nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OptionsArgs {
+    /// Whether the options begin with a size in C, unless `unsized` says
+    /// that they are a field or a union payload, which has none.
+    pub sized: bool,
     /// The stem of the C names of the options' presence mask, instead of the
     /// options' id without its plural `s`.
     pub c_mask: Option<String>,
+}
+
+impl Default for OptionsArgs {
+    fn default() -> Self {
+        Self { sized: true, c_mask: None }
+    }
 }
 
 impl OptionsArgs {
@@ -255,26 +315,51 @@ impl OptionsArgs {
     pub fn parse(args: TokenStream) -> syn::Result<Self> {
         let mut parsed = Self::default();
         syn::meta::parser(|meta| {
-            if meta.path.is_ident("c_mask") {
+            if meta.path.is_ident("unsized") {
+                parsed.sized = false;
+            } else if meta.path.is_ident("c_mask") {
                 parsed.c_mask = Some(c_name(&meta.value()?.parse()?)?.0);
-                Ok(())
             } else {
-                Err(meta.error("`#[ffi::options]` takes `c_mask` or nothing"))
+                return Err(meta.error("`#[ffi::options]` takes `unsized` and `c_mask`"));
             }
+            Ok(())
         })
         .parse2(args)?;
         Ok(parsed)
     }
 }
 
-/// `#[ffi::flags(of = E, offset = N, constants(NAME = [A, B], ..))]`.
+/// `#[ffi::flags(of = E, offset = N, constants(NAME = [A, B], ..))]`, or
+/// `#[ffi::flags(bits(A = 0, B = 1, ..), constants(..))]` for flags that
+/// name their own bits, with `c_bit_prefix = ".."` in either.
 #[derive(Clone)]
 pub struct FlagsArgs {
-    /// The enum whose values are the bits.
-    pub of: Ident,
+    /// The enum whose values are the bits, or `None` with `bits`.
+    pub of: Option<Ident>,
     /// What each value's bit is shifted by less: bit = 1 << (value − offset).
     pub offset: u32,
+    /// The flags' own bits, without an enum.
+    pub bits: Vec<FlagBitArg>,
     pub constants: Vec<FlagConstantArg>,
+    /// The stem of the flags' C names, instead of the enum's id or the
+    /// flags' id without its plural `s`.
+    pub c_bit_prefix: Option<String>,
+}
+
+/// A named bit of flags without an enum.
+#[derive(Clone)]
+pub struct FlagBitArg {
+    /// The bit's doc comments, which may precede it in the arguments.
+    pub attrs: Vec<Attribute>,
+    pub name: Ident,
+    pub bit: u32,
+    pub span: Span,
+}
+
+impl FlagBitArg {
+    pub(crate) fn doc(&self, errors: &mut Errors) -> Doc {
+        docs::member(&self.attrs, &self.name, errors)
+    }
 }
 
 /// A named set of a flags type's values.
@@ -299,25 +384,63 @@ impl FlagsArgs {
     /// When `args` aren't the flags' arguments.
     pub fn parse(args: TokenStream) -> syn::Result<Self> {
         let span = args.span();
-        let (mut of, mut offset, mut constants) = (None, None, Vec::new());
+        let (mut of, mut offset, mut bits, mut constants, mut prefix) = (None, None, None, Vec::new(), None);
         syn::meta::parser(|meta| {
             if meta.path.is_ident("of") {
                 of = Some(meta.value()?.parse::<Ident>()?);
             } else if meta.path.is_ident("offset") {
                 offset = Some(meta.value()?.parse::<LitInt>()?.base10_parse::<u32>()?);
+            } else if meta.path.is_ident("bits") {
+                let content;
+                parenthesized!(content in meta.input);
+                bits = Some(parse_bits(&content)?);
             } else if meta.path.is_ident("constants") {
                 let content;
                 parenthesized!(content in meta.input);
                 constants = parse_constants(&content)?;
+            } else if meta.path.is_ident("c_bit_prefix") {
+                prefix = Some(c_name(&meta.value()?.parse()?)?.0);
             } else {
-                return Err(meta.error("`#[ffi::flags]` takes `of`, `offset` and `constants`"));
+                return Err(meta.error("`#[ffi::flags]` takes `of`, `offset`, `bits`, `constants` and `c_bit_prefix`"));
             }
             Ok(())
         })
         .parse2(args)?;
-        let of = of.ok_or_else(|| syn::Error::new(span, "`#[ffi::flags]` names its enum: `of = E`"))?;
-        Ok(Self { of, offset: offset.unwrap_or(0), constants })
+        match (&of, &bits) {
+            (None, None) => {
+                return Err(syn::Error::new(
+                    span,
+                    "`#[ffi::flags]` names its enum, `of = E`, or its own bits, `bits(A = 0, ..)`",
+                ));
+            }
+            (Some(of), Some(_)) => {
+                return Err(syn::Error::new_spanned(of, "flags name their enum or their own bits, not both"));
+            }
+            (None, Some(bits)) if bits.is_empty() => {
+                return Err(syn::Error::new(span, "`bits` names at least one bit"));
+            }
+            (None, Some(_)) if offset.is_some() => {
+                return Err(syn::Error::new(span, "only the flags of an enum have an `offset`"));
+            }
+            _ => {}
+        }
+        Ok(Self { of, offset: offset.unwrap_or(0), bits: bits.unwrap_or_default(), constants, c_bit_prefix: prefix })
     }
+}
+
+fn parse_bits(input: ParseStream<'_>) -> syn::Result<Vec<FlagBitArg>> {
+    let mut bits = Vec::new();
+    while !input.is_empty() {
+        let attrs = input.call(Attribute::parse_outer)?;
+        let name: Ident = input.parse()?;
+        input.parse::<Token![=]>()?;
+        let value: LitInt = input.parse()?;
+        bits.push(FlagBitArg { attrs, name, bit: value.base10_parse()?, span: value.span() });
+        if !input.is_empty() {
+            input.parse::<Token![,]>()?;
+        }
+    }
+    Ok(bits)
 }
 
 fn parse_constants(input: ParseStream<'_>) -> syn::Result<Vec<FlagConstantArg>> {
@@ -460,6 +583,12 @@ mod tests {
     fn item_attribute_arguments_parse() {
         assert!(RecordArgs::parse(quote!(sized)).unwrap().sized);
         assert!(!RecordArgs::parse(quote!()).unwrap().sized);
+        let record = RecordArgs::parse(quote!(c_mask = "source_info", c_receiver = "coordinate")).unwrap();
+        assert_eq!((record.c_mask.as_deref(), record.c_receiver.as_deref()), (Some("source_info"), Some("coordinate")));
+        let union = UnionArgs::parse(quote!(sized, c_kind = "open_gl_platform")).unwrap();
+        assert_eq!((union.sized, union.c_kind.as_deref()), (true, Some("open_gl_platform")));
+        assert!(!OptionsArgs::parse(quote!(unsized)).unwrap().sized);
+        assert!(OptionsArgs::parse(quote!()).unwrap().sized);
         assert_eq!(ObjectArgs::parse(quote!(c_receiver = "handle")).unwrap().c_receiver.as_deref(), Some("handle"));
         assert_eq!(ObjectArgs::parse(quote!()).unwrap(), ObjectArgs::default());
         assert_eq!(
@@ -476,10 +605,27 @@ mod tests {
             )
         ))
         .unwrap();
-        assert_eq!((flags.of.to_string(), flags.offset, flags.constants.len()), ("LogSeverity".to_owned(), 1, 1));
+        assert_eq!(
+            (flags.of.as_ref().map(ToString::to_string), flags.offset, flags.constants.len()),
+            (Some("LogSeverity".to_owned()), 1, 1)
+        );
         assert_eq!(flags.constants[0].values.len(), 2);
         assert_eq!(flags.constants[0].attrs.len(), 1);
         assert_eq!(FlagsArgs::parse(quote!(of = E)).unwrap().offset, 0);
+        let own = FlagsArgs::parse(quote!(
+            bits(
+                /// Panning.
+                PAN = 0,
+                ZOOM = 2,
+            ),
+            c_bit_prefix = "camera_change_part"
+        ))
+        .unwrap();
+        assert!(own.of.is_none());
+        let bits: Vec<(String, u32)> = own.bits.iter().map(|bit| (bit.name.to_string(), bit.bit)).collect();
+        assert_eq!(bits, [("PAN".to_owned(), 0), ("ZOOM".to_owned(), 2)]);
+        assert_eq!(own.bits[0].attrs.len(), 1);
+        assert_eq!(own.c_bit_prefix.as_deref(), Some("camera_change_part"));
 
         let callback = CallbackArgs::parse(quote!(synchronous, rules = RequestRules)).unwrap();
         assert_eq!(
@@ -512,12 +658,17 @@ mod tests {
     #[test]
     fn malformed_arguments_are_errors() {
         let cases = [
-            (RecordArgs::parse(quote!(packed)).err(), "takes `sized` or nothing"),
+            (RecordArgs::parse(quote!(packed)).err(), "takes `sized`, `c_mask` and `c_receiver`"),
+            (UnionArgs::parse(quote!(tag = "x")).err(), "takes `sized` and `c_kind`"),
+            (OptionsArgs::parse(quote!(sized)).err(), "takes `unsized` and `c_mask`"),
             (ObjectArgs::parse(quote!(receiver = "x")).err(), "takes `c_receiver` or nothing"),
             (ObjectArgs::parse(quote!(c_receiver = "Handle")).err(), "snake case"),
             (OptionsArgs::parse(quote!(c_mask = "mln_camera_option")).err(), "leaves out the `mln_`"),
             (FlagsArgs::parse(quote!(offset = 1)).err(), "names its enum"),
-            (FlagsArgs::parse(quote!(of = E, bits = 8)).err(), "takes `of`, `offset` and `constants`"),
+            (FlagsArgs::parse(quote!(of = E, size = 8)).err(), "takes `of`, `offset`, `bits`"),
+            (FlagsArgs::parse(quote!(of = E, bits(A = 0))).err(), "not both"),
+            (FlagsArgs::parse(quote!(bits())).err(), "at least one bit"),
+            (FlagsArgs::parse(quote!(bits(A = 0), offset = 1)).err(), "only the flags of an enum"),
             (FlagsArgs::parse(quote!(of = E, constants(ALL = Info))).err(), "expected square brackets"),
             (CallbackArgs::parse(quote!(reentrant = false)).err(), "is `synchronous`, or queues"),
             (

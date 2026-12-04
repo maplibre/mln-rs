@@ -41,9 +41,10 @@ pub enum ItemKind {
     Options,
     /// A `#[repr(u32)]` enum with explicit discriminants.
     Enumeration,
-    /// A set of an enum's values, on `pub struct Xs(u32);`.
+    /// A set of an enum's values or of its own bits, on `pub struct Xs(u32);`
+    /// or `(u64)`.
     Flags,
-    /// A `#[repr(u32)]` enum whose variants each hold one payload.
+    /// A `#[repr(u32)]` enum whose variants each hold one payload or none.
     Union,
     /// A tuple struct of one primitive.
     Newtype,

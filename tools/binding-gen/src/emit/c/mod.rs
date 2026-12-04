@@ -94,3 +94,33 @@ pub(crate) fn text(model: &Index<'_>, text: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::snapshot;
+
+    /// What the emitter writes for every kind of item, as the snapshot in
+    /// tests/fixtures/surface/c has it: the headers under `include/` and the
+    /// exports under `exports/`.
+    #[test]
+    #[cfg_attr(
+        any(target_os = "android", target_env = "ohos"),
+        ignore = "reads the fixtures, which the device's copy of this package lacks"
+    )]
+    fn the_fixture_surface_emits_its_snapshot() {
+        let api = snapshot::surface();
+        let mut outputs: Vec<(PathBuf, String)> = headers(&api)
+            .unwrap()
+            .into_iter()
+            .map(|output| (Path::new("include").join(output.path), output.contents))
+            .collect();
+        outputs.extend(exports(&api).unwrap().into_iter().map(|output| {
+            let name = output.path.strip_prefix(EXPORTS_DIR).unwrap().to_owned();
+            (Path::new("exports").join(name), output.contents)
+        }));
+        snapshot::check_dir(&snapshot::fixtures().join("surface/c"), &outputs);
+    }
+}

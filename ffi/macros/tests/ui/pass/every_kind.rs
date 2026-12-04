@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use mln_ffi_macros as ffi;
-use vocab::{Completion, Error, Json};
+use vocab::{Completion, Error, ErrorKind, Json};
 
 mod external {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +38,23 @@ pub enum Severity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Severities(u32);
 
+/// Debug overlays, of their own bits.
+#[ffi::flags(
+    bits(
+        /// Tile borders.
+        TILE_BORDERS = 0,
+        /// Collision boxes.
+        COLLISION = 40,
+    ),
+    constants(
+        /// Every overlay.
+        ALL = [TILE_BORDERS, COLLISION],
+    ),
+    c_bit_prefix = "overlay",
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Overlays(u64);
+
 /// A mode, mirrored from another module.
 #[ffi::remote(crate::external::Mode)]
 #[repr(u32)]
@@ -53,6 +70,26 @@ pub struct Size {
     pub height: u32,
 }
 
+/// A source's state.
+#[ffi::record(c_mask = "source_state", c_receiver = "state")]
+pub struct SourceState {
+    /// The zoom, if known.
+    #[ffi(bit = 0)]
+    pub zoom: Option<f64>,
+    /// Why the source failed, if it did.
+    #[ffi(bit = 1)]
+    pub error: Option<ErrorKind>,
+    pub attribution: Option<String>,
+}
+
+/// Padding, as a field.
+#[ffi::options(unsized, c_mask = "edge")]
+#[derive(Default)]
+pub struct Edges {
+    #[ffi(bit = 0)]
+    pub top: Option<f64>,
+}
+
 /// The settings of a new session.
 #[ffi::options]
 #[derive(Default)]
@@ -64,12 +101,15 @@ pub struct SessionOptions {
     pub tags: Vec<String>,
     #[ffi(c_count = "seed_length")]
     pub seed: Vec<u8>,
+    pub edges: Edges,
 }
 
 /// Where a session draws.
-#[ffi::union]
+#[ffi::union(sized, c_kind = "target_kind")]
 #[repr(u32)]
 pub enum Target {
+    /// Nowhere.
+    Nowhere = 0,
     #[ffi(platforms(macos, ios))]
     Offscreen(Size) = 1,
 }
@@ -104,6 +144,25 @@ impl Session {
         Ok(())
     }
 
+    /// Moves the session, or keeps its place.
+    pub fn move_to(&self, zoom: Option<f64>, size: Option<Size>, target: Option<Target>, other: Option<&Session>) {}
+
+    /// Reads the session's zoom, if any.
+    #[ffi(c_result = "zoom")]
+    pub fn zoom(&self) -> Option<f64> {
+        None
+    }
+
+    /// Reads the session's severity.
+    pub fn severity(&self) -> Option<Severity> {
+        None
+    }
+
+    /// Reads a source's state.
+    pub fn source(&self, id: &str) -> Result<Option<SourceState>, Error> {
+        Ok(None)
+    }
+
     /// Reads the session's state.
     #[ffi(execution = query)]
     pub fn read(&self) -> Result<Completion<Json>, Error> {
@@ -114,7 +173,7 @@ impl Session {
 /// Receives a message.
 #[ffi::callback(reentrant = false, stream(capacity = 8, overflow = drop_oldest, item = Message))]
 pub trait MessageCallback: Send + Sync {
-    fn message(&self, severity: Severity, text: &str, session: &Session);
+    fn message(&self, severity: Severity, code: Option<i64>, text: &str, session: &Session);
 }
 
 /// A message callback, for [`set_handler`].
@@ -147,6 +206,12 @@ impl Filter for FilterRules {
 #[ffi(c_name = "message_set_handler")]
 pub fn set_handler(handler: MessageHandler) {}
 
+/// The most sessions on this platform.
+#[ffi::export]
+pub fn session_limit() -> u32 {
+    MAX_SESSIONS
+}
+
 fn main() {
     let session = Session(Arc::new(0));
     let clone = session.clone();
@@ -158,5 +223,15 @@ fn main() {
     assert_eq!(severities, Severities::ALL);
     assert!(!Severities::of(Severity::None).contains(Severity::None));
     assert!(Severities::from_bits(1 << 5, "severities").is_err());
+
+    let mut overlays = Overlays::TILE_BORDERS;
+    overlays.insert(Overlays::COLLISION);
+    assert_eq!(overlays, Overlays::ALL);
+    assert_eq!(overlays.bits(), 1 | 1 << 40);
+    assert!(overlays.contains(Overlays::COLLISION));
+    overlays.remove(Overlays::TILE_BORDERS);
+    assert!(!overlays.contains(Overlays::ALL));
+    assert!(Overlays::from_bits(1 << 2, "overlays").is_err());
+    assert_eq!(Overlays::from_bits_truncate(u64::MAX), Overlays::ALL);
     assert!(FilterRules { hosts: vec!["example.org".to_owned()] }.allows("https://example.org/a"));
 }

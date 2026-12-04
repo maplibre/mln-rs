@@ -7,33 +7,62 @@
 //! api.json shows a change of the ABI's names.
 //!
 //! - A type is `mln_<id>`, and a value of an enum `MLN_<ENUM>_<VALUE>`.
-//! - A flags type of enum `e` is the bit enum `mln_<e>_flag` and the set
-//!   `mln_<e>_flags`, whose bits and named sets are `MLN_<E>_FLAG_<NAME>`.
-//! - An options type with bits has a presence mask: the bit enum
+//! - A flags type of stem `s` is the bit enum `mln_<s>_flag` and the set
+//!   `mln_<s>_flags`, whose bits and named sets are `MLN_<S>_FLAG_<NAME>`.
+//!   The stem is the id of the flags' enum, or for flags of their own bits
+//!   the id's [`count_stem`], or `#[ffi::flags(c_bit_prefix = "stem")]`.
+//! - An options type or record with bits has a presence mask: the bit enum
 //!   `mln_<stem>_field` and the set `mln_<stem>_fields`, whose bits are
-//!   `MLN_<STEM>_<FIELD>`, where the stem is the id's [`count_stem`]
-//!   (`style_expression_options` is `style_expression_option`), or
-//!   `#[ffi::options(c_mask = "stem")]`.
+//!   `MLN_<STEM>_<FIELD>`, where the stem is an options type's
+//!   [`count_stem`] (`style_expression_options` is
+//!   `style_expression_option`) or a record's id, or
+//!   `#[ffi::options(c_mask = "stem")]` and `#[ffi::record(c_mask = "stem")]`.
 //! - A union `u` holds a `mln_<u>_kind`, whose values are
-//!   `MLN_<U>_KIND_<VARIANT>`, and a `mln_<u>_data`.
+//!   `MLN_<U>_KIND_<VARIANT>`, and, when a variant has a payload, a
+//!   `mln_<u>_data`. `#[ffi::union(c_kind = "k")]` names its kind enum
+//!   `mln_<k>`, whose values are `MLN_<K>_<VARIANT>`.
 //! - A list's length is `<stem>_count`, from the list's name, and the
 //!   length of bytes `<name>_size`, or either is `#[ffi(c_count = "name")]`.
 //! - A function of an object is `mln_<owner>_<name>`, a free function
 //!   `mln_<module>_<name>`, and either is `mln_<c_name>` with
 //!   `#[ffi(c_name = "c_name")]`. A single-phase object gains the release
 //!   `mln_<id>_release`.
-//! - A value of an object, sized record, options, union or registration,
-//!   the types whose values cross by themselves, is named by the last word of
-//!   the type's id, its [`receiver`], or by
-//!   `#[ffi::object(c_receiver = "word")]`: an object's methods take their
-//!   receiver by that name, and a function returns one through
+//! - A value of an object, record, options, union or registration, the
+//!   types whose values cross by themselves, is named by the last word of the
+//!   type's id, its [`receiver`], or by `#[ffi::object(c_receiver = "word")]`
+//!   and `#[ffi::record(c_receiver = "word")]`: an object's methods take
+//!   their receiver by that name, and a function returns one through
 //!   `out_<receiver>`.
+//! - A function that returns a value through an out parameter names it
+//!   `out_<c_result>`: the receiver of an object, record or union, the last
+//!   word of another type's id, or `#[ffi(c_result = "word")]`, which a
+//!   primitive needs. An optional value other than an object's or text's
+//!   adds `out_has_<c_result>`. An infallible free function of no
+//!   parameters returns a primitive, enumeration, flags or newtype itself.
 //! - A constant `NAME` is `MLN_<NAME>`.
 
 use std::collections::BTreeMap;
 
 use crate::naming::upper;
 use crate::schema::{Api, CField, CNames, Field, Function, NameMap, Param, Phases, Role, TypeDef, TypeKind, TypeRef};
+
+/// Whether `function` returns its result itself in C rather than through an
+/// out parameter: an infallible free function of no parameters that returns
+/// a scalar, a primitive or a type of `kinds`' enumerations, flags and
+/// newtypes. `kind` gives the kind of a type by id.
+#[must_use]
+pub fn returns_directly<'a>(function: &Function, kind: impl Fn(&str) -> Option<&'a TypeKind>) -> bool {
+    if function.owner.is_some() || !function.params.is_empty() || function.fallible {
+        return false;
+    }
+    match &function.result {
+        Some(TypeRef::Prim(_)) => true,
+        Some(TypeRef::Ref(id)) => {
+            matches!(kind(id), Some(TypeKind::Enum { .. } | TypeKind::Flags { .. } | TypeKind::Newtype { .. }))
+        }
+        _ => false,
+    }
+}
 
 /// The stem of a plural name, which a count or a mask is named for: the
 /// name without one trailing `s`. A name that doesn't end in `s`, or ends
@@ -67,22 +96,22 @@ pub fn enum_constant(id: &str, value: &str) -> String {
     format!("MLN_{id}_{value}").to_uppercase()
 }
 
-/// The bit enum of a flags type of enum `of`.
+/// The bit enum of a flags type of stem `stem`.
 #[must_use]
-pub fn flag_type(of: &str) -> String {
-    format!("mln_{of}_flag")
+pub fn flag_type(stem: &str) -> String {
+    format!("mln_{stem}_flag")
 }
 
-/// The set of a flags type of enum `of`.
+/// The set of a flags type of stem `stem`.
 #[must_use]
-pub fn flags_type(of: &str) -> String {
-    format!("mln_{of}_flags")
+pub fn flags_type(stem: &str) -> String {
+    format!("mln_{stem}_flags")
 }
 
-/// The bit or named set `name` of a flags type of enum `of`.
+/// The bit or named set `name` of a flags type of stem `stem`.
 #[must_use]
-pub fn flag_constant(of: &str, name: &str) -> String {
-    format!("MLN_{of}_FLAG_{name}").to_uppercase()
+pub fn flag_constant(stem: &str, name: &str) -> String {
+    format!("MLN_{stem}_FLAG_{name}").to_uppercase()
 }
 
 /// The bit enum of an options type's presence mask, of stem `stem`.
@@ -119,6 +148,12 @@ pub fn union_data(id: &str) -> String {
 #[must_use]
 pub fn union_constant(id: &str, variant: &str) -> String {
     enum_constant(&format!("{id}_kind"), variant)
+}
+
+/// The out parameter that writes whether an optional result `word` was set.
+#[must_use]
+pub fn has(word: &str) -> String {
+    format!("out_has_{word}")
 }
 
 /// The release of single-phase object `id`.
@@ -162,14 +197,24 @@ pub struct Overrides {
     /// `#[ffi(c_name)]`: a function's symbol without `mln_`, by the
     /// function's id.
     pub symbols: BTreeMap<String, String>,
-    /// `#[ffi::object(c_receiver)]`: an object's receiver, by its id.
+    /// `#[ffi::object(c_receiver)]` and `#[ffi::record(c_receiver)]`: an
+    /// object's or record's receiver, by its id.
     pub receivers: BTreeMap<String, String>,
-    /// `#[ffi::options(c_mask)]`: the stem of an options type's mask, by its
-    /// id.
+    /// `#[ffi::options(c_mask)]` and `#[ffi::record(c_mask)]`: the stem of
+    /// an options type's or record's mask, by its id.
     pub masks: BTreeMap<String, String>,
     /// `#[ffi(c_count)]`: a list's count, by the id of the type or function
     /// whose field or parameter it is, and the field's or parameter's name.
     pub counts: BTreeMap<(String, String), String>,
+    /// `#[ffi(c_result)]`: the word of a function's out parameter, by the
+    /// function's id.
+    pub results: BTreeMap<String, String>,
+    /// `#[ffi::union(c_kind)]`: a union's kind enum without `mln_`, by the
+    /// union's id.
+    pub kinds: BTreeMap<String, String>,
+    /// `#[ffi::flags(c_bit_prefix)]`: the stem of a flags type's names, by
+    /// its id.
+    pub flag_prefixes: BTreeMap<String, String>,
 }
 
 impl Overrides {
@@ -179,6 +224,9 @@ impl Overrides {
         self.receivers.extend(other.receivers);
         self.masks.extend(other.masks);
         self.counts.extend(other.counts);
+        self.results.extend(other.results);
+        self.kinds.extend(other.kinds);
+        self.flag_prefixes.extend(other.flag_prefixes);
     }
 }
 
@@ -207,8 +255,10 @@ pub fn project(api: &mut Api, overrides: &Overrides) -> Result<(), Vec<Error>> {
         }
     }
     flag_bits(api);
+    let kinds: BTreeMap<String, TypeKind> = api.types.iter().map(|def| (def.id.clone(), def.kind.clone())).collect();
     for function in &mut api.functions {
         function.c = symbol(function, overrides.symbols.get(&function.id).map(String::as_str));
+        function.c_result = result(function, &kinds, &receivers, overrides, &mut errors);
         params(&function.id, &mut function.params, overrides, &mut errors);
         if let Some(owner) = &function.owner
             && function.role != Role::Constructor
@@ -261,7 +311,11 @@ fn collisions(api: &Api, errors: &mut Vec<Error>) {
         }
         if let (Some(bits), TypeKind::Flags { of, .. }) = (&c.bits, &def.kind) {
             for (value, name) in &bits.0 {
-                names.push((name, id, format!("the bit of `{of}.{value}`")));
+                let what = match of {
+                    Some(of) => format!("the bit of `{of}.{value}`"),
+                    None => format!("the bit `{id}.{value}`"),
+                };
+                names.push((name, id, what));
             }
         }
     }
@@ -286,6 +340,49 @@ fn collisions(api: &Api, errors: &mut Vec<Error>) {
     }
 }
 
+/// The word of `function`'s out parameter for its result, if C writes the
+/// result to one.
+fn result(
+    function: &Function,
+    kinds: &BTreeMap<String, TypeKind>,
+    receivers: &BTreeMap<String, String>,
+    overrides: &Overrides,
+    errors: &mut Vec<Error>,
+) -> Option<String> {
+    let given = overrides.results.get(&function.id);
+    let value = match &function.result {
+        Some(TypeRef::Optional(inner)) => Some(&**inner),
+        result => result.as_ref(),
+    };
+    let derived = match value {
+        _ if returns_directly(function, |id| kinds.get(id)) => None,
+        Some(TypeRef::Prim(_)) => {
+            if given.is_none() {
+                errors.push(Error {
+                    id: function.id.clone(),
+                    message: "C returns the value through an out parameter, which a primitive can't name: give the \
+                              function `#[ffi(c_result = \"..\")]`"
+                        .to_owned(),
+                });
+            }
+            given.cloned()
+        }
+        Some(TypeRef::Ref(id)) => Some(receivers.get(id).cloned().unwrap_or_else(|| receiver(id).to_owned())),
+        _ => None,
+    };
+    match (derived, given) {
+        (None, Some(_)) => {
+            errors.push(Error {
+                id: function.id.clone(),
+                message: "only a value that C returns through an out parameter has a `c_result`".to_owned(),
+            });
+            None
+        }
+        (Some(_), Some(given)) => Some(given.clone()),
+        (derived, None) => derived,
+    }
+}
+
 fn type_names(def: &mut TypeDef, overrides: &Overrides, errors: &mut Vec<Error>) -> CNames {
     let id = def.id.clone();
     let mut names = CNames { name: type_name(&id), ..CNames::default() };
@@ -297,18 +394,23 @@ fn type_names(def: &mut TypeDef, overrides: &Overrides, errors: &mut Vec<Error>)
                 names.release = Some(release(&id));
             }
         }
-        // Only a sized record crosses by itself, as a parameter or a result.
-        TypeKind::Record { sized, fields } => {
-            if *sized {
-                names.receiver = Some(receiver(&id).to_owned());
+        TypeKind::Record { fields, .. } => {
+            names.receiver = Some(override_receiver.unwrap_or_else(|| receiver(&id).to_owned()));
+            let stem = fields
+                .iter()
+                .any(|field| field.bit.get().is_some())
+                .then(|| overrides.masks.get(&id).cloned().unwrap_or_else(|| id.clone()));
+            if let Some(stem) = &stem {
+                names.field = Some(mask_bit_type(stem));
+                names.fields = Some(mask_type(stem));
             }
-            self::fields(&id, fields, None, overrides, errors);
+            self::fields(&id, fields, stem.as_deref(), overrides, errors);
         }
         TypeKind::Registration { fields, .. } => {
             names.receiver = Some(receiver(&id).to_owned());
             self::fields(&id, fields, None, overrides, errors);
         }
-        TypeKind::Options { fields } => {
+        TypeKind::Options { fields, .. } => {
             names.receiver = Some(receiver(&id).to_owned());
             let stem = if fields.iter().any(|field| field.bit.get().is_some()) {
                 let stem = overrides.masks.get(&id).cloned().or_else(|| count_stem(&id).map(ToOwned::to_owned));
@@ -336,26 +438,55 @@ fn type_names(def: &mut TypeDef, overrides: &Overrides, errors: &mut Vec<Error>)
                 value.c = enum_constant(&id, &value.name);
             }
         }
-        // Its bits are its enum's values', which `flag_bits` names.
+        // Its bits are named by `flag_bits`, which knows its enum's values.
         TypeKind::Flags { of, constants, .. } => {
-            names.name = flags_type(of);
-            names.flag = Some(flag_type(of));
+            let Some(stem) = flag_stem(&id, of.as_deref(), overrides) else {
+                errors.push(Error {
+                    id: id.clone(),
+                    message: format!(
+                        "the C names of `{id}` are named for the stem of its plural name, and `{id}` isn't a plural \
+                         that drops its `s` to name one: give it `#[ffi::flags(c_bit_prefix = \"..\")]`"
+                    ),
+                });
+                return names;
+            };
+            names.name = flags_type(&stem);
+            names.flag = Some(flag_type(&stem));
             for constant in constants {
-                constant.c = flag_constant(of, &constant.name);
+                constant.c = flag_constant(&stem, &constant.name);
             }
         }
         TypeKind::Union { variants, .. } => {
             names.receiver = Some(receiver(&id).to_owned());
-            names.kind = Some(union_kind(&id));
-            names.data = Some(union_data(&id));
-            for variant in variants {
-                variant.c = union_constant(&id, &variant.name);
+            if let Some(kind) = overrides.kinds.get(&id) {
+                names.kind = Some(type_name(kind));
+                for variant in variants.iter_mut() {
+                    variant.c = enum_constant(kind, &variant.name);
+                }
+            } else {
+                names.kind = Some(union_kind(&id));
+                for variant in variants.iter_mut() {
+                    variant.c = union_constant(&id, &variant.name);
+                }
+            }
+            if variants.iter().any(|variant| variant.payload.is_some()) {
+                names.data = Some(union_data(&id));
             }
         }
         TypeKind::Callback { params, .. } => self::params(&id, params, overrides, errors),
         TypeKind::Newtype { .. } => {}
     }
     names
+}
+
+/// The stem of the C names of flags `id` of the enum `of`, if any.
+fn flag_stem(id: &str, of: Option<&str>, overrides: &Overrides) -> Option<String> {
+    overrides
+        .flag_prefixes
+        .get(id)
+        .cloned()
+        .or_else(|| of.map(ToOwned::to_owned))
+        .or_else(|| count_stem(id).map(ToOwned::to_owned))
 }
 
 /// Fills the C names of the fields of type `id`, whose mask, if it has one,
@@ -405,7 +536,8 @@ fn list_count(id: &str, name: &str, ty: &TypeRef, overrides: &Overrides, errors:
     stem.map(count)
 }
 
-/// Names the bits of the flags types of `api`, from their enums' values.
+/// Names the bits of the flags types of `api`, from their enums' values or
+/// their own bits, by the stem of their set's name.
 fn flag_bits(api: &mut Api) {
     let enums: BTreeMap<String, Vec<(String, u32)>> = api
         .types
@@ -418,22 +550,29 @@ fn flag_bits(api: &mut Api) {
         })
         .collect();
     for def in &mut api.types {
-        if let TypeKind::Flags { of, offset, .. } = &def.kind
-            && let Some(values) = enums.get(of)
-        {
-            let bits = values
-                .iter()
-                .filter(|(_, value)| value >= offset)
-                .map(|(name, _)| (name.clone(), flag_constant(of, name)))
-                .collect();
-            def.c.bits = Some(NameMap(bits));
-        }
+        let TypeKind::Flags { of, offset, bits, .. } = &def.kind else { continue };
+        let Some(stem) = def.c.name.strip_prefix("mln_").and_then(|name| name.strip_suffix("_flags")) else { continue };
+        let names: Vec<&str> = match of {
+            Some(of) => match enums.get(of) {
+                Some(values) => {
+                    values.iter().filter(|(_, value)| value >= offset).map(|(name, _)| name.as_str()).collect()
+                }
+                None => continue,
+            },
+            None => bits.iter().map(|bit| bit.name.as_str()).collect(),
+        };
+        let bits = names.into_iter().map(|name| (name.to_owned(), flag_constant(stem, name))).collect();
+        def.c.bits = Some(NameMap(bits));
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use quote::quote;
+    use syn::parse_quote;
+
     use super::*;
+    use crate::frontend::{ItemKind, lower};
 
     #[test]
     fn plural_names_have_a_count_stem() {
@@ -458,6 +597,103 @@ mod tests {
         for (name, stem) in cases {
             assert_eq!(count_stem(name), stem, "{name}");
         }
+    }
+
+    fn projected(items: Vec<(ItemKind, proc_macro2::TokenStream, syn::Item)>) -> Result<Api, Vec<Error>> {
+        let mut api = Api {
+            format: crate::schema::FORMAT,
+            epoch: 0,
+            modules: Vec::new(),
+            types: Vec::new(),
+            functions: Vec::new(),
+            constants: Vec::new(),
+        };
+        let mut overrides = Overrides::default();
+        for (kind, args, item) in items {
+            let lowered = lower(kind, args, &item, "m").unwrap_or_else(|error| panic!("{error}"));
+            api.types.extend(lowered.types);
+            api.functions.extend(lowered.functions);
+            overrides.extend(lowered.overrides);
+        }
+        project(&mut api, &overrides).map(|()| api)
+    }
+
+    #[test]
+    fn values_take_their_c_names() {
+        let api = projected(vec![
+            (
+                ItemKind::Object,
+                quote!(),
+                parse_quote! { /// A map.
+                pub struct Map(Arc<X>); },
+            ),
+            (
+                ItemKind::Record,
+                quote!(c_receiver = "coordinate"),
+                parse_quote! { /// A point.
+                pub struct LatLng { pub latitude: f64 } },
+            ),
+            (
+                ItemKind::Record,
+                quote!(),
+                parse_quote! { /// A state.
+                pub struct SourceInfo { #[ffi(bit = 0)] pub zoom: Option<f64> } },
+            ),
+            (
+                ItemKind::Flags,
+                quote!(bits(TILE_BORDERS = 0, COLLISION = 33)),
+                parse_quote! { /// Overlays.
+                pub struct DebugOverlays(u64); },
+            ),
+            (
+                ItemKind::Union,
+                quote!(c_kind = "open_gl_platform"),
+                parse_quote! { /// A platform.
+                #[repr(u32)] pub enum Platform { Default = 0 } },
+            ),
+            (
+                ItemKind::Export,
+                quote!(),
+                parse_quote! { impl Map {
+                    /// Reads the center.
+                    pub fn get_center(&self) -> LatLng {}
+                    /// Reads the zoom.
+                    #[ffi(c_result = "zoom")]
+                    pub fn get_zoom(&self) -> Option<f64> {}
+                    /// Reads the overlays.
+                    pub fn get_debug(&self) -> DebugOverlays {}
+                } },
+            ),
+            (
+                ItemKind::Export,
+                quote!(),
+                parse_quote! { /// Reads the version.
+                pub fn version() -> u32 {} },
+            ),
+        ])
+        .unwrap();
+        let c = |id: &str| &api.types.iter().find(|def| def.id == id).unwrap().c;
+        assert_eq!(c("lat_lng").receiver.as_deref(), Some("coordinate"));
+        assert_eq!(c("source_info").fields.as_deref(), Some("mln_source_info_fields"));
+        assert_eq!(c("debug_overlays").name, "mln_debug_overlay_flags");
+        let bits = &c("debug_overlays").bits.as_ref().unwrap().0;
+        assert_eq!(bits[1], ("collision".to_owned(), "MLN_DEBUG_OVERLAY_FLAG_COLLISION".to_owned()));
+        assert_eq!(c("platform").kind.as_deref(), Some("mln_open_gl_platform"));
+        assert_eq!(c("platform").data, None);
+        let results: Vec<_> = api.functions.iter().map(|function| function.c_result.as_deref()).collect();
+        assert_eq!(results, [Some("coordinate"), Some("zoom"), Some("overlays"), None]);
+    }
+
+    #[test]
+    fn names_the_rules_cant_derive_are_errors() {
+        let errors = projected(vec![(
+            ItemKind::Flags,
+            quote!(bits(A = 0)),
+            parse_quote! { /// Status.
+            pub struct Status(u32); },
+        )])
+        .unwrap_err();
+        assert!(errors[0].message.contains("c_bit_prefix"), "{errors:?}");
     }
 
     #[test]

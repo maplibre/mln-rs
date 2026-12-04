@@ -14,34 +14,41 @@
 //! | native pointer | `void*` |
 //! | native ID | its integer: `uint32_t` or `uint64_t` |
 //! | web object | `mln_web_object`, `web.h`'s ID of a JavaScript object |
+//! | error kind | `mln_status`, `MLN_STATUS_OK` for none |
 //! | enum, newtype, object | the type's typedef: an object is a handle |
-//! | flags of `e` | `mln_<e>_flags` |
-//! | record, union in a field | the struct by value |
+//! | flags | their set's typedef, `uint32_t` or `uint64_t` |
+//! | record, union or unsized options in a field | the struct by value |
 //! | text or JSON parameter, field or callback parameter | `mln_buffer_view` |
 //! | optional field | its value's type, set by its bit or as none |
-//! | record, union or registration parameter | `const T*`, never null |
+//! | unsized record parameter | the struct by value |
+//! | sized record, union or registration parameter | `const T*`, never null |
 //! | options parameter | `const T*`, where null means the defaults |
+//! | optional object, text or JSON parameter | its value's form: a null handle or empty text is none |
+//! | other optional parameter | `const T*` of its value's field form, null for none |
 //! | list parameter or field | `const T*` and its C count |
 //! | bytes parameter or field | `const uint8_t*` and its C size |
 //! | `&self` | the owner's handle, named for its C receiver |
-//! | returned object or record | `T* out_<receiver>` |
+//! | returned value but text | `T* out_<c_result>` |
+//! | returned optional value but an object or text | also `bool* out_has_<c_result>` |
 //! | returned text or JSON | `char* out_x`, `x_capacity`, `out_x_length` |
 //! | returned completion | `const mln_completion* completion` |
 //!
 //! Every function returns `mln_status` and takes `mln_diagnostic*
 //! out_diagnostic` last, but the release that a single-phase object gains,
-//! which returns nothing.
+//! which returns nothing, and an infallible free function of no parameters
+//! that returns a scalar, which returns it ([`Returns::Value`]).
 //!
 //! Some members have fixed names, which every consumer may name too: a
 //! sized struct's `size`; a union's `kind` and `data`; a registration's
 //! [`REGISTRATION_CALLBACK`], `user_data`, `release_user_data` and `queue`;
-//! an options type's presence mask `fields`; and the out parameter
-//! `out_<receiver>`.
+//! a record's or options type's presence mask `fields`; and the out
+//! parameters `out_<c_result>` and `out_has_<c_result>`.
 //!
 //! Every handle can be stale and every delivery queue released, so any C
 //! function that takes either can fail with `MLN_STATUS_INVALID_STATE`, even
 //! where the model's function can't fail ([`queued_registrations`]).
 
+use mln_ffi_model::c;
 use mln_ffi_model::index::Index as Model;
 use mln_ffi_model::schema::{
     ErrorKind, Field, Function, IdWidth, Param, Pass, Phases, Prim, REGISTRATION_CALLBACK, Role, TypeDef, TypeKind,
@@ -176,44 +183,68 @@ pub(crate) fn value(model: &Model<'_>, ty: &TypeRef, place: Place) -> Result<CTy
         TypeRef::NativeId(IdWidth::U32) => Ok(scalar(Prim::U32)),
         TypeRef::NativeId(IdWidth::U64) => Ok(scalar(Prim::U64)),
         TypeRef::WebObject => Ok(CType::named("mln_web_object")),
+        TypeRef::ErrorKind => Ok(CType::named("mln_status")),
         TypeRef::Ref(id) => {
             let def = model.ty(id)?;
             let name = || CType::named(def.c.name.clone());
             match (&def.kind, place) {
                 (
+                    TypeKind::Record { sized: false, .. }
+                    | TypeKind::Enum { .. }
+                    | TypeKind::Flags { .. }
+                    | TypeKind::Newtype { .. }
+                    | TypeKind::Object { .. },
+                    _,
+                )
+                | (TypeKind::Record { .. } | TypeKind::Union { .. }, Place::Field | Place::CallbackParam)
+                | (TypeKind::Options { sized: false, .. }, Place::Field) => Ok(name()),
+                (
                     TypeKind::Record { .. }
                     | TypeKind::Union { .. }
-                    | TypeKind::Options { .. }
+                    | TypeKind::Options { sized: true, .. }
                     | TypeKind::Registration { .. },
                     Place::Param,
                 ) => Ok(CType::pointer(name(), false)),
-                (
-                    TypeKind::Enum { .. } | TypeKind::Flags { .. } | TypeKind::Newtype { .. } | TypeKind::Object { .. },
-                    _,
-                )
-                | (TypeKind::Record { .. } | TypeKind::Union { .. }, Place::Field | Place::CallbackParam) => Ok(name()),
                 _ => Err(format!("no C form for a `{id}` in a {}", place.what())),
             }
         }
+        // A field's none is its bit's, or its value's own. A parameter's is
+        // its value's own, the null handle or empty text, or else a null
+        // pointer to the value.
         TypeRef::Optional(inner) => {
-            // A field's own form is its bit's, or the record's rule's, and an
-            // object's none is the null handle wherever it is.
-            let object = matches!(&**inner, TypeRef::Ref(id) if matches!(model.ty(id)?.kind, TypeKind::Object { .. }));
-            if object && place == Place::Field {
+            if place == Place::Field || holds_none(model, inner)? {
                 value(model, inner, place)
             } else {
-                Err(format!("no C form for an optional {inner:?} in a {} yet", place.what()))
+                Ok(CType::pointer(value(model, inner, Place::Field)?, false))
             }
         }
         _ => Err(format!("no C form for {ty:?} in a {}", place.what())),
     }
 }
 
+/// Whether a value of `ty` can hold none itself in C: text and JSON as
+/// empty text, and an object as the null handle.
+///
+/// # Errors
+///
+/// When `ty` names a type that the model lacks.
+pub(crate) fn holds_none(model: &Model<'_>, ty: &TypeRef) -> Result<bool, String> {
+    Ok(match ty {
+        TypeRef::String | TypeRef::Json => true,
+        TypeRef::Ref(id) => matches!(model.ty(id)?.kind, TypeKind::Object { .. }),
+        _ => false,
+    })
+}
+
 /// The word that names the buffer parameters of `function`'s returned text
 /// or JSON, `x` in `out_x`, `x_capacity` and `out_x_length`, if it returns
 /// either.
 pub(crate) fn returned_text(function: &Function) -> Option<&'static str> {
-    match function.result {
+    let value = match &function.result {
+        Some(TypeRef::Optional(inner)) => Some(&**inner),
+        result => result.as_ref(),
+    };
+    match value {
         Some(TypeRef::String) => Some("text"),
         Some(TypeRef::Json) => Some("json"),
         _ => None,
@@ -239,20 +270,57 @@ impl Place {
     }
 }
 
-/// The members of a record's struct, in ABI order.
+/// The members of a record's or options type's struct, in ABI order: its
+/// size if it is sized, its presence mask `fields` if it has one, and its
+/// fields.
 ///
 /// # Errors
 ///
-/// When a field has no C form.
-pub(crate) fn record_members(model: &Model<'_>, sized: bool, fields: &[Field]) -> Result<Vec<Member>, String> {
+/// When `def` is neither, or a field has no C form.
+pub(crate) fn record_members(model: &Model<'_>, def: &TypeDef) -> Result<Vec<Member>, String> {
+    let (TypeKind::Record { sized, fields } | TypeKind::Options { sized, fields }) = &def.kind else {
+        return Err(format!("`{}` is neither a record nor options", def.id));
+    };
     let mut members = Vec::new();
-    if sized {
+    if *sized {
         members.push(Member::new("size", size()));
+    }
+    if let Some(mask) = &def.c.fields {
+        members.push(Member::new("fields", CType::named(mask.clone())));
     }
     for field in fields {
         members.extend(field_members(model, field)?);
     }
     Ok(members)
+}
+
+/// A union's C form: the members of its data union, one for each variant
+/// with a payload, and of its struct: its size if it is sized, its kind,
+/// and its data if a variant has a payload.
+///
+/// # Errors
+///
+/// When `def` is no union, or a payload has no C form.
+pub(crate) fn union_members(model: &Model<'_>, def: &TypeDef) -> Result<(Vec<Member>, Vec<Member>), String> {
+    let TypeKind::Union { sized, variants, .. } = &def.kind else {
+        return Err(format!("`{}` is no union", def.id));
+    };
+    let mut data = Vec::new();
+    for variant in variants {
+        if let Some(payload) = &variant.payload {
+            data.push(Member::new(&variant.name, value(model, payload, Place::Field)?));
+        }
+    }
+    let mut members = Vec::new();
+    if *sized {
+        members.push(Member::new("size", size()));
+    }
+    let kind = def.c.kind.as_ref().ok_or_else(|| format!("`{}` has no C kind enum", def.id))?;
+    members.push(Member::new("kind", CType::named(kind.clone())));
+    if let Some(name) = &def.c.data {
+        members.push(Member::new("data", CType::named(name.clone())));
+    }
+    Ok((data, members))
 }
 
 /// The members that `field` is.
@@ -339,10 +407,34 @@ pub(crate) fn receiver(def: &TypeDef) -> Result<&str, String> {
     def.c.receiver.as_deref().ok_or_else(|| format!("`{}` has no C receiver", def.id))
 }
 
-/// The out parameter that a function writes a value to, whose type's
-/// receiver is `receiver`.
-pub(crate) fn out(receiver: &str) -> String {
-    format!("out_{receiver}")
+/// The out parameter that a function writes a value to, of word `word`.
+pub(crate) fn out(word: &str) -> String {
+    format!("out_{word}")
+}
+
+/// The word of the out parameter that `function` writes its result to: the
+/// model's `c_result`, or the receiver of the result's type.
+///
+/// # Errors
+///
+/// When the model names none.
+pub(crate) fn result_word<'a>(model: &Model<'a>, function: &'a Function) -> Result<&'a str, String> {
+    if let Some(word) = &function.c_result {
+        return Ok(word);
+    }
+    let value = match &function.result {
+        Some(TypeRef::Optional(inner)) => Some(&**inner),
+        result => result.as_ref(),
+    };
+    match value {
+        Some(TypeRef::Ref(id)) => receiver(model.ty(id)?),
+        _ => Err(format!("`{}` names no C out parameter for its result", function.id)),
+    }
+}
+
+/// Whether `function` returns its result itself in C.
+pub(crate) fn returns_directly(model: &Model<'_>, function: &Function) -> bool {
+    c::returns_directly(function, |id| model.ty(id).ok().map(|def| &def.kind))
 }
 
 /// The status that a C function returns for an error of `kind`.
@@ -382,12 +474,15 @@ pub(crate) fn queued_registrations<'a>(model: &Model<'_>, function: &'a Function
 }
 
 /// What a C function returns.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Returns {
     /// `mln_status`, with `out_diagnostic` last.
     Status,
     /// Nothing: a single-phase object's release.
     Void,
+    /// The function's scalar result, of an infallible free function of no
+    /// parameters.
+    Value(CType),
 }
 
 /// The C form of a function: what it returns and its parameters.
@@ -406,6 +501,11 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
     if function.consumes {
         return not_yet("a consuming receiver");
     }
+    if let Some(result) = &function.result
+        && returns_directly(model, function)
+    {
+        return Ok(Signature { returns: Returns::Value(value(model, result, Place::Field)?), params: Vec::new() });
+    }
     let mut params = Vec::new();
     if let Some(owner) = &function.owner
         && function.role != Role::Constructor
@@ -416,16 +516,19 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
     for param in &function.params {
         match (&param.ty, param.pass) {
             (_, Pass::Consumed) => return not_yet(&format!("the consumed `{}`", param.name)),
-            (TypeRef::Optional(_), _) => return not_yet(&format!("the optional `{}`", param.name)),
             (TypeRef::List(_) | TypeRef::Bytes, _) => {
                 params.extend(members(model, &param.name, &param.ty, param.c_count.as_deref())?);
             }
             _ => params.push(Member::new(&param.name, value(model, &param.ty, Place::Param)?)),
         }
     }
-    match &function.result {
+    let optional = matches!(function.result, Some(TypeRef::Optional(_)));
+    let result = match &function.result {
+        Some(TypeRef::Optional(inner)) => Some(&**inner),
+        result => result.as_ref(),
+    };
+    match result {
         None => {}
-        Some(TypeRef::Optional(_)) => return not_yet("an optional result"),
         Some(TypeRef::Completion(value)) => {
             if let Some(value) = value {
                 completion_value(model, value).map_err(|error| format!("`{}`: {error}", function.id))?;
@@ -438,17 +541,18 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
             params.push(Member::new(format!("{name}_capacity"), scalar(Prim::Usize)));
             params.push(Member::new(format!("out_{name}_length"), CType::pointer(scalar(Prim::Usize), true)));
         }
-        Some(TypeRef::Ref(id)) => {
-            let def = model.ty(id)?;
-            // The library would lend the memory of the record's text, bytes
+        Some(value @ (TypeRef::Prim(_) | TypeRef::Ref(_))) => {
+            // The library would lend the memory of the value's text, bytes
             // and lists to its caller, and the model doesn't say for how long.
-            if let TypeKind::Record { fields, .. } = &def.kind
-                && fields.iter().any(|field| holds_memory(&field.ty))
-            {
-                return not_yet(&format!("a returned `{id}` that holds text, bytes or lists"));
+            if lends_memory(model, value)? {
+                return not_yet("a returned value that holds text, bytes or lists");
             }
-            let ty = CType::named(def.c.name.clone());
-            params.push(Member::new(out(receiver(def)?), CType::pointer(ty, true)));
+            let word = result_word(model, function)?;
+            let ty = self::value(model, value, Place::Field)?;
+            params.push(Member::new(out(word), CType::pointer(ty, true)));
+            if optional && !holds_none(model, value)? {
+                params.push(Member::new(c::has(word), CType::pointer(scalar(Prim::Bool), true)));
+            }
         }
         Some(other) => return Err(format!("`{}`: no C form for a returned {other:?}", function.id)),
     }
@@ -486,6 +590,38 @@ fn holds_memory(ty: &TypeRef) -> bool {
         TypeRef::String | TypeRef::Json | TypeRef::Bytes | TypeRef::List(_) => true,
         TypeRef::Optional(inner) => holds_memory(inner),
         _ => false,
+    }
+}
+
+/// Whether a value of `ty` that the library writes for its caller would
+/// point to memory of its own, in itself or in a record or union it holds.
+fn lends_memory(model: &Model<'_>, ty: &TypeRef) -> Result<bool, String> {
+    if holds_memory(ty) {
+        return Ok(true);
+    }
+    let ty = match ty {
+        TypeRef::Optional(inner) => &**inner,
+        ty => ty,
+    };
+    let TypeRef::Ref(id) = ty else { return Ok(false) };
+    match &model.ty(id)?.kind {
+        TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } => {
+            for field in fields {
+                if lends_memory(model, &field.ty)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        TypeKind::Union { variants, .. } => {
+            for payload in variants.iter().filter_map(|variant| variant.payload.as_ref()) {
+                if lends_memory(model, payload)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        _ => Ok(false),
     }
 }
 
@@ -584,9 +720,16 @@ mod tests {
                 def("log_severity", TypeKind::Enum { repr: Repr::U32, values: Vec::new() }),
                 def(
                     "log_severities",
-                    TypeKind::Flags { of: "log_severity".to_owned(), offset: 0, constants: Vec::new() },
+                    TypeKind::Flags {
+                        of: Some("log_severity".to_owned()),
+                        offset: 0,
+                        repr: Repr::U32,
+                        bits: Vec::new(),
+                        constants: Vec::new(),
+                    },
                 ),
                 def("logical_size", TypeKind::Record { sized: true, fields: fields(&["width", "height"]) }),
+                def("lat_lng", TypeKind::Record { sized: false, fields: fields(&["latitude", "longitude"]) }),
                 def("style_expression", TypeKind::Object { phases: Phases::One }),
                 def(
                     "log_callback",
@@ -625,6 +768,7 @@ mod tests {
             params,
             result,
             fallible: true,
+            c_result: None,
             errors: Vec::new(),
             completion_errors: Vec::new(),
             platforms: None,
@@ -659,20 +803,24 @@ mod tests {
             assert_eq!(value(&model, &ty, place).map(|ty| ty.c()), Ok(expected.to_owned()), "{ty:?} {place:?}");
         }
         assert!(value(&model, &r("log_callback"), Place::Param).is_err());
-        // An optional object is its handle, which is null for none, and an
-        // optional parameter has no form yet.
+        // A field's none is its bit's or its value's, an object's or text's
+        // its value's, and another value's a null pointer to it.
         let optional = |ty| TypeRef::Optional(Box::new(ty));
-        assert_eq!(
-            value(&model, &optional(r("style_expression")), Place::Field).map(|ty| ty.c()),
-            Ok("mln_style_expression".into())
-        );
-        for (inner, place) in [
-            (r("style_expression"), Place::Param),
-            (TypeRef::String, Place::Param),
-            (TypeRef::Prim(Prim::F64), Place::Field),
-            (r("log_severity"), Place::Field),
-        ] {
-            assert!(value(&model, &optional(inner.clone()), place).is_err(), "{inner:?} {place:?}");
+        let cases = [
+            (optional(r("style_expression")), Place::Field, "mln_style_expression"),
+            (optional(r("style_expression")), Place::Param, "mln_style_expression"),
+            (optional(TypeRef::String), Place::Param, "mln_buffer_view"),
+            (optional(TypeRef::Prim(Prim::F64)), Place::Field, "double"),
+            (optional(TypeRef::Prim(Prim::F64)), Place::Param, "const double*"),
+            (optional(TypeRef::Prim(Prim::I64)), Place::CallbackParam, "const int64_t*"),
+            (optional(r("log_severity")), Place::Param, "const mln_log_severity*"),
+            (optional(r("logical_size")), Place::Param, "const mln_logical_size*"),
+            (optional(r("lat_lng")), Place::Param, "const mln_lat_lng*"),
+            (r("lat_lng"), Place::Param, "mln_lat_lng"),
+            (optional(TypeRef::ErrorKind), Place::Field, "mln_status"),
+        ];
+        for (ty, place, expected) in cases {
+            assert_eq!(value(&model, &ty, place).map(|ty| ty.c()), Ok(expected.to_owned()), "{ty:?} {place:?}");
         }
     }
 
@@ -744,7 +892,48 @@ mod tests {
                 vec!["const mln_completion* completion", "mln_diagnostic* out_diagnostic"],
             ),
         ];
-        for (function, returns, params) in cases {
+        let optional = |ty| Some(TypeRef::Optional(Box::new(ty)));
+        let more = [
+            (
+                function(None, "set", vec![param("name", TypeRef::Optional(Box::new(TypeRef::String)))], None),
+                Returns::Status,
+                vec!["mln_buffer_view name", "mln_diagnostic* out_diagnostic"],
+            ),
+            (
+                function(None, "get", Vec::new(), optional(TypeRef::String)),
+                Returns::Status,
+                vec![
+                    "char* out_text",
+                    "size_t text_capacity",
+                    "size_t* out_text_length",
+                    "mln_diagnostic* out_diagnostic",
+                ],
+            ),
+            (
+                Function {
+                    c_result: Some("zoom".to_owned()),
+                    ..function(Some("style_expression"), "get_zoom", Vec::new(), optional(TypeRef::Prim(Prim::F64)))
+                },
+                Returns::Status,
+                vec![
+                    "mln_style_expression expression",
+                    "double* out_zoom",
+                    "bool* out_has_zoom",
+                    "mln_diagnostic* out_diagnostic",
+                ],
+            ),
+            (
+                function(None, "get_center", Vec::new(), Some(TypeRef::Ref("lat_lng".to_owned()))),
+                Returns::Status,
+                vec!["mln_lat_lng* out_lng", "mln_diagnostic* out_diagnostic"],
+            ),
+            (
+                Function { fallible: false, ..function(None, "version", Vec::new(), Some(TypeRef::Prim(Prim::U32))) },
+                Returns::Value(scalar(Prim::U32)),
+                Vec::new(),
+            ),
+        ];
+        for (function, returns, params) in cases.into_iter().chain(more) {
             let signature = signature(&model, &function).unwrap();
             assert_eq!(signature.returns, returns, "{}", function.id);
             assert_eq!(declared(&signature), params, "{}", function.id);
@@ -760,8 +949,6 @@ mod tests {
                 }],
                 None,
             ),
-            function(None, "set", vec![param("name", TypeRef::Optional(Box::new(TypeRef::String)))], None),
-            function(None, "get", Vec::new(), Some(TypeRef::Optional(Box::new(TypeRef::String)))),
             function(None, "read", Vec::new(), Some(TypeRef::Completion(Some(Box::new(TypeRef::Json))))),
         ];
         for function in not_yet {
@@ -770,7 +957,7 @@ mod tests {
         }
         let release = single_phase_release(model.ty("style_expression").unwrap()).unwrap();
         assert_eq!(
-            (release.returns, declared(&release)),
+            (release.returns.clone(), declared(&release)),
             (Returns::Void, vec!["mln_style_expression expression".to_owned()])
         );
     }

@@ -1,0 +1,5 @@
+error: a bit of a `u32` is less than 32
+  --> tests/ui/fail/flags_bit_out_of_range.rs:11:34
+   |
+11 | #[ffi::flags(bits(TILE_BORDERS = 32))]
+   |                                  ^^
