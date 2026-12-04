@@ -16,8 +16,8 @@ use mln_ffi_model::schema::{
     Constant, Doc, ErrorDoc, Field, Function, Module, Param, Pass, Prim, TypeDef, TypeKind, TypeRef,
 };
 
-use super::lower::{self, CType, Member, Place, Returns, Signature};
-use super::{status, text};
+use super::text;
+use crate::emit::c_abi::{self, CType, Member, Place, Returns, Signature, status};
 use crate::emit::text::reflow;
 
 /// The column that lines end by.
@@ -36,10 +36,10 @@ pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<String, Strin
     for def in ordered_types(model, &module.name) {
         header.type_def(def)?;
     }
-    for item in lower::module_functions(model, &module.name) {
+    for item in c_abi::module_functions(model, &module.name) {
         match item {
-            lower::ModuleFunction::Function(function) => header.function(function)?,
-            lower::ModuleFunction::Release(owner) => header.single_phase_release(owner)?,
+            c_abi::ModuleFunction::Function(function) => header.function(function)?,
+            c_abi::ModuleFunction::Release(owner) => header.single_phase_release(owner)?,
         }
     }
     Ok(header.finish(&module.doc))
@@ -188,14 +188,14 @@ impl Header<'_> {
                 let _ = writeln!(self.body, "typedef uint32_t {name};\n");
             }
             TypeKind::Record { sized, fields } => {
-                let members = lower::record_members(self.model, *sized, fields)?;
+                let members = c_abi::record_members(self.model, *sized, fields)?;
                 self.doc(&def.doc, "");
                 self.structure(name, &members, fields)?;
             }
             TypeKind::Options { fields } => {
                 let bits: Vec<(&Field, u32)> =
                     fields.iter().filter_map(|field| field.bit.get().map(|bit| (field, bit))).collect();
-                let mut members = vec![Member { name: "size".to_owned(), ty: lower::size() }];
+                let mut members = vec![Member { name: "size".to_owned(), ty: c_abi::size() }];
                 if !bits.is_empty() {
                     let mut constants = Vec::new();
                     for (field, bit) in &bits {
@@ -214,7 +214,7 @@ impl Header<'_> {
                     members.push(Member { name: "fields".to_owned(), ty: CType::named(fields_type) });
                 }
                 for field in fields {
-                    members.extend(lower::field_members(self.model, field)?);
+                    members.extend(c_abi::field_members(self.model, field)?);
                 }
                 self.doc(&def.doc, "");
                 self.structure(name, &members, fields)?;
@@ -233,14 +233,14 @@ impl Header<'_> {
                 for variant in variants {
                     members.push(Member {
                         name: variant.name.clone(),
-                        ty: lower::value(self.model, &variant.payload, Place::Field)?,
+                        ty: c_abi::value(self.model, &variant.payload, Place::Field)?,
                     });
                 }
                 let summary = format!("The data of a {name}, which its kind selects.");
                 self.doc(&Doc { summary, ..Doc::default() }, "");
                 self.aggregate("union", data, &members, &[]);
                 let members = [
-                    Member { name: "size".to_owned(), ty: lower::size() },
+                    Member { name: "size".to_owned(), ty: c_abi::size() },
                     Member { name: "kind".to_owned(), ty: CType::named(kind) },
                     Member { name: "data".to_owned(), ty: CType::named(data) },
                 ];
@@ -248,7 +248,7 @@ impl Header<'_> {
                 self.aggregate("struct", name, &members, &[]);
             }
             TypeKind::Newtype { inner } => {
-                let inner = lower::value(self.model, inner, Place::Field)?;
+                let inner = c_abi::value(self.model, inner, Place::Field)?;
                 self.doc(&def.doc, "");
                 let _ = writeln!(self.body, "typedef {};\n", inner.declare(name));
             }
@@ -260,9 +260,9 @@ impl Header<'_> {
                     })
                     .into_iter()
                     .collect();
-                let params = lower::callback_params(self.model, params)?;
+                let params = c_abi::callback_params(self.model, params)?;
                 let returns = match returns {
-                    Some(returns) => lower::value(self.model, returns, Place::Field)?.c(),
+                    Some(returns) => c_abi::value(self.model, returns, Place::Field)?.c(),
                     None => "void".to_owned(),
                 };
                 self.doc_with(&def.doc, &[], &[], &lifetimes, "");
@@ -274,7 +274,7 @@ impl Header<'_> {
                 let TypeKind::Callback { synchronous, .. } = self.model.ty(callback)?.kind else {
                     return Err(format!("`{}` registers `{callback}`, which is no callback", def.id));
                 };
-                let members = lower::registration_members(self.model, callback, synchronous, fields)?;
+                let members = c_abi::registration_members(self.model, callback, synchronous, fields)?;
                 self.doc(&def.doc, "");
                 self.structure(name, &members, fields)?;
             }
@@ -283,13 +283,13 @@ impl Header<'_> {
     }
 
     fn function(&mut self, function: &Function) -> Result<(), String> {
-        let signature = lower::signature(self.model, function)?;
+        let signature = c_abi::signature(self.model, function)?;
         let mut lifetimes = Vec::new();
         if let Some((names, _)) = lent(&function.params) {
             lifetimes.push(format!("The library uses {names} only until the function returns."));
         }
-        if let Some(word) = lower::returned_text(function) {
-            lifetimes.push(lower::returned_text_lifetimes(word));
+        if let Some(word) = c_abi::returned_text(function) {
+            lifetimes.push(c_abi::returned_text_lifetimes(word));
         }
         self.doc_with(&function.doc, &function.errors, &function.completion_errors, &lifetimes, "");
         self.declare_function(&function.c, &signature);
@@ -300,7 +300,7 @@ impl Header<'_> {
         let summary = format!("Releases a {}.", owner.c.name);
         let release = c_name(owner.c.release.as_ref(), owner, "release")?;
         self.doc(&Doc { summary, ..Doc::default() }, "");
-        self.declare_function(release, &lower::single_phase_release(owner)?);
+        self.declare_function(release, &c_abi::single_phase_release(owner)?);
         Ok(())
     }
 
@@ -353,7 +353,7 @@ impl Header<'_> {
     fn structure(&mut self, name: &str, members: &[Member], fields: &[Field]) -> Result<(), String> {
         let mut docs = Vec::new();
         for field in fields {
-            let count = lower::field_members(self.model, field)?.len();
+            let count = c_abi::field_members(self.model, field)?.len();
             docs.push(Some(&field.doc));
             docs.extend(core::iter::repeat_n(None, count - 1));
         }

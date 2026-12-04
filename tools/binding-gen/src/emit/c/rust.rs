@@ -65,8 +65,8 @@ use mln_ffi_model::schema::{
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
-use super::lower::{self, CType, ModuleFunction};
-use super::{names, receiver, text};
+use super::text;
+use crate::emit::c_abi::{self, CType, ModuleFunction, out, receiver};
 use crate::emit::text::{reflow, words};
 
 /// The first line of every generated file.
@@ -98,7 +98,7 @@ pub(crate) fn mod_rs(modules: &[&str]) -> String {
 /// When an item has no C form, or a form that the emitter doesn't generate
 /// yet.
 pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<Option<String>, String> {
-    let functions = lower::module_functions(model, &module.name);
+    let functions = c_abi::module_functions(model, &module.name);
     let unions: Vec<&str> = model
         .api
         .types
@@ -408,7 +408,7 @@ impl Generator<'_> {
     }
 
     fn export(&mut self, function: &Function) -> Result<TokenStream, String> {
-        let signature = lower::signature(self.model, function)?;
+        let signature = c_abi::signature(self.model, function)?;
         let mut params = Vec::new();
         for member in &signature.params {
             let ident = format_ident!("{}", member.name);
@@ -549,7 +549,7 @@ impl Generator<'_> {
     fn export_fn(
         &mut self,
         function: &Function,
-        signature: &lower::Signature,
+        signature: &c_abi::Signature,
         params: &[TokenStream],
         body: &[TokenStream],
     ) -> TokenStream {
@@ -658,7 +658,7 @@ impl Generator<'_> {
         match result {
             TypeRef::Ref(id) => {
                 let def = self.model.ty(id)?;
-                let out = format_ident!("{}", names::out(receiver(def)?));
+                let out = format_ident!("{}", out(receiver(def)?));
                 let out_name = out.to_string();
                 match &def.kind {
                     TypeKind::Object { .. } => {
@@ -1284,7 +1284,7 @@ impl Generator<'_> {
     /// The release of single-phase object `owner`, which retires its handle.
     fn release(&mut self, def: &TypeDef) -> Result<TokenStream, String> {
         let ty = self.api(&def.rust);
-        let signature = lower::single_phase_release(def)?;
+        let signature = c_abi::single_phase_release(def)?;
         let mut params = Vec::new();
         for member in &signature.params {
             let ident = format_ident!("{}", member.name);
@@ -1385,7 +1385,7 @@ impl Generator<'_> {
         let ident = callback_struct(def);
         let trait_path = self.api(&def.rust);
         let method = format_ident!("{method}");
-        let c_params = lower::callback_params(self.model, params)?;
+        let c_params = c_abi::callback_params(self.model, params)?;
         let fn_params: Vec<TokenStream> = c_params.iter().map(|param| self.ctype(&param.ty)).collect();
         let registration_type = self.krate("callback", "Registration");
         let mut rust_params = Vec::new();
@@ -1464,7 +1464,7 @@ impl Generator<'_> {
         let name = format_ident!("{}", param.name);
         match &param.ty {
             TypeRef::Prim(prim) => {
-                let ty = lower::scalar(*prim).rust();
+                let ty = c_abi::scalar(*prim).rust();
                 Ok((ty, None, quote!(#name)))
             }
             TypeRef::String => {

@@ -1,4 +1,12 @@
-//! The model's types as C types, and functions as C parameter lists.
+//! The C ABI as the model's C projection lays it out: the model's types as
+//! C types, and functions as C parameter lists.
+//!
+//! It is the contract of every binding that calls the C library directly.
+//! The C emitter declares the headers and their exports by it, and an
+//! emitter of a direct C consumer, such as Zig's, lowers each call through
+//! it rather than restating the layout, so that its calls match what the
+//! headers declare. A form that this lowering has no rule for yet is an
+//! error, which such an emitter reports and leaves the item out for.
 //!
 //! | Model | C |
 //! |---|---|
@@ -23,15 +31,24 @@
 //! Every function returns `mln_status` and takes `mln_diagnostic*
 //! out_diagnostic` last, but the release that a single-phase object gains,
 //! which returns nothing.
+//!
+//! Some members have fixed names, which every consumer may name too: a
+//! sized struct's `size`; a union's `kind` and `data`; a registration's
+//! [`REGISTRATION_CALLBACK`], `user_data`, `release_user_data` and `queue`;
+//! an options type's presence mask `fields`; and the out parameter
+//! `out_<receiver>`.
+//!
+//! Every handle can be stale and every delivery queue released, so any C
+//! function that takes either can fail with `MLN_STATUS_INVALID_STATE`, even
+//! where the model's function can't fail ([`queued_registrations`]).
 
 use mln_ffi_model::index::Index as Model;
 use mln_ffi_model::schema::{
-    Field, Function, IdWidth, Param, Pass, Phases, Prim, REGISTRATION_CALLBACK, Role, TypeDef, TypeKind, TypeRef,
+    ErrorKind, Field, Function, IdWidth, Param, Pass, Phases, Prim, REGISTRATION_CALLBACK, Role, TypeDef, TypeKind,
+    TypeRef,
 };
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-
-use super::{names, receiver};
 
 /// A C type, as a header spells it and as bindgen names it in Rust.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -175,7 +192,7 @@ pub(crate) fn value(model: &Model<'_>, ty: &TypeRef, place: Place) -> Result<CTy
                     _,
                 )
                 | (TypeKind::Record { .. } | TypeKind::Union { .. }, Place::Field | Place::CallbackParam) => Ok(name()),
-                _ => Err(format!("the C emitter has no form for a `{id}` in a {}", place.what())),
+                _ => Err(format!("no C form for a `{id}` in a {}", place.what())),
             }
         }
         TypeRef::Optional(inner) => {
@@ -185,10 +202,10 @@ pub(crate) fn value(model: &Model<'_>, ty: &TypeRef, place: Place) -> Result<CTy
             if object && place == Place::Field {
                 value(model, inner, place)
             } else {
-                Err(format!("the C emitter generates no form for an optional {inner:?} in a {} yet", place.what()))
+                Err(format!("no C form for an optional {inner:?} in a {} yet", place.what()))
             }
         }
-        _ => Err(format!("the C emitter has no form for {ty:?} in a {}", place.what())),
+        _ => Err(format!("no C form for {ty:?} in a {}", place.what())),
     }
 }
 
@@ -312,6 +329,58 @@ pub(crate) fn callback_params(model: &Model<'_>, params: &[Param]) -> Result<Vec
     Ok(members)
 }
 
+/// The word that names a value of `def` in C: an object's receiver, and the
+/// parameter of a struct.
+///
+/// # Errors
+///
+/// When the model gives `def` no C receiver.
+pub(crate) fn receiver(def: &TypeDef) -> Result<&str, String> {
+    def.c.receiver.as_deref().ok_or_else(|| format!("`{}` has no C receiver", def.id))
+}
+
+/// The out parameter that a function writes a value to, whose type's
+/// receiver is `receiver`.
+pub(crate) fn out(receiver: &str) -> String {
+    format!("out_{receiver}")
+}
+
+/// The status that a C function returns for an error of `kind`.
+pub(crate) fn status(kind: ErrorKind) -> &'static str {
+    match kind {
+        ErrorKind::InvalidArgument => "MLN_STATUS_INVALID_ARGUMENT",
+        ErrorKind::InvalidState => "MLN_STATUS_INVALID_STATE",
+        ErrorKind::Unsupported => "MLN_STATUS_UNSUPPORTED",
+        ErrorKind::Failed => "MLN_STATUS_NATIVE_ERROR",
+        ErrorKind::Cancelled => "MLN_STATUS_CANCELLED",
+        ErrorKind::Busy => "MLN_STATUS_BUSY",
+        ErrorKind::TargetLost => "MLN_STATUS_TARGET_LOST",
+        ErrorKind::NotFound => "MLN_STATUS_NOT_FOUND",
+        ErrorKind::AlreadyExists => "MLN_STATUS_ALREADY_EXISTS",
+    }
+}
+
+/// The parameters of `function` that register a callback through a
+/// delivery queue, which the C function rejects with
+/// `MLN_STATUS_INVALID_STATE` once that queue is released: a function that
+/// takes one can fail in C whatever the model says.
+///
+/// # Errors
+///
+/// When a registration names no callback of the model.
+pub(crate) fn queued_registrations<'a>(model: &Model<'_>, function: &'a Function) -> Result<Vec<&'a Param>, String> {
+    let mut queued = Vec::new();
+    for param in &function.params {
+        if let TypeRef::Ref(id) = &param.ty
+            && let TypeKind::Registration { callback, .. } = &model.ty(id)?.kind
+            && matches!(model.ty(callback)?.kind, TypeKind::Callback { synchronous: false, .. })
+        {
+            queued.push(param);
+        }
+    }
+    Ok(queued)
+}
+
 /// What a C function returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Returns {
@@ -333,7 +402,7 @@ pub(crate) struct Signature {
 ///
 /// When a parameter or the result has no C form.
 pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signature, String> {
-    let not_yet = |what: &str| Err(format!("`{}`: the C emitter generates no C form for {what} yet", function.id));
+    let not_yet = |what: &str| Err(format!("`{}`: no C form for {what} yet", function.id));
     if function.consumes {
         return not_yet("a consuming receiver");
     }
@@ -369,13 +438,29 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
         }
         Some(TypeRef::Ref(id)) => {
             let def = model.ty(id)?;
+            // The library would lend the memory of the record's text, bytes
+            // and lists to its caller, and the model doesn't say for how long.
+            if let TypeKind::Record { fields, .. } = &def.kind
+                && fields.iter().any(|field| holds_memory(&field.ty))
+            {
+                return not_yet(&format!("a returned `{id}` that holds text, bytes or lists"));
+            }
             let ty = CType::named(def.c.name.clone());
-            params.push(Member::new(names::out(receiver(def)?), CType::pointer(ty, true)));
+            params.push(Member::new(out(receiver(def)?), CType::pointer(ty, true)));
         }
-        Some(other) => return Err(format!("`{}`: the C emitter has no form for a returned {other:?}", function.id)),
+        Some(other) => return Err(format!("`{}`: no C form for a returned {other:?}", function.id)),
     }
     params.push(Member::new("out_diagnostic", CType::pointer(CType::named("mln_diagnostic"), true)));
     Ok(Signature { returns: Returns::Status, params })
+}
+
+/// Whether a value of `ty` points to memory of its own.
+fn holds_memory(ty: &TypeRef) -> bool {
+    match ty {
+        TypeRef::String | TypeRef::Json | TypeRef::Bytes | TypeRef::List(_) => true,
+        TypeRef::Optional(inner) => holds_memory(inner),
+        _ => false,
+    }
 }
 
 /// A function of a module's C API.

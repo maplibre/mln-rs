@@ -5,10 +5,10 @@
 //! that translate-c reads, and `@import("support")` is bindings/zig's
 //! handwritten runtime of errors, diagnostics, delivery queues, completions
 //! and callbacks' user data. Every C name comes from the model's C
-//! projection, and every C form from the C emitter's lowering
-//! (`super::c::lower`), so that the binding calls each function as the
-//! headers declare it. A function or type that the C emitter gives no form
-//! yet is left out, and `api.txt` lists it with the reason.
+//! projection, and every C form from the shared C ABI (`super::c_abi`), so
+//! that the binding calls each function as the headers declare it. A
+//! function or type that has no C form yet is left out, and `api.txt` lists
+//! it with the reason.
 //!
 //! | Model | Zig |
 //! |---|---|
@@ -41,7 +41,7 @@ use mln_ffi_model::schema::{
 };
 
 use self::docs::Extra;
-use super::c::lower::{self, CType, ModuleFunction, Place};
+use super::c_abi::{self, CType, ModuleFunction, Place};
 use super::text::{join_and, words};
 use crate::Output;
 
@@ -441,7 +441,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let name = names::ty(&def.id);
         let c_type = format!("c.{}", def.c.name);
         // The C form, which fails for what C has no form for yet.
-        lower::record_members(self.model, false, fields)?;
+        c_abi::record_members(self.model, false, fields)?;
         let mut source = self.doc(&def.doc, &def.c.name, 0);
         let mut dump = vec![format!("pub const {name} = struct {{")];
         let _ = writeln!(source, "pub const {name} = struct {{");
@@ -582,7 +582,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 Ok((format!("@ptrCast({value}.ptr)"), format!("{value}.len"), String::new()))
             }
             TypeRef::List(item) => {
-                let c_item = ctype(&lower::value(self.model, item, Place::Field)?);
+                let c_item = ctype(&c_abi::value(self.model, item, Place::Field)?);
                 let converted = self.to_c(item, "item")?;
                 let statements = format!(
                     "        const {local} = try arena.alloc({c_item}, {value}.len);\n        for ({value}, {local}) \
@@ -732,7 +732,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let mut dump = vec![format!("pub const {name} = union({name}.Kind) {{")];
         let _ = writeln!(source, "pub const {name} = union({name}.Kind) {{");
         for variant in variants {
-            lower::value(self.model, &variant.payload, Place::Field)?;
+            c_abi::value(self.model, &variant.payload, Place::Field)?;
             let extra = Extra { platforms: variant.platforms.as_deref(), ..Extra::default() };
             source.push_str(&docs::comment(self.model, &variant.doc, &extra, 4));
             let ident = names::ident(&variant.name);
@@ -788,9 +788,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
         synchronous: bool,
     ) -> Result<Item, String> {
         let name = names::ty(&def.id);
-        let c_params = lower::callback_params(self.model, params)?;
+        let c_params = c_abi::callback_params(self.model, params)?;
         let c_returns = match returns {
-            Some(ty) => ctype(&lower::value(self.model, ty, Place::Field)?),
+            Some(ty) => ctype(&c_abi::value(self.model, ty, Place::Field)?),
             None => "void".to_owned(),
         };
         let returns_zig = match returns {
@@ -888,7 +888,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
         if let Some(reason) = self.skipped_types.get(callback) {
             return Err(format!("`{callback}` is left out: {reason}"));
         }
-        lower::registration_members(self.model, callback, synchronous, fields)?;
+        c_abi::registration_members(self.model, callback, synchronous, fields)?;
         let callback_type = names::ty(callback);
         let field = names::ident(REGISTRATION_CALLBACK);
         let mut source = self.doc(&def.doc, &def.c.name, 0);
@@ -948,7 +948,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
             def.c.name
         );
         dump.push(format!("    handle: c.{},", def.c.name));
-        for entry in lower::module_functions(self.model, &def.module) {
+        for entry in c_abi::module_functions(self.model, &def.module) {
             let item = match entry {
                 ModuleFunction::Function(function) if function.owner.as_deref() == Some(def.id.as_str()) => {
                     // A method that the binding leaves out leaves its object
@@ -1000,7 +1000,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
 
     /// The wrapper of `function`, at `indent` spaces.
     fn function(&self, function: &Function, indent: usize) -> Result<Item, String> {
-        let signature = lower::signature(self.model, function)?;
+        let signature = c_abi::signature(self.model, function)?;
         let pad = " ".repeat(indent);
         let body_pad = " ".repeat(indent + 4);
         let mut params = Vec::new();
@@ -1008,18 +1008,8 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let mut args = Vec::new();
         let mut arena = false;
         let mut allocates = false;
-        // A queued registration's queue can be released, which the C API
-        // rejects, so a function that takes one can fail whatever the model
-        // says.
-        let mut queued = Vec::new();
-        for param in &function.params {
-            if let TypeRef::Ref(id) = &param.ty
-                && let TypeKind::Registration { callback, .. } = &self.model.ty(id)?.kind
-                && matches!(self.model.ty(callback)?.kind, TypeKind::Callback { synchronous: false, .. })
-            {
-                queued.push(param.name.as_str());
-            }
-        }
+        let queued: Vec<&str> =
+            c_abi::queued_registrations(self.model, function)?.iter().map(|param| param.name.as_str()).collect();
         let fallible = function.fallible || !queued.is_empty();
         if let Some(owner) = &function.owner
             && function.role != Role::Constructor
@@ -1039,7 +1029,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
                         && converts.is_empty()
                     {
                         // A tuple's field has no result type to cast to.
-                        let c_item = ctype(&lower::value(self.model, item, Place::Field)?);
+                        let c_item = ctype(&c_abi::value(self.model, item, Place::Field)?);
                         pointer = format!("@as([*c]const {c_item}, {pointer})");
                     }
                     if !converts.is_empty() {
@@ -1117,12 +1107,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
                         statements.push(format!("var out: {c_type} = 0;"));
                         ending = Some("return .{ .handle = out };".to_owned());
                     }
-                    TypeKind::Record { sized, fields } => {
-                        if fields.iter().any(|field| holds_memory(&field.ty)) {
-                            return Err(format!(
-                                "the model doesn't say how long the text, bytes or lists of a returned `{id}` live"
-                            ));
-                        }
+                    TypeKind::Record { sized, .. } => {
                         statements.push(format!("var out = std.mem.zeroes({c_type});"));
                         if *sized {
                             statements.push(format!("out.size = @sizeOf({c_type});"));
@@ -1205,15 +1190,6 @@ impl<'m, 'a> Emitter<'m, 'a> {
         }
         let _ = writeln!(source, "{pad}}}");
         Ok(Item { source, dump: vec![format!("{pad}{header};")] })
-    }
-}
-
-/// Whether a value of `ty` points at memory: text, bytes or a list.
-fn holds_memory(ty: &TypeRef) -> bool {
-    match ty {
-        TypeRef::String | TypeRef::Json | TypeRef::Bytes | TypeRef::List(_) => true,
-        TypeRef::Optional(inner) => holds_memory(inner),
-        _ => false,
     }
 }
 

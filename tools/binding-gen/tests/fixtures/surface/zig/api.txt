@@ -86,7 +86,7 @@ pub const runtime = struct {
 };
 
 // Left out: the model's items that this binding has no form for yet, and why.
-// runtime.get_cache_size: `runtime.get_cache_size`: the C emitter generates no C form for a completion with a value yet
-// runtime.get_info: the model doesn't say how long the text, bytes or lists of a returned `runtime_info` live
-// runtime.merge_into: `runtime.merge_into`: the C emitter generates no C form for a consuming receiver yet
-// runtime.read_info: `runtime.read_info`: the C emitter generates no C form for a completion with a value yet
+// runtime.get_cache_size: `runtime.get_cache_size`: no C form for a completion with a value yet
+// runtime.get_info: `runtime.get_info`: no C form for a returned `runtime_info` that holds text, bytes or lists yet
+// runtime.merge_into: `runtime.merge_into`: no C form for a consuming receiver yet
+// runtime.read_info: `runtime.read_info`: no C form for a completion with a value yet

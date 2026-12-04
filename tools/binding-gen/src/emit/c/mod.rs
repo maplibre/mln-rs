@@ -4,9 +4,9 @@
 //! Every C name comes from the model's C projection (`mln_ffi_model::c`):
 //! the emitter derives none.
 //!
-//! - `names`: the names that the emitter makes of the model's C names.
-//! - `lower`: the model's types as C types, and functions as C parameter
-//!   lists.
+//! Every C form comes from `super::c_abi`, which the bindings that call the
+//! C library directly share.
+//!
 //! - `header`: a module's header.
 //! - `rust`: a module's exports, which decode their C arguments, call the
 //!   binding surface and encode its results, over ffi/c's handwritten
@@ -16,14 +16,12 @@
 //! surface.
 
 pub(crate) mod header;
-pub(crate) mod lower;
-pub(crate) mod names;
 pub(crate) mod rust;
 
 use std::path::PathBuf;
 
 use mln_ffi_model::index::{Index, Segment, Target};
-use mln_ffi_model::schema::{Api, ErrorKind, TypeDef};
+use mln_ffi_model::schema::Api;
 
 use crate::Output;
 
@@ -95,25 +93,4 @@ pub(crate) fn text(model: &Index<'_>, text: &str) -> String {
         }
     }
     out
-}
-
-/// The word that names a value of `def` in C: an object's receiver, and the
-/// parameter of a struct.
-pub(crate) fn receiver(def: &TypeDef) -> Result<&str, String> {
-    def.c.receiver.as_deref().ok_or_else(|| format!("`{}` has no C receiver", def.id))
-}
-
-/// The status that a C function returns for an error of `kind`.
-pub(crate) fn status(kind: ErrorKind) -> &'static str {
-    match kind {
-        ErrorKind::InvalidArgument => "MLN_STATUS_INVALID_ARGUMENT",
-        ErrorKind::InvalidState => "MLN_STATUS_INVALID_STATE",
-        ErrorKind::Unsupported => "MLN_STATUS_UNSUPPORTED",
-        ErrorKind::Failed => "MLN_STATUS_NATIVE_ERROR",
-        ErrorKind::Cancelled => "MLN_STATUS_CANCELLED",
-        ErrorKind::Busy => "MLN_STATUS_BUSY",
-        ErrorKind::TargetLost => "MLN_STATUS_TARGET_LOST",
-        ErrorKind::NotFound => "MLN_STATUS_NOT_FOUND",
-        ErrorKind::AlreadyExists => "MLN_STATUS_ALREADY_EXISTS",
-    }
 }
