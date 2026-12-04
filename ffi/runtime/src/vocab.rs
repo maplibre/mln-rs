@@ -16,7 +16,7 @@ use core::num::NonZeroU32;
 use core::ptr::NonNull;
 
 pub use mln_runtime::Completion;
-use mln_style::error::Error;
+pub use mln_style::error::Error;
 
 /// A type that the binding surface can carry across languages.
 pub trait FfiType: sealed::Sealed {

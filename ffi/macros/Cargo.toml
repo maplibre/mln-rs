@@ -23,5 +23,8 @@ proc-macro2 = "1.0.107"
 quote = "1.0.47"
 syn = { version = "2.0.119", features = ["full", "visit-mut"] }
 
+[dev-dependencies]
+trybuild.workspace = true
+
 [lints]
 workspace = true

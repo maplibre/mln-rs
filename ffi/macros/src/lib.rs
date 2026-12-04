@@ -426,10 +426,10 @@ fn flags_api(ident: &syn::Ident, args: &FlagsArgs) -> TokenStream2 {
             ///
             /// Fails with `ErrorKind::InvalidArgument`, whose message names the
             /// bits `name`, when a bit names no value.
-            pub fn from_bits(bits: u32, name: &str) -> Result<Self, ::mln_style::error::Error> {
+            pub fn from_bits(bits: u32, name: &str) -> Result<Self, crate::vocab::Error> {
                 let unknown = bits & !Self::known_bits();
                 if unknown != 0 {
-                    return Err(::mln_style::error::Error::invalid_argument(format!(
+                    return Err(crate::vocab::Error::invalid_argument(format!(
                         "{name} has unknown bits {unknown:#x}"
                     )));
                 }

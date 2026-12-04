@@ -1,0 +1,5 @@
+error: an optional primitive has no none of its own: use an options struct instead of an `Option` parameter
+  --> tests/ui/fail/optional_primitive_parameter.rs:12:23
+   |
+12 | pub fn set_zoom(zoom: Option<u32>) {}
+   |                       ^^^^^^^^^^^

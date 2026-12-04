@@ -194,6 +194,8 @@ opening-hours = { version = "2.1.6", default-features = false }
 approx = { version = "0.5.1" }
 # The property tests that decode malformed tiles (mln_engine).
 proptest = { version = "1.12.0" }
+# The compile errors of ffi/macros' attribute macros, as UI tests.
+trybuild = { version = "1.0.126" }
 # The windows of window targets (mln_gfx::Window), as winit and others hand them out.
 # `alloc`: an `Arc` of a window is one too.
 raw-window-handle = { version = "0.6.2", features = ["alloc"] }
