@@ -2545,10 +2545,10 @@ pub type mln_gesture_metric_fields = u32;
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_metrics {
     pub fields: mln_gesture_metric_fields,
-    /** How far a touch gesture may move before a drag, tap-drag, or two-finger
- transform starts. Not negative.*/
+    /** How far a touch or pen gesture may move before a drag, tap-drag, or
+ two-finger transform starts. Not negative.*/
     pub touch_slop: f64,
-    /// How far a mouse or pen press may move before a drag starts. Not negative.
+    /// How far a mouse press may move before a drag starts. Not negative.
     pub pointer_slop: f64,
     /** Maximum distance between taps of a double tap or travel of a two-finger
  tap.*/

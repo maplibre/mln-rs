@@ -475,13 +475,12 @@ typedef uint32_t mln_gesture_metric_fields;
 typedef struct mln_gesture_metrics {
   mln_gesture_metric_fields fields;
   /**
-   * How far a touch gesture may move before a drag, tap-drag, or two-finger
-   * transform starts. Not negative.
+   * How far a touch or pen gesture may move before a drag, tap-drag, or
+   * two-finger transform starts. Not negative.
    */
   double touch_slop
     MLN_BINDING("mask=fields;bit=MLN_GESTURE_METRIC_TOUCH_SLOP");
-  /** How far a mouse or pen press may move before a drag starts. Not negative.
-   */
+  /** How far a mouse press may move before a drag starts. Not negative. */
   double pointer_slop
     MLN_BINDING("mask=fields;bit=MLN_GESTURE_METRIC_POINTER_SLOP");
   /** Maximum distance between taps of a double tap or travel of a two-finger
