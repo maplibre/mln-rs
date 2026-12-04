@@ -6,34 +6,43 @@ use std::collections::BTreeMap;
 use proc_macro2::TokenStream;
 use syn::{Attribute, Expr, ExprLit, Item, ItemEnum, ItemStruct, Lit};
 
-use super::attrs::{self, FlagsArgs, Key, RecordArgs, RemoteArgs};
+use super::attrs::{self, FlagsArgs, Key, ObjectArgs, OptionsArgs, RecordArgs, RemoteArgs};
 use super::docs::{self, Allowed};
 use super::types::{self, TypeCx};
 use super::{Context, Errors, ItemKind, Lowered, forbid_cfg, no_args, no_generics, require_pub};
+use crate::c::Overrides;
 use crate::naming::snake;
 use crate::schema::{Bit, Doc, EnumValue, Field, FlagConstant, Phases, Repr, TypeDef, TypeKind, TypeRef, Variant};
 
 pub(super) fn object(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
-    no_args(ItemKind::Object, args, errors);
+    let args = ObjectArgs::parse(args).map_err(|error| errors.push(error)).unwrap_or_default();
     let item = expect_struct(item, ItemKind::Object, errors)?;
     let doc = type_doc(&item.attrs, &item.ident, errors);
-    Some(one(cx.type_def(&item.ident, doc, TypeKind::Object { phases: Phases::One })))
+    let mut lowered = one(cx.type_def(&item.ident, doc, TypeKind::Object { phases: Phases::One }));
+    if let Some(receiver) = args.c_receiver {
+        lowered.overrides.receivers.insert(lowered.types[0].id.clone(), receiver);
+    }
+    Some(lowered)
 }
 
 pub(super) fn record(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
     let args = RecordArgs::parse(args).map_err(|error| errors.push(error)).unwrap_or_default();
     let item = expect_struct(item, ItemKind::Record, errors)?;
     let doc = type_doc(&item.attrs, &item.ident, errors);
-    let fields = fields(item, FieldsOf::Record, errors);
-    Some(one(cx.type_def(&item.ident, doc, TypeKind::Record { sized: args.sized, fields })))
+    let (fields, counts) = fields(item, FieldsOf::Record, errors);
+    Some(counted(cx.type_def(&item.ident, doc, TypeKind::Record { sized: args.sized, fields }), counts))
 }
 
 pub(super) fn options(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
-    no_args(ItemKind::Options, args, errors);
+    let args = OptionsArgs::parse(args).map_err(|error| errors.push(error)).unwrap_or_default();
     let item = expect_struct(item, ItemKind::Options, errors)?;
     let doc = type_doc(&item.attrs, &item.ident, errors);
-    let fields = fields(item, FieldsOf::Options, errors);
-    Some(one(cx.type_def(&item.ident, doc, TypeKind::Options { fields })))
+    let (fields, counts) = fields(item, FieldsOf::Options, errors);
+    let mut lowered = counted(cx.type_def(&item.ident, doc, TypeKind::Options { fields }), counts);
+    if let Some(mask) = args.c_mask {
+        lowered.overrides.masks.insert(lowered.types[0].id.clone(), mask);
+    }
+    Some(lowered)
 }
 
 pub(super) fn enumeration(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
@@ -71,7 +80,7 @@ pub(super) fn flags(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &m
             errors.at(&constant.name, "a constant names at least one value");
         }
         let values = constant.values.iter().map(|value| snake(&value.to_string())).collect();
-        constants.push(FlagConstant { name, values, doc: constant.doc(errors) });
+        constants.push(FlagConstant { name, values, c: String::new(), doc: constant.doc(errors) });
     }
     let kind = TypeKind::Flags { of: snake(&args.of.to_string()), offset: args.offset, constants };
     Some(one(cx.type_def(&item.ident, doc, kind)))
@@ -104,6 +113,7 @@ pub(super) fn union(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &m
             variants.push(Variant {
                 name: snake(&variant.ident.to_string()),
                 value,
+                c: String::new(),
                 payload,
                 platforms: helpers.platforms,
                 doc: docs::member(&variant.attrs, &variant.ident, errors),
@@ -132,6 +142,7 @@ pub(super) fn newtype(cx: &Context<'_>, args: TokenStream, item: &Item, errors: 
 
 pub(super) fn remote(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
     let args = RemoteArgs::parse(args).map_err(|error| errors.push(error)).ok();
+    let mut counts = Vec::new();
     let mut def = match item {
         Item::Enum(item) => enum_def(cx, item, errors),
         Item::Struct(item) => {
@@ -140,7 +151,8 @@ pub(super) fn remote(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &
                 errors.at(&item.fields, "a remote struct mirrors its type's named fields");
             }
             let doc = type_doc(&item.attrs, &item.ident, errors);
-            let fields = fields(item, FieldsOf::Mirror, errors);
+            let fields;
+            (fields, counts) = self::fields(item, FieldsOf::Mirror, errors);
             cx.type_def(&item.ident, doc, TypeKind::Record { sized: false, fields })
         }
         _ => {
@@ -151,7 +163,7 @@ pub(super) fn remote(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &
     let path = args?.path;
     let segments: Vec<_> = path.segments.iter().map(|segment| segment.ident.to_string()).collect();
     def.remote = Some(segments.join("::"));
-    Some(one(def))
+    Some(counted(def, counts))
 }
 
 /// An enumeration, from a local enum or a remote mirror.
@@ -168,7 +180,7 @@ fn enum_def(cx: &Context<'_>, item: &ItemEnum, errors: &mut Errors) -> TypeDef {
         }
         if let Some(value) = values.discriminant(variant, errors) {
             let doc = docs::member(&variant.attrs, &variant.ident, errors);
-            list.push(EnumValue { name: snake(&variant.ident.to_string()), value, doc });
+            list.push(EnumValue { name: snake(&variant.ident.to_string()), value, c: String::new(), doc });
         }
     }
     cx.type_def(&item.ident, doc, TypeKind::Enum { repr: Repr::U32, values: list })
@@ -202,29 +214,34 @@ pub(super) enum FieldsOf {
     Mirror,
 }
 
-/// The fields of a struct, but a registration's callback field.
-pub(super) fn fields(item: &ItemStruct, of: FieldsOf, errors: &mut Errors) -> Vec<Field> {
+/// The fields of a struct, but a registration's callback field, and the C
+/// counts that its list fields give, by field.
+pub(super) fn fields(item: &ItemStruct, of: FieldsOf, errors: &mut Errors) -> (Vec<Field>, Vec<(String, String)>) {
     let syn::Fields::Named(named) = &item.fields else {
         if of != FieldsOf::Mirror {
             errors.at(&item.fields, "a struct of the binding surface has named fields");
         }
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let mut bits: BTreeMap<u32, String> = BTreeMap::new();
     let mut fields = Vec::new();
+    let mut counts = Vec::new();
     for field in &named.named {
         let Some(ident) = &field.ident else { continue };
         forbid_cfg(&field.attrs, errors);
         if of != FieldsOf::Mirror {
             require_pub(&field.vis, ident, "a field", errors);
         }
-        let allowed: &[Key] = if of == FieldsOf::Options { &[Key::Bit] } else { &[] };
+        let allowed: &[Key] = if of == FieldsOf::Options { &[Key::Bit, Key::CCount] } else { &[Key::CCount] };
         let helpers = attrs::helpers(&field.attrs, allowed, "this field", errors);
         if of == FieldsOf::Registration && types::callback_box(&field.ty).is_some() {
             continue;
         }
         let doc = docs::member(&field.attrs, ident, errors);
         let Some(ty) = types::lower(&field.ty, TypeCx::default(), errors) else { continue };
+        if let Some(count) = count(&ty, helpers.c_count, errors) {
+            counts.push((ident.to_string(), count));
+        }
         let bit = match of {
             FieldsOf::Options => options_bit(&ty, helpers.bit, &field.ty, errors),
             FieldsOf::Record | FieldsOf::Registration | FieldsOf::Mirror => {
@@ -244,9 +261,25 @@ pub(super) fn fields(item: &ItemStruct, of: FieldsOf, errors: &mut Errors) -> Ve
         {
             errors.push(syn::Error::new(span, format!("{other} has bit {bit} already")));
         }
-        fields.push(Field { name: ident.to_string(), ty, bit, doc });
+        fields.push(Field { name: ident.to_string(), ty, bit, c: None, doc });
     }
-    fields
+    (fields, counts)
+}
+
+/// The C count that a field or parameter of type `ty` gives, which only a
+/// list may.
+pub(super) fn count(ty: &TypeRef, count: Option<(String, proc_macro2::Span)>, errors: &mut Errors) -> Option<String> {
+    let (count, span) = count?;
+    let list = match ty {
+        TypeRef::Optional(inner) => matches!(**inner, TypeRef::List(_)),
+        ty => matches!(ty, TypeRef::List(_)),
+    };
+    if list {
+        Some(count)
+    } else {
+        errors.push(syn::Error::new(span, "only a list has a C count"));
+        None
+    }
 }
 
 /// An options field's bit: an `Option` has one unless its type can hold
@@ -310,5 +343,14 @@ pub(super) fn type_doc(attrs: &[Attribute], ident: &syn::Ident, errors: &mut Err
 }
 
 fn one(def: TypeDef) -> Lowered {
-    Lowered { types: vec![def], functions: Vec::new() }
+    Lowered { types: vec![def], ..Lowered::default() }
+}
+
+/// The lowering of `def`, whose fields give the C `counts`.
+pub(super) fn counted(def: TypeDef, counts: Vec<(String, String)>) -> Lowered {
+    let mut overrides = Overrides::default();
+    for (field, count) in counts {
+        overrides.counts.insert((def.id.clone(), field), count);
+    }
+    Lowered { types: vec![def], overrides, ..Lowered::default() }
 }

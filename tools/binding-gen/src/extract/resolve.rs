@@ -1,17 +1,32 @@
 //! The checks that need several items, and the resolution of intra-doc
 //! links to ids.
 //!
-//! Names are flat across the surface: each annotated item's Rust name is
-//! unique, references resolve by the last segment of their paths, and the
-//! vocabulary's names are taken.
+//! Types share one flat namespace, as most target languages have one: each
+//! one's Rust name is unique across the surface, references
+//! resolve by the last segment of their paths, and the vocabulary's names
+//! are taken. A free function's name is unique within its module, and a
+//! link that names one bare resolves in the linking item's module first,
+//! and then in the one other module that has it; `module::name` names it in
+//! any module.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use mln_ffi_model::c::Overrides;
 use mln_ffi_model::frontend::Lowered;
 use mln_ffi_model::naming::snake;
 use mln_ffi_model::schema::{Api, Bit, Doc, Field, Function, Phases, Role, TypeDef, TypeKind, TypeRef};
 
 use super::Location;
+
+/// The model, checked and with its links resolved, before its C
+/// projection.
+pub(super) struct Resolved {
+    pub(super) api: Api,
+    /// The C names that the items give.
+    pub(super) overrides: Overrides,
+    /// Where each type and function is, by id.
+    pub(super) locations: BTreeMap<String, Location>,
+}
 
 /// The names of the vocabulary, which no item of the surface takes.
 const VOCABULARY: [&str; 12] = [
@@ -35,29 +50,35 @@ pub(super) fn resolve(
     items: Vec<(Location, Lowered)>,
     module_locations: &[Location],
     errors: &mut Vec<String>,
-) -> Api {
+) -> Resolved {
     let mut types: Vec<(Location, TypeDef)> = Vec::new();
     let mut functions: Vec<(Location, Function)> = Vec::new();
+    let mut overrides = Overrides::default();
     for (at, lowered) in items {
         types.extend(lowered.types.into_iter().map(|def| (at.clone(), def)));
         functions.extend(lowered.functions.into_iter().map(|function| (at.clone(), function)));
+        overrides.extend(lowered.overrides);
     }
 
-    // Two Rust names can have one id, as `HttpRequest` and `HTTPRequest` do,
-    // and a function's name can override its Rust name.
+    // Two Rust names can have one id, as `HttpRequest` and `HTTPRequest` do.
     let mut names = Names::default();
     let mut ids = BTreeSet::new();
-    let items = types.iter().map(|(at, def)| (at, Some(rust_ident(&def.rust)), &def.id)).chain(
-        functions
-            .iter()
-            .map(|(at, function)| (at, function.owner.is_none().then(|| rust_ident(&function.rust)), &function.id)),
-    );
-    for (at, ident, id) in items {
-        if ident.is_some_and(|ident| !names.add(at, ident, errors)) {
-            continue;
-        }
-        if !ids.insert(id.clone()) {
+    for (at, ident, id) in types.iter().map(|(at, def)| (at, rust_ident(&def.rust), &def.id)) {
+        if names.add(at, ident, errors) && !ids.insert(id.clone()) {
             errors.push(format!("{at}: `{id}` names two items of the binding surface"));
+        }
+    }
+    let mut function_ids = BTreeSet::new();
+    for (at, function) in &functions {
+        if !function_ids.insert(function.id.clone()) {
+            match &function.owner {
+                Some(owner) => errors.push(format!("{at}: `{owner}` has two functions named `{}`", function.name)),
+                None => errors.push(format!(
+                    "{at}: `{}` names two functions of module `{}`: a free function's name is unique within its \
+                     module",
+                    function.name, function.module
+                )),
+            }
         }
     }
 
@@ -97,21 +118,29 @@ pub(super) fn resolve(
 
     let resolver = Resolver::new(&types, &functions);
     for (module, at) in api.modules.iter_mut().zip(module_locations) {
-        resolver.doc(&mut module.doc, at, errors);
+        let name = module.name.clone();
+        resolver.doc(&mut module.doc, &name, at, errors);
     }
     for (at, def) in &mut types {
         resolver.type_def(def, at, errors);
     }
     for (at, function) in &mut functions {
-        resolver.doc(&mut function.doc, at, errors);
+        let module = function.module.clone();
+        resolver.doc(&mut function.doc, &module, at, errors);
         for error in function.errors.iter_mut().chain(&mut function.completion_errors) {
-            error.doc = resolver.text(&error.doc, at, errors);
+            error.doc = resolver.text(&error.doc, &module, at, errors);
         }
     }
 
+    let mut locations = BTreeMap::new();
+    for (at, id) in
+        types.iter().map(|(at, def)| (at, &def.id)).chain(functions.iter().map(|(at, function)| (at, &function.id)))
+    {
+        locations.entry(id.clone()).or_insert_with(|| at.clone());
+    }
     api.types = types.into_iter().map(|(_, def)| def).collect();
     api.functions = functions.into_iter().map(|(_, function)| function).collect();
-    api
+    Resolved { api, overrides, locations }
 }
 
 /// The last segment of a Rust path.
@@ -119,7 +148,7 @@ fn rust_ident(path: &str) -> &str {
     path.rsplit("::").next().unwrap_or(path)
 }
 
-/// The flat namespace of Rust names.
+/// The flat namespace of the Rust names of types.
 #[derive(Default)]
 struct Names(BTreeSet<String>);
 
@@ -130,7 +159,8 @@ impl Names {
             errors.push(format!("{at}: `{ident}` is a name of the binding vocabulary"));
             false
         } else if !self.0.insert(ident.to_owned()) {
-            errors.push(format!("{at}: `{ident}` names two items: names are flat across the binding surface"));
+            errors
+                .push(format!("{at}: `{ident}` names two items: types share one namespace across the binding surface"));
             false
         } else {
             true
@@ -286,8 +316,11 @@ impl Check<'_> {
 
 /// Resolves `[[RustPath]]` links to `[[id]]`.
 struct Resolver {
-    /// Each item's Rust name, and its id.
+    /// Each type's Rust name, and its id.
     items: BTreeMap<String, String>,
+    /// Each free function's Rust name, and its module and id in each module
+    /// that has one so named.
+    functions: BTreeMap<String, BTreeMap<String, String>>,
     /// Each type's Rust name, and its members' names: values, constants,
     /// fields and variants, by their model names, and functions by their
     /// Rust names, each with its id.
@@ -315,55 +348,58 @@ impl Resolver {
                 entry.insert(name.to_owned(), format!("{}.{name}", def.id));
             }
         }
+        let mut free: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
         for (_, function) in functions {
             let mut segments = function.rust.rsplit("::");
             let (Some(name), Some(owner)) = (segments.next(), segments.next()) else { continue };
             if function.owner.is_some() {
                 members.entry(owner.to_owned()).or_default().insert(name.to_owned(), function.id.clone());
             } else {
-                items.insert(name.to_owned(), function.id.clone());
+                free.entry(name.to_owned()).or_default().insert(function.module.clone(), function.id.clone());
             }
         }
-        Self { items, members }
+        Self { items, functions: free, members }
     }
 
     fn type_def(&self, def: &mut TypeDef, at: &Location, errors: &mut Vec<String>) {
-        self.doc(&mut def.doc, at, errors);
+        let module = def.module.clone();
+        self.doc(&mut def.doc, &module, at, errors);
         match &mut def.kind {
             TypeKind::Record { fields, .. } | TypeKind::Options { fields } | TypeKind::Registration { fields, .. } => {
                 for field in fields {
-                    self.doc(&mut field.doc, at, errors);
+                    self.doc(&mut field.doc, &module, at, errors);
                 }
             }
             TypeKind::Enum { values, .. } => {
                 for value in values {
-                    self.doc(&mut value.doc, at, errors);
+                    self.doc(&mut value.doc, &module, at, errors);
                 }
             }
             TypeKind::Flags { constants, .. } => {
                 for constant in constants {
-                    self.doc(&mut constant.doc, at, errors);
+                    self.doc(&mut constant.doc, &module, at, errors);
                 }
             }
             TypeKind::Union { variants, .. } => {
                 for variant in variants {
-                    self.doc(&mut variant.doc, at, errors);
+                    self.doc(&mut variant.doc, &module, at, errors);
                 }
             }
             TypeKind::Object { .. } | TypeKind::Newtype { .. } | TypeKind::Callback { .. } => {}
         }
     }
 
-    fn doc(&self, doc: &mut Doc, at: &Location, errors: &mut Vec<String>) {
-        doc.summary = self.text(&doc.summary, at, errors);
-        doc.body = self.text(&doc.body, at, errors);
+    /// Resolves the links of `doc`, an item's of `module`.
+    fn doc(&self, doc: &mut Doc, module: &str, at: &Location, errors: &mut Vec<String>) {
+        doc.summary = self.text(&doc.summary, module, at, errors);
+        doc.body = self.text(&doc.body, module, at, errors);
         for section in [&mut doc.sections.threads, &mut doc.sections.lifetimes].into_iter().flatten() {
-            *section = self.text(section, at, errors);
+            *section = self.text(section, module, at, errors);
         }
     }
 
-    /// `text` with each `[[RustPath]]` as `[[id]]`.
-    fn text(&self, text: &str, at: &Location, errors: &mut Vec<String>) -> String {
+    /// `text`, of an item of `module`, with each `[[RustPath]]` as `[[id]]`.
+    fn text(&self, text: &str, module: &str, at: &Location, errors: &mut Vec<String>) -> String {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
         while let Some(start) = rest.find("[[") {
@@ -371,17 +407,20 @@ impl Resolver {
             out.push_str(&rest[..start]);
             let link = &rest[start + 2..end];
             let (path, label) = link.split_once('|').map_or((link, None), |(path, label)| (path, Some(label)));
-            if let Some(id) = self.id(path) {
-                out.push_str("[[");
-                out.push_str(&id);
-                if let Some(label) = label {
-                    out.push('|');
-                    out.push_str(label);
+            match self.id(path, module) {
+                Ok(id) => {
+                    out.push_str("[[");
+                    out.push_str(&id);
+                    if let Some(label) = label {
+                        out.push('|');
+                        out.push_str(label);
+                    }
+                    out.push_str("]]");
                 }
-                out.push_str("]]");
-            } else {
-                errors.push(format!("{at}: the intra-doc link `{path}` names no item of the binding surface"));
-                out.push_str(&rest[start..end + 2]);
+                Err(error) => {
+                    errors.push(format!("{at}: {error}"));
+                    out.push_str(&rest[start..end + 2]);
+                }
             }
             rest = &rest[end + 2..];
         }
@@ -389,13 +428,39 @@ impl Resolver {
         out
     }
 
-    fn id(&self, path: &str) -> Option<String> {
+    /// The id that `path` names in a doc of an item of `module`.
+    fn id(&self, path: &str, module: &str) -> Result<String, String> {
         let segments: Vec<&str> = path.split("::").collect();
-        if let [.., owner, member] = segments.as_slice()
-            && let Some(members) = self.members.get(*owner)
-        {
-            return members.get(*member).or_else(|| members.get(&snake(member))).cloned();
+        if let [.., owner, member] = segments.as_slice() {
+            if let Some(members) = self.members.get(*owner) {
+                return members
+                    .get(*member)
+                    .or_else(|| members.get(&snake(member)))
+                    .cloned()
+                    .ok_or_else(|| format!("the intra-doc link `{path}` names no item of the binding surface"));
+            }
+            if let Some(id) = self.functions.get(*member).and_then(|modules| modules.get(*owner)) {
+                return Ok(id.clone());
+            }
         }
-        self.items.get(*segments.last()?).cloned()
+        let last = segments.last().copied().unwrap_or(path);
+        if let Some(id) = self.items.get(last) {
+            return Ok(id.clone());
+        }
+        let Some(modules) = self.functions.get(last) else {
+            return Err(format!("the intra-doc link `{path}` names no item of the binding surface"));
+        };
+        if let Some(id) = modules.get(module) {
+            return Ok(id.clone());
+        }
+        if let [id] = modules.values().collect::<Vec<_>>().as_slice() {
+            return Ok((*id).clone());
+        }
+        let modules: Vec<&str> = modules.keys().map(String::as_str).collect();
+        Err(format!(
+            "the intra-doc link `{path}` names a function of each of {}: link `{}::{last}`",
+            modules.join(" and "),
+            modules.first().copied().unwrap_or_default()
+        ))
     }
 }

@@ -16,12 +16,16 @@ pub struct LogHandler {
 /// - [`ErrorKind::InvalidArgument`] when `handler`'s severities name unknown
 ///   bits.
 #[ffi::export]
-#[ffi(name = "log_set_callback")]
+#[ffi(c_name = "log_set_callback")]
 pub fn set_callback(handler: LogHandler) -> Result<(), Error> {
     #[cfg(target_os = "android")]
     android_only();
     Ok(())
 }
+
+/// Stops logging; [`reset`] is this one, and [`runtime::reset`] another.
+#[ffi::export]
+pub fn reset() {}
 
 /// Not part of the surface.
 pub fn helper() {}

@@ -15,16 +15,20 @@ pub(crate) enum Key {
     Bit,
     Platforms,
     Execution,
-    Name,
+    CName,
+    CCount,
 }
 
 impl Key {
+    const ALL: [Self; 5] = [Self::Bit, Self::Platforms, Self::Execution, Self::CName, Self::CCount];
+
     fn name(self) -> &'static str {
         match self {
             Self::Bit => "bit",
             Self::Platforms => "platforms",
             Self::Execution => "execution",
-            Self::Name => "name",
+            Self::CName => "c_name",
+            Self::CCount => "c_count",
         }
     }
 }
@@ -39,9 +43,11 @@ pub(crate) struct Helpers {
     pub(crate) platforms: Option<Vec<Platform>>,
     /// `execution = ..`: how a function runs.
     pub(crate) execution: Option<(Execution, Span)>,
-    /// `name = ".."`: the name that every language uses instead of the Rust
-    /// one.
-    pub(crate) name: Option<(String, Span)>,
+    /// `c_name = ".."`: a function's C symbol, without `mln_`.
+    pub(crate) c_name: Option<(String, Span)>,
+    /// `c_count = ".."`: the C member or parameter that holds a list's
+    /// length.
+    pub(crate) c_count: Option<(String, Span)>,
 }
 
 /// Parses the helpers among `attrs`, rejecting the keys that `allowed`
@@ -50,10 +56,10 @@ pub(crate) fn helpers(attrs: &[Attribute], allowed: &[Key], what: &str, errors: 
     let mut helpers = Helpers::default();
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("ffi")) {
         let parsed = attr.parse_nested_meta(|meta| {
-            let key = [Key::Bit, Key::Platforms, Key::Execution, Key::Name]
+            let key = Key::ALL
                 .into_iter()
                 .find(|key| meta.path.is_ident(key.name()))
-                .ok_or_else(|| meta.error("unknown helper: use bit, platforms, execution or name"))?;
+                .ok_or_else(|| meta.error("unknown helper: use bit, platforms, execution, c_name or c_count"))?;
             if !allowed.contains(&key) {
                 return Err(meta.error(format!("{what} takes no `{}` helper", key.name())));
             }
@@ -105,15 +111,13 @@ pub(crate) fn helpers(attrs: &[Attribute], allowed: &[Key], what: &str, errors: 
                     };
                     set(&mut helpers.execution, (execution, ident.span()), &meta)?;
                 }
-                Key::Name => {
-                    let name: LitStr = meta.value()?.parse()?;
-                    let value = name.value();
-                    if value.is_empty()
-                        || !value.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-                    {
-                        return Err(syn::Error::new_spanned(&name, "a name is in snake case"));
-                    }
-                    set(&mut helpers.name, (value, name.span()), &meta)?;
+                Key::CName => {
+                    let name = c_name(&meta.value()?.parse()?)?;
+                    set(&mut helpers.c_name, name, &meta)?;
+                }
+                Key::CCount => {
+                    let name = c_name(&meta.value()?.parse()?)?;
+                    set(&mut helpers.c_count, name, &meta)?;
                 }
             }
             Ok(())
@@ -123,6 +127,21 @@ pub(crate) fn helpers(attrs: &[Attribute], allowed: &[Key], what: &str, errors: 
         }
     }
     helpers
+}
+
+/// A C name that an attribute gives: snake case, without the `mln_` that the
+/// C API adds.
+fn c_name(name: &LitStr) -> syn::Result<(String, Span)> {
+    let value = name.value();
+    let snake = value.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+        && value.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    if !snake {
+        return Err(syn::Error::new_spanned(name, "a C name is in snake case"));
+    }
+    if value.starts_with("mln_") {
+        return Err(syn::Error::new_spanned(name, "a C name leaves out the `mln_` that the C API adds"));
+    }
+    Ok((value, name.span()))
 }
 
 fn set<T>(slot: &mut Option<T>, value: T, meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
@@ -152,6 +171,60 @@ impl RecordArgs {
                 Ok(())
             } else {
                 Err(meta.error("`#[ffi::record]` takes `sized` or nothing"))
+            }
+        })
+        .parse2(args)?;
+        Ok(parsed)
+    }
+}
+
+/// `#[ffi::object]`'s arguments: `c_receiver = ".."` or nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ObjectArgs {
+    /// The name of the object's receiver in C, instead of its id's last
+    /// word.
+    pub c_receiver: Option<String>,
+}
+
+impl ObjectArgs {
+    /// # Errors
+    ///
+    /// When `args` aren't an object's arguments.
+    pub fn parse(args: TokenStream) -> syn::Result<Self> {
+        let mut parsed = Self::default();
+        syn::meta::parser(|meta| {
+            if meta.path.is_ident("c_receiver") {
+                parsed.c_receiver = Some(c_name(&meta.value()?.parse()?)?.0);
+                Ok(())
+            } else {
+                Err(meta.error("`#[ffi::object]` takes `c_receiver` or nothing"))
+            }
+        })
+        .parse2(args)?;
+        Ok(parsed)
+    }
+}
+
+/// `#[ffi::options]`'s arguments: `c_mask = ".."` or nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OptionsArgs {
+    /// The stem of the C names of the options' presence mask, instead of the
+    /// options' id without its plural `s`.
+    pub c_mask: Option<String>,
+}
+
+impl OptionsArgs {
+    /// # Errors
+    ///
+    /// When `args` aren't the options' arguments.
+    pub fn parse(args: TokenStream) -> syn::Result<Self> {
+        let mut parsed = Self::default();
+        syn::meta::parser(|meta| {
+            if meta.path.is_ident("c_mask") {
+                parsed.c_mask = Some(c_name(&meta.value()?.parse()?)?.0);
+                Ok(())
+            } else {
+                Err(meta.error("`#[ffi::options]` takes `c_mask` or nothing"))
             }
         })
         .parse2(args)?;
@@ -327,6 +400,12 @@ mod tests {
     fn item_attribute_arguments_parse() {
         assert!(RecordArgs::parse(quote!(sized)).unwrap().sized);
         assert!(!RecordArgs::parse(quote!()).unwrap().sized);
+        assert_eq!(ObjectArgs::parse(quote!(c_receiver = "handle")).unwrap().c_receiver.as_deref(), Some("handle"));
+        assert_eq!(ObjectArgs::parse(quote!()).unwrap(), ObjectArgs::default());
+        assert_eq!(
+            OptionsArgs::parse(quote!(c_mask = "camera_option")).unwrap().c_mask.as_deref(),
+            Some("camera_option")
+        );
 
         let flags = FlagsArgs::parse(quote!(
             of = LogSeverity,
@@ -362,6 +441,9 @@ mod tests {
     fn malformed_arguments_are_errors() {
         let cases = [
             (RecordArgs::parse(quote!(packed)).err(), "takes `sized` or nothing"),
+            (ObjectArgs::parse(quote!(receiver = "x")).err(), "takes `c_receiver` or nothing"),
+            (ObjectArgs::parse(quote!(c_receiver = "Handle")).err(), "snake case"),
+            (OptionsArgs::parse(quote!(c_mask = "mln_camera_option")).err(), "leaves out the `mln_`"),
             (FlagsArgs::parse(quote!(offset = 1)).err(), "names its enum"),
             (FlagsArgs::parse(quote!(of = E, bits = 8)).err(), "takes `of`, `offset` and `constants`"),
             (FlagsArgs::parse(quote!(of = E, constants(ALL = Info))).err(), "expected square brackets"),
@@ -386,25 +468,31 @@ mod tests {
     fn helpers_parse_where_they_are_allowed() {
         let attrs: Vec<Attribute> = vec![
             syn::parse_quote!(#[ffi(execution = query, platforms(macos, android))]),
-            syn::parse_quote!(#[ffi(name = "log_set_callback")]),
+            syn::parse_quote!(#[ffi(c_name = "log_set_callback")]),
         ];
         let mut errors = Errors::default();
-        let parsed = helpers(&attrs, &[Key::Execution, Key::Platforms, Key::Name], "a function", &mut errors);
+        let parsed = helpers(&attrs, &[Key::Execution, Key::Platforms, Key::CName], "a function", &mut errors);
         assert_eq!(errors.len(), 0);
         assert_eq!(parsed.execution.map(|(execution, _)| execution), Some(Execution::Query));
         assert_eq!(parsed.platforms, Some(vec![Platform::Android, Platform::Macos]));
-        assert_eq!(parsed.name.map(|(name, _)| name).as_deref(), Some("log_set_callback"));
+        assert_eq!(parsed.c_name.map(|(name, _)| name).as_deref(), Some("log_set_callback"));
+        let parsed =
+            helpers(&[syn::parse_quote!(#[ffi(c_count = "stretch_x_count")])], &[Key::CCount], "a field", &mut errors);
+        assert_eq!(parsed.c_count.map(|(name, _)| name).as_deref(), Some("stretch_x_count"));
 
-        let cases: [(Attribute, &str); 5] = [
+        let cases: [(Attribute, &str); 8] = [
             (syn::parse_quote!(#[ffi(bit = 1)]), "a function takes no `bit` helper"),
             (syn::parse_quote!(#[ffi(skip)]), "unknown helper"),
             (syn::parse_quote!(#[ffi(execution = lifecycle)]), "unknown execution"),
             (syn::parse_quote!(#[ffi(platforms(macos, macos))]), "listed twice"),
             (syn::parse_quote!(#[ffi(platforms())]), "at least one platform"),
+            (syn::parse_quote!(#[ffi(name = "set")]), "unknown helper"),
+            (syn::parse_quote!(#[ffi(c_name = "mln_log_set")]), "leaves out the `mln_`"),
+            (syn::parse_quote!(#[ffi(c_count = "x")]), "a function takes no `c_count` helper"),
         ];
         for (attr, message) in cases {
             let mut errors = Errors::default();
-            helpers(&[attr], &[Key::Execution, Key::Platforms, Key::Name], "a function", &mut errors);
+            helpers(&[attr], &[Key::Execution, Key::Platforms, Key::CName], "a function", &mut errors);
             let error = errors.finish(()).unwrap_err().to_string();
             assert!(error.contains(message), "{message}: {error}");
         }

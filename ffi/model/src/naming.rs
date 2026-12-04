@@ -31,18 +31,6 @@ pub fn upper(name: &str) -> String {
     snake(name).to_uppercase()
 }
 
-/// `name` without a trailing `s`: `options` is `option`, `inputs` is `input`.
-#[must_use]
-pub fn singular(name: &str) -> &str {
-    name.strip_suffix('s').unwrap_or(name)
-}
-
-/// The last word of a snake case name: `style_expression` is `expression`.
-#[must_use]
-pub fn last_word(name: &str) -> &str {
-    name.rsplit('_').next().unwrap_or(name)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,9 +56,6 @@ mod tests {
     #[test]
     fn names_derive_their_forms() {
         assert_eq!(upper("LogSeverity"), "LOG_SEVERITY");
-        assert_eq!(singular("style_expression_options"), "style_expression_option");
-        assert_eq!(singular("camera"), "camera");
-        assert_eq!(last_word("style_expression"), "expression");
-        assert_eq!(last_word("runtime"), "runtime");
+        assert_eq!(upper("TEXTURE_RING_MAX_DEPTH"), "TEXTURE_RING_MAX_DEPTH");
     }
 }

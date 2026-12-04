@@ -55,13 +55,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use mln_ffi_model::naming::{last_word, singular, upper};
+use mln_ffi_model::index::Index as Model;
+use mln_ffi_model::naming::upper;
 use mln_ffi_model::schema::{Doc, Execution, Field, Function, Module, Param, Role, TypeDef, TypeKind, TypeRef};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
 use super::lower::{self, CType, ModuleFunction};
-use super::{Model, names, reflow};
+use super::{names, receiver, reflow, text};
 
 /// The first line of every generated file.
 const BANNER: &str =
@@ -129,13 +130,13 @@ pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<Option<String
     let mut items: Vec<TokenStream> = generator.known.values().cloned().collect();
     items.extend(helpers);
     items.extend(exports);
-    let summary = model.text(&module.doc.summary);
+    let summary = text(model, &module.doc.summary);
     let mut chars = summary.chars();
     let first: String = chars.next().map(char::to_lowercase).into_iter().flatten().collect();
     let mut doc = format!("`{}.h`: {first}{}", module.name, chars.as_str());
     if !module.doc.body.is_empty() {
         doc.push_str("\n\n");
-        doc.push_str(&model.text(&module.doc.body));
+        doc.push_str(&text(model, &module.doc.body));
     }
     Ok(Some(finish(&doc, &generator.uses, &items, &generator.comments)?))
 }
@@ -425,7 +426,7 @@ impl Generator<'_> {
                 let def = self.model.ty(owner)?;
                 let ty = self.api(&def.rust);
                 let handles = self.krate_module("handles");
-                let handle = format_ident!("{}", names::receiver(owner));
+                let handle = format_ident!("{}", receiver(def)?);
                 // A release retires the handle once the object agrees, so it
                 // keeps the handle's name for it.
                 let receiver = if function.role == Role::Release { format_ident!("object") } else { handle.clone() };
@@ -539,7 +540,7 @@ impl Generator<'_> {
         params: &[TokenStream],
         body: &[TokenStream],
     ) -> TokenStream {
-        let name = format_ident!("{}", names::function(function));
+        let name = format_ident!("{}", function.c);
         // A view carries a pointer too.
         let pointers: Vec<String> = signature
             .params
@@ -604,9 +605,10 @@ impl Generator<'_> {
             }]);
         }
         let Some(owner) = &function.owner else { return Err(format!("`{}`: a release has no owner", function.id)) };
-        let ty = self.api(&self.model.ty(owner)?.rust);
+        let owner = self.model.ty(owner)?;
+        let ty = self.api(&owner.rust);
         let handles = self.krate_module("handles");
-        let handle = format_ident!("{}", names::receiver(owner));
+        let handle = format_ident!("{}", receiver(owner)?);
         let race = self.comment("A dispose on another thread may have retired the handle since.");
         let lives = self.comment("The entry lives until the completion runs.");
         Ok(vec![quote! {
@@ -624,9 +626,10 @@ impl Generator<'_> {
     /// whether or not the object's dispose succeeds.
     fn dispose(&mut self, function: &Function) -> Result<Vec<TokenStream>, String> {
         let Some(owner) = &function.owner else { return Err(format!("`{}`: a dispose has no owner", function.id)) };
-        let ty = self.api(&self.model.ty(owner)?.rust);
+        let owner = self.model.ty(owner)?;
+        let ty = self.api(&owner.rust);
         let handles = self.krate_module("handles");
-        let handle = format_ident!("{}", names::receiver(owner));
+        let handle = format_ident!("{}", receiver(owner)?);
         let method = format_ident!("{}", function.name);
         Ok(vec![quote!(#handles::take::<#ty>(#handle)?.#method()?;)])
     }
@@ -642,7 +645,7 @@ impl Generator<'_> {
         match result {
             TypeRef::Ref(id) => {
                 let def = self.model.ty(id)?;
-                let out = format_ident!("{}", names::out(id));
+                let out = format_ident!("{}", names::out(receiver(def)?));
                 let out_name = out.to_string();
                 match &def.kind {
                     TypeKind::Object { .. } => {
@@ -658,7 +661,7 @@ impl Generator<'_> {
                         self.request(Helper::Encode(id.clone()));
                         let abi = self.krate_module("abi");
                         let encode = format_ident!("encode_{id}");
-                        let result = format_ident!("{}", last_word(id));
+                        let result = format_ident!("{}", receiver(def)?);
                         let check = self.comment(contract);
                         let write = self.comment(contract);
                         Ok((
@@ -720,7 +723,8 @@ impl Generator<'_> {
                 _ => {}
             }
         }
-        self.bind(&ident, &param.ty, None, &Source::Params, &param.name, &param.name)
+        let member = Member { name: &param.name, count: param.c_count.as_deref() };
+        self.bind(&ident, &param.ty, None, &Source::Params, member, &param.name)
             .map_err(|error| format!("`{}`: {error}", function.id))
     }
 
@@ -830,17 +834,22 @@ impl Generator<'_> {
         ty: &TypeRef,
         bit: Option<&TokenStream>,
         source: &Source,
-        member: &str,
+        member: Member<'_>,
         name: &str,
     ) -> Result<Binding, String> {
+        let Member { name: member, count } = member;
         let read = source.read(member);
         let unsafe_read = source.is_unsafe();
         let member_comment = "SAFETY: the caller's contract: a member without a bit is initialized.";
         match ty {
             TypeRef::List(item) => {
-                let count_member = format!("{}_count", singular(member));
-                let count = source.read(&count_member);
-                let count_name = format!("{}_count", singular(name));
+                let count_member = count.ok_or_else(|| format!("the list `{name}` has no C count"))?;
+                let count = source.read(count_member);
+                // `name` is the parameter's, or the struct's and its member's.
+                let count_name = match name.rsplit_once('.') {
+                    Some((owner, _)) => format!("{owner}.{count_member}"),
+                    None => count_member.to_owned(),
+                };
                 let buffer = self.krate_module("buffer");
                 let comment = self.comment(if unsafe_read {
                     "SAFETY: the caller's contract: a member without a bit is initialized, and its array valid."
@@ -852,7 +861,7 @@ impl Generator<'_> {
                 if let TypeRef::Prim(_) = **item {
                     return Ok(Binding::bound(vec![quote! { #comment let #var = #items.to_vec(); }]));
                 }
-                let item = self.bind(&item_var, item, None, &Source::Expr(quote!(*item)), "", name)?;
+                let item = self.bind(&item_var, item, None, &Source::Expr(quote!(*item)), Member::NONE, name)?;
                 let statements = item.into_statements(&item_var);
                 Ok(Binding::bound(vec![quote! {
                     let #var = {
@@ -1025,38 +1034,37 @@ impl Generator<'_> {
         }
     }
 
-    /// The constant of the bits of options `id`'s mask that name a field.
-    fn known_fields(&mut self, id: &str, fields: &[Field]) -> syn::Ident {
-        let mask = names::fields_type(id);
-        let known = format_ident!("KNOWN_{}", upper(&mask["mln_".len()..]));
+    /// The constant of the bits of options `def`'s mask that name a field.
+    fn known_fields(&mut self, def: &TypeDef, fields: &[Field]) -> Result<syn::Ident, String> {
+        let mask = def.c.fields.as_deref().ok_or_else(|| format!("`{}` has no C mask", def.id))?;
+        let known = format_ident!("KNOWN_{}", upper(mask.strip_prefix("mln_").unwrap_or(mask)));
         if !self.known.contains_key(&known.to_string()) {
-            let ty = self.c(&mask);
-            let bits: Vec<TokenStream> = fields
-                .iter()
-                .filter(|field| field.bit.get().is_some())
-                .map(|field| self.c(&names::field_constant(id, &field.name)))
-                .collect();
+            let ty = self.c(mask);
+            let mut bits = Vec::new();
+            for field in fields.iter().filter(|field| field.bit.get().is_some()) {
+                bits.push(self.c(field_bit(def, field)?));
+            }
             let doc = doc_attrs(&format!("The bits of `{mask}` that name a field."));
             self.known.insert(known.to_string(), quote! { #doc const #known: #ty = #(#bits)|*; });
         }
-        known
+        Ok(known)
     }
 
     /// The reader of a caller's options `id`, where null means the defaults.
     fn options_reader(&mut self, id: &str) -> Result<TokenStream, String> {
         let def = self.model.ty(id)?;
         let TypeKind::Options { fields } = &def.kind else { return Err(format!("`{id}` is no options type")) };
-        let c_name = names::type_name(id);
-        let c_type = self.c(&c_name);
+        let c_name = def.c.name.as_str();
+        let c_type = self.c(c_name);
         let rust_type = self.api(&def.rust);
         let error = self.error();
         let abi = self.krate_module("abi");
         let read = format_ident!("read_{id}");
-        let param = format_ident!("{}", last_word(id));
+        let param = format_ident!("{}", receiver(def)?);
         let mut statements = Vec::new();
         let has_bits = fields.iter().any(|field| field.bit.get().is_some());
         if has_bits {
-            let known = self.known_fields(id, fields);
+            let known = self.known_fields(def, fields)?;
             let fields_type = self.krate("abi", "Fields");
             let mask_name = format!("{c_name}.fields");
             let comment = self.comment("SAFETY: the caller's contract: `fields` is initialized.");
@@ -1070,8 +1078,11 @@ impl Generator<'_> {
         for field in fields {
             let var = format_ident!("{}", field.name);
             let name = format!("{c_name}.{}", field.name);
-            let bit = field.bit.get().map(|_| self.c(&names::field_constant(id, &field.name)));
-            let binding = self.bind(&var, &field.ty, bit.as_ref(), &source, &field.name, &name)?;
+            let bit = match field.bit.get() {
+                Some(_) => Some(self.c(field_bit(def, field)?)),
+                None => None,
+            };
+            let binding = self.bind(&var, &field.ty, bit.as_ref(), &source, Member::of(field), &name)?;
             statements.extend(binding.statements.iter().cloned());
             values.push(binding.field(&var));
         }
@@ -1100,8 +1111,8 @@ impl Generator<'_> {
     fn record_decoder(&mut self, id: &str) -> Result<TokenStream, String> {
         let def = self.model.ty(id)?;
         let TypeKind::Record { fields, .. } = &def.kind else { return Err(format!("`{id}` is no record")) };
-        let c_name = names::type_name(id);
-        let c_type = self.c(&c_name);
+        let c_name = def.c.name.as_str();
+        let c_type = self.c(c_name);
         let rust_type = self.api(&def.rust);
         let decode = format_ident!("decode_{id}");
         let value = format_ident!("value");
@@ -1111,7 +1122,7 @@ impl Generator<'_> {
         for field in fields {
             let var = format_ident!("{}", field.name);
             let binding =
-                self.bind(&var, &field.ty, None, &source, &field.name, &format!("{c_name}.{}", field.name))?;
+                self.bind(&var, &field.ty, None, &source, Member::of(field), &format!("{c_name}.{}", field.name))?;
             statements.extend(binding.statements.iter().cloned());
             values.push(binding.field(&var));
         }
@@ -1149,17 +1160,17 @@ impl Generator<'_> {
     fn union_reader(&mut self, id: &str) -> Result<TokenStream, String> {
         let def = self.model.ty(id)?;
         let TypeKind::Union { variants, .. } = &def.kind else { return Err(format!("`{id}` is no union")) };
-        let c_name = names::type_name(id);
-        let c_type = self.c(&c_name);
+        let c_name = def.c.name.as_str();
+        let c_type = self.c(c_name);
         let rust_type = self.api(&def.rust);
         let error = self.error();
         let abi = self.krate_module("abi");
         let read = format_ident!("read_{id}");
-        let param = format_ident!("{}", last_word(id));
+        let param = format_ident!("{}", receiver(def)?);
         let data = format_ident!("data");
         let mut arms = Vec::new();
         for variant in variants {
-            let constant = self.c(&names::union_constant(id, &variant.name));
+            let constant = self.c(&variant.c);
             let member = format_ident!("{}", variant.name);
             let rust_variant = format_ident!("{}", camel(&variant.name));
             let binding = self.bind(
@@ -1167,7 +1178,7 @@ impl Generator<'_> {
                 &variant.payload,
                 None,
                 &Source::Expr(quote!(#data)),
-                "",
+                Member::NONE,
                 &format!("{c_name}.data.{}", variant.name),
             )?;
             let statements = binding.statements;
@@ -1204,8 +1215,8 @@ impl Generator<'_> {
     fn record_encoder(&mut self, id: &str) -> Result<TokenStream, String> {
         let def = self.model.ty(id)?;
         let TypeKind::Record { sized, fields } = &def.kind else { return Err(format!("`{id}` is no record")) };
-        let c_name = names::type_name(id);
-        let c_type = self.c(&c_name);
+        let c_name = def.c.name.as_str();
+        let c_type = self.c(c_name);
         let rust_type = self.api(&def.rust);
         let encode = format_ident!("encode_{id}");
         let mut values = Vec::new();
@@ -1251,21 +1262,21 @@ impl Generator<'_> {
     }
 
     /// The release of single-phase object `owner`, which retires its handle.
-    fn release(&mut self, owner: &str) -> Result<TokenStream, String> {
-        let def = self.model.ty(owner)?;
+    fn release(&mut self, def: &TypeDef) -> Result<TokenStream, String> {
         let ty = self.api(&def.rust);
-        let signature = lower::single_phase_release(owner);
+        let signature = lower::single_phase_release(def)?;
         let mut params = Vec::new();
         for member in &signature.params {
             let ident = format_ident!("{}", member.name);
             let ty = self.ctype(&member.ty);
             params.push(quote!(#ident: #ty));
         }
-        let name = format_ident!("mln_{owner}_release");
-        let handle = format_ident!("{}", names::receiver(owner));
+        let name = def.c.release.as_deref().ok_or_else(|| format!("`{}` has no C release", def.id))?;
+        let name = format_ident!("{name}");
+        let handle = format_ident!("{}", receiver(def)?);
         let handles = self.krate_module("handles");
         let catch_and_log = self.krate("export", "catch_and_log");
-        let doc = doc_attrs(&format!("Releases a `{}`.", names::type_name(owner)));
+        let doc = doc_attrs(&format!("Releases a `{}`.", def.c.name));
         Ok(quote! {
             #doc
             #[unsafe(no_mangle)]
@@ -1292,22 +1303,22 @@ impl Generator<'_> {
         let c_callback = callback_struct(callback_def);
         let host = self.callback(callback_def, method, params, *reentrant)?;
 
-        let c_name = names::type_name(id);
-        let c_type = self.c(&c_name);
+        let c_name = def.c.name.as_str();
+        let c_type = self.c(c_name);
         let rust_type = self.api(&def.rust);
         let read = format_ident!("read_{id}");
         let label = names::words(id);
         let error = self.error();
         let abi = self.krate_module("abi");
         let registration_type = self.krate("callback", "Registration");
-        let param = format_ident!("{}", last_word(id));
+        let param = format_ident!("{}", receiver(def)?);
         let source = Source::Value(param.clone());
         let mut checks = Vec::new();
         let mut values = Vec::new();
         for field in fields {
             let var = format_ident!("{}", field.name);
             let binding =
-                self.bind(&var, &field.ty, None, &source, &field.name, &format!("{c_name}.{}", field.name))?;
+                self.bind(&var, &field.ty, None, &source, Member::of(field), &format!("{c_name}.{}", field.name))?;
             checks.extend(binding.statements.iter().cloned());
             values.push(binding.field(&var));
         }
@@ -1349,7 +1360,7 @@ impl Generator<'_> {
         params: &[Param],
         reentrant: bool,
     ) -> Result<TokenStream, String> {
-        let c_name = names::type_name(&def.id);
+        let c_name = def.c.name.as_str();
         let ident = callback_struct(def);
         let trait_path = self.api(&def.rust);
         let method = format_ident!("{method}");
@@ -1457,13 +1468,36 @@ impl Generator<'_> {
 
     /// An item's doc as the exports' Rust docs show it.
     fn doc_text(&self, doc: &Doc) -> String {
-        let mut text = self.model.text(&doc.summary);
+        let mut out = text(self.model, &doc.summary);
         if !doc.body.is_empty() {
-            text.push_str("\n\n");
-            text.push_str(&self.model.text(&doc.body));
+            out.push_str("\n\n");
+            out.push_str(&text(self.model, &doc.body));
         }
-        text
+        out
     }
+}
+
+/// A C member or parameter that a value decodes from: its name, and its
+/// list's count.
+#[derive(Clone, Copy)]
+struct Member<'a> {
+    name: &'a str,
+    count: Option<&'a str>,
+}
+
+impl<'a> Member<'a> {
+    /// The value that its source holds whole.
+    const NONE: Self = Self { name: "", count: None };
+
+    /// The member of `field`.
+    fn of(field: &'a Field) -> Self {
+        Self { name: &field.name, count: field.c.as_ref().and_then(|c| c.count.as_deref()) }
+    }
+}
+
+/// The C constant of `field`'s bit in options `def`'s mask.
+fn field_bit<'a>(def: &TypeDef, field: &'a Field) -> Result<&'a str, String> {
+    field.c.as_ref().and_then(|c| c.bit.as_deref()).ok_or_else(|| format!("`{}.{}` has no C bit", def.id, field.name))
 }
 
 /// The checks of a function's output pointers, and the variable of its

@@ -9,13 +9,15 @@
 //! it exists on every platform. Each item under an `#[ffi::*]` attribute
 //! lowers through `mln_ffi_model`'s front-end, which the attribute macros
 //! check the same items with; then `resolve` checks what needs several
-//! items and resolves references and intra-doc links to ids.
+//! items and resolves references and intra-doc links to ids, and
+//! `mln_ffi_model::c` records the items' C names.
 
 mod resolve;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use mln_ffi_model::c;
 use mln_ffi_model::frontend::{self, Lowered};
 use mln_ffi_model::schema::{Api, FORMAT, Module};
 use syn::spanned::Spanned;
@@ -95,7 +97,16 @@ pub fn extract(api_dir: &Path, display_root: &Path) -> Result<Api, Errors> {
     let api =
         Api { format: FORMAT, epoch: epoch.unwrap_or_default(), modules, types: Vec::new(), functions: Vec::new() };
     let mut errors = extractor.errors;
-    let api = resolve::resolve(api, extractor.items, &module_locations, &mut errors);
+    let resolve::Resolved { mut api, overrides, locations } =
+        resolve::resolve(api, extractor.items, &module_locations, &mut errors);
+    if let Err(projection) = c::project(&mut api, &overrides) {
+        for error in projection {
+            match locations.get(&error.id) {
+                Some(at) => errors.push(format!("{at}: {}", error.message)),
+                None => errors.push(format!("`{}`: {}", error.id, error.message)),
+            }
+        }
+    }
     if errors.is_empty() { Ok(api) } else { Err(Errors(errors)) }
 }
 

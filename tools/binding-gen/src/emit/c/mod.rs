@@ -1,7 +1,10 @@
 //! The C emitter: from the model alone, the Rust exports in
 //! `ffi/c/src/exports`, and a C header for each module of the model.
 //!
-//! - `names`: the C names of the model's items.
+//! Every C name comes from the model's C projection (`mln_ffi_model::c`):
+//! the emitter derives none.
+//!
+//! - `names`: the names that the emitter makes of the model's C names.
 //! - `lower`: the model's types as C types, and functions as C parameter
 //!   lists.
 //! - `header`: a module's header.
@@ -17,10 +20,10 @@ pub(crate) mod lower;
 pub(crate) mod names;
 pub(crate) mod rust;
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use mln_ffi_model::schema::{Api, ErrorKind, Function, TypeDef, TypeKind};
+use mln_ffi_model::index::{Index, Segment, Target};
+use mln_ffi_model::schema::{Api, ErrorKind, TypeDef};
 
 use crate::Output;
 
@@ -33,7 +36,7 @@ pub const EXPORTS_DIR: &str = "ffi/c/src/exports";
 ///
 /// When an item has no C form.
 pub fn exports(api: &Api) -> Result<Vec<Output>, String> {
-    let model = Model::new(api);
+    let model = Index::new(api);
     let mut outputs = Vec::new();
     let mut modules = Vec::new();
     for module in &api.modules {
@@ -54,7 +57,7 @@ pub fn exports(api: &Api) -> Result<Vec<Output>, String> {
 ///
 /// When an item has no C form.
 pub fn headers(api: &Api) -> Result<Vec<Output>, String> {
-    let model = Model::new(api);
+    let model = Index::new(api);
     api.modules
         .iter()
         .map(|module| {
@@ -66,66 +69,37 @@ pub fn headers(api: &Api) -> Result<Vec<Output>, String> {
         .collect()
 }
 
-/// The model, with its items by id.
-pub(crate) struct Model<'a> {
-    pub(crate) api: &'a Api,
-    types: BTreeMap<&'a str, &'a TypeDef>,
-    functions: BTreeMap<&'a str, &'a Function>,
+/// The C name that a link to `target` stands for: a function's with `()`, a
+/// type's, a constant's, or a field's as `type.field`.
+fn link(target: Target<'_>) -> String {
+    match target {
+        Target::Function(function) => format!("{}()", function.c),
+        Target::Type(def) => def.c.name.clone(),
+        Target::Field { owner, field } => format!("{}.{}", owner.c.name, field.name),
+        Target::EnumValue { value, .. } => value.c.clone(),
+        Target::FlagConstant { constant, .. } => constant.c.clone(),
+        Target::Variant { variant, .. } => variant.c.clone(),
+    }
 }
 
-impl<'a> Model<'a> {
-    pub(crate) fn new(api: &'a Api) -> Self {
-        Self {
-            api,
-            types: api.types.iter().map(|def| (def.id.as_str(), def)).collect(),
-            functions: api.functions.iter().map(|function| (function.id.as_str(), function)).collect(),
+/// `text` with each intra-doc link as the C name it stands for, or as its
+/// own text when it has some.
+pub(crate) fn text(model: &Index<'_>, text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for segment in model.segments(text) {
+        match segment {
+            Segment::Text(text) | Segment::Link { label: Some(text), .. } => out.push_str(text),
+            Segment::Link { target: Some(target), label: None, .. } => out.push_str(&link(target)),
+            Segment::Link { id, target: None, label: None } => out.push_str(id),
         }
     }
+    out
+}
 
-    /// The type `id`.
-    pub(crate) fn ty(&self, id: &str) -> Result<&'a TypeDef, String> {
-        self.types.get(id).copied().ok_or_else(|| format!("`{id}` isn't a type of the model"))
-    }
-
-    /// The C name that the intra-doc link `id` stands for: a function's
-    /// with `()`, a type's, a constant's, or a field's as `type.field`.
-    pub(crate) fn link(&self, id: &str) -> String {
-        if let Some(function) = self.functions.get(id) {
-            return format!("{}()", names::function(function));
-        }
-        if let Some(def) = self.types.get(id) {
-            return match &def.kind {
-                TypeKind::Flags { of, .. } => names::flags_type(of),
-                _ => names::type_name(id),
-            };
-        }
-        let Some((owner, member)) = id.rsplit_once('.') else { return id.to_owned() };
-        match self.types.get(owner).map(|def| &def.kind) {
-            Some(TypeKind::Enum { .. }) => names::constant(owner, member),
-            Some(TypeKind::Flags { of, .. }) => names::flag_constant(of, member),
-            Some(TypeKind::Union { .. }) => names::union_constant(owner, member),
-            _ => format!("{}.{member}", names::type_name(owner)),
-        }
-    }
-
-    /// `text` with each intra-doc link as the C name it stands for, or as
-    /// its own text when it has some.
-    pub(crate) fn text(&self, text: &str) -> String {
-        let mut out = String::with_capacity(text.len());
-        let mut rest = text;
-        while let Some(start) = rest.find("[[") {
-            let Some(end) = rest[start..].find("]]").map(|end| start + end) else { break };
-            out.push_str(&rest[..start]);
-            let link = &rest[start + 2..end];
-            match link.split_once('|') {
-                Some((_, label)) => out.push_str(label),
-                None => out.push_str(&self.link(link)),
-            }
-            rest = &rest[end + 2..];
-        }
-        out.push_str(rest);
-        out
-    }
+/// The word that names a value of `def` in C: an object's receiver, and the
+/// parameter of a struct.
+pub(crate) fn receiver(def: &TypeDef) -> Result<&str, String> {
+    def.c.receiver.as_deref().ok_or_else(|| format!("`{}` has no C receiver", def.id))
 }
 
 /// The status that a C function returns for an error of `kind`.

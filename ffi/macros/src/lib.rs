@@ -25,6 +25,7 @@ use syn::{Fields, FnArg, Item, ReturnType, Type};
 /// A handle to state that the library owns: a `Clone + Send + Sync` newtype
 /// of an `Arc`. Its teardown is its `#[ffi::export]` impl's: `release` and
 /// `dispose` make it two-phase, and neither makes it single-phase.
+/// `object(c_receiver = "..")` names its receiver in C.
 #[proc_macro_attribute]
 pub fn object(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(ItemKind::Object, args.into(), item.into()).into()
@@ -33,8 +34,9 @@ pub fn object(args: TokenStream, item: TokenStream) -> TokenStream {
 /// Exports the functions of an inherent impl, or a free function.
 ///
 /// Helpers: `#[ffi(execution = command | query | operation | snapshot)]` on
-/// a function that returns a `Completion`, `#[ffi(platforms(..))]` and
-/// `#[ffi(name = "..")]`.
+/// a function that returns a `Completion`, `#[ffi(platforms(..))]`,
+/// `#[ffi(c_name = "..")]`, the C symbol without `mln_`, and
+/// `#[ffi(c_count = "..")]` on a list parameter.
 #[proc_macro_attribute]
 pub fn export(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(ItemKind::Export, args.into(), item.into()).into()
@@ -48,6 +50,7 @@ pub fn record(args: TokenStream, item: TokenStream) -> TokenStream {
 
 /// A `Default` struct of a call's settings. An `Option` field carries
 /// `#[ffi(bit = n)]` unless its type can hold none itself.
+/// `options(c_mask = "..")` names the stem of its C presence mask.
 #[proc_macro_attribute]
 pub fn options(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(ItemKind::Options, args.into(), item.into()).into()

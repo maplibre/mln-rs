@@ -74,7 +74,7 @@ pub struct LogHandler {
 ///
 /// The callback replaces the one set before.
 #[ffi::export]
-#[ffi(name = "log_set_callback")]
+#[ffi(c_name = "log_set_callback")]
 pub fn set_callback(handler: LogHandler) {
     let replaced = logging::set_handler(handler.callback, handler.platform_severities);
     // After the bridge's lock is released, which a callback's drop could need.
@@ -83,7 +83,7 @@ pub fn set_callback(handler: LogHandler) {
 
 /// Sends log messages to the platform's log again, instead of a callback.
 #[ffi::export]
-#[ffi(name = "log_clear_callback")]
+#[ffi(c_name = "log_clear_callback")]
 pub fn clear_callback() {
     let removed = logging::clear_handler();
     // After the bridge's lock is released, which a callback's drop could need.
@@ -95,7 +95,7 @@ pub fn clear_callback() {
 /// The library logs other severities on the thread that logged them. `mask`
 /// applies to every runtime in the process.
 #[ffi::export]
-#[ffi(name = "log_set_async_severity_mask")]
+#[ffi(c_name = "log_set_async_severity_mask")]
 pub fn set_async_severity_mask(mask: LogSeverities) {
     logging::set_async_severities(mask);
 }

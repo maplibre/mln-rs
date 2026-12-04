@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "epoch": 0,
   "modules": [
     {
@@ -20,6 +20,9 @@
       "id": "log_severity",
       "module": "logging",
       "rust": "logging::LogSeverity",
+      "c": {
+        "name": "mln_log_severity"
+      },
       "doc": {
         "summary": "The severity of a log message."
       },
@@ -28,15 +31,18 @@
       "values": [
         {
           "name": "info",
-          "value": 1
+          "value": 1,
+          "c": "MLN_LOG_SEVERITY_INFO"
         },
         {
           "name": "warning",
-          "value": 2
+          "value": 2,
+          "c": "MLN_LOG_SEVERITY_WARNING"
         },
         {
           "name": "error",
-          "value": 3
+          "value": 3,
+          "c": "MLN_LOG_SEVERITY_ERROR"
         }
       ]
     },
@@ -44,6 +50,15 @@
       "id": "log_severities",
       "module": "logging",
       "rust": "logging::LogSeverities",
+      "c": {
+        "name": "mln_log_severity_flags",
+        "flag": "mln_log_severity_flag",
+        "bits": {
+          "info": "MLN_LOG_SEVERITY_FLAG_INFO",
+          "warning": "MLN_LOG_SEVERITY_FLAG_WARNING",
+          "error": "MLN_LOG_SEVERITY_FLAG_ERROR"
+        }
+      },
       "doc": {
         "summary": "A set of [[log_severity]] values."
       },
@@ -57,8 +72,9 @@
             "info",
             "warning"
           ],
+          "c": "MLN_LOG_SEVERITY_FLAG_DEFAULT",
           "doc": {
-            "summary": "The severities that [[log_set_callback]] logs on a background thread."
+            "summary": "The severities that [[logging::set_callback]] logs on a background thread."
           }
         },
         {
@@ -67,7 +83,8 @@
             "info",
             "warning",
             "error"
-          ]
+          ],
+          "c": "MLN_LOG_SEVERITY_FLAG_ALL"
         }
       ]
     },
@@ -75,6 +92,9 @@
       "id": "log_callback",
       "module": "logging",
       "rust": "logging::LogCallback",
+      "c": {
+        "name": "mln_log_callback"
+      },
       "doc": {
         "summary": "Receives a log message.",
         "sections": {
@@ -113,8 +133,12 @@
       "id": "log_handler",
       "module": "logging",
       "rust": "logging::LogHandler",
+      "c": {
+        "name": "mln_log_handler",
+        "receiver": "handler"
+      },
       "doc": {
-        "summary": "A log callback, for [[log_set_callback]]."
+        "summary": "A log callback, for [[logging::set_callback]]."
       },
       "kind": "registration",
       "callback": "log_callback",
@@ -134,6 +158,10 @@
       "id": "runtime_info",
       "module": "runtime",
       "rust": "runtime::RuntimeInfo",
+      "c": {
+        "name": "mln_runtime_info",
+        "receiver": "info"
+      },
       "doc": {
         "summary": "What a runtime reports about itself."
       },
@@ -159,6 +187,9 @@
       "module": "runtime",
       "rust": "runtime::CacheDatabaseOperation",
       "remote": "mln_runtime::CacheDatabaseOperation",
+      "c": {
+        "name": "mln_cache_database_operation"
+      },
       "doc": {
         "summary": "A maintenance action on a runtime's cache database."
       },
@@ -168,13 +199,15 @@
         {
           "name": "clear",
           "value": 1,
+          "c": "MLN_CACHE_DATABASE_OPERATION_CLEAR",
           "doc": {
             "summary": "Deletes the ambient cache."
           }
         },
         {
           "name": "reset",
-          "value": 4
+          "value": 4,
+          "c": "MLN_CACHE_DATABASE_OPERATION_RESET"
         }
       ]
     },
@@ -182,6 +215,11 @@
       "id": "registry",
       "module": "runtime",
       "rust": "runtime::Registry",
+      "c": {
+        "name": "mln_registry",
+        "receiver": "plugins",
+        "release": "mln_registry_release"
+      },
       "doc": {
         "summary": "A registry of plugins."
       },
@@ -192,6 +230,10 @@
       "id": "runtime",
       "module": "runtime",
       "rust": "runtime::Runtime",
+      "c": {
+        "name": "mln_runtime",
+        "receiver": "runtime"
+      },
       "doc": {
         "summary": "A runtime, which owns maps and their resources."
       },
@@ -202,6 +244,12 @@
       "id": "runtime_options",
       "module": "runtime",
       "rust": "runtime::RuntimeOptions",
+      "c": {
+        "name": "mln_runtime_options",
+        "receiver": "options",
+        "field": "mln_runtime_option_field",
+        "fields": "mln_runtime_option_fields"
+      },
       "doc": {
         "summary": "The settings of a new runtime."
       },
@@ -233,24 +281,55 @@
               "prim": "u64"
             }
           },
-          "bit": 0
+          "bit": 0,
+          "c": {
+            "bit": "MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE"
+          }
         },
         {
           "name": "tags",
           "type": {
             "list": "string"
           },
-          "bit": null
+          "bit": null,
+          "c": {
+            "count": "tag_count"
+          }
+        },
+        {
+          "name": "statuses",
+          "type": {
+            "list": {
+              "prim": "u32"
+            }
+          },
+          "bit": null,
+          "c": {
+            "count": "statuse_count"
+          }
+        },
+        {
+          "name": "stretch_x",
+          "type": {
+            "list": {
+              "prim": "f32"
+            }
+          },
+          "bit": null,
+          "c": {
+            "count": "stretch_x_count"
+          }
         }
       ]
     }
   ],
   "functions": [
     {
-      "id": "log_set_callback",
-      "name": "log_set_callback",
+      "id": "logging::set_callback",
+      "name": "set_callback",
       "module": "logging",
       "rust": "logging::set_callback",
+      "c": "mln_log_set_callback",
       "role": "free",
       "execution": "immediate",
       "params": [
@@ -274,11 +353,27 @@
       }
     },
     {
+      "id": "logging::reset",
+      "name": "reset",
+      "module": "logging",
+      "rust": "logging::reset",
+      "c": "mln_logging_reset",
+      "role": "free",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": false,
+      "doc": {
+        "summary": "Stops logging; [[logging::reset]] is this one, and [[runtime::reset]] another."
+      }
+    },
+    {
       "id": "runtime.new",
       "name": "new",
       "module": "runtime",
       "owner": "runtime",
       "rust": "runtime::Runtime::new",
+      "c": "mln_runtime_new",
       "role": "constructor",
       "execution": "immediate",
       "params": [
@@ -303,6 +398,7 @@
       "module": "runtime",
       "owner": "runtime",
       "rust": "runtime::Runtime::release",
+      "c": "mln_runtime_release",
       "role": "release",
       "execution": "lifecycle",
       "params": [],
@@ -326,6 +422,7 @@
       "module": "runtime",
       "owner": "runtime",
       "rust": "runtime::Runtime::dispose",
+      "c": "mln_runtime_dispose",
       "role": "dispose",
       "execution": "immediate",
       "params": [],
@@ -341,6 +438,7 @@
       "module": "runtime",
       "owner": "runtime",
       "rust": "runtime::Runtime::run_cache_database_operation",
+      "c": "mln_runtime_run_cache_database_operation",
       "role": "method",
       "execution": "operation",
       "params": [
@@ -371,6 +469,7 @@
       "module": "runtime",
       "owner": "runtime",
       "rust": "runtime::Runtime::get_info",
+      "c": "mln_runtime_get_info",
       "role": "method",
       "execution": "immediate",
       "params": [],
@@ -380,6 +479,21 @@
       "fallible": false,
       "doc": {
         "summary": "Reads the runtime's [[runtime_info|info]]; see [[runtime.dispose]]."
+      }
+    },
+    {
+      "id": "runtime::reset",
+      "name": "reset",
+      "module": "runtime",
+      "rust": "runtime::reset",
+      "c": "mln_runtime_reset",
+      "role": "free",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": false,
+      "doc": {
+        "summary": "Resets every runtime, unlike [[logging::reset]]; see [[runtime::reset]]."
       }
     }
   ]

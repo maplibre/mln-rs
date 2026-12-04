@@ -3,8 +3,8 @@
 use proc_macro2::TokenStream;
 use syn::{FnArg, Item, Pat, TraitItem, TypeParamBound};
 
-use super::attrs::{self, CallbackArgs};
-use super::items::{FieldsOf, fields, type_doc};
+use super::attrs::{self, CallbackArgs, Key};
+use super::items::{self, FieldsOf, counted, fields, type_doc};
 use super::types::{self, TypeCx};
 use super::{Context, Errors, ItemKind, Lowered, forbid_cfg, no_args, no_generics, require_pub};
 use crate::naming::snake;
@@ -50,6 +50,7 @@ pub(super) fn callback(cx: &Context<'_>, args: TokenStream, item: &Item, errors:
     no_generics(&method.sig.generics, errors);
     let mut receiver = false;
     let mut params = Vec::new();
+    let mut counts = Vec::new();
     for input in &method.sig.inputs {
         match input {
             FnArg::Receiver(this) => {
@@ -60,8 +61,13 @@ pub(super) fn callback(cx: &Context<'_>, args: TokenStream, item: &Item, errors:
                     errors.at(&typed.pat, "a parameter is a plain name");
                     continue;
                 };
+                let helpers = attrs::helpers(&typed.attrs, &[Key::CCount], "a parameter", errors);
                 if let Some(ty) = types::lower(&typed.ty, TypeCx { owner: None, borrowed: true }, errors) {
-                    params.push(Param { name: name.ident.to_string(), ty });
+                    let name = name.ident.to_string();
+                    if let Some(count) = items::count(&ty, helpers.c_count, errors) {
+                        counts.push((name.clone(), count));
+                    }
+                    params.push(Param { name, ty, c_count: None });
                 }
             }
         }
@@ -85,7 +91,7 @@ pub(super) fn callback(cx: &Context<'_>, args: TokenStream, item: &Item, errors:
         synchronous: args.synchronous,
         stream: args.stream,
     };
-    Some(Lowered { types: vec![cx.type_def(&item.ident, doc, kind)], functions: Vec::new() })
+    Some(counted(cx.type_def(&item.ident, doc, kind), counts))
 }
 
 pub(super) fn registration(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
@@ -104,9 +110,7 @@ pub(super) fn registration(cx: &Context<'_>, args: TokenStream, item: &Item, err
         errors.at(&item.ident, "a registration has one `Box<dyn Callback>` field");
         return None;
     };
-    let kind = TypeKind::Registration {
-        callback: snake(&callback.to_string()),
-        fields: fields(item, FieldsOf::Registration, errors),
-    };
-    Some(Lowered { types: vec![cx.type_def(&item.ident, doc, kind)], functions: Vec::new() })
+    let (fields, counts) = fields(item, FieldsOf::Registration, errors);
+    let kind = TypeKind::Registration { callback: snake(&callback.to_string()), fields };
+    Some(counted(cx.type_def(&item.ident, doc, kind), counts))
 }

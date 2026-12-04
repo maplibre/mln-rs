@@ -1,11 +1,13 @@
 //! The parser of one annotated item of the binding surface.
 //!
 //! An item carries one item attribute, `#[ffi::<kind>(args)]`, and its
-//! fields, variants and methods may carry helpers, `#[ffi(key = value)]`.
-//! [`lower`] checks the item against its kind's rules and turns it into
-//! model items. References to other items are by id, the snake case of their
-//! Rust names, and intra-doc links are `[[RustPath]]` until the extractor
-//! resolves them to ids.
+//! fields, variants, methods and parameters may carry helpers,
+//! `#[ffi(key = value)]`. [`lower`] checks the item against its kind's rules
+//! and turns it into model items, with the C names that it overrides
+//! (`crate::c`). References to other items are by id, the snake case of
+//! their Rust names, and intra-doc links are `[[RustPath]]` until the
+//! extractor resolves them to ids. The `c` keys stay empty until the
+//! extractor projects the model into C.
 //!
 //! Helpers follow the item attribute: rustc resolves the attributes before
 //! it, where `ffi` names the macro crate rather than an attribute.
@@ -23,7 +25,8 @@ use proc_macro2::TokenStream;
 use quote::ToTokens;
 use syn::{Attribute, Item};
 
-use crate::schema::{Doc, Function, TypeDef, TypeKind};
+use crate::c::Overrides;
+use crate::schema::{CNames, Doc, Function, TypeDef, TypeKind};
 
 /// The item attributes, `#[ffi::<kind>]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,6 +117,8 @@ pub fn attr_args(attr: &Attribute) -> TokenStream {
 pub struct Lowered {
     pub types: Vec<TypeDef>,
     pub functions: Vec<Function>,
+    /// The C names that the item gives instead of the rules' own.
+    pub overrides: Overrides,
 }
 
 /// Checks `item`, which carries `#[ffi::<kind>(args)]`, against its kind's
@@ -161,10 +166,17 @@ pub fn module_doc(attrs: &[Attribute], at: proc_macro2::Span) -> syn::Result<Doc
 }
 
 /// Removes the `#[ffi(..)]` helpers from `item` and from its fields,
-/// variants and methods, which leaves what rustc compiles.
+/// variants, methods and parameters, which leaves what rustc compiles.
 pub fn strip_helpers(item: &mut Item) {
     fn strip(attrs: &mut Vec<Attribute>) {
         attrs.retain(|attr| !attr.path().is_ident("ffi"));
+    }
+    fn strip_sig(sig: &mut syn::Signature) {
+        for input in &mut sig.inputs {
+            if let syn::FnArg::Typed(typed) = input {
+                strip(&mut typed.attrs);
+            }
+        }
     }
     fn strip_fields(fields: &mut syn::Fields) {
         fields.iter_mut().for_each(|field| strip(&mut field.attrs));
@@ -186,6 +198,7 @@ pub fn strip_helpers(item: &mut Item) {
             for member in &mut item.items {
                 if let syn::ImplItem::Fn(function) = member {
                     strip(&mut function.attrs);
+                    strip_sig(&mut function.sig);
                 }
             }
         }
@@ -194,10 +207,14 @@ pub fn strip_helpers(item: &mut Item) {
             for member in &mut item.items {
                 if let syn::TraitItem::Fn(function) = member {
                     strip(&mut function.attrs);
+                    strip_sig(&mut function.sig);
                 }
             }
         }
-        Item::Fn(item) => strip(&mut item.attrs),
+        Item::Fn(item) => {
+            strip(&mut item.attrs);
+            strip_sig(&mut item.sig);
+        }
         _ => {}
     }
 }
@@ -215,6 +232,7 @@ impl Context<'_> {
             module: self.module.to_owned(),
             rust: self.rust(&ident.to_string()),
             remote: None,
+            c: CNames::default(),
             doc,
             kind,
         }

@@ -14,7 +14,7 @@ pub enum CacheDatabaseOperation {
 }
 
 /// A registry of plugins.
-#[ffi::object]
+#[ffi::object(c_receiver = "plugins")]
 #[derive(Clone)]
 pub struct Registry(Arc<Inner>);
 
@@ -57,3 +57,7 @@ impl Runtime {
 impl Runtime {
     fn internal(&self) {}
 }
+
+/// Resets every runtime, unlike [`logging::reset`]; see [`reset`].
+#[ffi::export]
+pub fn reset() {}

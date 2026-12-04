@@ -13,9 +13,9 @@
 //! | optional field | its value's type, set by its bit or as none |
 //! | record, union or registration parameter | `const T*`, never null |
 //! | options parameter | `const T*`, where null means the defaults |
-//! | list parameter or field | `const T*` and `<singular>_count` |
-//! | `&self` | the owner's handle, named for its last word |
-//! | returned object or record | `T* out_<last word>` |
+//! | list parameter or field | `const T*` and its C count |
+//! | `&self` | the owner's handle, named for its C receiver |
+//! | returned object or record | `T* out_<receiver>` |
 //! | returned text or JSON | `char* out_x`, `x_capacity`, `out_x_length` |
 //! | returned completion | `const mln_completion* completion` |
 //!
@@ -23,12 +23,12 @@
 //! out_diagnostic` last, but the release that a single-phase object gains,
 //! which returns nothing.
 
-use mln_ffi_model::naming::singular;
-use mln_ffi_model::schema::{Field, Function, IdWidth, Param, Phases, Prim, Role, TypeKind, TypeRef};
+use mln_ffi_model::index::Index as Model;
+use mln_ffi_model::schema::{Field, Function, IdWidth, Param, Phases, Prim, Role, TypeDef, TypeKind, TypeRef};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
-use super::{Model, names};
+use super::{names, receiver};
 
 /// A C type, as a header spells it and as bindgen names it in Rust.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,19 +158,20 @@ pub(crate) fn value(model: &Model<'_>, ty: &TypeRef, place: Place) -> Result<CTy
         TypeRef::WebObject => Ok(CType::named("mln_web_object")),
         TypeRef::Ref(id) => {
             let def = model.ty(id)?;
+            let name = || CType::named(def.c.name.clone());
             match (&def.kind, place) {
-                (TypeKind::Flags { of, .. }, _) => Ok(CType::named(names::flags_type(of))),
                 (
                     TypeKind::Record { .. }
                     | TypeKind::Union { .. }
                     | TypeKind::Options { .. }
                     | TypeKind::Registration { .. },
                     Place::Param,
-                ) => Ok(CType::pointer(CType::named(names::type_name(id)), false)),
-                (TypeKind::Enum { .. } | TypeKind::Newtype { .. } | TypeKind::Object { .. }, _)
-                | (TypeKind::Record { .. } | TypeKind::Union { .. }, Place::Field | Place::CallbackParam) => {
-                    Ok(CType::named(names::type_name(id)))
-                }
+                ) => Ok(CType::pointer(name(), false)),
+                (
+                    TypeKind::Enum { .. } | TypeKind::Flags { .. } | TypeKind::Newtype { .. } | TypeKind::Object { .. },
+                    _,
+                )
+                | (TypeKind::Record { .. } | TypeKind::Union { .. }, Place::Field | Place::CallbackParam) => Ok(name()),
                 _ => Err(format!("the C emitter has no form for a `{id}` in a {}", place.what())),
             }
         }
@@ -243,25 +244,39 @@ pub(crate) fn record_members(model: &Model<'_>, sized: bool, fields: &[Field]) -
         members.push(Member::new("size", size()));
     }
     for field in fields {
-        members.extend(field_members(model, &field.name, &field.ty)?);
+        members.extend(field_members(model, field)?);
     }
     Ok(members)
 }
 
-/// The members that field `name` of type `ty` is: one, or a list's pointer
-/// and count. An optional field is its value's members, which its bit or a
-/// value that holds none leaves out.
+/// The members that `field` is.
 ///
 /// # Errors
 ///
-/// When `ty` has no C form in a field.
-pub(crate) fn field_members(model: &Model<'_>, name: &str, ty: &TypeRef) -> Result<Vec<Member>, String> {
+/// When its type has no C form in a field.
+pub(crate) fn field_members(model: &Model<'_>, field: &Field) -> Result<Vec<Member>, String> {
+    let count = field.c.as_ref().and_then(|c| c.count.as_deref());
+    members(model, &field.name, &field.ty, count)
+}
+
+/// The members that value `name` of type `ty` is, in a struct or a
+/// parameter list: one, or a list's pointer and its C count, `count`. An
+/// optional field is its value's members, which its bit or a value that
+/// holds none leaves out.
+///
+/// # Errors
+///
+/// When `ty` has no C form in a field, or a list has no count.
+pub(crate) fn members(model: &Model<'_>, name: &str, ty: &TypeRef, count: Option<&str>) -> Result<Vec<Member>, String> {
     match ty {
-        TypeRef::List(item) => Ok(vec![
-            Member::new(name, CType::pointer(value(model, item, Place::Field)?, false)),
-            Member::new(format!("{}_count", singular(name)), scalar(Prim::Usize)),
-        ]),
-        TypeRef::Optional(inner) => field_members(model, name, inner),
+        TypeRef::List(item) => {
+            let count = count.ok_or_else(|| format!("the list `{name}` has no C count"))?;
+            Ok(vec![
+                Member::new(name, CType::pointer(value(model, item, Place::Field)?, false)),
+                Member::new(count, scalar(Prim::Usize)),
+            ])
+        }
+        TypeRef::Optional(inner) => members(model, name, inner, count),
         ty => Ok(vec![Member::new(name, value(model, ty, Place::Field)?)]),
     }
 }
@@ -281,7 +296,7 @@ pub(crate) fn registration_members(
 ) -> Result<Vec<Member>, String> {
     let mut members = vec![
         Member::new("size", size()),
-        Member::new("callback", CType::named(names::type_name(callback_id))),
+        Member::new("callback", CType::named(model.ty(callback_id)?.c.name.clone())),
         Member::new("user_data", CType::pointer(CType::Void, true)),
         Member::new("release_user_data", CType::named("mln_user_data_release")),
     ];
@@ -289,7 +304,7 @@ pub(crate) fn registration_members(
         members.push(Member::new("queue", CType::named("mln_delivery_queue")));
     }
     for field in fields {
-        members.extend(field_members(model, &field.name, &field.ty)?);
+        members.extend(field_members(model, field)?);
     }
     Ok(members)
 }
@@ -332,11 +347,12 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
     if let Some(owner) = &function.owner
         && function.role != Role::Constructor
     {
-        params.push(Member::new(names::receiver(owner), CType::named(names::type_name(owner))));
+        let owner = model.ty(owner)?;
+        params.push(Member::new(receiver(owner)?, CType::named(owner.c.name.clone())));
     }
     for param in &function.params {
         if let TypeRef::List(_) = &param.ty {
-            params.extend(field_members(model, &param.name, &param.ty)?);
+            params.extend(members(model, &param.name, &param.ty, param.c_count.as_deref())?);
         } else {
             params.push(Member::new(&param.name, value(model, &param.ty, Place::Param)?));
         }
@@ -353,8 +369,9 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
             params.push(Member::new(format!("out_{name}_length"), CType::pointer(scalar(Prim::Usize), true)));
         }
         Some(TypeRef::Ref(id)) => {
-            let ty = CType::named(names::type_name(id));
-            params.push(Member::new(names::out(id), CType::pointer(ty, true)));
+            let def = model.ty(id)?;
+            let ty = CType::named(def.c.name.clone());
+            params.push(Member::new(names::out(receiver(def)?), CType::pointer(ty, true)));
         }
         Some(other) => return Err(format!("`{}`: the C emitter has no form for a returned {other:?}", function.id)),
     }
@@ -368,7 +385,7 @@ pub(crate) enum ModuleFunction<'a> {
     /// A function of the model.
     Function(&'a Function),
     /// The release that single-phase object `owner` gains.
-    Release(&'a str),
+    Release(&'a TypeDef),
 }
 
 /// The functions of `module` in source order, with each single-phase
@@ -376,12 +393,11 @@ pub(crate) enum ModuleFunction<'a> {
 /// functions for an object that has none.
 pub(crate) fn module_functions<'a>(model: &Model<'a>, module: &str) -> Vec<ModuleFunction<'a>> {
     let functions: Vec<&Function> = model.api.functions.iter().filter(|function| function.module == module).collect();
-    let mut releases: Vec<&str> = model
+    let mut releases: Vec<&TypeDef> = model
         .api
         .types
         .iter()
         .filter(|def| def.module == module && matches!(def.kind, TypeKind::Object { phases: Phases::One }))
-        .map(|def| def.id.as_str())
         .collect();
     let mut out = Vec::new();
     for (index, function) in functions.iter().enumerate() {
@@ -390,7 +406,7 @@ pub(crate) fn module_functions<'a>(model: &Model<'a>, module: &str) -> Vec<Modul
         if let Some(owner) = &function.owner
             && constructs(function)
             && !functions[index + 1..].iter().any(constructs)
-            && let Some(position) = releases.iter().position(|release| release == owner)
+            && let Some(position) = releases.iter().position(|release| release.id == *owner)
         {
             out.push(ModuleFunction::Release(releases.remove(position)));
         }
@@ -401,16 +417,21 @@ pub(crate) fn module_functions<'a>(model: &Model<'a>, module: &str) -> Vec<Modul
 
 /// The release of single-phase object `owner`, which takes its handle and
 /// returns nothing.
-pub(crate) fn single_phase_release(owner: &str) -> Signature {
-    Signature {
+///
+/// # Errors
+///
+/// When the object has no C receiver.
+pub(crate) fn single_phase_release(owner: &TypeDef) -> Result<Signature, String> {
+    Ok(Signature {
         returns: Returns::Void,
-        params: vec![Member::new(names::receiver(owner), CType::named(names::type_name(owner)))],
-    }
+        params: vec![Member::new(receiver(owner)?, CType::named(owner.c.name.clone()))],
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use mln_ffi_model::schema::{Api, Doc, Execution, FORMAT, Overflow, Repr, Stream, TypeDef};
+    use mln_ffi_model::c::{Overrides, project};
+    use mln_ffi_model::schema::{Api, CField, CNames, Doc, Execution, FORMAT, Overflow, Repr, Stream};
 
     use super::*;
 
@@ -420,9 +441,16 @@ mod tests {
             module: "logging".to_owned(),
             rust: String::new(),
             remote: None,
+            c: CNames::default(),
             doc: Doc::default(),
             kind,
         }
+    }
+
+    /// `api` with its C names.
+    fn projected(mut api: Api) -> Api {
+        project(&mut api, &Overrides::default()).unwrap();
+        api
     }
 
     fn api() -> Api {
@@ -433,11 +461,12 @@ mod tests {
                     name: (*name).to_owned(),
                     ty: TypeRef::Prim(Prim::U32),
                     bit: mln_ffi_model::schema::Bit::Absent,
+                    c: None,
                     doc: Doc::default(),
                 })
                 .collect()
         };
-        Api {
+        projected(Api {
             format: FORMAT,
             epoch: 0,
             modules: Vec::new(),
@@ -447,7 +476,7 @@ mod tests {
                     "log_severities",
                     TypeKind::Flags { of: "log_severity".to_owned(), offset: 0, constants: Vec::new() },
                 ),
-                def("logical_size", TypeKind::Record { sized: false, fields: fields(&["width", "height"]) }),
+                def("logical_size", TypeKind::Record { sized: true, fields: fields(&["width", "height"]) }),
                 def("style_expression", TypeKind::Object { phases: Phases::One }),
                 def(
                     "log_callback",
@@ -462,7 +491,7 @@ mod tests {
                 ),
             ],
             functions: Vec::new(),
-        }
+        })
     }
 
     fn function(owner: Option<&str>, name: &str, params: Vec<Param>, result: Option<TypeRef>) -> Function {
@@ -472,6 +501,7 @@ mod tests {
             module: "logging".to_owned(),
             owner: owner.map(ToOwned::to_owned),
             rust: String::new(),
+            c: String::new(),
             role: if owner.is_some() { Role::Method } else { Role::Free },
             execution: Execution::Immediate,
             params,
@@ -526,7 +556,7 @@ mod tests {
     fn functions_take_their_receiver_values_outputs_and_diagnostic() {
         let api = api();
         let model = Model::new(&api);
-        let param = |name: &str, ty| Param { name: name.to_owned(), ty };
+        let param = |name: &str, ty| Param { name: name.to_owned(), ty, c_count: None };
         let cases = [
             (
                 function(
@@ -553,7 +583,10 @@ mod tests {
                 function(
                     Some("style_expression"),
                     "get_size",
-                    vec![param("ids", TypeRef::List(Box::new(TypeRef::Prim(Prim::U32))))],
+                    vec![Param {
+                        c_count: Some("id_count".to_owned()),
+                        ..param("ids", TypeRef::List(Box::new(TypeRef::Prim(Prim::U32))))
+                    }],
                     Some(TypeRef::Ref("logical_size".to_owned())),
                 ),
                 Returns::Status,
@@ -576,7 +609,7 @@ mod tests {
             assert_eq!(signature.returns, returns, "{}", function.id);
             assert_eq!(declared(&signature), params, "{}", function.id);
         }
-        let release = single_phase_release("style_expression");
+        let release = single_phase_release(model.ty("style_expression").unwrap()).unwrap();
         assert_eq!(
             (release.returns, declared(&release)),
             (Returns::Void, vec!["mln_style_expression expression".to_owned()])
@@ -599,7 +632,15 @@ mod tests {
             ("size", TypeRef::Optional(Box::new(r("logical_size"))), vec!["mln_logical_size size"]),
         ];
         for (name, ty, expected) in cases {
-            let members = field_members(&model, name, &ty).unwrap();
+            let count = matches!(ty, TypeRef::List(_)).then(|| "available_image_count".to_owned());
+            let field = Field {
+                name: name.to_owned(),
+                ty,
+                bit: mln_ffi_model::schema::Bit::Absent,
+                c: Some(CField { bit: None, count }),
+                doc: Doc::default(),
+            };
+            let members = field_members(&model, &field).unwrap();
             let declared: Vec<String> = members.iter().map(|member| member.ty.declare(&member.name)).collect();
             assert_eq!(declared, expected, "{name}");
         }
@@ -609,6 +650,7 @@ mod tests {
     fn a_single_phase_objects_release_follows_its_last_constructor() {
         let mut api = api();
         api.types.push(def("registry", TypeKind::Object { phases: Phases::One }));
+        let mut api = projected(api);
         let constructor = |name: &str| Function {
             role: Role::Constructor,
             ..function(Some("style_expression"), name, Vec::new(), Some(TypeRef::Ref("style_expression".to_owned())))
@@ -624,7 +666,7 @@ mod tests {
             .into_iter()
             .map(|function| match function {
                 ModuleFunction::Function(function) => function.name.clone(),
-                ModuleFunction::Release(owner) => format!("{owner} release"),
+                ModuleFunction::Release(owner) => format!("{} release", owner.id),
             })
             .collect();
         assert_eq!(order, ["create", "get_info", "parse", "style_expression release", "evaluate", "registry release"]);

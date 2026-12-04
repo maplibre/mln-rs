@@ -8,12 +8,14 @@
 //! `&self` is a method.
 
 use proc_macro2::TokenStream;
+use syn::ext::IdentExt as _;
 use syn::{FnArg, Item, Pat, Signature, Visibility};
 
 use super::attrs::{self, Key};
 use super::docs::{self, Allowed};
 use super::types::{self, TypeCx};
-use super::{Context, Errors, ItemKind, Lowered, forbid_cfg, no_args, no_generics};
+use super::{Context, Errors, ItemKind, Lowered, forbid_cfg, items, no_args, no_generics};
+use crate::c::Overrides;
 use crate::naming::snake;
 use crate::schema::{Execution, Function, Param, Role, TypeRef};
 
@@ -37,13 +39,14 @@ pub(super) fn export(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &
                 return None;
             };
             let mut functions = Vec::new();
+            let mut overrides = Overrides::default();
             for member in &block.items {
                 let syn::ImplItem::Fn(function) = member else {
                     errors.at(member, "an exported impl holds functions only: put other items in a plain impl");
                     continue;
                 };
                 let parts = Parts { attrs: &function.attrs, vis: &function.vis, sig: &function.sig };
-                if let Some(function) = lower_fn(cx, Some(owner), &parts, errors) {
+                if let Some(function) = lower_fn(cx, Some(owner), &parts, &mut overrides, errors) {
                     functions.push(function);
                 }
             }
@@ -54,12 +57,13 @@ pub(super) fn export(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &
                     "a two-phase object has both `release` and `dispose`, and a single-phase object neither",
                 );
             }
-            Some(Lowered { types: Vec::new(), functions })
+            Some(Lowered { functions, overrides, ..Lowered::default() })
         }
         Item::Fn(function) => {
             let parts = Parts { attrs: &function.attrs, vis: &function.vis, sig: &function.sig };
-            let function = lower_fn(cx, None, &parts, errors)?;
-            Some(Lowered { types: Vec::new(), functions: vec![function] })
+            let mut overrides = Overrides::default();
+            let function = lower_fn(cx, None, &parts, &mut overrides, errors)?;
+            Some(Lowered { functions: vec![function], overrides, ..Lowered::default() })
         }
         _ => {
             errors.at(item, "`#[ffi::export]` is on an inherent impl or a free function");
@@ -75,7 +79,14 @@ struct Parts<'a> {
     sig: &'a Signature,
 }
 
-fn lower_fn(cx: &Context<'_>, owner: Option<&syn::Ident>, parts: &Parts<'_>, errors: &mut Errors) -> Option<Function> {
+/// The function of `parts`, with the C names it gives in `overrides`.
+fn lower_fn(
+    cx: &Context<'_>,
+    owner: Option<&syn::Ident>,
+    parts: &Parts<'_>,
+    overrides: &mut Overrides,
+    errors: &mut Errors,
+) -> Option<Function> {
     let Parts { attrs, vis, sig } = *parts;
     let start = errors.len();
     forbid_cfg(attrs, errors);
@@ -90,12 +101,13 @@ fn lower_fn(cx: &Context<'_>, owner: Option<&syn::Ident>, parts: &Parts<'_>, err
     if let Some(variadic) = &sig.variadic {
         errors.at(variadic, "an exported function isn't variadic");
     }
-    let helpers = attrs::helpers(attrs, &[Key::Execution, Key::Platforms, Key::Name], "a function", errors);
+    let helpers = attrs::helpers(attrs, &[Key::Execution, Key::Platforms, Key::CName], "a function", errors);
     let owner_name = owner.map(ToString::to_string);
     let doc = docs::item(attrs, &sig.ident, owner_name.as_deref(), Allowed { errors: true }, errors);
 
     let mut receiver = false;
     let mut params = Vec::new();
+    let mut counts = Vec::new();
     for input in &sig.inputs {
         match input {
             FnArg::Receiver(this) => {
@@ -109,9 +121,14 @@ fn lower_fn(cx: &Context<'_>, owner: Option<&syn::Ident>, parts: &Parts<'_>, err
                     errors.at(&typed.pat, "a parameter is a plain name");
                     continue;
                 };
+                let param_helpers = attrs::helpers(&typed.attrs, &[Key::CCount], "a parameter", errors);
                 let ty = types::lower(&typed.ty, TypeCx { owner, borrowed: true }, errors);
                 if let Some(ty) = ty {
-                    params.push(Param { name: name.ident.to_string(), ty });
+                    let name = name.ident.unraw().to_string();
+                    if let Some(count) = items::count(&ty, param_helpers.c_count, errors) {
+                        counts.push((name.clone(), count));
+                    }
+                    params.push(Param { name, ty, c_count: None });
                 }
             }
         }
@@ -121,7 +138,7 @@ fn lower_fn(cx: &Context<'_>, owner: Option<&syn::Ident>, parts: &Parts<'_>, err
         return None;
     }
     let (result, fallible) = types::lower_return(&sig.output, TypeCx { owner, borrowed: false }, errors)?;
-    let name = sig.ident.to_string();
+    let name = sig.ident.unraw().to_string();
     let completes = matches!(result, Some(TypeRef::Completion(_)));
 
     let owner_id = owner.map(|owner| snake(&owner.to_string()));
@@ -184,17 +201,24 @@ fn lower_fn(cx: &Context<'_>, owner: Option<&syn::Ident>, parts: &Parts<'_>, err
         return None;
     }
 
-    let model_name = helpers.name.map_or_else(|| name.clone(), |(name, _)| name);
+    let rust_name = sig.ident.to_string();
     let (id, rust) = match (&owner_id, owner) {
-        (Some(owner_id), Some(owner)) => (format!("{owner_id}.{model_name}"), cx.rust(&format!("{owner}::{name}"))),
-        _ => (model_name.clone(), cx.rust(&name)),
+        (Some(owner_id), Some(owner)) => (format!("{owner_id}.{name}"), cx.rust(&format!("{owner}::{rust_name}"))),
+        _ => (format!("{}::{name}", cx.module), cx.rust(&rust_name)),
     };
+    if let Some((c_name, _)) = helpers.c_name {
+        overrides.symbols.insert(id.clone(), c_name);
+    }
+    for (param, count) in counts {
+        overrides.counts.insert((id.clone(), param), count);
+    }
     Some(Function {
         id,
-        name: model_name,
+        name,
         module: cx.module.to_owned(),
         owner: owner_id,
         rust,
+        c: String::new(),
         role,
         execution,
         params,

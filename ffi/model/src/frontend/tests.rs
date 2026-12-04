@@ -21,7 +21,7 @@ fn kind_of(kind: ItemKind, args: TokenStream, item: &Item) -> TypeKind {
 }
 
 fn field(name: &str, ty: TypeRef, bit: Bit) -> Field {
-    Field { name: name.to_owned(), ty, bit, doc: Doc::default() }
+    Field { name: name.to_owned(), ty, bit, c: None, doc: Doc::default() }
 }
 
 fn r(id: &str) -> TypeRef {
@@ -49,9 +49,10 @@ fn data_items_lower_to_their_kinds() {
                     EnumValue {
                         name: "info".to_owned(),
                         value: 1,
+                        c: String::new(),
                         doc: Doc { summary: "For information.".to_owned(), ..Doc::default() },
                     },
-                    EnumValue { name: "warning".to_owned(), value: 2, doc: Doc::default() },
+                    EnumValue { name: "warning".to_owned(), value: 2, c: String::new(), doc: Doc::default() },
                 ],
             },
         ),
@@ -77,11 +78,13 @@ fn data_items_lower_to_their_kinds() {
                     FlagConstant {
                         name: "default".to_owned(),
                         values: vec!["info".to_owned(), "warning".to_owned()],
+                        c: String::new(),
                         doc: Doc { summary: "The defaults.".to_owned(), ..Doc::default() },
                     },
                     FlagConstant {
                         name: "all".to_owned(),
                         values: vec!["info".to_owned(), "warning".to_owned(), "error".to_owned()],
+                        c: String::new(),
                         doc: Doc::default(),
                     },
                 ],
@@ -150,6 +153,7 @@ fn data_items_lower_to_their_kinds() {
                     Variant {
                         name: "metal_layer".to_owned(),
                         value: 1,
+                        c: String::new(),
                         payload: r("metal_layer_target"),
                         platforms: Some(vec![Platform::Ios, Platform::Macos]),
                         doc: Doc::default(),
@@ -157,6 +161,7 @@ fn data_items_lower_to_their_kinds() {
                     Variant {
                         name: "headless".to_owned(),
                         value: 10,
+                        c: String::new(),
                         payload: r("headless_target"),
                         platforms: None,
                         doc: Doc::default(),
@@ -195,9 +200,9 @@ fn data_items_lower_to_their_kinds() {
             TypeKind::Callback {
                 method: "log".to_owned(),
                 params: vec![
-                    Param { name: "severity".to_owned(), ty: r("log_severity") },
-                    Param { name: "code".to_owned(), ty: TypeRef::Prim(Prim::I64) },
-                    Param { name: "message".to_owned(), ty: TypeRef::String },
+                    Param { name: "severity".to_owned(), ty: r("log_severity"), c_count: None },
+                    Param { name: "code".to_owned(), ty: TypeRef::Prim(Prim::I64), c_count: None },
+                    Param { name: "message".to_owned(), ty: TypeRef::String, c_count: None },
                 ],
                 returns: None,
                 reentrant: false,
@@ -304,20 +309,53 @@ fn exported_functions_take_their_roles_from_their_shapes() {
         ]
     );
     assert_eq!(functions[0].result, Some(r("runtime")));
-    assert_eq!(functions[3].params, [Param { name: "operation".to_owned(), ty: r("cache_database_operation") }]);
+    assert_eq!(
+        functions[3].params,
+        [Param { name: "operation".to_owned(), ty: r("cache_database_operation"), c_count: None }]
+    );
     assert_eq!(functions[3].completion_errors.len(), 1);
     assert_eq!(functions[3].rust, "m::Runtime::run_cache_database_operation");
 
     let item: Item = parse_quote! {
         /// Sends log messages to a handler.
-        #[ffi(name = "log_set_callback")]
-        pub fn set_callback(handler: LogHandler) -> Result<(), Error> {}
+        #[ffi(c_name = "log_set_callback")]
+        pub fn set_callback(handler: LogHandler, #[ffi(c_count = "level_count")] r#levels: &[u32]) -> Result<(), Error> {}
     };
-    let function = lowered(ItemKind::Export, quote!(), &item).functions.remove(0);
+    let mut free = lowered(ItemKind::Export, quote!(), &item);
+    let function = free.functions.remove(0);
     assert_eq!(
-        (function.id.as_str(), function.rust.as_str(), function.role),
-        ("log_set_callback", "m::set_callback", Role::Free)
+        (function.id.as_str(), function.name.as_str(), function.rust.as_str(), function.role),
+        ("m::set_callback", "set_callback", "m::set_callback", Role::Free)
     );
+    assert_eq!(function.params[1].name, "levels");
+    assert_eq!(free.overrides.symbols.get("m::set_callback").map(String::as_str), Some("log_set_callback"));
+    let count = ("m::set_callback".to_owned(), "levels".to_owned());
+    assert_eq!(free.overrides.counts.get(&count).map(String::as_str), Some("level_count"));
+}
+
+#[test]
+fn items_give_their_c_overrides() {
+    let object: Item = parse_quote! {
+        /// A session.
+        #[derive(Clone)]
+        pub struct RenderSession(Arc<Inner>);
+    };
+    let object = lowered(ItemKind::Object, quote!(c_receiver = "handle"), &object);
+    assert_eq!(object.overrides.receivers.get("render_session").map(String::as_str), Some("handle"));
+
+    let options: Item = parse_quote! {
+        /// Settings.
+        pub struct CameraConfig {
+            #[ffi(bit = 0)]
+            pub zoom: Option<f64>,
+            #[ffi(c_count = "stretch_x_count")]
+            pub stretch_x: Vec<f32>,
+        }
+    };
+    let options = lowered(ItemKind::Options, quote!(c_mask = "camera_config"), &options);
+    assert_eq!(options.overrides.masks.get("camera_config").map(String::as_str), Some("camera_config"));
+    let count = ("camera_config".to_owned(), "stretch_x".to_owned());
+    assert_eq!(options.overrides.counts.get(&count).map(String::as_str), Some("stretch_x_count"));
 }
 
 #[test]
@@ -573,8 +611,22 @@ fn items_that_break_a_rule_are_errors() {
             ItemKind::Export,
             quote!(),
             parse_quote! { /// Sets.
-            #[ffi(name = "LogSet")] pub fn set() {} },
+            #[ffi(c_name = "LogSet")] pub fn set() {} },
             "snake case",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { /// Sets.
+            pub fn set(#[ffi(c_count = "x_count")] x: u32) {} },
+            "only a list has a C count",
+        ),
+        (
+            ItemKind::Record,
+            quote!(),
+            parse_quote! { /// R.
+            pub struct R { #[ffi(c_count = "a_count")] pub a: u32 } },
+            "only a list has a C count",
         ),
         (
             ItemKind::Callback,
@@ -645,6 +697,15 @@ fn helpers_are_stripped_and_item_attributes_recognized() {
             /// Zoom.
             pub zoom: Option<f64>,
         }
+    };
+    assert_eq!(quote!(#item).to_string(), quote!(#expected).to_string());
+    let mut item: Item = parse_quote! {
+        #[ffi(c_name = "log_set")]
+        pub fn set(#[ffi(c_count = "level_count")] levels: &[u32]) {}
+    };
+    strip_helpers(&mut item);
+    let expected: Item = parse_quote! {
+        pub fn set(levels: &[u32]) {}
     };
     assert_eq!(quote!(#item).to_string(), quote!(#expected).to_string());
 

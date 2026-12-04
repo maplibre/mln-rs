@@ -35,8 +35,35 @@ each item as the crate compiles, with the rules that the extractor reads it by
 
 Helpers follow the item attribute: `#[ffi(bit = n)]` on an options field,
 `#[ffi(platforms(..))]` on a function or a union variant,
-`#[ffi(execution = ..)]` on a function that returns a `Completion`, and
-`#[ffi(name = "..")]`, which renames a function in every language.
+`#[ffi(execution = ..)]` on a function that returns a `Completion`, and the C
+names below.
+
+## Names
+
+Types share one flat namespace, as most of the bindings' languages have one:
+each one's Rust name is unique across the surface. A free function is scoped by
+its module, as `logging::set_callback`, and a method by its object, so their
+names need only be unique there. A doc links a free function of its own module
+by its bare name, and one of another module as `module::name` where the bare
+name is ambiguous.
+
+Each binding projects the Rust names into its language. Only the C projection is
+part of the model, as api.json's `c` keys, which `mln_ffi_model::c` computes as
+the surface is extracted: the C API's names are its ABI, which the bindings that
+call it directly need exactly, and api.json's diff shows their changes. The
+rules derive each C name from the Rust one, and the surface overrides them where
+they can't or shouldn't:
+
+- `#[ffi(c_name = "..")]` on a function gives its C symbol without `mln_`,
+  instead of `mln_<module>_<name>` or `mln_<object>_<name>`.
+- `#[ffi(c_count = "..")]` on a list field or parameter names the C member that
+  holds its length, instead of `<stem>_count`, where the stem is the name
+  without its plural `s`.
+- `#[ffi::options(c_mask = "..")]` gives the stem of an options type's presence
+  mask, `mln_<stem>_fields`, instead of the stem of its name.
+- `#[ffi::object(c_receiver = "..")]` names an object's handle in its C
+  functions, instead of the last word of its name, which none of its methods'
+  parameters may take.
 
 The rest comes from types and names:
 

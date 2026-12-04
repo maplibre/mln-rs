@@ -30,14 +30,25 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
             "broken_references",
             Expect::Errors(&[
                 "mod.rs:1:1: the surface's `mod.rs` declares its epoch",
-                "b.rs:5:12: `Thing` names two items: names are flat across the binding surface",
+                "b.rs:5:12: `Thing` names two items: types share one namespace",
                 "a.rs:11:12: `missing` isn't a type of the binding surface",
                 "a.rs:17:12: a flags type is a set of an enumeration's values, and `point` is no enumeration",
                 "a.rs:28:12: constant `all` names `debug`, which `severity` doesn't have",
-                "a.rs:32:8: `move_point` takes or returns `point` itself, so the record is `#[ffi::record(sized)]`",
+                "a.rs:32:8: `a::move_point` takes or returns `point` itself, so the record is `#[ffi::record(sized)]`",
                 "a.rs:36:12: `point`: a `point` can't hold none itself: give it `#[ffi(bit = n)]`",
                 "a.rs:11:12: the intra-doc link `Nowhere` names no item of the binding surface",
                 "a.rs:50:12: constant `any` names `none`, which has no bit with offset 1",
+            ]),
+        ),
+        (
+            "broken_names",
+            Expect::Errors(&[
+                "b.rs:5:12: `Twin` names two items: types share one namespace",
+                "c.rs:7:12: the intra-doc link `reset` names a function of each of a and b: link `a::reset`",
+                "a.rs:15:12: the C count of the list `status` is named for the stem of its plural name",
+                "a.rs:24:12: the C mask of `camera_config` is named for the stem of its plural name",
+                "b.rs:16:8: `a::reset` and `b::reset_first` both take the C name `mln_a_reset`",
+                "a.rs:42:6: `expression` is named like the C receiver of `expression`'s functions, `expression`",
             ]),
         ),
     ];

@@ -1,18 +1,30 @@
-//! The schema of api.json, format 1: the binding surface of ffi/runtime as
+//! The schema of api.json, format 2: the binding surface of ffi/runtime as
 //! data that every emitter reads.
 //!
-//! Items are named by ids in neutral snake case. A type's id is its Rust
-//! name in snake case (`LogSeverity` is `log_severity`). A member's id is its
-//! owner's id, a dot and its own name: `log_severity.info`,
-//! `style_expression.evaluate`. A free function's id is its name.
+//! Items are named by ids in neutral snake case. Types share one flat
+//! namespace, as most target languages have one: a type's id is its Rust
+//! name in snake case (`LogSeverity` is `log_severity`). A member's id is
+//! its owner's id, a dot and its own name: `log_severity.info`,
+//! `style_expression.evaluate`. A free function is scoped by its module:
+//! `logging::set_callback`.
+//!
+//! Names are Rust's: [`Function::name`] is the function's Rust name, which
+//! each emitter projects into its language. Only the C projection is part
+//! of the model, as the `c` keys, because the C API's names are its ABI,
+//! which the language bindings that call it directly need exactly. The
+//! extractor computes them (`crate::c`) and emitters only read them;
+//! managed emitters ignore them.
 //!
 //! Doc text is Markdown. An intra-doc link is written `[[id]]`, or
-//! `[[id|text]]` when the link has text of its own.
+//! `[[id|text]]` when the link has text of its own; `crate::index` resolves
+//! an id to the item it names.
 
-use serde::{Deserialize, Serialize};
+use serde::de::{MapAccess, Visitor};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// The format of api.json that this schema describes.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// The binding surface.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -165,9 +177,90 @@ pub struct TypeDef {
     /// For a mirror of a type of another crate, that type's path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<String>,
+    /// The type's C names.
+    pub c: CNames,
     pub doc: Doc,
     #[serde(flatten)]
     pub kind: TypeKind,
+}
+
+/// The C names of a type, and of the declarations that its kind adds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CNames {
+    /// The typedef: `mln_<id>`, or a flags type's set, `mln_<of>_flags`.
+    pub name: String,
+    /// The word that names one value of an object, sized record, options,
+    /// union or registration in C: an object's receiver and the out handle
+    /// `out_<receiver>` that returns one, a record's out parameter, and the
+    /// parameter of a struct's reader.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receiver: Option<String>,
+    /// A single-phase object's release, `mln_<id>_release`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
+    /// A union's kind enum, `mln_<id>_kind`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// A union's data union, `mln_<id>_data`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+    /// A flags type's bit enum, `mln_<of>_flag`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flag: Option<String>,
+    /// A flags type's bits, `MLN_<OF>_FLAG_<VALUE>`, by the name of the
+    /// enum's value, in value order. A value below the offset has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bits: Option<NameMap>,
+    /// The bit enum of an options type's presence mask, `mln_<stem>_field`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// An options type's presence mask, `mln_<stem>_fields`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<String>,
+}
+
+/// Names by name, in order: a JSON object whose members keep their order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NameMap(pub Vec<(String, String)>);
+
+impl NameMap {
+    /// The name that `key` maps to.
+    #[must_use]
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.0.iter().find(|(known, _)| known == key).map(|(_, name)| name.as_str())
+    }
+}
+
+impl Serialize for NameMap {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (key, name) in &self.0 {
+            map.serialize_entry(key, name)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for NameMap {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Entries;
+        impl<'de> Visitor<'de> for Entries {
+            type Value = NameMap;
+
+            fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                f.write_str("an object of names")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<NameMap, A::Error> {
+                let mut entries = Vec::new();
+                while let Some(entry) = access.next_entry()? {
+                    entries.push(entry);
+                }
+                Ok(NameMap(entries))
+            }
+        }
+        deserializer.deserialize_map(Entries)
+    }
 }
 
 /// What a type is, with what its kind has.
@@ -247,8 +340,22 @@ pub struct Field {
     /// has none. Absent from other fields.
     #[serde(default, skip_serializing_if = "Bit::is_absent")]
     pub bit: Bit,
+    /// The field's C names, when it has a bit or a count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub c: Option<CField>,
     #[serde(default, skip_serializing_if = "Doc::is_empty")]
     pub doc: Doc,
+}
+
+/// The C names of a field.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CField {
+    /// An options field's bit in the mask, `MLN_<STEM>_<FIELD>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bit: Option<String>,
+    /// The member that holds a list's length, `<stem>_count`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<String>,
 }
 
 /// An options field's bit.
@@ -293,6 +400,8 @@ impl Doc {
 pub struct EnumValue {
     pub name: String,
     pub value: u32,
+    /// The C constant, `MLN_<ENUM>_<VALUE>`.
+    pub c: String,
     #[serde(default, skip_serializing_if = "Doc::is_empty")]
     pub doc: Doc,
 }
@@ -303,6 +412,8 @@ pub struct FlagConstant {
     pub name: String,
     /// The names of the enum's values in the set.
     pub values: Vec<String>,
+    /// The C constant, `MLN_<OF>_FLAG_<NAME>`.
+    pub c: String,
     #[serde(default, skip_serializing_if = "Doc::is_empty")]
     pub doc: Doc,
 }
@@ -312,6 +423,8 @@ pub struct FlagConstant {
 pub struct Variant {
     pub name: String,
     pub value: u32,
+    /// The C constant of the variant's kind, `MLN_<UNION>_KIND_<VARIANT>`.
+    pub c: String,
     pub payload: TypeRef,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platforms: Option<Vec<Platform>>,
@@ -341,9 +454,10 @@ pub enum Overflow {
 /// A function of the binding surface.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Function {
+    /// `<owner>.<name>` for a function of an object, and `<module>::<name>`
+    /// for a free function.
     pub id: String,
-    /// The function's name: its Rust name, or the name it overrides that
-    /// with.
+    /// The function's Rust name, unique within its owner or module.
     pub name: String,
     pub module: String,
     /// The id of the object that a method or constructor belongs to.
@@ -351,6 +465,9 @@ pub struct Function {
     pub owner: Option<String>,
     /// The Rust path under `mln_ffi_runtime::api`.
     pub rust: String,
+    /// The C symbol: `mln_<owner>_<name>` for a function of an object,
+    /// `mln_<module>_<name>` for a free function, or `mln_<c_name>`.
+    pub c: String,
     pub role: Role,
     pub execution: Execution,
     /// The parameters after the receiver.
@@ -410,6 +527,9 @@ pub struct Param {
     pub name: String,
     #[serde(rename = "type")]
     pub ty: TypeRef,
+    /// The C parameter that holds a list's length, `<stem>_count`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub c_count: Option<String>,
 }
 
 /// A reference to a type.
@@ -492,15 +612,21 @@ mod tests {
 
     #[test]
     fn options_fields_carry_a_bit_or_null_and_other_fields_none() {
-        let field = |bit| Field { name: "zoom".to_owned(), ty: TypeRef::Prim(Prim::F64), bit, doc: Doc::default() };
+        let field =
+            |bit, c| Field { name: "zoom".to_owned(), ty: TypeRef::Prim(Prim::F64), bit, c, doc: Doc::default() };
+        let named = Some(CField { bit: Some("MLN_CAMERA_OPTION_ZOOM".to_owned()), count: None });
         let cases = [
-            (Bit::Absent, r#"{"name":"zoom","type":{"prim":"f64"}}"#),
-            (Bit::None(()), r#"{"name":"zoom","type":{"prim":"f64"},"bit":null}"#),
-            (Bit::Set(3), r#"{"name":"zoom","type":{"prim":"f64"},"bit":3}"#),
+            (Bit::Absent, None, r#"{"name":"zoom","type":{"prim":"f64"}}"#),
+            (Bit::None(()), None, r#"{"name":"zoom","type":{"prim":"f64"},"bit":null}"#),
+            (
+                Bit::Set(3),
+                named,
+                r#"{"name":"zoom","type":{"prim":"f64"},"bit":3,"c":{"bit":"MLN_CAMERA_OPTION_ZOOM"}}"#,
+            ),
         ];
-        for (bit, json) in cases {
-            assert_eq!(serde_json::to_string(&field(bit)).unwrap(), json);
-            assert_eq!(serde_json::from_str::<Field>(json).unwrap(), field(bit));
+        for (bit, c, json) in cases {
+            assert_eq!(serde_json::to_string(&field(bit, c.clone())).unwrap(), json);
+            assert_eq!(serde_json::from_str::<Field>(json).unwrap(), field(bit, c));
         }
     }
 
@@ -511,17 +637,75 @@ mod tests {
             module: "logging".to_owned(),
             rust: "logging::LogSeverity".to_owned(),
             remote: None,
+            c: CNames { name: "mln_log_severity".to_owned(), ..CNames::default() },
             doc: Doc { summary: "A severity.".to_owned(), ..Doc::default() },
             kind: TypeKind::Enum {
                 repr: Repr::U32,
-                values: vec![EnumValue { name: "info".to_owned(), value: 1, doc: Doc::default() }],
+                values: vec![EnumValue {
+                    name: "info".to_owned(),
+                    value: 1,
+                    c: "MLN_LOG_SEVERITY_INFO".to_owned(),
+                    doc: Doc::default(),
+                }],
             },
         };
         let json = serde_json::to_string(&ty).unwrap();
         assert_eq!(
             json,
-            r#"{"id":"log_severity","module":"logging","rust":"logging::LogSeverity","doc":{"summary":"A severity."},"kind":"enum","repr":"u32","values":[{"name":"info","value":1}]}"#
+            r#"{"id":"log_severity","module":"logging","rust":"logging::LogSeverity","c":{"name":"mln_log_severity"},"doc":{"summary":"A severity."},"kind":"enum","repr":"u32","values":[{"name":"info","value":1,"c":"MLN_LOG_SEVERITY_INFO"}]}"#
         );
         assert_eq!(serde_json::from_str::<TypeDef>(&json).unwrap(), ty);
+    }
+
+    #[test]
+    fn c_names_keep_their_order_and_skip_what_a_kind_lacks() {
+        let names = CNames {
+            name: "mln_log_severity_flags".to_owned(),
+            flag: Some("mln_log_severity_flag".to_owned()),
+            bits: Some(NameMap(vec![
+                ("warning".to_owned(), "MLN_LOG_SEVERITY_FLAG_WARNING".to_owned()),
+                ("info".to_owned(), "MLN_LOG_SEVERITY_FLAG_INFO".to_owned()),
+            ])),
+            ..CNames::default()
+        };
+        let json = serde_json::to_string(&names).unwrap();
+        assert_eq!(
+            json,
+            r#"{"name":"mln_log_severity_flags","flag":"mln_log_severity_flag","bits":{"warning":"MLN_LOG_SEVERITY_FLAG_WARNING","info":"MLN_LOG_SEVERITY_FLAG_INFO"}}"#
+        );
+        let parsed = serde_json::from_str::<CNames>(&json).unwrap();
+        assert_eq!(parsed, names);
+        assert_eq!(parsed.bits.as_ref().and_then(|bits| bits.get("info")), Some("MLN_LOG_SEVERITY_FLAG_INFO"));
+    }
+
+    #[test]
+    fn functions_and_params_carry_their_c_names() {
+        let function = Function {
+            id: "logging::set_callback".to_owned(),
+            name: "set_callback".to_owned(),
+            module: "logging".to_owned(),
+            owner: None,
+            rust: "logging::set_callback".to_owned(),
+            c: "mln_log_set_callback".to_owned(),
+            role: Role::Free,
+            execution: Execution::Immediate,
+            params: vec![Param {
+                name: "ids".to_owned(),
+                ty: TypeRef::List(Box::new(TypeRef::Prim(Prim::U32))),
+                c_count: Some("id_count".to_owned()),
+            }],
+            result: None,
+            fallible: false,
+            errors: Vec::new(),
+            completion_errors: Vec::new(),
+            platforms: None,
+            doc: Doc { summary: "Sets.".to_owned(), ..Doc::default() },
+        };
+        let json = serde_json::to_string(&function).unwrap();
+        assert_eq!(
+            json,
+            r#"{"id":"logging::set_callback","name":"set_callback","module":"logging","rust":"logging::set_callback","c":"mln_log_set_callback","role":"free","execution":"immediate","params":[{"name":"ids","type":{"list":{"prim":"u32"}},"c_count":"id_count"}],"result":null,"fallible":false,"doc":{"summary":"Sets."}}"#
+        );
+        assert_eq!(serde_json::from_str::<Function>(&json).unwrap(), function);
     }
 }

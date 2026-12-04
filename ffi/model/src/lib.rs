@@ -10,11 +10,17 @@
 //!   accept the same items.
 //! - [`naming`]: the names that the model and its emitters derive from Rust
 //!   names.
+//! - [`c`]: the C projection, the names of the C API, which the extractor
+//!   records in the model.
+//! - [`index`]: the model's items by id, and the targets of its intra-doc
+//!   links.
 //!
 //! The front-end checks what one item shows. What needs several items, such
 //! as whether a reference names a type of the surface, tools/binding-gen
 //! checks.
 
+pub mod c;
 pub mod frontend;
+pub mod index;
 pub mod naming;
 pub mod schema;

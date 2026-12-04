@@ -10,10 +10,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use mln_ffi_model::index::Index as Model;
 use mln_ffi_model::schema::{Doc, ErrorDoc, Field, Function, Module, TypeDef, TypeKind, TypeRef};
 
 use super::lower::{self, CType, Member, Place, Returns, Signature};
-use super::{Model, names, reflow, status};
+use super::{reflow, status, text};
 
 /// The column that lines end by.
 const WIDTH: usize = 80;
@@ -31,7 +32,7 @@ pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<String, Strin
     for item in lower::module_functions(model, &module.name) {
         match item {
             lower::ModuleFunction::Function(function) => header.function(function)?,
-            lower::ModuleFunction::Release(owner) => header.single_phase_release(owner),
+            lower::ModuleFunction::Release(owner) => header.single_phase_release(owner)?,
         }
     }
     Ok(header.finish(&module.doc))
@@ -121,89 +122,95 @@ struct Header<'a> {
     used: BTreeSet<String>,
 }
 
+/// A name of the model's C projection that a kind has.
+fn c_name<'a>(name: Option<&'a String>, def: &TypeDef, what: &str) -> Result<&'a str, String> {
+    name.map(String::as_str).ok_or_else(|| format!("`{}` has no C {what}", def.id))
+}
+
 impl Header<'_> {
     fn type_def(&mut self, def: &TypeDef) -> Result<(), String> {
-        let name = names::type_name(&def.id);
+        let name = def.c.name.as_str();
         match &def.kind {
             TypeKind::Object { .. } => {}
             TypeKind::Enum { values, .. } => {
                 let constants = values
                     .iter()
-                    .map(|value| (&value.doc, format!("{} = {}", names::constant(&def.id, &value.name), value.value)))
+                    .map(|value| (&value.doc, format!("{} = {}", value.c, value.value)))
                     .collect::<Vec<_>>();
                 self.doc(&def.doc, &[], &[], "");
-                self.enumeration(&name, &constants);
+                self.enumeration(name, &constants);
             }
             TypeKind::Flags { of, offset, constants } => {
-                let TypeKind::Enum { values, .. } = &self.model.ty(of)?.kind else {
+                let of_def = self.model.ty(of)?;
+                let TypeKind::Enum { values, .. } = &of_def.kind else {
                     return Err(format!("`{}` is a set of `{of}`, which is no enum", def.id));
                 };
+                let bits = def.c.bits.as_ref().ok_or_else(|| format!("`{}` has no C bits", def.id))?;
+                let flag = |value: &str| {
+                    bits.get(value).map(ToOwned::to_owned).ok_or_else(|| format!("`{of}.{value}` has no bit"))
+                };
                 let bit = |value: &str| match offset {
-                    0 => format!("1U << {}", names::constant(of, value)),
-                    offset => format!("1U << ({} - {offset}U)", names::constant(of, value)),
+                    0 => format!("1U << {value}"),
+                    offset => format!("1U << ({value} - {offset}U)"),
                 };
                 // A value below the offset has no bit.
-                let mut items: Vec<(&Doc, String)> = values
-                    .iter()
-                    .filter(|value| value.value >= *offset)
-                    .map(|value| {
-                        (&value.doc, format!("{} = {}", names::flag_constant(of, &value.name), bit(&value.name)))
-                    })
-                    .collect();
-                for constant in constants {
-                    let terms: Vec<String> =
-                        constant.values.iter().map(|value| names::flag_constant(of, value)).collect();
-                    items.push((
-                        &constant.doc,
-                        format!("{} = {}", names::flag_constant(of, &constant.name), terms.join(" | ")),
-                    ));
+                let mut items: Vec<(&Doc, String)> = Vec::new();
+                for value in values.iter().filter(|value| value.value >= *offset) {
+                    items.push((&value.doc, format!("{} = {}", flag(&value.name)?, bit(&value.c))));
                 }
-                let summary = format!("A bit of {}: one {}.", names::flags_type(of), names::type_name(of));
+                for constant in constants {
+                    let terms = constant.values.iter().map(|value| flag(value)).collect::<Result<Vec<_>, _>>()?;
+                    items.push((&constant.doc, format!("{} = {}", constant.c, terms.join(" | "))));
+                }
+                let flag_type = c_name(def.c.flag.as_ref(), def, "bit enum")?;
+                let summary = format!("A bit of {name}: one {}.", of_def.c.name);
                 self.doc(&Doc { summary, ..Doc::default() }, &[], &[], "");
-                self.enumeration(&names::flag_type(of), &items);
+                self.enumeration(flag_type, &items);
                 self.doc(&def.doc, &[], &[], "");
-                let _ = writeln!(self.body, "typedef uint32_t {};\n", names::flags_type(of));
+                let _ = writeln!(self.body, "typedef uint32_t {name};\n");
             }
             TypeKind::Record { sized, fields } => {
                 let members = lower::record_members(self.model, *sized, fields)?;
                 self.doc(&def.doc, &[], &[], "");
-                self.structure(&name, &members, fields)?;
+                self.structure(name, &members, fields)?;
             }
             TypeKind::Options { fields } => {
                 let bits: Vec<(&Field, u32)> =
                     fields.iter().filter_map(|field| field.bit.get().map(|bit| (field, bit))).collect();
                 let mut members = vec![Member { name: "size".to_owned(), ty: lower::size() }];
                 if !bits.is_empty() {
-                    let constants = bits
-                        .iter()
-                        .map(|(field, bit)| {
-                            (&field.doc, format!("{} = 1U << {bit}", names::field_constant(&def.id, &field.name)))
-                        })
-                        .collect::<Vec<_>>();
+                    let mut constants = Vec::new();
+                    for (field, bit) in &bits {
+                        let constant = field.c.as_ref().and_then(|c| c.bit.as_ref());
+                        let constant = constant.ok_or_else(|| format!("`{}.{}` has no C bit", def.id, field.name))?;
+                        constants.push((&field.doc, format!("{constant} = 1U << {bit}")));
+                    }
+                    let field_type = c_name(def.c.field.as_ref(), def, "mask bit enum")?;
+                    let fields_type = c_name(def.c.fields.as_ref(), def, "mask")?;
                     let summary = format!("The fields that {name} sets.");
                     self.doc(&Doc { summary, ..Doc::default() }, &[], &[], "");
-                    self.enumeration(&names::field_type(&def.id), &constants);
-                    let summary = format!("A set of {} bits.", names::field_type(&def.id));
+                    self.enumeration(field_type, &constants);
+                    let summary = format!("A set of {field_type} bits.");
                     self.doc(&Doc { summary, ..Doc::default() }, &[], &[], "");
-                    let _ = writeln!(self.body, "typedef uint32_t {};\n", names::fields_type(&def.id));
-                    members.push(Member { name: "fields".to_owned(), ty: CType::named(names::fields_type(&def.id)) });
+                    let _ = writeln!(self.body, "typedef uint32_t {fields_type};\n");
+                    members.push(Member { name: "fields".to_owned(), ty: CType::named(fields_type) });
                 }
                 for field in fields {
-                    members.extend(lower::field_members(self.model, &field.name, &field.ty)?);
+                    members.extend(lower::field_members(self.model, field)?);
                 }
                 self.doc(&def.doc, &[], &[], "");
-                self.structure(&name, &members, fields)?;
+                self.structure(name, &members, fields)?;
             }
             TypeKind::Union { variants, .. } => {
                 let kinds = variants
                     .iter()
-                    .map(|variant| {
-                        (&variant.doc, format!("{} = {}", names::union_constant(&def.id, &variant.name), variant.value))
-                    })
+                    .map(|variant| (&variant.doc, format!("{} = {}", variant.c, variant.value)))
                     .collect::<Vec<_>>();
+                let kind = c_name(def.c.kind.as_ref(), def, "kind enum")?;
+                let data = c_name(def.c.data.as_ref(), def, "data union")?;
                 let summary = format!("The kind of a {name}.");
                 self.doc(&Doc { summary, ..Doc::default() }, &[], &[], "");
-                self.enumeration(&names::union_kind(&def.id), &kinds);
+                self.enumeration(kind, &kinds);
                 let mut members = Vec::new();
                 for variant in variants {
                     members.push(Member {
@@ -213,19 +220,19 @@ impl Header<'_> {
                 }
                 let summary = format!("The data of a {name}, which its kind selects.");
                 self.doc(&Doc { summary, ..Doc::default() }, &[], &[], "");
-                self.aggregate("union", &names::union_data(&def.id), &members, &[]);
+                self.aggregate("union", data, &members, &[]);
                 let members = [
                     Member { name: "size".to_owned(), ty: lower::size() },
-                    Member { name: "kind".to_owned(), ty: CType::named(names::union_kind(&def.id)) },
-                    Member { name: "data".to_owned(), ty: CType::named(names::union_data(&def.id)) },
+                    Member { name: "kind".to_owned(), ty: CType::named(kind) },
+                    Member { name: "data".to_owned(), ty: CType::named(data) },
                 ];
                 self.doc(&def.doc, &[], &[], "");
-                self.aggregate("struct", &name, &members, &[]);
+                self.aggregate("struct", name, &members, &[]);
             }
             TypeKind::Newtype { inner } => {
                 let inner = lower::value(self.model, inner, Place::Field)?;
                 self.doc(&def.doc, &[], &[], "");
-                let _ = writeln!(self.body, "typedef {};\n", inner.declare(&name));
+                let _ = writeln!(self.body, "typedef {};\n", inner.declare(name));
             }
             TypeKind::Callback { params, returns, .. } => {
                 let params = lower::callback_params(self.model, params)?;
@@ -244,7 +251,7 @@ impl Header<'_> {
                 };
                 let members = lower::registration_members(self.model, callback, synchronous, fields)?;
                 self.doc(&def.doc, &[], &[], "");
-                self.structure(&name, &members, fields)?;
+                self.structure(name, &members, fields)?;
             }
         }
         Ok(())
@@ -261,14 +268,16 @@ impl Header<'_> {
             lifetimes.push_str(&lower::returned_text_lifetimes(word));
         }
         self.doc(&doc, &function.errors, &function.completion_errors, "");
-        self.declare_function(&names::function(function), &signature);
+        self.declare_function(&function.c, &signature);
         Ok(())
     }
 
-    fn single_phase_release(&mut self, owner: &str) {
-        let summary = format!("Releases a {}.", names::type_name(owner));
+    fn single_phase_release(&mut self, owner: &TypeDef) -> Result<(), String> {
+        let summary = format!("Releases a {}.", owner.c.name);
+        let release = c_name(owner.c.release.as_ref(), owner, "release")?;
         self.doc(&Doc { summary, ..Doc::default() }, &[], &[], "");
-        self.declare_function(&format!("mln_{owner}_release"), &lower::single_phase_release(owner));
+        self.declare_function(release, &lower::single_phase_release(owner)?);
+        Ok(())
     }
 
     fn declare_function(&mut self, name: &str, signature: &Signature) {
@@ -320,7 +329,7 @@ impl Header<'_> {
     fn structure(&mut self, name: &str, members: &[Member], fields: &[Field]) -> Result<(), String> {
         let mut docs = Vec::new();
         for field in fields {
-            let count = lower::field_members(self.model, &field.name, &field.ty)?.len();
+            let count = lower::field_members(self.model, field)?.len();
             docs.push(Some(&field.doc));
             docs.extend(core::iter::repeat_n(None, count - 1));
         }
@@ -347,12 +356,12 @@ impl Header<'_> {
     fn doc(&mut self, doc: &Doc, errors: &[ErrorDoc], completion_errors: &[ErrorDoc], indent: &str) {
         let width = WIDTH - indent.len() - 3;
         let mut paragraphs = Vec::new();
-        for text in [&doc.summary, &doc.body] {
-            paragraphs.extend(reflow(&self.model.text(text), width));
+        for part in [&doc.summary, &doc.body] {
+            paragraphs.extend(reflow(&text(self.model, part), width));
         }
-        let mut section = |title: &str, text: &str| {
+        let mut section = |title: &str, content: &str| {
             let mut lines = vec![format!("{title}:")];
-            for (index, paragraph) in reflow(text, width).into_iter().enumerate() {
+            for (index, paragraph) in reflow(content, width).into_iter().enumerate() {
                 if index > 0 {
                     lines.push(String::new());
                 }
@@ -361,12 +370,12 @@ impl Header<'_> {
             paragraphs.push(lines);
         };
         if let Some(threads) = &doc.sections.threads {
-            section("Threads", &self.model.text(threads));
+            section("Threads", &text(self.model, threads));
         }
         let bullets = |errors: &[ErrorDoc]| {
             let lines: Vec<String> = errors
                 .iter()
-                .map(|error| format!("- {} {}", status(error.kind), self.model.text(&error.doc)))
+                .map(|error| format!("- {} {}", status(error.kind), text(self.model, &error.doc)))
                 .collect();
             lines.join("\n")
         };
@@ -377,7 +386,7 @@ impl Header<'_> {
             section("Completes with", &bullets(completion_errors));
         }
         if let Some(lifetimes) = &doc.sections.lifetimes {
-            section("Lifetimes", &self.model.text(lifetimes));
+            section("Lifetimes", &text(self.model, lifetimes));
         }
         match paragraphs.as_slice() {
             [] => {}
@@ -408,7 +417,7 @@ impl Header<'_> {
         let guard = format!("MAPLIBRE_NATIVE_C_{}_H", self.module.to_uppercase());
         let mut out = String::new();
         let _ = writeln!(out, "/**\n * @file maplibre_native_c/{}.h", self.module);
-        for paragraph in reflow(&self.model.text(&doc.summary), WIDTH - 3) {
+        for paragraph in reflow(&text(self.model, &doc.summary), WIDTH - 3) {
             for line in paragraph {
                 let _ = writeln!(out, " * {line}");
             }
@@ -440,26 +449,13 @@ impl Header<'_> {
     fn includes(&self) -> Vec<String> {
         let mut modules: BTreeMap<String, &str> = BTreeMap::new();
         for def in &self.model.api.types {
-            let module = def.module.as_str();
-            modules.insert(names::type_name(&def.id), module);
-            match &def.kind {
-                TypeKind::Flags { of, .. } => {
-                    modules.insert(names::flag_type(of), module);
-                    modules.insert(names::flags_type(of), module);
-                }
-                TypeKind::Union { .. } => {
-                    modules.insert(names::union_kind(&def.id), module);
-                    modules.insert(names::union_data(&def.id), module);
-                }
-                TypeKind::Options { .. } => {
-                    modules.insert(names::field_type(&def.id), module);
-                    modules.insert(names::fields_type(&def.id), module);
-                }
-                _ => {}
-            }
             // Handles are base.h's.
             if matches!(def.kind, TypeKind::Object { .. }) {
-                modules.remove(&names::type_name(&def.id));
+                continue;
+            }
+            let names = [&def.c.flag, &def.c.kind, &def.c.data, &def.c.field, &def.c.fields];
+            for name in core::iter::once(&def.c.name).chain(names.into_iter().flatten()) {
+                modules.insert(name.clone(), def.module.as_str());
             }
         }
         // The vocabulary's types that other headers declare.

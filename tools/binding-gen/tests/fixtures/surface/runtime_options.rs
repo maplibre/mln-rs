@@ -10,4 +10,7 @@ pub struct RuntimeOptions {
     #[ffi(bit = 0)]
     pub maximum_cache_size: Option<u64>,
     pub tags: Vec<String>,
+    pub statuses: Vec<u32>,
+    #[ffi(c_count = "stretch_x_count")]
+    pub stretch_x: Vec<f32>,
 }
