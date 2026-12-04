@@ -229,11 +229,13 @@ run = "cargo run -q -p mln-rs-binding-gen -- generate"
 
 # The Python binding (bindings/python/README.md): its Python modules, which
 # binding-gen writes from api.json, the environment of uv.lock, and the
-# extension module, which maturin builds into that environment.
+# extension module, which maturin builds into that environment. The
+# environment's Python is the one that [tools] pins, never one that uv
+# installed itself.
 [tasks."python:build"]
 description = "Build the Python binding into bindings/python/.venv"
 dir = "{{ config_root }}/bindings/python"
-env = { UV_PYTHON_DOWNLOADS = "never" }
+env = { UV_PYTHON_DOWNLOADS = "never", UV_PYTHON_PREFERENCE = "only-system" }
 run = [
   "cargo run -q --locked -p mln-rs-binding-gen -- emit python --out python",
   "uv sync --locked --python python3",
