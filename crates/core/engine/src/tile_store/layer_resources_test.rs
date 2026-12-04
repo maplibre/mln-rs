@@ -243,7 +243,10 @@ fn a_failed_file_settles_and_loads_again_only_when_a_retry_may_work() {
     fixture.settle();
     assert!(held.are_settled(), "a failure settles the tile");
     for (index, (url, retry)) in cases.iter().enumerate() {
-        assert!(matches!(held.get(index).unwrap().state(), ResourceState::Failed { retry: r } if r == *retry), "{url}");
+        assert!(
+            matches!(held.get(index).unwrap().state(), ResourceState::Failed { retry: r, .. } if r == *retry),
+            "{url}"
+        );
     }
     assert!(handler.decoded.lock().is_empty(), "nothing to decode");
 
@@ -266,7 +269,7 @@ fn a_file_that_fails_to_decode_settles_without_a_value() {
     let held = fixture.hold(layer_type, &[url("https://example.com/bad.glb", false)]);
     fixture.settle();
     assert_eq!(*handler.decoded.lock(), [(0, "https://example.com/bad.glb".to_owned())]);
-    assert!(matches!(held.get(0).unwrap().state(), ResourceState::Failed { retry: false }));
+    assert!(matches!(held.get(0).unwrap().state(), ResourceState::Failed { retry: false, .. }));
     assert_eq!(metadata_text(&held, 0), None);
 }
 
@@ -385,7 +388,7 @@ fn retry_held_restarts_live_transient_failures() {
     let held = fixture.hold(layer_type, &[url("https://example.com/down.glb", false)]);
     fixture.settle();
     assert!(held.are_settled());
-    assert!(matches!(held.get(0).unwrap().state(), ResourceState::Failed { retry: true }));
+    assert!(matches!(held.get(0).unwrap().state(), ResourceState::Failed { retry: true, .. }));
 
     // Transient failure clears; retry_held restarts the held resource in place.
     fail_transient.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -510,4 +513,80 @@ fn resolve_delivers_layout_bytes_and_reports_recovery_after_failure() {
         1,
         "loaded sibling is not re-fetched"
     );
+}
+
+#[test]
+fn sweep_evicts_failed_layouts_once_holders_drop() {
+    use mln_style::collections::VecSet;
+
+    use super::LayerResourceWait;
+    use crate::RegistryBuilder;
+    use crate::layer::layer_resource::LayoutResourceKey;
+
+    let (layer_type, _) = layer_type("test:evict-failed-layout");
+    let mut builder = RegistryBuilder::new();
+    builder.add_dynamic_layer_type(layer_type).unwrap();
+    let registry = builder.build();
+
+    let mut fixture = Fixture::new(|_| Err(Reason::NotFound));
+    let key = LayoutResourceKey::new("test:evict-failed-layout", 0, "https://example.com/missing.glb", false);
+    let wants = VecSet::from([key.clone()]);
+    let file_source: Arc<dyn FileSource> = Arc::<StubFileSource>::clone(&fixture.file_source);
+    let inbox = fixture.inbox.sender().clone();
+    let cx = LoadCx { file_source: Some(&file_source), inbox: &inbox };
+
+    let mut wait = LayerResourceWait::default();
+    assert!(fixture.store.resolve(&wants, &mut wait, &registry, &cx).is_none());
+    fixture.settle();
+    let failed = fixture.store.resolve(&wants, &mut wait, &registry, &cx).expect("settled");
+    assert!(failed.failed.contains(&key));
+    assert_eq!(fixture.store.failed_layouts.len(), 1);
+
+    // Sweeping while the holder is still alive keeps the failure bookkeeping.
+    fixture.store.sweep();
+    assert_eq!(fixture.store.failed_layouts.len(), 1);
+
+    // Dropping the last holder lets sweep() evict it.
+    drop(wait);
+    fixture.store.sweep();
+    assert!(fixture.store.failed_layouts.is_empty());
+}
+
+#[test]
+fn permanent_failures_are_reported_again_on_new_still_requests() {
+    use crate::render::events::RendererEvent;
+
+    let (layer_type, _) = layer_type("test:still-permanent-failure");
+    let mut fixture = Fixture::new(|_| Err(Reason::NotFound));
+    let file_source: Arc<dyn FileSource> = Arc::<StubFileSource>::clone(&fixture.file_source);
+    let inbox = fixture.inbox.sender().clone();
+    let cx = LoadCx { file_source: Some(&file_source), inbox: &inbox };
+
+    // Still request #1 fails with NotFound (retry = false) and emits one ResourceError.
+    fixture.store.set_still_mode(true, true);
+    let held = fixture.hold(layer_type, &[url("https://example.com/404.glb", false)]);
+    fixture.settle();
+    let events_1 = fixture.store.take_events();
+    assert_eq!(events_1.len(), 1);
+    assert!(matches!(events_1[0], RendererEvent::ResourceError(_)));
+    assert_eq!(fixture.requests().len(), 1);
+
+    // Same still request (new_request = false) does not duplicate the error.
+    fixture.store.set_still_mode(true, false);
+    fixture.store.retry_held(&held, &cx);
+    assert!(fixture.store.take_events().is_empty());
+
+    // Continuous mode does not re-emit cached permanent errors.
+    fixture.store.set_still_mode(false, false);
+    let _again = fixture.hold(layer_type, &[url("https://example.com/404.glb", false)]);
+    assert!(fixture.store.take_events().is_empty());
+
+    // Still request #2 reports the cached permanent failure once (without re-fetching).
+    fixture.store.set_still_mode(true, true);
+    fixture.store.retry_held(&held, &cx);
+    let _other_tile = fixture.hold(layer_type, &[url("https://example.com/404.glb", false)]);
+    let events_2 = fixture.store.take_events();
+    assert_eq!(events_2.len(), 1);
+    assert!(matches!(events_2[0], RendererEvent::ResourceError(_)));
+    assert_eq!(fixture.requests().len(), 1, "cached permanent failure is not re-fetched");
 }

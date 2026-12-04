@@ -18,6 +18,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use mln_style::error::Error;
 use parking_lot::Mutex;
 
 use crate::layer::dynamic::DynamicLayerType;
@@ -116,6 +117,9 @@ pub struct LayerResource {
     /// The store's revision at the resource's last change, which tells a
     /// tile's draws to remake what they made of it.
     revision: AtomicU64,
+    /// The latest still-image request epoch that already received this
+    /// resource's permanent failure event.
+    reported_still: AtomicU64,
 }
 
 /// Compact wire-native layout data of a decoded plugin resource, shared
@@ -198,6 +202,7 @@ pub enum ResourceState {
     /// again may work, as after a connection error.
     Failed {
         retry: bool,
+        error: Error,
     },
 }
 
@@ -209,7 +214,14 @@ impl std::fmt::Debug for LayerResource {
 
 impl LayerResource {
     pub(crate) fn new(layer_type: &'static DynamicLayerType, kind: u32, url: String) -> Self {
-        LayerResource { layer_type, kind, url, state: Mutex::new(ResourceState::Loading), revision: AtomicU64::new(0) }
+        LayerResource {
+            layer_type,
+            kind,
+            url,
+            state: Mutex::new(ResourceState::Loading),
+            revision: AtomicU64::new(0),
+            reported_still: AtomicU64::new(0),
+        }
     }
 
     pub(crate) fn layer_type(&self) -> &'static DynamicLayerType {
@@ -257,6 +269,14 @@ impl LayerResource {
 
     pub(crate) fn revision(&self) -> u64 {
         self.revision.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn reported_still(&self) -> u64 {
+        self.reported_still.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_reported_still(&self, epoch: u64) {
+        self.reported_still.store(epoch, Ordering::Relaxed);
     }
 
     pub(crate) fn set_state(&self, state: ResourceState, revision: u64) {

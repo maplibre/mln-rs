@@ -286,16 +286,35 @@ impl<'a> TileMut<'a> {
 
     /// Retries failed layout resources for this tile: in place when the tile is
     /// waiting on dependencies, or by relaying out when a built/shown answer
-    /// lacked one.
+    /// lacked one. Re-reports cached permanent failures for the active still
+    /// request.
     pub(crate) fn retry_failed_layer_resources(&mut self) {
         if let Pipeline::Layout(layout) = &mut self.tile.pipeline
             && let LayoutWork::Waiting(waiting) = &mut layout.work
         {
+            self.store.report_permanent_layer_resource_failures(waiting.wait.layer_resources.held.values());
             waiting.wait.layer_resources.retry();
             waiting.wait.revisions = None;
             return;
         }
-        self.relayout_if_lacked(|answer| !answer.failed_layer_resources.is_empty());
+        match self.tile.pipeline.layout().map(|layout| &layout.work) {
+            Some(LayoutWork::Running(Running { answer, .. }) | LayoutWork::Ready(Resume { answer, .. })) => {
+                self.store.report_permanent_layer_resource_failures(answer.held_layer_resources.values());
+            }
+            Some(LayoutWork::Current) | None => {
+                if let Some(geometry) = self.tile.contents().and_then(Contents::geometry) {
+                    self.store.report_permanent_layer_resource_failures(geometry.answer.held_layer_resources.values());
+                }
+            }
+            Some(LayoutWork::Outdated | LayoutWork::Waiting(_)) => {}
+        }
+        self.relayout_if_lacked(|answer| {
+            answer.failed_layer_resources.iter().any(|key| {
+                answer.held_layer_resources.get(key).is_none_or(|resource| {
+                    matches!(resource.state(), crate::layer::layer_resource::ResourceState::Failed { retry: true, .. })
+                })
+            })
+        });
     }
 
     /// Restarts transiently failed draw resources held by the tile's shown

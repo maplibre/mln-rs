@@ -130,10 +130,21 @@ impl StoreContext {
     }
 
     /// Restarts transiently failed draw resources held by `geometry`'s dynamic
-    /// buckets.
+    /// buckets, and re-reports cached permanent failures for the active still
+    /// request.
     pub(crate) fn retry_contents_resources(&mut self, geometry: &crate::tile_store::contents::GeometryContents) {
         let cx = LoadCx { file_source: self.file_source.as_ref(), inbox: &self.inbox };
         geometry.result.layer_render_data.retry_resources(|held| self.layer_resources.retry_held(held, &cx));
+        self.collect_resource_events();
+    }
+
+    /// Re-reports cached permanent layout-resource failures for the active
+    /// still request.
+    pub(crate) fn report_permanent_layer_resource_failures<'a>(
+        &mut self,
+        resources: impl IntoIterator<Item = &'a Arc<crate::layer::layer_resource::LayerResource>>,
+    ) {
+        self.layer_resources.report_permanent_failures(resources);
         self.collect_resource_events();
     }
 
@@ -586,6 +597,13 @@ impl TileStore {
                 );
             }
         }
+    }
+
+    /// Updates whether the store is serving a still-image request so cached
+    /// permanent layer-resource failures are re-reported on each new still
+    /// request.
+    pub(crate) fn set_still_mode(&mut self, still: bool, new_request: bool) {
+        self.ctx.layer_resources.set_still_mode(still, new_request);
     }
 
     /// Retries failed layout and draw resources of tiles in the active cover,

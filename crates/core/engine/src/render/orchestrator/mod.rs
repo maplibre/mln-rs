@@ -275,6 +275,7 @@ impl RenderOrchestrator {
         let new_still = !clock.continuous
             && update_parameters.still_image_request
             && update_parameters.still_image_request_id != self.still_image_request_id;
+        self.tile_store.set_still_mode(!clock.continuous && update_parameters.still_image_request, new_still);
         if new_still {
             self.still_image_request_id = update_parameters.still_image_request_id;
             // A tile laid out without the glyphs of a failed range lays out

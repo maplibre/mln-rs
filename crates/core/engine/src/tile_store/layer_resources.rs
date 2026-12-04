@@ -90,11 +90,16 @@ pub(crate) struct LayerResourceStore {
     /// In-flight `Job::Resource` jobs, mapping `job_id` to resource address.
     in_flight_jobs: HashMap<u64, usize>,
     /// Layout resources (`(layer_type, kind, url)`) that failed while a tile
-    /// was waiting for them, so loading them later triggers a tile relayout.
-    failed_layouts: VecSet<(String, u32, String)>,
+    /// was waiting for them, weakly tied to the failed resource so `sweep()`
+    /// prunes entries once no tile holds them anymore.
+    failed_layouts: HashMap<(String, u32, String), Weak<LayerResource>>,
     /// Previously failed layout resources that have loaded since the last
     /// [`take_recovered`](Self::take_recovered).
     recovered: VecSet<(String, u32, String)>,
+    /// Active still-image request epoch (`None` in continuous mode), so cached
+    /// permanent failures are re-reported once per new still request.
+    active_still: Option<u64>,
+    next_still_epoch: u64,
     requests: u64,
     next_job_id: u64,
     /// The ids of loaded resources ([`ResourceState::Loaded`]).
@@ -121,6 +126,18 @@ struct DecodeState {
 impl LayerResourceStore {
     pub(crate) fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Updates whether the store is serving a still-image request. Each new
+    /// still request advances the epoch so cached permanent failures are
+    /// reported again once for that request.
+    pub(crate) fn set_still_mode(&mut self, still: bool, new_request: bool) {
+        if !still {
+            self.active_still = None;
+        } else if new_request || self.active_still.is_none() {
+            self.next_still_epoch += 1;
+            self.active_still = Some(self.next_still_epoch);
+        }
     }
 
     pub(crate) fn take_events(&mut self) -> Vec<RendererEvent> {
@@ -158,6 +175,9 @@ impl LayerResourceStore {
             };
             let refused = key.refused;
             let resource = if refused && let Some(existing) = wait.held.get(key) {
+                if let ResourceState::Failed { retry: false, error } = existing.state() {
+                    self.report_if_still_unreported(existing, &error);
+                }
                 Arc::clone(existing)
             } else {
                 let entry = DrawResourceRef { kind: key.kind, url: key.url.clone(), from_tile_data: refused };
@@ -172,7 +192,8 @@ impl LayerResourceStore {
                     resolved.resources.insert(key.clone(), None);
                     if !refused {
                         resolved.failed.insert(key.clone());
-                        self.failed_layouts.insert((key.layer_type.clone(), key.kind, key.url.clone()));
+                        self.failed_layouts
+                            .insert((key.layer_type.clone(), key.kind, key.url.clone()), Arc::downgrade(&resource));
                     }
                 }
             }
@@ -199,11 +220,29 @@ impl LayerResourceStore {
         HeldResources(refs.iter().map(|entry| self.resource(layer_type, entry, now, cx)).collect())
     }
 
-    /// Restarts any resource in `held` that failed transiently (`retry: true`).
+    /// Restarts any resource in `held` that failed transiently (`retry: true`)
+    /// and re-reports cached permanent failures for the active still request.
     pub(crate) fn retry_held(&mut self, held: &HeldResources, cx: &LoadCx<'_>) {
         for resource in &held.0 {
-            if matches!(resource.state(), ResourceState::Failed { retry: true }) {
-                self.load_primary(resource, cx);
+            match resource.state() {
+                ResourceState::Failed { retry: true, .. } => self.load_primary(resource, cx),
+                ResourceState::Failed { retry: false, error } => {
+                    self.report_if_still_unreported(resource, &error);
+                }
+                ResourceState::Loading | ResourceState::Loaded { .. } => {}
+            }
+        }
+    }
+
+    /// Re-reports cached permanent failures among `resources` for the active
+    /// still request.
+    pub(crate) fn report_permanent_failures<'a>(
+        &mut self,
+        resources: impl IntoIterator<Item = &'a Arc<LayerResource>>,
+    ) {
+        for resource in resources {
+            if let ResourceState::Failed { retry: false, error } = resource.state() {
+                self.report_if_still_unreported(resource, &error);
             }
         }
     }
@@ -224,8 +263,14 @@ impl LayerResourceStore {
         }
         let key = (std::ptr::from_ref(layer_type).addr(), entry.kind, entry.url.clone());
         if let Some(resource) = self.resources.get(&key).and_then(Weak::upgrade) {
-            if matches!(resource.state(), ResourceState::Failed { retry: true }) && resource.revision() < since {
-                self.load_primary(&resource, cx);
+            match resource.state() {
+                ResourceState::Failed { retry: true, .. } if resource.revision() < since => {
+                    self.load_primary(&resource, cx);
+                }
+                ResourceState::Failed { retry: false, error } => {
+                    self.report_if_still_unreported(&resource, &error);
+                }
+                ResourceState::Loading | ResourceState::Loaded { .. } | ResourceState::Failed { .. } => {}
             }
             return resource;
         }
@@ -379,7 +424,7 @@ impl LayerResourceStore {
                     resource.kind(),
                     resource.url().to_owned(),
                 );
-                if self.failed_layouts.remove(&key) {
+                if self.failed_layouts.remove(&key).is_some_and(|weak| weak.strong_count() > 0) {
                     self.recovered.insert(key);
                 }
                 self.loaded += 1;
@@ -463,6 +508,16 @@ impl LayerResourceStore {
         }
         self.queued_decodes.retain(|addr| self.decodes.contains_key(addr));
         self.resources.retain(|_, resource| resource.strong_count() > 0);
+        self.failed_layouts.retain(|_, resource| resource.strong_count() > 0);
+    }
+
+    fn report_if_still_unreported(&mut self, resource: &LayerResource, error: &Error) {
+        if let Some(epoch) = self.active_still
+            && resource.reported_still() < epoch
+        {
+            resource.set_reported_still(epoch);
+            self.events.push(RendererEvent::ResourceError(error.clone()));
+        }
     }
 
     fn fail(&mut self, resource: &LayerResource, error: &Error, retry: bool) {
@@ -473,8 +528,11 @@ impl LayerResourceStore {
             error = %error,
             "Failed to load a layer resource"
         );
+        if let Some(epoch) = self.active_still {
+            resource.set_reported_still(epoch);
+        }
         self.events.push(RendererEvent::ResourceError(error.clone()));
-        self.set_state(resource, ResourceState::Failed { retry });
+        self.set_state(resource, ResourceState::Failed { retry, error: error.clone() });
     }
 
     fn set_state(&mut self, resource: &LayerResource, state: ResourceState) {
