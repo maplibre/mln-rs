@@ -13,7 +13,8 @@ version:
 
 The `publish = false` packages (the desktop app, the browser build in
 examples/web and ffi/web-shaper, the C API in ffi/c and ffi/plugin-c, the FFI
-runtime in ffi/runtime, and the test tools) are not released.
+runtime in ffi/runtime with its binding model and macros in ffi/model and
+ffi/macros, and the tools) are not released.
 
 ## Releasing a version
 

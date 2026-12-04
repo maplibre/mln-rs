@@ -1,0 +1,412 @@
+//! The arguments of item attributes, and the `#[ffi(..)]` helpers.
+
+use proc_macro2::{Span, TokenStream};
+use syn::parse::{ParseStream, Parser};
+use syn::punctuated::Punctuated;
+use syn::spanned::Spanned;
+use syn::{Attribute, Ident, LitBool, LitInt, LitStr, Token, bracketed, parenthesized};
+
+use super::{Errors, docs};
+use crate::schema::{Doc, Execution, Overflow, Platform, Stream};
+
+/// A helper key, `#[ffi(key ..)]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Key {
+    Bit,
+    Platforms,
+    Execution,
+    Name,
+}
+
+impl Key {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Bit => "bit",
+            Self::Platforms => "platforms",
+            Self::Execution => "execution",
+            Self::Name => "name",
+        }
+    }
+}
+
+/// The helpers of a field, variant or function.
+#[derive(Default)]
+pub(crate) struct Helpers {
+    /// `bit = n`: an options field's bit.
+    pub(crate) bit: Option<(u32, Span)>,
+    /// `platforms(..)`: the platforms that a function or variant is limited
+    /// to.
+    pub(crate) platforms: Option<Vec<Platform>>,
+    /// `execution = ..`: how a function runs.
+    pub(crate) execution: Option<(Execution, Span)>,
+    /// `name = ".."`: the name that every language uses instead of the Rust
+    /// one.
+    pub(crate) name: Option<(String, Span)>,
+}
+
+/// Parses the helpers among `attrs`, rejecting the keys that `allowed`
+/// leaves out, where `what` names what carries them.
+pub(crate) fn helpers(attrs: &[Attribute], allowed: &[Key], what: &str, errors: &mut Errors) -> Helpers {
+    let mut helpers = Helpers::default();
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident("ffi")) {
+        let parsed = attr.parse_nested_meta(|meta| {
+            let key = [Key::Bit, Key::Platforms, Key::Execution, Key::Name]
+                .into_iter()
+                .find(|key| meta.path.is_ident(key.name()))
+                .ok_or_else(|| meta.error("unknown helper: use bit, platforms, execution or name"))?;
+            if !allowed.contains(&key) {
+                return Err(meta.error(format!("{what} takes no `{}` helper", key.name())));
+            }
+            match key {
+                Key::Bit => {
+                    let bit: LitInt = meta.value()?.parse()?;
+                    let value: u32 = bit.base10_parse()?;
+                    if value >= 32 {
+                        return Err(syn::Error::new_spanned(&bit, "a bit is less than 32"));
+                    }
+                    set(&mut helpers.bit, (value, bit.span()), &meta)?;
+                }
+                Key::Platforms => {
+                    let content;
+                    parenthesized!(content in meta.input);
+                    let mut platforms = Vec::new();
+                    for name in Punctuated::<Ident, Token![,]>::parse_terminated(&content)? {
+                        let Some(known) = Platform::from_name(&name.to_string()) else {
+                            let names: Vec<_> = Platform::ALL.iter().map(|(name, _)| *name).collect();
+                            return Err(syn::Error::new_spanned(
+                                name,
+                                format!("unknown platform: use {}", names.join(", ")),
+                            ));
+                        };
+                        if platforms.contains(&known) {
+                            return Err(syn::Error::new_spanned(name, "platform listed twice"));
+                        }
+                        platforms.push(known);
+                    }
+                    if platforms.is_empty() {
+                        return Err(meta.error("`platforms` lists at least one platform"));
+                    }
+                    platforms.sort_unstable();
+                    set(&mut helpers.platforms, platforms, &meta)?;
+                }
+                Key::Execution => {
+                    let ident: Ident = meta.value()?.parse()?;
+                    let execution = match ident.to_string().as_str() {
+                        "command" => Execution::Command,
+                        "query" => Execution::Query,
+                        "operation" => Execution::Operation,
+                        "snapshot" => Execution::Snapshot,
+                        _ => {
+                            return Err(syn::Error::new_spanned(
+                                &ident,
+                                "unknown execution: use command, query, operation or snapshot",
+                            ));
+                        }
+                    };
+                    set(&mut helpers.execution, (execution, ident.span()), &meta)?;
+                }
+                Key::Name => {
+                    let name: LitStr = meta.value()?.parse()?;
+                    let value = name.value();
+                    if value.is_empty()
+                        || !value.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+                    {
+                        return Err(syn::Error::new_spanned(&name, "a name is in snake case"));
+                    }
+                    set(&mut helpers.name, (value, name.span()), &meta)?;
+                }
+            }
+            Ok(())
+        });
+        if let Err(error) = parsed {
+            errors.push(error);
+        }
+    }
+    helpers
+}
+
+fn set<T>(slot: &mut Option<T>, value: T, meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
+    if slot.is_some() {
+        return Err(meta.error("helper given twice"));
+    }
+    *slot = Some(value);
+    Ok(())
+}
+
+/// `#[ffi::record]`'s arguments: `sized` or nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RecordArgs {
+    /// Whether the record begins with a size in C.
+    pub sized: bool,
+}
+
+impl RecordArgs {
+    /// # Errors
+    ///
+    /// When `args` isn't `sized` or empty.
+    pub fn parse(args: TokenStream) -> syn::Result<Self> {
+        let mut parsed = Self::default();
+        syn::meta::parser(|meta| {
+            if meta.path.is_ident("sized") {
+                parsed.sized = true;
+                Ok(())
+            } else {
+                Err(meta.error("`#[ffi::record]` takes `sized` or nothing"))
+            }
+        })
+        .parse2(args)?;
+        Ok(parsed)
+    }
+}
+
+/// `#[ffi::flags(of = E, offset = N, constants(NAME = [A, B], ..))]`.
+#[derive(Clone)]
+pub struct FlagsArgs {
+    /// The enum whose values are the bits.
+    pub of: Ident,
+    /// What each value's bit is shifted by less: bit = 1 << (value − offset).
+    pub offset: u32,
+    pub constants: Vec<FlagConstantArg>,
+}
+
+/// A named set of a flags type's values.
+#[derive(Clone)]
+pub struct FlagConstantArg {
+    /// The constant's doc comments, which may precede it in the arguments.
+    pub attrs: Vec<Attribute>,
+    pub name: Ident,
+    /// The enum's variants in the set.
+    pub values: Vec<Ident>,
+}
+
+impl FlagConstantArg {
+    pub(crate) fn doc(&self, errors: &mut Errors) -> Doc {
+        docs::member(&self.attrs, &self.name, errors)
+    }
+}
+
+impl FlagsArgs {
+    /// # Errors
+    ///
+    /// When `args` aren't the flags' arguments.
+    pub fn parse(args: TokenStream) -> syn::Result<Self> {
+        let span = args.span();
+        let (mut of, mut offset, mut constants) = (None, None, Vec::new());
+        syn::meta::parser(|meta| {
+            if meta.path.is_ident("of") {
+                of = Some(meta.value()?.parse::<Ident>()?);
+            } else if meta.path.is_ident("offset") {
+                offset = Some(meta.value()?.parse::<LitInt>()?.base10_parse::<u32>()?);
+            } else if meta.path.is_ident("constants") {
+                let content;
+                parenthesized!(content in meta.input);
+                constants = parse_constants(&content)?;
+            } else {
+                return Err(meta.error("`#[ffi::flags]` takes `of`, `offset` and `constants`"));
+            }
+            Ok(())
+        })
+        .parse2(args)?;
+        let of = of.ok_or_else(|| syn::Error::new(span, "`#[ffi::flags]` names its enum: `of = E`"))?;
+        Ok(Self { of, offset: offset.unwrap_or(0), constants })
+    }
+}
+
+fn parse_constants(input: ParseStream<'_>) -> syn::Result<Vec<FlagConstantArg>> {
+    let mut constants = Vec::new();
+    while !input.is_empty() {
+        let attrs = input.call(Attribute::parse_outer)?;
+        let name: Ident = input.parse()?;
+        input.parse::<Token![=]>()?;
+        let content;
+        bracketed!(content in input);
+        let values = Punctuated::<Ident, Token![,]>::parse_terminated(&content)?.into_iter().collect();
+        constants.push(FlagConstantArg { attrs, name, values });
+        if !input.is_empty() {
+            input.parse::<Token![,]>()?;
+        }
+    }
+    Ok(constants)
+}
+
+/// `#[ffi::callback(..)]`'s arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallbackArgs {
+    /// `reentrant = false` when the callback can't call the library.
+    pub reentrant: bool,
+    /// `synchronous`: the library waits for the callback's result.
+    pub synchronous: bool,
+    /// `stream(capacity = N, overflow = drop_oldest | drop_newest)`.
+    pub stream: Option<Stream>,
+}
+
+impl CallbackArgs {
+    /// # Errors
+    ///
+    /// When `args` aren't a callback's arguments, or name neither or both of
+    /// `synchronous` and `stream`.
+    pub fn parse(args: TokenStream) -> syn::Result<Self> {
+        let span = args.span();
+        let mut parsed = Self { reentrant: true, synchronous: false, stream: None };
+        syn::meta::parser(|meta| {
+            if meta.path.is_ident("reentrant") {
+                parsed.reentrant = meta.value()?.parse::<LitBool>()?.value;
+            } else if meta.path.is_ident("synchronous") {
+                parsed.synchronous = true;
+            } else if meta.path.is_ident("stream") {
+                let (mut capacity, mut overflow) = (None, None);
+                meta.parse_nested_meta(|stream| {
+                    if stream.path.is_ident("capacity") {
+                        let value: LitInt = stream.value()?.parse()?;
+                        let value: u32 = value.base10_parse()?;
+                        if value == 0 {
+                            return Err(stream.error("a stream holds at least one call"));
+                        }
+                        capacity = Some(value);
+                    } else if stream.path.is_ident("overflow") {
+                        let ident: Ident = stream.value()?.parse()?;
+                        overflow = Some(match ident.to_string().as_str() {
+                            "drop_oldest" => Overflow::DropOldest,
+                            "drop_newest" => Overflow::DropNewest,
+                            _ => return Err(syn::Error::new_spanned(ident, "use drop_oldest or drop_newest")),
+                        });
+                    } else {
+                        return Err(stream.error("`stream` takes `capacity` and `overflow`"));
+                    }
+                    Ok(())
+                })?;
+                let (Some(capacity), Some(overflow)) = (capacity, overflow) else {
+                    return Err(meta.error("`stream` names its `capacity` and its `overflow`"));
+                };
+                parsed.stream = Some(Stream { capacity, overflow });
+            } else {
+                return Err(meta.error("`#[ffi::callback]` takes `reentrant`, `synchronous` and `stream`"));
+            }
+            Ok(())
+        })
+        .parse2(args)?;
+        if parsed.synchronous == parsed.stream.is_some() {
+            return Err(syn::Error::new(
+                span,
+                "a callback is `synchronous`, or queues its calls in a `stream(capacity = N, overflow = ..)`",
+            ));
+        }
+        Ok(parsed)
+    }
+}
+
+/// `#[ffi::remote(path)]`'s argument: the mirrored type's path.
+#[derive(Clone)]
+pub struct RemoteArgs {
+    pub path: syn::Path,
+}
+
+impl RemoteArgs {
+    /// # Errors
+    ///
+    /// When `args` isn't a path.
+    pub fn parse(args: TokenStream) -> syn::Result<Self> {
+        let span = args.span();
+        let path: syn::Path = syn::parse2(args).map_err(|_| {
+            syn::Error::new(span, "`#[ffi::remote]` names the mirrored type: `remote(crate::path::Type)`")
+        })?;
+        if path.segments.len() < 2 {
+            return Err(syn::Error::new_spanned(path, "a remote path names the type's crate"));
+        }
+        Ok(Self { path })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use quote::quote;
+
+    use super::*;
+
+    #[test]
+    fn item_attribute_arguments_parse() {
+        assert!(RecordArgs::parse(quote!(sized)).unwrap().sized);
+        assert!(!RecordArgs::parse(quote!()).unwrap().sized);
+
+        let flags = FlagsArgs::parse(quote!(
+            of = LogSeverity,
+            offset = 1,
+            constants(
+                /// Both.
+                BOTH = [Info, Warning],
+            )
+        ))
+        .unwrap();
+        assert_eq!((flags.of.to_string(), flags.offset, flags.constants.len()), ("LogSeverity".to_owned(), 1, 1));
+        assert_eq!(flags.constants[0].values.len(), 2);
+        assert_eq!(flags.constants[0].attrs.len(), 1);
+        assert_eq!(FlagsArgs::parse(quote!(of = E)).unwrap().offset, 0);
+
+        let callback = CallbackArgs::parse(quote!(synchronous)).unwrap();
+        assert_eq!(callback, CallbackArgs { reentrant: true, synchronous: true, stream: None });
+        let callback =
+            CallbackArgs::parse(quote!(reentrant = false, stream(capacity = 4, overflow = drop_newest))).unwrap();
+        assert_eq!(
+            callback,
+            CallbackArgs {
+                reentrant: false,
+                synchronous: false,
+                stream: Some(Stream { capacity: 4, overflow: Overflow::DropNewest })
+            }
+        );
+
+        assert_eq!(RemoteArgs::parse(quote!(mln_style::size::Size)).unwrap().path.segments.len(), 3);
+    }
+
+    #[test]
+    fn malformed_arguments_are_errors() {
+        let cases = [
+            (RecordArgs::parse(quote!(packed)).err(), "takes `sized` or nothing"),
+            (FlagsArgs::parse(quote!(offset = 1)).err(), "names its enum"),
+            (FlagsArgs::parse(quote!(of = E, bits = 8)).err(), "takes `of`, `offset` and `constants`"),
+            (FlagsArgs::parse(quote!(of = E, constants(ALL = Info))).err(), "expected square brackets"),
+            (CallbackArgs::parse(quote!(reentrant = false)).err(), "is `synchronous`, or queues"),
+            (
+                CallbackArgs::parse(quote!(synchronous, stream(capacity = 1, overflow = drop_oldest))).err(),
+                "is `synchronous`, or queues",
+            ),
+            (CallbackArgs::parse(quote!(stream(capacity = 0, overflow = drop_oldest))).err(), "at least one call"),
+            (CallbackArgs::parse(quote!(stream(capacity = 1, overflow = block))).err(), "drop_oldest or drop_newest"),
+            (CallbackArgs::parse(quote!(stream(capacity = 1))).err(), "names its `capacity` and its `overflow`"),
+            (RemoteArgs::parse(quote!(Size)).err(), "names the type's crate"),
+            (RemoteArgs::parse(quote!("Size")).err(), "names the mirrored type"),
+        ];
+        for (error, message) in cases {
+            let error = error.map(|error| error.to_string()).unwrap_or_default();
+            assert!(error.contains(message), "{message}: {error}");
+        }
+    }
+
+    #[test]
+    fn helpers_parse_where_they_are_allowed() {
+        let attrs: Vec<Attribute> = vec![
+            syn::parse_quote!(#[ffi(execution = query, platforms(macos, android))]),
+            syn::parse_quote!(#[ffi(name = "log_set_callback")]),
+        ];
+        let mut errors = Errors::default();
+        let parsed = helpers(&attrs, &[Key::Execution, Key::Platforms, Key::Name], "a function", &mut errors);
+        assert_eq!(errors.len(), 0);
+        assert_eq!(parsed.execution.map(|(execution, _)| execution), Some(Execution::Query));
+        assert_eq!(parsed.platforms, Some(vec![Platform::Android, Platform::Macos]));
+        assert_eq!(parsed.name.map(|(name, _)| name).as_deref(), Some("log_set_callback"));
+
+        let cases: [(Attribute, &str); 5] = [
+            (syn::parse_quote!(#[ffi(bit = 1)]), "a function takes no `bit` helper"),
+            (syn::parse_quote!(#[ffi(skip)]), "unknown helper"),
+            (syn::parse_quote!(#[ffi(execution = lifecycle)]), "unknown execution"),
+            (syn::parse_quote!(#[ffi(platforms(macos, macos))]), "listed twice"),
+            (syn::parse_quote!(#[ffi(platforms())]), "at least one platform"),
+        ];
+        for (attr, message) in cases {
+            let mut errors = Errors::default();
+            helpers(&[attr], &[Key::Execution, Key::Platforms, Key::Name], "a function", &mut errors);
+            let error = errors.finish(()).unwrap_err().to_string();
+            assert!(error.contains(message), "{message}: {error}");
+        }
+    }
+}

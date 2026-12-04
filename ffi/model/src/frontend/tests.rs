@@ -1,0 +1,658 @@
+use quote::quote;
+use syn::parse_quote;
+
+use super::*;
+use crate::schema::{
+    Bit, EnumValue, Execution, Field, FlagConstant, Overflow, Param, Phases, Platform, Prim, Repr, Role, Stream,
+    TypeRef, Variant,
+};
+
+fn lowered(kind: ItemKind, args: TokenStream, item: &Item) -> Lowered {
+    match lower(kind, args, item, "m") {
+        Ok(lowered) => lowered,
+        Err(error) => panic!("{}: {error}", quote!(#item)),
+    }
+}
+
+fn kind_of(kind: ItemKind, args: TokenStream, item: &Item) -> TypeKind {
+    let lowered = lowered(kind, args, item);
+    assert_eq!(lowered.types.len(), 1);
+    lowered.types[0].kind.clone()
+}
+
+fn field(name: &str, ty: TypeRef, bit: Bit) -> Field {
+    Field { name: name.to_owned(), ty, bit, doc: Doc::default() }
+}
+
+fn r(id: &str) -> TypeRef {
+    TypeRef::Ref(id.to_owned())
+}
+
+#[test]
+fn data_items_lower_to_their_kinds() {
+    let cases: Vec<(ItemKind, TokenStream, Item, TypeKind)> = vec![
+        (
+            ItemKind::Enumeration,
+            quote!(),
+            parse_quote! {
+                /// A severity.
+                #[repr(u32)]
+                pub enum LogSeverity {
+                    /// For information.
+                    Info = 1,
+                    Warning = 2,
+                }
+            },
+            TypeKind::Enum {
+                repr: Repr::U32,
+                values: vec![
+                    EnumValue {
+                        name: "info".to_owned(),
+                        value: 1,
+                        doc: Doc { summary: "For information.".to_owned(), ..Doc::default() },
+                    },
+                    EnumValue { name: "warning".to_owned(), value: 2, doc: Doc::default() },
+                ],
+            },
+        ),
+        (
+            ItemKind::Flags,
+            quote!(
+                of = LogSeverity,
+                offset = 0,
+                constants(
+                    /// The defaults.
+                    DEFAULT = [Info, Warning],
+                    ALL = [Info, Warning, Error]
+                )
+            ),
+            parse_quote! {
+                /// A set of severities.
+                pub struct LogSeverities(u32);
+            },
+            TypeKind::Flags {
+                of: "log_severity".to_owned(),
+                offset: 0,
+                constants: vec![
+                    FlagConstant {
+                        name: "default".to_owned(),
+                        values: vec!["info".to_owned(), "warning".to_owned()],
+                        doc: Doc { summary: "The defaults.".to_owned(), ..Doc::default() },
+                    },
+                    FlagConstant {
+                        name: "all".to_owned(),
+                        values: vec!["info".to_owned(), "warning".to_owned(), "error".to_owned()],
+                        doc: Doc::default(),
+                    },
+                ],
+            },
+        ),
+        (
+            ItemKind::Record,
+            quote!(sized),
+            parse_quote! {
+                /// What a result depends on.
+                pub struct StyleExpressionInfo {
+                    pub is_feature_constant: bool,
+                    pub center: LatLng,
+                }
+            },
+            TypeKind::Record {
+                sized: true,
+                fields: vec![
+                    field("is_feature_constant", TypeRef::Prim(Prim::Bool), Bit::Absent),
+                    field("center", r("lat_lng"), Bit::Absent),
+                ],
+            },
+        ),
+        (
+            ItemKind::Options,
+            quote!(),
+            parse_quote! {
+                /// The inputs.
+                pub struct StyleExpressionInputs {
+                    #[ffi(bit = 0)]
+                    pub zoom: Option<f64>,
+                    pub feature: Option<Json>,
+                    #[ffi(bit = 3)]
+                    pub canonical_tile_id: Option<CanonicalTileId>,
+                    pub available_images: Vec<String>,
+                    pub width: u32,
+                    pub registry: Option<Registry>,
+                }
+            },
+            TypeKind::Options {
+                fields: vec![
+                    field("zoom", TypeRef::Optional(Box::new(TypeRef::Prim(Prim::F64))), Bit::Set(0)),
+                    field("feature", TypeRef::Optional(Box::new(TypeRef::Json)), Bit::None(())),
+                    field("canonical_tile_id", TypeRef::Optional(Box::new(r("canonical_tile_id"))), Bit::Set(3)),
+                    field("available_images", TypeRef::List(Box::new(TypeRef::String)), Bit::None(())),
+                    field("width", TypeRef::Prim(Prim::U32), Bit::None(())),
+                    field("registry", TypeRef::Optional(Box::new(r("registry"))), Bit::None(())),
+                ],
+            },
+        ),
+        (
+            ItemKind::Union,
+            quote!(),
+            parse_quote! {
+                /// A render target.
+                #[repr(u32)]
+                pub enum RenderTarget {
+                    #[ffi(platforms(macos, ios))]
+                    MetalLayer(MetalLayerTarget) = 1,
+                    Headless(HeadlessTarget) = 10,
+                }
+            },
+            TypeKind::Union {
+                repr: Repr::U32,
+                variants: vec![
+                    Variant {
+                        name: "metal_layer".to_owned(),
+                        value: 1,
+                        payload: r("metal_layer_target"),
+                        platforms: Some(vec![Platform::Ios, Platform::Macos]),
+                        doc: Doc::default(),
+                    },
+                    Variant {
+                        name: "headless".to_owned(),
+                        value: 10,
+                        payload: r("headless_target"),
+                        platforms: None,
+                        doc: Doc::default(),
+                    },
+                ],
+            },
+        ),
+        (
+            ItemKind::Newtype,
+            quote!(),
+            parse_quote! {
+                /// A Vulkan handle.
+                pub struct VulkanNonDispatchableHandle(pub u64);
+            },
+            TypeKind::Newtype { inner: TypeRef::Prim(Prim::U64) },
+        ),
+        (
+            ItemKind::Object,
+            quote!(),
+            parse_quote! {
+                /// A parsed expression.
+                #[derive(Clone)]
+                pub struct StyleExpression(Arc<Parsed>);
+            },
+            TypeKind::Object { phases: Phases::One },
+        ),
+        (
+            ItemKind::Callback,
+            quote!(reentrant = false, stream(capacity = 1024, overflow = drop_oldest)),
+            parse_quote! {
+                /// Receives a log message.
+                pub trait LogCallback: Send + Sync {
+                    fn log(&self, severity: LogSeverity, code: i64, message: &str);
+                }
+            },
+            TypeKind::Callback {
+                method: "log".to_owned(),
+                params: vec![
+                    Param { name: "severity".to_owned(), ty: r("log_severity") },
+                    Param { name: "code".to_owned(), ty: TypeRef::Prim(Prim::I64) },
+                    Param { name: "message".to_owned(), ty: TypeRef::String },
+                ],
+                returns: None,
+                reentrant: false,
+                synchronous: false,
+                stream: Some(Stream { capacity: 1024, overflow: Overflow::DropOldest }),
+            },
+        ),
+        (
+            ItemKind::Registration,
+            quote!(),
+            parse_quote! {
+                /// A log callback.
+                pub struct LogHandler {
+                    pub callback: Box<dyn LogCallback>,
+                    pub platform_severities: LogSeverities,
+                }
+            },
+            TypeKind::Registration {
+                callback: "log_callback".to_owned(),
+                fields: vec![field("platform_severities", r("log_severities"), Bit::Absent)],
+            },
+        ),
+    ];
+    for (kind, args, item, expected) in cases {
+        assert_eq!(kind_of(kind, args, &item), expected, "{}", quote!(#item));
+    }
+}
+
+#[test]
+fn a_remote_mirror_names_its_type() {
+    let item: Item = parse_quote! {
+        /// A maintenance action.
+        #[repr(u32)]
+        pub enum CacheDatabaseOperation {
+            Clear = 1,
+            Reset = 4,
+        }
+    };
+    let lowered = lowered(ItemKind::Remote, quote!(mln_runtime::CacheDatabaseOperation), &item);
+    let def = &lowered.types[0];
+    assert_eq!(def.id, "cache_database_operation");
+    assert_eq!(def.rust, "m::CacheDatabaseOperation");
+    assert_eq!(def.remote.as_deref(), Some("mln_runtime::CacheDatabaseOperation"));
+    assert!(matches!(&def.kind, TypeKind::Enum { values, .. } if values.len() == 2));
+
+    let item: Item = parse_quote! {
+        /// A size.
+        pub struct LogicalSize {
+            width: u32,
+            height: u32,
+        }
+    };
+    let def = &lowered_remote(&item);
+    assert_eq!(
+        def.kind,
+        TypeKind::Record {
+            sized: false,
+            fields: vec![
+                field("width", TypeRef::Prim(Prim::U32), Bit::Absent),
+                field("height", TypeRef::Prim(Prim::U32), Bit::Absent),
+            ],
+        }
+    );
+}
+
+fn lowered_remote(item: &Item) -> TypeDef {
+    lowered(ItemKind::Remote, quote!(mln_style::size::Size), item).types.remove(0)
+}
+
+#[test]
+fn exported_functions_take_their_roles_from_their_shapes() {
+    let item: Item = parse_quote! {
+        impl Runtime {
+            /// Creates a runtime.
+            pub fn new(options: RuntimeOptions) -> Result<Self, Error> {}
+            /// Releases the runtime.
+            pub fn release(&self) -> Result<Completion<()>, Error> {}
+            /// Disposes of the runtime.
+            pub fn dispose(&self) -> Result<(), Error> {}
+            /// Runs a maintenance action.
+            ///
+            /// # Completion errors
+            ///
+            /// - [`ErrorKind::Unsupported`] when the runtime has no database.
+            #[ffi(execution = operation)]
+            pub fn run_cache_database_operation(&self, operation: CacheDatabaseOperation) -> Result<Completion<()>, Error> {}
+            /// Reads the runtime's info.
+            pub fn get_info(&self) -> RuntimeInfo {}
+        }
+    };
+    let functions = lowered(ItemKind::Export, quote!(), &item).functions;
+    let shapes: Vec<_> = functions
+        .iter()
+        .map(|function| (function.id.as_str(), function.role, function.execution, function.fallible))
+        .collect();
+    assert_eq!(
+        shapes,
+        [
+            ("runtime.new", Role::Constructor, Execution::Immediate, true),
+            ("runtime.release", Role::Release, Execution::Lifecycle, true),
+            ("runtime.dispose", Role::Dispose, Execution::Immediate, true),
+            ("runtime.run_cache_database_operation", Role::Method, Execution::Operation, true),
+            ("runtime.get_info", Role::Method, Execution::Immediate, false),
+        ]
+    );
+    assert_eq!(functions[0].result, Some(r("runtime")));
+    assert_eq!(functions[3].params, [Param { name: "operation".to_owned(), ty: r("cache_database_operation") }]);
+    assert_eq!(functions[3].completion_errors.len(), 1);
+    assert_eq!(functions[3].rust, "m::Runtime::run_cache_database_operation");
+
+    let item: Item = parse_quote! {
+        /// Sends log messages to a handler.
+        #[ffi(name = "log_set_callback")]
+        pub fn set_callback(handler: LogHandler) -> Result<(), Error> {}
+    };
+    let function = lowered(ItemKind::Export, quote!(), &item).functions.remove(0);
+    assert_eq!(
+        (function.id.as_str(), function.rust.as_str(), function.role),
+        ("log_set_callback", "m::set_callback", Role::Free)
+    );
+}
+
+#[test]
+fn items_that_break_a_rule_are_errors() {
+    let cases: Vec<(ItemKind, TokenStream, Item, &str)> = vec![
+        (
+            ItemKind::Enumeration,
+            quote!(),
+            parse_quote! { /// E.
+            pub enum E { A = 1 } },
+            "is `#[repr(u32)]`",
+        ),
+        (
+            ItemKind::Enumeration,
+            quote!(),
+            parse_quote! { /// E.
+            #[repr(u32)] pub enum E { A } },
+            "explicit discriminant",
+        ),
+        (
+            ItemKind::Enumeration,
+            quote!(),
+            parse_quote! { /// E.
+            #[repr(u32)] pub enum E { A = 1, B = 1 } },
+            "A has this value already",
+        ),
+        (
+            ItemKind::Enumeration,
+            quote!(),
+            parse_quote! { /// E.
+            #[repr(u32)] pub enum E { #[cfg(unix)] A = 1 } },
+            "exists on every target",
+        ),
+        (ItemKind::Enumeration, quote!(), parse_quote! { #[repr(u32)] pub enum E { A = 1 } }, "one-sentence summary"),
+        (
+            ItemKind::Record,
+            quote!(big),
+            parse_quote! { /// R.
+            pub struct R { pub a: u32 } },
+            "takes `sized` or nothing",
+        ),
+        (
+            ItemKind::Record,
+            quote!(),
+            parse_quote! { /// R.
+            pub struct R { a: u32 } },
+            "a field must be `pub`",
+        ),
+        (
+            ItemKind::Record,
+            quote!(),
+            parse_quote! { /// R.
+            pub struct R<T> { pub a: T } },
+            "can't be generic",
+        ),
+        (
+            ItemKind::Record,
+            quote!(),
+            parse_quote! { /// R.
+            pub struct R { pub a: Option<u32> } },
+            "can hold none",
+        ),
+        (
+            ItemKind::Record,
+            quote!(),
+            parse_quote! { /// R.
+            pub struct R { #[ffi(bit = 0)] pub a: Option<u32> } },
+            "takes no `bit` helper",
+        ),
+        (
+            ItemKind::Options,
+            quote!(),
+            parse_quote! { /// O.
+            pub struct O { pub zoom: Option<f64> } },
+            "`#[ffi(bit = n)]` unless",
+        ),
+        (
+            ItemKind::Options,
+            quote!(),
+            parse_quote! { /// O.
+            pub struct O { #[ffi(bit = 0)] pub a: Option<f64>, #[ffi(bit = 0)] pub b: Option<f64> } },
+            "a has bit 0 already",
+        ),
+        (
+            ItemKind::Options,
+            quote!(),
+            parse_quote! { /// O.
+            pub struct O { #[ffi(bit = 32)] pub a: Option<f64> } },
+            "less than 32",
+        ),
+        (
+            ItemKind::Options,
+            quote!(),
+            parse_quote! { /// O.
+            pub struct O { #[ffi(bit = 1)] pub width: u32 } },
+            "only an `Option` field has a bit",
+        ),
+        (
+            ItemKind::Options,
+            quote!(),
+            parse_quote! { /// O.
+            pub struct O { #[ffi(bit = 1)] pub images: Vec<String> } },
+            "defaults to empty",
+        ),
+        (
+            ItemKind::Flags,
+            quote!(offset = 1),
+            parse_quote! { /// F.
+            pub struct F(u32); },
+            "names its enum",
+        ),
+        (
+            ItemKind::Flags,
+            quote!(of = E),
+            parse_quote! { /// F.
+            pub struct F(u8); },
+            "tuple struct of its bits",
+        ),
+        (
+            ItemKind::Flags,
+            quote!(of = E, constants(NONE = [A])),
+            parse_quote! { /// F.
+            pub struct F(u32); },
+            "every flags type's own",
+        ),
+        (
+            ItemKind::Union,
+            quote!(),
+            parse_quote! { /// U.
+            #[repr(u32)] pub enum U { A(X, Y) = 1 } },
+            "holds one payload",
+        ),
+        (
+            ItemKind::Union,
+            quote!(),
+            parse_quote! { /// U.
+            #[repr(u32)] pub enum U { #[ffi(platforms(amiga))] A(X) = 1 } },
+            "unknown platform",
+        ),
+        (
+            ItemKind::Newtype,
+            quote!(),
+            parse_quote! { /// N.
+            pub struct N(pub String); },
+            "one primitive",
+        ),
+        (
+            ItemKind::Remote,
+            quote!(Size),
+            parse_quote! { /// S.
+            pub struct Size { width: u32 } },
+            "names the type's crate",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { impl R {
+                /// Releases.
+                pub fn release(&self) -> Result<Completion<()>, Error> {}
+            } },
+            "both `release` and `dispose`",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { impl R {
+                /// Releases.
+                pub fn release(&self) -> Result<(), Error> {}
+                /// Disposes.
+                pub fn dispose(&self) -> Result<(), Error> {}
+            } },
+            "`release` is `pub fn release(&self)",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { impl R {
+                /// Reads.
+                pub fn read(&self) -> Result<Completion<Json>, Error> {}
+            } },
+            "says how it runs",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { impl R {
+                /// Reads.
+                #[ffi(execution = query)]
+                pub fn read(&self) -> Json {}
+            } },
+            "runs asynchronously",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { impl R {
+                /// Reads.
+                pub fn read(&self) -> Completion<Json> {}
+            } },
+            "only returned",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { impl R {
+                /// Makes.
+                pub fn make() -> u32 {}
+            } },
+            "is a constructor",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { impl R {
+                /// Sets.
+                pub fn set(&mut self) {}
+            } },
+            "takes `&self`",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { impl R {
+                /// Reads.
+                ///
+                /// # Errors
+                ///
+                /// - [`ErrorKind::Busy`] when busy.
+                pub fn read(&self) -> u32 {}
+            } },
+            "an infallible function has no `# Errors`",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { impl R {
+                /// Reads.
+                #[cfg(unix)]
+                pub fn read(&self) {}
+            } },
+            "exists on every target",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { impl R {
+                /// Reads.
+                fn read(&self) {}
+            } },
+            "must be `pub`",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { /// Sets.
+            #[ffi(name = "LogSet")] pub fn set() {} },
+            "snake case",
+        ),
+        (
+            ItemKind::Callback,
+            quote!(reentrant = false),
+            parse_quote! { /// C.
+            pub trait C: Send + Sync { fn call(&self); } },
+            "is `synchronous`, or queues",
+        ),
+        (
+            ItemKind::Callback,
+            quote!(synchronous),
+            parse_quote! { /// C.
+            pub trait C { fn call(&self); } },
+            "`pub trait X: Send + Sync`",
+        ),
+        (
+            ItemKind::Callback,
+            quote!(synchronous),
+            parse_quote! { /// C.
+            pub trait C: Send + Sync { fn a(&self); fn b(&self); } },
+            "has one method",
+        ),
+        (
+            ItemKind::Callback,
+            quote!(stream(capacity = 8, overflow = drop_newest)),
+            parse_quote! { /// C.
+            pub trait C: Send + Sync { fn call(&self) -> u32; } },
+            "only a synchronous callback returns",
+        ),
+        (
+            ItemKind::Registration,
+            quote!(),
+            parse_quote! { /// R.
+            pub struct R { pub a: u32 } },
+            "one `Box<dyn Callback>` field",
+        ),
+        (
+            ItemKind::Object,
+            quote!(),
+            parse_quote! { /// O.
+            #[ffi::record] pub struct O(Arc<X>); },
+            "one `#[ffi::*]` item attribute",
+        ),
+    ];
+    for (kind, args, item, message) in cases {
+        let error = match lower(kind, args, &item, "m") {
+            Ok(lowered) => panic!("{} lowered to {lowered:?}", quote!(#item)),
+            Err(error) => error.into_iter().map(|error| error.to_string()).collect::<Vec<_>>().join("\n"),
+        };
+        assert!(error.contains(message), "{}:\n{error}", quote!(#item));
+    }
+}
+
+#[test]
+fn helpers_are_stripped_and_item_attributes_recognized() {
+    let mut item: Item = parse_quote! {
+        /// O.
+        pub struct O {
+            #[ffi(bit = 0)]
+            /// Zoom.
+            pub zoom: Option<f64>,
+        }
+    };
+    strip_helpers(&mut item);
+    let expected: Item = parse_quote! {
+        /// O.
+        pub struct O {
+            /// Zoom.
+            pub zoom: Option<f64>,
+        }
+    };
+    assert_eq!(quote!(#item).to_string(), quote!(#expected).to_string());
+
+    let attr: Attribute = parse_quote!(#[ffi::record(sized)]);
+    assert_eq!(item_attr(&attr).unwrap().unwrap(), ItemKind::Record);
+    assert_eq!(attr_args(&attr).to_string(), "sized");
+    let attr: Attribute = parse_quote!(#[ffi::recrod]);
+    assert!(item_attr(&attr).unwrap().is_err());
+    let attr: Attribute = parse_quote!(#[derive(Clone)]);
+    assert!(item_attr(&attr).is_none());
+}

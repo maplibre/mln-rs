@@ -1,0 +1,314 @@
+//! The data items: objects, records, options, enumerations, flags, unions,
+//! newtypes and remote mirrors.
+
+use std::collections::BTreeMap;
+
+use proc_macro2::TokenStream;
+use syn::{Attribute, Expr, ExprLit, Item, ItemEnum, ItemStruct, Lit};
+
+use super::attrs::{self, FlagsArgs, Key, RecordArgs, RemoteArgs};
+use super::docs::{self, Allowed};
+use super::types::{self, TypeCx};
+use super::{Context, Errors, ItemKind, Lowered, forbid_cfg, no_args, no_generics, require_pub};
+use crate::naming::snake;
+use crate::schema::{Bit, Doc, EnumValue, Field, FlagConstant, Phases, Repr, TypeDef, TypeKind, TypeRef, Variant};
+
+pub(super) fn object(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
+    no_args(ItemKind::Object, args, errors);
+    let item = expect_struct(item, ItemKind::Object, errors)?;
+    let doc = type_doc(&item.attrs, &item.ident, errors);
+    Some(one(cx.type_def(&item.ident, doc, TypeKind::Object { phases: Phases::One })))
+}
+
+pub(super) fn record(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
+    let args = RecordArgs::parse(args).map_err(|error| errors.push(error)).unwrap_or_default();
+    let item = expect_struct(item, ItemKind::Record, errors)?;
+    let doc = type_doc(&item.attrs, &item.ident, errors);
+    let fields = fields(item, FieldsOf::Record, errors);
+    Some(one(cx.type_def(&item.ident, doc, TypeKind::Record { sized: args.sized, fields })))
+}
+
+pub(super) fn options(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
+    no_args(ItemKind::Options, args, errors);
+    let item = expect_struct(item, ItemKind::Options, errors)?;
+    let doc = type_doc(&item.attrs, &item.ident, errors);
+    let fields = fields(item, FieldsOf::Options, errors);
+    Some(one(cx.type_def(&item.ident, doc, TypeKind::Options { fields })))
+}
+
+pub(super) fn enumeration(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
+    no_args(ItemKind::Enumeration, args, errors);
+    let Item::Enum(item) = item else {
+        errors.at(item, "`#[ffi::enumeration]` is on an enum");
+        return None;
+    };
+    Some(one(enum_def(cx, item, errors)))
+}
+
+pub(super) fn flags(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
+    let args = FlagsArgs::parse(args).map_err(|error| errors.push(error)).ok();
+    let Item::Struct(item) = item else {
+        errors.at(item, "`#[ffi::flags]` is on `pub struct Xs(u32);`");
+        return None;
+    };
+    common(item, errors);
+    let is_bits = matches!(&item.fields, syn::Fields::Unnamed(fields)
+        if fields.unnamed.len() == 1 && matches!(&fields.unnamed[0].ty, syn::Type::Path(ty) if ty.path.is_ident("u32")));
+    if !is_bits {
+        errors.at(&item.fields, "a flags type is a tuple struct of its bits: `pub struct Xs(u32);`");
+    }
+    let doc = type_doc(&item.attrs, &item.ident, errors);
+    let args = args?;
+    let mut constants: Vec<FlagConstant> = Vec::new();
+    for constant in &args.constants {
+        let name = snake(&constant.name.to_string());
+        if constant.name == "NONE" {
+            errors.at(&constant.name, "`NONE`, the empty set, is every flags type's own");
+        } else if constants.iter().any(|known| known.name == name) {
+            errors.at(&constant.name, "constant named twice");
+        }
+        if constant.values.is_empty() {
+            errors.at(&constant.name, "a constant names at least one value");
+        }
+        let values = constant.values.iter().map(|value| snake(&value.to_string())).collect();
+        constants.push(FlagConstant { name, values, doc: constant.doc(errors) });
+    }
+    let kind = TypeKind::Flags { of: snake(&args.of.to_string()), offset: args.offset, constants };
+    Some(one(cx.type_def(&item.ident, doc, kind)))
+}
+
+pub(super) fn union(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
+    no_args(ItemKind::Union, args, errors);
+    let Item::Enum(item) = item else {
+        errors.at(item, "`#[ffi::union]` is on an enum");
+        return None;
+    };
+    common_enum(item, errors);
+    let doc = type_doc(&item.attrs, &item.ident, errors);
+    let mut variants = Vec::new();
+    let mut values = Values::default();
+    for variant in &item.variants {
+        forbid_cfg(&variant.attrs, errors);
+        let helpers = attrs::helpers(&variant.attrs, &[Key::Platforms], "a union variant", errors);
+        let value = values.discriminant(variant, errors);
+        let payload = match &variant.fields {
+            syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
+                types::lower(&fields.unnamed[0].ty, TypeCx::default(), errors)
+            }
+            _ => {
+                errors.at(variant, "a union variant holds one payload: `Variant(Payload) = n`");
+                None
+            }
+        };
+        if let (Some(value), Some(payload)) = (value, payload) {
+            variants.push(Variant {
+                name: snake(&variant.ident.to_string()),
+                value,
+                payload,
+                platforms: helpers.platforms,
+                doc: docs::member(&variant.attrs, &variant.ident, errors),
+            });
+        }
+    }
+    Some(one(cx.type_def(&item.ident, doc, TypeKind::Union { repr: Repr::U32, variants })))
+}
+
+pub(super) fn newtype(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
+    no_args(ItemKind::Newtype, args, errors);
+    let item = expect_struct(item, ItemKind::Newtype, errors)?;
+    let doc = type_doc(&item.attrs, &item.ident, errors);
+    let inner = match &item.fields {
+        syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
+            types::lower(&fields.unnamed[0].ty, TypeCx::default(), errors)
+        }
+        _ => None,
+    };
+    let Some(inner @ TypeRef::Prim(_)) = inner else {
+        errors.at(&item.fields, "a newtype is a tuple struct of one primitive: `pub struct X(pub u64);`");
+        return None;
+    };
+    Some(one(cx.type_def(&item.ident, doc, TypeKind::Newtype { inner })))
+}
+
+pub(super) fn remote(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
+    let args = RemoteArgs::parse(args).map_err(|error| errors.push(error)).ok();
+    let mut def = match item {
+        Item::Enum(item) => enum_def(cx, item, errors),
+        Item::Struct(item) => {
+            common(item, errors);
+            if !matches!(item.fields, syn::Fields::Named(_)) {
+                errors.at(&item.fields, "a remote struct mirrors its type's named fields");
+            }
+            let doc = type_doc(&item.attrs, &item.ident, errors);
+            let fields = fields(item, FieldsOf::Mirror, errors);
+            cx.type_def(&item.ident, doc, TypeKind::Record { sized: false, fields })
+        }
+        _ => {
+            errors.at(item, "`#[ffi::remote]` mirrors an enum or a struct");
+            return None;
+        }
+    };
+    let path = args?.path;
+    let segments: Vec<_> = path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+    def.remote = Some(segments.join("::"));
+    Some(one(def))
+}
+
+/// An enumeration, from a local enum or a remote mirror.
+fn enum_def(cx: &Context<'_>, item: &ItemEnum, errors: &mut Errors) -> TypeDef {
+    common_enum(item, errors);
+    let doc = type_doc(&item.attrs, &item.ident, errors);
+    let mut values = Values::default();
+    let mut list = Vec::new();
+    for variant in &item.variants {
+        forbid_cfg(&variant.attrs, errors);
+        attrs::helpers(&variant.attrs, &[], "an enumeration's value", errors);
+        if !matches!(variant.fields, syn::Fields::Unit) {
+            errors.at(variant, "an enumeration's values hold no data: a union's variants do");
+        }
+        if let Some(value) = values.discriminant(variant, errors) {
+            let doc = docs::member(&variant.attrs, &variant.ident, errors);
+            list.push(EnumValue { name: snake(&variant.ident.to_string()), value, doc });
+        }
+    }
+    cx.type_def(&item.ident, doc, TypeKind::Enum { repr: Repr::U32, values: list })
+}
+
+/// The ABI values of an enum's variants, which are unique.
+#[derive(Default)]
+struct Values(BTreeMap<u32, String>);
+
+impl Values {
+    fn discriminant(&mut self, variant: &syn::Variant, errors: &mut Errors) -> Option<u32> {
+        let Some((_, Expr::Lit(ExprLit { lit: Lit::Int(value), .. }))) = &variant.discriminant else {
+            errors.at(&variant.ident, "each value has an explicit discriminant, which is its ABI value: `Name = 1`");
+            return None;
+        };
+        let parsed = value.base10_parse::<u32>().map_err(|error| errors.push(error)).ok()?;
+        if let Some(other) = self.0.insert(parsed, variant.ident.to_string()) {
+            errors.at(value, format!("{other} has this value already"));
+        }
+        Some(parsed)
+    }
+}
+
+/// Which struct's fields.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FieldsOf {
+    Record,
+    Options,
+    Registration,
+    /// A remote mirror's, which only rustc's checks read.
+    Mirror,
+}
+
+/// The fields of a struct, but a registration's callback field.
+pub(super) fn fields(item: &ItemStruct, of: FieldsOf, errors: &mut Errors) -> Vec<Field> {
+    let syn::Fields::Named(named) = &item.fields else {
+        if of != FieldsOf::Mirror {
+            errors.at(&item.fields, "a struct of the binding surface has named fields");
+        }
+        return Vec::new();
+    };
+    let mut bits: BTreeMap<u32, String> = BTreeMap::new();
+    let mut fields = Vec::new();
+    for field in &named.named {
+        let Some(ident) = &field.ident else { continue };
+        forbid_cfg(&field.attrs, errors);
+        if of != FieldsOf::Mirror {
+            require_pub(&field.vis, ident, "a field", errors);
+        }
+        let allowed: &[Key] = if of == FieldsOf::Options { &[Key::Bit] } else { &[] };
+        let helpers = attrs::helpers(&field.attrs, allowed, "this field", errors);
+        if of == FieldsOf::Registration && types::callback_box(&field.ty).is_some() {
+            continue;
+        }
+        let doc = docs::member(&field.attrs, ident, errors);
+        let Some(ty) = types::lower(&field.ty, TypeCx::default(), errors) else { continue };
+        let bit = match of {
+            FieldsOf::Options => options_bit(&ty, helpers.bit, &field.ty, errors),
+            FieldsOf::Record | FieldsOf::Registration | FieldsOf::Mirror => {
+                if let TypeRef::Optional(inner) = &ty
+                    && types::encodes_none(inner) == Some(false)
+                {
+                    errors.at(
+                        &field.ty,
+                        "a record's `Option` field has a type that can hold none: text, JSON, a list or an object",
+                    );
+                }
+                Bit::Absent
+            }
+        };
+        if let (Some(bit), Some((_, span))) = (bit.get(), helpers.bit)
+            && let Some(other) = bits.insert(bit, ident.to_string())
+        {
+            errors.push(syn::Error::new(span, format!("{other} has bit {bit} already")));
+        }
+        fields.push(Field { name: ident.to_string(), ty, bit, doc });
+    }
+    fields
+}
+
+/// An options field's bit: an `Option` has one unless its type can hold
+/// none, a `Vec` defaults to empty, and other fields are required.
+fn options_bit(ty: &TypeRef, bit: Option<(u32, proc_macro2::Span)>, at: &syn::Type, errors: &mut Errors) -> Bit {
+    match (ty, bit) {
+        (TypeRef::Optional(_), Some((bit, _))) => Bit::Set(bit),
+        (TypeRef::Optional(inner), None) => {
+            if types::encodes_none(inner) == Some(false) {
+                errors.at(at, "an `Option` field has `#[ffi(bit = n)]` unless its type can hold none itself");
+            }
+            Bit::None(())
+        }
+        (TypeRef::List(_), Some((_, span))) => {
+            errors.push(syn::Error::new(span, "a list field defaults to empty, and has no bit"));
+            Bit::None(())
+        }
+        (_, Some((_, span))) => {
+            errors.push(syn::Error::new(span, "only an `Option` field has a bit: a field of another type is required"));
+            Bit::None(())
+        }
+        (_, None) => Bit::None(()),
+    }
+}
+
+fn expect_struct<'a>(item: &'a Item, kind: ItemKind, errors: &mut Errors) -> Option<&'a ItemStruct> {
+    let Item::Struct(item) = item else {
+        errors.at(item, format!("`#[ffi::{}]` is on a struct", kind.name()));
+        return None;
+    };
+    common(item, errors);
+    Some(item)
+}
+
+fn common(item: &ItemStruct, errors: &mut Errors) {
+    forbid_cfg(&item.attrs, errors);
+    no_generics(&item.generics, errors);
+    require_pub(&item.vis, &item.ident, "an item of the binding surface", errors);
+    attrs::helpers(&item.attrs, &[], "this item", errors);
+}
+
+fn common_enum(item: &ItemEnum, errors: &mut Errors) {
+    forbid_cfg(&item.attrs, errors);
+    no_generics(&item.generics, errors);
+    require_pub(&item.vis, &item.ident, "an item of the binding surface", errors);
+    attrs::helpers(&item.attrs, &[], "this item", errors);
+    if !has_repr_u32(&item.attrs) {
+        errors.at(&item.ident, "an enum of the binding surface is `#[repr(u32)]`");
+    }
+}
+
+fn has_repr_u32(attrs: &[Attribute]) -> bool {
+    attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("repr"))
+        .any(|attr| attr.parse_args::<syn::Ident>().is_ok_and(|repr| repr == "u32"))
+}
+
+pub(super) fn type_doc(attrs: &[Attribute], ident: &syn::Ident, errors: &mut Errors) -> Doc {
+    docs::item(attrs, ident, Some(&ident.to_string()), Allowed { errors: false }, errors).doc
+}
+
+fn one(def: TypeDef) -> Lowered {
+    Lowered { types: vec![def], functions: Vec::new() }
+}

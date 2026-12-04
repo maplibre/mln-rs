@@ -2914,6 +2914,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-ffi-macros"
+version = "0.0.23"
+dependencies = [
+ "mln-rs-ffi-model",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "mln-rs-ffi-model"
+version = "0.0.23"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde",
+ "serde_json",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "mln-rs-ffi-runtime"
 version = "0.0.23"
 dependencies = [

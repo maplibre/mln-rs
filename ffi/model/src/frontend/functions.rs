@@ -1,0 +1,208 @@
+//! Exported functions: an inherent impl's functions, or a free function.
+//!
+//! A function's role comes from its shape. An associated function that
+//! returns `Self` or `Result<Self, Error>` is a constructor. On an object,
+//! `release(&self) -> Result<Completion<()>, Error>` and
+//! `dispose(&self) -> Result<(), Error>` together make the object
+//! two-phase; one without the other is an error. A function that takes
+//! `&self` is a method.
+
+use proc_macro2::TokenStream;
+use syn::{FnArg, Item, Pat, Signature, Visibility};
+
+use super::attrs::{self, Key};
+use super::docs::{self, Allowed};
+use super::types::{self, TypeCx};
+use super::{Context, Errors, ItemKind, Lowered, forbid_cfg, no_args, no_generics};
+use crate::naming::snake;
+use crate::schema::{Execution, Function, Param, Role, TypeRef};
+
+pub(super) fn export(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &mut Errors) -> Option<Lowered> {
+    no_args(ItemKind::Export, args, errors);
+    match item {
+        Item::Impl(block) => {
+            forbid_cfg(&block.attrs, errors);
+            no_generics(&block.generics, errors);
+            attrs::helpers(&block.attrs, &[], "an impl", errors);
+            if let Some((_, path, _)) = &block.trait_ {
+                errors.at(path, "`#[ffi::export]` is on an inherent impl, not a trait's");
+                return None;
+            }
+            let syn::Type::Path(owner) = &*block.self_ty else {
+                errors.at(&block.self_ty, "an exported impl is of a type of the binding surface");
+                return None;
+            };
+            let Some(owner) = owner.path.get_ident() else {
+                errors.at(&block.self_ty, "an exported impl names its type alone, as `impl StyleExpression`");
+                return None;
+            };
+            let mut functions = Vec::new();
+            for member in &block.items {
+                let syn::ImplItem::Fn(function) = member else {
+                    errors.at(member, "an exported impl holds functions only: put other items in a plain impl");
+                    continue;
+                };
+                let parts = Parts { attrs: &function.attrs, vis: &function.vis, sig: &function.sig };
+                if let Some(function) = lower_fn(cx, Some(owner), &parts, errors) {
+                    functions.push(function);
+                }
+            }
+            let has = |role| functions.iter().any(|function: &Function| function.role == role);
+            if has(Role::Release) != has(Role::Dispose) {
+                errors.at(
+                    &block.self_ty,
+                    "a two-phase object has both `release` and `dispose`, and a single-phase object neither",
+                );
+            }
+            Some(Lowered { types: Vec::new(), functions })
+        }
+        Item::Fn(function) => {
+            let parts = Parts { attrs: &function.attrs, vis: &function.vis, sig: &function.sig };
+            let function = lower_fn(cx, None, &parts, errors)?;
+            Some(Lowered { types: Vec::new(), functions: vec![function] })
+        }
+        _ => {
+            errors.at(item, "`#[ffi::export]` is on an inherent impl or a free function");
+            None
+        }
+    }
+}
+
+/// What lowering reads of a function.
+struct Parts<'a> {
+    attrs: &'a [syn::Attribute],
+    vis: &'a Visibility,
+    sig: &'a Signature,
+}
+
+fn lower_fn(cx: &Context<'_>, owner: Option<&syn::Ident>, parts: &Parts<'_>, errors: &mut Errors) -> Option<Function> {
+    let Parts { attrs, vis, sig } = *parts;
+    let start = errors.len();
+    forbid_cfg(attrs, errors);
+    super::require_pub(vis, &sig.ident, "an exported function", errors);
+    no_generics(&sig.generics, errors);
+    if let Some(token) = &sig.asyncness {
+        errors.at(token, "an exported function returns a `Completion` rather than being `async`");
+    }
+    if let Some(token) = &sig.unsafety {
+        errors.at(token, "an exported function is safe");
+    }
+    if let Some(variadic) = &sig.variadic {
+        errors.at(variadic, "an exported function isn't variadic");
+    }
+    let helpers = attrs::helpers(attrs, &[Key::Execution, Key::Platforms, Key::Name], "a function", errors);
+    let owner_name = owner.map(ToString::to_string);
+    let doc = docs::item(attrs, &sig.ident, owner_name.as_deref(), Allowed { errors: true }, errors);
+
+    let mut receiver = false;
+    let mut params = Vec::new();
+    for input in &sig.inputs {
+        match input {
+            FnArg::Receiver(this) => {
+                if this.reference.is_none() || this.mutability.is_some() || this.colon_token.is_some() {
+                    errors.at(this, "an exported method takes `&self`");
+                }
+                receiver = true;
+            }
+            FnArg::Typed(typed) => {
+                let Pat::Ident(name) = &*typed.pat else {
+                    errors.at(&typed.pat, "a parameter is a plain name");
+                    continue;
+                };
+                let ty = types::lower(&typed.ty, TypeCx { owner, borrowed: true }, errors);
+                if let Some(ty) = ty {
+                    params.push(Param { name: name.ident.to_string(), ty });
+                }
+            }
+        }
+    }
+    if receiver && owner.is_none() {
+        // syn parses `self` in a free function; rustc rejects it.
+        return None;
+    }
+    let (result, fallible) = types::lower_return(&sig.output, TypeCx { owner, borrowed: false }, errors)?;
+    let name = sig.ident.to_string();
+    let completes = matches!(result, Some(TypeRef::Completion(_)));
+
+    let owner_id = owner.map(|owner| snake(&owner.to_string()));
+    let role = match (&owner_id, receiver) {
+        (None, _) => Role::Free,
+        (Some(_), true) if name == "release" => {
+            if !params.is_empty() || result != Some(TypeRef::Completion(None)) || !fallible {
+                errors.at(sig, "`release` is `pub fn release(&self) -> Result<Completion<()>, Error>`");
+            }
+            Role::Release
+        }
+        (Some(_), true) if name == "dispose" => {
+            if !params.is_empty() || result.is_some() || !fallible {
+                errors.at(sig, "`dispose` is `pub fn dispose(&self) -> Result<(), Error>`");
+            }
+            Role::Dispose
+        }
+        (Some(_), true) => Role::Method,
+        (Some(owner_id), false) => {
+            if !matches!(&result, Some(TypeRef::Ref(id)) if id == owner_id) {
+                errors.at(
+                    &sig.ident,
+                    "an associated function without `&self` is a constructor, which returns `Self` or `Result<Self, \
+                     Error>`",
+                );
+            }
+            Role::Constructor
+        }
+    };
+
+    let execution = match (role, helpers.execution, completes) {
+        (Role::Release, None, _) => Execution::Lifecycle,
+        (Role::Release, Some((_, span)), _) => {
+            errors.push(syn::Error::new(span, "`release` runs as a lifecycle function, which it says itself"));
+            Execution::Lifecycle
+        }
+        (_, Some((execution, _)), true) => execution,
+        (_, None, true) => {
+            errors.at(
+                &sig.output,
+                "a function that returns a `Completion` says how it runs: `#[ffi(execution = command | query | \
+                 operation | snapshot)]`",
+            );
+            Execution::Immediate
+        }
+        (_, Some((Execution::Snapshot, _)), false) => Execution::Snapshot,
+        (_, Some((_, span)), false) => {
+            errors.push(syn::Error::new(span, "only a function that returns a `Completion` runs asynchronously"));
+            Execution::Immediate
+        }
+        (_, None, false) => Execution::Immediate,
+    };
+    if !fallible && !doc.errors.is_empty() {
+        errors.at(&sig.ident, "an infallible function has no `# Errors`");
+    }
+    if !completes && !doc.completion_errors.is_empty() {
+        errors.at(&sig.ident, "only a function that returns a `Completion` has `# Completion errors`");
+    }
+    if errors.len() != start {
+        return None;
+    }
+
+    let model_name = helpers.name.map_or_else(|| name.clone(), |(name, _)| name);
+    let (id, rust) = match (&owner_id, owner) {
+        (Some(owner_id), Some(owner)) => (format!("{owner_id}.{model_name}"), cx.rust(&format!("{owner}::{name}"))),
+        _ => (model_name.clone(), cx.rust(&name)),
+    };
+    Some(Function {
+        id,
+        name: model_name,
+        module: cx.module.to_owned(),
+        owner: owner_id,
+        rust,
+        role,
+        execution,
+        params,
+        result,
+        fallible,
+        errors: doc.errors,
+        completion_errors: doc.completion_errors,
+        platforms: helpers.platforms,
+        doc: doc.doc,
+    })
+}
