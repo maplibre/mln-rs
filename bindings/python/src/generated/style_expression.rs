@@ -275,7 +275,7 @@ impl PyStyleExpression {
             .map(|value| runtime::value::list(
                 value,
                 Name::Arg("available_images"),
-                |item, name| runtime::value::text(item, name),
+                runtime::value::text,
             ))
             .transpose()
             .map(Option::unwrap_or_default)?;

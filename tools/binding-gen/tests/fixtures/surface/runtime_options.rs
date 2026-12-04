@@ -1,3 +1,4 @@
+use super::Registry;
 use crate::ffi;
 
 /// The settings of a new runtime.

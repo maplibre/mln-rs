@@ -715,7 +715,7 @@ impl Generator<'_, '_> {
         }
         let params = sync_params(function);
         let this = if function.shape == Shape::Method { quote!(&self,) } else { quote!() };
-        let (returns, mut finish) = self.finish(function, &call)?;
+        let (returns, mut finish) = self.finish(function, &call, &quote!('py))?;
         if function.model.role == Role::Dispose {
             finish = quote! {
                 runtime::call(py, move || #call)?;
@@ -767,8 +767,15 @@ impl Generator<'_, '_> {
             ));
         }
         let params = sync_params(function);
-        let (returns, finish) = self.finish(function, &call)?;
-        let (generics, py) = lifetime(function);
+        // A function of no arguments borrows the GIL only from its `Python`
+        // token, whose lifetime its result's elides to.
+        let (generics, py, result_lifetime) = if function.args.is_empty() {
+            (quote!(), quote!(Python<'_>), quote!('_))
+        } else {
+            let (generics, py) = lifetime(function);
+            (generics, py, quote!('py))
+        };
+        let (returns, finish) = self.finish(function, &call, &result_lifetime)?;
         let many = many_arguments(function.args.len() + 1);
         Ok((
             quote! {
@@ -938,13 +945,18 @@ impl Generator<'_, '_> {
 
     /// A synchronous function's return type, and the statements that call
     /// the surface and return its result.
-    fn finish(&self, function: &PyFunction<'_>, call: &TokenStream) -> Result<(TokenStream, TokenStream), String> {
+    fn finish(
+        &self,
+        function: &PyFunction<'_>,
+        call: &TokenStream,
+        lifetime: &TokenStream,
+    ) -> Result<(TokenStream, TokenStream), String> {
         Ok(match function.returns {
             Returns::Nothing => (quote!(PyResult<()>), quote!(runtime::call(py, move || #call))),
             Returns::Value(ty) => {
                 let encode = self.encode(ty, &quote!(result));
                 (
-                    quote!(PyResult<Bound<'py, PyAny>>),
+                    quote!(PyResult<Bound<#lifetime, PyAny>>),
                     quote! {
                         let result = runtime::call(py, move || #call)?;
                         #encode
@@ -971,7 +983,7 @@ impl Generator<'_, '_> {
                     None => (quote!(), quote!()),
                 };
                 (
-                    quote!(PyResult<Bound<'py, PyAny>>),
+                    quote!(PyResult<Bound<#lifetime, PyAny>>),
                     quote! {
                         #hold
                         runtime::call(py, move || runtime::stream::register(|| #call))?;
@@ -988,7 +1000,7 @@ impl Generator<'_, '_> {
                 };
                 let value = if value.is_some() { quote!(value) } else { quote!(()) };
                 (
-                    quote!(PyResult<Bound<'py, PyAny>>),
+                    quote!(PyResult<Bound<#lifetime, PyAny>>),
                     quote! {
                         let started = runtime::call(py, move || #call)?;
                         runtime::completion::sent(py, started, |py, #value| #encode)
@@ -1051,8 +1063,8 @@ impl Generator<'_, '_> {
             TypeRef::Bytes if lent => quote!(runtime::value::lent_bytes(#value, #name)),
             TypeRef::Bytes => quote!(runtime::value::bytes(#value, #name)),
             TypeRef::List(item) => {
-                let item = self.decode(item, Pass::Owned, &quote!(item), &quote!(name));
-                quote!(runtime::value::list(#value, #name, |item, name| #item))
+                let item = closure(&["item", "name"], &self.decode(item, Pass::Owned, &quote!(item), &quote!(name)));
+                quote!(runtime::value::list(#value, #name, #item))
             }
             TypeRef::Optional(inner) => {
                 let inner = self.decode(inner, pass, &quote!(value), name);
@@ -1089,16 +1101,12 @@ impl Generator<'_, '_> {
             TypeRef::Json => quote!(runtime::value::encode_json(py, &#value)),
             TypeRef::Bytes => quote!(runtime::value::encode_bytes(py, &#value)),
             TypeRef::List(item) => {
-                let item = self.encode(item, &quote!(item));
-                quote!(runtime::value::encode_list(py, #value, |py, item| #item))
-            }
-            // A value that encodes as it is needs no closure.
-            TypeRef::Optional(inner) if matches!(**inner, TypeRef::Prim(_) | TypeRef::String) => {
-                quote!(runtime::value::encode_optional(py, #value, runtime::value::encode))
+                let item = closure(&["py", "item"], &self.encode(item, &quote!(item)));
+                quote!(runtime::value::encode_list(py, #value, #item))
             }
             TypeRef::Optional(inner) => {
-                let inner = self.encode(inner, &quote!(value));
-                quote!(runtime::value::encode_optional(py, #value, |py, value| #inner))
+                let inner = closure(&["py", "value"], &self.encode(inner, &quote!(value)));
+                quote!(runtime::value::encode_optional(py, #value, #inner))
             }
             TypeRef::Ref(id) => {
                 let Ok(def) = self.plan.index.ty(id) else { return quote!(compile_error!("an unknown type")) };
@@ -1204,6 +1212,23 @@ fn signature(function: &PyFunction<'_>) -> TokenStream {
         });
     }
     quote!(#[pyo3(signature = (#(#items),*))])
+}
+
+/// The closure of `params` that returns `body`: the function that `body`
+/// calls when it calls one with the closure's parameters, in order, which
+/// needs no closure.
+fn closure(params: &[&str], body: &TokenStream) -> TokenStream {
+    if let Ok(syn::Expr::Call(call)) = syn::parse2::<syn::Expr>(body.clone())
+        && let syn::Expr::Path(function) = &*call.func
+        && call.args.len() == params.len()
+        && call.args.iter().zip(params).all(|(arg, param)| {
+            matches!(arg, syn::Expr::Path(path) if path.path.is_ident(param))
+        })
+    {
+        return quote!(#function);
+    }
+    let params = params.iter().map(|param| ident(param));
+    quote!(|#(#params),*| #body)
 }
 
 /// A synchronous function's lifetime parameter and `Python` token: `'py`,

@@ -40,8 +40,9 @@
 //!
 //! A method lends the text, bytes and lists of the value it returns,
 //! however deep, and a returned list's items, from its receiver: they stay
-//! valid until the next call of the same function on the same handle, or
-//! until the handle is retired ([`lent_result`]). A completion's value is
+//! valid until the calling thread's next call of the same function on the
+//! same handle, or until the handle is retired ([`lent_result`]). Calls on
+//! other threads leave them alone. A completion's value is
 //! lent until its callback returns ([`completion_value`]). A list that the
 //! library lends of sized records gives the distance between its items,
 //! which a newer library's larger records make greater than the caller's
@@ -565,8 +566,8 @@ pub(crate) fn lent_result_lifetimes(model: &Model<'_>, function: &Function) -> R
     let owner = function.owner.as_deref().ok_or_else(|| format!("`{}` has no receiver to lend from", function.id))?;
     let receiver = receiver(model.ty(owner)?)?;
     Ok(format!(
-        "What `out_{word}` points to stays valid until the next call of this function with the same `{receiver}`, or \
-         until `{receiver}` is released."
+        "What `out_{word}` points to stays valid until this thread's next call of this function with the same \
+         `{receiver}`, or until `{receiver}` is released; calls on other threads leave it alone."
     ))
 }
 
@@ -1413,8 +1414,8 @@ mod tests {
         assert!(signature(&model, of("get_any_region")).err().unwrap_or_default().contains("no receiver"));
         assert_eq!(
             lent_result_lifetimes(&model, of("get_region")).as_deref(),
-            Ok("What `out_region` points to stays valid until the next call of this function with the same \
-                 `expression`, or until `expression` is released.")
+            Ok("What `out_region` points to stays valid until this thread's next call of this function with the \
+                 same `expression`, or until `expression` is released; calls on other threads leave it alone.")
         );
         let nullable: Vec<bool> = ["set_limit", "load"].into_iter().map(|name| completion_nullable(of(name))).collect();
         assert_eq!(nullable, [true, false]);

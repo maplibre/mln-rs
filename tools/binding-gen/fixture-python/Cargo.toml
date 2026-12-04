@@ -1,0 +1,45 @@
+[package]
+name = "mln-rs-binding-fixture-python"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+include.workspace = true
+# Compiles the Python adapter that tools/binding-gen generates for its
+# fixture surface, over the Python binding's own runtime, as an extension
+# module; a dev tool.
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+doctest = false
+# An extension module's code runs in an interpreter, which a Rust test
+# binary has none of.
+test = false
+# The fixture's docs link items that only the extractor resolves.
+doc = false
+
+[dependencies]
+# Panic catching at the module's calls into the library.
+mln_engine.workspace = true
+# The fixture surface, under the name that the generated adapter calls the
+# binding surface by.
+mln_ffi_runtime = { package = "mln-rs-binding-fixture", path = "../fixture" }
+mln_runtime.workspace = true
+mln_style.workspace = true
+parking_lot.workspace = true
+# As bindings/python has it.
+pyo3 = { version = "0.30.1", features = [
+  "abi3-py312",
+  "experimental-async",
+  "extension-module",
+] }
+
+[build-dependencies]
+pyo3-build-config = "0.30.1"
+
+[lints]
+workspace = true

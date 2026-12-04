@@ -14,12 +14,13 @@
 //! second object.
 //!
 //! A slot also keeps the memory that a function's result lends its caller
-//! ([`lend_result`]) until the next call of that function on the handle, or
-//! until the handle is retired.
+//! ([`lend_result`]) until the same thread's next call of that function on
+//! the handle, or until the handle is retired.
 
 use core::marker::PhantomData;
 use std::fmt::Write as _;
 use std::sync::Arc;
+use std::thread::ThreadId;
 
 use mln_style::error::ErrorKind;
 use parking_lot::Mutex;
@@ -136,9 +137,10 @@ struct Slots<T> {
 struct Slot<T> {
     generation: u64,
     object: Option<Arc<T>>,
-    /// The memory that each function's latest result lends, by the
-    /// function's C name.
-    lent: Vec<(&'static str, Memory)>,
+    /// The memory that each function's latest result on each thread lends,
+    /// by the function's C name and the thread: one thread's call leaves
+    /// what another thread's call lent alone.
+    lent: Vec<((&'static str, ThreadId), Memory)>,
 }
 
 impl<T> HandleTable<T> {
@@ -222,7 +224,8 @@ impl<T> HandleTable<T> {
     }
 
     /// Keeps `memory`, which the latest result of `function` on `handle`
-    /// lends, in place of what its result lent before, which it frees.
+    /// lends the calling thread, in place of what its result lent that
+    /// thread before, which it frees.
     #[cfg_attr(
         not(test),
         expect(
@@ -235,10 +238,11 @@ impl<T> HandleTable<T> {
         let Some(slot) = table.live_mut(self.kind, handle) else {
             return Err(self.fault(&table, handle));
         };
-        let earlier = if let Some((_, lent)) = slot.lent.iter_mut().find(|(known, _)| *known == function) {
+        let key = (function, std::thread::current().id());
+        let earlier = if let Some((_, lent)) = slot.lent.iter_mut().find(|(known, _)| *known == key) {
             Some(core::mem::replace(lent, memory))
         } else {
-            slot.lent.push((function, memory));
+            slot.lent.push((key, memory));
             None
         };
         drop(table);
@@ -397,6 +401,44 @@ impl<T: CObject> Drop for LentHandle<T> {
     }
 }
 
+/// A new handle of an object that a callback gives the host, which the
+/// host owns once the call runs and hands it over ([`Given::give`]). A call
+/// that never runs, such as one in a delivery queue that is released first,
+/// drops the value, which retires the handle, so the object drops and gives
+/// its default answer.
+#[expect(
+    dead_code,
+    reason = "the exports of callbacks that give the host objects call it, and no callback of the surface gives one yet"
+)]
+pub(crate) struct Given<T: CObject> {
+    handle: u64,
+    object: PhantomData<fn() -> T>,
+}
+
+#[expect(
+    dead_code,
+    reason = "the exports of callbacks that give the host objects call it, and no callback of the surface gives one yet"
+)]
+impl<T: CObject> Given<T> {
+    /// A new handle of `object`.
+    pub(crate) fn new(object: T) -> Result<Self, Error> {
+        Ok(Self { handle: insert(object)?, object: PhantomData })
+    }
+
+    /// The handle, which the host owns from here on.
+    pub(crate) fn give(mut self) -> u64 {
+        core::mem::replace(&mut self.handle, NULL)
+    }
+}
+
+impl<T: CObject> Drop for Given<T> {
+    fn drop(&mut self) {
+        if self.handle != NULL {
+            drop(remove::<T>(self.handle));
+        }
+    }
+}
+
 /// Retires `handle` and returns the object it named, or `None` when the
 /// handle was retired before, as a dispose that may follow a release or
 /// another dispose wants. A null handle, or one that names no object of the
@@ -406,8 +448,8 @@ pub(crate) fn retire<T: CObject>(handle: u64) -> Result<Option<T>, Error> {
 }
 
 /// Keeps `memory`, which the result of `function` lends to the caller of
-/// `handle`, until the next call of `function` on `handle` or until `handle`
-/// is retired, as the header promises.
+/// `handle`, until the calling thread's next call of `function` on `handle`
+/// or until `handle` is retired, as the header promises.
 #[expect(
     dead_code,
     reason = "the exports of the methods whose results lend memory call it, as the surface's functions migrate"
@@ -520,8 +562,13 @@ mod tests {
         // did.
         table.lend(handle, "a", lent()).unwrap();
         assert_eq!(freed.load(Ordering::Relaxed), 1);
+        // Nor what another thread's call of `a` lent.
+        std::thread::scope(|scope| {
+            scope.spawn(|| table.lend(handle, "a", lent()).unwrap());
+        });
+        assert_eq!(freed.load(Ordering::Relaxed), 1);
         table.remove(handle).unwrap();
-        assert_eq!(freed.load(Ordering::Relaxed), 3);
+        assert_eq!(freed.load(Ordering::Relaxed), 4);
         assert_eq!(table.lend(handle, "a", lent()).unwrap_err().status(), MLN_STATUS_INVALID_STATE);
     }
 

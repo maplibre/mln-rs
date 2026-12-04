@@ -4,6 +4,7 @@ use crate::ffi;
 
 /// The severity of a log message.
 #[ffi::enumeration]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum LogSeverity {
     Info = 1,
@@ -17,6 +18,7 @@ pub enum LogSeverity {
     DEFAULT = [Info, Warning],
     ALL = [Info, Warning, Error],
 ))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LogSeverities(u32);
 
 /// The most messages that wait for a [`LogCallback`].
@@ -45,6 +47,8 @@ pub struct LogMessage {
 }
 
 mod handler;
+
+pub use handler::*;
 
 #[cfg(test)]
 mod tests;

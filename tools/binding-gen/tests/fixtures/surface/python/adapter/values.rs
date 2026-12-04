@@ -102,7 +102,7 @@ pub(crate) fn encode_source_state(
         runtime::value::encode_optional(
             py,
             value.error,
-            |py, value| crate::generated::errors::encode_kind(py, value),
+            crate::generated::errors::encode_kind,
         )?,
     ];
     source_state_class(py)?.call1(PyTuple::new(py, fields)?)
@@ -268,11 +268,7 @@ impl PyMap {
         let id = runtime::value::lent_text(id, Name::Arg("id"))?;
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || object.get_source_state(&id))?;
-        runtime::value::encode_optional(
-            py,
-            result,
-            |py, value| encode_source_state(py, value),
-        )
+        runtime::value::encode_optional(py, result, encode_source_state)
     }
 
     /// Reads the map that this one follows, if any.
@@ -280,7 +276,7 @@ impl PyMap {
     fn get_leader<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || Ok(object.get_leader()))?;
-        runtime::value::encode_optional(py, result, |py, value| encode_map(py, value))
+        runtime::value::encode_optional(py, result, encode_map)
     }
 
     /// Follows another map, or stops following for none.
@@ -302,7 +298,7 @@ impl PyMap {
 /// The most maps at once.
 #[pyfunction]
 #[pyo3(signature = ())]
-fn max_maps<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+fn max_maps(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
     let result = runtime::call(py, move || Ok(api::values::max_maps()))?;
     runtime::value::encode(py, result)
 }

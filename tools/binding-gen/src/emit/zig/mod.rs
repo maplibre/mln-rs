@@ -31,8 +31,8 @@
 //! | started object | the object, with a `Completion(void)` of its readiness |
 //!
 //! A method's result that holds text, bytes or lists borrows them from the
-//! library until the next call of the method on the same object, or until
-//! the object is released, and a completion's value until `complete`
+//! library until the calling thread's next call of the method on the same
+//! object, or until the object is released, and a completion's value until `complete`
 //! returns.
 //! | constant | `pub const` |
 
@@ -1636,8 +1636,8 @@ impl<'m, 'a> Emitter<'m, 'a> {
         }
         if c_abi::lent_result(self.model, function) {
             notes.push(
-                "The result borrows its text, bytes and lists from the library until the next call of this function \
-                 on `self`, or until `self` is released."
+                "The result borrows its text, bytes and lists from the library until this thread's next call of this \
+                 function on `self`, or until `self` is released; calls on other threads leave them alone."
                     .to_owned(),
             );
         }

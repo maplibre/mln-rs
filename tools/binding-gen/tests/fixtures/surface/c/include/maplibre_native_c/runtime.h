@@ -307,8 +307,9 @@ MLN_API mln_status mln_runtime_get_cache_size(
  * Reads the runtime's info; see mln_runtime_dispose().
  *
  * Lifetimes:
- * What `out_info` points to stays valid until the next call of this function
- * with the same `runtime`, or until `runtime` is released.
+ * What `out_info` points to stays valid until this thread's next call of this
+ * function with the same `runtime`, or until `runtime` is released; calls on
+ * other threads leave it alone.
  */
 MLN_API mln_status mln_runtime_get_info(
   mln_runtime runtime, mln_runtime_info* out_info,
@@ -479,8 +480,9 @@ MLN_API mln_status mln_runtime_read_settings(
  * The regions that the runtime knows of now.
  *
  * Lifetimes:
- * What `out_regions` points to stays valid until the next call of this function
- * with the same `runtime`, or until `runtime` is released.
+ * What `out_regions` points to stays valid until this thread's next call of
+ * this function with the same `runtime`, or until `runtime` is released; calls
+ * on other threads leave it alone.
  */
 MLN_API mln_status mln_runtime_regions(
   mln_runtime runtime, mln_region_list* out_regions,
@@ -491,8 +493,9 @@ MLN_API mln_status mln_runtime_regions(
  * The regions that the runtime's last download fetched.
  *
  * Lifetimes:
- * What `out_batch` points to stays valid until the next call of this function
- * with the same `runtime`, or until `runtime` is released.
+ * What `out_batch` points to stays valid until this thread's next call of this
+ * function with the same `runtime`, or until `runtime` is released; calls on
+ * other threads leave it alone.
  */
 MLN_API mln_status mln_runtime_get_last_batch(
   mln_runtime runtime, mln_region_batch* out_batch,
@@ -516,6 +519,21 @@ MLN_API mln_status mln_runtime_get_zoom_levels(
 MLN_API mln_status mln_runtime_measure_regions(
   mln_runtime runtime, const int64_t* ids, size_t id_count, uint64_t* out_sizes,
   mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Makes a request of `url`, which the runtime's mln_request_filter allows or
+ * not, with the headers of its mln_header_source, and which its
+ * mln_request_callback asks about.
+ *
+ * Returns:
+ * - MLN_STATUS_NOT_FOUND when the filter doesn't allow the request.
+ *
+ * Lifetimes:
+ * The library uses `url` only until the function returns.
+ */
+MLN_API mln_status mln_runtime_request(
+  mln_runtime runtime, mln_buffer_view url, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**

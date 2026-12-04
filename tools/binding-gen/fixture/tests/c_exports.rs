@@ -1,0 +1,519 @@
+//! The fixture surface's generated C exports, called as a C host calls them:
+//! each test pins a contract of the C lowering (`emit::c_abi`) that a shape
+//! of the model has, through the exports that binding-gen writes for it.
+
+#![expect(unsafe_code, reason = "the tests call the C exports")]
+#![allow(clippy::unwrap_used, clippy::panic, reason = "tests fail by panicking")]
+
+use core::ffi::c_void;
+use core::ptr::{null, null_mut};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use mln_binding_fixture::api::runtime::{Region, Runtime};
+use mln_binding_fixture::testing;
+use mln_binding_fixture::generated::types::*;
+use parking_lot::Mutex;
+
+unsafe extern "C" {
+    fn mln_runtime_new(options: *const mln_runtime_options, out: *mut mln_runtime, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_runtime_dispose(runtime: mln_runtime, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_runtime_release(runtime: mln_runtime, completion: *const mln_completion, d: *mut mln_diagnostic)
+    -> mln_status;
+    fn mln_runtime_get_info(runtime: mln_runtime, out: *mut mln_runtime_info, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_runtime_restore(runtime: mln_runtime, snapshot: *const u8, size: usize, d: *mut mln_diagnostic)
+    -> mln_status;
+    fn mln_runtime_merge_into(runtime: mln_runtime, other: mln_runtime, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_runtime_request(runtime: mln_runtime, url: mln_buffer_view, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_runtime_set_request_callback(
+        runtime: mln_runtime,
+        questioner: *const mln_request_questioner,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
+    fn mln_runtime_set_header_source(
+        runtime: mln_runtime,
+        source: *const mln_header_sourcing,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
+    fn mln_header_source_response_push(
+        response: *mut mln_header_source_response,
+        item: *const mln_request_header,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
+    fn mln_request_question_block(question: mln_request_question, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_request_question_release(question: mln_request_question);
+    fn mln_runtime_get_zoom_levels(runtime: mln_runtime, out: *mut mln_zoom_levels, d: *mut mln_diagnostic)
+    -> mln_status;
+    fn mln_runtime_list_regions(
+        runtime: mln_runtime,
+        completion: *const mln_completion,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
+    fn mln_runtime_regions(runtime: mln_runtime, out: *mut mln_region_list, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_runtime_measure_regions(
+        runtime: mln_runtime,
+        ids: *const i64,
+        id_count: usize,
+        out_sizes: *mut u64,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
+    fn mln_runtime_watch(runtime: mln_runtime, options: *const mln_watch_options, d: *mut mln_diagnostic)
+    -> mln_status;
+    fn mln_registry_load(
+        path: mln_buffer_view,
+        out: *mut mln_registry,
+        completion: *const mln_completion,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
+    fn mln_registry_release(registry: mln_registry);
+    fn mln_map_new(surface: *const mln_surface, out: *mut mln_map, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_map_get_zoom(map: mln_map, out: *mut f64, out_has: *mut bool, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_map_set_center(
+        map: mln_map,
+        center: *const mln_lat_lng,
+        zoom: *const f64,
+        overlays: *const mln_debug_overlay_flags,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
+    fn mln_map_get_center(map: mln_map, out: *mut mln_lat_lng, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_map_follow(map: mln_map, leader: mln_map, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_map_get_leader(map: mln_map, out: *mut mln_map, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_map_release(map: mln_map);
+    fn mln_delivery_queue_create(
+        options: *const mln_delivery_queue_options,
+        out: *mut mln_delivery_queue,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
+    fn mln_delivery_queue_dispatch(queue: mln_delivery_queue, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_delivery_queue_release(queue: mln_delivery_queue);
+}
+
+fn view(text: &str) -> mln_buffer_view {
+    mln_buffer_view { data: text.as_ptr().cast(), size: text.len() }
+}
+
+/// The text that `view` names.
+///
+/// # Safety
+///
+/// `view` names UTF-8 that is still alive.
+unsafe fn text(view: mln_buffer_view) -> String {
+    if view.size == 0 {
+        return String::new();
+    }
+    // SAFETY: the caller's contract.
+    let bytes = unsafe { core::slice::from_raw_parts(view.data.cast::<u8>(), view.size) };
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+fn runtime() -> (mln_runtime, Runtime) {
+    let mut handle = 0;
+    let path = "cache.db";
+    let options = mln_runtime_options {
+        size: size_of::<mln_runtime_options>() as u32,
+        fields: 0,
+        cache_path: view(path),
+        registry: 0,
+        maximum_cache_size: 0,
+        tags: null(),
+        tag_count: 0,
+        statuses: null(),
+        status_count: 0,
+        stretch_x: null(),
+        stretch_x_count: 0,
+    };
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_new(&raw const options, &raw mut handle, null_mut()) }, MLN_STATUS_OK);
+    (handle, testing::runtime(handle).unwrap())
+}
+
+fn info_struct() -> mln_runtime_info {
+    mln_runtime_info {
+        size: size_of::<mln_runtime_info>() as u32,
+        map_count: 0,
+        cache_path: mln_buffer_view { data: null(), size: 0 },
+        snapshot: null(),
+        snapshot_size: 0,
+    }
+}
+
+/// A runtime's info as C reads it, and the memory that it lends.
+///
+/// # Safety
+///
+/// `info` lends memory that is still valid.
+unsafe fn read_info(info: &mln_runtime_info) -> (String, Vec<u8>) {
+    // SAFETY: the caller's contract.
+    let path = unsafe { text(info.cache_path) };
+    let snapshot = if info.snapshot_size == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: the caller's contract.
+        unsafe { core::slice::from_raw_parts(info.snapshot, info.snapshot_size) }.to_vec()
+    };
+    (path, snapshot)
+}
+
+fn queue() -> mln_delivery_queue {
+    let mut queue = 0;
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_delivery_queue_create(null(), &raw mut queue, null_mut()) }, MLN_STATUS_OK);
+    queue
+}
+
+/// A completion that keeps each result's status and the items of its value,
+/// which `read` copies while the callback runs.
+struct Results<T> {
+    results: Mutex<Vec<(mln_status, Vec<T>)>>,
+    read: fn(*const c_void) -> T,
+}
+
+impl<T> Results<T> {
+    fn new(read: fn(*const c_void) -> T) -> Arc<Self> {
+        Arc::new(Self { results: Mutex::new(Vec::new()), read })
+    }
+
+    fn completion(self: &Arc<Self>) -> mln_completion {
+        unsafe extern "C" fn callback<T>(user_data: *mut c_void, result: *const mln_completion_result) {
+            // SAFETY: the user data is the `Results` that `completion` lent, and the result is valid until the
+            // callback returns.
+            let (results, result) = unsafe { (&*user_data.cast::<Results<T>>(), &*result) };
+            let items = (0..result.value_count)
+                .map(|index| {
+                    // SAFETY: the items are `value_size` bytes apart.
+                    let item = unsafe { result.value.cast::<u8>().add(index * result.value_size as usize) };
+                    (results.read)(item.cast())
+                })
+                .collect();
+            results.results.lock().push((result.status, items));
+        }
+        unsafe extern "C" fn release<T>(user_data: *mut c_void) {
+            // SAFETY: the reference that `completion` gave.
+            drop(unsafe { Arc::from_raw(user_data.cast::<Results<T>>()) });
+        }
+        mln_completion {
+            size: size_of::<mln_completion>() as u32,
+            callback: Some(callback::<T>),
+            user_data: Arc::into_raw(Arc::clone(self)).cast_mut().cast(),
+            release_user_data: Some(release::<T>),
+            queue: 0,
+        }
+    }
+
+    fn take(&self) -> Vec<(mln_status, Vec<T>)> {
+        core::mem::take(&mut self.results.lock())
+    }
+}
+
+#[test]
+fn a_lent_result_stays_valid_until_the_same_thread_calls_again() {
+    let (handle, runtime) = runtime();
+    runtime.restore(b"first").unwrap();
+    let mut first = info_struct();
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_get_info(handle, &raw mut first, null_mut()) }, MLN_STATUS_OK);
+    // Another thread's calls leave this thread's result alone.
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            runtime.restore(b"second").unwrap();
+            for _ in 0..8 {
+                let mut other = info_struct();
+                // SAFETY: valid arguments.
+                assert_eq!(unsafe { mln_runtime_get_info(handle, &raw mut other, null_mut()) }, MLN_STATUS_OK);
+                // SAFETY: this thread's result is valid until it calls again.
+                assert_eq!(unsafe { read_info(&other) }, ("cache.db".to_owned(), b"second".to_vec()));
+            }
+        });
+    });
+    // SAFETY: this thread hasn't called again.
+    assert_eq!(unsafe { read_info(&first) }, ("cache.db".to_owned(), b"first".to_vec()));
+    let mut again = info_struct();
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_get_info(handle, &raw mut again, null_mut()) }, MLN_STATUS_OK);
+    // SAFETY: the newest result is valid.
+    assert_eq!(unsafe { read_info(&again) }, ("cache.db".to_owned(), b"second".to_vec()));
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_dispose(handle, null_mut()) }, MLN_STATUS_OK);
+}
+
+#[test]
+fn a_call_that_consumes_handles_retires_each_of_them_whatever_it_returns() {
+    let (stale, _) = runtime();
+    let (other, other_runtime) = runtime();
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_dispose(stale, null_mut()) }, MLN_STATUS_OK);
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_merge_into(stale, other, null_mut()) }, MLN_STATUS_INVALID_STATE);
+    let mut info = info_struct();
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_get_info(other, &raw mut info, null_mut()) }, MLN_STATUS_INVALID_STATE);
+    // The surface never ran, so `other` is the host's no longer, but alive.
+    assert!(!other_runtime.is_released());
+}
+
+#[test]
+fn dispose_after_release_or_dispose_succeeds_and_a_second_release_fails() {
+    let (released, runtime) = runtime();
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_release(released, null(), null_mut()) }, MLN_STATUS_INVALID_ARGUMENT);
+    let results = Results::new(|_| ());
+    let completion = results.completion();
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_release(released, &raw const completion, null_mut()) }, MLN_STATUS_OK);
+    assert_eq!(results.take(), [(MLN_STATUS_OK, vec![])]);
+    assert!(runtime.is_released());
+    for _ in 0..2 {
+        // SAFETY: valid arguments.
+        assert_eq!(unsafe { mln_runtime_dispose(released, null_mut()) }, MLN_STATUS_OK);
+    }
+    let completion = results.completion();
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_release(released, &raw const completion, null_mut()) }, MLN_STATUS_INVALID_STATE);
+}
+
+/// A request callback's host: the questions it got, and whether it blocks
+/// them before it releases them.
+struct Asker {
+    asked: Mutex<Vec<(String, mln_runtime)>>,
+    block: bool,
+    released: AtomicUsize,
+}
+
+unsafe extern "C" fn ask(user_data: *mut c_void, url: mln_buffer_view, question: mln_request_question, source: u64) {
+    // SAFETY: the `Asker` that the test registered, and a URL valid until the callback returns.
+    let (asker, url) = unsafe { (&*user_data.cast::<Asker>(), text(url)) };
+    asker.asked.lock().push((url, source));
+    if asker.block {
+        // SAFETY: the host's question.
+        assert_eq!(unsafe { mln_request_question_block(question, null_mut()) }, MLN_STATUS_OK);
+    }
+    // SAFETY: the question is the host's, which it releases.
+    unsafe { mln_request_question_release(question) };
+}
+
+unsafe extern "C" fn release_asker(user_data: *mut c_void) {
+    // SAFETY: the `Asker` that the test registered.
+    unsafe { &*user_data.cast::<Asker>() }.released.fetch_add(1, Ordering::SeqCst);
+}
+
+fn set_asker(handle: mln_runtime, asker: &Asker, queue: mln_delivery_queue) {
+    let questioner = mln_request_questioner {
+        size: size_of::<mln_request_questioner>() as u32,
+        callback: Some(ask),
+        user_data: core::ptr::from_ref(asker).cast_mut().cast(),
+        release_user_data: Some(release_asker),
+        queue,
+    };
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_set_request_callback(handle, &raw const questioner, null_mut()) }, MLN_STATUS_OK);
+}
+
+#[test]
+fn an_object_that_a_callback_gives_is_the_hosts_and_an_undelivered_one_drops() {
+    for (block, dispatch) in [(false, true), (true, true), (false, false)] {
+        let (handle, runtime) = runtime();
+        let asker = Asker { asked: Mutex::new(Vec::new()), block, released: AtomicUsize::new(0) };
+        let queue = queue();
+        set_asker(handle, &asker, queue);
+        // SAFETY: valid arguments.
+        assert_eq!(unsafe { mln_runtime_request(handle, view("https://a.test/tile"), null_mut()) }, MLN_STATUS_OK);
+        // The call waits in the queue, with the question.
+        assert_eq!(runtime.answers(), []);
+        if dispatch {
+            // SAFETY: valid arguments.
+            assert_eq!(unsafe { mln_delivery_queue_dispatch(queue, null_mut()) }, MLN_STATUS_OK);
+            assert_eq!(*asker.asked.lock(), [("https://a.test/tile".to_owned(), handle)]);
+        }
+        // SAFETY: the test's queue; a call still in it is dropped without running.
+        unsafe { mln_delivery_queue_release(queue) };
+        assert_eq!(runtime.answers(), [("https://a.test/tile".to_owned(), block)], "block {block}, dispatch {dispatch}");
+        // SAFETY: valid arguments.
+        assert_eq!(unsafe { mln_runtime_dispose(handle, null_mut()) }, MLN_STATUS_OK);
+    }
+}
+
+#[test]
+fn a_synchronous_callback_answers_with_the_items_it_pushes() {
+    unsafe extern "C" fn headers(
+        _user_data: *mut c_void,
+        url: mln_buffer_view,
+        out_response: *mut mln_header_source_response,
+    ) -> mln_status {
+        // SAFETY: the URL is valid until the callback returns.
+        let url = unsafe { text(url) };
+        let header = mln_request_header { name: view("X-Url"), value: view(&url) };
+        // SAFETY: the response is valid until the callback returns.
+        unsafe { mln_header_source_response_push(out_response, &raw const header, null_mut()) }
+    }
+    let (handle, runtime) = runtime();
+    let source = mln_header_sourcing {
+        size: size_of::<mln_header_sourcing>() as u32,
+        callback: Some(headers),
+        user_data: null_mut(),
+        release_user_data: None,
+        headers: null(),
+        header_count: 0,
+    };
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_set_header_source(handle, &raw const source, null_mut()) }, MLN_STATUS_OK);
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_request(handle, view("https://b.test"), null_mut()) }, MLN_STATUS_OK);
+    let sent: Vec<(String, String)> =
+        runtime.sent_headers().into_iter().map(|header| (header.name, header.value)).collect();
+    assert_eq!(sent, [("X-Url".to_owned(), "https://b.test".to_owned())]);
+    // The rules stand in for a callback.
+    let rules = [mln_request_header { name: view("A"), value: view("1") }];
+    let source = mln_header_sourcing { callback: None, headers: rules.as_ptr(), header_count: 1, ..source };
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_set_header_source(handle, &raw const source, null_mut()) }, MLN_STATUS_OK);
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_request(handle, view("https://b.test"), null_mut()) }, MLN_STATUS_OK);
+    assert_eq!(runtime.sent_headers().len(), 1);
+    assert_eq!(runtime.sent_headers()[0].name, "A");
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_dispose(handle, null_mut()) }, MLN_STATUS_OK);
+}
+
+#[test]
+fn a_list_over_its_capacity_fails_rather_than_shortens() {
+    let (handle, runtime) = runtime();
+    let mut levels = mln_zoom_levels { levels: [0; 8], level_count: 0 };
+    runtime.set_zoom_levels(vec![1, 2, 3]);
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_get_zoom_levels(handle, &raw mut levels, null_mut()) }, MLN_STATUS_OK);
+    assert_eq!(&levels.levels[..levels.level_count], [1, 2, 3]);
+    runtime.set_zoom_levels((0..9).collect());
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_get_zoom_levels(handle, &raw mut levels, null_mut()) }, MLN_STATUS_NATIVE_ERROR);
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_dispose(handle, null_mut()) }, MLN_STATUS_OK);
+}
+
+fn read_region(item: *const c_void) -> (i64, String) {
+    // SAFETY: the completion's item, a region, valid until its callback returns.
+    let region = unsafe { &*item.cast::<mln_region>() };
+    // SAFETY: as above.
+    (region.id, unsafe { text(region.name) })
+}
+
+#[test]
+fn lists_cross_as_strided_views_completions_and_callers_arrays() {
+    let (handle, runtime) = runtime();
+    runtime.set_regions(vec![Region { id: 1, name: "one".to_owned() }, Region { id: 2, name: "two".to_owned() }]);
+    let expected = [(1, "one".to_owned()), (2, "two".to_owned())];
+    let results = Results::new(read_region);
+    let completion = results.completion();
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_list_regions(handle, &raw const completion, null_mut()) }, MLN_STATUS_OK);
+    assert_eq!(results.take(), [(MLN_STATUS_OK, expected.to_vec())]);
+    let mut list =
+        mln_region_list { size: size_of::<mln_region_list>() as u32, item_size: 0, items: null(), count: 0 };
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_regions(handle, &raw mut list, null_mut()) }, MLN_STATUS_OK);
+    let lent: Vec<_> = (0..list.count)
+        // SAFETY: the list's items, `item_size` bytes apart, lent until the next call.
+        .map(|index| read_region(unsafe { list.items.cast::<u8>().add(index * list.item_size as usize) }.cast()))
+        .collect();
+    assert_eq!(lent, expected);
+    let ids = [3, -4];
+    let mut sizes = [0; 2];
+    // SAFETY: valid arguments.
+    let status = unsafe { mln_runtime_measure_regions(handle, ids.as_ptr(), 2, sizes.as_mut_ptr(), null_mut()) };
+    assert_eq!((status, sizes), (MLN_STATUS_OK, [30, 40]));
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_dispose(handle, null_mut()) }, MLN_STATUS_OK);
+}
+
+#[test]
+fn a_started_object_is_the_hosts_before_its_completion_runs() {
+    let mut registry = 0;
+    let results = Results::new(|_| ());
+    let completion = results.completion();
+    // SAFETY: valid arguments.
+    let status = unsafe { mln_registry_load(view("plugins"), &raw mut registry, &raw const completion, null_mut()) };
+    assert_eq!(status, MLN_STATUS_OK);
+    assert_ne!(registry, 0);
+    assert_eq!(results.take(), [(MLN_STATUS_OK, vec![])]);
+    // SAFETY: the host's handle.
+    unsafe { mln_registry_release(registry) };
+}
+
+#[test]
+fn a_wake_runs_once_the_options_that_hold_it_are_accepted() {
+    static WAKES: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn wake(_user_data: *mut c_void) {
+        WAKES.fetch_add(1, Ordering::SeqCst);
+    }
+    let (handle, _) = runtime();
+    let options = mln_watch_options {
+        size: size_of::<mln_watch_options>() as u32,
+        fields: 0,
+        wake: mln_wake { callback: Some(wake), user_data: null_mut(), release_user_data: None, queue: 0 },
+        interval: 0,
+    };
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_watch(handle, &raw const options, null_mut()) }, MLN_STATUS_OK);
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_restore(handle, b"x".as_ptr(), 1, null_mut()) }, MLN_STATUS_OK);
+    assert_eq!(WAKES.load(Ordering::SeqCst), 1);
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_dispose(handle, null_mut()) }, MLN_STATUS_OK);
+}
+
+#[test]
+fn optional_values_cross_as_pointers_and_presence() {
+    let surface = mln_surface {
+        size: size_of::<mln_surface>() as u32,
+        kind: MLN_SURFACE_KIND_ANCHORED,
+        data: mln_surface_data { anchored: mln_lat_lng { latitude: 1.0, longitude: 2.0 } },
+    };
+    let mut map = 0;
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_map_new(&raw const surface, &raw mut map, null_mut()) }, MLN_STATUS_OK);
+    let (mut zoom, mut has) = (0.0, true);
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_map_get_zoom(map, &raw mut zoom, &raw mut has, null_mut()) }, MLN_STATUS_OK);
+    assert!(!has);
+    let center = mln_lat_lng { latitude: 10.0, longitude: 20.0 };
+    let level = 3.5;
+    // SAFETY: valid arguments.
+    let status = unsafe { mln_map_set_center(map, &raw const center, &raw const level, null(), null_mut()) };
+    assert_eq!(status, MLN_STATUS_OK);
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_map_get_zoom(map, &raw mut zoom, &raw mut has, null_mut()) }, MLN_STATUS_OK);
+    assert_eq!((zoom, has), (3.5, true));
+    let mut read = mln_lat_lng { latitude: 0.0, longitude: 0.0 };
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_map_get_center(map, &raw mut read, null_mut()) }, MLN_STATUS_OK);
+    assert_eq!((read.latitude, read.longitude), (10.0, 20.0));
+    assert!(testing::map(map).is_some());
+    // SAFETY: the host's handle.
+    unsafe { mln_map_release(map) };
+}
+
+#[test]
+fn an_object_result_is_a_new_handle_that_the_caller_releases() {
+    let surface = mln_surface {
+        size: size_of::<mln_surface>() as u32,
+        kind: MLN_SURFACE_KIND_DETACHED,
+        data: mln_surface_data { anchored: mln_lat_lng { latitude: 0.0, longitude: 0.0 } },
+    };
+    let (mut map, mut leader) = (0, 0);
+    // SAFETY: valid arguments.
+    unsafe {
+        assert_eq!(mln_map_new(&raw const surface, &raw mut map, null_mut()), MLN_STATUS_OK);
+        assert_eq!(mln_map_new(&raw const surface, &raw mut leader, null_mut()), MLN_STATUS_OK);
+        assert_eq!(mln_map_follow(map, leader, null_mut()), MLN_STATUS_OK);
+    }
+    let mut read = 0;
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_map_get_leader(map, &raw mut read, null_mut()) }, MLN_STATUS_OK);
+    assert_ne!(read, 0);
+    assert!(testing::map(read) == testing::map(leader));
+    // SAFETY: the host's handles, each released once.
+    unsafe {
+        mln_map_release(read);
+        mln_map_release(leader);
+        mln_map_release(map);
+    }
+}

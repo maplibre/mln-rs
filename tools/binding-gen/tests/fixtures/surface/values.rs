@@ -1,9 +1,15 @@
 //! Values of every shape.
 
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+
 use crate::ffi;
+use crate::vocab::{Error, ErrorKind};
 
 /// A point on the map.
 #[ffi::record(c_receiver = "coordinate")]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LatLng {
     pub latitude: f64,
     pub longitude: f64,
@@ -22,6 +28,7 @@ pub struct LatLng {
     ),
     c_bit_prefix = "debug_overlay",
 )]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DebugOverlays(u64);
 
 /// Space around the map's center, in pixels.
@@ -46,6 +53,7 @@ pub struct CameraOptions {
 
 /// What a source reports about itself.
 #[ffi::record]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SourceState {
     /// The zoom that the source has loaded, if any.
     #[ffi(bit = 0)]
@@ -67,15 +75,39 @@ pub enum Surface {
 /// A map.
 #[ffi::object]
 #[derive(Clone)]
-pub struct Map(Arc<Inner>);
+pub struct Map(Arc<MapState>);
+
+/// What a [`Map`] holds.
+#[derive(Default)]
+pub struct MapState {
+    surface: Mutex<Option<LatLng>>,
+    center: Mutex<LatLng>,
+    zoom: Mutex<Option<f64>>,
+    debug: Mutex<u64>,
+    padding: Mutex<(Option<f64>, Option<f64>)>,
+    leader: Mutex<Option<Map>>,
+}
 
 #[ffi::export]
 impl Map {
     /// Creates a map.
-    pub fn new(surface: Surface) -> Result<Self, Error> {}
+    pub fn new(surface: Surface) -> Result<Self, Error> {
+        let anchor = match surface {
+            Surface::Detached => None,
+            Surface::Anchored(anchor) => Some(anchor),
+        };
+        let state = MapState { surface: Mutex::new(anchor), ..MapState::default() };
+        Ok(Self(Arc::new(state)))
+    }
 
     /// Moves the camera.
-    pub fn jump_to(&self, options: CameraOptions) -> Result<(), Error> {}
+    pub fn jump_to(&self, options: CameraOptions) -> Result<(), Error> {
+        if let Some(center) = options.center {
+            *self.0.center.lock() = center;
+        }
+        *self.0.padding.lock() = (options.padding.top, options.padding.bottom);
+        Ok(())
+    }
 
     /// Centers the map, or keeps its center for none, at a zoom, or its zoom
     /// for none, and shows overlays, or keeps its overlays for none.
@@ -85,28 +117,61 @@ impl Map {
         zoom: Option<f64>,
         overlays: Option<DebugOverlays>,
     ) -> Result<(), Error> {
+        if let Some(center) = center {
+            *self.0.center.lock() = center;
+        }
+        if zoom.is_some() {
+            *self.0.zoom.lock() = zoom;
+        }
+        if let Some(overlays) = overlays {
+            *self.0.debug.lock() = overlays.0;
+        }
+        Ok(())
     }
 
     /// Reads the map's center.
-    pub fn get_center(&self) -> LatLng {}
+    pub fn get_center(&self) -> LatLng {
+        *self.0.center.lock()
+    }
 
     /// Reads the map's zoom, if it has one.
     #[ffi(c_result = "zoom")]
-    pub fn get_zoom(&self) -> Option<f64> {}
+    pub fn get_zoom(&self) -> Option<f64> {
+        *self.0.zoom.lock()
+    }
 
     /// Reads the overlays that the map shows.
-    pub fn get_debug(&self) -> DebugOverlays {}
+    pub fn get_debug(&self) -> DebugOverlays {
+        DebugOverlays(*self.0.debug.lock())
+    }
 
     /// Reads a source's state, or none when the map has no such source.
-    pub fn get_source_state(&self, id: &str) -> Result<Option<SourceState>, Error> {}
+    pub fn get_source_state(&self, id: &str) -> Result<Option<SourceState>, Error> {
+        Ok(match id {
+            "" => return Err(Error::invalid_argument("id must not be empty")),
+            "loaded" => Some(SourceState { zoom: *self.0.zoom.lock(), error: None }),
+            "broken" => Some(SourceState { zoom: None, error: Some(ErrorKind::NotFound) }),
+            _ => None,
+        })
+    }
 
     /// Reads the map that this one follows, if any.
-    pub fn get_leader(&self) -> Option<Map> {}
+    pub fn get_leader(&self) -> Option<Map> {
+        self.0.leader.lock().clone()
+    }
 
     /// Follows another map, or stops following for none.
-    pub fn follow(&self, leader: Option<&Map>) -> Result<(), Error> {}
+    pub fn follow(&self, leader: Option<&Map>) -> Result<(), Error> {
+        if leader == Some(self) {
+            return Err(Error::invalid_argument("a map can't follow itself"));
+        }
+        *self.0.leader.lock() = leader.cloned();
+        Ok(())
+    }
 }
 
 /// The most maps at once.
 #[ffi::export]
-pub fn max_maps() -> u32 {}
+pub fn max_maps() -> u32 {
+    16
+}

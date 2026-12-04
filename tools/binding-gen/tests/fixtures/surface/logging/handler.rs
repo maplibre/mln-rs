@@ -1,4 +1,7 @@
+use super::{LogCallback, LogSeverities, LogSeverity};
+use crate::api::runtime::Runtime;
 use crate::ffi;
+use crate::vocab::Error;
 
 /// A log handler, for [`set_callback`].
 #[ffi::registration(revoke = reset)]
@@ -20,8 +23,12 @@ pub struct LogHandler {
 pub fn set_callback(handler: LogHandler) -> Result<(), Error> {
     #[cfg(target_os = "android")]
     android_only();
+    drop(handler);
     Ok(())
 }
+
+#[cfg(target_os = "android")]
+fn android_only() {}
 
 /// Stops logging; [`reset`] is this one, and [`runtime::reset`] another.
 #[ffi::export]
@@ -33,5 +40,8 @@ pub fn helper() {}
 #[ffi::export]
 impl Runtime {
     /// Sets the least [severity](LogSeverity) that the runtime's maps log.
-    pub fn set_log_severity(&self, severity: LogSeverity) -> Result<(), Error> {}
+    pub fn set_log_severity(&self, severity: LogSeverity) -> Result<(), Error> {
+        let _ = (self, severity);
+        Ok(())
+    }
 }

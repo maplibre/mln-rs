@@ -24,5 +24,14 @@ and lists it with why in its binding's API dump.
 model of the fixture surface (`tests/fixtures/surface/expected.json`) and each
 emitter's output for it with snapshots; `BINDING_GEN_BLESS=1` rewrites them.
 
+The fixture surface holds every shape of the model, which ffi/runtime's surface
+may not use yet, and it compiles: `fixture` builds it as the binding surface,
+with its generated C exports over ffi/c's own modules and the types of its
+headers (`mise run generate:c-abi` writes them), and its tests call the exports
+as a C host does; `fixture-python` builds its Python adapter over the Python
+binding's runtime; and the Zig binding's build (`mise run zig:test`) compiles
+its Zig binding against its headers. A change to an emitter shows in the
+snapshots' diff, and in these builds before any surface relies on it.
+
 Part of [mln-rs](https://github.com/maplibre/mln-rs), a MapLibre map renderer
 written in Rust.

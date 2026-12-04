@@ -335,7 +335,7 @@
       "id": "cache_database_operation",
       "module": "runtime",
       "rust": "runtime::CacheDatabaseOperation",
-      "remote": "mln_runtime::CacheDatabaseOperation",
+      "remote": "upstream::CacheDatabaseOperation",
       "c": {
         "name": "mln_cache_database_operation"
       },
@@ -1946,6 +1946,34 @@
       "c_result": "sizes",
       "doc": {
         "summary": "The size of each region of `ids` in the cache database, in bytes."
+      }
+    },
+    {
+      "id": "runtime.request",
+      "name": "request",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::request",
+      "c": "mln_runtime_request",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "url",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the filter doesn't allow the request."
+        }
+      ],
+      "doc": {
+        "summary": "Makes a request of `url`, which the runtime's [[request_filter]] allows or not, with the headers of its [[header_source]], and which its [[request_callback]] asks about."
       }
     },
     {

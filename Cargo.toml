@@ -18,6 +18,8 @@ members = [
   "tools/bench-snapshot",
   "tools/binary-size",
   "tools/binding-gen",
+  "tools/binding-gen/fixture",
+  "tools/binding-gen/fixture-python",
   "tools/c-abi-gen",
   "tools/c-abi-test",
   "tools/expression-test",

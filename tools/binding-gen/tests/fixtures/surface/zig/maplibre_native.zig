@@ -365,8 +365,9 @@ pub const Runtime = struct {
 
     /// Reads the runtime's info; see `Runtime.dispose()`.
     ///
-    /// The result borrows its text, bytes and lists from the library until the
-    /// next call of this function on `self`, or until `self` is released.
+    /// The result borrows its text, bytes and lists from the library until this
+    /// thread's next call of this function on `self`, or until `self` is
+    /// released; calls on other threads leave them alone.
     ///
     /// C: `mln_runtime_get_info`
     pub fn getInfo(self: Runtime) RuntimeInfo {
@@ -504,8 +505,9 @@ pub const Runtime = struct {
 
     /// The regions that the runtime knows of now.
     ///
-    /// The result borrows its text, bytes and lists from the library until the
-    /// next call of this function on `self`, or until `self` is released.
+    /// The result borrows its text, bytes and lists from the library until this
+    /// thread's next call of this function on `self`, or until `self` is
+    /// released; calls on other threads leave them alone.
     ///
     /// C: `mln_runtime_regions`
     pub fn regions(self: Runtime) support.Strided(Region) {
@@ -532,6 +534,18 @@ pub const Runtime = struct {
     pub fn measureRegions(self: Runtime, ids: []const i64, sizes: []u64, diagnostic: ?*Diagnostic) Error!void {
         if (sizes.len != ids.len) return error.InvalidArgument;
         try support.call(c.mln_runtime_measure_regions, .{ self.handle, @as([*c]const i64, @ptrCast(ids.ptr)), ids.len, @as([*c]u64, @ptrCast(sizes.ptr)) }, diagnostic);
+    }
+
+    /// Makes a request of `url`, which the runtime's `RequestFilter` allows or
+    /// not, with the headers of its `HeaderSource`, and which its
+    /// `RequestCallback` asks about.
+    ///
+    /// Errors:
+    /// - `error.NotFound` when the filter doesn't allow the request.
+    ///
+    /// C: `mln_runtime_request`
+    pub fn request(self: Runtime, url: []const u8, diagnostic: ?*Diagnostic) Error!void {
+        try support.call(c.mln_runtime_request, .{ self.handle, support.view(url) }, diagnostic);
     }
 
     /// Sets the least severity that the runtime's maps log.

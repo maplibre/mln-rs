@@ -12,6 +12,7 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const test_step = b.step("test", "Check the binding's format and run its tests");
+    fixture(b, test_step, target, optimize);
     const native = b.option(
         []const u8,
         "native",
@@ -106,4 +107,62 @@ pub fn build(b: *std.Build) void {
     // `zig build` compiles the binding and its tests without running them.
     b.getInstallStep().dependOn(&support_tests.step);
     b.getInstallStep().dependOn(&binding_tests.step);
+}
+
+/// Compiles tools/binding-gen's fixture binding, the emitter's snapshot of the
+/// shapes that the C API's surface lacks, against the fixture's headers, and
+/// the handwritten runtime with it. It links nothing: the fixture's exports
+/// run in tools/binding-gen/fixture's tests.
+fn fixture(b: *std.Build, test_step: *std.Build.Step, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
+    const snapshot = "../../tools/binding-gen/tests/fixtures/surface/zig";
+    const translate = b.addTranslateC(.{
+        .root_source_file = b.path("../../tools/binding-gen/fixture/include/fixture.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    for ([_][]const u8{
+        "../../tools/binding-gen/fixture/include",
+        "../../tools/binding-gen/tests/fixtures/surface/c/include",
+        "../../ffi/c/include",
+        "../../ffi/c/include/maplibre_native_c",
+    }) |dir| translate.addIncludePath(b.path(dir));
+    const c = translate.createModule();
+    const errors = b.createModule(.{
+        .root_source_file = b.path(snapshot ++ "/errors.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "c", .module = c }},
+    });
+    const support = b.createModule(.{
+        .root_source_file = b.path("src/support.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "c", .module = c },
+            .{ .name = "errors", .module = errors },
+        },
+    });
+    const binding = b.createModule(.{
+        .root_source_file = b.path(snapshot ++ "/maplibre_native.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "c", .module = c },
+            .{ .name = "support", .module = support },
+        },
+    });
+    const tests = b.addTest(.{
+        .name = "fixture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/fixture.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "maplibre_native", .module = binding }},
+        }),
+    });
+    // Nothing reads the test's binary, so the build checks it without linking.
+    test_step.dependOn(&tests.step);
+    b.getInstallStep().dependOn(&tests.step);
 }

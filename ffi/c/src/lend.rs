@@ -5,9 +5,9 @@
 //! [`Memory`], whose buffers stay where they are however the `Memory` moves.
 //! Whoever lends the value keeps the `Memory` for as long as the header says
 //! the value stays valid: a completion until its callback returns
-//! (`completion::Lending`), and a method's result until the next call of
-//! the same function on the same handle, or until the handle is retired
-//! (`handles::lend_result`).
+//! (`completion::Lending`), and a method's result until the same thread's
+//! next call of the same function on the same handle, or until the handle is
+//! retired (`handles::lend_result`).
 
 use core::any::Any;
 

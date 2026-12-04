@@ -21,7 +21,11 @@
 //!
 //! It also generates `ffi/plugin-c/src/sys/generated.rs`: bindgen's output for
 //! `registry.h`, `plugin_layer.h` and `plugin_source.h`, with the types they
-//! use from other headers.
+//! use from other headers; and `tools/binding-gen/fixture/src/generated`, the
+//! `types.rs`, `abi.rs` and `signatures.rs` of the headers that
+//! tools/binding-gen writes for its fixture surface, with the handwritten
+//! headers that every module includes, which the fixture crate compiles the
+//! fixture's generated exports against.
 //!
 //! A function counts as defined when a `#[unsafe(no_mangle)]` function of its
 //! name is in a file under `ffi/c/src` outside `generated/`, at the
@@ -110,11 +114,105 @@ fn main() -> Result<(), Box<dyn Error>> {
         r"maplibre_native_c[/\\](registry|plugin_layer|plugin_source|plugin_expression|plugin_projection)\.h",
     ))?;
     write(&crate_dir.join("../plugin-c/src/sys/generated.rs"), "", plugin_items)?;
+    fixture(&crate_dir.join("../.."))?;
     println!(
         "{function_count} functions from {} headers: {} defined, {stub_count} stubs",
         headers.len(),
         function_count - stub_count,
     );
+    Ok(())
+}
+
+/// The fixture surface's C headers, relative to the repository.
+const FIXTURE_INCLUDE: &str = "tools/binding-gen/tests/fixtures/surface/c/include";
+/// The fixture crate's generated code, relative to the repository.
+const FIXTURE_GENERATED: &str = "tools/binding-gen/fixture/src/generated";
+/// The fixture crate's own headers, relative to the repository: `fixture.h`
+/// declares the handles of the fixture's objects that `base.h` lacks.
+const FIXTURE_OWN_INCLUDE: &str = "tools/binding-gen/fixture/include";
+/// The handwritten headers that the fixture's headers and the C library's
+/// shared modules use, such as `base.h`.
+const FIXTURE_SHARED: [&str; 5] = ["base.h", "binding.h", "completion.h", "delivery.h", "wake.h"];
+
+/// Generates the fixture crate's `types.rs`, `abi.rs` and `signatures.rs`
+/// from the fixture surface's headers under the repository at `repo`, and
+/// the handwritten headers that they include. Each header function of the
+/// fixture is the generated export of its module, `crate::exports::<module>`,
+/// whose signature the checks compare.
+fn fixture(repo: &Path) -> Result<(), Box<dyn Error>> {
+    // Every path under `repo`, as clang names the headers by the include
+    // path that found them, which the allowlist matches.
+    let include_dir = &repo.join("ffi/c/include");
+    let fixture_include = repo.join(FIXTURE_INCLUDE);
+    let fixture_own = repo.join(FIXTURE_OWN_INCLUDE);
+    let own_dir = include_dir.join("maplibre_native_c");
+    let fixture_headers: Vec<String> = headers(&fixture_include)?.into_iter().skip(1).collect();
+    let mut all_headers = vec!["fixture.h".to_owned()];
+    all_headers.extend(fixture_headers.iter().cloned());
+    all_headers.extend(FIXTURE_SHARED.iter().map(|header| format!("maplibre_native_c/{header}")));
+    let shared = FIXTURE_SHARED.iter().map(|header| regex_escape(header.trim_end_matches(".h"))).collect::<Vec<_>>();
+    let path_pattern = |path: &str| path.split('/').map(regex_escape).collect::<Vec<_>>().join(r"[/\\]");
+    let allowlist = format!(
+        r"({}[/\\]fixture|{}[/\\]maplibre_native_c[/\\][a-z_]+|ffi[/\\]c[/\\]include[/\\]maplibre_native_c[/\\]({}))\.h",
+        path_pattern(FIXTURE_OWN_INCLUDE),
+        path_pattern(FIXTURE_INCLUDE),
+        shared.join("|"),
+    );
+    let include_dirs = vec![fixture_own.as_path(), fixture_include.as_path(), include_dir, own_dir.as_path()];
+    let mut types = Vec::new();
+    for item in bindgen_items(&Bindgen {
+        include_dirs: include_dirs.clone(),
+        allowlist_root: repo,
+        headers: &all_headers,
+        allowlist: &allowlist,
+        recursive: true,
+    })? {
+        if !matches!(item, Item::ForeignMod(_)) {
+            types.push(item);
+        }
+    }
+    let aliases: BTreeMap<String, Type> = types
+        .iter()
+        .filter_map(|item| match item {
+            Item::Type(alias) => Some((alias.ident.to_string(), (*alias.ty).clone())),
+            _ => None,
+        })
+        .collect();
+    let mut checks = Vec::new();
+    for header in &fixture_headers {
+        let stem = Path::new(header).file_stem().and_then(|stem| stem.to_str()).ok_or("a header name is not UTF-8")?;
+        let own = ["fixture.h".to_owned(), header.clone()];
+        let pattern = format!(r"{}[/\\]maplibre_native_c[/\\]{}\.h", path_pattern(FIXTURE_INCLUDE), regex_escape(stem));
+        let mut functions = Vec::new();
+        for item in bindgen_items(&Bindgen {
+            include_dirs: include_dirs.clone(),
+            allowlist_root: repo,
+            headers: &own,
+            allowlist: &pattern,
+            recursive: false,
+        })? {
+            if let Item::ForeignMod(foreign) = item {
+                functions.extend(foreign.items.into_iter().filter_map(|item| match item {
+                    ForeignItem::Fn(function) => Some(function.sig),
+                    _ => None,
+                }));
+            }
+        }
+        functions.sort_by_key(|function| function.ident.to_string());
+        for function in &functions {
+            checks.push(signature_check(function, &format!("crate::exports::{stem}"))?);
+        }
+    }
+    let abi_items = abi_items(&types, &aliases)?;
+    let out_dir = repo.join(FIXTURE_GENERATED);
+    fs::create_dir_all(&out_dir)?;
+    let header_line = format!(
+        "// Generated by tools/c-abi-gen from {FIXTURE_INCLUDE} and ffi/c/include (`mise run generate:c-abi`). Do not \
+         edit.\n"
+    );
+    write_with(&header_line, &out_dir.join("types.rs"), "", types)?;
+    write_with(&header_line, &out_dir.join("abi.rs"), "use super::types::*;\n\n", abi_items)?;
+    write_with(&header_line, &out_dir.join("signatures.rs"), "use super::types::*;\n\n", checks)?;
     Ok(())
 }
 
@@ -397,8 +495,12 @@ fn signature_check(function: &Signature, module: &str) -> Result<Item, Box<dyn E
 }
 
 fn write(path: &Path, prelude: &str, items: Vec<Item>) -> Result<(), Box<dyn Error>> {
+    write_with(HEADER_LINE, path, prelude, items)
+}
+
+fn write_with(header_line: &str, path: &Path, prelude: &str, items: Vec<Item>) -> Result<(), Box<dyn Error>> {
     let file = syn::File { shebang: None, attrs: Vec::new(), items };
-    fs::write(path, format!("{HEADER_LINE}\n{prelude}{}", prettyplease::unparse(&file)))?;
+    fs::write(path, format!("{header_line}\n{prelude}{}", prettyplease::unparse(&file)))?;
     Ok(())
 }
 

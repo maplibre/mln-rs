@@ -195,8 +195,8 @@ macro_rules! ffi_types {
 }
 
 ffi_types!(false: (), bool, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, usize);
-ffi_types!(true: String, &str, Json);
-ffi_types!(false: NativePointer, NativeId<u32>, NativeId<u64>, WebObject, ErrorKind, Wake);
+ffi_types!(true: String, &str, Json, ErrorKind);
+ffi_types!(false: NativePointer, NativeId<u32>, NativeId<u64>, WebObject, Wake);
 
 impl<T: FfiType> sealed::Sealed for Option<T> {}
 impl<T: FfiType> FfiType for Option<T> {

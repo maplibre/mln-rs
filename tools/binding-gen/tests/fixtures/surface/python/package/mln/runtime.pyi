@@ -259,6 +259,17 @@ class Runtime:
     def measure_regions(self, ids: Sequence[int]) -> Sequence[int]:
         """The size of each region of ``ids`` in the cache database, in bytes."""
 
+    def request(self, url: str) -> None:
+        """Makes a request of ``url``, which the runtime's
+        :meth:`RequestFilter <mln.runtime.Runtime.set_request_filter>` allows or
+        not, with the headers of its
+        :meth:`HeaderSource <mln.runtime.Runtime.set_header_source>`, and which
+        its :meth:`RequestCallback <mln.runtime.Runtime.requests>` asks about.
+
+        :raises ~mln.errors.NotFoundError: when the filter doesn't allow the
+            request.
+        """
+
     def set_log_severity(self, severity: LogSeverity) -> None:
         """Sets the least :class:`severity <mln.log.LogSeverity>` that the runtime's
         maps log.

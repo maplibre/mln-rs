@@ -73,7 +73,7 @@ use mln_ffi_model::schema::{
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
-use super::text;
+use super::{rust_text, text};
 use crate::emit::c_abi::{self, CType, ModuleFunction, out, receiver};
 use crate::emit::text::{reflow, words};
 
@@ -227,6 +227,9 @@ enum Helper {
     Decode(String),
     /// The encoder of a record for the caller.
     Encode(String),
+    /// The check that a record's lists that C holds inline are within their
+    /// capacities.
+    Capacity(String),
     /// The reader of a caller's registration, and its callback's struct.
     Registration(String),
 }
@@ -240,6 +243,7 @@ impl Helper {
             Self::Union(_) => 2,
             Self::Decode(_) => 3,
             Self::Encode(_) => 4,
+            Self::Capacity(_) => 5,
         }
     }
 }
@@ -455,6 +459,7 @@ impl<'a> Generator<'a> {
             Helper::Union(id) => self.union_reader(id),
             Helper::Decode(id) => self.record_decoder(id),
             Helper::Encode(id) => self.record_encoder(id),
+            Helper::Capacity(id) => self.capacity_check(id),
             Helper::Registration(id) => self.registration(id),
         }
     }
@@ -471,7 +476,7 @@ impl<'a> Generator<'a> {
             params.push(quote!(#ident: #ty));
         }
 
-        let mut body = Vec::new();
+        let mut body = self.takes(function)?;
         let (check, write) = self.output(function)?;
         body.extend(check);
         if function.role == Role::Dispose {
@@ -490,9 +495,7 @@ impl<'a> Generator<'a> {
                 let keeps_handle = function.role == Role::Release || c_abi::lent_result(self.model, function);
                 let receiver = if keeps_handle { format_ident!("object") } else { handle.clone() };
                 if function.consumes {
-                    let comment =
-                        self.comment("The call takes the receiver: its handle is retired whatever it returns.");
-                    body.push(quote! { #comment let #receiver = #handles::take::<#ty>(#handle)?; });
+                    body.push(quote!(let #receiver = #handle?;));
                 } else {
                     body.push(quote!(let #receiver = #handles::resolve::<#ty>(#handle)?;));
                 }
@@ -595,6 +598,11 @@ impl<'a> Generator<'a> {
         match write {
             Some((result, write)) => {
                 body.push(quote!(let #result = #call;));
+                if let Some(result_type) = &function.result
+                    && let Some(check) = self.capacity(result_type, &quote!(#result))?
+                {
+                    body.push(check);
+                }
                 body.push(write);
             }
             None if completes => {
@@ -747,6 +755,10 @@ impl<'a> Generator<'a> {
         // lends until the callback returns (`c_abi::completion_value`).
         let value = match &function.result {
             Some(TypeRef::Completion(Some(value))) => {
+                let checked = match self.capacity(value, &quote!(value))? {
+                    Some(check) => quote!(.and_then(|value| { #check Ok(value) })),
+                    None => quote!(),
+                };
                 let form = c_abi::completion_value(self.model, value)?;
                 let (constructor, item) = match (form.count, &**value) {
                     (c_abi::ValueCount::Optional, TypeRef::Optional(item)) => (quote!(optional), &**item),
@@ -758,17 +770,17 @@ impl<'a> Generator<'a> {
                 if form.count == c_abi::ValueCount::One && encode.to_string() == quote!(|value, _| value).to_string() {
                     // A value that is its C item lends nothing else.
                     let plain = self.krate("completion", "Plain");
-                    quote!(.map(#plain))
+                    quote!(#checked .map(#plain))
                 } else {
                     let lending = self.krate("completion", "Lending");
-                    quote!(.map(|value| #lending::#constructor(value, #encode)))
+                    quote!(#checked .map(|value| #lending::#constructor(value, #encode)))
                 }
             }
             _ => quote!(),
         };
         if function.role != Role::Release {
             return Ok(vec![quote! {
-                #completion::forward(#started, #sink, |result| result #value .map_err(#error::from));
+                #completion::forward(#started, #sink, |result| result.map_err(#error::from) #value);
             }]);
         }
         let Some(owner) = &function.owner else { return Err(format!("`{}`: a release has no owner", function.id)) };
@@ -784,7 +796,7 @@ impl<'a> Generator<'a> {
             #completion::forward(#started, #sink, move |result| {
                 #lives
                 drop(entry);
-                result #value .map_err(#error::from)
+                result.map_err(#error::from) #value
             });
         }])
     }
@@ -1075,7 +1087,9 @@ impl<'a> Generator<'a> {
     fn param(&mut self, function: &Function, param: &Param) -> Result<Binding, String> {
         let ident = format_ident!("{}", param.name);
         if param.pass == Pass::Consumed {
-            return self.consumed_param(&ident, &param.ty).map_err(|error| format!("`{}`: {error}", function.id));
+            // [`Self::takes`] retired the handle already: the object, or the
+            // first error.
+            return Ok(Binding::bound(vec![quote!(let #ident = #ident?;)]));
         }
         if let TypeRef::Ref(id) = &param.ty {
             let def = self.model.ty(id)?;
@@ -1118,31 +1132,50 @@ impl<'a> Generator<'a> {
             .map_err(|error| format!("`{}`: {error}", function.id))
     }
 
-    /// The binding of a consumed object `var` of `ty`, an object or an
-    /// optional one: its handle is retired as it decodes, whatever the call
-    /// returns.
-    fn consumed_param(&mut self, var: &syn::Ident, ty: &TypeRef) -> Result<Binding, String> {
-        let (id, optional) = match ty {
-            TypeRef::Ref(id) => (id, false),
-            TypeRef::Optional(inner) if let TypeRef::Ref(id) = &**inner => (id, true),
-            _ => return Err(format!("`{var}` is consumed, so it is an object")),
-        };
-        let def = self.model.ty(id)?;
-        if !matches!(def.kind, TypeKind::Object { .. }) {
-            return Err(format!("`{var}` is consumed, so it is an object"));
+    /// The statements that retire the handles that `function` takes, its
+    /// receiver's and its consumed parameters', each as the result of its
+    /// object. They come first, so that every handle is retired whatever the
+    /// call returns, and then each binding unwraps its result
+    /// (`Self::param`).
+    fn takes(&mut self, function: &Function) -> Result<Vec<TokenStream>, String> {
+        let mut takes = Vec::new();
+        if function.consumes
+            && let Some(owner) = &function.owner
+        {
+            let def = self.model.ty(owner)?;
+            let ty = self.api(&def.rust);
+            let handles = self.krate_module("handles");
+            let handle = format_ident!("{}", receiver(def)?);
+            takes.push(quote!(let #handle = #handles::take::<#ty>(#handle);));
         }
-        let ty = self.api(&def.rust);
-        let handles = self.krate_module("handles");
-        let comment = self.comment("The call takes the object: its handle is retired whatever the call returns.");
-        let take = if optional {
-            quote! {
-                let #var = if #var == #handles::NULL { None } else { Some(#handles::take::<#ty>(#var)?) };
+        for param in function.params.iter().filter(|param| param.pass == Pass::Consumed) {
+            let var = format_ident!("{}", param.name);
+            let (id, optional) = match &param.ty {
+                TypeRef::Ref(id) => (id, false),
+                TypeRef::Optional(inner) if let TypeRef::Ref(id) = &**inner => (id, true),
+                _ => return Err(format!("`{}`: `{var}` is consumed, so it is an object", function.id)),
+            };
+            let def = self.model.ty(id)?;
+            if !matches!(def.kind, TypeKind::Object { .. }) {
+                return Err(format!("`{}`: `{var}` is consumed, so it is an object", function.id));
             }
-        } else {
-            quote!(let #var = #handles::take::<#ty>(#var)?;)
-        };
-        Ok(Binding::bound(vec![quote!(#comment #take)]))
+            let ty = self.api(&def.rust);
+            let handles = self.krate_module("handles");
+            takes.push(if optional {
+                quote!(let #var = (#var != #handles::NULL).then(|| #handles::take::<#ty>(#var)).transpose();)
+            } else {
+                quote!(let #var = #handles::take::<#ty>(#var);)
+            });
+        }
+        if let Some(first) = takes.first_mut() {
+            let comment = self.comment(
+                "The call takes these handles: each is retired before anything can fail, whatever the call returns.",
+            );
+            *first = quote!(#comment #first);
+        }
+        Ok(takes)
     }
+
 
     /// The binding of an optional parameter `var` of `inner`, which C
     /// passes as a pointer to its value, null for none.
@@ -1870,9 +1903,95 @@ impl<'a> Generator<'a> {
         })
     }
 
+    /// Whether a value of `ty` holds a list that C holds inline, which
+    /// [`Self::capacity`] checks.
+    fn holds_capacity(&self, ty: &TypeRef) -> Result<bool, String> {
+        Ok(match ty {
+            TypeRef::Optional(inner) | TypeRef::List(inner) => self.holds_capacity(inner)?,
+            TypeRef::Ref(id) => match &self.model.ty(id)?.kind {
+                TypeKind::Record { fields, .. } => {
+                    let mut holds = false;
+                    for field in fields {
+                        holds |= field.capacity.is_some() || self.holds_capacity(&field.ty)?;
+                    }
+                    holds
+                }
+                _ => false,
+            },
+            _ => false,
+        })
+    }
+
+    /// The statement that fails when `value` of `ty` holds a list longer than
+    /// the capacity that C holds it in, if it holds one: the surface keeps
+    /// such lists within their capacities, and a C caller gets
+    /// `ErrorKind::Failed` rather than a list cut short when it doesn't.
+    fn capacity(&mut self, ty: &TypeRef, value: &TokenStream) -> Result<Option<TokenStream>, String> {
+        if !self.holds_capacity(ty)? {
+            return Ok(None);
+        }
+        Ok(Some(match ty {
+            TypeRef::Optional(inner) => {
+                let check = self.capacity(inner, &quote!(value))?;
+                quote!(if let Some(value) = &#value { #check })
+            }
+            TypeRef::List(item) => {
+                let check = self.capacity(item, &quote!(value))?;
+                quote!(for value in &#value { #check })
+            }
+            TypeRef::Ref(id) => {
+                self.request(Helper::Capacity(id.clone()));
+                let check = format_ident!("check_{id}");
+                quote!(#check(&#value)?;)
+            }
+            _ => return Ok(None),
+        }))
+    }
+
+    /// The check of record `id`'s lists that C holds inline, and those of
+    /// the values it holds.
+    fn capacity_check(&mut self, id: &str) -> Result<TokenStream, String> {
+        let def = self.model.ty(id)?;
+        let TypeKind::Record { fields, .. } = &def.kind else { return Err(format!("`{id}` is no record")) };
+        let rust_type = self.api(&def.rust);
+        let error = self.error();
+        let check = format_ident!("check_{id}");
+        let mut statements = Vec::new();
+        for field in fields {
+            let name = format_ident!("{}", field.name);
+            if let Some(capacity) = &field.capacity {
+                let constant = self.model.constant(capacity).ok_or_else(|| format!("no constant `{capacity}`"))?;
+                let len = self.c(&constant.c);
+                let message = format!("{}.{} holds {{}} items, more than its capacity, {}", def.c.name, field.name, constant.c);
+                statements.push(quote! {
+                    if value.#name.len() > #len as usize {
+                        return Err(#error::failed(format!(#message, value.#name.len())));
+                    }
+                });
+            }
+            if let Some(nested) = self.capacity(&field.ty, &quote!(value.#name))? {
+                statements.push(nested);
+            }
+        }
+        let doc = doc_attrs(&format!(
+            "Fails when a list of a `{}` that C holds inline is longer than its capacity, which the surface keeps it \
+             within.",
+            def.c.name
+        ));
+        Ok(quote! {
+            #doc
+            fn #check(value: &#rust_type) -> Result<(), #error> {
+                #(#statements)*
+                Ok(())
+            }
+        })
+    }
+
     /// The statements that copy list `values` of `item` into the array
     /// `name` of `capacity` items, and set its count: the surface keeps the
-    /// list within the capacity, and the array holds as much of it as fits.
+    /// list within the capacity, which the exports check as they return it
+    /// ([`Self::capacity`]), and a callback's argument that isn't passes as
+    /// much of it as fits.
     fn fixed_list(
         &mut self,
         item: &TypeRef,
@@ -2178,24 +2297,12 @@ impl<'a> Generator<'a> {
         let mut rust_params = Vec::new();
         let mut converts = Vec::new();
         let mut arguments = Vec::new();
-        // The handles that the host gets of the objects that a call gives it,
-        // which a call that never runs retires.
-        let mut given = Vec::new();
         for param in params {
             let name = format_ident!("{}", param.name);
             let (ty, convert, argument) = self.callback_param(&def.id, param)?;
             rust_params.push(quote!(#name: #ty));
             converts.extend(convert);
             arguments.push(argument);
-            if param.pass == Pass::Owned
-                && let TypeRef::Ref(id) = &param.ty
-                && let object = self.model.ty(id)?
-                && matches!(object.kind, TypeKind::Object { .. })
-            {
-                let handles = self.krate_module("handles");
-                let object = self.api(&object.rust);
-                given.push(quote!(drop(#handles::remove::<#object>(#name));));
-            }
         }
         let arc = self.std("std::sync", "Arc");
         let (result_type, absent) = match returns {
@@ -2232,6 +2339,11 @@ impl<'a> Generator<'a> {
                 },
             )
         };
+        let gives = params.iter().any(|param| {
+            param.pass == Pass::Owned
+                && matches!(&param.ty, TypeRef::Ref(id)
+                    if self.model.ty(id).is_ok_and(|def| matches!(def.kind, TypeKind::Object { .. })))
+        });
         if *synchronous {
             return self.synchronous_callback(&SynchronousCallback {
                 def,
@@ -2247,17 +2359,18 @@ impl<'a> Generator<'a> {
                 drop_impl: &drop_impl,
                 converts: &converts,
                 arguments: &arguments,
-                given: &given,
+                gives,
                 out: out.as_ref(),
             });
         }
         let doc = doc_attrs(&format!("A host's `{c_name}`, with its user data and queue."));
-        let refused = if given.is_empty() {
-            self.comment("A call that the registration's released queue refuses is dropped.")
-        } else {
+        let refused = if gives {
             self.comment(
-                "A call that the registration's released queue refuses is dropped, with the handles it would give.",
+                "A call that the registration's released queue refuses, or that a released queue drops, never runs, \
+                 and drops the objects it would give.",
             )
+        } else {
+            self.comment("A call that the registration's released queue refuses is dropped.")
         };
         let safety =
             self.comment("SAFETY: the host's callback, with its user data, and arguments that live until it returns.");
@@ -2267,15 +2380,7 @@ impl<'a> Generator<'a> {
                 unsafe { callback(user_data.get(), #(#arguments),*); }
             })
         };
-        let deliver = if given.is_empty() {
-            quote!(let _ = #deliver;)
-        } else {
-            quote! {
-                if !#deliver {
-                    #(#given)*
-                }
-            }
-        };
+        let deliver = quote!(let _ = #deliver;);
         Ok(quote! {
             #doc
             struct #ident {
@@ -2316,7 +2421,7 @@ impl<'a> Generator<'a> {
             drop_impl,
             converts,
             arguments,
-            given,
+            gives,
             out,
         } = *parts;
         let TypeKind::Callback { returns, .. } = &def.kind else {
@@ -2375,42 +2480,21 @@ impl<'a> Generator<'a> {
             }
             _ => (quote!(), quote!()),
         };
-        let check = match (returns.is_some(), given.is_empty()) {
-            (false, true) => quote!(let _ = status;),
-            (true, true) => {
-                let comment = self.comment(
-                    "A call that fails, or that doesn't run once the process is exiting, has the default answer.",
-                );
-                quote! {
-                    #comment
-                    if status != Some(#ok) {
-                        #absent;
-                    }
+        let check = if returns.is_some() {
+            let comment = self.comment(if gives {
+                "A call that fails, or that doesn't run once the process is exiting, has the default answer, and one \
+                 that doesn't run drops the objects it would give."
+            } else {
+                "A call that fails, or that doesn't run once the process is exiting, has the default answer."
+            });
+            quote! {
+                #comment
+                if status != Some(#ok) {
+                    #absent;
                 }
             }
-            (_, false) => {
-                let comment = self
-                    .comment("A call that doesn't run once the process is exiting retires the handles it would give.");
-                let failed = if returns.is_some() {
-                    let comment = self.comment("A call that fails has the default answer.");
-                    quote! {
-                        #comment
-                        if status != #ok {
-                            #absent;
-                        }
-                    }
-                } else {
-                    quote!(let _ = status;)
-                };
-                quote! {
-                    #comment
-                    let Some(status) = status else {
-                        #(#given)*
-                        #absent;
-                    };
-                    #failed
-                }
-            }
+        } else {
+            quote!(let _ = status;)
         };
         let safety =
             self.comment("SAFETY: the host's callback, with its user data, and arguments that live until it returns.");
@@ -2505,11 +2589,13 @@ impl<'a> Generator<'a> {
                             // the call returns.
                             Ok((quote!(&#ty), Some(quote!(let #name = #handles::lend(#name);)), quote!(#name.get())))
                         } else {
+                            // The host's own handle once the call runs, which
+                            // a call that never runs retires as it drops.
                             let comment = self.comment("A call without a handle for the host drops the object.");
                             Ok((
                                 ty,
-                                Some(quote! { #comment let Ok(#name) = #handles::insert(#name) else { return }; }),
-                                quote!(#name),
+                                Some(quote! { #comment let Ok(#name) = #handles::Given::new(#name) else { return }; }),
+                                quote!(#name.give()),
                             ))
                         }
                     }
@@ -2565,10 +2651,10 @@ impl<'a> Generator<'a> {
 
     /// An item's doc as the exports' Rust docs show it.
     fn doc_text(&self, doc: &Doc) -> String {
-        let mut out = text(self.model, &doc.summary);
+        let mut out = rust_text(self.model, &doc.summary);
         if !doc.body.is_empty() {
             out.push_str("\n\n");
-            out.push_str(&text(self.model, &doc.body));
+            out.push_str(&rust_text(self.model, &doc.body));
         }
         out
     }
@@ -2590,7 +2676,9 @@ struct SynchronousCallback<'a> {
     drop_impl: &'a TokenStream,
     converts: &'a [TokenStream],
     arguments: &'a [TokenStream],
-    given: &'a [TokenStream],
+    /// Whether a call gives the host objects, which one that never runs
+    /// drops.
+    gives: bool,
     out: Option<&'a c_abi::Member>,
 }
 

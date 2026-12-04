@@ -124,7 +124,7 @@ pub(crate) unsafe extern "C" fn mln_log_set_callback(
     })
 }
 
-/// Stops logging; mln_logging_reset() is this one, and mln_runtime_reset() another.
+/// Stops logging; `mln_logging_reset()` is this one, and `mln_runtime_reset()` another.
 ///
 /// # Safety
 ///

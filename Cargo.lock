@@ -2669,6 +2669,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-binding-fixture"
+version = "0.0.23"
+dependencies = [
+ "mln-rs-engine",
+ "mln-rs-ffi-macros",
+ "mln-rs-ffi-runtime",
+ "mln-rs-gfx",
+ "mln-rs-runtime",
+ "mln-rs-style",
+ "parking_lot",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "mln-rs-binding-fixture-python"
+version = "0.0.23"
+dependencies = [
+ "mln-rs-binding-fixture",
+ "mln-rs-engine",
+ "mln-rs-runtime",
+ "mln-rs-style",
+ "parking_lot",
+ "pyo3",
+ "pyo3-build-config",
+]
+
+[[package]]
 name = "mln-rs-binding-gen"
 version = "0.0.23"
 dependencies = [

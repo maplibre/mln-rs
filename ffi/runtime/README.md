@@ -169,7 +169,9 @@ own terms:
   a value whose `null` means none; a function whose `null` means something else
   returns `Json` and fails with `ErrorKind::NotFound` when there is none.
 - C passes a record that has no size by value, and a sized record, options, a
-  union and a registration by pointer. Options with `unsized` have no size of
+  union and a registration by pointer. A record of plain values, such as
+  numbers, enums and flags, derives `Copy`, as the bindings that encode it read
+  it by value. Options with `unsized` have no size of
   their own, so they cross only inside what holds them, as a field or a union's
   payload. A union is sized when it can grow; its kind enum selects the member
   of its data, which a variant without a payload leaves out.
@@ -178,8 +180,9 @@ own terms:
 - Bytes are `Vec<u8>`, or `&[u8]` in a parameter. C passes them as a pointer and
   their length, `<name>_size`.
 - A method's result that holds text, bytes or lists lends them: in C, what
-  `out_<word>` points to stays valid until the next call of the same function on
-  the same handle, or until the handle is released, and Zig borrows it as long.
+  `out_<word>` points to stays valid until the calling thread's next call of the
+  same function on the same handle, or until the handle is released, and Zig
+  borrows it as long. Calls on other threads leave it alone.
   A free function has no receiver to lend from, so it returns such a value only
   as text itself, which C writes to the caller's buffer. Python and other
   managed bindings copy every value into their own.

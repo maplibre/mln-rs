@@ -84,10 +84,24 @@ fn link(target: Target<'_>) -> String {
 /// `text` with each intra-doc link as the C name it stands for, or as its
 /// own text when it has some.
 pub(crate) fn text(model: &Index<'_>, text: &str) -> String {
+    linked(model, text, false)
+}
+
+/// `text` as [`text`] has it, for a Rust doc: each C name as code.
+pub(crate) fn rust_text(model: &Index<'_>, text: &str) -> String {
+    linked(model, text, true)
+}
+
+fn linked(model: &Index<'_>, text: &str, code: bool) -> String {
     let mut out = String::with_capacity(text.len());
     for segment in model.segments(text) {
         match segment {
             Segment::Text(text) | Segment::Link { label: Some(text), .. } => out.push_str(text),
+            Segment::Link { target: Some(target), label: None, .. } if code => {
+                out.push('`');
+                out.push_str(&link(target));
+                out.push('`');
+            }
             Segment::Link { target: Some(target), label: None, .. } => out.push_str(&link(target)),
             Segment::Link { id, target: None, label: None } => out.push_str(id),
         }

@@ -253,21 +253,18 @@ impl RequestCallback for CRequestCallback {
         let callback = self.callback;
         let url = LentText::new(url);
         // A call without a handle for the host drops the object.
-        let Ok(question) = handles::insert(question) else { return };
+        let Ok(question) = handles::Given::new(question) else { return };
         let source = handles::lend(source);
-        // A call that the registration's released queue refuses is dropped, with the handles it
-        // would give.
-        if !registration
+        // A call that the registration's released queue refuses, or that a released queue drops,
+        // never runs, and drops the objects it would give.
+        let _ = registration
             .deliver(move |user_data| {
                 // SAFETY: the host's callback, with its user data, and arguments that live until it
                 // returns.
                 unsafe {
-                    callback(user_data.get(), url.view(), question, source.get());
+                    callback(user_data.get(), url.view(), question.give(), source.get());
                 }
-            })
-        {
-            drop(handles::remove::<RequestQuestion>(question));
-        }
+            });
     }
 }
 
@@ -502,6 +499,22 @@ fn encode_zoom_levels(value: ZoomLevels) -> mln_zoom_levels {
     }
 }
 
+/// Fails when a list of a `mln_zoom_levels` that C holds inline is longer than its capacity, which
+/// the surface keeps it within.
+fn check_zoom_levels(value: &ZoomLevels) -> Result<(), Error> {
+    if value.levels.len() > MLN_MAX_ZOOM_LEVELS as usize {
+        return Err(
+            Error::failed(
+                format!(
+                    "mln_zoom_levels.levels holds {} items, more than its capacity, MLN_MAX_ZOOM_LEVELS",
+                    value.levels.len()
+                ),
+            ),
+        );
+    }
+    Ok(())
+}
+
 /// Creates a runtime.
 ///
 /// # Safety
@@ -574,7 +587,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_dispose(
     })
 }
 
-/// Runs a mln_cache_database_operation on the runtime's database.
+/// Runs a `mln_cache_database_operation` on the runtime's database.
 ///
 /// # Safety
 ///
@@ -620,13 +633,13 @@ pub(crate) unsafe extern "C" fn mln_runtime_get_cache_size(
         completion::forward(
             started,
             Some(pending.accept()),
-            |result| result.map(Plain).map_err(Error::from),
+            |result| result.map_err(Error::from).map(Plain),
         );
         Ok(())
     })
 }
 
-/// Reads the runtime's info; see mln_runtime_dispose().
+/// Reads the runtime's info; see `mln_runtime_dispose()`.
 ///
 /// # Safety
 ///
@@ -671,6 +684,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_read_info(
             Some(pending.accept()),
             |result| {
                 result
+                    .map_err(Error::from)
                     .map(|value| Lending::one(
                         value,
                         |value, memory| {
@@ -679,14 +693,13 @@ pub(crate) unsafe extern "C" fn mln_runtime_read_info(
                             encoded
                         },
                     ))
-                    .map_err(Error::from)
             },
         );
         Ok(())
     })
 }
 
-/// Replaces the runtime's cache database with a mln_runtime_info.snapshot.
+/// Replaces the runtime's cache database with a `mln_runtime_info.snapshot`.
 ///
 /// # Safety
 ///
@@ -743,10 +756,12 @@ pub(crate) unsafe extern "C" fn mln_runtime_merge_into(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        // The call takes the receiver: its handle is retired whatever it returns.
-        let runtime = handles::take::<Runtime>(runtime)?;
-        // The call takes the object: its handle is retired whatever the call returns.
-        let other = handles::take::<Runtime>(other)?;
+        // The call takes these handles: each is retired before anything can fail, whatever the call
+        // returns.
+        let runtime = handles::take::<Runtime>(runtime);
+        let other = handles::take::<Runtime>(other);
+        let runtime = runtime?;
+        let other = other?;
         runtime.merge_into(other)?;
         Ok(())
     })
@@ -785,19 +800,19 @@ pub(crate) unsafe extern "C" fn mln_runtime_take(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
+        // The call takes these handles: each is retired before anything can fail, whatever the call
+        // returns.
+        let registry = (registry != handles::NULL)
+            .then(|| handles::take::<Registry>(registry))
+            .transpose();
         let runtime = handles::resolve::<Runtime>(runtime)?;
-        // The call takes the object: its handle is retired whatever the call returns.
-        let registry = if registry == handles::NULL {
-            None
-        } else {
-            Some(handles::take::<Registry>(registry)?)
-        };
+        let registry = registry?;
         runtime.take(registry)?;
         Ok(())
     })
 }
 
-/// Resets every runtime, unlike mln_logging_reset(); see mln_runtime_reset().
+/// Resets every runtime, unlike `mln_logging_reset()`; see `mln_runtime_reset()`.
 ///
 /// # Safety
 ///
@@ -868,7 +883,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_header_source(
     })
 }
 
-/// Watches the runtime's cache as mln_watch_options say.
+/// Watches the runtime's cache as `mln_watch_options` say.
 ///
 /// # Safety
 ///
@@ -1016,6 +1031,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_find_region(
             Some(pending.accept()),
             |result| {
                 result
+                    .map_err(Error::from)
                     .map(|value| Lending::optional(
                         value,
                         |value, memory| {
@@ -1024,7 +1040,6 @@ pub(crate) unsafe extern "C" fn mln_runtime_find_region(
                             encoded
                         },
                     ))
-                    .map_err(Error::from)
             },
         );
         Ok(())
@@ -1052,6 +1067,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_list_regions(
             Some(pending.accept()),
             |result| {
                 result
+                    .map_err(Error::from)
                     .map(|value| Lending::list(
                         value,
                         |value, memory| {
@@ -1060,7 +1076,6 @@ pub(crate) unsafe extern "C" fn mln_runtime_list_regions(
                             encoded
                         },
                     ))
-                    .map_err(Error::from)
             },
         );
         Ok(())
@@ -1088,11 +1103,11 @@ pub(crate) unsafe extern "C" fn mln_runtime_read_settings(
             Some(pending.accept()),
             |result| {
                 result
+                    .map_err(Error::from)
                     .map(|value| Lending::one(
                         value,
                         |value, memory| memory.text(&value.0),
                     ))
-                    .map_err(Error::from)
             },
         );
         Ok(())
@@ -1184,6 +1199,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_get_zoom_levels(
         }
         let runtime = handles::resolve::<Runtime>(runtime)?;
         let levels = runtime.get_zoom_levels();
+        check_zoom_levels(&levels)?;
         // SAFETY: the caller's contract.
         unsafe { out_levels.write(encode_zoom_levels(levels)) };
         Ok(())
@@ -1225,6 +1241,27 @@ pub(crate) unsafe extern "C" fn mln_runtime_measure_regions(
             // SAFETY: the caller's contract: `out_sizes` holds `id_count` items.
             unsafe { out_sizes.add(index).write(value) };
         }
+        Ok(())
+    })
+}
+
+/// Makes a request of `url`, which the runtime's `mln_request_filter` allows or not, with the
+/// headers of its `mln_header_source`, and which its `mln_request_callback` asks about.
+///
+/// # Safety
+///
+/// `url` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_request(
+    runtime: mln_runtime,
+    url: mln_buffer_view,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's view.
+        let url = unsafe { buffer::text(url, "url") }?;
+        runtime.request(url)?;
         Ok(())
     })
 }

@@ -1,3 +1,5 @@
+use crate::ffi;
+
 /// What a runtime reports about itself.
 #[ffi::record(sized)]
 pub struct RuntimeInfo {
@@ -13,6 +15,7 @@ pub const MAX_ZOOM_LEVELS: u32 = 8;
 
 /// An offline region of a runtime's cache database.
 #[ffi::record(sized)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Region {
     pub id: i64,
     pub name: String,
@@ -26,6 +29,7 @@ pub struct RegionBatch {
 
 /// The zoom levels that a runtime downloads, at most [`MAX_ZOOM_LEVELS`].
 #[ffi::record]
+#[derive(Clone, Debug, Default)]
 pub struct ZoomLevels {
     #[ffi(capacity = MAX_ZOOM_LEVELS)]
     pub levels: Vec<u16>,

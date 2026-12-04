@@ -52,8 +52,9 @@ handwritten header changes to follow them when the model starts to generate it:
 - A function returns one value, through `out_<word>`: two values are a struct
   that holds both, such as a width and a height.
 - A list that the library returns is an `mln_<item>_list` view of its stride and
-  count, lent until the next call of the function on the same handle or until
-  the handle is released, and so is a batch of results or events.
+  count, lent until the calling thread's next call of the function on the same
+  handle or until the handle is released, and so is a batch of results or
+  events.
 - A callback type has one function. A callback that runs once, when work that a
   function starts ends, is that function's completion.
 - A scope that a function begins is a handle, which a function of its own ends.

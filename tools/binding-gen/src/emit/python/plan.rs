@@ -438,8 +438,13 @@ impl<'a> Plan<'a> {
                 ));
             }
             self.decode(&arg.ty)?;
+            // A consumed object, or an optional one.
+            let object = match &arg.ty {
+                TypeRef::Optional(inner) => &**inner,
+                ty => ty,
+            };
             if arg.pass == Pass::Consumed
-                && let TypeRef::Ref(id) = &arg.ty
+                && let TypeRef::Ref(id) = object
             {
                 self.consumed.insert(index.ty(id)?.id.as_str());
             }

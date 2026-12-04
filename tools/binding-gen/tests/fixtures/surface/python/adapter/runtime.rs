@@ -57,13 +57,7 @@ pub(crate) fn encode_region_batch(
     py: Python<'_>,
     value: api::runtime::RegionBatch,
 ) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode_list(
-            py,
-            value.regions,
-            |py, item| encode_region(py, item),
-        )?,
-    ];
+    let fields = [runtime::value::encode_list(py, value.regions, encode_region)?];
     region_batch_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -79,11 +73,7 @@ pub(crate) fn encode_zoom_levels(
     value: api::runtime::ZoomLevels,
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode_list(
-            py,
-            value.levels,
-            |py, item| runtime::value::encode(py, item),
-        )?,
+        runtime::value::encode_list(py, value.levels, runtime::value::encode)?,
     ];
     zoom_levels_class(py)?.call1(PyTuple::new(py, fields)?)
 }
@@ -118,6 +108,17 @@ pub(crate) fn decode_registry(
         .cast::<PyRegistry>()
         .map_err(|_| runtime::value::type_error(value, name, "a Registry"))?;
     python.get().0.get(value.py())
+}
+
+/// The registry that `value`, a `Registry`, holds, which the call consumes.
+pub(crate) fn take_registry(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::Registry> {
+    let python = value
+        .cast::<PyRegistry>()
+        .map_err(|_| runtime::value::type_error(value, name, "a Registry"))?;
+    python.get().0.take(value.py())
 }
 
 #[pymethods]
@@ -249,7 +250,7 @@ impl PyRuntime {
             .map(|value| runtime::value::list(
                 value,
                 Name::Arg("tags"),
-                |item, name| runtime::value::text(item, name),
+                runtime::value::text,
             ))
             .transpose()
             .map(Option::unwrap_or_default)?;
@@ -257,7 +258,7 @@ impl PyRuntime {
             .map(|value| runtime::value::list(
                 value,
                 Name::Arg("statuses"),
-                |item, name| runtime::value::extract(item, name),
+                runtime::value::extract,
             ))
             .transpose()
             .map(Option::unwrap_or_default)?;
@@ -265,7 +266,7 @@ impl PyRuntime {
             .map(|value| runtime::value::list(
                 value,
                 Name::Arg("stretch_x"),
-                |item, name| runtime::value::extract(item, name),
+                runtime::value::extract,
             ))
             .transpose()
             .map(Option::unwrap_or_default)?;
@@ -626,14 +627,7 @@ impl PyRuntime {
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                runtime::value::encode_optional(
-                        py,
-                        value,
-                        |py, value| encode_region(py, value),
-                    )?
-                    .unbind(),
-            )
+            Ok(runtime::value::encode_optional(py, value, encode_region)?.unbind())
         })
     }
 
@@ -647,14 +641,7 @@ impl PyRuntime {
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                runtime::value::encode_list(
-                        py,
-                        value,
-                        |py, item| encode_region(py, item),
-                    )?
-                    .unbind(),
-            )
+            Ok(runtime::value::encode_list(py, value, encode_region)?.unbind())
         })
     }
 
@@ -677,7 +664,7 @@ impl PyRuntime {
     fn regions<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || Ok(object.regions()))?;
-        runtime::value::encode_list(py, result, |py, item| encode_region(py, item))
+        runtime::value::encode_list(py, result, encode_region)
     }
 
     /// The regions that the runtime's last download fetched.
@@ -703,18 +690,23 @@ impl PyRuntime {
         py: Python<'py>,
         ids: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let ids = runtime::value::list(
-            ids,
-            Name::Arg("ids"),
-            |item, name| runtime::value::extract(item, name),
-        )?;
+        let ids = runtime::value::list(ids, Name::Arg("ids"), runtime::value::extract)?;
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || object.measure_regions(&ids))?;
-        runtime::value::encode_list(
-            py,
-            result,
-            |py, item| runtime::value::encode(py, item),
-        )
+        runtime::value::encode_list(py, result, runtime::value::encode)
+    }
+
+    /// Makes a request of ``url``, which the runtime's
+    /// :meth:`RequestFilter <mln.runtime.Runtime.set_request_filter>` allows or not, with the headers
+    /// of its :meth:`HeaderSource <mln.runtime.Runtime.set_header_source>`, and which its
+    /// :meth:`RequestCallback <mln.runtime.Runtime.requests>` asks about.
+    ///
+    /// :raises ~mln.errors.NotFoundError: when the filter doesn't allow the request.
+    #[pyo3(signature = (url))]
+    fn request<'py>(&self, py: Python<'py>, url: &Bound<'py, PyAny>) -> PyResult<()> {
+        let url = runtime::value::lent_text(url, Name::Arg("url"))?;
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.request(&url))
     }
 
     /// Sets the least :class:`severity <mln.log.LogSeverity>` that the runtime's maps log.
@@ -780,7 +772,7 @@ pub(crate) fn decode_request_rules(
         allowed_hosts: runtime::value::list(
             &runtime::value::field(value, "allowed_hosts")?,
             name.field("allowed_hosts"),
-            |item, name| runtime::value::text(item, name),
+            runtime::value::text,
         )?,
     })
 }
@@ -825,7 +817,7 @@ pub(crate) fn decode_header_rules(
         headers: runtime::value::list(
             &runtime::value::field(value, "headers")?,
             name.field("headers"),
-            |item, name| decode_request_header(item, name),
+            decode_request_header,
         )?,
     })
 }
