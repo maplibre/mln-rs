@@ -125,6 +125,18 @@ unsafe extern "C" {
     ) -> mln_status;
     fn mln_delivery_queue_dispatch(queue: mln_delivery_queue, d: *mut mln_diagnostic) -> mln_status;
     fn mln_delivery_queue_release(queue: mln_delivery_queue);
+    fn mln_host_work_new(services: u32, out_work: *mut mln_host_work, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_host_work_release(
+        work: mln_host_work,
+        completion: *const mln_completion,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
+    fn mln_host_work_service(work: mln_host_work, out_count: *mut u32, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_host_work_get_service_count(
+        work: mln_host_work,
+        out_count: *mut u32,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
 }
 
 fn view(text: &str) -> mln_buffer_view {
@@ -818,4 +830,33 @@ fn a_callers_list_of_sized_records_is_read_at_its_stride() {
     assert_eq!(status, MLN_STATUS_INVALID_ARGUMENT);
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_runtime_dispose(handle, null_mut()) }, MLN_STATUS_OK);
+}
+
+#[test]
+fn a_thread_bound_method_refuses_other_threads_and_one_taken_after_release_runs_until_the_release_completes() {
+    let mut work: mln_host_work = 0;
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_host_work_new(0, &raw mut work, null_mut()) }, MLN_STATUS_OK);
+    let service = |function: unsafe extern "C" fn(mln_host_work, *mut u32, *mut mln_diagnostic) -> mln_status| {
+        let mut count = 0;
+        // SAFETY: valid arguments.
+        let status = unsafe { function(work, &raw mut count, null_mut()) };
+        (status, count)
+    };
+    assert_eq!(service(mln_host_work_service), (MLN_STATUS_OK, 1));
+    std::thread::scope(|scope| {
+        scope.spawn(|| assert_eq!(service(mln_host_work_get_service_count).0, MLN_STATUS_WRONG_THREAD));
+    });
+    let results = Results::new(|_| ());
+    let completion = results.completion();
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_host_work_release(work, &raw const completion, null_mut()) }, MLN_STATUS_OK);
+    assert_eq!(results.take(), []);
+    assert_eq!(service(mln_host_work_get_service_count).0, MLN_STATUS_INVALID_STATE);
+    std::thread::scope(|scope| {
+        scope.spawn(|| assert_eq!(service(mln_host_work_service).0, MLN_STATUS_WRONG_THREAD));
+    });
+    assert_eq!(service(mln_host_work_service), (MLN_STATUS_OK, 2));
+    assert_eq!(results.take(), [(MLN_STATUS_OK, vec![])]);
+    assert_eq!(service(mln_host_work_service).0, MLN_STATUS_INVALID_STATE);
 }

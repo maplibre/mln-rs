@@ -15,6 +15,7 @@ __all__ = [
     "CacheDatabaseOperation",
     "CacheView",
     "HeaderRules",
+    "HostWork",
     "MAX_ZOOM_LEVELS",
     "QueryParameter",
     "Region",
@@ -165,6 +166,9 @@ class RuntimeEvent:
     region: int
     """The id of the region that the event concerns."""
     message: str
+
+
+HostWork = _native.runtime.HostWork
 
 
 MAX_ZOOM_LEVELS: Final = 8

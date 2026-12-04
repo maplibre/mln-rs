@@ -500,6 +500,12 @@ impl<'a> Generator<'a> {
                 let receiver = if keeps_handle { format_ident!("object") } else { handle.clone() };
                 if function.consumes {
                     body.push(quote!(let #receiver = #handle?;));
+                } else if function.thread_bound || function.after_release {
+                    let (thread_bound, after_release) = (function.thread_bound, function.after_release);
+                    body.push(quote! {
+                        let access = #handles::Access { thread_bound: #thread_bound, after_release: #after_release };
+                        let #receiver = #handles::resolve_as::<#ty>(#handle, access)?;
+                    });
                 } else {
                     body.push(quote!(let #receiver = #handles::resolve::<#ty>(#handle)?;));
                 }
@@ -794,6 +800,21 @@ impl<'a> Generator<'a> {
         let handle = format_ident!("{}", receiver(owner)?);
         let race = self.comment("A dispose on another thread may have retired the handle since.");
         let lives = self.comment("The entry lives until the completion runs.");
+        let taken_after = |method: &&Function| method.owner.as_ref() == Some(&owner.id) && method.after_release;
+        if self.model.api.functions.iter().any(|method| taken_after(&method)) {
+            let pending = self.comment(
+                "The handle names the object for the methods that take it after a release until the release completes.",
+            );
+            return Ok(vec![quote! {
+                #pending
+                #handles::begin_release::<#ty>(#handle)?;
+                #completion::forward(#started, #sink, move |result| {
+                    #race
+                    drop(#handles::remove::<#ty>(#handle));
+                    result.map_err(#error::from) #value
+                });
+            }]);
+        }
         Ok(vec![quote! {
             #race
             let entry = #handles::remove::<#ty>(#handle).ok();

@@ -525,6 +525,66 @@ impl Registry {
     }
 }
 
+/// Work that a host runs on a thread of its own, which only its
+/// [service](Self::service) finishes.
+#[ffi::object]
+#[derive(Clone)]
+pub struct HostWork(Arc<HostWorkState>);
+
+/// What a [`HostWork`] holds.
+pub struct HostWorkState {
+    services: Mutex<u32>,
+    /// What completes a pending release, which the next service runs.
+    release: Mutex<Option<Resolve>>,
+}
+
+/// What completes a pending release.
+type Resolve = Box<dyn FnOnce(Result<(), Error>) + Send>;
+
+#[ffi::export]
+impl HostWork {
+    /// Creates work that no thread has serviced yet, whose count of
+    /// services starts at `services`.
+    pub fn new(services: u32) -> Result<Self, Error> {
+        Ok(Self(Arc::new(HostWorkState { services: Mutex::new(services), release: Mutex::new(None) })))
+    }
+
+    /// Ends the work once a service runs what it left.
+    pub fn release(&self) -> Result<Completion<()>, Error> {
+        let (completion, resolve) = mln_runtime::testing::pending();
+        *self.0.release.lock() = Some(Box::new(resolve));
+        Ok(completion)
+    }
+
+    /// Ends the work in the background.
+    pub fn dispose(&self) -> Result<(), Error> {
+        let release = self.0.release.lock().take();
+        if let Some(release) = release {
+            release(Ok(()));
+        }
+        Ok(())
+    }
+
+    /// Runs the work that's ready, and finishes a pending release; the
+    /// result is how many services ran.
+    #[ffi(thread_bound, after_release, c_result = "count")]
+    pub fn service(&self) -> Result<u32, Error> {
+        let count = {
+            let mut services = self.0.services.lock();
+            *services += 1;
+            *services
+        };
+        self.dispose()?;
+        Ok(count)
+    }
+
+    /// How many services ran.
+    #[ffi(thread_bound, c_result = "count")]
+    pub fn get_service_count(&self) -> Result<u32, Error> {
+        Ok(*self.0.services.lock())
+    }
+}
+
 /// What a [`Runtime`] holds.
 #[derive(Default)]
 pub struct RuntimeState {

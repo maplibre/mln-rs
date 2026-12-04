@@ -15,7 +15,10 @@
 //!
 //! A slot also keeps the memory that a function's result lends its caller
 //! ([`lend_result`]) until the same thread's next call of that function on
-//! the handle, or until the handle is retired.
+//! the handle, or until the handle is retired; the thread that its object's
+//! thread-bound functions belong to; and whether its object's release is
+//! pending, while the handle names it only for the functions that take it
+//! after a release ([`Access`]).
 
 use core::marker::PhantomData;
 use std::fmt::Write as _;
@@ -141,6 +144,20 @@ struct Slot<T> {
     /// by the function's C name and the thread: one thread's call leaves
     /// what another thread's call lent alone.
     lent: Vec<((&'static str, ThreadId), Memory)>,
+    /// The thread that the first thread-bound call came from.
+    thread: Option<ThreadId>,
+    /// Whether the object's release is pending.
+    releasing: bool,
+}
+
+/// What a call needs of the handle that it resolves.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Access {
+    /// The call belongs to the thread that made the first such call on the
+    /// handle, and fails on any other with `MLN_STATUS_WRONG_THREAD`.
+    pub(crate) thread_bound: bool,
+    /// The call takes a handle whose release is pending.
+    pub(crate) after_release: bool,
 }
 
 impl<T> HandleTable<T> {
@@ -154,6 +171,8 @@ impl<T> HandleTable<T> {
         if let Some(index) = table.free.pop() {
             let slot = &mut table.slots[index as usize];
             slot.object = Some(object);
+            slot.thread = None;
+            slot.releasing = false;
             return Ok(encode(self.kind, u64::from(index), slot.generation));
         }
         let index = table.slots.len() as u64;
@@ -161,15 +180,53 @@ impl<T> HandleTable<T> {
             drop(table);
             return Err(Error::failed(format!("the {} handle table is full", self.kind.name())));
         }
-        table.slots.push(Slot { generation: 1, object: Some(object), lent: Vec::new() });
+        table.slots.push(Slot { generation: 1, object: Some(object), lent: Vec::new(), thread: None, releasing: false });
         Ok(encode(self.kind, index, 1))
     }
 
     /// The object that `handle` names.
     pub(crate) fn get(&self, handle: u64) -> Result<Arc<T>, Error> {
-        let table = self.slots.lock();
-        match table.live(self.kind, handle) {
-            Some(object) => Ok(Arc::clone(object)),
+        self.get_as(handle, Access::default())
+    }
+
+    /// The object that `handle` names, for a call that needs `access`.
+    pub(crate) fn get_as(&self, handle: u64, access: Access) -> Result<Arc<T>, Error> {
+        let mut table = self.slots.lock();
+        let Some(slot) = table.live_mut(self.kind, handle) else {
+            return Err(self.fault(&table, handle));
+        };
+        if slot.releasing && !access.after_release {
+            drop(table);
+            return Err(Error::invalid_state(format!(
+                "{} handle {} was released, and its release is pending",
+                self.kind.name(),
+                hex(handle)
+            )));
+        }
+        if access.thread_bound {
+            let current = std::thread::current().id();
+            if *slot.thread.get_or_insert(current) != current {
+                drop(table);
+                return Err(Error::wrong_thread(format!(
+                    "{} handle {} belongs to the thread that first called one of its thread-bound functions",
+                    self.kind.name(),
+                    hex(handle)
+                )));
+            }
+        }
+        slot.object.as_ref().map(Arc::clone).ok_or_else(|| Error::failed("a live slot holds an object"))
+    }
+
+    /// Marks `handle`'s release as pending: from here on, it names its object
+    /// only for the calls that take it after a release, until a
+    /// [`remove`](Self::remove) retires it.
+    pub(crate) fn begin_release(&self, handle: u64) -> Result<(), Error> {
+        let mut table = self.slots.lock();
+        match table.live_mut(self.kind, handle) {
+            Some(slot) => {
+                slot.releasing = true;
+                Ok(())
+            }
             None => Err(self.fault(&table, handle)),
         }
     }
@@ -182,6 +239,8 @@ impl<T> HandleTable<T> {
         let (object, lent) = match table.live_mut(self.kind, handle) {
             Some(slot) => {
                 slot.generation += 1;
+                slot.thread = None;
+                slot.releasing = false;
                 (slot.object.take(), core::mem::take(&mut slot.lent))
             }
             None => (None, Vec::new()),
@@ -287,14 +346,6 @@ impl<T> Slots<T> {
             && self.slots.get(index_of(handle)).is_some_and(|slot| generation != 0 && generation < slot.generation)
     }
 
-    fn live(&self, kind: HandleKind, handle: u64) -> Option<&Arc<T>> {
-        if HandleKind::of(handle) != Some(kind) {
-            return None;
-        }
-        let slot = self.slots.get(index_of(handle))?;
-        slot.object.as_ref().filter(|_| slot.generation == generation_of(handle))
-    }
-
     fn live_mut(&mut self, kind: HandleKind, handle: u64) -> Option<&mut Slot<T>> {
         if HandleKind::of(handle) != Some(kind) {
             return None;
@@ -325,6 +376,19 @@ pub(crate) trait CObject: Clone + Send + Sync + 'static {
 /// The object that `handle` names.
 pub(crate) fn resolve<T: CObject>(handle: u64) -> Result<T, Error> {
     T::table().get(handle).map(|entry| T::object(&entry))
+}
+
+/// The object that `handle` names, for a call that needs `access`.
+#[expect(dead_code, reason = "the exports of thread-bound methods and methods taken after a release call it")]
+pub(crate) fn resolve_as<T: CObject>(handle: u64, access: Access) -> Result<T, Error> {
+    T::table().get_as(handle, access).map(|entry| T::object(&entry))
+}
+
+/// Marks `handle`'s release as pending, as [`HandleTable::begin_release`]
+/// does.
+#[expect(dead_code, reason = "the releases of objects with methods taken after a release call it")]
+pub(crate) fn begin_release<T: CObject>(handle: u64) -> Result<(), Error> {
+    T::table().begin_release(handle)
 }
 
 /// The object that `handle` names, or `None` for the null handle.
@@ -492,7 +556,7 @@ mod tests {
     use core::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
-    use crate::generated::types::{MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE};
+    use crate::generated::types::{MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_WRONG_THREAD};
 
     #[test]
     fn handles_carry_their_kind_and_never_repeat() {
@@ -570,6 +634,31 @@ mod tests {
         table.remove(handle).unwrap();
         assert_eq!(freed.load(Ordering::Relaxed), 4);
         assert_eq!(table.lend(handle, "a", lent()).unwrap_err().status(), MLN_STATUS_INVALID_STATE);
+    }
+
+    #[test]
+    fn a_pending_release_and_another_thread_refuse_the_calls_that_dont_take_them() {
+        let table = HandleTable::<()>::new(HandleKind::Map);
+        let handle = table.insert(Arc::new(())).unwrap();
+        let bound = Access { thread_bound: true, after_release: false };
+        let after_release = Access { thread_bound: true, after_release: true };
+        assert!(table.get_as(handle, bound).is_ok());
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                assert_eq!(table.get_as(handle, bound).unwrap_err().status(), MLN_STATUS_WRONG_THREAD);
+                assert!(table.get(handle).is_ok());
+            });
+        });
+        table.begin_release(handle).unwrap();
+        assert_eq!(table.get(handle).unwrap_err().status(), MLN_STATUS_INVALID_STATE);
+        assert!(table.get_as(handle, after_release).is_ok());
+        table.remove(handle).unwrap();
+        assert_eq!(table.get_as(handle, after_release).unwrap_err().status(), MLN_STATUS_INVALID_STATE);
+        // A new object in the slot belongs to no thread yet.
+        let next = table.insert(Arc::new(())).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| assert!(table.get_as(next, bound).is_ok()));
+        });
     }
 
     #[test]

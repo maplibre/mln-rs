@@ -149,6 +149,11 @@ class StreamOverflowError(FailedError):
     fell behind, which ended it.
     """
 
+class WrongThreadError(Error, RuntimeError):
+    """A call came from a thread other than the one that the object's thread-bound
+    methods belong to.
+    """
+
 __all__ = [
     "Error",
     "InvalidArgumentError",
@@ -161,6 +166,7 @@ __all__ = [
     "NotFoundError",
     "AlreadyExistsError",
     "StreamOverflowError",
+    "WrongThreadError",
 ]
 
 # ---- mln.log ----

@@ -1104,6 +1104,20 @@
       "revoke": "runtime.clear_event_handler"
     },
     {
+      "id": "host_work",
+      "module": "runtime",
+      "rust": "runtime::HostWork",
+      "c": {
+        "name": "mln_host_work",
+        "receiver": "work"
+      },
+      "doc": {
+        "summary": "Work that a host runs on a thread of its own, which only its [[host_work.service|service]] finishes."
+      },
+      "kind": "object",
+      "phases": "two"
+    },
+    {
       "id": "lat_lng",
       "module": "values",
       "rust": "values::LatLng",
@@ -2193,6 +2207,107 @@
       "c_result": "plugins",
       "doc": {
         "summary": "Loads the plugins at `path`, which the registry holds once it's ready."
+      }
+    },
+    {
+      "id": "host_work.new",
+      "name": "new",
+      "module": "runtime",
+      "owner": "host_work",
+      "rust": "runtime::HostWork::new",
+      "c": "mln_host_work_new",
+      "role": "constructor",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "services",
+          "type": {
+            "prim": "u32"
+          }
+        }
+      ],
+      "result": {
+        "ref": "host_work"
+      },
+      "fallible": true,
+      "c_result": "work",
+      "doc": {
+        "summary": "Creates work that no thread has serviced yet, whose count of services starts at `services`."
+      }
+    },
+    {
+      "id": "host_work.release",
+      "name": "release",
+      "module": "runtime",
+      "owner": "host_work",
+      "rust": "runtime::HostWork::release",
+      "c": "mln_host_work_release",
+      "role": "release",
+      "execution": "lifecycle",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Ends the work once a service runs what it left."
+      }
+    },
+    {
+      "id": "host_work.dispose",
+      "name": "dispose",
+      "module": "runtime",
+      "owner": "host_work",
+      "rust": "runtime::HostWork::dispose",
+      "c": "mln_host_work_dispose",
+      "role": "dispose",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Ends the work in the background."
+      }
+    },
+    {
+      "id": "host_work.service",
+      "name": "service",
+      "module": "runtime",
+      "owner": "host_work",
+      "rust": "runtime::HostWork::service",
+      "c": "mln_host_work_service",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "prim": "u32"
+      },
+      "fallible": true,
+      "c_result": "count",
+      "thread_bound": true,
+      "after_release": true,
+      "doc": {
+        "summary": "Runs the work that's ready, and finishes a pending release; the result is how many services ran."
+      }
+    },
+    {
+      "id": "host_work.get_service_count",
+      "name": "get_service_count",
+      "module": "runtime",
+      "owner": "host_work",
+      "rust": "runtime::HostWork::get_service_count",
+      "c": "mln_host_work_get_service_count",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "prim": "u32"
+      },
+      "fallible": true,
+      "c_result": "count",
+      "thread_bound": true,
+      "doc": {
+        "summary": "How many services ran."
       }
     },
     {

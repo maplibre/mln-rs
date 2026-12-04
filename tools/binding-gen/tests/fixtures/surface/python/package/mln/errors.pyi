@@ -45,6 +45,11 @@ class StreamOverflowError(FailedError):
     fell behind, which ended it.
     """
 
+class WrongThreadError(Error, RuntimeError):
+    """A call came from a thread other than the one that the object's thread-bound
+    methods belong to.
+    """
+
 class ErrorKind(enum.Enum):
     """The kind of a failure, as a value: a member for each kind, whose value names
     the kind's exception class.
@@ -72,5 +77,6 @@ __all__ = [
     "NotFoundError",
     "AlreadyExistsError",
     "StreamOverflowError",
+    "WrongThreadError",
     "ErrorKind",
 ]

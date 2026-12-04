@@ -599,6 +599,28 @@ pub(crate) fn lent_result(model: &Model<'_>, function: &Function) -> bool {
     }
 }
 
+/// What a method's header says of the handles that it takes: the thread
+/// that a thread-bound method belongs to, and how long a method that takes
+/// its object after a release does so.
+pub(crate) fn receiver_lifetimes(model: &Model<'_>, function: &Function) -> Result<Vec<String>, String> {
+    let mut lines = Vec::new();
+    if !function.thread_bound && !function.after_release {
+        return Ok(lines);
+    }
+    let owner = function.owner.as_deref().ok_or_else(|| format!("`{}`: only a method takes its receiver", function.id))?;
+    let receiver = receiver(model.ty(owner)?)?;
+    if function.thread_bound {
+        lines.push(format!(
+            "`{receiver}` belongs to the first thread that calls one of its thread-bound functions, until it's \
+             released: a call of this function from another thread returns MLN_STATUS_WRONG_THREAD."
+        ));
+    }
+    if function.after_release {
+        lines.push(format!("It takes `{receiver}` while its release is pending, until that release completes."));
+    }
+    Ok(lines)
+}
+
 /// How long the memory that `function`'s returned value lends stays valid,
 /// for a function that [`lent_result`] says lends some.
 ///
@@ -1111,6 +1133,8 @@ mod tests {
             completion_errors: Vec::new(),
             platforms: None,
             stream_name: None,
+            thread_bound: false,
+            after_release: false,
             doc: Doc::default(),
         }
     }

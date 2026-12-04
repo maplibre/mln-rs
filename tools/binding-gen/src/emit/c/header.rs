@@ -493,6 +493,7 @@ impl Header<'_> {
         if c_abi::lent_result(self.model, function) {
             lifetimes.push(c_abi::lent_result_lifetimes(self.model, function)?);
         }
+        lifetimes.extend(c_abi::receiver_lifetimes(self.model, function)?);
         if let Some(len) = &function.result_len {
             let word = c_abi::result_word(self.model, function)?;
             let count = function

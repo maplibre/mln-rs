@@ -693,6 +693,13 @@ impl Generator<'_, '_> {
             Shape::Method if function.model.role == Role::Dispose => Some(quote! {
                 let Some(object) = self.0.live() else { return Ok(()) };
             }),
+            Shape::Method if function.model.thread_bound || function.model.after_release => {
+                let (thread_bound, after_release) = (function.model.thread_bound, function.model.after_release);
+                Some(quote! {
+                    let access = runtime::object::Access { thread_bound: #thread_bound, after_release: #after_release };
+                    let object = self.0.get_as(py, access)?;
+                })
+            }
             Shape::Method => {
                 let method = if function.model.consumes { quote!(take) } else { quote!(get) };
                 Some(quote!(let object = self.0.#method(py)?;))
@@ -725,9 +732,25 @@ impl Generator<'_, '_> {
         if function.is_async() {
             let params = async_params(function);
             let binds = async_binds(function);
-            let settle = self.settle(function);
+            let mut settle = self.settle(function);
             let this = if function.shape == Shape::Method { quote!(&self,) } else { quote!() };
-            let start = if function.model.role == Role::Release {
+            // An object that takes calls after its release keeps its handle
+            // for them until the release completes.
+            let taken_after = self.plan.index.api.functions.iter().any(|method| {
+                method.owner.as_ref() == Some(&owner.id) && method.after_release
+            });
+            let start = if function.model.role == Role::Release && taken_after {
+                settle = quote! {
+                    let settled: PyResult<Py<PyAny>> = async { #settle }.await;
+                    self.0.release();
+                    settled
+                };
+                quote! {
+                    let started = runtime::call(py, move || #call)?;
+                    self.0.begin_release();
+                    Ok(started)
+                }
+            } else if function.model.role == Role::Release {
                 quote! {
                     let started = runtime::call(py, move || #call)?;
                     self.0.release();

@@ -44,7 +44,8 @@ field, `#[ffi(capacity = CONSTANT)]` on a record's list field,
 `#[ffi(execution = ..)]` on a function that returns a `Completion` or `Started`,
 `#[ffi(result_len = param)]` on a function that returns a list as long as a list
 parameter, `#[ffi(stream = "name")]` on a function that takes a stream
-callback's registration, and the C names below.
+callback's registration, `#[ffi(thread_bound)]` and `#[ffi(after_release)]` on a
+method that returns a `Result`, and the C names below.
 
 ## Names
 
@@ -208,6 +209,17 @@ own terms:
   no memory. The surface keeps the list within the capacity, a constant from 1
   to 65535, and a binding fails a call whose result holds a longer list with
   `ErrorKind::Failed` rather than cut it short or read more than C would.
+- `#[ffi(thread_bound)]` binds an object to the first thread that calls one of
+  its thread-bound methods, until it's released, as an object whose work lives
+  in that thread's locals needs. The binding checks the thread, since the
+  surface's errors have no kind for it: a thread-bound call from another thread
+  fails with C's `MLN_STATUS_WRONG_THREAD`, Zig's `error.WrongThread` and
+  Python's `mln.errors.WrongThreadError`.
+- `#[ffi(after_release)]` lets a two-phase object's method take its object while
+  its release is pending, until that release completes, as a release that waits
+  for the host to service the object's last work needs. Other methods fail with
+  `ErrorKind::InvalidState` from the release on, and the binding retires the
+  handle once the release completes, or at a dispose.
 - `#[ffi(result_len = param)]` writes a returned list as long as the list
   parameter `param` to the caller's array of that length, C's `T* out_<word>`,
   so its items hold no memory and aren't sized records.

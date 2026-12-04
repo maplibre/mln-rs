@@ -7,12 +7,12 @@ use core::ptr::from_ref;
 use std::sync::Arc;
 
 use mln_ffi_runtime::api::runtime::{
-    self, CacheView, HeaderRules, HeaderSource, HeaderSourcing, PrefetchOptions,
-    PriorityPicker, PriorityPicking, QueryParameter, Region, RegionBatch, Registry,
-    RequestCallback, RequestFilter, RequestHandler, RequestHeader, RequestQuestion,
-    RequestQuestioner, RequestRules, RewriteRule, RewriteRules, Runtime, RuntimeEvent,
-    RuntimeEventCallback, RuntimeEventHandler, RuntimeInfo, RuntimeOptions, UrlRewriter,
-    UrlRewriting, WatchOptions, ZoomLevels,
+    self, CacheView, HeaderRules, HeaderSource, HeaderSourcing, HostWork,
+    PrefetchOptions, PriorityPicker, PriorityPicking, QueryParameter, Region,
+    RegionBatch, Registry, RequestCallback, RequestFilter, RequestHandler, RequestHeader,
+    RequestQuestion, RequestQuestioner, RequestRules, RewriteRule, RewriteRules, Runtime,
+    RuntimeEvent, RuntimeEventCallback, RuntimeEventHandler, RuntimeInfo, RuntimeOptions,
+    UrlRewriter, UrlRewriting, WatchOptions, ZoomLevels,
 };
 
 use crate::abi::{self, Fields};
@@ -25,7 +25,7 @@ use crate::generated::types::{
     MLN_MAX_ZOOM_LEVELS, MLN_PREFETCH_OPTION_LIMIT,
     MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE, MLN_STATUS_OK, MLN_WATCH_OPTION_INTERVAL,
     mln_buffer_view, mln_cache_database_operation, mln_cache_view, mln_completion,
-    mln_diagnostic, mln_header_source_response, mln_header_sourcing,
+    mln_diagnostic, mln_header_source_response, mln_header_sourcing, mln_host_work,
     mln_prefetch_option_fields, mln_prefetch_options, mln_priority_picking,
     mln_query_parameter, mln_region, mln_region_batch, mln_region_list, mln_registry,
     mln_request_handler, mln_request_header, mln_request_question,
@@ -1722,6 +1722,131 @@ pub(crate) unsafe extern "C" fn mln_registry_load(
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn mln_registry_release(plugins: mln_registry) {
     catch_and_log(|| drop(handles::remove::<Registry>(plugins)));
+}
+
+/// Creates work that no thread has serviced yet, whose count of services starts at `services`.
+///
+/// # Safety
+///
+/// `out_work` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_host_work_new(
+    services: u32,
+    out_work: *mut mln_host_work,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let out_work = unsafe { handles::out_handle(out_work, "out_work") }?;
+        let work = HostWork::new(services)?;
+        *out_work = handles::insert(work)?;
+        Ok(())
+    })
+}
+
+/// Ends the work once a service runs what it left.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_host_work_release(
+    work: mln_host_work,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let object = handles::resolve::<HostWork>(work)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let released = object.release()?;
+        // The handle names the object for the methods that take it after a release until the
+        // release completes.
+        handles::begin_release::<HostWork>(work)?;
+        completion::forward(
+            released,
+            Some(pending.accept()),
+            move |result| {
+                // A dispose on another thread may have retired the handle since.
+                drop(handles::remove::<HostWork>(work));
+                result.map_err(Error::from)
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Ends the work in the background.
+///
+/// # Safety
+///
+/// `out_diagnostic` is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_host_work_dispose(
+    work: mln_host_work,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // A handle that a release or dispose retired already leaves nothing to do.
+        if let Some(object) = handles::retire::<HostWork>(work)? {
+            object.dispose()?;
+        }
+        Ok(())
+    })
+}
+
+/// Runs the work that's ready, and finishes a pending release; the result is how many services ran.
+///
+/// # Safety
+///
+/// `out_count` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_host_work_service(
+    work: mln_host_work,
+    out_count: *mut u32,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        if out_count.is_null() {
+            return Err(Error::invalid_argument("out_count must not be null"));
+        }
+        let access = handles::Access {
+            thread_bound: true,
+            after_release: true,
+        };
+        let work = handles::resolve_as::<HostWork>(work, access)?;
+        let count = work.service()?;
+        // SAFETY: the caller's contract.
+        unsafe { out_count.write(count) };
+        Ok(())
+    })
+}
+
+/// How many services ran.
+///
+/// # Safety
+///
+/// `out_count` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_host_work_get_service_count(
+    work: mln_host_work,
+    out_count: *mut u32,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        if out_count.is_null() {
+            return Err(Error::invalid_argument("out_count must not be null"));
+        }
+        let access = handles::Access {
+            thread_bound: true,
+            after_release: false,
+        };
+        let work = handles::resolve_as::<HostWork>(work, access)?;
+        let count = work.get_service_count()?;
+        // SAFETY: the caller's contract.
+        unsafe { out_count.write(count) };
+        Ok(())
+    })
 }
 
 /// Releases a `mln_cache_view`.

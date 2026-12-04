@@ -1276,6 +1276,71 @@ pub const RuntimeEventHandler = struct {
     }
 };
 
+/// Work that a host runs on a thread of its own, which only its service
+/// finishes.
+///
+/// C: `mln_host_work`
+pub const HostWork = struct {
+    /// The C API's handle.
+    handle: c.mln_host_work,
+
+    /// Creates work that no thread has serviced yet, whose count of services
+    /// starts at `services`.
+    ///
+    /// C: `mln_host_work_new`
+    pub fn new(services: u32, diagnostic: ?*Diagnostic) Error!HostWork {
+        var out: c.mln_host_work = 0;
+        try support.call(c.mln_host_work_new, .{ services, &out }, diagnostic);
+        return .{ .handle = out };
+    }
+
+    /// Ends the work once a service runs what it left.
+    ///
+    /// C: `mln_host_work_release`
+    pub fn release(self: HostWork, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        const raw_completion = try completion.intoC();
+        errdefer support.releaseUserData(raw_completion.user_data);
+        try support.call(c.mln_host_work_release, .{ self.handle, &raw_completion }, diagnostic);
+    }
+
+    /// Ends the work in the background.
+    ///
+    /// C: `mln_host_work_dispose`
+    pub fn dispose(self: HostWork, diagnostic: ?*Diagnostic) Error!void {
+        try support.call(c.mln_host_work_dispose, .{self.handle}, diagnostic);
+    }
+
+    /// Runs the work that's ready, and finishes a pending release; the result
+    /// is how many services ran.
+    ///
+    /// `self` belongs to the first thread that calls one of its thread-bound
+    /// functions, until it's released: a call from another thread fails with
+    /// `error.WrongThread`.
+    ///
+    /// It takes `self` while its release is pending, until that release
+    /// completes.
+    ///
+    /// C: `mln_host_work_service`
+    pub fn service(self: HostWork, diagnostic: ?*Diagnostic) Error!u32 {
+        var out = std.mem.zeroes(u32);
+        try support.call(c.mln_host_work_service, .{ self.handle, &out }, diagnostic);
+        return out;
+    }
+
+    /// How many services ran.
+    ///
+    /// `self` belongs to the first thread that calls one of its thread-bound
+    /// functions, until it's released: a call from another thread fails with
+    /// `error.WrongThread`.
+    ///
+    /// C: `mln_host_work_get_service_count`
+    pub fn getServiceCount(self: HostWork, diagnostic: ?*Diagnostic) Error!u32 {
+        var out = std.mem.zeroes(u32);
+        try support.call(c.mln_host_work_get_service_count, .{ self.handle, &out }, diagnostic);
+        return out;
+    }
+};
+
 /// Runtimes.
 pub const runtime = struct {
     /// Resets every runtime, unlike `logging.reset()`; see `runtime.reset()`.

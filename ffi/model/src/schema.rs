@@ -706,6 +706,16 @@ pub struct Function {
     /// function by: `logging::set_callback` is `log.messages()`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream_name: Option<String>,
+    /// Whether the method is `#[ffi(thread_bound)]`: an object belongs to
+    /// the first thread that calls one of its thread-bound methods, until
+    /// it's released, and a thread-bound call from another thread fails as
+    /// the binding's wrong-thread error.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub thread_bound: bool,
+    /// Whether the method is `#[ffi(after_release)]`: the object takes it
+    /// while its release is pending, until the release completes.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub after_release: bool,
     pub doc: Doc,
 }
 
@@ -1062,6 +1072,8 @@ mod tests {
             completion_errors: Vec::new(),
             platforms: None,
             stream_name: None,
+            thread_bound: false,
+            after_release: false,
             doc: Doc { summary: "Sets.".to_owned(), ..Doc::default() },
         };
         let json = serde_json::to_string(&function).unwrap();

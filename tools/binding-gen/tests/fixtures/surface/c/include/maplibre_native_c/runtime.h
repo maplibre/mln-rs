@@ -701,6 +701,52 @@ MLN_API mln_status mln_registry_load(
 /** Releases a mln_registry. */
 MLN_API void mln_registry_release(mln_registry plugins) MLN_NOEXCEPT;
 
+/**
+ * Creates work that no thread has serviced yet, whose count of services starts
+ * at `services`.
+ */
+MLN_API mln_status mln_host_work_new(
+  uint32_t services, mln_host_work* out_work, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** Ends the work once a service runs what it left. */
+MLN_API mln_status mln_host_work_release(
+  mln_host_work work, const mln_completion* completion,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** Ends the work in the background. */
+MLN_API mln_status mln_host_work_dispose(
+  mln_host_work work, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Runs the work that's ready, and finishes a pending release; the result is how
+ * many services ran.
+ *
+ * Lifetimes:
+ * `work` belongs to the first thread that calls one of its thread-bound
+ * functions, until it's released: a call of this function from another thread
+ * returns MLN_STATUS_WRONG_THREAD.
+ *
+ * It takes `work` while its release is pending, until that release completes.
+ */
+MLN_API mln_status mln_host_work_service(
+  mln_host_work work, uint32_t* out_count, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * How many services ran.
+ *
+ * Lifetimes:
+ * `work` belongs to the first thread that calls one of its thread-bound
+ * functions, until it's released: a call of this function from another thread
+ * returns MLN_STATUS_WRONG_THREAD.
+ */
+MLN_API mln_status mln_host_work_get_service_count(
+  mln_host_work work, uint32_t* out_count, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
 /** Releases a mln_cache_view. */
 MLN_API void mln_runtime_cache_view_end(mln_cache_view view) MLN_NOEXCEPT;
 

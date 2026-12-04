@@ -1038,6 +1038,134 @@ impl api::runtime::RuntimeEventCallback for RuntimeEventCallbackStream {
     }
 }
 
+/// Work that a host runs on a thread of its own, which only its
+/// :meth:`service <mln.runtime.HostWork.service>` finishes.
+///
+/// Creates work that no thread has serviced yet, whose count of services starts at ``services``.
+#[pyclass(frozen, weakref, module = "mln.runtime", name = "HostWork")]
+pub(crate) struct PyHostWork(runtime::object::Handle<api::runtime::HostWork>);
+
+/// The Python object of each host work.
+static HOST_WORK_OBJECTS: runtime::object::Identity<api::runtime::HostWork> = runtime::object::Identity::new();
+
+#[pymethods]
+impl PyHostWork {
+    #[new]
+    #[pyo3(signature = (services))]
+    fn new<'py>(py: Python<'py>, services: &Bound<'py, PyAny>) -> PyResult<Self> {
+        let services = runtime::value::extract(services, Name::Arg("services"))?;
+        let created = runtime::call(py, move || api::runtime::HostWork::new(services))?;
+        Ok(Self(runtime::object::Handle::new(created, "host work")))
+    }
+
+    /// Makes the new object the Python object of its object.
+    #[pyo3(signature = (*_args, **_kwargs))]
+    fn __init__(
+        slf: &Bound<'_, Self>,
+        _args: &Bound<'_, PyTuple>,
+        _kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        let object = slf.get().0.get(slf.py())?;
+        HOST_WORK_OBJECTS.register(slf, object)
+    }
+
+    /// Ends the work once a service runs what it left.
+    #[pyo3(signature = ())]
+    async fn release(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            let started = runtime::call(py, move || object.release())?;
+            self.0.begin_release();
+            Ok(started)
+        })?;
+        let settled: PyResult<Py<PyAny>> = async {
+            let result = runtime::completion::settle(started).await;
+            Python::attach(|py| {
+                result.map_err(|error| runtime::raise(py, error))?;
+                Ok(py.None())
+            })
+        }
+            .await;
+        self.0.release();
+        settled
+    }
+
+    /// Ends the work in the background.
+    #[pyo3(signature = ())]
+    fn dispose(&self, py: Python<'_>) -> PyResult<()> {
+        let Some(object) = self.0.live() else { return Ok(()) };
+        runtime::call(py, move || object.dispose())?;
+        self.0.release();
+        Ok(())
+    }
+
+    /// Runs the work that's ready, and finishes a pending release; the result is how many services ran.
+    ///
+    /// The host work belongs to the first thread that calls one of its thread-bound methods, until it's
+    /// released: a call from another thread raises :class:`~mln.errors.WrongThreadError`.
+    ///
+    /// It takes the host work while its release is pending, until that release completes.
+    #[pyo3(signature = ())]
+    fn service<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let access = runtime::object::Access {
+            thread_bound: true,
+            after_release: true,
+        };
+        let object = self.0.get_as(py, access)?;
+        let result = runtime::call(py, move || object.service())?;
+        runtime::value::encode(py, result)
+    }
+
+    /// How many services ran.
+    ///
+    /// The host work belongs to the first thread that calls one of its thread-bound methods, until it's
+    /// released: a call from another thread raises :class:`~mln.errors.WrongThreadError`.
+    #[pyo3(signature = ())]
+    fn get_service_count<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let access = runtime::object::Access {
+            thread_bound: true,
+            after_release: false,
+        };
+        let object = self.0.get_as(py, access)?;
+        let result = runtime::call(py, move || object.get_service_count())?;
+        runtime::value::encode(py, result)
+    }
+
+    /// Returns the host work.
+    #[expect(
+        clippy::unused_async,
+        clippy::unused_async_trait_impl,
+        reason = "Python awaits `__aenter__`"
+    )]
+    async fn __aenter__(slf: Py<Self>) -> Py<Self> {
+        slf
+    }
+
+    /// Releases the host work, as `release` does, unless it was released already. When the
+    /// block raised, a release that fails disposes of the host work instead, so that the
+    /// block's exception propagates.
+    async fn __aexit__(
+        &self,
+        _exc_type: Py<PyAny>,
+        exc: Py<PyAny>,
+        _traceback: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        if !self.0.is_live() {
+            return Python::attach(|py| Ok(py.None()));
+        }
+
+        let released = self.release().await;
+        Python::attach(|py| match released {
+            Err(_) if !exc.is_none(py) => {
+                let _ = self.dispose(py);
+                Ok(py.None())
+            }
+
+            released => released,
+        })
+    }
+}
+
 /// Resets every runtime, unlike :func:`~mln.log.reset`; see :func:`~mln.runtime.reset`.
 #[pyfunction]
 #[pyo3(signature = ())]
@@ -1058,6 +1186,7 @@ pub(crate) fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyCacheView>()?;
     module.add_class::<PyRuntime>()?;
     module.add_class::<PyRequestQuestion>()?;
+    module.add_class::<PyHostWork>()?;
     module.add_function(wrap_pyfunction!(reset, &module)?)?;
     parent.add("runtime", module)
 }

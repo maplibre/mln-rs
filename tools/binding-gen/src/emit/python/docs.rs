@@ -113,6 +113,16 @@ pub(crate) fn function(plan: &Plan<'_>, function: &PyFunction<'_>, width: usize)
             exception(ErrorKind::InvalidState)
         ));
     }
+    if let Some(owner) = model.owner.as_deref().filter(|_| model.thread_bound) {
+        extra.push(format!(
+            "The {} belongs to the first thread that calls one of its thread-bound methods, until it's released: a \
+             call from another thread raises :class:`~{PACKAGE}.errors.WrongThreadError`.",
+            words(owner)
+        ));
+    }
+    if let Some(owner) = model.owner.as_deref().filter(|_| model.after_release) {
+        extra.push(format!("It takes the {} while its release is pending, until that release completes.", words(owner)));
+    }
     if let Some(platforms) = &model.platforms {
         extra.push(format!(
             "{} Elsewhere, it raises :class:`~{PACKAGE}.errors.{}`.",

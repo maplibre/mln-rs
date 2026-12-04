@@ -117,6 +117,7 @@ pub type mln_user_data_release = ::core::option::Option<
     unsafe extern "C" fn(user_data: *mut ::core::ffi::c_void),
 >;
 pub type mln_cache_view = u64;
+pub type mln_host_work = u64;
 pub type mln_request_question = u64;
 /** The result of an asynchronous function.
 

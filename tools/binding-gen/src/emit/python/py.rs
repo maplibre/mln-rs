@@ -194,6 +194,10 @@ pub(crate) fn errors(stub: bool, kinds: bool) -> String {
                it.";
     docstring(&mut out, 1, &wrap_plain(doc, doc_width(1)));
     all.push("StreamOverflowError".to_owned());
+    let _ = writeln!(out, "{gap}class WrongThreadError(Error, RuntimeError):");
+    let doc = "A call came from a thread other than the one that the object's thread-bound methods belong to.";
+    docstring(&mut out, 1, &wrap_plain(doc, doc_width(1)));
+    all.push("WrongThreadError".to_owned());
     if kinds {
         let _ = writeln!(out, "{gap}class ErrorKind(enum.Enum):");
         let doc = "The kind of a failure, as a value: a member for each kind, whose value names the kind's \

@@ -10,6 +10,7 @@
 
 use core::hash::Hash;
 use std::sync::LazyLock;
+use std::thread::ThreadId;
 
 use mln_style::error::Error;
 use mln_style::hash::HashMap;
@@ -24,19 +25,37 @@ pub(crate) struct Handle<T> {
     object: Mutex<Slot<T>>,
     /// What errors call the object, such as "runtime".
     what: &'static str,
+    /// The thread that the first thread-bound call came from.
+    #[expect(dead_code, reason = "no method of the surface is thread-bound or taken after a release yet")]
+    thread: Mutex<Option<ThreadId>>,
+}
+
+/// What a call needs of the handle that it takes its object from.
+#[derive(Clone, Copy, Debug)]
+#[expect(dead_code, reason = "no method of the surface is thread-bound or taken after a release yet")]
+pub(crate) struct Access {
+    /// The call belongs to the thread that made the first such call on the
+    /// object, and raises `WrongThreadError` on any other.
+    pub(crate) thread_bound: bool,
+    /// The call takes an object whose release is pending.
+    pub(crate) after_release: bool,
 }
 
 enum Slot<T> {
     Live(T),
     /// A call took the object.
     Consumed,
+    /// A release of the object is pending, which only the calls that take
+    /// it after a release still take it from.
+    #[expect(dead_code, reason = "no method of the surface is thread-bound or taken after a release yet")]
+    Releasing(T),
     /// A release or dispose of the object succeeded.
     Released,
 }
 
 impl<T: Clone> Handle<T> {
     pub(crate) fn new(object: T, what: &'static str) -> Self {
-        Self { object: Mutex::new(Slot::Live(object)), what }
+        Self { object: Mutex::new(Slot::Live(object)), what, thread: Mutex::new(None) }
     }
 
     /// The object, for a call.
@@ -47,12 +66,44 @@ impl<T: Clone> Handle<T> {
         }
     }
 
+    /// The object, for a call that needs `access`.
+    #[expect(dead_code, reason = "no method of the surface is thread-bound or taken after a release yet")]
+    pub(crate) fn get_as(&self, py: Python<'_>, access: Access) -> PyResult<T> {
+        let object = match &*self.object.lock() {
+            Slot::Live(object) => object.clone(),
+            Slot::Releasing(object) if access.after_release => object.clone(),
+            retired => return Err(self.retired(py, retired)),
+        };
+        if access.thread_bound {
+            let current = std::thread::current().id();
+            if *self.thread.lock().get_or_insert(current) != current {
+                let message = format!(
+                    "the {} belongs to the thread that first called one of its thread-bound methods",
+                    self.what
+                );
+                return Err(PyErr::from_value(py.import("mln.errors")?.getattr("WrongThreadError")?.call1((message,))?));
+            }
+        }
+        Ok(object)
+    }
+
     /// The object, unless a call retired it, as a dispose wants, which does
     /// nothing then.
     pub(crate) fn live(&self) -> Option<T> {
         match &*self.object.lock() {
-            Slot::Live(object) => Some(object.clone()),
+            Slot::Live(object) | Slot::Releasing(object) => Some(object.clone()),
             Slot::Consumed | Slot::Released => None,
+        }
+    }
+
+    /// Marks the object's release as pending, once its release starts: only
+    /// the calls that take it after a release take it until
+    /// [`release`](Self::release).
+    #[expect(dead_code, reason = "no method of the surface is thread-bound or taken after a release yet")]
+    pub(crate) fn begin_release(&self) {
+        let mut slot = self.object.lock();
+        if let Slot::Live(object) = &*slot {
+            *slot = Slot::Releasing(object.clone());
         }
     }
 
@@ -87,7 +138,7 @@ impl<T: Clone> Handle<T> {
 
     fn retired(&self, py: Python<'_>, slot: &Slot<T>) -> PyErr {
         let message = match slot {
-            Slot::Released => format!("the {} was released", self.what),
+            Slot::Released | Slot::Releasing(_) => format!("the {} was released", self.what),
             _ => format!("the {} was consumed by an earlier call", self.what),
         };
         super::raise(py, Error::invalid_state(message))

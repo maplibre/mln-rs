@@ -104,7 +104,16 @@ fn lower_fn(
     }
     let helpers = attrs::helpers(
         attrs,
-        &[Key::Execution, Key::Platforms, Key::CName, Key::CResult, Key::ResultLen, Key::Stream],
+        &[
+            Key::Execution,
+            Key::Platforms,
+            Key::CName,
+            Key::CResult,
+            Key::ResultLen,
+            Key::Stream,
+            Key::ThreadBound,
+            Key::AfterRelease,
+        ],
         "a function",
         errors,
     );
@@ -206,6 +215,11 @@ fn lower_fn(
         }
         (_, None, false) => Execution::Immediate,
     };
+    // A method that may fail for its thread, or for a release, says so
+    // through its error.
+    if (helpers.thread_bound || helpers.after_release) && (role != Role::Method || !fallible) {
+        errors.at(&sig.ident, "only a method that returns a `Result` is `thread_bound` or `after_release`");
+    }
     if !fallible && !doc.errors.is_empty() {
         errors.at(&sig.ident, "an infallible function has no `# Errors`");
     }
@@ -284,6 +298,8 @@ fn lower_fn(
         completion_errors: doc.completion_errors,
         platforms: helpers.platforms,
         stream_name: helpers.stream.map(|(name, _)| name),
+        thread_bound: helpers.thread_bound,
+        after_release: helpers.after_release,
         doc: doc.doc,
     })
 }

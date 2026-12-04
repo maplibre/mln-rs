@@ -308,6 +308,14 @@ pub const RuntimeEventHandler = struct {
     queue: ?DeliveryQueue = null,
     pub fn intoC(self: RuntimeEventHandler) Allocator.Error!c.mln_runtime_event_handler;
 };
+pub const HostWork = struct {
+    handle: c.mln_host_work,
+    pub fn new(services: u32, diagnostic: ?*Diagnostic) Error!HostWork;
+    pub fn release(self: HostWork, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn dispose(self: HostWork, diagnostic: ?*Diagnostic) Error!void;
+    pub fn service(self: HostWork, diagnostic: ?*Diagnostic) Error!u32;
+    pub fn getServiceCount(self: HostWork, diagnostic: ?*Diagnostic) Error!u32;
+};
 pub const runtime = struct {
     pub fn reset() void;
 };

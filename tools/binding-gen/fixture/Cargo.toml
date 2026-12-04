@@ -47,7 +47,8 @@ mln_ffi_macros.workspace = true
 ffi_runtime = { package = "mln-rs-ffi-runtime", path = "../../../ffi/runtime", default-features = false }
 # The graphics errors that the C library's `error` maps to statuses.
 mln_gfx.workspace = true
-mln_runtime.workspace = true
+# `testing`, for a completion that the fixture keeps pending.
+mln_runtime = { workspace = true, features = ["testing"] }
 mln_style.workspace = true
 parking_lot.workspace = true
 thiserror.workspace = true

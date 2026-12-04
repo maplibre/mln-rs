@@ -15,6 +15,7 @@ __all__ = [
     "CacheDatabaseOperation",
     "CacheView",
     "HeaderRules",
+    "HostWork",
     "MAX_ZOOM_LEVELS",
     "QueryParameter",
     "Region",
@@ -385,6 +386,57 @@ class RuntimeEvent:
     region: int
     """The id of the region that the event concerns."""
     message: str
+
+@final
+class HostWork:
+    """Work that a host runs on a thread of its own, which only its
+    :meth:`service <mln.runtime.HostWork.service>` finishes.
+    """
+
+    def __init__(self, services: int) -> None:
+        """Creates work that no thread has serviced yet, whose count of services
+        starts at ``services``.
+        """
+
+    async def release(self) -> None:
+        """Ends the work once a service runs what it left."""
+
+    def dispose(self) -> None:
+        """Ends the work in the background."""
+
+    def service(self) -> int:
+        """Runs the work that's ready, and finishes a pending release; the result is
+        how many services ran.
+
+        The host work belongs to the first thread that calls one of its
+        thread-bound methods, until it's released: a call from another thread
+        raises :class:`~mln.errors.WrongThreadError`.
+
+        It takes the host work while its release is pending, until that release
+        completes.
+        """
+
+    def get_service_count(self) -> int:
+        """How many services ran.
+
+        The host work belongs to the first thread that calls one of its
+        thread-bound methods, until it's released: a call from another thread
+        raises :class:`~mln.errors.WrongThreadError`.
+        """
+
+    async def __aenter__(self) -> Self:
+        """Returns the host work."""
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Releases the host work, as :meth:`release` does, unless it was released
+        already. When the block raised, a release that fails disposes of the host
+        work instead, so that the block's exception propagates.
+        """
 
 MAX_ZOOM_LEVELS: Final = 8
 """The most zoom levels that :class:`~mln.runtime.ZoomLevels` holds."""

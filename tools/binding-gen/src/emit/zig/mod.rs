@@ -1946,6 +1946,16 @@ impl<'m, 'a> Emitter<'m, 'a> {
                  `self`, or until `self` is released; calls on other threads leave them alone."
             ));
         }
+        if function.thread_bound {
+            notes.push(
+                "`self` belongs to the first thread that calls one of its thread-bound functions, until it's \
+                 released: a call from another thread fails with `error.WrongThread`."
+                    .to_owned(),
+            );
+        }
+        if function.after_release {
+            notes.push("It takes `self` while its release is pending, until that release completes.".to_owned());
+        }
         let extra = Extra {
             errors: &errors_doc,
             notes,

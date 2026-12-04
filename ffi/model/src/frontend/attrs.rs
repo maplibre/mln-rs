@@ -22,10 +22,12 @@ pub(crate) enum Key {
     Capacity,
     ResultLen,
     Stream,
+    ThreadBound,
+    AfterRelease,
 }
 
 impl Key {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 11] = [
         Self::Bit,
         Self::Platforms,
         Self::Execution,
@@ -35,6 +37,8 @@ impl Key {
         Self::Capacity,
         Self::ResultLen,
         Self::Stream,
+        Self::ThreadBound,
+        Self::AfterRelease,
     ];
 
     fn name(self) -> &'static str {
@@ -48,6 +52,8 @@ impl Key {
             Self::Capacity => "capacity",
             Self::ResultLen => "result_len",
             Self::Stream => "stream",
+            Self::ThreadBound => "thread_bound",
+            Self::AfterRelease => "after_release",
         }
     }
 }
@@ -80,6 +86,12 @@ pub(crate) struct Helpers {
     /// a stream callback's registration returns in bindings that hide the
     /// library's threads.
     pub(crate) stream: Option<(String, Span)>,
+    /// `thread_bound`: a method that only the thread its object belongs to
+    /// can call.
+    pub(crate) thread_bound: bool,
+    /// `after_release`: a method that its object takes while its release
+    /// is pending.
+    pub(crate) after_release: bool,
 }
 
 /// Parses the helpers among `attrs`, rejecting the keys that `allowed`
@@ -90,8 +102,8 @@ pub(crate) fn helpers(attrs: &[Attribute], allowed: &[Key], what: &str, errors: 
         let parsed = attr.parse_nested_meta(|meta| {
             let key = Key::ALL.into_iter().find(|key| meta.path.is_ident(key.name())).ok_or_else(|| {
                 meta.error(
-                    "unknown helper: use bit, platforms, execution, c_name, c_count, c_result, capacity, result_len or \
-                     stream",
+                    "unknown helper: use bit, platforms, execution, c_name, c_count, c_result, capacity, result_len, \
+                     stream, thread_bound or after_release",
                 )
             })?;
             if !allowed.contains(&key) {
@@ -172,6 +184,8 @@ pub(crate) fn helpers(attrs: &[Attribute], allowed: &[Key], what: &str, errors: 
                     }
                     set(&mut helpers.stream, (name.value(), name.span()), &meta)?;
                 }
+                Key::ThreadBound => flag(&mut helpers.thread_bound, &meta)?,
+                Key::AfterRelease => flag(&mut helpers.after_release, &meta)?,
             }
             Ok(())
         });
@@ -205,6 +219,17 @@ fn set<T>(slot: &mut Option<T>, value: T, meta: &syn::meta::ParseNestedMeta<'_>)
         return Err(meta.error("helper given twice"));
     }
     *slot = Some(value);
+    Ok(())
+}
+
+/// Sets a flag helper, which takes no value.
+fn flag(slot: &mut bool, meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
+    if !meta.input.is_empty() && !meta.input.peek(Token![,]) {
+        return Err(meta.error("this helper takes no value"));
+    }
+    if core::mem::replace(slot, true) {
+        return Err(meta.error("helper given twice"));
+    }
     Ok(())
 }
 

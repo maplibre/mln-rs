@@ -17,6 +17,27 @@ const _: unsafe extern "C" fn(
     *const mln_request_header,
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::runtime::mln_header_source_response_push;
+const _: unsafe extern "C" fn(mln_host_work, *mut mln_diagnostic) -> mln_status = crate::exports::runtime::mln_host_work_dispose;
+const _: unsafe extern "C" fn(
+    mln_host_work,
+    *mut u32,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::runtime::mln_host_work_get_service_count;
+const _: unsafe extern "C" fn(
+    u32,
+    *mut mln_host_work,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::runtime::mln_host_work_new;
+const _: unsafe extern "C" fn(
+    mln_host_work,
+    *const mln_completion,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::runtime::mln_host_work_release;
+const _: unsafe extern "C" fn(
+    mln_host_work,
+    *mut u32,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::runtime::mln_host_work_service;
 const _: unsafe extern "C" fn(
     mln_buffer_view,
     *mut mln_registry,

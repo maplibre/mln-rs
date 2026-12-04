@@ -35,3 +35,10 @@ pub fn runtime(
 ) -> Result<Runtime, mln_style::error::Error> {
     Runtime::with_parts(&crate::RuntimeOptions::default(), registry, pool, Some(file_source))
 }
+
+/// A completion that stays pending until the returned function resolves it,
+/// for tests of what bindings do while a completion is pending.
+pub fn pending<T: Send + 'static>() -> (crate::Completion<T>, impl FnOnce(Result<T, mln_style::error::Error>) + Send) {
+    let (completion, resolver) = crate::Completion::new(None);
+    (completion, move |result| resolver.resolve(result))
+}

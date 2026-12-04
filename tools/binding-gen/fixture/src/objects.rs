@@ -3,7 +3,7 @@
 //! objects; the fixture's objects without one of their own borrow a kind,
 //! which names them only in errors.
 
-use mln_ffi_runtime::api::runtime::{CacheView, Registry, RequestQuestion, Runtime};
+use mln_ffi_runtime::api::runtime::{CacheView, HostWork, Registry, RequestQuestion, Runtime};
 use mln_ffi_runtime::api::values::Map;
 
 use crate::error::Error;
@@ -38,4 +38,5 @@ objects! {
     Map => Map,
     CacheView => MapProjection,
     RequestQuestion => ResourceRequest,
+    HostWork => RenderSession,
 }

@@ -13,6 +13,7 @@
 #include "maplibre_native_c/base.h"
 
 typedef uint64_t mln_cache_view;
+typedef uint64_t mln_host_work;
 typedef uint64_t mln_request_question;
 
 #include "maplibre_native_c/completion.h"
