@@ -23,35 +23,36 @@ use crate::generated::types::{
     MLN_PLUGIN_PROPERTY_TYPE_FLOAT, MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG, MLN_PLUGIN_PROPERTY_TYPE_RESOURCE,
     MLN_PLUGIN_PROPERTY_TYPE_ROTATION, MLN_PLUGIN_PROPERTY_TYPE_STRING, MLN_PLUGIN_PROPERTY_TYPE_VEC2,
     MLN_PLUGIN_RENDER_PASS_OPAQUE, MLN_PLUGIN_RENDER_PASS_TRANSLUCENT, MLN_PLUGIN_RESOURCE_USE_DRAW,
-    MLN_PLUGIN_SHADER_STAGES_BOTH, MLN_PLUGIN_SHADER_STAGES_FRAGMENT, MLN_PLUGIN_SHADER_STAGES_VERTEX,
-    MLN_PLUGIN_SOURCE_KIND_GEOMETRY, MLN_PLUGIN_SOURCE_KIND_RASTER, MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS,
-    MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM, MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM,
-    MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME, MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE, MLN_PLUGIN_TERRAIN_FLAT,
-    MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE, MLN_PLUGIN_TEXTURE_READ_FILTERED, MLN_PLUGIN_TILE_ORDER_BY_ID,
-    MLN_PLUGIN_TILE_RESPONSE_EMPTY, MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE, MLN_PLUGIN_TILE_RESPONSE_ERROR,
-    MLN_PLUGIN_TILE_RESPONSE_GEOJSON, MLN_PLUGIN_TILE_RESPONSE_MISSING, MLN_PLUGIN_TILE_RESPONSE_MLT,
-    MLN_PLUGIN_TILE_RESPONSE_MVT, MLN_PLUGIN_TILE_TIMES_EXPIRES, MLN_PLUGIN_TILE_TIMES_MODIFIED,
-    MLN_PLUGIN_VARIANTS_ALL, MLN_RENDER_RESULT_RENDERED, MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
-    MLN_STATUS_ALREADY_EXISTS, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_NOT_FOUND,
-    MLN_STATUS_OK, mln_buffer_view, mln_canonical_tile_id, mln_completion_result, mln_delivery_queue_options,
-    mln_diagnostic, mln_lat_lng, mln_lat_lng_bounds, mln_map, mln_plugin_after_gpu, mln_plugin_attribute_desc,
-    mln_plugin_block_desc, mln_plugin_block_member, mln_plugin_buffer_desc, mln_plugin_color, mln_plugin_color_mode,
-    mln_plugin_cull_face_mode, mln_plugin_draw_group, mln_plugin_draw_options, mln_plugin_draw_range, mln_plugin_draws,
-    mln_plugin_enum_default, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer, mln_plugin_evaluation_result,
-    mln_plugin_frame_query_cx, mln_plugin_geometry_source_options, mln_plugin_glsl_es_attribute_precision,
-    mln_plugin_glsl_es_member_precision, mln_plugin_glsl_es_source, mln_plugin_glsl_source, mln_plugin_gpu_end,
-    mln_plugin_gpu_end_handler, mln_plugin_hit, mln_plugin_hit_cx, mln_plugin_hit_info, mln_plugin_index_buffer,
-    mln_plugin_layer_type_desc, mln_plugin_layer_vtable, mln_plugin_lend_parameters, mln_plugin_mesh,
-    mln_plugin_mesh_desc, mln_plugin_msl_source, mln_plugin_paint_attributes, mln_plugin_prepare_cx,
-    mln_plugin_program, mln_plugin_program_desc, mln_plugin_projection_ubo, mln_plugin_property_default,
-    mln_plugin_property_desc, mln_plugin_resource_builder, mln_plugin_resource_decode_cx, mln_plugin_resource_default,
-    mln_plugin_source_handler, mln_plugin_source_kind_options, mln_plugin_source_type_options, mln_plugin_target,
-    mln_plugin_texture_desc, mln_plugin_tile_build_cx, mln_plugin_tile_bytes, mln_plugin_tile_cancel_info,
-    mln_plugin_tile_cx, mln_plugin_tile_error, mln_plugin_tile_fetch_info, mln_plugin_tile_geometry,
-    mln_plugin_tile_geometry_builder, mln_plugin_tile_json, mln_plugin_tile_response, mln_plugin_tile_response_data,
-    mln_plugin_tile_times, mln_plugin_vec2, mln_plugin_vertex_attribute, mln_plugin_vertex_binding,
-    mln_plugin_vertex_buffer, mln_plugin_wgsl_source, mln_registry, mln_registry_builder, mln_render_abandon_result,
-    mln_render_session, mln_rendered_feature, mln_rendered_feature_query_options, mln_rendered_query_geometry,
+    MLN_PLUGIN_RESOURCE_USE_LAYOUT, MLN_PLUGIN_SHADER_STAGES_BOTH, MLN_PLUGIN_SHADER_STAGES_FRAGMENT,
+    MLN_PLUGIN_SHADER_STAGES_VERTEX, MLN_PLUGIN_SOURCE_KIND_GEOMETRY, MLN_PLUGIN_SOURCE_KIND_RASTER,
+    MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS, MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM,
+    MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM, MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME,
+    MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE, MLN_PLUGIN_TERRAIN_FLAT, MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE,
+    MLN_PLUGIN_TEXTURE_READ_FILTERED, MLN_PLUGIN_TILE_ORDER_BY_ID, MLN_PLUGIN_TILE_RESPONSE_EMPTY,
+    MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE, MLN_PLUGIN_TILE_RESPONSE_ERROR, MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
+    MLN_PLUGIN_TILE_RESPONSE_MISSING, MLN_PLUGIN_TILE_RESPONSE_MLT, MLN_PLUGIN_TILE_RESPONSE_MVT,
+    MLN_PLUGIN_TILE_TIMES_EXPIRES, MLN_PLUGIN_TILE_TIMES_MODIFIED, MLN_PLUGIN_VARIANTS_ALL, MLN_RENDER_RESULT_RENDERED,
+    MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT, MLN_STATUS_ALREADY_EXISTS, MLN_STATUS_INVALID_ARGUMENT,
+    MLN_STATUS_INVALID_STATE, MLN_STATUS_NOT_FOUND, MLN_STATUS_OK, mln_buffer_view, mln_canonical_tile_id,
+    mln_completion_result, mln_delivery_queue_options, mln_diagnostic, mln_lat_lng, mln_lat_lng_bounds, mln_map,
+    mln_plugin_after_gpu, mln_plugin_attribute_desc, mln_plugin_block_desc, mln_plugin_block_member,
+    mln_plugin_buffer_desc, mln_plugin_color, mln_plugin_color_mode, mln_plugin_cull_face_mode, mln_plugin_draw_group,
+    mln_plugin_draw_options, mln_plugin_draw_range, mln_plugin_draws, mln_plugin_enum_default, mln_plugin_evaluate_cx,
+    mln_plugin_evaluated_layer, mln_plugin_evaluation_result, mln_plugin_frame_query_cx,
+    mln_plugin_geometry_source_options, mln_plugin_glsl_es_attribute_precision, mln_plugin_glsl_es_member_precision,
+    mln_plugin_glsl_es_source, mln_plugin_glsl_source, mln_plugin_gpu_end, mln_plugin_gpu_end_handler, mln_plugin_hit,
+    mln_plugin_hit_cx, mln_plugin_hit_info, mln_plugin_index_buffer, mln_plugin_layer_type_desc,
+    mln_plugin_layer_vtable, mln_plugin_lend_parameters, mln_plugin_mesh, mln_plugin_mesh_desc, mln_plugin_msl_source,
+    mln_plugin_paint_attributes, mln_plugin_prepare_cx, mln_plugin_program, mln_plugin_program_desc,
+    mln_plugin_projection_ubo, mln_plugin_property_default, mln_plugin_property_desc, mln_plugin_resource_builder,
+    mln_plugin_resource_decode_cx, mln_plugin_resource_default, mln_plugin_source_handler,
+    mln_plugin_source_kind_options, mln_plugin_source_type_options, mln_plugin_target, mln_plugin_texture_desc,
+    mln_plugin_tile_build_cx, mln_plugin_tile_bytes, mln_plugin_tile_cancel_info, mln_plugin_tile_cx,
+    mln_plugin_tile_error, mln_plugin_tile_fetch_info, mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder,
+    mln_plugin_tile_json, mln_plugin_tile_response, mln_plugin_tile_response_data, mln_plugin_tile_times,
+    mln_plugin_vec2, mln_plugin_vertex_attribute, mln_plugin_vertex_binding, mln_plugin_vertex_buffer,
+    mln_plugin_wgsl_source, mln_registry, mln_registry_builder, mln_render_abandon_result, mln_render_session,
+    mln_rendered_feature, mln_rendered_feature_query_options, mln_rendered_query_geometry,
     mln_rendered_query_geometry_data, mln_runtime, mln_runtime_options, mln_screen_point, mln_status, mln_tile_id,
     mln_tile_request,
 };
@@ -764,6 +765,26 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
         }
         assert_eq!(
             mln_registry_builder_register_layer_type(builder, &raw const resource_layer, NO_DIAG),
+            MLN_STATUS_OK
+        );
+        let layout_resource = resource_prop(MLN_PLUGIN_RESOURCE_USE_LAYOUT);
+        let layout_resource_layer = mln_plugin_layer_type_desc {
+            name: bv("test.layout-resource-layer"),
+            properties: &raw const layout_resource,
+            ..resource_layer
+        };
+        assert_eq!(
+            mln_registry_builder_register_layer_type(builder, &raw const layout_resource_layer, NO_DIAG),
+            MLN_STATUS_OK
+        );
+        let both_resource = resource_prop(MLN_PLUGIN_RESOURCE_USE_DRAW | MLN_PLUGIN_RESOURCE_USE_LAYOUT);
+        let both_resource_layer = mln_plugin_layer_type_desc {
+            name: bv("test.both-resource-layer"),
+            properties: &raw const both_resource,
+            ..resource_layer
+        };
+        assert_eq!(
+            mln_registry_builder_register_layer_type(builder, &raw const both_resource_layer, NO_DIAG),
             MLN_STATUS_OK
         );
 

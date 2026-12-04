@@ -194,7 +194,10 @@ impl ResourceUse {
     /// Drawing reads the file: a tile lays out without waiting for it, and
     /// its features draw once it has loaded.
     pub const DRAW: Self = Self(1 << 0);
-    pub const ALL: Self = Self(Self::DRAW.0);
+    /// The tile's layout reads the file, so the tile waits for it, as for
+    /// its glyphs and images.
+    pub const LAYOUT: Self = Self(1 << 1);
+    pub const ALL: Self = Self(Self::DRAW.0 | Self::LAYOUT.0);
 
     #[must_use]
     pub const fn from_bits(bits: u32) -> Option<Self> {
@@ -225,6 +228,12 @@ impl ResourceUse {
     #[must_use]
     pub const fn draws(self) -> bool {
         self.contains(Self::DRAW)
+    }
+
+    /// Whether the tile's layout reads the file.
+    #[must_use]
+    pub const fn lays_out(self) -> bool {
+        self.contains(Self::LAYOUT)
     }
 }
 
@@ -451,6 +460,13 @@ pub struct DynamicStyleLayerType {
 }
 
 impl DynamicStyleLayerType {
+    /// Whether the layout of the type's tiles reads files
+    /// ([`ResourceUse::lays_out`]).
+    #[must_use]
+    pub fn lays_out_resources(&self) -> bool {
+        self.layout_properties.iter().any(|prop| prop.resource.is_some_and(|spec| spec.usage.lays_out()))
+    }
+
     /// Validates `desc` and leaks a process-lifetime [`DynamicStyleLayerType`].
     /// Validation runs before allocation/leaking so errors never leak.
     pub fn leak(desc: DynamicLayerDesc) -> Result<&'static Self, DynamicLayerError> {

@@ -26,14 +26,16 @@ use std::collections::VecDeque;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Weak};
 
+use mln_style::collections::{VecMap, VecSet};
 use mln_style::error::Error;
 use mln_style::hash::HashMap;
 
 use crate::layer::dynamic::DynamicLayerType;
 use crate::layer::layer_resource::{
-    DrawResourceRef, HeldResources, LayerResource, ResourceState, SubResourceBytes, resolve_sub_resource_url,
+    DrawResourceRef, HeldResources, LayerResource, LayoutResource, LayoutResourceKey, ResourceState, SubResourceBytes,
+    resolve_sub_resource_url,
 };
-use crate::log_target;
+use crate::layer::layer_type::ErasedLayerType;
 use crate::render::events::RendererEvent;
 use crate::storage::constants::{FILE_PROTOCOL, MBTILES_PROTOCOL, PMTILES_PROTOCOL};
 use crate::storage::response::Reason;
@@ -41,6 +43,7 @@ use crate::storage::{FileSource, Request, Resource, Response};
 use crate::tile_store::inbox::{InboxSender, TileEvent};
 use crate::worker::job::{Job, JobId, JobResult, Run};
 use crate::worker::tile_workers::{Jobs, Lane};
+use crate::{Registry, log_target};
 
 /// Maximum number of `ResourceNeeds` sub-resource rounds per resource decode.
 const MAX_SUB_RESOURCE_ROUNDS: u8 = 4;
@@ -64,6 +67,25 @@ pub(crate) struct LoadCx<'a> {
     pub(crate) inbox: &'a InboxSender,
 }
 
+/// Keeps a waiting tile's layout resources alive while they load or decode.
+#[derive(Default)]
+pub(crate) struct LayerResourceWait {
+    held: Vec<Arc<LayerResource>>,
+    /// The revision at which this wait began, so a retryable failure older
+    /// than `since` retries once while a fresh failure settles the wait.
+    since: Option<u64>,
+}
+
+/// Settled layout resources for one tile's layout resume.
+pub(crate) struct ResolvedLayerResources {
+    pub(crate) resources: VecMap<LayoutResourceKey, Option<Arc<LayoutResource>>>,
+    pub(crate) failed: VecSet<LayoutResourceKey>,
+    /// Keeps the underlying `LayerResource`s alive while the resumed tile
+    /// layout runs so `LAYOUT | DRAW` resources are still cached when
+    /// `hold_resources` claims them on install.
+    pub(crate) held: Vec<Arc<LayerResource>>,
+}
+
 #[derive(Default)]
 pub(crate) struct LayerResourceStore {
     /// Every live resource, by its layer type's address, format `kind`, URL,
@@ -78,6 +100,12 @@ pub(crate) struct LayerResourceStore {
     queued_decodes: VecDeque<usize>,
     /// In-flight `Job::Resource` jobs, mapping `job_id` to resource address.
     in_flight_jobs: HashMap<u64, usize>,
+    /// Layout resources that failed while a tile was waiting for them, so
+    /// loading them later triggers a tile relayout.
+    failed_layouts: VecSet<LayoutResourceKey>,
+    /// Previously failed layout resources that have loaded since the last
+    /// [`take_recovered`](Self::take_recovered).
+    recovered: VecSet<LayoutResourceKey>,
     requests: u64,
     next_job_id: u64,
     /// The ids of loaded resources ([`ResourceState::Loaded`]).
@@ -119,8 +147,64 @@ struct DecodeState {
 }
 
 impl LayerResourceStore {
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub(crate) fn take_events(&mut self) -> Vec<RendererEvent> {
         std::mem::take(&mut self.events)
+    }
+
+    /// Layout resources that loaded after a prior failure.
+    pub(crate) fn take_recovered(&mut self) -> VecSet<LayoutResourceKey> {
+        std::mem::take(&mut self.recovered)
+    }
+
+    /// Resolves `wants`, the layout resources a waiting tile needs, once every
+    /// one has loaded or failed; returns `None` while any is still loading or
+    /// decoding. `wait` keeps them alive meanwhile.
+    pub(crate) fn resolve(
+        &mut self,
+        wants: &VecMap<LayoutResourceKey, bool>,
+        wait: &mut LayerResourceWait,
+        registry: &Registry,
+        cx: &LoadCx<'_>,
+    ) -> Option<ResolvedLayerResources> {
+        if wants.is_empty() {
+            wait.held.clear();
+            return Some(ResolvedLayerResources { resources: VecMap::new(), failed: VecSet::new(), held: Vec::new() });
+        }
+        let since = *wait.since.get_or_insert(self.revision + 1);
+        let mut resolved = ResolvedLayerResources { resources: VecMap::new(), failed: VecSet::new(), held: Vec::new() };
+        let mut held = Vec::with_capacity(wants.len());
+        for (key, &from_tile_data) in wants {
+            let Some(layer_type) = registry.layer_type(&key.layer_type).and_then(ErasedLayerType::dynamic) else {
+                resolved.resources.insert(key.clone(), None);
+                resolved.failed.insert(key.clone());
+                continue;
+            };
+            let entry = DrawResourceRef { kind: key.kind, url: key.url.clone(), from_tile_data };
+            let resource = self.resource(layer_type, &entry, since, cx);
+            match resource.state() {
+                ResourceState::Loading => {}
+                ResourceState::Loaded { layout, .. } => {
+                    resolved.resources.insert(key.clone(), Some(layout));
+                }
+                ResourceState::Failed { .. } => {
+                    resolved.resources.insert(key.clone(), None);
+                    resolved.failed.insert(key.clone());
+                    self.failed_layouts.insert(key.clone());
+                }
+            }
+            held.push(resource);
+        }
+        if resolved.resources.len() < wants.len() {
+            wait.held = held;
+            return None;
+        }
+        wait.held.clear();
+        resolved.held = held;
+        Some(resolved)
     }
 
     /// The resources of `refs`, which a bucket of `layer_type` names, at the
@@ -336,10 +420,20 @@ impl LayerResourceStore {
         };
 
         match result {
-            JobResult::Resource(decoded) => {
+            JobResult::Resource(mut decoded) => {
                 self.decodes.remove(&addr);
+                let key = LayoutResourceKey {
+                    layer_type: resource.layer_type().style_type().info().name.to_owned(),
+                    kind: resource.kind(),
+                    url: resource.url().to_owned(),
+                };
+                if self.failed_layouts.remove(&key) {
+                    self.recovered.insert(key);
+                }
                 self.loaded += 1;
-                self.set_state(&resource, ResourceState::Loaded { id: self.loaded, value: Arc::new(decoded) });
+                let id = self.loaded;
+                let layout = Arc::new(LayoutResource { id, bytes: std::mem::take(&mut decoded.layout) });
+                self.set_state(&resource, ResourceState::Loaded { id, value: Arc::new(decoded), layout });
                 true
             }
             JobResult::ResourceNeeds(requests) => self.handle_sub_resources(addr, &resource, requests, cx),

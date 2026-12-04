@@ -383,6 +383,18 @@ unsafe extern "C" fn mln_plugin_layer_decode_resource_fn(
         .as_f64()
         .unwrap_or(0.0) as mln_status
 }
+/// `mln_plugin_layer_discover_tile_resources_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_discover_tile_resources_fn(
+    type_user_data: *mut ::core::ffi::c_void,
+    cx: *mut mln_plugin_tile_build_cx,
+) -> mln_status {
+    dispatch(
+            "mln_plugin_layer_discover_tile_resources_fn",
+            &[JsValue::from(type_user_data as usize), JsValue::from(cx as usize)],
+        )
+        .as_f64()
+        .unwrap_or(0.0) as mln_status
+}
 /// `mln_plugin_source_fetch_tile_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_plugin_source_fetch_tile_callback(
     user_data: *mut ::core::ffi::c_void,
@@ -478,6 +490,9 @@ pub(crate) fn pointer(name: &str) -> Option<usize> {
         }
         "mln_plugin_layer_decode_resource_fn" => {
             Some(mln_plugin_layer_decode_resource_fn as *const () as usize)
+        }
+        "mln_plugin_layer_discover_tile_resources_fn" => {
+            Some(mln_plugin_layer_discover_tile_resources_fn as *const () as usize)
         }
         "mln_plugin_source_fetch_tile_callback" => {
             Some(mln_plugin_source_fetch_tile_callback as *const () as usize)

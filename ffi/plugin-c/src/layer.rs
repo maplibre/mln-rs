@@ -20,11 +20,12 @@ use mln_plugin::{
     AfterGpu, AfterGpuRef, Alignment, CollisionShape, CollisionShapeKind, Color, Composite, DecodedImage, DrawGroup,
     DrawOptions, DrawRange, Draws, Error, EvaluateCx, EvaluatedLayer, Evaluation, Frame, FrameInfo, FrameQueryCx,
     GpuEnd, GroundHeights, Hit, HitCx, HitInfo, Host, ImageAlpha, IndexBuffer, LatLng, LayerInstance, LayerPlugin,
-    LendAt, LendParameters, LoadedFeatureInfo, LoadedResource, MapMode, Mesh, MeshDesc, PaintAttributes, PointI16,
-    PrepareCx, Program, ProgramDesc, ProjectedPoint, ProjectionUbo, PropertyDefault, RasterTileInfo, RenderPasses,
-    ResourceBuilder, ResourceDecodeCx, ResourceId, Resources, Result, SamplerState, ScreenPoint, Target, Texture,
-    TextureChannelType, TextureFormat, Tile, TileBuildCx, TileChanges, TileCx, TileGeometry, TileGeometryBuilder,
-    TileId, TileTransform, UpdateCx, Vec2, VertexBinding, VertexBuffer, View, ViewInfo, WeakResource,
+    LayoutResource, LendAt, LendParameters, LoadedFeatureInfo, LoadedResource, MapMode, Mesh, MeshDesc,
+    PaintAttributes, PointI16, PrepareCx, Program, ProgramDesc, ProjectedPoint, ProjectionUbo, PropertyDefault,
+    RasterTileInfo, RenderPasses, ResourceBuilder, ResourceDecodeCx, ResourceId, Resources, Result, SamplerState,
+    ScreenPoint, Target, Texture, TextureChannelType, TextureFormat, Tile, TileBuildCx, TileChanges, TileCx,
+    TileGeometry, TileGeometryBuilder, TileId, TileTransform, UpdateCx, Vec2, VertexBinding, VertexBuffer, View,
+    ViewInfo, WeakResource,
 };
 
 use crate::convert::{
@@ -1929,6 +1930,62 @@ impl TileBuildCxBackend for CTileBuildCx {
         Ok(has_resource.then_some(index))
     }
 
+    fn request_layout_resource(&mut self, kind: u32, url: &str) -> Result<()> {
+        // SAFETY: `self.ptr` is valid.
+        check_status(unsafe {
+            sys::mln_plugin_tile_build_cx_request_layout_resource(self.ptr, kind, sys::mln_buffer_view::from_str(url))
+        })
+    }
+
+    fn eval_layout_resource(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> Result<Option<LayoutResource<'_>>> {
+        let mut raw = sys::mln_plugin_layout_resource {
+            size: size_of::<sys::mln_plugin_layout_resource>() as u32,
+            id: 0,
+            bytes: sys::mln_buffer_view::empty(),
+        };
+        // SAFETY: `self.ptr` is valid.
+        let status = unsafe {
+            sys::mln_plugin_tile_build_cx_eval_layout_resource(
+                self.ptr,
+                layer_index,
+                layout_slot,
+                for_current_feature,
+                &raw mut raw,
+            )
+        };
+        if status == sys::MLN_STATUS_NOT_FOUND {
+            return Ok(None);
+        }
+        check_status(status)?;
+        Ok(Some(LayoutResource { id: ResourceId(raw.id), bytes: buffer_view_to_bytes(raw.bytes) }))
+    }
+
+    fn get_layout_resource(&self, kind: u32, url: &str) -> Option<LayoutResource<'_>> {
+        let mut raw = sys::mln_plugin_layout_resource {
+            size: size_of::<sys::mln_plugin_layout_resource>() as u32,
+            id: 0,
+            bytes: sys::mln_buffer_view::empty(),
+        };
+        // SAFETY: `self.ptr` is valid.
+        let status = unsafe {
+            sys::mln_plugin_tile_build_cx_get_layout_resource(
+                self.ptr,
+                kind,
+                sys::mln_buffer_view::from_str(url),
+                &raw mut raw,
+            )
+        };
+        if status != sys::MLN_STATUS_OK {
+            return None;
+        }
+        Some(LayoutResource { id: ResourceId(raw.id), bytes: buffer_view_to_bytes(raw.bytes) })
+    }
+
     fn eval_layout_enum(&self, layer_index: usize, layout_slot: u32, for_current_feature: bool) -> Result<u32> {
         let mut out = 0u32;
         // SAFETY: `self.ptr` is valid.
@@ -2472,6 +2529,9 @@ pub(crate) fn register_layer_type<P: LayerPlugin>(builder: sys::mln_registry_bui
         tile_fade_ns: Some(trampoline_tile_fade_ns::<P>),
         lend: Some(trampoline_lend::<P>),
         decode_resource: Some(trampoline_decode_resource::<P>),
+        discover_tile_resources: plugin_box
+            .discovers_tile_resources()
+            .then_some(trampoline_discover_tile_resources::<P>),
     };
 
     let raw_name = sys::mln_buffer_view::from_str(desc.name);
@@ -2705,6 +2765,27 @@ unsafe extern "C" fn trampoline_build_tile_geometry<P: LayerPlugin>(
         let mut build_cx = TileBuildCx::from_backend(&mut cx_backend);
         let mut builder = TileGeometryBuilder::from_backend(&mut out_backend);
         plugin.build_tile_geometry(&mut build_cx, &mut builder)
+    }));
+    match result {
+        Ok(Ok(())) => sys::MLN_STATUS_OK,
+        Ok(Err(err)) => status_to_raw(err.status),
+        Err(_) => sys::MLN_STATUS_NATIVE_ERROR,
+    }
+}
+
+unsafe extern "C" fn trampoline_discover_tile_resources<P: LayerPlugin>(
+    user_data: *mut c_void,
+    cx: *mut sys::mln_plugin_tile_build_cx,
+) -> sys::mln_status {
+    if user_data.is_null() || cx.is_null() {
+        return sys::MLN_STATUS_INVALID_ARGUMENT;
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `user_data` points to `P` (Sync); `cx` is valid for this call.
+        let plugin = unsafe { &*user_data.cast::<P>() };
+        let mut cx_backend = unsafe { CTileBuildCx::new(cx) };
+        let mut build_cx = TileBuildCx::from_backend(&mut cx_backend);
+        plugin.discover_tile_resources(&mut build_cx)
     }));
     match result {
         Ok(Ok(())) => sys::MLN_STATUS_OK,

@@ -47,13 +47,14 @@ use crate::generated::types::{
     mln_lat_lng, mln_map_mode, mln_plugin_alignment, mln_plugin_collision_shape, mln_plugin_color,
     mln_plugin_decoded_image, mln_plugin_draw_range, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer,
     mln_plugin_feature_type, mln_plugin_frame, mln_plugin_frame_info, mln_plugin_image_alpha, mln_plugin_index_buffer,
-    mln_plugin_loaded_resource, mln_plugin_paint_attributes, mln_plugin_point_i16, mln_plugin_prepare_cx,
-    mln_plugin_projected_point, mln_plugin_projection_ubo, mln_plugin_projection_variant, mln_plugin_raster_tile_info,
-    mln_plugin_render_pass_flag, mln_plugin_render_pass_flags, mln_plugin_resource_builder,
-    mln_plugin_resource_decode_cx, mln_plugin_resources, mln_plugin_texture, mln_plugin_tile, mln_plugin_tile_build_cx,
-    mln_plugin_tile_change_flags, mln_plugin_tile_cx, mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder,
-    mln_plugin_tile_transform, mln_plugin_update_cx, mln_plugin_vec2, mln_plugin_vertex_buffer, mln_plugin_view,
-    mln_plugin_view_info, mln_plugin_weak_resource, mln_status, mln_tile_id,
+    mln_plugin_layout_resource, mln_plugin_loaded_resource, mln_plugin_paint_attributes, mln_plugin_point_i16,
+    mln_plugin_prepare_cx, mln_plugin_projected_point, mln_plugin_projection_ubo, mln_plugin_projection_variant,
+    mln_plugin_raster_tile_info, mln_plugin_render_pass_flag, mln_plugin_render_pass_flags,
+    mln_plugin_resource_builder, mln_plugin_resource_decode_cx, mln_plugin_resources, mln_plugin_texture,
+    mln_plugin_tile, mln_plugin_tile_build_cx, mln_plugin_tile_change_flags, mln_plugin_tile_cx,
+    mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder, mln_plugin_tile_transform, mln_plugin_update_cx,
+    mln_plugin_vec2, mln_plugin_vertex_buffer, mln_plugin_view, mln_plugin_view_info, mln_plugin_weak_resource,
+    mln_status, mln_tile_id,
 };
 use crate::plugin_layer::layer::CTileState;
 use crate::plugin_layer::resources::{CIndexBuffer, CPaintAttributes, CResources, CTexture, CVertexBuffer};
@@ -2530,6 +2531,10 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_draw_resource(
     status_call(|| {
         // SAFETY: caller's contract.
         let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: `cx.raw_cx` lives for the enclosing synchronous callback.
+        if unsafe { (*cx.raw_cx).is_discovering() } {
+            return Err(Error::invalid_state("eval_draw_resource cannot be called during resource discovery"));
+        }
         // SAFETY: caller's contract.
         let out_has_resource = unsafe { out(out_has_resource, "out_has_resource must not be null") }?;
         // SAFETY: caller's contract.
@@ -2587,6 +2592,10 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_request_draw_resource(
     status_call(|| {
         // SAFETY: caller's contract.
         let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: `cx.raw_cx` lives for the enclosing synchronous callback.
+        if unsafe { (*cx.raw_cx).is_discovering() } {
+            return Err(Error::invalid_state("request_draw_resource cannot be called during resource discovery"));
+        }
         // SAFETY: caller's contract.
         let out_has_resource = unsafe { out(out_has_resource, "out_has_resource must not be null") }?;
         // SAFETY: caller's contract.
@@ -2605,6 +2614,123 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_request_draw_resource(
         out_has_resource.write(true);
         out_index.write(index);
         Ok(())
+    })
+}
+
+/// `mln_plugin_tile_build_cx_request_layout_resource()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_request_layout_resource(
+    cx: *mut mln_plugin_tile_build_cx,
+    kind: u32,
+    url: mln_buffer_view,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let url = unsafe { buffer::text(url, "url") }?;
+        // SAFETY: `cx.raw_cx` lives for the enclosing synchronous callback.
+        if !unsafe { (*cx.raw_cx).request_layout_resource(kind, url) } {
+            return Err(Error::invalid_state("request_layout_resource is only valid inside discover_tile_resources"));
+        }
+        Ok(())
+    })
+}
+
+/// `mln_plugin_tile_build_cx_eval_layout_resource()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_resource(
+    cx: *mut mln_plugin_tile_build_cx,
+    layer_index: usize,
+    layout_slot: u32,
+    for_current_feature: bool,
+    out_resource: *mut mln_plugin_layout_resource,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: `cx.raw_cx` lives for the enclosing synchronous callback.
+        if unsafe { (*cx.raw_cx).is_discovering() } {
+            return Err(Error::invalid_state("eval_layout_resource cannot be called during resource discovery"));
+        }
+        let layer = cx
+            .layers
+            .get(layer_index)
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, format!("layer_index {layer_index} out of range")))?;
+        let slot = layout_slot as usize;
+        let style = &layer.inner.style;
+        let (Some(_), Some(desc)) = (style.layout.get(slot), style.dynamic_type().layout_property(slot)) else {
+            return Err(Error::invalid_argument(format!("layout slot {layout_slot} is not a resource property")));
+        };
+        let Some(spec) = desc.resource else {
+            return Err(Error::invalid_argument(format!(
+                "layout slot {layout_slot} is not a layout resource property"
+            )));
+        };
+        if !spec.usage.lays_out() {
+            return Err(Error::invalid_argument(format!(
+                "layout slot {layout_slot} is not a layout resource property"
+            )));
+        }
+        let url =
+            eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
+                (DynamicPropertyValue::String(pv), DynamicDefault::String(d)) => Some((pv, (*d).to_owned())),
+                _ => None,
+            })?;
+        let not_found = || Error::new(ErrorKind::NotFound, "layout resource is not available");
+        if url.is_empty() {
+            return Err(not_found());
+        }
+        // SAFETY: `cx.raw_cx` lives for the enclosing synchronous callback.
+        let resource = unsafe { (*cx.raw_cx).layer_resource(spec.kind, &url) }.ok_or_else(not_found)?;
+        let raw = mln_plugin_layout_resource {
+            size: size_of::<mln_plugin_layout_resource>() as u32,
+            id: resource.id,
+            bytes: slice_to_buffer_view(&resource.bytes),
+        };
+        // SAFETY: caller's contract.
+        unsafe { write_sized(out_resource, &raw) }
+    })
+}
+
+/// `mln_plugin_tile_build_cx_get_layout_resource()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_get_layout_resource(
+    cx: *const mln_plugin_tile_build_cx,
+    kind: u32,
+    url: mln_buffer_view,
+    out_resource: *mut mln_plugin_layout_resource,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let url = unsafe { buffer::text(url, "url") }?;
+        let not_found = || Error::new(ErrorKind::NotFound, "layout resource is not available");
+        if url.is_empty() {
+            return Err(not_found());
+        }
+        // SAFETY: `cx.raw_cx` lives for the enclosing synchronous callback.
+        let resource = unsafe { (*cx.raw_cx).layer_resource(kind, url) }.ok_or_else(not_found)?;
+        let raw = mln_plugin_layout_resource {
+            size: size_of::<mln_plugin_layout_resource>() as u32,
+            id: resource.id,
+            bytes: slice_to_buffer_view(&resource.bytes),
+        };
+        // SAFETY: caller's contract.
+        unsafe { write_sized(out_resource, &raw) }
     })
 }
 
@@ -2773,7 +2899,9 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_populate_binders(
             Error::invalid_state("no feature loaded; call mln_plugin_tile_build_cx_load_feature first")
         })?;
         // SAFETY: `cx.raw_cx` lives for the enclosing synchronous `build_tile_geometry` call.
-        unsafe { (*cx.raw_cx).populate_binders(loaded.feature_index, &loaded.feature, vertex_count) };
+        if !unsafe { (*cx.raw_cx).populate_binders(loaded.feature_index, &loaded.feature, vertex_count) } {
+            return Err(Error::invalid_state("populate_binders cannot be called during resource discovery"));
+        }
         Ok(())
     })
 }
@@ -2795,7 +2923,9 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_index_current_feature(
             Error::invalid_state("no feature loaded; call mln_plugin_tile_build_cx_load_feature first")
         })?;
         // SAFETY: `cx.raw_cx` lives for the enclosing synchronous `build_tile_geometry` call.
-        unsafe { (*cx.raw_cx).index_feature(loaded.feature_index, &loaded.geometry) };
+        if !unsafe { (*cx.raw_cx).index_feature(loaded.feature_index, &loaded.geometry) } {
+            return Err(Error::invalid_state("index_current_feature cannot be called during resource discovery"));
+        }
         Ok(())
     })
 }

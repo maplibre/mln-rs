@@ -35,15 +35,16 @@ use crate::generated::types::{
     MLN_PLUGIN_PROPERTY_TYPE_ENUM, MLN_PLUGIN_PROPERTY_TYPE_FLOAT, MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG,
     MLN_PLUGIN_PROPERTY_TYPE_RESOURCE, MLN_PLUGIN_PROPERTY_TYPE_ROTATION, MLN_PLUGIN_PROPERTY_TYPE_STRING,
     MLN_PLUGIN_PROPERTY_TYPE_VEC2, MLN_PLUGIN_RENDER_PASS_OPAQUE, MLN_PLUGIN_RENDER_PASS_TRANSLUCENT,
-    MLN_PLUGIN_RESOURCE_USE_DRAW, MLN_PLUGIN_TERRAIN_DRAPES, MLN_PLUGIN_TERRAIN_FLAT, MLN_PLUGIN_TERRAIN_STANDS,
-    MLN_PLUGIN_TERRAIN_STANDS_HIDING_BEHIND_GROUND, MLN_PLUGIN_TILE_ORDER_BY_ID, MLN_PLUGIN_TILE_ORDER_BY_Y,
-    MLN_STATUS_OK, mln_diagnostic, mln_plugin_after_gpu, mln_plugin_color, mln_plugin_draws, mln_plugin_evaluate_cx,
-    mln_plugin_evaluated_layer, mln_plugin_evaluation_result, mln_plugin_frame_query_cx, mln_plugin_hit_cx,
-    mln_plugin_layer_destroy_tile_resources_fn, mln_plugin_layer_type_desc, mln_plugin_layer_vtable,
-    mln_plugin_lend_encoder_data, mln_plugin_lend_frame, mln_plugin_lend_parameters, mln_plugin_lend_pass_data,
-    mln_plugin_prepare_cx, mln_plugin_resource_builder, mln_plugin_resource_decode_cx, mln_plugin_terrain_mode,
-    mln_plugin_tile_build_cx, mln_plugin_tile_cx, mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder,
-    mln_plugin_tile_order, mln_plugin_update_cx, mln_registry_builder, mln_render_backend, mln_status,
+    MLN_PLUGIN_RESOURCE_USE_DRAW, MLN_PLUGIN_RESOURCE_USE_LAYOUT, MLN_PLUGIN_TERRAIN_DRAPES, MLN_PLUGIN_TERRAIN_FLAT,
+    MLN_PLUGIN_TERRAIN_STANDS, MLN_PLUGIN_TERRAIN_STANDS_HIDING_BEHIND_GROUND, MLN_PLUGIN_TILE_ORDER_BY_ID,
+    MLN_PLUGIN_TILE_ORDER_BY_Y, MLN_STATUS_OK, mln_diagnostic, mln_plugin_after_gpu, mln_plugin_color,
+    mln_plugin_draws, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer, mln_plugin_evaluation_result,
+    mln_plugin_frame_query_cx, mln_plugin_hit_cx, mln_plugin_layer_destroy_tile_resources_fn,
+    mln_plugin_layer_type_desc, mln_plugin_layer_vtable, mln_plugin_lend_encoder_data, mln_plugin_lend_frame,
+    mln_plugin_lend_parameters, mln_plugin_lend_pass_data, mln_plugin_prepare_cx, mln_plugin_resource_builder,
+    mln_plugin_resource_decode_cx, mln_plugin_terrain_mode, mln_plugin_tile_build_cx, mln_plugin_tile_cx,
+    mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder, mln_plugin_tile_order, mln_plugin_update_cx,
+    mln_registry_builder, mln_render_backend, mln_status,
 };
 use crate::plugin_layer::context::{
     CBucket, CBucketBuilder, CBuildCx, CEvaluateCx, CEvaluatedLayer, CPrepareCx, CResourceBuilder, CResourceDecodeCx,
@@ -154,6 +155,27 @@ impl DynamicLayerHandler for CLayerHandler {
         // SAFETY: `eval_wrapper` lives across the synchronous call.
         let ns = unsafe { fade_fn(self.user_data, (&raw const eval_wrapper).cast::<mln_plugin_evaluated_layer>()) };
         Duration::from_nanos(ns)
+    }
+
+    fn discovers_resources(&self) -> bool {
+        self.vtable.discover_tile_resources.is_some()
+    }
+
+    fn discover_resources(&self, cx: &mut DynamicBuildCx<'_>) -> Result<(), StyleError> {
+        let Some(discover_fn) = self.vtable.discover_tile_resources else {
+            return Ok(());
+        };
+        let mut c_cx = CBuildCx::new(cx)?;
+        // SAFETY: `c_cx` lives across the synchronous call.
+        let status = unsafe { discover_fn(self.user_data, (&raw mut c_cx).cast::<mln_plugin_tile_build_cx>()) };
+        drop(c_cx);
+        if status != MLN_STATUS_OK {
+            return Err(StyleError::failed(format!(
+                "plugin layer '{}' discover_tile_resources failed with status {status}",
+                self.name
+            )));
+        }
+        Ok(())
     }
 
     fn build_bucket(&self, cx: &mut DynamicBuildCx<'_>) -> Result<Option<DynamicBucket>, StyleError> {
@@ -802,6 +824,9 @@ unsafe fn validate_layer_type(desc_ptr: *const mln_plugin_layer_type_desc) -> Re
                 let mut usage = ResourceUse::NONE;
                 if use_flags.has(MLN_PLUGIN_RESOURCE_USE_DRAW) {
                     usage |= ResourceUse::DRAW;
+                }
+                if use_flags.has(MLN_PLUGIN_RESOURCE_USE_LAYOUT) {
+                    usage |= ResourceUse::LAYOUT;
                 }
                 if usage.is_empty() {
                     return Err(Error::invalid_argument(format!(

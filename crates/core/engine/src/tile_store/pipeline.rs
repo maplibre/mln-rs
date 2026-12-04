@@ -15,6 +15,7 @@ use crate::storage::Data;
 use crate::text::glyph_store::GlyphWait;
 use crate::tile::TileData;
 use crate::tile_store::contents::Answer;
+use crate::tile_store::layer_resources::LayerResourceWait;
 use crate::worker::job::{DataKey, JobId, JobResult, SourceStyle};
 use crate::worker::tile_workers::Lane;
 
@@ -72,8 +73,9 @@ pub(crate) struct Running {
 pub(crate) struct DependencyWait {
     pub(crate) glyphs: GlyphWait,
     pub(crate) images: ImageWait,
+    pub(crate) layer_resources: LayerResourceWait,
     /// The stores' revisions at the last try: only new ones can change it.
-    pub(crate) revisions: Option<(u64, u64)>,
+    pub(crate) revisions: Option<(u64, u64, u64)>,
 }
 
 /// A first try that answered `NeedsDeps`.

@@ -167,3 +167,137 @@ fn a_still_image_draws_with_the_file_a_feature_names_through_the_c_abi() {
     host.render_still();
     assert!(!weak.is_alive(), "model released once no tile holds it");
 }
+
+#[derive(Default)]
+struct LayoutRecord {
+    decoded: Mutex<Vec<(u32, String)>>,
+    layout_bytes: Mutex<Vec<Option<String>>>,
+    draw_meta: Mutex<Vec<Option<String>>>,
+}
+
+struct LayoutPlugin {
+    record: Arc<LayoutRecord>,
+}
+
+struct LayoutInstance {
+    record: Arc<LayoutRecord>,
+}
+
+const LAYOUT_PROPERTIES: &[PropertyDesc<'static>] =
+    &[PropertyDesc::resource_kind("model", "", ResourceUse::LAYOUT.union(ResourceUse::DRAW), 5)];
+
+impl LayerPlugin for LayoutPlugin {
+    type Instance = LayoutInstance;
+
+    fn desc(&self) -> LayerDesc<'_> {
+        LayerDesc {
+            name: "org.maplibre.test-layout-model-layer",
+            input: LayerInput::GeometryTiles,
+            tile_order: TileOrder::ById,
+            terrain_mode: TerrainMode::Flat,
+            is_volume: false,
+            properties: LAYOUT_PROPERTIES,
+        }
+    }
+
+    fn create_instance(&self, _evaluated: EvaluatedLayer<'_>) -> Result<LayoutInstance> {
+        Ok(LayoutInstance { record: Arc::clone(&self.record) })
+    }
+
+    fn decode_resource(&self, cx: &ResourceDecodeCx<'_>, out: &mut ResourceBuilder<'_>) -> Result<()> {
+        self.record.decoded.lock().push((cx.kind(), cx.url().to_owned()));
+        let text = std::str::from_utf8(cx.bytes()).map_err(|_| mln_plugin::Error::invalid_argument("not UTF-8"))?;
+        out.set_layout(format!("lay:{text}").as_bytes())?;
+        out.set_metadata(format!("drw:{text}").as_bytes())?;
+        Ok(())
+    }
+
+    fn discovers_tile_resources(&self) -> bool {
+        true
+    }
+
+    fn discover_tile_resources(&self, cx: &mut TileBuildCx<'_>) -> Result<()> {
+        if cx.feature_count() > 0 {
+            cx.request_layout_resource(6, "asset://extra.txt")?;
+        }
+        Ok(())
+    }
+
+    fn build_tile_geometry(&self, cx: &mut TileBuildCx<'_>, out: &mut TileGeometryBuilder<'_>) -> Result<()> {
+        for feature in 0..cx.feature_count() {
+            cx.load_feature(feature)?;
+            cx.eval_draw_resource(0, 0, true)?;
+            let main = cx.eval_layout_resource(0, 0, true)?.map(|r| String::from_utf8(r.bytes.to_vec()).unwrap());
+            let extra =
+                cx.get_layout_resource(6, "asset://extra.txt").map(|r| String::from_utf8(r.bytes.to_vec()).unwrap());
+            let combined = match (main, extra) {
+                (Some(a), Some(b)) => Some(format!("{a}+{b}")),
+                _ => None,
+            };
+            self.record.layout_bytes.lock().push(combined.clone());
+            if let Some(text) = combined {
+                out.set_metadata(text.as_bytes())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl LayerInstance for LayoutInstance {
+    type TileResources = ();
+
+    fn evaluate(&mut self, _cx: EvaluateCx<'_>) -> Evaluation {
+        Evaluation::passes(RenderPasses::TRANSLUCENT)
+    }
+
+    fn create_tile_resources(&mut self, cx: &mut TileCx<'_>, _previous: Option<&mut ()>) -> Result<Option<()>> {
+        let meta = cx.resource(0).map(|r| String::from_utf8(r.metadata().to_vec()).unwrap());
+        self.record.draw_meta.lock().push(meta);
+        Ok(Some(()))
+    }
+}
+
+#[test]
+fn layout_and_discovered_resources_cross_the_c_abi() {
+    let assets = tempfile::tempdir().expect("tempdir");
+    std::fs::write(assets.path().join("car.txt"), "car").expect("write car");
+    std::fs::write(assets.path().join("extra.txt"), "wheel").expect("write extra");
+
+    let record = Arc::new(LayoutRecord::default());
+    let mut builder = RegistryBuilder::new().expect("RegistryBuilder::new");
+    builder.register_builtins().expect("register_builtins");
+    builder.register_layer(LayoutPlugin { record: Arc::clone(&record) }).expect("register_layer");
+    let registry = builder.build().expect("build registry");
+
+    let host = CMapHost::with_asset_path(&registry, 64, 64, assets.path().to_str().expect("UTF-8 path"));
+    host.set_style_json(
+        r#"{
+  "version": 8,
+  "center": [0, 0],
+  "zoom": 0,
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          { "type": "Feature", "properties": { "model": "asset://car.txt" },
+            "geometry": { "type": "Point", "coordinates": [0, 0] } }
+        ]
+      }
+    }
+  },
+  "layers": [
+    { "id": "models", "type": "org.maplibre.test-layout-model-layer", "source": "points",
+      "layout": { "model": ["get", "model"] } }
+  ]
+}"#,
+    );
+
+    host.render_still();
+    let decoded = record.decoded.lock().clone();
+    assert!(decoded.contains(&(5, "asset://car.txt".to_owned())));
+    assert!(decoded.contains(&(6, "asset://extra.txt".to_owned())));
+    assert_eq!(record.layout_bytes.lock().last(), Some(&Some("lay:car+lay:wheel".to_owned())));
+    assert_eq!(record.draw_meta.lock().last(), Some(&Some("drw:car".to_owned())));
+}

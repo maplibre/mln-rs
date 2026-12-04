@@ -26,6 +26,7 @@ use mln_wire::payload::shared_bytes;
 use parking_lot::Mutex;
 
 use crate::layer::dynamic::DynamicLayerType;
+use crate::worker::worker_codec::fields::SharedLayoutResource;
 
 /// One transferable binary buffer produced by a resource decoder.
 #[derive(Clone, Debug, Default, PartialEq, Eq, mln_wire::Wire)]
@@ -147,6 +148,59 @@ pub struct LayerResource {
     revision: AtomicU64,
 }
 
+/// Compact wire-native layout data of a decoded plugin resource, shared
+/// across tile layouts and sent once per worker instance.
+#[derive(Clone, Debug, Default, PartialEq, Eq, mln_wire::Wire)]
+pub struct LayoutResource {
+    pub id: u64,
+    pub bytes: Vec<u8>,
+}
+
+/// Identifies one layout resource dependency: a layer type name, format `kind`,
+/// and URL.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, mln_wire::Wire)]
+pub struct LayoutResourceKey {
+    pub layer_type: String,
+    pub kind: u32,
+    pub url: String,
+}
+
+/// Wire codec for `Resolved::layer_resources`: sends each `Arc<LayoutResource>`
+/// once per worker instance via [`SharedLayoutResource`].
+pub(crate) mod resolved_wire {
+    use std::sync::Arc;
+
+    use mln_style::collections::VecMap;
+    use mln_wire::{Reader, Wire, Writer, shared};
+
+    use super::{LayoutResource, LayoutResourceKey, SharedLayoutResource};
+
+    pub(crate) fn write(map: &VecMap<LayoutResourceKey, Option<Arc<LayoutResource>>>, w: &mut Writer<'_>) {
+        map.len().write(w);
+        for (key, value) in map {
+            key.write(w);
+            match value {
+                Some(resource) => {
+                    true.write(w);
+                    shared::write::<SharedLayoutResource>(resource, w);
+                }
+                None => false.write(w),
+            }
+        }
+    }
+
+    pub(crate) fn read(r: &mut Reader<'_>) -> Option<VecMap<LayoutResourceKey, Option<Arc<LayoutResource>>>> {
+        let len = usize::read(r)?;
+        let mut map = VecMap::new();
+        for _ in 0..len {
+            let key = LayoutResourceKey::read(r)?;
+            let value = if bool::read(r)? { Some(shared::read::<SharedLayoutResource>(r)?) } else { None };
+            map.insert(key, value);
+        }
+        Some(map)
+    }
+}
+
 /// Where a [`LayerResource`] stands.
 #[derive(Clone)]
 pub enum ResourceState {
@@ -156,6 +210,7 @@ pub enum ResourceState {
     Loaded {
         id: u64,
         value: Arc<DecodedResource>,
+        layout: Arc<LayoutResource>,
     },
     /// The file failed to load or decode. `retry` is set when loading it
     /// again may work, as after a connection error.
@@ -198,7 +253,16 @@ impl LayerResource {
     #[must_use]
     pub fn loaded(&self) -> Option<(u64, Arc<DecodedResource>)> {
         match &*self.state.lock() {
-            ResourceState::Loaded { id, value } => Some((*id, Arc::clone(value))),
+            ResourceState::Loaded { id, value, .. } => Some((*id, Arc::clone(value))),
+            ResourceState::Loading | ResourceState::Failed { .. } => None,
+        }
+    }
+
+    /// The compact layout data, once the file has loaded.
+    #[must_use]
+    pub fn layout_resource(&self) -> Option<Arc<LayoutResource>> {
+        match &*self.state.lock() {
+            ResourceState::Loaded { layout, .. } => Some(Arc::clone(layout)),
             ResourceState::Loading | ResourceState::Failed { .. } => None,
         }
     }

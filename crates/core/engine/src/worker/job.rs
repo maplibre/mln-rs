@@ -100,7 +100,8 @@ mod resource_layer_type {
         let Some(registry) = r.context::<Registry>() else {
             return r.fail("a resource job without a registry to resolve its layer type against");
         };
-        let Some(layer_type) = registry.layer_type(name).and_then(crate::layer::layer_type::ErasedLayerType::dynamic) else {
+        let Some(layer_type) = registry.layer_type(name).and_then(crate::layer::layer_type::ErasedLayerType::dynamic)
+        else {
             return r.fail("unknown dynamic layer type");
         };
         Some(layer_type)
@@ -354,7 +355,9 @@ fn decode_resource_job<F: FnOnce(Reply, JobTimes) + 'static>(
                 state.remaining -= 1;
                 if state.remaining == 0 {
                     let guard = state.guard.take();
-                    let outcome = if let Some(error) = state.error.take() { JobResult::Failed(error) } else {
+                    let outcome = if let Some(error) = state.error.take() {
+                        JobResult::Failed(error)
+                    } else {
                         let mut decoded = state.decoded.take().unwrap_or_default();
                         decoded.images = state.images.iter_mut().filter_map(Option::take).collect();
                         JobResult::Resource(decoded)

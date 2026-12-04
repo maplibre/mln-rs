@@ -183,6 +183,7 @@ fn dependencies_are_satisfied_once_each_is_answered() {
             .into_iter()
             .collect(),
         unavailable_images: VecSet::new(),
+        layer_resources: VecMap::new(),
     };
     let image = StyleImage::new(
         "image".to_owned(),
@@ -206,6 +207,7 @@ fn dependencies_are_satisfied_once_each_is_answered() {
         icons: [("icon".to_owned(), position.clone())].into_iter().collect(),
         patterns: [("pattern".to_owned(), position.clone())].into_iter().collect(),
         missing_images: VecSet::new(),
+        layer_resources: VecMap::new(),
     };
 
     let cases: [(&str, Change, bool); 5] = [

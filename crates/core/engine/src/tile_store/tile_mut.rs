@@ -15,6 +15,7 @@ use mln_style::hash::HashSet;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 
 use crate::layer::layer_drawing::ChangedBuckets;
+use crate::layer::layer_resource::LayoutResourceKey;
 use crate::layer::tile_layout::{Dependencies, LayoutParams};
 use crate::log_target;
 use crate::render::orchestrator::drop_on_workers;
@@ -22,7 +23,7 @@ use crate::source::erased::ErasedOrigin;
 use crate::storage::Data;
 use crate::text::glyph_store::GlyphRanges;
 use crate::tile::TileData;
-use crate::tile_store::contents::{Contents, GeometryContents, LayoutResult, release};
+use crate::tile_store::contents::{Answer, Contents, GeometryContents, LayoutResult, release};
 use crate::tile_store::dem::DemContents;
 use crate::tile_store::loading::TileTimes;
 use crate::tile_store::pipeline::{
@@ -275,26 +276,35 @@ impl<'a> TileMut<'a> {
 
     /// Lays the tile out again if it lacked glyphs of a range that failed.
     pub(crate) fn retry_failed_glyphs(&mut self) {
-        self.relayout_if_lacked(|failed| !failed.is_empty());
+        self.relayout_if_lacked(|answer| !answer.failed_glyphs.is_empty());
     }
 
     /// Lays the tile out again if it lacked glyphs of a range in
     /// `recovered`, ranges that loaded after failing.
     pub(crate) fn glyphs_recovered(&mut self, recovered: &GlyphRanges) {
-        self.relayout_if_lacked(|failed| failed.iter().any(|range| recovered.contains(range)));
+        self.relayout_if_lacked(|answer| answer.failed_glyphs.iter().any(|range| recovered.contains(range)));
     }
 
-    /// Lays the tile out again if `lacked` holds for the failed glyph
-    /// ranges of the answer it shows or its work has.
-    fn relayout_if_lacked(&mut self, lacked: impl Fn(&GlyphRanges) -> bool) {
+    /// Lays the tile out again if its layout lacked a file that failed.
+    pub(crate) fn retry_failed_layer_resources(&mut self) {
+        self.relayout_if_lacked(|answer| !answer.failed_layer_resources.is_empty());
+    }
+
+    /// Lays the tile out again if its layout lacked a file in `recovered`,
+    /// files that loaded after failing.
+    pub(crate) fn layer_resources_recovered(&mut self, recovered: &VecSet<LayoutResourceKey>) {
+        self.relayout_if_lacked(|answer| answer.failed_layer_resources.iter().any(|key| recovered.contains(key)));
+    }
+
+    /// Lays the tile out again if `lacked` holds for the answer it shows or
+    /// its work has.
+    fn relayout_if_lacked(&mut self, lacked: impl Fn(&Answer) -> bool) {
         let running = self.tile.pipeline.layout().is_some_and(|layout| match &layout.work {
-            LayoutWork::Running(Running { answer, .. }) | LayoutWork::Ready(Resume { answer, .. }) => {
-                lacked(&answer.failed_glyphs)
-            }
+            LayoutWork::Running(Running { answer, .. }) | LayoutWork::Ready(Resume { answer, .. }) => lacked(answer),
             LayoutWork::Current | LayoutWork::Outdated | LayoutWork::Waiting(_) => false,
         });
-        let shown = (self.tile.contents().and_then(Contents::geometry))
-            .is_some_and(|contents| lacked(&contents.answer.failed_glyphs));
+        let shown =
+            (self.tile.contents().and_then(Contents::geometry)).is_some_and(|contents| lacked(&contents.answer));
         if running || shown {
             self.relayout();
         }
@@ -370,6 +380,9 @@ impl<'a> TileMut<'a> {
             self.store.hold_resources(&mut contents);
             let mut version = 0;
             if let Some(geometry) = contents.geometry_mut() {
+                // Layout-only resources can drop once `hold_resources` has
+                // claimed every draw resource for the installed buckets.
+                geometry.answer.held_layer_resources.clear();
                 // New buckets, which no draws copied yet.
                 let mut changed = ChangedBuckets::default();
                 geometry.set_feature_state(self.source.feature_state.current_states(), &mut changed);
@@ -567,7 +580,7 @@ impl<'a> TileMut<'a> {
                 if let Some(feature_index) = Arc::get_mut(&mut result.feature_index) {
                     feature_index.set_data(data);
                 }
-                self.install(Some(Contents::Geometry(GeometryContents::new(result, missing, answer, deps))));
+                self.install(Some(Contents::Geometry(Box::new(GeometryContents::new(result, missing, answer, deps)))));
             }
             JobResult::NeedsDeps(needs) if known.is_none() => {
                 let wait = DependencyWait::default();
@@ -635,14 +648,14 @@ impl<'a> CopyStart<'a> {
         let contents = match &shown.contents {
             Contents::Geometry(contents) => {
                 let layer_render_data = contents.result.layer_render_data.copy_where(|layer| !layer.entry().places());
-                Contents::Geometry(GeometryContents {
+                Contents::Geometry(Box::new(GeometryContents {
                     result: LayoutResult::new(layer_render_data, Arc::clone(&contents.result.feature_index)),
                     missing: contents.missing,
                     answer: contents.answer.clone(),
                     deps: Rc::clone(&contents.deps),
                     textures: contents.textures.clone(),
                     bucket_geometry: contents.bucket_geometry.clone(),
-                })
+                }))
             }
             Contents::Raster(raster) => Contents::Raster(RasterContents::with_shared_image(Arc::clone(&raster.image))),
             Contents::Dem(dem) => Contents::Dem(DemContents::new(dem.dem().clone())),

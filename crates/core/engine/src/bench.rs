@@ -540,6 +540,7 @@ fn resolve(
         icons: image_page.icons,
         patterns: image_page.patterns,
         missing_images,
+        layer_resources: mln_style::collections::VecMap::default(),
     })
 }
 

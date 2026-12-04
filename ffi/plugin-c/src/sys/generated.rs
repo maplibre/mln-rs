@@ -1154,6 +1154,10 @@ pub type mln_plugin_property_type = u32;
  mln_plugin_tile_build_cx_eval_draw_resource() adds it to the tile, and
  mln_plugin_tile_get_resource() reads it once it has loaded.*/
 pub const MLN_PLUGIN_RESOURCE_USE_DRAW: mln_plugin_resource_use_flag = 1;
+/** The tile's layout reads the file, so the tile waits for it before running
+ build_tile_geometry(). mln_plugin_tile_build_cx_eval_layout_resource()
+ reads its compact layout bytes.*/
+pub const MLN_PLUGIN_RESOURCE_USE_LAYOUT: mln_plugin_resource_use_flag = 2;
 /// Which stages of a layer read the file that a resource property names.
 pub type mln_plugin_resource_use_flag = u32;
 /// A set of mln_plugin_resource_use_flag bits.
@@ -1639,6 +1643,12 @@ pub type mln_plugin_layer_decode_resource_fn = ::core::option::Option<
         out: *mut mln_plugin_resource_builder,
     ) -> mln_status,
 >;
+pub type mln_plugin_layer_discover_tile_resources_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        type_user_data: *mut ::core::ffi::c_void,
+        cx: *mut mln_plugin_tile_build_cx,
+    ) -> mln_status,
+>;
 /// Callback table for a plugin layer type.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -1659,6 +1669,8 @@ pub struct mln_plugin_layer_vtable {
     pub lend: mln_plugin_layer_lend_fn,
     /// Required when the layer type declares a resource property.
     pub decode_resource: mln_plugin_layer_decode_resource_fn,
+    /// Optional discovery hook for computed layout resources.
+    pub discover_tile_resources: mln_plugin_layer_discover_tile_resources_fn,
 }
 /** Descriptor for registering a plugin layer type on a registry builder.
 
@@ -1703,6 +1715,17 @@ pub struct mln_plugin_decoded_image {
     pub alpha: mln_plugin_image_alpha,
     /// RGBA8 pixel bytes, borrowed while the loaded resource handle stays alive.
     pub pixels: mln_buffer_view,
+}
+/** Compact layout data of a resolved layout resource, borrowed for the
+ callback.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_layout_resource {
+    pub size: u32,
+    /// Load id of the decoded resource.
+    pub id: u64,
+    /// Layout bytes written by mln_plugin_resource_builder_set_layout().
+    pub bytes: mln_buffer_view,
 }
 /** Snapshot of frame-level parameters.
 
@@ -2727,7 +2750,8 @@ unsafe extern "C" {
     pub fn mln_plugin_weak_resource_is_alive(
         resource: *const mln_plugin_weak_resource,
     ) -> bool;
-    /// Clones `resource`. Release the clone with mln_plugin_weak_resource_release().
+    /** Clones `resource`. Release the clone with
+ mln_plugin_weak_resource_release().*/
     pub fn mln_plugin_weak_resource_clone(
         resource: *const mln_plugin_weak_resource,
     ) -> *mut mln_plugin_weak_resource;
@@ -2996,6 +3020,44 @@ unsafe extern "C" {
         url: mln_buffer_view,
         out_has_resource: *mut bool,
         out_index: *mut u32,
+    ) -> mln_status;
+    /** Requests a computed layout resource `(kind, url)` during
+ discover_tile_resources(). The tile waits for the file to load and decode
+ before build_tile_geometry() runs.
+
+ Returns:
+ - MLN_STATUS_INVALID_STATE if called outside discover_tile_resources().*/
+    pub fn mln_plugin_tile_build_cx_request_layout_resource(
+        cx: *mut mln_plugin_tile_build_cx,
+        kind: u32,
+        url: mln_buffer_view,
+    ) -> mln_status;
+    /** Evaluates layout resource property `layout_slot` of layer `layer_index`
+ (MLN_PLUGIN_RESOURCE_USE_LAYOUT) and reads its resolved layout bytes into
+ `out_resource`.
+
+ Returns:
+ - MLN_STATUS_NOT_FOUND for an empty URL or a file that failed to load or
+   decode.
+ - MLN_STATUS_INVALID_ARGUMENT if `layout_slot` isn't a layout resource
+   property.*/
+    pub fn mln_plugin_tile_build_cx_eval_layout_resource(
+        cx: *mut mln_plugin_tile_build_cx,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+        out_resource: *mut mln_plugin_layout_resource,
+    ) -> mln_status;
+    /** Reads the resolved layout bytes for `(kind, url)` requested via a layout
+ resource property or mln_plugin_tile_build_cx_request_layout_resource().
+
+ Returns:
+ - MLN_STATUS_NOT_FOUND if `(kind, url)` was not requested or failed.*/
+    pub fn mln_plugin_tile_build_cx_get_layout_resource(
+        cx: *const mln_plugin_tile_build_cx,
+        kind: u32,
+        url: mln_buffer_view,
+        out_resource: *mut mln_plugin_layout_resource,
     ) -> mln_status;
     /// Returns the number of filter-selected features in the source layer.
     pub fn mln_plugin_tile_build_cx_feature_count(

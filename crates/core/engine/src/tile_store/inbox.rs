@@ -21,10 +21,6 @@ use crate::worker::worker_codec::RemoteEvent;
 pub(crate) type Waker = Arc<dyn Fn() + Send + Sync>;
 
 /// Something that arrived for the tiles.
-#[cfg_attr(
-    target_pointer_width = "64",
-    expect(clippy::large_enum_variant, reason = "a reply moves its layout once, from the worker to the tile")
-)]
 pub(crate) enum TileEvent {
     /// A reply to tile load `load`, of its origin's reply type. It applies
     /// only while that load is the tile's latest.

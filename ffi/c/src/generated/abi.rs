@@ -278,6 +278,10 @@ const _: () = assert!(core::mem::offset_of!(mln_plugin_layer_vtable, size) == 0)
 unsafe impl crate::abi::Versioned for mln_plugin_layer_vtable {
     const NAME: &'static str = "mln_plugin_layer_vtable";
 }
+const _: () = assert!(core::mem::offset_of!(mln_plugin_layout_resource, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_layout_resource {
+    const NAME: &'static str = "mln_plugin_layout_resource";
+}
 const _: () = assert!(core::mem::offset_of!(mln_plugin_lend_parameters, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_lend_parameters {
     const NAME: &'static str = "mln_plugin_lend_parameters";
@@ -587,7 +591,8 @@ pub const KNOWN_PLUGIN_PROPERTY_FLAGS: mln_plugin_property_flags = MLN_PLUGIN_PR
 pub const KNOWN_PLUGIN_RASTER_DEM_SOURCE_OPTION_FIELDS: mln_plugin_raster_dem_source_option_fields = MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING;
 pub const KNOWN_PLUGIN_RENDER_PASS_FLAGS: mln_plugin_render_pass_flags = MLN_PLUGIN_RENDER_PASS_OPAQUE
     | MLN_PLUGIN_RENDER_PASS_TRANSLUCENT;
-pub const KNOWN_PLUGIN_RESOURCE_USE_FLAGS: mln_plugin_resource_use_flags = MLN_PLUGIN_RESOURCE_USE_DRAW;
+pub const KNOWN_PLUGIN_RESOURCE_USE_FLAGS: mln_plugin_resource_use_flags = MLN_PLUGIN_RESOURCE_USE_DRAW
+    | MLN_PLUGIN_RESOURCE_USE_LAYOUT;
 pub const KNOWN_PLUGIN_SOURCE_TYPE_OPTION_FIELDS: mln_plugin_source_type_option_fields = MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM
     | MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM | MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE
     | MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME | MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS

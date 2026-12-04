@@ -38,15 +38,15 @@ use mln_plugin::{
     Evaluation as PluginEvaluation, FeatureType as PluginFeatureType, Frame as PluginFrame, FrameInfo, FrameQueryCx,
     GroundHeights as PluginGroundHeights, Hit as PluginHit, HitCx, HitInfo, Host, ImageAlpha,
     IndexBuffer as PluginIndexBuffer, LatLng as PluginLatLng, LayerBlend, LayerInput, LayerInstance, LayerPlugin,
-    LendAt as PluginLendAt, LoadedFeatureInfo, LoadedResource, MapMode as PluginMapMode, Mesh as PluginMesh,
-    MeshDesc as PluginMeshDesc, PaintAttributes as PluginPaintAttributes, PointI16, PrepareCx, ProjectedPoint,
-    ProjectionUbo, ProjectionVariant, PropertyDefault, PropertyScope, RasterTileInfo, RenderPasses, ResourceBuilder,
-    ResourceDecodeCx, ResourceId, Resources as PluginResources, Result as PluginResult, SamplerState, ScreenPoint,
-    Status, Target as PluginTarget, TerrainMode, Texture as PluginTexture, TextureChannelType, TextureFilter,
-    TextureFormat, TextureWrap, Tile, TileBuildCx, TileChanges, TileCx, TileGeometry, TileGeometryBuilder, TileId,
-    TileOrder as PluginTileOrder, TileTransform as PluginTileTransform, UpdateCx, Vec2 as PluginVec2,
-    VertexBinding as PluginVertexBinding, VertexBuffer as PluginVertexBuffer, View as PluginView, ViewInfo,
-    WeakResource,
+    LayoutResource as PluginLayoutResource, LendAt as PluginLendAt, LoadedFeatureInfo, LoadedResource,
+    MapMode as PluginMapMode, Mesh as PluginMesh, MeshDesc as PluginMeshDesc, PaintAttributes as PluginPaintAttributes,
+    PointI16, PrepareCx, ProjectedPoint, ProjectionUbo, ProjectionVariant, PropertyDefault, PropertyScope,
+    RasterTileInfo, RenderPasses, ResourceBuilder, ResourceDecodeCx, ResourceId, Resources as PluginResources,
+    Result as PluginResult, SamplerState, ScreenPoint, Status, Target as PluginTarget, TerrainMode,
+    Texture as PluginTexture, TextureChannelType, TextureFilter, TextureFormat, TextureWrap, Tile, TileBuildCx,
+    TileChanges, TileCx, TileGeometry, TileGeometryBuilder, TileId, TileOrder as PluginTileOrder,
+    TileTransform as PluginTileTransform, UpdateCx, Vec2 as PluginVec2, VertexBinding as PluginVertexBinding,
+    VertexBuffer as PluginVertexBuffer, View as PluginView, ViewInfo, WeakResource,
 };
 use mln_style::PropertyEvaluationParameters;
 use mln_style::color::Color;
@@ -1995,6 +1995,9 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
         layout_slot: u32,
         for_current_feature: bool,
     ) -> PluginResult<Option<u32>> {
+        if self.cx.is_discovering() {
+            return Err(PluginError::invalid_state("eval_draw_resource cannot be called during resource discovery"));
+        }
         let layer = self
             .layers
             .get(layer_index)
@@ -2027,6 +2030,9 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
     }
 
     fn request_draw_resource(&mut self, kind: u32, url: &str) -> PluginResult<Option<u32>> {
+        if self.cx.is_discovering() {
+            return Err(PluginError::invalid_state("request_draw_resource cannot be called during resource discovery"));
+        }
         if url.is_empty() {
             return Ok(None);
         }
@@ -2034,6 +2040,59 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
         // so untrusted tile inputs cannot request local files.
         let index = self.draw_resources.add_draw_resource(kind, url, true);
         u32::try_from(index).map(Some).map_err(|_| PluginError::invalid_state("too many draw resources"))
+    }
+
+    fn request_layout_resource(&mut self, kind: u32, url: &str) -> PluginResult<()> {
+        if !self.cx.request_layout_resource(kind, url) {
+            return Err(PluginError::invalid_state(
+                "request_layout_resource is only valid inside discover_tile_resources",
+            ));
+        }
+        Ok(())
+    }
+
+    fn eval_layout_resource(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> PluginResult<Option<PluginLayoutResource<'_>>> {
+        if self.cx.is_discovering() {
+            return Err(PluginError::invalid_state("eval_layout_resource cannot be called during resource discovery"));
+        }
+        let layer = self
+            .layers
+            .get(layer_index)
+            .ok_or_else(|| PluginError::not_found(format!("layer_index {layer_index} out of range")))?;
+        let slot = layout_slot as usize;
+        let style = &layer.inner.style;
+        let desc = style.dynamic_type().layout_property(slot);
+        let (Some(_), Some(desc)) = (style.layout.get(slot), desc) else {
+            return Err(PluginError::invalid_argument(format!("layout slot {layout_slot} is not a resource property")));
+        };
+        let Some(spec) = desc.resource else {
+            return Err(PluginError::invalid_argument(format!(
+                "layout slot {layout_slot} is not a layout resource property"
+            )));
+        };
+        if !spec.usage.lays_out() {
+            return Err(PluginError::invalid_argument(format!(
+                "layout slot {layout_slot} is not a layout resource property"
+            )));
+        }
+        let kind = spec.kind;
+        let url = self.eval_layout_str(layer_index, layout_slot, for_current_feature)?.to_owned();
+        if url.is_empty() {
+            return Ok(None);
+        }
+        Ok(self.cx.layer_resource(kind, &url).map(|r| PluginLayoutResource { id: ResourceId(r.id), bytes: &r.bytes }))
+    }
+
+    fn get_layout_resource(&self, kind: u32, url: &str) -> Option<PluginLayoutResource<'_>> {
+        if url.is_empty() {
+            return None;
+        }
+        self.cx.layer_resource(kind, url).map(|r| PluginLayoutResource { id: ResourceId(r.id), bytes: &r.bytes })
     }
 
     fn eval_layout_enum(&self, layer_index: usize, layout_slot: u32, for_current_feature: bool) -> PluginResult<u32> {
@@ -2096,7 +2155,9 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
             .current
             .as_ref()
             .ok_or_else(|| PluginError::invalid_state("no feature loaded; call load_feature first"))?;
-        self.cx.populate_binders(loaded.feature_index, &loaded.feature, vertex_count);
+        if !self.cx.populate_binders(loaded.feature_index, &loaded.feature, vertex_count) {
+            return Err(PluginError::invalid_state("populate_binders cannot be called during resource discovery"));
+        }
         Ok(())
     }
 
@@ -2105,7 +2166,9 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
             .current
             .as_ref()
             .ok_or_else(|| PluginError::invalid_state("no feature loaded; call load_feature first"))?;
-        self.cx.index_feature(loaded.feature_index, &loaded.geometry);
+        if !self.cx.index_feature(loaded.feature_index, &loaded.geometry) {
+            return Err(PluginError::invalid_state("index_current_feature cannot be called during resource discovery"));
+        }
         Ok(())
     }
 }
@@ -2480,6 +2543,23 @@ impl<P: LayerPlugin> DynamicLayerHandler for PluginLayerHandler<P> {
     fn tile_fade(&self, layer: &DynamicEvaluatedLayer) -> Duration {
         let evaluated = EngineRefEvaluatedLayer { inner: layer };
         Duration::from_nanos(self.plugin.tile_fade_ns(EvaluatedLayer::from_backend(&evaluated)))
+    }
+
+    fn discovers_resources(&self) -> bool {
+        self.plugin.discovers_tile_resources()
+    }
+
+    fn discover_resources(&self, cx: &mut DynamicBuildCx<'_>) -> Result<(), StyleError> {
+        let source_layer = cx.source_layer()?;
+        let mut build_cx = EngineTileBuildCx::new(cx, &source_layer);
+        let res = {
+            let mut api_cx = TileBuildCx::from_backend(&mut build_cx);
+            self.plugin.discover_tile_resources(&mut api_cx)
+        };
+        drop(build_cx);
+        res.map_err(|err| {
+            StyleError::failed(format!("plugin layer '{}' discover_tile_resources failed: {err}", self.name))
+        })
     }
 
     fn build_bucket(&self, cx: &mut DynamicBuildCx<'_>) -> Result<Option<DynamicBucket>, StyleError> {

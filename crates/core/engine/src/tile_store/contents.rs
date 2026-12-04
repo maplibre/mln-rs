@@ -26,7 +26,7 @@ use crate::layer::bucket::{ErasedBucket, LayerFeatureStates, dynamic_bucket, dyn
 use crate::layer::bucket_geometry::BucketGeometry;
 use crate::layer::dynamic::{DynamicEvaluatedLayer, DynamicLayerType};
 use crate::layer::layer_drawing::{BucketChanges, ChangedBuckets};
-use crate::layer::layer_resource::{DrawResourceRef, HeldResources};
+use crate::layer::layer_resource::{DrawResourceRef, HeldResources, LayerResource, LayoutResourceKey};
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::render_layer::ErasedLayerBucket;
 use crate::layer::tile_layout::{Dependencies, Resolved};
@@ -299,6 +299,11 @@ pub(crate) struct Answer {
     pub(crate) atlases: Option<Rc<TileAtlases>>,
     /// The glyph ranges it lacked glyphs of because they failed to load.
     pub(crate) failed_glyphs: GlyphRanges,
+    /// The layout resources it lacked because they failed to load or decode.
+    pub(crate) failed_layer_resources: VecSet<LayoutResourceKey>,
+    /// Keeps resolved layout resources alive until the tile installs and
+    /// `hold_resources` claims any draw resources.
+    pub(crate) held_layer_resources: Vec<Arc<LayerResource>>,
 }
 
 impl Answer {
@@ -356,6 +361,14 @@ impl Answer {
         let patterns = images_of(&resolved.patterns, ImageType::Pattern);
         let missing_images: VecSet<_> =
             resolved.missing_images.iter().filter(|id| deps.images.contains_key(*id)).cloned().collect();
+        let layer_resources: VecMap<_, _> = resolved
+            .layer_resources
+            .iter()
+            .filter(|(key, _)| deps.layer_resources.contains_key(*key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let failed_layer_resources: VecSet<_> =
+            self.failed_layer_resources.iter().filter(|key| deps.layer_resources.contains_key(*key)).cloned().collect();
 
         let glyph_count = |positions: &GlyphPositions| positions.values().map(BTreeMap::len).sum::<usize>();
         let shaping_count = |shaping: &ShapeResults| {
@@ -366,6 +379,7 @@ impl Answer {
             && icons.len() == resolved.icons.len()
             && patterns.len() == resolved.patterns.len()
             && missing_images.len() == resolved.missing_images.len()
+            && layer_resources.len() == resolved.layer_resources.len()
         {
             return None;
         }
@@ -381,12 +395,14 @@ impl Answer {
             BinUse::Glyph(..) => false,
             BinUse::Dummy => true,
         });
-        let resolved = Resolved { glyphs, shaping, icons, patterns: patterns.clone(), missing_images };
+        let resolved = Resolved { glyphs, shaping, icons, patterns: patterns.clone(), missing_images, layer_resources };
         let atlases = TileAtlases { glyphs: glyph_lease, images: image_lease, pattern_positions: patterns };
         Some(Answer {
             resolved: Arc::new(resolved),
             atlases: Some(Rc::new(atlases)),
             failed_glyphs: self.failed_glyphs.clone(),
+            failed_layer_resources,
+            held_layer_resources: self.held_layer_resources.clone(),
         })
     }
 }
@@ -565,7 +581,7 @@ impl GeometryContents {
 
 /// What a tile draws.
 pub(crate) enum Contents {
-    Geometry(GeometryContents),
+    Geometry(Box<GeometryContents>),
     /// A raster tile's image.
     Raster(RasterContents),
     /// A raster-dem tile's DEM.
@@ -680,12 +696,8 @@ impl Contents {
 /// tiles would otherwise spend frames freeing them; the atlas leases drop
 /// here, on the render thread.
 pub(crate) fn release(contents: Contents, pool: &TaskGroup) {
-    if let Contents::Geometry(GeometryContents {
-        result: LayoutResult { layer_render_data, feature_index },
-        answer,
-        ..
-    }) = contents
-    {
+    if let Contents::Geometry(geometry) = contents {
+        let GeometryContents { result: LayoutResult { layer_render_data, feature_index }, answer, .. } = *geometry;
         drop_on_workers(pool, (layer_render_data, feature_index));
         drop(answer);
     }

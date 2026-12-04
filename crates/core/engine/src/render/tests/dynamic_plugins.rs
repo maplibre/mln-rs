@@ -744,3 +744,194 @@ fn computed_draw_resource_and_literal_match_over_file_url_both_load() {
     assert_eq!(probe_computed.lock().decoded, [(42, "https://example.com/computed.glb".to_owned())]);
     assert_eq!(probe_computed.lock().tile_resources.last(), Some(&Some("https://example.com/computed.glb".to_owned())));
 }
+
+// -- Layout resources (declarative + computed discovery) --
+
+#[derive(Default)]
+struct LayoutModelProbe {
+    decoded: Vec<(u32, String)>,
+    seen_in_layout: Vec<Option<String>>,
+    seen_in_draw: Vec<Option<String>>,
+}
+
+struct LayoutModelPlugin {
+    probe: Arc<Mutex<LayoutModelProbe>>,
+    computed: bool,
+}
+
+struct LayoutModelInstance {
+    probe: Arc<Mutex<LayoutModelProbe>>,
+}
+
+const LAYOUT_MODEL_PROPERTIES: &[mln_plugin::PropertyDesc<'static>] = &[mln_plugin::PropertyDesc::resource_kind(
+    "model",
+    "",
+    mln_plugin::ResourceUse::LAYOUT.union(mln_plugin::ResourceUse::DRAW),
+    9,
+)];
+
+impl mln_plugin::LayerPlugin for LayoutModelPlugin {
+    type Instance = LayoutModelInstance;
+
+    fn desc(&self) -> mln_plugin::LayerDesc<'_> {
+        mln_plugin::LayerDesc {
+            name: if self.computed { "test:computed-layout-model" } else { "test:layout-model" },
+            input: mln_plugin::LayerInput::GeometryTiles,
+            tile_order: mln_plugin::TileOrder::ById,
+            terrain_mode: mln_plugin::TerrainMode::Flat,
+            is_volume: false,
+            properties: if self.computed { &[] } else { LAYOUT_MODEL_PROPERTIES },
+        }
+    }
+
+    fn create_instance(&self, _evaluated: mln_plugin::EvaluatedLayer<'_>) -> mln_plugin::Result<LayoutModelInstance> {
+        Ok(LayoutModelInstance { probe: Arc::clone(&self.probe) })
+    }
+
+    fn decode_resource(
+        &self,
+        cx: &mln_plugin::ResourceDecodeCx<'_>,
+        out: &mut mln_plugin::ResourceBuilder<'_>,
+    ) -> mln_plugin::Result<()> {
+        self.probe.lock().decoded.push((cx.kind(), cx.url().to_owned()));
+        let text = std::str::from_utf8(cx.bytes()).map_err(|_| mln_plugin::Error::invalid_argument("not UTF-8"))?;
+        out.set_layout(format!("bbox:{text}").as_bytes())?;
+        out.set_metadata(format!("mesh:{text}").as_bytes())?;
+        Ok(())
+    }
+
+    fn discovers_tile_resources(&self) -> bool {
+        self.computed
+    }
+
+    fn discover_tile_resources(&self, cx: &mut mln_plugin::TileBuildCx<'_>) -> mln_plugin::Result<()> {
+        if self.computed && cx.feature_count() > 0 {
+            cx.request_layout_resource(11, "https://example.com/discovered.glb")?;
+        }
+        Ok(())
+    }
+
+    fn build_tile_geometry(
+        &self,
+        cx: &mut mln_plugin::TileBuildCx<'_>,
+        out: &mut mln_plugin::TileGeometryBuilder<'_>,
+    ) -> mln_plugin::Result<()> {
+        for feature in 0..cx.feature_count() {
+            cx.load_feature(feature)?;
+            let layout_text = if self.computed {
+                cx.request_draw_resource(11, "https://example.com/discovered.glb")?;
+                cx.get_layout_resource(11, "https://example.com/discovered.glb")
+                    .map(|r| String::from_utf8(r.bytes.to_vec()).unwrap())
+            } else {
+                cx.eval_draw_resource(0, 0, true)?;
+                cx.eval_layout_resource(0, 0, true)?.map(|r| String::from_utf8(r.bytes.to_vec()).unwrap())
+            };
+            self.probe.lock().seen_in_layout.push(layout_text.clone());
+            if let Some(text) = layout_text {
+                out.set_metadata(text.as_bytes())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl mln_plugin::LayerInstance for LayoutModelInstance {
+    type TileResources = ();
+
+    fn evaluate(&mut self, _cx: mln_plugin::EvaluateCx<'_>) -> mln_plugin::Evaluation {
+        mln_plugin::Evaluation::passes(mln_plugin::RenderPasses::TRANSLUCENT)
+    }
+
+    fn create_tile_resources(
+        &mut self,
+        cx: &mut mln_plugin::TileCx<'_>,
+        _previous: Option<&mut ()>,
+    ) -> mln_plugin::Result<Option<()>> {
+        let draw = cx.resource(0).map(|r| String::from_utf8(r.metadata().to_vec()).unwrap());
+        self.probe.lock().seen_in_draw.push(draw);
+        Ok(Some(()))
+    }
+}
+
+#[test]
+fn layout_resources_wait_for_decode_once_and_support_computed_discovery() {
+    use crate::render::events::RenderMode;
+    use crate::storage::stub_file_source::{ResponseType, StubFileSource};
+
+    let style_src = DynamicStyleSourceType::leak(
+        SourceTypeInfo { name: "test:layout-model-src", layer_kind: SourceKind::Geometry, from_json: true },
+        None,
+    )
+    .unwrap();
+    let engine_src = DynamicSourceType::leak(
+        style_src,
+        Arc::new(StubSourceHandler { probe: Arc::new(Mutex::new(SourceProbe::default())) }),
+    )
+    .unwrap();
+
+    let decl_probe = Arc::new(Mutex::new(LayoutModelProbe::default()));
+    let comp_probe = Arc::new(Mutex::new(LayoutModelProbe::default()));
+    let mut builder = RegistryBuilder::new();
+    mln_style::expression::functions::register_builtin_functions(builder.functions_mut()).unwrap();
+    builder.add_dynamic_source_type(engine_src).unwrap();
+    builder.add_layer_plugin(LayoutModelPlugin { probe: Arc::clone(&decl_probe), computed: false }).unwrap();
+    builder.add_layer_plugin(LayoutModelPlugin { probe: Arc::clone(&comp_probe), computed: true }).unwrap();
+    let registry = builder.build();
+
+    let style = Arc::new(
+        Style::from_json(
+            registry.style(),
+            r#"{
+                "version": 8,
+                "sources": { "s": { "type": "test:layout-model-src", "radius": 7 } },
+                "layers": [
+                    {
+                        "id": "decl",
+                        "type": "test:layout-model",
+                        "source": "s",
+                        "source-layer": "pts",
+                        "layout": { "model": "https://example.com/tree.glb" }
+                    },
+                    {
+                        "id": "comp",
+                        "type": "test:computed-layout-model",
+                        "source": "s",
+                        "source-layer": "pts"
+                    }
+                ]
+            }"#,
+        )
+        .unwrap(),
+    );
+
+    let stub = Arc::new(StubFileSource::new(ResponseType::Manual));
+    stub.set_response(crate::storage::Kind::Plugin, |resource| {
+        let mut response = crate::storage::Response::new();
+        let body = if resource.url.contains("tree") { b"oak".to_vec() } else { b"pine".to_vec() };
+        response.data = Some(Arc::new(body));
+        Some(response)
+    });
+    let file_source: Arc<dyn crate::storage::FileSource> = Arc::<StubFileSource>::clone(&stub);
+    let pool = crate::exec::pool::Pool::local();
+    let mut renderer = TestRenderer::with_registry(Size::new(64, 64), Arc::clone(&registry), &pool);
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
+    transform.resize(Size::new(64, 64)).unwrap();
+    transform.jump_to(&CameraOptions::default());
+
+    // Tile waits for layout resources before calling build_tile_geometry.
+    let mode = render_until_settled(&mut renderer, &pool, &style, &transform, &file_source);
+    assert_eq!(mode, RenderMode::Partial);
+    assert!(decl_probe.lock().seen_in_layout.is_empty(), "layout waits for declarative resource");
+    assert!(comp_probe.lock().seen_in_layout.is_empty(), "layout waits for discovered resource");
+
+    // Once files arrive, each decodes once and supplies both layout bytes and draw metadata.
+    stub.respond_to_all();
+    let mode = render_until_settled(&mut renderer, &pool, &style, &transform, &file_source);
+    assert_eq!(mode, RenderMode::Full);
+    assert_eq!(decl_probe.lock().decoded, [(9, "https://example.com/tree.glb".to_owned())]);
+    assert_eq!(decl_probe.lock().seen_in_layout, [Some("bbox:oak".to_owned())]);
+    assert_eq!(decl_probe.lock().seen_in_draw.last(), Some(&Some("mesh:oak".to_owned())));
+    assert_eq!(comp_probe.lock().decoded, [(11, "https://example.com/discovered.glb".to_owned())]);
+    assert_eq!(comp_probe.lock().seen_in_layout, [Some("bbox:pine".to_owned())]);
+    assert_eq!(comp_probe.lock().seen_in_draw.last(), Some(&Some("mesh:pine".to_owned())));
+}

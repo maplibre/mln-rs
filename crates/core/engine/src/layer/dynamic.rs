@@ -23,9 +23,11 @@ use mln_style::error::Error;
 use mln_style::expression::{Dependency, EvaluationContext, GlobalStateMap, Value};
 use mln_style::feature::{FeatureState, GeometryCollection, GeometryTileFeature};
 use mln_style::layer::dynamic::{
-    DynamicEvaluated, DynamicEvaluatedPaint, DynamicLayerStyle, DynamicStyleLayerType, DynamicUnevaluatedPaint,
+    DynamicDefault, DynamicEvaluated, DynamicEvaluatedPaint, DynamicLayerStyle, DynamicPropertyValue,
+    DynamicStyleLayerType, DynamicUnevaluatedPaint,
 };
 use mln_style::layer::{ErasedLayerStyle, ErasedStyleLayerType, SourceKind};
+use mln_style::property::evaluated::Evaluated;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::time::Instant;
 use mln_style::wire::SharedLayer;
@@ -47,7 +49,9 @@ use crate::layer::bucket::{Bucket, ErasedBucket, FeatureStates, Stored, Upload};
 use crate::layer::bucket_geometry::{BucketGeometry, GeometryVec};
 use crate::layer::bucket_parameters::BucketParameters;
 use crate::layer::layer_drawing::{BucketChanges, ChangedBuckets, MadeFrom, TileMap};
-use crate::layer::layer_resource::{DrawResourceRef, HeldResources, ResourceDecodeBuilder, SubResourceBytes};
+use crate::layer::layer_resource::{
+    DrawResourceRef, HeldResources, LayoutResource, LayoutResourceKey, ResourceDecodeBuilder, SubResourceBytes,
+};
 use crate::layer::layer_type::{ErasedEvaluatedLayer, ErasedLayerType, ErasedLayout};
 use crate::layer::layout::{LayoutParameters, source_layer};
 use crate::layer::paint_property_binder::{
@@ -706,15 +710,26 @@ impl<'a> DynamicFrameQuery<'a> {
     }
 }
 
-/// Context passed to [`DynamicLayerHandler::build_bucket`] on tile workers.
+enum DynamicBuildPhase<'a> {
+    Discover {
+        dependencies: &'a mut VecMap<LayoutResourceKey, bool>,
+    },
+    Build {
+        feature_index: &'a mut FeatureIndexBuilder,
+        binders: LayerBinders<DynamicPaintBinders>,
+        layer_resources: Option<&'a VecMap<LayoutResourceKey, Option<Arc<LayoutResource>>>>,
+    },
+}
+
+/// Context passed to [`DynamicLayerHandler::discover_resources`] and
+/// [`DynamicLayerHandler::build_bucket`] on tile workers.
 pub struct DynamicBuildCx<'a> {
     layers: &'a [Arc<DynamicEvaluatedLayer>],
     parameters: &'a BucketParameters,
     first_load: bool,
     tile_layers: &'a dyn LayerSource,
     selected_features: &'a [usize],
-    feature_index: &'a mut FeatureIndexBuilder,
-    binders: LayerBinders<DynamicPaintBinders>,
+    phase: DynamicBuildPhase<'a>,
 }
 
 impl<'a> DynamicBuildCx<'a> {
@@ -775,6 +790,13 @@ impl<'a> DynamicBuildCx<'a> {
         self.first_load
     }
 
+    /// Whether this context is running in the dependency-discovery pass rather
+    /// than the bucket-building pass.
+    #[must_use]
+    pub fn is_discovering(&self) -> bool {
+        matches!(self.phase, DynamicBuildPhase::Discover { .. })
+    }
+
     pub fn source_layer(&self) -> Result<TileLayer<'a>, Error> {
         source_layer(self.tile_layers, &self.layers[0].style.source_layer)
     }
@@ -785,12 +807,52 @@ impl<'a> DynamicBuildCx<'a> {
         self.selected_features
     }
 
+    /// Records a computed layout resource dependency during discovery.
+    /// Returns `false` if called outside discovery.
+    pub fn request_layout_resource(&mut self, kind: u32, url: &str) -> bool {
+        let DynamicBuildPhase::Discover { dependencies } = &mut self.phase else {
+            return false;
+        };
+        if !url.is_empty()
+            && let Some(leader) = self.layers.first()
+        {
+            let key = LayoutResourceKey {
+                layer_type: leader.style.dynamic_type().info().name.to_owned(),
+                kind,
+                url: url.to_owned(),
+            };
+            *dependencies.entry(key).or_insert(false) |= true;
+        }
+        true
+    }
+
+    /// Returns the resolved compact layout resource for `(kind, url)` during
+    /// bucket building; `None` if it was not requested, failed, or called
+    /// during discovery.
+    #[must_use]
+    pub fn layer_resource(&self, kind: u32, url: &str) -> Option<&'a Arc<LayoutResource>> {
+        let DynamicBuildPhase::Build { layer_resources, .. } = &self.phase else {
+            return None;
+        };
+        let layer_type = self.layers.first()?.style.dynamic_type().info().name;
+        let key = LayoutResourceKey { layer_type: layer_type.to_owned(), kind, url: url.to_owned() };
+        (*layer_resources)?.get(&key)?.as_ref()
+    }
+
     /// Populates all layers' dynamic paint binders for `feature` (at
-    /// `feature_index`) up to `vertex_count`.
-    pub fn populate_binders(&mut self, feature_index: usize, feature: &dyn GeometryTileFeature, vertex_count: usize) {
+    /// `feature_index`) up to `vertex_count`. Returns `false` during discovery.
+    pub fn populate_binders(
+        &mut self,
+        feature_index: usize,
+        feature: &dyn GeometryTileFeature,
+        vertex_count: usize,
+    ) -> bool {
         static NO_SECTION: Value = Value::Null;
+        let DynamicBuildPhase::Build { binders, .. } = &mut self.phase else {
+            return false;
+        };
         let positions = ImagePositions::default();
-        self.binders.populate(
+        binders.populate(
             feature,
             vertex_count,
             feature_index,
@@ -800,25 +862,34 @@ impl<'a> DynamicBuildCx<'a> {
             &self.parameters.world,
             &NO_SECTION,
         );
+        true
     }
 
     /// Inserts `geometry` for `feature_index` into the tile's feature index.
-    pub fn index_feature(&mut self, feature_index: usize, geometry: &GeometryCollection) {
+    /// Returns `false` during discovery.
+    pub fn index_feature(&mut self, feature_index: usize, geometry: &GeometryCollection) -> bool {
+        let DynamicBuildPhase::Build { feature_index: index, .. } = &mut self.phase else {
+            return false;
+        };
         if let Some(leader) = self.layers.first() {
-            self.feature_index.insert(geometry, feature_index, &leader.style.source_layer, &leader.style.id);
+            index.insert(geometry, feature_index, &leader.style.source_layer, &leader.style.id);
         }
+        true
     }
 
     /// Takes the populated binders to attach to the returned [`DynamicBucket`].
     #[must_use]
     pub fn take_binders(&mut self) -> LayerBinders<DynamicPaintBinders> {
-        std::mem::take(&mut self.binders)
+        match &mut self.phase {
+            DynamicBuildPhase::Build { binders, .. } => std::mem::take(binders),
+            DynamicBuildPhase::Discover { .. } => LayerBinders::default(),
+        }
     }
 }
 
 /// Type-level hooks for a [`DynamicLayerType`], called on both the render
 /// thread (`create_instance`, `tile_fade`, `query_radius`) and tile workers
-/// (`build_bucket`).
+/// (`decode_resource`, `discover_resources`, `build_bucket`).
 pub trait DynamicLayerHandler: Send + Sync + 'static {
     fn create_instance(&self, values: &DynamicLayerValues) -> Box<dyn DynamicLayerInstance>;
 
@@ -839,6 +910,17 @@ pub trait DynamicLayerHandler: Send + Sync + 'static {
         _out: &mut ResourceDecodeBuilder,
     ) -> Result<(), Error> {
         Err(Error::failed("the layer type decodes no resources"))
+    }
+
+    /// Whether this layer type runs [`discover_resources`](Self::discover_resources)
+    /// during tile dependency discovery to request computed layout resources.
+    fn discovers_resources(&self) -> bool {
+        false
+    }
+
+    /// Discovers computed layout resources needed before [`build_bucket`](Self::build_bucket).
+    fn discover_resources(&self, _cx: &mut DynamicBuildCx<'_>) -> Result<(), Error> {
+        Ok(())
     }
 
     fn build_bucket(&self, _cx: &mut DynamicBuildCx<'_>) -> Result<Option<DynamicBucket>, Error> {
@@ -937,6 +1019,57 @@ impl DynamicLayerType {
     }
 }
 
+/// Records in `dependencies` the files that the layout resource properties
+/// of `leader`, a group's leader, name for its `selected` features.
+fn record_layout_resources(
+    leader: &DynamicEvaluatedLayer,
+    tile_layer: &TileLayer<'_>,
+    selected: &[usize],
+    parameters: &PropertyEvaluationParameters,
+    context: &EvaluationContext<'_>,
+    dependencies: &mut VecMap<LayoutResourceKey, bool>,
+) -> Result<(), Error> {
+    let style = &leader.style;
+    let layer_type = style.dynamic_type();
+    let type_name = layer_type.info().name;
+    let mut record = |kind: u32, url: String, from_tile_data: bool| {
+        if !url.is_empty() {
+            let key = LayoutResourceKey { layer_type: type_name.to_owned(), kind, url };
+            *dependencies.entry(key).or_insert(false) |= from_tile_data;
+        }
+    };
+    let mut per_feature = Vec::new();
+    for (slot, desc) in layer_type.layout_properties().iter().enumerate() {
+        let Some(spec) = desc.resource else { continue };
+        if !spec.usage.lays_out() {
+            continue;
+        }
+        let Some(prop) = style.layout.get(slot) else { continue };
+        let DynamicPropertyValue::String(value) = prop else { continue };
+        let DynamicDefault::String(default) = desc.default else { continue };
+        let evaluated = Evaluated::plain(value, parameters, default.to_owned());
+        let from_tile_data = prop.url_from_tile_data();
+        if let Some(url) = evaluated.constant() {
+            record(spec.kind, url, from_tile_data);
+        } else if value.as_expression().is_some_and(|expr| expr.is_feature_constant()) {
+            record(spec.kind, evaluated.evaluate(context), from_tile_data);
+        } else {
+            per_feature.push((spec.kind, evaluated, from_tile_data));
+        }
+    }
+    if per_feature.is_empty() {
+        return Ok(());
+    }
+    for &index in selected {
+        let feature = tile_layer.feature(index)?;
+        let feature_cx = EvaluationContext { feature: Some(&feature), ..*context };
+        for (kind, evaluated, from_tile_data) in &per_feature {
+            record(*kind, evaluated.evaluate(&feature_cx), *from_tile_data);
+        }
+    }
+    Ok(())
+}
+
 struct DynamicLayout {
     layer_type: &'static DynamicLayerType,
     layers: SmallVec<[Arc<DynamicEvaluatedLayer>; 4]>,
@@ -945,12 +1078,12 @@ struct DynamicLayout {
 
 impl ErasedLayout for DynamicLayout {
     fn needs_resources(&self) -> bool {
-        false
+        self.layer_type.config.style.lays_out_resources() || self.layer_type.handler.discovers_resources()
     }
 
     fn build(
         self: Box<Self>,
-        _resolved: Option<&Resolved>,
+        resolved: Option<&Resolved>,
         tile_layers: &TileLayers<'_>,
         built: &mut Built,
         parameters: &BucketParameters,
@@ -973,8 +1106,11 @@ impl ErasedLayout for DynamicLayout {
             first_load,
             tile_layers,
             selected_features: &selected_features,
-            feature_index: &mut built.feature_index,
-            binders: LayerBinders::from_layers(layer_binders),
+            phase: DynamicBuildPhase::Build {
+                feature_index: &mut built.feature_index,
+                binders: LayerBinders::from_layers(layer_binders),
+                layer_resources: resolved.map(|r| &r.layer_resources),
+            },
         };
         let Some(bucket) = layer_type.handler.build_bucket(&mut cx)? else {
             return Ok(());
@@ -1093,7 +1229,7 @@ impl ErasedLayerType for DynamicLayerType {
     }
 
     fn needs_resources(&self, _group: &[Arc<dyn ErasedEvaluatedLayer>]) -> bool {
-        false
+        self.config.style.lays_out_resources() || self.handler.discovers_resources()
     }
 
     fn create_layout(
@@ -1149,6 +1285,30 @@ impl ErasedLayerType for DynamicLayerType {
             if selects {
                 selected_features.push(i);
             }
+        }
+        if self.config.style.lays_out_resources() {
+            let mut eval_params = PropertyEvaluationParameters::new(zoom);
+            eval_params.global_state = bp.global_state.clone();
+            eval_params.canonical = Some(bp.tile_id.canonical);
+            record_layout_resources(
+                leader,
+                &tile_layer,
+                &selected_features,
+                &eval_params,
+                &filter_context,
+                parameters.layer_resource_dependencies,
+            )?;
+        }
+        if self.handler.discovers_resources() {
+            let mut discover_cx = DynamicBuildCx {
+                layers: &layers,
+                parameters: bp,
+                first_load: false,
+                tile_layers: parameters.tile_layers,
+                selected_features: &selected_features,
+                phase: DynamicBuildPhase::Discover { dependencies: parameters.layer_resource_dependencies },
+            };
+            self.handler.discover_resources(&mut discover_cx)?;
         }
         Ok(Some(Box::new(DynamicLayout { layer_type, layers, selected_features })))
     }
@@ -1623,7 +1783,7 @@ mod tests {
     use mln_style::expression::Functions;
     use mln_style::feature::{Identifier, PropertyMap, Value as FeatureValue};
     use mln_style::geometry::FeatureType;
-    use mln_style::layer::dynamic::{DynamicDefault, DynamicLayerDesc, DynamicPropertyDesc};
+    use mln_style::layer::dynamic::{DynamicLayerDesc, DynamicPropertyDesc};
     use mln_style::layer::{LayerTypeInfo, PropertyScope};
     use mln_style::registry::StyleRegistry;
 
@@ -1872,8 +2032,11 @@ mod tests {
             first_load: true,
             tile_layers: &TileLayers::new(&tile_data),
             selected_features: &[],
-            feature_index: &mut feature_index,
-            binders: LayerBinders::default(),
+            phase: DynamicBuildPhase::Build {
+                feature_index: &mut feature_index,
+                binders: LayerBinders::default(),
+                layer_resources: None,
+            },
         };
 
         assert_eq!(cx.zoom(), 5.0);

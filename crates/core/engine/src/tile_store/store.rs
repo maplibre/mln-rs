@@ -17,6 +17,7 @@ use mln_style::layer::SourceKind;
 use mln_style::sort;
 use mln_style::tileset::RasterEncoding;
 
+use crate::Registry;
 use crate::draw::context::Context;
 use crate::draw::dynamic_texture_atlas::DynamicTextureAtlas;
 use crate::draw::identity::SimpleIdentity;
@@ -68,6 +69,8 @@ pub(crate) struct StoreContext {
     pub(crate) images: ImageStore,
     pub(crate) atlas: DynamicTextureAtlas,
     pub(crate) layer_resources: LayerResourceStore,
+    /// The layer types that layout resource names resolve against.
+    registry: Arc<Registry>,
     /// The renderer's workers, which free what tiles let go of.
     pub(crate) pool: TaskGroup,
     /// Where glyphs and layer resources load from.
@@ -116,7 +119,7 @@ impl StoreContext {
     /// know them missing: packed into the atlas.
     pub(crate) fn resolve(&mut self, waiting: &mut Waiting) -> Option<Resume> {
         let Waiting { lane, needs, wait, images: seen } = waiting;
-        let revisions = (self.glyphs.revision(), self.images.revision());
+        let revisions = (self.glyphs.revision(), self.images.revision(), self.layer_resources.revision());
         if wait.revisions == Some(revisions) {
             return None;
         }
@@ -124,8 +127,12 @@ impl StoreContext {
         self.collect_resource_events();
         let images = self.images.resolve(&needs.images, &mut wait.images);
         self.collect_resource_events();
-        let (Some(glyphs), Some(images)) = (glyphs, images) else {
-            wait.revisions = Some((self.glyphs.revision(), self.images.revision()));
+        let cx = LoadCx { file_source: self.file_source.as_ref(), inbox: &self.inbox };
+        let layer_resources =
+            self.layer_resources.resolve(&needs.layer_resources, &mut wait.layer_resources, &self.registry, &cx);
+        self.collect_resource_events();
+        let (Some(glyphs), Some(images), Some(layer_resources)) = (glyphs, images, layer_resources) else {
+            wait.revisions = Some((self.glyphs.revision(), self.images.revision(), self.layer_resources.revision()));
             return None;
         };
 
@@ -148,9 +155,15 @@ impl StoreContext {
             icons: image_page.icons,
             patterns: image_page.patterns,
             missing_images,
+            layer_resources: layer_resources.resources,
         };
-        let answer =
-            Answer { resolved: Arc::new(resolved), atlases: Some(Rc::new(atlases)), failed_glyphs: glyphs.failed };
+        let answer = Answer {
+            resolved: Arc::new(resolved),
+            atlases: Some(Rc::new(atlases)),
+            failed_glyphs: glyphs.failed,
+            failed_layer_resources: layer_resources.failed,
+            held_layer_resources: layer_resources.held,
+        };
         Some(Resume { lane: Some(*lane), known: std::mem::take(needs), answer, images: Arc::clone(seen) })
     }
 }
@@ -247,6 +260,7 @@ impl TileStore {
         workers: Box<dyn TileWorkers>,
         glyphs: GlyphStore,
         images: ImageStore,
+        registry: Arc<Registry>,
         pool: TaskGroup,
         wake: Waker,
     ) -> Self {
@@ -258,6 +272,7 @@ impl TileStore {
             images,
             atlas: DynamicTextureAtlas::new(),
             layer_resources: LayerResourceStore::default(),
+            registry,
             pool,
             file_source: None,
             events: Vec::new(),
@@ -378,6 +393,7 @@ impl TileStore {
         }
         self.ctx.layer_resources.sweep();
         self.glyphs_recovered();
+        self.layer_resources_recovered();
     }
 
     /// Lays out again the tiles that lacked glyphs of a range that has
@@ -390,6 +406,20 @@ impl TileStore {
         for key in &self.order {
             if let Some(source) = self.sources.get_mut(key) {
                 source.update_each(&mut self.ctx, |_| true, |tile| tile.glyphs_recovered(&recovered));
+            }
+        }
+    }
+
+    /// Lays out again the tiles that laid out without a file that has loaded
+    /// since it failed.
+    fn layer_resources_recovered(&mut self) {
+        let recovered = self.ctx.layer_resources.take_recovered();
+        if recovered.is_empty() {
+            return;
+        }
+        for key in &self.order {
+            if let Some(source) = self.sources.get_mut(key) {
+                source.update_each(&mut self.ctx, |_| true, |tile| tile.layer_resources_recovered(&recovered));
             }
         }
     }
@@ -505,7 +535,7 @@ impl TileStore {
         }
     }
 
-    /// Retries the failed glyph ranges and tile loads.
+    /// Retries the failed glyph ranges, layer resources, and tile loads.
     pub(crate) fn retry_failed(&mut self) {
         for key in &self.order {
             if let Some(source) = self.sources.get_mut(key) {
@@ -515,6 +545,7 @@ impl TileStore {
                     |_| true,
                     |tile| {
                         tile.retry_failed_glyphs();
+                        tile.retry_failed_layer_resources();
                     },
                 );
                 source.update_each(

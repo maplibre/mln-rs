@@ -74,7 +74,11 @@ impl ResourceUse {
     /// [`TileBuildCx::eval_draw_resource`] adds it to the tile, and
     /// [`Tile::resource`] / [`TileCx::resource`] reads it once it has loaded.
     pub const DRAW: Self = Self(1 << 0);
-    pub const ALL: Self = Self(Self::DRAW.0);
+    /// The tile's layout reads the file, so the tile waits for it before
+    /// running [`LayerPlugin::build_tile_geometry`].
+    /// [`TileBuildCx::eval_layout_resource`] reads its compact layout bytes.
+    pub const LAYOUT: Self = Self(1 << 1);
+    pub const ALL: Self = Self(Self::DRAW.0 | Self::LAYOUT.0);
 
     #[must_use]
     pub const fn from_bits(bits: u32) -> Option<Self> {
@@ -104,6 +108,11 @@ impl ResourceUse {
     #[must_use]
     pub const fn draws(self) -> bool {
         self.contains(Self::DRAW)
+    }
+
+    #[must_use]
+    pub const fn lays_out(self) -> bool {
+        self.contains(Self::LAYOUT)
     }
 }
 
@@ -705,6 +714,15 @@ pub struct DecodedImage<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ResourceId(pub u64);
 
+/// Compact layout data produced by [`LayerPlugin::decode_resource`] via
+/// [`ResourceBuilder::set_layout`], borrowed on tile workers during
+/// [`LayerPlugin::build_tile_geometry`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayoutResource<'a> {
+    pub id: ResourceId,
+    pub bytes: &'a [u8],
+}
+
 /// A loaded, worker-decoded resource ([`LayerPlugin::decode_resource`]).
 #[derive(Debug)]
 pub struct LoadedResource {
@@ -1301,6 +1319,37 @@ impl<'a> TileBuildCx<'a> {
     /// are refused.
     pub fn request_draw_resource(&mut self, kind: u32, url: &str) -> Result<Option<u32>> {
         self.backend.request_draw_resource(kind, url)
+    }
+
+    /// Requests a computed layout resource `(kind, url)` during
+    /// [`LayerPlugin::discover_tile_resources`]. The tile waits for the file
+    /// to load and decode, then [`Self::get_layout_resource`] reads its
+    /// compact layout bytes during [`LayerPlugin::build_tile_geometry`].
+    ///
+    /// Returns [`Status::InvalidState`](crate::Status::InvalidState) if called
+    /// outside [`LayerPlugin::discover_tile_resources`].
+    pub fn request_layout_resource(&mut self, kind: u32, url: &str) -> Result<()> {
+        self.backend.request_layout_resource(kind, url)
+    }
+
+    /// Evaluates the layout resource property at `layout_slot`
+    /// ([`ResourceUse::LAYOUT`]) and returns its resolved compact layout bytes,
+    /// or `None` for an empty URL or a file that failed to load or decode.
+    pub fn eval_layout_resource(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> Result<Option<LayoutResource<'_>>> {
+        self.backend.eval_layout_resource(layer_index, layout_slot, for_current_feature)
+    }
+
+    /// Reads the resolved compact layout bytes for `(kind, url)` discovered
+    /// via a layout resource property or [`Self::request_layout_resource`], or
+    /// `None` if not requested or if the file failed.
+    #[must_use]
+    pub fn get_layout_resource(&self, kind: u32, url: &str) -> Option<LayoutResource<'_>> {
+        self.backend.get_layout_resource(kind, url)
     }
 
     pub fn eval_layout_enum(&self, layer_index: usize, layout_slot: u32, for_current_feature: bool) -> Result<u32> {
@@ -1904,6 +1953,20 @@ pub trait LayerPlugin: Send + Sync + 'static {
     /// Optional tile fade-in duration in nanoseconds.
     fn tile_fade_ns(&self, _evaluated: EvaluatedLayer<'_>) -> u64 {
         0
+    }
+
+    /// Returns `true` if this plugin implements [`Self::discover_tile_resources`]
+    /// to request computed layout resource URLs before [`Self::build_tile_geometry`].
+    fn discovers_tile_resources(&self) -> bool {
+        false
+    }
+
+    /// Optional tile-worker discovery hook called before
+    /// [`Self::build_tile_geometry`] when [`Self::discovers_tile_resources`]
+    /// returns `true`. Call [`TileBuildCx::request_layout_resource`] for each
+    /// computed `(kind, url)` needed by layout.
+    fn discover_tile_resources(&self, _cx: &mut TileBuildCx<'_>) -> Result<()> {
+        Ok(())
     }
 
     /// Optional tile-worker geometry layout hook (required for `LayerInput::GeometryTiles` layers).

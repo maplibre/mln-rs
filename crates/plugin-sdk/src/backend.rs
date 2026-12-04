@@ -12,8 +12,8 @@ use std::sync::Arc;
 use crate::error::Result;
 use crate::layer::{
     AfterGpu, Composite, DecodedImage, DrawGroup, EvaluatedLayer, Frame, GroundHeights, HitInfo, ImageAlpha,
-    IndexBuffer, LoadedFeatureInfo, LoadedResource, Mesh, MeshDesc, PaintAttributes, RasterTileInfo, ResourceId,
-    Resources, Target, Texture, Tile, TileGeometry, VertexBinding, VertexBuffer, View, WeakResource,
+    IndexBuffer, LayoutResource, LoadedFeatureInfo, LoadedResource, Mesh, MeshDesc, PaintAttributes, RasterTileInfo,
+    ResourceId, Resources, Target, Texture, Tile, TileGeometry, VertexBinding, VertexBuffer, View, WeakResource,
 };
 use crate::program::{Program, ProgramDesc};
 use crate::source::TileResponse;
@@ -248,6 +248,14 @@ pub trait TileBuildCxBackend {
         for_current_feature: bool,
     ) -> Result<Option<u32>>;
     fn request_draw_resource(&mut self, kind: u32, url: &str) -> Result<Option<u32>>;
+    fn request_layout_resource(&mut self, kind: u32, url: &str) -> Result<()>;
+    fn eval_layout_resource(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> Result<Option<LayoutResource<'_>>>;
+    fn get_layout_resource(&self, kind: u32, url: &str) -> Option<LayoutResource<'_>>;
     fn feature_count(&self) -> usize;
     fn load_feature(&mut self, selected_index: usize) -> Result<LoadedFeatureInfo>;
     fn feature_ring(&self, ring_index: usize) -> Option<Cow<'_, [PointI16]>>;

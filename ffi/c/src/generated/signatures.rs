@@ -1228,6 +1228,13 @@ const _: unsafe extern "C" fn(
     *mut mln_lat_lng,
 ) -> mln_status = crate::plugin_layer::context::mln_plugin_tile_build_cx_eval_layout_lat_lng;
 const _: unsafe extern "C" fn(
+    *mut mln_plugin_tile_build_cx,
+    usize,
+    u32,
+    bool,
+    *mut mln_plugin_layout_resource,
+) -> mln_status = crate::plugin_layer::context::mln_plugin_tile_build_cx_eval_layout_resource;
+const _: unsafe extern "C" fn(
     *const mln_plugin_tile_build_cx,
     usize,
     u32,
@@ -1256,6 +1263,12 @@ const _: unsafe extern "C" fn(
     *mut usize,
 ) -> mln_status = crate::plugin_layer::context::mln_plugin_tile_build_cx_feature_ring;
 const _: unsafe extern "C" fn(*const mln_plugin_tile_build_cx) -> bool = crate::plugin_layer::context::mln_plugin_tile_build_cx_first_load;
+const _: unsafe extern "C" fn(
+    *const mln_plugin_tile_build_cx,
+    u32,
+    mln_buffer_view,
+    *mut mln_plugin_layout_resource,
+) -> mln_status = crate::plugin_layer::context::mln_plugin_tile_build_cx_get_layout_resource;
 const _: unsafe extern "C" fn(*mut mln_plugin_tile_build_cx) -> mln_status = crate::plugin_layer::context::mln_plugin_tile_build_cx_index_current_feature;
 const _: unsafe extern "C" fn(
     *const mln_plugin_tile_build_cx,
@@ -1279,6 +1292,11 @@ const _: unsafe extern "C" fn(
     *mut bool,
     *mut u32,
 ) -> mln_status = crate::plugin_layer::context::mln_plugin_tile_build_cx_request_draw_resource;
+const _: unsafe extern "C" fn(
+    *mut mln_plugin_tile_build_cx,
+    u32,
+    mln_buffer_view,
+) -> mln_status = crate::plugin_layer::context::mln_plugin_tile_build_cx_request_layout_resource;
 const _: unsafe extern "C" fn(
     *const mln_plugin_tile_build_cx,
     *mut mln_tile_id,

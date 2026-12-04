@@ -675,6 +675,12 @@ typedef enum MLN_BINDING(
    * mln_plugin_tile_get_resource() reads it once it has loaded.
    */
   MLN_PLUGIN_RESOURCE_USE_DRAW = 1U << 0U,
+  /**
+   * The tile's layout reads the file, so the tile waits for it before running
+   * build_tile_geometry(). mln_plugin_tile_build_cx_eval_layout_resource()
+   * reads its compact layout bytes.
+   */
+  MLN_PLUGIN_RESOURCE_USE_LAYOUT = 1U << 1U,
 } mln_plugin_resource_use_flag;
 
 /** A set of mln_plugin_resource_use_flag bits. */
@@ -1304,6 +1310,23 @@ typedef mln_status (*mln_plugin_layer_decode_resource_fn)(
   mln_plugin_resource_builder* out
 );
 
+/**
+ * Optional tile-worker discovery hook called before build_tile_geometry() to
+ * request computed layout resources via
+ * mln_plugin_tile_build_cx_request_layout_resource().
+ *
+ * Threads:
+ * Runs on a library worker thread, concurrently with the layer type's other
+ * callbacks.
+ *
+ * Lifetimes:
+ * `cx` stays valid until the callback returns.
+ */
+MLN_BINDING("native_only=true;synchronous=true")
+typedef mln_status (*mln_plugin_layer_discover_tile_resources_fn)(
+  void* type_user_data, mln_plugin_tile_build_cx* cx
+);
+
 /** Callback table for a plugin layer type. */
 typedef struct mln_plugin_layer_vtable {
   uint32_t size;
@@ -1325,6 +1348,9 @@ typedef struct mln_plugin_layer_vtable {
   mln_plugin_layer_lend_fn lend MLN_BINDING("nullable=true");
   /** Required when the layer type declares a resource property. */
   mln_plugin_layer_decode_resource_fn decode_resource
+    MLN_BINDING("nullable=true");
+  /** Optional discovery hook for computed layout resources. */
+  mln_plugin_layer_discover_tile_resources_fn discover_tile_resources
     MLN_BINDING("nullable=true");
 } mln_plugin_layer_vtable MLN_BINDING("native_only=true");
 
@@ -2176,6 +2202,60 @@ MLN_API mln_status mln_plugin_tile_build_cx_request_draw_resource(
   mln_plugin_tile_build_cx* cx, uint32_t kind, mln_buffer_view url,
   bool* out_has_resource MLN_BINDING("direction=out"),
   uint32_t* out_index MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/** Compact layout data of a resolved layout resource, borrowed for the
+ * callback. */
+typedef struct mln_plugin_layout_resource {
+  uint32_t size;
+  /** Load id of the decoded resource. */
+  uint64_t id;
+  /** Layout bytes written by mln_plugin_resource_builder_set_layout(). */
+  mln_buffer_view bytes;
+} mln_plugin_layout_resource MLN_BINDING("native_only=true");
+
+/**
+ * Requests a computed layout resource `(kind, url)` during
+ * discover_tile_resources(). The tile waits for the file to load and decode
+ * before build_tile_geometry() runs.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_STATE if called outside discover_tile_resources().
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_tile_build_cx_request_layout_resource(
+  mln_plugin_tile_build_cx* cx, uint32_t kind, mln_buffer_view url
+) MLN_NOEXCEPT;
+
+/**
+ * Evaluates layout resource property `layout_slot` of layer `layer_index`
+ * (MLN_PLUGIN_RESOURCE_USE_LAYOUT) and reads its resolved layout bytes into
+ * `out_resource`.
+ *
+ * Returns:
+ * - MLN_STATUS_NOT_FOUND for an empty URL or a file that failed to load or
+ *   decode.
+ * - MLN_STATUS_INVALID_ARGUMENT if `layout_slot` isn't a layout resource
+ *   property.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_tile_build_cx_eval_layout_resource(
+  mln_plugin_tile_build_cx* cx, size_t layer_index, uint32_t layout_slot,
+  bool for_current_feature,
+  mln_plugin_layout_resource* out_resource MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/**
+ * Reads the resolved layout bytes for `(kind, url)` requested via a layout
+ * resource property or mln_plugin_tile_build_cx_request_layout_resource().
+ *
+ * Returns:
+ * - MLN_STATUS_NOT_FOUND if `(kind, url)` was not requested or failed.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_tile_build_cx_get_layout_resource(
+  const mln_plugin_tile_build_cx* cx, uint32_t kind, mln_buffer_view url,
+  mln_plugin_layout_resource* out_resource MLN_BINDING("direction=out")
 ) MLN_NOEXCEPT;
 
 /** Returns the number of filter-selected features in the source layer. */

@@ -142,8 +142,14 @@ impl RenderOrchestrator {
             threads => JOBS_PER_THREAD * threads,
         };
         let pool_workers = PoolWorkers::new(thread_pool.clone(), jobs);
-        let tile_store =
-            TileStore::new(Box::new(pool_workers), glyph_store, ImageStore::default(), thread_pool.clone(), waker);
+        let tile_store = TileStore::new(
+            Box::new(pool_workers),
+            glyph_store,
+            ImageStore::default(),
+            Arc::clone(&registry),
+            thread_pool.clone(),
+            waker,
+        );
         let placements = Placements::new(&registry);
         RenderOrchestrator {
             registry,

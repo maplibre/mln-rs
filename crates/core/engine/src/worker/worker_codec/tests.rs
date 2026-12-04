@@ -160,6 +160,7 @@ fn answer(dependencies: &Dependencies) -> Resolved {
         icons: image_page.icons,
         patterns: image_page.patterns,
         missing_images,
+        ..Resolved::default()
     }
 }
 
@@ -609,8 +610,8 @@ fn styles_and_layers_are_defined_once() {
     let forget = forgotten(&map.encode_run(&job(&fill_only, data_input(&data), Resolved::default())).unwrap());
     let counts: Vec<usize> = forget.iter().map(Vec::len).collect();
     // Source styles, sets of images, layers, evaluated layers, expressions,
-    // ancestors.
-    assert_eq!(counts, [2, 1, 1, 2, 1, 0]);
+    // ancestors, layer resources.
+    assert_eq!(counts, [2, 1, 1, 2, 1, 0, 0]);
 }
 
 fn data_input(data: &DataInput) -> DataInput {
@@ -633,6 +634,7 @@ fn answers_cross_without_pixels() {
         },
         images: [("interstate_1".to_owned(), ImageType::Icon)].into_iter().collect(),
         unavailable_images: VecSet::new(),
+        layer_resources: mln_style::collections::VecMap::default(),
     };
     let style = style(&layers(&[LABELS]));
     let empty = map.encode_run(&job(&style, DataInput::Cached(key(1)), Resolved::default())).unwrap();
@@ -1001,4 +1003,120 @@ fn resource_decodes_cross() {
     assert_eq!(decoded.images.len(), 2);
     assert_eq!((decoded.images[0].width, decoded.images[0].height, decoded.images[0].premultiplied), (16, 16, true));
     assert_eq!((decoded.images[1].width, decoded.images[1].height, decoded.images[1].premultiplied), (16, 16, false));
+}
+
+/// Resolved `LayoutResource` data crosses the worker codec once per worker
+/// instance via `SharedLayoutResource` without calling `decode_resource` on
+/// the tile layout worker.
+#[test]
+fn layout_resources_cross_without_reparsing() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use mln_style::collections::VecMap;
+    use mln_style::error::Error;
+    use mln_style::layer::dynamic::{
+        DynamicDefault, DynamicLayerDesc, DynamicPropertyDesc, DynamicStyleLayerType, ResourceSpec, ResourceUse,
+    };
+    use mln_style::layer::{LayerTypeInfo, PropertyScope, SourceKind};
+
+    use crate::RegistryBuilder;
+    use crate::layer::dynamic::{
+        DynamicBucket, DynamicBuildCx, DynamicLayerConfig, DynamicLayerHandler, DynamicLayerInstance, DynamicLayerType,
+        DynamicLayerValues,
+    };
+    use crate::layer::layer_resource::{LayoutResource, LayoutResourceKey, ResourceDecodeBuilder, SubResourceBytes};
+
+    struct LayoutOnlyHandler {
+        decode_calls: Arc<AtomicUsize>,
+    }
+    struct EmptyInstance;
+    impl DynamicLayerInstance for EmptyInstance {}
+    impl DynamicLayerHandler for LayoutOnlyHandler {
+        fn create_instance(&self, _values: &DynamicLayerValues) -> Box<dyn DynamicLayerInstance> {
+            Box::new(EmptyInstance)
+        }
+
+        fn decode_resource(
+            &self,
+            _kind: u32,
+            _url: &str,
+            _bytes: &[u8],
+            _sub_resources: &[SubResourceBytes],
+            _out: &mut ResourceDecodeBuilder,
+        ) -> Result<(), Error> {
+            self.decode_calls.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+
+        fn build_bucket(&self, cx: &mut DynamicBuildCx<'_>) -> Result<Option<DynamicBucket>, Error> {
+            let layout = cx.layer_resource(5, "https://example.com/box.glb");
+            let mut bucket = DynamicBucket::default();
+            if let Some(res) = layout {
+                bucket.metadata = res.bytes.clone();
+            }
+            Ok(Some(bucket))
+        }
+    }
+
+    let decode_calls = Arc::new(AtomicUsize::new(0));
+    let style_type = DynamicStyleLayerType::leak(DynamicLayerDesc {
+        info: LayerTypeInfo { name: "test:wire-layout-resource", source: SourceKind::Geometry, from_json: true },
+        properties: vec![DynamicPropertyDesc {
+            name: "model",
+            scope: PropertyScope::Layout,
+            data_driven: true,
+            default: DynamicDefault::String("https://example.com/box.glb"),
+            attribute: None,
+            paint_lays_out: false,
+            resource: Some(ResourceSpec { usage: ResourceUse::LAYOUT, kind: 5 }),
+        }],
+    })
+    .unwrap();
+    let layer_type = DynamicLayerType::leak(
+        DynamicLayerConfig::new(style_type),
+        Arc::new(LayoutOnlyHandler { decode_calls: Arc::clone(&decode_calls) }),
+    );
+    let mut builder = RegistryBuilder::new();
+    builder.add_dynamic_layer_type(layer_type).unwrap();
+    let registry = builder.build();
+
+    let json = serde_json::json!({
+        "id": "models",
+        "type": "test:wire-layout-resource",
+        "source": "s",
+        "source-layer": "water"
+    });
+    let mut err = ConversionError::default();
+    let converted = convert_layer(registry.style(), &Convertible::from(&json), &mut err).unwrap();
+    let mut render_layer =
+        crate::layer::layer_type::ErasedLayerType::create_render_layer(layer_type, converted.style()).unwrap();
+    render_layer.evaluate(&PropertyEvaluationParameters::new(0.0));
+    let source_style = style(&[Arc::clone(&render_layer.base().evaluated_properties)]);
+    let data = tile_data();
+
+    let mut codec = ThroughCodec::of(&registry);
+    // Pass 1: discover layout resource dependency.
+    let JobResult::NeedsDeps(deps) = codec.run(&job(&source_style, full(&data), Resolved::default())) else {
+        panic!("expected NeedsDeps");
+    };
+    let expected_key = LayoutResourceKey {
+        layer_type: "test:wire-layout-resource".to_owned(),
+        kind: 5,
+        url: "https://example.com/box.glb".to_owned(),
+    };
+    assert_eq!(deps.layer_resources.get(&expected_key), Some(&false));
+
+    // Pass 2: deliver pre-decoded LayoutResource twice (reused via SharedLayoutResource).
+    let shared_layout = Arc::new(LayoutResource { id: 9, bytes: b"aabb-24-bytes".to_vec() });
+    let mut resolved_map = VecMap::new();
+    resolved_map.insert(expected_key, Some(Arc::clone(&shared_layout)));
+    let resolved = Resolved { layer_resources: resolved_map, ..Resolved::default() };
+
+    let JobResult::Laid(output) = codec.run(&job(&source_style, full(&data), resolved)) else {
+        panic!("expected Laid");
+    };
+    assert_eq!(decode_calls.load(Ordering::Relaxed), 0, "tile layout worker must not re-run decode_resource");
+    let laid = output.result.layer_render_data.laid(0).expect("laid bucket");
+    let bucket = laid.bucket.downcast_ref::<DynamicBucket>().expect("DynamicBucket");
+    assert_eq!(bucket.metadata, b"aabb-24-bytes");
 }

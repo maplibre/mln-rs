@@ -61,7 +61,12 @@ impl Manual {
 
     pub(super) fn reply(&self, Reply { id, result }: Reply) {
         let inbox = self.0.borrow().inbox.clone().expect("a job submitted");
-        inbox.send(TileEvent::Reply { lane: Lane(0), id, body: ReplyBody::Result(result), times: JobTimes::default() });
+        inbox.send(TileEvent::Reply {
+            lane: Lane(0),
+            id,
+            body: ReplyBody::Result(Box::new(result)),
+            times: JobTimes::default(),
+        });
     }
 
     /// Runs the oldest job in flight; returns its id.
@@ -583,7 +588,10 @@ fn a_panicking_native_job_fails() {
     workers.submit(Lane(0), Run { id, job: Job::Layout(job), superseded: Arc::default() }, inbox.sender());
     woken.recv().unwrap();
     let event = inbox.next().expect("a reply");
-    let TileEvent::Reply { id: replied, body: ReplyBody::Result(JobResult::Failed(error)), .. } = event else {
+    let TileEvent::Reply { id: replied, body: ReplyBody::Result(result), .. } = event else {
+        panic!("expected a failure");
+    };
+    let JobResult::Failed(error) = *result else {
         panic!("expected a failure");
     };
     assert_eq!(replied, id);

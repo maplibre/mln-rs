@@ -80,6 +80,7 @@ impl DynamicLayerHandler for TextLayer {
             out.add_encoded_image(&self.png_bytes, alpha == "premul");
             return Ok(());
         }
+        out.set_layout(format!("layout:{kind}:{text}").as_bytes());
         out.set_metadata(format!("{kind}:{text}").as_bytes());
         out.add_buffer(bytes);
         Ok(())
@@ -407,4 +408,70 @@ fn lane_lost_requeues_in_flight_resource_decode() {
     fixture.settle();
     assert_eq!(metadata_text(&held, 0).as_deref(), Some("0:mesh"));
     assert!(!handler.decoded.lock().is_empty());
+}
+
+#[test]
+fn resolve_delivers_layout_bytes_and_reports_recovery_after_failure() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use mln_style::collections::VecMap;
+
+    use super::LayerResourceWait;
+    use crate::RegistryBuilder;
+    use crate::layer::layer_resource::LayoutResourceKey;
+
+    let (layer_type, _) = layer_type("test:layout-resolve");
+    let mut builder = RegistryBuilder::new();
+    builder.add_dynamic_layer_type(layer_type).unwrap();
+    let registry = builder.build();
+
+    let fail_first = Arc::new(AtomicBool::new(true));
+    let fail_flag = Arc::clone(&fail_first);
+    let mut fixture =
+        Fixture::new(move |_| if fail_flag.load(Ordering::Relaxed) { Err(Reason::Connection) } else { Ok("bbox") });
+
+    let key = LayoutResourceKey {
+        layer_type: "test:layout-resolve".to_owned(),
+        kind: 0,
+        url: "https://example.com/a.glb".to_owned(),
+    };
+    let wants = VecMap::from([(key.clone(), false)]);
+    let file_source: Arc<dyn FileSource> = Arc::<StubFileSource>::clone(&fixture.file_source);
+    let inbox = fixture.inbox.sender().clone();
+
+    // First wait fails with a retryable Connection error.
+    let mut wait = LayerResourceWait::default();
+    assert!(
+        fixture
+            .store
+            .resolve(&wants, &mut wait, &registry, &LoadCx { file_source: Some(&file_source), inbox: &inbox })
+            .is_none()
+    );
+    fixture.settle();
+    let failed = fixture
+        .store
+        .resolve(&wants, &mut wait, &registry, &LoadCx { file_source: Some(&file_source), inbox: &inbox })
+        .expect("settled after failure");
+    assert!(failed.failed.contains(&key));
+    assert!(failed.resources.get(&key).unwrap().is_none());
+
+    // Now the server recovers; a new wait retries and marks `key` recovered.
+    fail_first.store(false, Ordering::Relaxed);
+    let mut wait2 = LayerResourceWait::default();
+    assert!(
+        fixture
+            .store
+            .resolve(&wants, &mut wait2, &registry, &LoadCx { file_source: Some(&file_source), inbox: &inbox })
+            .is_none()
+    );
+    fixture.settle();
+    let recovered = fixture.store.take_recovered();
+    assert!(recovered.contains(&key), "previously failed layout resource reported as recovered");
+    let ok = fixture
+        .store
+        .resolve(&wants, &mut wait2, &registry, &LoadCx { file_source: Some(&file_source), inbox: &inbox })
+        .expect("resolved after recovery");
+    assert!(ok.failed.is_empty());
+    let layout = ok.resources.get(&key).unwrap().as_ref().expect("layout resource");
+    assert_eq!(layout.bytes, b"layout:0:bbox");
 }
