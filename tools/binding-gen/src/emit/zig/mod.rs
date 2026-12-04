@@ -1,0 +1,1351 @@
+//! The Zig emitter: from the model alone, the Zig binding's generated
+//! source, `maplibre_native.zig`, and its public API dump, `api.txt`.
+//!
+//! The binding calls the C API directly: `@import("c")` is the headers
+//! that translate-c reads, and `@import("support")` is bindings/zig's
+//! handwritten runtime of errors, diagnostics, delivery queues, completions
+//! and callbacks' user data. Every C name comes from the model's C
+//! projection, and every C form from the C emitter's lowering
+//! (`super::c::lower`), so that the binding calls each function as the
+//! headers declare it. A function or type that the C emitter gives no form
+//! yet is left out, and `api.txt` lists it with the reason.
+//!
+//! | Model | Zig |
+//! |---|---|
+//! | enum | `enum(u32)` of the C constants, open to values it doesn't name |
+//! | flags | `packed struct(u32)` of a bool per bit, and its named sets |
+//! | record, options | `struct`, with `toC` and, where decoded, `fromC` |
+//! | options field | `?T = null`, which sets its bit |
+//! | union | `union(Kind)` over the C kinds |
+//! | newtype | `enum(T) { _ }` |
+//! | object | `struct { handle }`, with `deinit` or `release` and `dispose` |
+//! | callback | a context, a function per call and a `deinit` |
+//! | registration | `struct` of the callback, its queue and its settings |
+//! | text, JSON, bytes | `[]const u8` |
+//! | list | `[]const T` |
+//! | returned text | `[]u8` that the caller frees |
+//! | completion | a `Completion` parameter |
+//! | constant | `pub const` |
+
+mod docs;
+mod names;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use mln_ffi_model::index::Index as Model;
+use mln_ffi_model::schema::{
+    Api, Constant, Doc, ErrorDoc, ErrorKind, Execution, Field, Function, IdWidth, Param, Pass, Phases, Prim, Role,
+    TypeDef, TypeKind, TypeRef, Variant,
+};
+
+use self::docs::Extra;
+use super::c::lower::{self, CType, ModuleFunction, Place};
+use crate::Output;
+
+/// The committed public API dump, relative to the repository.
+pub const API_DUMP: &str = "bindings/zig/api.txt";
+
+/// The generated source, relative to the directory it's emitted to.
+pub const SOURCE: &str = "maplibre_native.zig";
+
+/// The names that the generated source declares at its top level, besides
+/// the model's types, constants and modules.
+const TOP_LEVEL: &[&str] = &[
+    "std",
+    "Allocator",
+    "c",
+    "support",
+    "Error",
+    "Diagnostic",
+    "DeliveryQueue",
+    "Wake",
+    "Completion",
+    "WebObject",
+    "checkVersion",
+];
+
+/// The parameters and locals that generated functions declare beside the
+/// model's parameters.
+const LOCALS: &[&str] = &[
+    "self",
+    "allocator",
+    "arena",
+    "arena_state",
+    "completion",
+    "diagnostic",
+    "out",
+    "raw",
+    "value",
+    "item",
+    "ptr",
+    "function",
+    "user_data",
+    "context",
+    "payload",
+];
+
+/// The generated source, `maplibre_native.zig`, and its public API dump,
+/// `api.txt`.
+///
+/// # Errors
+///
+/// When the model holds a name that Zig can't declare where it must, such
+/// as a parameter named like a module.
+pub fn emit(api: &Api) -> Result<Vec<Output>, String> {
+    let (source, dump) = render(api)?;
+    Ok(vec![
+        Output { path: PathBuf::from(SOURCE), contents: source },
+        Output { path: PathBuf::from("api.txt"), contents: dump },
+    ])
+}
+
+/// The committed public API dump, bindings/zig/api.txt.
+///
+/// # Errors
+///
+/// As [`emit`].
+pub fn api_dump(api: &Api) -> Result<Output, String> {
+    let (_, dump) = render(api)?;
+    Ok(Output { path: PathBuf::from(API_DUMP), contents: dump })
+}
+
+fn render(api: &Api) -> Result<(String, String), String> {
+    let model = Model::new(api);
+    let mut emitter = Emitter::new(&model);
+    emitter.plan()?;
+    emitter.file()
+}
+
+/// A declaration of the generated source, and its lines in the API dump.
+#[derive(Default)]
+struct Item {
+    source: String,
+    dump: Vec<String>,
+}
+
+struct Emitter<'m, 'a> {
+    model: &'m Model<'a>,
+    /// The types that the binding leaves out, with why.
+    skipped_types: BTreeMap<String, String>,
+    /// The functions that the binding leaves out, by id, with why.
+    skipped_functions: BTreeMap<String, String>,
+    /// The records and unions that the binding decodes from C, because
+    /// functions return them or callbacks receive them.
+    decoded: BTreeSet<String>,
+}
+
+impl<'m, 'a> Emitter<'m, 'a> {
+    fn new(model: &'m Model<'a>) -> Self {
+        Self { model, skipped_types: BTreeMap::new(), skipped_functions: BTreeMap::new(), decoded: BTreeSet::new() }
+    }
+
+    fn api(&self) -> &'a Api {
+        self.model.api
+    }
+
+    /// Finds what the binding decodes and what it leaves out: a type whose
+    /// form fails, or that names a type left out, and a function whose C
+    /// form fails or whose Zig form does.
+    fn plan(&mut self) -> Result<(), String> {
+        self.check_names()?;
+        for function in &self.api().functions {
+            if let Some(result) = &function.result {
+                self.decode(result);
+            }
+        }
+        for def in &self.api().types {
+            if let TypeKind::Callback { params, .. } = &def.kind {
+                for param in params {
+                    self.decode(&param.ty);
+                }
+            }
+        }
+        loop {
+            let mut changed = false;
+            for def in &self.api().types {
+                if self.skipped_types.contains_key(&def.id) {
+                    continue;
+                }
+                if let Err(error) = self.ty(def) {
+                    self.skipped_types.insert(def.id.clone(), error);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for function in &self.api().functions {
+            if let Err(error) = self.function(function, 0) {
+                self.skipped_functions.insert(function.id.clone(), error);
+            }
+        }
+        Ok(())
+    }
+
+    /// Notes the records and unions that a value of `ty` decodes.
+    fn decode(&mut self, ty: &TypeRef) {
+        match ty {
+            TypeRef::List(inner) | TypeRef::Optional(inner) | TypeRef::Completion(Some(inner)) => self.decode(inner),
+            TypeRef::Ref(id) => {
+                let Ok(def) = self.model.ty(id) else { return };
+                if !self.decoded.insert(id.clone()) {
+                    return;
+                }
+                match &def.kind {
+                    TypeKind::Record { fields, .. } => {
+                        for field in fields {
+                            self.decode(&field.ty);
+                        }
+                    }
+                    TypeKind::Union { variants, .. } => {
+                        for variant in variants {
+                            self.decode(&variant.payload);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Fails when a module, a function's parameter or a callback's takes a
+    /// name that the generated source declares itself.
+    fn check_names(&self) -> Result<(), String> {
+        let modules: BTreeSet<&str> = self.api().modules.iter().map(|module| module.name.as_str()).collect();
+        for module in &modules {
+            if TOP_LEVEL.contains(module) {
+                return Err(format!("the Zig binding declares `{module}` itself, so no module can take its name"));
+            }
+        }
+        let check = |owner: &str, name: &str| {
+            if TOP_LEVEL.contains(&name) || LOCALS.contains(&name) || modules.contains(name) {
+                Err(format!("`{owner}`: the Zig binding declares `{name}` itself, so no parameter can take its name"))
+            } else {
+                Ok(())
+            }
+        };
+        for function in &self.api().functions {
+            for param in &function.params {
+                check(&function.id, &param.name)?;
+            }
+        }
+        for def in &self.api().types {
+            if let TypeKind::Callback { params, .. } = &def.kind {
+                for param in params {
+                    check(&def.id, &param.name)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The whole source and the API dump.
+    fn file(&self) -> Result<(String, String), String> {
+        let mut source = String::from(HEADER);
+        let mut dump = String::from(DUMP_HEADER);
+        let mut push = |item: Item| {
+            source.push('\n');
+            source.push_str(&item.source);
+            for line in item.dump {
+                dump.push_str(&line);
+                dump.push('\n');
+            }
+        };
+        push(Self::error_check());
+        for module in &self.api().modules {
+            for constant in self.api().constants.iter().filter(|constant| constant.module == module.name) {
+                push(self.constant(constant));
+            }
+            for def in self.api().types.iter().filter(|def| def.module == module.name) {
+                if !self.skipped_types.contains_key(&def.id) {
+                    push(self.ty(def)?);
+                }
+            }
+            let functions: Vec<&Function> = self
+                .api()
+                .functions
+                .iter()
+                .filter(|function| function.module == module.name && function.owner.is_none())
+                .filter(|function| !self.skipped_functions.contains_key(&function.id))
+                .collect();
+            if !functions.is_empty() {
+                push(self.namespace(&module.name, &module.doc, &functions)?);
+            }
+        }
+        let skipped: Vec<(&String, &String)> = self.skipped_types.iter().chain(self.skipped_functions.iter()).collect();
+        if !skipped.is_empty() {
+            dump.push_str("\n// Left out: the model's items that this binding has no form for yet, and why.\n");
+            for (id, reason) in skipped {
+                let _ = writeln!(dump, "// {id}: {reason}");
+            }
+        }
+        Ok((source, dump))
+    }
+
+    /// A check that `Error` has an error of each kind that docs name.
+    fn error_check() -> Item {
+        let errors: Vec<String> =
+            ErrorKind::ALL.iter().map(|(_, kind)| format!("error.{}", docs::error_name(*kind))).collect();
+        let source = format!(
+            "comptime {{\n    // `Error` has each kind of error that the docs name.\n    _ = [_]Error{{ {} }};\n}}\n",
+            errors.join(", ")
+        );
+        Item { source, dump: Vec::new() }
+    }
+
+    fn constant(&self, constant: &Constant) -> Item {
+        let mut source =
+            docs::comment(self.model, &constant.doc, &Extra { c: Some(&constant.c), ..Extra::default() }, 0);
+        let name = names::ident(&constant.id);
+        let ty = prim(constant.ty);
+        let _ = writeln!(source, "pub const {name}: {ty} = c.{};", constant.c);
+        Item { source, dump: vec![format!("pub const {name}: {ty} = {};", constant.value)] }
+    }
+
+    fn ty(&self, def: &TypeDef) -> Result<Item, String> {
+        match &def.kind {
+            TypeKind::Enum { values, .. } => Ok(self.enumeration(def, values)),
+            TypeKind::Flags { of, offset, constants } => self.flags(def, of, *offset, constants),
+            TypeKind::Record { sized, fields } => self.record(def, *sized, fields, false),
+            TypeKind::Options { fields } => self.record(def, true, fields, true),
+            TypeKind::Union { variants, .. } => self.union(def, variants),
+            TypeKind::Newtype { inner } => self.newtype(def, inner),
+            TypeKind::Callback { method, params, returns, synchronous, .. } => {
+                self.callback(def, method, params, returns.as_ref(), *synchronous)
+            }
+            TypeKind::Registration { callback, fields } => self.registration(def, callback, fields),
+            TypeKind::Object { phases } => self.object(def, *phases),
+        }
+    }
+
+    fn doc(&self, doc: &Doc, c: &str, indent: usize) -> String {
+        docs::comment(self.model, doc, &Extra { c: Some(c), ..Extra::default() }, indent)
+    }
+
+    fn enumeration(&self, def: &TypeDef, values: &[mln_ffi_model::schema::EnumValue]) -> Item {
+        let name = names::ty(&def.id);
+        let mut source = docs::comment(
+            self.model,
+            &def.doc,
+            &Extra {
+                notes: vec!["A newer library can return values that this binding doesn't name.".to_owned()],
+                c: Some(&def.c.name),
+                ..Extra::default()
+            },
+            0,
+        );
+        let mut dump = vec![format!("pub const {name} = enum(u32) {{")];
+        let _ = writeln!(source, "pub const {name} = enum(u32) {{");
+        for value in values {
+            source.push_str(&docs::comment(self.model, &value.doc, &Extra::default(), 4));
+            let ident = names::ident(&value.name);
+            let _ = writeln!(source, "    {ident} = c.{},", value.c);
+            dump.push(format!("    {ident} = {},", value.value));
+        }
+        source.push_str("    _,\n};\n");
+        dump.push("    _,".to_owned());
+        dump.push("};".to_owned());
+        Item { source, dump }
+    }
+
+    fn flags(
+        &self,
+        def: &TypeDef,
+        of: &str,
+        offset: u32,
+        constants: &[mln_ffi_model::schema::FlagConstant],
+    ) -> Result<Item, String> {
+        let name = names::ty(&def.id);
+        let TypeKind::Enum { values, .. } = &self.model.ty(of)?.kind else {
+            return Err(format!("`{}` is a set of `{of}`, which is no enum", def.id));
+        };
+        let bits = def.c.bits.as_ref().ok_or_else(|| format!("`{}` has no C bits", def.id))?;
+        let mut by_bit = BTreeMap::new();
+        for value in values {
+            let Some(bit) = value.value.checked_sub(offset) else { continue };
+            if bit >= 32 {
+                return Err(format!("`{}.{}` takes bit {bit}, past a u32's", def.id, value.name));
+            }
+            let c = bits.get(&value.name).ok_or_else(|| format!("`{}.{}` has no C bit", def.id, value.name))?;
+            by_bit.insert(bit, (value, c));
+        }
+        let mut source = self.doc(&def.doc, &def.c.name, 0);
+        let mut dump = vec![format!("pub const {name} = packed struct(u32) {{")];
+        let _ = writeln!(source, "pub const {name} = packed struct(u32) {{");
+        let mut next = 0;
+        let pad = |source: &mut String, from: u32, to: u32| {
+            if to > from {
+                let _ = writeln!(source, "    _{from}: u{} = 0,", to - from);
+            }
+        };
+        for (bit, (value, _)) in &by_bit {
+            pad(&mut source, next, *bit);
+            source.push_str(&docs::comment(self.model, &value.doc, &Extra::default(), 4));
+            let ident = names::ident(&value.name);
+            let _ = writeln!(source, "    {ident}: bool = false,");
+            dump.push(format!("    {ident}: bool = false, // bit {bit}"));
+            next = bit + 1;
+        }
+        pad(&mut source, next, 32);
+        let mut checks = Vec::new();
+        for (value, c) in by_bit.values() {
+            checks.push(format!("{name}{{ .{} = true }}", names::ident(&value.name)));
+            checks.push((*c).to_owned());
+        }
+        for constant in constants {
+            if values.iter().any(|value| value.name == constant.name) {
+                return Err(format!("`{}.{}` names both a bit and a set", def.id, constant.name));
+            }
+            source.push('\n');
+            source.push_str(&docs::comment(self.model, &constant.doc, &Extra::default(), 4));
+            let ident = names::ident(&constant.name);
+            let set: Vec<String> =
+                constant.values.iter().map(|value| format!(".{} = true", names::ident(value))).collect();
+            let set = if set.is_empty() { ".{}".to_owned() } else { format!(".{{ {} }}", set.join(", ")) };
+            let _ = writeln!(source, "    pub const {ident}: {name} = {set};");
+            dump.push(format!("    pub const {ident}: {name} = {set};"));
+            checks.push(format!("{name}.{ident}"));
+            checks.push(constant.c.clone());
+        }
+        source.push_str("\n    comptime {\n        // Each bit and set is the C API's.\n");
+        for pair in checks.chunks(2) {
+            let _ = writeln!(source, "        std.debug.assert(@as(u32, @bitCast({})) == c.{});", pair[0], pair[1]);
+        }
+        source.push_str("    }\n};\n");
+        dump.push("};".to_owned());
+        Ok(Item { source, dump })
+    }
+
+    fn newtype(&self, def: &TypeDef, inner: &TypeRef) -> Result<Item, String> {
+        let name = names::ty(&def.id);
+        let TypeRef::Prim(inner) = inner else {
+            return Err(format!("`{}`: the Zig emitter has no form for a newtype of {inner:?}", def.id));
+        };
+        if inner.range().is_none() {
+            return Err(format!("`{}`: the Zig emitter has no form for a newtype of {inner:?}", def.id));
+        }
+        let ty = prim(*inner);
+        let mut source = self.doc(&def.doc, &def.c.name, 0);
+        let _ = writeln!(source, "pub const {name} = enum({ty}) {{\n    _,\n}};");
+        Ok(Item { source, dump: vec![format!("pub const {name} = enum({ty}) {{ _ }};")] })
+    }
+
+    /// A record, or with `options` an options type, whose fields set their
+    /// bits in its mask.
+    fn record(&self, def: &TypeDef, sized: bool, fields: &[Field], options: bool) -> Result<Item, String> {
+        let name = names::ty(&def.id);
+        let c_type = format!("c.{}", def.c.name);
+        // The C form, which fails for what C has no form for yet.
+        lower::record_members(self.model, false, fields)?;
+        let mut source = self.doc(&def.doc, &def.c.name, 0);
+        let mut dump = vec![format!("pub const {name} = struct {{")];
+        let _ = writeln!(source, "pub const {name} = struct {{");
+        for field in fields {
+            source.push_str(&docs::comment(self.model, &field.doc, &Extra::default(), 4));
+            let ident = names::ident(&field.name);
+            let ty = self.zig_type(&field.ty)?;
+            let default = Self::default(&field.ty, options)?;
+            let _ = writeln!(source, "    {ident}: {ty}{default},");
+            dump.push(format!("    {ident}: {ty}{default},"));
+        }
+        let arena = fields.iter().any(|field| self.needs_arena(&field.ty));
+        let mut body = String::new();
+        if sized {
+            let _ = writeln!(body, "        raw.size = @sizeOf({c_type});");
+        }
+        for field in fields {
+            self.field_to_c(def, field, &mut body)?;
+        }
+        let (params, returns, doc) = if arena {
+            (
+                format!("self: {name}, arena: Allocator"),
+                format!("Allocator.Error!{c_type}"),
+                "The C value of `self`, whose lists are in memory of `arena`'s.",
+            )
+        } else {
+            (format!("self: {name}"), c_type.clone(), "The C value of `self`.")
+        };
+        source.push('\n');
+        let _ = writeln!(source, "    /// {doc}");
+        let _ = writeln!(source, "    pub fn toC({params}) {returns} {{");
+        if body.is_empty() {
+            let _ = writeln!(source, "        _ = self;\n        return std.mem.zeroes({c_type});");
+        } else {
+            let _ = writeln!(source, "        var raw = std.mem.zeroes({c_type});");
+            source.push_str(&body);
+            source.push_str("        return raw;\n");
+        }
+        source.push_str("    }\n");
+        dump.push(format!("    pub fn toC({params}) {returns};"));
+        if self.decoded.contains(&def.id) {
+            if options {
+                return Err(format!("`{}`: the Zig emitter decodes no options", def.id));
+            }
+            source.push_str("\n    /// The value of `raw`, whose text and lists stay the library's.\n");
+            let _ = writeln!(source, "    pub fn fromC(raw: {c_type}) {name} {{");
+            if fields.is_empty() {
+                source.push_str("        _ = raw;\n        return .{};\n");
+            } else {
+                source.push_str("        return .{\n");
+                for field in fields {
+                    let value = self.field_from_c(field)?;
+                    let _ = writeln!(source, "            .{} = {value},", names::ident(&field.name));
+                }
+                source.push_str("        };\n");
+            }
+            source.push_str("    }\n");
+            dump.push(format!("    pub fn fromC(raw: {c_type}) {name};"));
+        }
+        source.push_str("};\n");
+        dump.push("};".to_owned());
+        Ok(Item { source, dump })
+    }
+
+    /// A field's default: none for an optional, empty for an options'
+    /// list, bytes or text.
+    fn default(ty: &TypeRef, options: bool) -> Result<&'static str, String> {
+        Ok(match ty {
+            TypeRef::Optional(_) => " = null",
+            TypeRef::List(_) | TypeRef::Bytes if options => " = &.{}",
+            TypeRef::String | TypeRef::Json if options => " = \"\"",
+            _ if options => return Err(format!("the Zig emitter has no default for an options field of {ty:?}")),
+            _ => "",
+        })
+    }
+
+    /// The statements of `toC` that set `field`'s members of `raw` from
+    /// `self`.
+    fn field_to_c(&self, def: &TypeDef, field: &Field, out: &mut String) -> Result<(), String> {
+        let ident = names::ident(&field.name);
+        let value = format!("self.{ident}");
+        let member = &field.name;
+        if let Some(bit) = field.bit.get() {
+            let TypeRef::Optional(inner) = &field.ty else {
+                return Err(format!("`{}.{}` has a bit but isn't optional", def.id, field.name));
+            };
+            let c_bit = field
+                .c
+                .as_ref()
+                .and_then(|c| c.bit.as_deref())
+                .ok_or_else(|| format!("`{}.{}` has bit {bit} but no C name for it", def.id, field.name))?;
+            let converted = self.to_c(inner, "value")?;
+            let _ = writeln!(
+                out,
+                "        if ({value}) |value| {{\n            raw.fields |= c.{c_bit};\n            raw.{member} = \
+                 {converted};\n        }}"
+            );
+            return Ok(());
+        }
+        let count = field.c.as_ref().and_then(|c| c.count.as_deref());
+        match &field.ty {
+            TypeRef::List(_) | TypeRef::Bytes => {
+                let count = count.ok_or_else(|| format!("`{}.{}` has no C count", def.id, field.name))?;
+                let (pointer, length, statements) = self.list_to_c(&field.ty, &value, &format!("c_{}", field.name))?;
+                out.push_str(&statements);
+                let _ = writeln!(out, "        raw.{member} = {pointer};\n        raw.{count} = {length};");
+            }
+            TypeRef::Optional(inner) => {
+                let converted = match &**inner {
+                    TypeRef::String | TypeRef::Json => format!("support.optionalView({value})"),
+                    TypeRef::Ref(id) if matches!(self.model.ty(id)?.kind, TypeKind::Object { .. }) => {
+                        format!("if ({value}) |value| value.handle else 0")
+                    }
+                    other => {
+                        return Err(format!(
+                            "`{}.{}`: the Zig emitter has no form for an optional {other:?} without a bit",
+                            def.id, field.name
+                        ));
+                    }
+                };
+                let _ = writeln!(out, "        raw.{member} = {converted};");
+            }
+            ty => {
+                let converted = self.to_c(ty, &value)?;
+                let _ = writeln!(out, "        raw.{member} = {converted};");
+            }
+        }
+        Ok(())
+    }
+
+    /// A list's or bytes' C pointer and length, and the statements that
+    /// convert its items into `local` first when their Zig form isn't their
+    /// C one.
+    fn list_to_c(&self, ty: &TypeRef, value: &str, local: &str) -> Result<(String, String, String), String> {
+        match ty {
+            TypeRef::Bytes => Ok((format!("{value}.ptr"), format!("{value}.len"), String::new())),
+            TypeRef::List(item) if self.same_layout(item)? => {
+                Ok((format!("@ptrCast({value}.ptr)"), format!("{value}.len"), String::new()))
+            }
+            TypeRef::List(item) => {
+                let c_item = ctype(&lower::value(self.model, item, Place::Field)?);
+                let converted = self.to_c(item, "item")?;
+                let statements = format!(
+                    "        const {local} = try arena.alloc({c_item}, {value}.len);\n        for ({value}, {local}) \
+                     |item, *out| out.* = {converted};\n"
+                );
+                Ok((format!("{local}.ptr"), format!("{local}.len"), statements))
+            }
+            other => Err(format!("{other:?} is no list")),
+        }
+    }
+
+    /// The C value of `value`, a Zig value of `ty` that is one C member.
+    fn to_c(&self, ty: &TypeRef, value: &str) -> Result<String, String> {
+        Ok(match ty {
+            TypeRef::Prim(_) | TypeRef::NativePointer | TypeRef::NativeId(_) => value.to_owned(),
+            TypeRef::String | TypeRef::Json => format!("support.view({value})"),
+            TypeRef::WebObject => format!("@backingInt({value})"),
+            TypeRef::Ref(id) => {
+                let def = self.model.ty(id)?;
+                match &def.kind {
+                    TypeKind::Enum { .. } | TypeKind::Newtype { .. } => format!("@backingInt({value})"),
+                    TypeKind::Flags { .. } => format!("@bitCast({value})"),
+                    TypeKind::Object { .. } => format!("{value}.handle"),
+                    TypeKind::Record { .. } | TypeKind::Options { .. } | TypeKind::Union { .. } => {
+                        if self.needs_arena(ty) { format!("try {value}.toC(arena)") } else { format!("{value}.toC()") }
+                    }
+                    TypeKind::Callback { .. } | TypeKind::Registration { .. } => {
+                        return Err(format!("the Zig emitter converts no `{id}` in place"));
+                    }
+                }
+            }
+            other => return Err(format!("the Zig emitter has no single C member for {other:?}")),
+        })
+    }
+
+    /// The Zig value of `field` of a C record `raw`.
+    fn field_from_c(&self, field: &Field) -> Result<String, String> {
+        let member = format!("raw.{}", field.name);
+        let count = || {
+            field.c.as_ref().and_then(|c| c.count.as_deref()).ok_or_else(|| format!("`{}` has no C count", field.name))
+        };
+        match &field.ty {
+            TypeRef::Bytes => Ok(format!("support.items(u8, {member}, raw.{})", count()?)),
+            TypeRef::List(item) if self.same_layout(item)? => {
+                Ok(format!("support.items({}, {member}, raw.{})", self.zig_type(item)?, count()?))
+            }
+            TypeRef::List(item) => Err(format!("the Zig emitter decodes no list of {item:?}")),
+            ty => self.decoded_value(ty, &member),
+        }
+    }
+
+    /// The Zig value of `value`, a C member of type `ty`.
+    fn decoded_value(&self, ty: &TypeRef, value: &str) -> Result<String, String> {
+        Ok(match ty {
+            TypeRef::Prim(_) | TypeRef::NativeId(_) => value.to_owned(),
+            TypeRef::NativePointer => format!("{value}.?"),
+            TypeRef::String | TypeRef::Json => format!("support.slice({value})"),
+            TypeRef::WebObject => format!("@fromBackingInt({value})"),
+            TypeRef::Optional(inner) => match &**inner {
+                TypeRef::String | TypeRef::Json => format!("support.optionalSlice({value})"),
+                TypeRef::Ref(id) if matches!(self.model.ty(id)?.kind, TypeKind::Object { .. }) => {
+                    format!("if ({value} == 0) null else .{{ .handle = {value} }}")
+                }
+                other => return Err(format!("the Zig emitter decodes no optional {other:?}")),
+            },
+            TypeRef::Ref(id) => {
+                let def = self.model.ty(id)?;
+                match &def.kind {
+                    TypeKind::Enum { .. } | TypeKind::Newtype { .. } => format!("@fromBackingInt({value})"),
+                    TypeKind::Flags { .. } => format!("@bitCast({value})"),
+                    TypeKind::Object { .. } => format!(".{{ .handle = {value} }}"),
+                    TypeKind::Record { .. } => format!("{}.fromC({value})", names::ty(id)),
+                    _ => return Err(format!("the Zig emitter decodes no `{id}`")),
+                }
+            }
+            other => return Err(format!("the Zig emitter decodes no {other:?}")),
+        })
+    }
+
+    /// Whether a value of `ty`'s Zig form has its C form's layout, so that a
+    /// list of them crosses as it is.
+    fn same_layout(&self, ty: &TypeRef) -> Result<bool, String> {
+        Ok(match ty {
+            TypeRef::Prim(_) | TypeRef::NativeId(_) | TypeRef::NativePointer | TypeRef::WebObject => true,
+            TypeRef::Ref(id) => {
+                matches!(
+                    self.model.ty(id)?.kind,
+                    TypeKind::Enum { .. } | TypeKind::Flags { .. } | TypeKind::Newtype { .. }
+                )
+            }
+            _ => false,
+        })
+    }
+
+    /// Whether converting a value of `ty` to C needs memory for a list.
+    fn needs_arena(&self, ty: &TypeRef) -> bool {
+        match ty {
+            TypeRef::List(item) => !self.same_layout(item).unwrap_or(false),
+            TypeRef::Optional(inner) => self.needs_arena(inner),
+            TypeRef::Ref(id) => match self.model.ty(id).map(|def| &def.kind) {
+                Ok(
+                    TypeKind::Record { fields, .. }
+                    | TypeKind::Options { fields }
+                    | TypeKind::Registration { fields, .. },
+                ) => fields.iter().any(|field| self.needs_arena(&field.ty)),
+                Ok(TypeKind::Union { variants, .. }) => {
+                    variants.iter().any(|variant| self.needs_arena(&variant.payload))
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// The Zig type of a value of `ty`.
+    fn zig_type(&self, ty: &TypeRef) -> Result<String, String> {
+        Ok(match ty {
+            TypeRef::Prim(prim_ty) => prim(*prim_ty).to_owned(),
+            TypeRef::String | TypeRef::Json | TypeRef::Bytes => "[]const u8".to_owned(),
+            TypeRef::List(item) => format!("[]const {}", self.zig_type(item)?),
+            TypeRef::Optional(inner) => format!("?{}", self.zig_type(inner)?),
+            TypeRef::Ref(id) => {
+                let def = self.model.ty(id)?;
+                if let Some(reason) = self.skipped_types.get(id) {
+                    return Err(format!("`{id}` is left out: {reason}"));
+                }
+                if matches!(def.kind, TypeKind::Callback { .. }) {
+                    return Err(format!("the Zig emitter passes the callback `{id}` only in its registration"));
+                }
+                names::ty(id)
+            }
+            TypeRef::NativePointer => "*anyopaque".to_owned(),
+            TypeRef::NativeId(IdWidth::U32) => "u32".to_owned(),
+            TypeRef::NativeId(IdWidth::U64) => "u64".to_owned(),
+            TypeRef::WebObject => "WebObject".to_owned(),
+            TypeRef::Completion(_) => return Err("a completion is no value".to_owned()),
+        })
+    }
+
+    fn union(&self, def: &TypeDef, variants: &[Variant]) -> Result<Item, String> {
+        let name = names::ty(&def.id);
+        let c_type = format!("c.{}", def.c.name);
+        if self.decoded.contains(&def.id) {
+            return Err(format!("`{}`: the Zig emitter decodes no union", def.id));
+        }
+        let mut source = self.doc(&def.doc, &def.c.name, 0);
+        let mut dump = vec![format!("pub const {name} = union({name}.Kind) {{")];
+        let _ = writeln!(source, "pub const {name} = union({name}.Kind) {{");
+        for variant in variants {
+            lower::value(self.model, &variant.payload, Place::Field)?;
+            let extra = Extra { platforms: variant.platforms.as_deref(), ..Extra::default() };
+            source.push_str(&docs::comment(self.model, &variant.doc, &extra, 4));
+            let ident = names::ident(&variant.name);
+            let ty = self.zig_type(&variant.payload)?;
+            let _ = writeln!(source, "    {ident}: {ty},");
+            dump.push(format!("    {ident}: {ty},"));
+        }
+        let kind = def.c.kind.as_deref().ok_or_else(|| format!("`{}` has no C kind enum", def.id))?;
+        let _ = write!(
+            source,
+            "\n    /// The kind of a {}.\n    ///\n    /// C: `{kind}`\n    pub const Kind = enum(u32) {{\n",
+            names_words(&def.id)
+        );
+        dump.push("    pub const Kind = enum(u32) {".to_owned());
+        for variant in variants {
+            let ident = names::ident(&variant.name);
+            let _ = writeln!(source, "        {ident} = c.{},", variant.c);
+            dump.push(format!("        {ident} = {},", variant.value));
+        }
+        source.push_str("    };\n");
+        dump.push("    };".to_owned());
+        let arena = variants.iter().any(|variant| self.needs_arena(&variant.payload));
+        let (params, returns, doc) = if arena {
+            (
+                format!("self: {name}, arena: Allocator"),
+                format!("Allocator.Error!{c_type}"),
+                "The C value of `self`, whose lists are in memory of `arena`'s.",
+            )
+        } else {
+            (format!("self: {name}"), c_type.clone(), "The C value of `self`.")
+        };
+        let _ = writeln!(source, "\n    /// {doc}\n    pub fn toC({params}) {returns} {{");
+        let _ = writeln!(source, "        var raw = std.mem.zeroes({c_type});");
+        let _ = writeln!(source, "        raw.size = @sizeOf({c_type});");
+        source.push_str("        raw.kind = @backingInt(std.meta.activeTag(self));\n        switch (self) {\n");
+        for variant in variants {
+            let ident = names::ident(&variant.name);
+            let converted = self.to_c(&variant.payload, "payload")?;
+            let _ = writeln!(source, "            .{ident} => |payload| raw.data.{} = {converted},", variant.name);
+        }
+        source.push_str("        }\n        return raw;\n    }\n};\n");
+        dump.push(format!("    pub fn toC({params}) {returns};"));
+        dump.push("};".to_owned());
+        Ok(Item { source, dump })
+    }
+
+    fn callback(
+        &self,
+        def: &TypeDef,
+        method: &str,
+        params: &[Param],
+        returns: Option<&TypeRef>,
+        synchronous: bool,
+    ) -> Result<Item, String> {
+        let name = names::ty(&def.id);
+        let c_params = lower::callback_params(self.model, params)?;
+        let c_returns = match returns {
+            Some(ty) => ctype(&lower::value(self.model, ty, Place::Field)?),
+            None => "void".to_owned(),
+        };
+        let returns_zig = match returns {
+            Some(ty) => self.zig_type(ty)?,
+            None => "void".to_owned(),
+        };
+        let method_ident = names::function(method);
+        let mut zig_params = Vec::new();
+        let mut types = Vec::new();
+        let mut forwarded = Vec::new();
+        let mut converted = Vec::new();
+        for param in params {
+            let ident = names::ident(&param.name);
+            let ty = self.zig_type(&param.ty)?;
+            zig_params.push(format!("{ident}: {ty}"));
+            types.push(ty);
+            forwarded.push(ident.clone());
+            converted.push(self.decoded_value(&param.ty, &ident)?);
+        }
+        let lent: Vec<String> =
+            params.iter().filter(|param| param.pass == Pass::Lent).map(|param| format!("`{}`", param.name)).collect();
+        let mut notes = Vec::new();
+        if !lent.is_empty() {
+            let verb = if lent.len() == 1 { "is" } else { "are" };
+            notes.push(format!("{} {verb} valid only until the callback returns.", join_and(&lent)));
+        }
+        if synchronous {
+            notes.push("The library waits for the callback to return.".to_owned());
+        }
+        let mut source =
+            docs::comment(self.model, &def.doc, &Extra { notes, c: Some(&def.c.name), ..Extra::default() }, 0);
+        let context_params = |params: &[String]| {
+            let mut all = vec!["context: ?*anyopaque".to_owned()];
+            all.extend(params.iter().cloned());
+            all.join(", ")
+        };
+        let field = format!("{method_ident}: *const fn ({}) {returns_zig}", context_params(&zig_params));
+        let _ = writeln!(source, "pub const {name} = struct {{\n    context: ?*anyopaque,\n    {field},");
+        source.push_str(
+            "    /// Runs once, after the library's last call, or when the function that\n    /// takes the \
+             callback fails.\n    deinit: ?*const fn (context: ?*anyopaque) void = null,\n",
+        );
+        let typed: Vec<String> = std::iter::once("@TypeOf(context)".to_owned()).chain(types.iter().cloned()).collect();
+        let call_args: Vec<String> =
+            std::iter::once("support.unerase(Context, ptr)".to_owned()).chain(forwarded.iter().cloned()).collect();
+        let _ = write!(
+            source,
+            "\n    /// The callback that calls `{method_ident}` with `context` and, once last,\n    /// `deinit(context)`.\n    pub fn init(\n        context: anytype,\n        comptime {method_ident}: fn ({}) {returns_zig},\n        comptime deinit: ?fn (@TypeOf(context)) void,\n    ) {name} {{\n        const Context = @TypeOf(context);\n        const Erased = struct {{\n            fn erasedCall({}) {returns_zig} {{\n                return {method_ident}({});\n            }}\n\n            fn erasedDeinit(ptr: ?*anyopaque) void {{\n                if (deinit) |function| function(support.unerase(Context, ptr));\n            }}\n        }};\n        return .{{\n            .context = support.erase(context),\n            .{method_ident} = Erased.erasedCall,\n            .deinit = if (deinit == null) null else Erased.erasedDeinit,\n        }};\n    }}\n",
+            typed.join(", "),
+            {
+                let mut all = vec!["ptr: ?*anyopaque".to_owned()];
+                all.extend(zig_params.iter().cloned());
+                all.join(", ")
+            },
+            call_args.join(", "),
+        );
+        let trampoline_params: Vec<String> =
+            c_params.iter().map(|member| format!("{}: {}", names::ident(&member.name), ctype(&member.ty))).collect();
+        let mut args = vec!["self.context".to_owned()];
+        args.extend(converted);
+        let call = format!("self.{method_ident}({})", args.join(", "));
+        let body = match returns {
+            Some(ty) => format!("return {};", self.to_c(ty, &call)?),
+            None => format!("{call};"),
+        };
+        let _ = write!(
+            source,
+            "\n    fn trampoline({}) callconv(.c) {c_returns} {{\n        const self = support.callback({name}, user_data);\n        {body}\n    }}\n}};\n",
+            trampoline_params.join(", "),
+        );
+        let dump = vec![
+            format!("pub const {name} = struct {{"),
+            "    context: ?*anyopaque,".to_owned(),
+            format!("    {field},"),
+            "    deinit: ?*const fn (context: ?*anyopaque) void = null,".to_owned(),
+            format!(
+                "    pub fn init(context: anytype, comptime {method_ident}: fn ({}) {returns_zig}, comptime deinit: ?fn \
+                 (@TypeOf(context)) void) {name};",
+                typed.join(", ")
+            ),
+            "};".to_owned(),
+        ];
+        Ok(Item { source, dump })
+    }
+
+    fn registration(&self, def: &TypeDef, callback: &str, fields: &[Field]) -> Result<Item, String> {
+        let name = names::ty(&def.id);
+        let c_type = format!("c.{}", def.c.name);
+        let callback_def = self.model.ty(callback)?;
+        let TypeKind::Callback { synchronous, .. } = callback_def.kind else {
+            return Err(format!("`{}` registers `{callback}`, which is no callback", def.id));
+        };
+        if let Some(reason) = self.skipped_types.get(callback) {
+            return Err(format!("`{callback}` is left out: {reason}"));
+        }
+        lower::registration_members(self.model, callback, synchronous, fields)?;
+        let callback_type = names::ty(callback);
+        let mut source = self.doc(&def.doc, &def.c.name, 0);
+        let mut dump = vec![format!("pub const {name} = struct {{")];
+        let _ = writeln!(
+            source,
+            "pub const {name} = struct {{\n    /// The callback that the library calls.\n    callback: {callback_type},"
+        );
+        dump.push(format!("    callback: {callback_type},"));
+        if !synchronous {
+            source.push_str(
+                "    /// The queue whose dispatch runs the callback and its `deinit`, or null to\n    /// run them on \
+                 the library's threads.\n    queue: ?DeliveryQueue = null,\n",
+            );
+            dump.push("    queue: ?DeliveryQueue = null,".to_owned());
+        }
+        for field in fields {
+            source.push_str(&docs::comment(self.model, &field.doc, &Extra::default(), 4));
+            let ident = names::ident(&field.name);
+            let ty = self.zig_type(&field.ty)?;
+            let default = Self::default(&field.ty, false)?;
+            let _ = writeln!(source, "    {ident}: {ty}{default},");
+            dump.push(format!("    {ident}: {ty}{default},"));
+        }
+        let arena = fields.iter().any(|field| self.needs_arena(&field.ty));
+        let params = if arena { format!("self: {name}, arena: Allocator") } else { format!("self: {name}") };
+        let _ = writeln!(
+            source,
+            "\n    /// The C registration. Its user data is the caller's to release when the\n    /// function that \
+             takes it fails.\n    pub fn toC({params}) Allocator.Error!{c_type} {{\n        var raw = \
+             std.mem.zeroes({c_type});\n        raw.size = @sizeOf({c_type});"
+        );
+        for field in fields {
+            self.field_to_c(def, field, &mut source)?;
+        }
+        let _ = writeln!(
+            source,
+            "        raw.callback = {callback_type}.trampoline;\n        raw.user_data = try \
+             support.userData(self.callback);\n        raw.release_user_data = support.releaseUserData;"
+        );
+        if !synchronous {
+            source.push_str("        raw.queue = DeliveryQueue.handleOf(self.queue);\n");
+        }
+        source.push_str("        return raw;\n    }\n};\n");
+        dump.push(format!("    pub fn toC({params}) Allocator.Error!{c_type};"));
+        dump.push("};".to_owned());
+        Ok(Item { source, dump })
+    }
+
+    fn object(&self, def: &TypeDef, phases: Phases) -> Result<Item, String> {
+        let name = names::ty(&def.id);
+        let mut source = self.doc(&def.doc, &def.c.name, 0);
+        let mut dump = vec![format!("pub const {name} = struct {{")];
+        let _ = writeln!(
+            source,
+            "pub const {name} = struct {{\n    /// The C API's handle.\n    handle: c.{},",
+            def.c.name
+        );
+        dump.push(format!("    handle: c.{},", def.c.name));
+        for entry in lower::module_functions(self.model, &def.module) {
+            let item = match entry {
+                ModuleFunction::Function(function) if function.owner.as_deref() == Some(def.id.as_str()) => {
+                    // A method that the binding leaves out leaves its object
+                    // in; `plan` records why.
+                    match self.function(function, 4) {
+                        Ok(item) if !self.skipped_functions.contains_key(&function.id) => item,
+                        _ => continue,
+                    }
+                }
+                ModuleFunction::Release(owner) if owner.id == def.id && phases == Phases::One => self.deinit(def)?,
+                _ => continue,
+            };
+            source.push('\n');
+            source.push_str(&item.source);
+            dump.extend(item.dump);
+        }
+        source.push_str("};\n");
+        dump.push("};".to_owned());
+        Ok(Item { source, dump })
+    }
+
+    /// A single-phase object's `deinit`, which releases its handle.
+    fn deinit(&self, def: &TypeDef) -> Result<Item, String> {
+        let name = names::ty(&def.id);
+        let release = def.c.release.as_deref().ok_or_else(|| format!("`{}` has no C release", def.id))?;
+        let doc = Doc { summary: format!("Releases the {}.", names_words(&def.id)), ..Doc::default() };
+        let mut source = self.doc(&doc, release, 4);
+        let _ = writeln!(source, "    pub fn deinit(self: {name}) void {{\n        c.{release}(self.handle);\n    }}");
+        Ok(Item { source, dump: vec![format!("    pub fn deinit(self: {name}) void;")] })
+    }
+
+    /// The namespace of `module`'s free functions.
+    fn namespace(&self, module: &str, doc: &Doc, functions: &[&Function]) -> Result<Item, String> {
+        let mut source = docs::comment(self.model, doc, &Extra::default(), 0);
+        let _ = writeln!(source, "pub const {module} = struct {{");
+        let mut dump = vec![format!("pub const {module} = struct {{")];
+        for (index, function) in functions.iter().enumerate() {
+            if index > 0 {
+                source.push('\n');
+            }
+            let item = self.function(function, 4)?;
+            source.push_str(&item.source);
+            dump.extend(item.dump);
+        }
+        source.push_str("};\n");
+        dump.push("};".to_owned());
+        Ok(Item { source, dump })
+    }
+
+    /// The wrapper of `function`, at `indent` spaces.
+    fn function(&self, function: &Function, indent: usize) -> Result<Item, String> {
+        let signature = lower::signature(self.model, function)?;
+        let pad = " ".repeat(indent);
+        let body_pad = " ".repeat(indent + 4);
+        let mut params = Vec::new();
+        let mut statements = Vec::new();
+        let mut args = Vec::new();
+        let mut arena = false;
+        let mut allocates = false;
+        // A queued registration's queue can be released, which the C API
+        // rejects, so a function that takes one can fail whatever the model
+        // says.
+        let mut queued = Vec::new();
+        for param in &function.params {
+            if let TypeRef::Ref(id) = &param.ty
+                && let TypeKind::Registration { callback, .. } = &self.model.ty(id)?.kind
+                && matches!(self.model.ty(callback)?.kind, TypeKind::Callback { synchronous: false, .. })
+            {
+                queued.push(param.name.as_str());
+            }
+        }
+        let fallible = function.fallible || !queued.is_empty();
+        if let Some(owner) = &function.owner
+            && function.role != Role::Constructor
+        {
+            params.push(format!("self: {}", names::ty(owner)));
+            args.push("self.handle".to_owned());
+        }
+        for param in &function.params {
+            let ident = names::ident(&param.name);
+            let ty = self.zig_type(&param.ty)?;
+            params.push(format!("{ident}: {ty}"));
+            let raw = format!("raw_{}", param.name);
+            match &param.ty {
+                TypeRef::List(_) | TypeRef::Bytes => {
+                    let (mut pointer, length, converts) = self.list_to_c(&param.ty, &ident, &raw)?;
+                    if let TypeRef::List(item) = &param.ty
+                        && converts.is_empty()
+                    {
+                        // A tuple's field has no result type to cast to.
+                        let c_item = ctype(&lower::value(self.model, item, Place::Field)?);
+                        pointer = format!("@as([*c]const {c_item}, {pointer})");
+                    }
+                    if !converts.is_empty() {
+                        arena = true;
+                        statements.push(converts.trim().replace("\n        ", "\n"));
+                    }
+                    args.push(pointer);
+                    args.push(length);
+                }
+                TypeRef::Ref(id) => {
+                    let def = self.model.ty(id)?;
+                    match &def.kind {
+                        TypeKind::Registration { .. } => {
+                            allocates = true;
+                            let with = if self.needs_arena(&param.ty) {
+                                arena = true;
+                                "arena"
+                            } else {
+                                ""
+                            };
+                            statements.push(format!("const {raw} = try {ident}.toC({with});"));
+                            if fallible {
+                                statements.push(format!("errdefer support.releaseUserData({raw}.user_data);"));
+                            }
+                            args.push(format!("&{raw}"));
+                        }
+                        TypeKind::Record { .. } | TypeKind::Options { .. } | TypeKind::Union { .. } => {
+                            if self.needs_arena(&param.ty) {
+                                arena = true;
+                            }
+                            statements.push(format!("const {raw} = {};", self.to_c(&param.ty, &ident)?));
+                            args.push(format!("&{raw}"));
+                        }
+                        // A tuple's field has no result type to cast to.
+                        TypeKind::Flags { .. } => {
+                            args.push(format!("@as(c.{}, {})", def.c.name, self.to_c(&param.ty, &ident)?));
+                        }
+                        _ => args.push(self.to_c(&param.ty, &ident)?),
+                    }
+                }
+                ty => args.push(self.to_c(ty, &ident)?),
+            }
+        }
+        let mut returns = "void".to_owned();
+        let mut ending = None;
+        let mut text = false;
+        match &function.result {
+            None => {}
+            Some(TypeRef::Completion(None)) => {
+                if function.execution == Execution::Command {
+                    return Err("the Zig emitter takes no optional completion of a command yet".to_owned());
+                }
+                allocates = true;
+                params.push("completion: Completion".to_owned());
+                statements.push("const raw_completion = try completion.toC();".to_owned());
+                if fallible {
+                    statements.push("errdefer support.releaseUserData(raw_completion.user_data);".to_owned());
+                }
+                args.push("&raw_completion".to_owned());
+            }
+            Some(TypeRef::String | TypeRef::Json) => {
+                if !fallible {
+                    return Err("the Zig emitter returns no text of an infallible function yet".to_owned());
+                }
+                text = true;
+                allocates = true;
+                returns = "[]u8".to_owned();
+            }
+            Some(TypeRef::Ref(id)) => {
+                let def = self.model.ty(id)?;
+                returns = self.zig_type(&TypeRef::Ref(id.clone()))?;
+                let c_type = format!("c.{}", def.c.name);
+                match &def.kind {
+                    TypeKind::Object { .. } => {
+                        statements.push(format!("var out: {c_type} = 0;"));
+                        ending = Some("return .{ .handle = out };".to_owned());
+                    }
+                    TypeKind::Record { sized, fields } => {
+                        if fields.iter().any(|field| holds_memory(&field.ty)) {
+                            return Err(format!(
+                                "the model doesn't say how long the text, bytes or lists of a returned `{id}` live"
+                            ));
+                        }
+                        statements.push(format!("var out = std.mem.zeroes({c_type});"));
+                        if *sized {
+                            statements.push(format!("out.size = @sizeOf({c_type});"));
+                        }
+                        ending = Some(format!("return {returns}.fromC(out);"));
+                    }
+                    _ => return Err(format!("the Zig emitter returns no `{id}`")),
+                }
+                args.push("&out".to_owned());
+            }
+            Some(other) => return Err(format!("the Zig emitter returns no {other:?}")),
+        }
+        if text || arena {
+            params.insert(
+                usize::from(params.first().is_some_and(|first| first.starts_with("self:"))),
+                "allocator: Allocator".to_owned(),
+            );
+        }
+        if fallible {
+            params.push("diagnostic: ?*Diagnostic".to_owned());
+        }
+        let expected = signature.params.len() - 1 - usize::from(text) * 3;
+        if args.len() != expected {
+            return Err(format!(
+                "`{}`: the Zig emitter passes {} arguments where C takes {expected}",
+                function.id,
+                args.len()
+            ));
+        }
+        let errors = match (fallible, allocates || arena) {
+            (true, true) => "(Error || Allocator.Error)!",
+            (true, false) => "Error!",
+            (false, true) => "Allocator.Error!",
+            (false, false) => "",
+        };
+        let name = names::function(&function.name);
+        let header = format!("pub fn {name}({}) {errors}{returns}", params.join(", "));
+        let mut errors_doc = function.errors.clone();
+        for name in &queued {
+            errors_doc
+                .push(ErrorDoc { kind: ErrorKind::InvalidState, doc: format!("when `{name}`'s queue was released.") });
+        }
+        let mut notes = Vec::new();
+        if text {
+            notes.push("The caller frees the result with `allocator`.".to_owned());
+        }
+        let extra = Extra {
+            errors: &errors_doc,
+            notes,
+            completion_errors: &function.completion_errors,
+            platforms: function.platforms.as_deref(),
+            c: Some(&function.c),
+        };
+        let mut source = docs::comment(self.model, &function.doc, &extra, indent);
+        let _ = writeln!(source, "{pad}{header} {{");
+        if arena {
+            let _ = writeln!(
+                source,
+                "{body_pad}var arena_state: std.heap.ArenaAllocator = .init(allocator);\n{body_pad}defer \
+                 arena_state.deinit();\n{body_pad}const arena = arena_state.allocator();"
+            );
+        }
+        for statement in &statements {
+            for line in statement.lines() {
+                let _ = writeln!(source, "{body_pad}{line}");
+            }
+        }
+        let c_function = format!("c.{}", function.c);
+        let tuple = tuple(&args);
+        if text {
+            let _ =
+                writeln!(source, "{body_pad}return support.readText(allocator, {c_function}, {tuple}, diagnostic);");
+        } else if fallible {
+            let _ = writeln!(source, "{body_pad}try support.call({c_function}, {tuple}, diagnostic);");
+        } else {
+            let _ = writeln!(source, "{body_pad}support.callInfallible(\"{}\", {c_function}, {tuple});", function.c);
+        }
+        if let Some(ending) = ending {
+            let _ = writeln!(source, "{body_pad}{ending}");
+        }
+        let _ = writeln!(source, "{pad}}}");
+        Ok(Item { source, dump: vec![format!("{pad}{header};")] })
+    }
+}
+
+/// Whether a value of `ty` points at memory: text, bytes or a list.
+fn holds_memory(ty: &TypeRef) -> bool {
+    match ty {
+        TypeRef::String | TypeRef::Json | TypeRef::Bytes | TypeRef::List(_) => true,
+        TypeRef::Optional(inner) => holds_memory(inner),
+        _ => false,
+    }
+}
+
+/// `.{ a, b }`, as `zig fmt` writes a tuple.
+fn tuple(args: &[String]) -> String {
+    match args {
+        [] => ".{}".to_owned(),
+        [one] => format!(".{{{one}}}"),
+        _ => format!(".{{ {} }}", args.join(", ")),
+    }
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn join_and(items: &[String]) -> String {
+    match items.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => items.concat(),
+    }
+}
+
+/// Text that names type `id`: `style_expression` is `style expression`.
+fn names_words(id: &str) -> String {
+    id.replace('_', " ")
+}
+
+/// A primitive's Zig type.
+fn prim(prim: Prim) -> &'static str {
+    match prim {
+        Prim::Bool => "bool",
+        Prim::U8 => "u8",
+        Prim::U16 => "u16",
+        Prim::U32 => "u32",
+        Prim::U64 => "u64",
+        Prim::I8 => "i8",
+        Prim::I16 => "i16",
+        Prim::I32 => "i32",
+        Prim::I64 => "i64",
+        Prim::F32 => "f32",
+        Prim::F64 => "f64",
+        Prim::Usize => "usize",
+    }
+}
+
+/// A C type as translate-c names it in Zig.
+fn ctype(ty: &CType) -> String {
+    match ty {
+        CType::Scalar("char", _) => "u8".to_owned(),
+        CType::Scalar(_, rust) => (*rust).to_owned(),
+        CType::Named(name) => format!("c.{name}"),
+        CType::Void => "anyopaque".to_owned(),
+        CType::Pointer { to, mutable } => match (&**to, mutable) {
+            (CType::Void, true) => "?*anyopaque".to_owned(),
+            (CType::Void, false) => "?*const anyopaque".to_owned(),
+            (to, true) => format!("[*c]{}", ctype(to)),
+            (to, false) => format!("[*c]const {}", ctype(to)),
+        },
+    }
+}
+
+const HEADER: &str = "//! MapLibre Native for Zig: the binding of mln-rs's C API.
+//!
+//! Generated from mln-rs's binding model by `binding-gen emit zig`; don't edit
+//! it.
+//!
+//! The types and constants are declared here, and each module's free
+//! functions in a namespace of its name, such as `logging`. An object holds
+//! its C handle. A function that can fail returns an error of `Error` and
+//! takes an optional `*Diagnostic` last, which receives the library's
+//! message. Callbacks and completions run on the library's threads, or in the
+//! dispatch of the `DeliveryQueue` that they name, on a thread of yours.
+
+const std = @import(\"std\");
+const Allocator = std.mem.Allocator;
+
+const c = @import(\"c\");
+const support = @import(\"support\");
+
+pub const Error = support.Error;
+pub const Diagnostic = support.Diagnostic;
+pub const DeliveryQueue = support.DeliveryQueue;
+pub const Wake = support.Wake;
+pub const Completion = support.Completion;
+pub const WebObject = support.WebObject;
+pub const checkVersion = support.checkVersion;
+";
+
+const DUMP_HEADER: &str = "// The public API of the Zig binding's generated source, from
+// `binding-gen emit zig`: its declarations without their bodies. The
+// handwritten runtime (src/support.zig) adds Error, Diagnostic,
+// DeliveryQueue, Wake, Completion, WebObject and checkVersion.
+";
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn the_fixture_surface_emits_its_snapshot() {
+        let dir = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("tests/fixtures/surface");
+        let api: Api = serde_json::from_str(&std::fs::read_to_string(dir.join("expected.json")).unwrap()).unwrap();
+        for output in emit(&api).unwrap() {
+            let expected = std::fs::read_to_string(dir.join("zig").join(&output.path)).unwrap_or_default();
+            assert!(
+                output.contents == expected,
+                "zig/{} differs from what the emitter writes. Review the difference that this writes: `cargo run -p \
+                 mln-rs-binding-gen -- emit zig --out tools/binding-gen/tests/fixtures/surface/zig --model \
+                 tools/binding-gen/tests/fixtures/surface/expected.json`",
+                output.path.display()
+            );
+        }
+    }
+
+    #[test]
+    fn c_types_take_translate_cs_names() {
+        let cases = [
+            (CType::Scalar("uint32_t", "u32"), "u32"),
+            (CType::Scalar("char", "c_char"), "u8"),
+            (CType::named("mln_buffer_view"), "c.mln_buffer_view"),
+            (CType::Pointer { to: Box::new(CType::Void), mutable: true }, "?*anyopaque"),
+            (
+                CType::Pointer { to: Box::new(CType::named("mln_completion")), mutable: false },
+                "[*c]const c.mln_completion",
+            ),
+        ];
+        for (ty, expected) in cases {
+            assert_eq!(ctype(&ty), expected);
+        }
+    }
+
+    #[test]
+    fn tuples_take_zig_fmts_spacing() {
+        let args = |items: &[&str]| items.iter().map(|item| (*item).to_owned()).collect::<Vec<_>>();
+        assert_eq!(tuple(&args(&[])), ".{}");
+        assert_eq!(tuple(&args(&["a"])), ".{a}");
+        assert_eq!(tuple(&args(&["a", "b"])), ".{ a, b }");
+    }
+}

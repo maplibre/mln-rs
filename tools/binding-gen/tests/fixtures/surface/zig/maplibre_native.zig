@@ -1,0 +1,419 @@
+//! MapLibre Native for Zig: the binding of mln-rs's C API.
+//!
+//! Generated from mln-rs's binding model by `binding-gen emit zig`; don't edit
+//! it.
+//!
+//! The types and constants are declared here, and each module's free
+//! functions in a namespace of its name, such as `logging`. An object holds
+//! its C handle. A function that can fail returns an error of `Error` and
+//! takes an optional `*Diagnostic` last, which receives the library's
+//! message. Callbacks and completions run on the library's threads, or in the
+//! dispatch of the `DeliveryQueue` that they name, on a thread of yours.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+const c = @import("c");
+const support = @import("support");
+
+pub const Error = support.Error;
+pub const Diagnostic = support.Diagnostic;
+pub const DeliveryQueue = support.DeliveryQueue;
+pub const Wake = support.Wake;
+pub const Completion = support.Completion;
+pub const WebObject = support.WebObject;
+pub const checkVersion = support.checkVersion;
+
+comptime {
+    // `Error` has each kind of error that the docs name.
+    _ = [_]Error{ error.InvalidArgument, error.InvalidState, error.Unsupported, error.Failed, error.Cancelled, error.Busy, error.TargetLost, error.NotFound, error.AlreadyExists };
+}
+
+/// The most messages that wait for a `LogCallback`.
+///
+/// C: `MLN_MAX_QUEUED_MESSAGES`
+pub const max_queued_messages: u32 = c.MLN_MAX_QUEUED_MESSAGES;
+
+/// The severity of a log message.
+///
+/// A newer library can return values that this binding doesn't name.
+///
+/// C: `mln_log_severity`
+pub const LogSeverity = enum(u32) {
+    info = c.MLN_LOG_SEVERITY_INFO,
+    warning = c.MLN_LOG_SEVERITY_WARNING,
+    @"error" = c.MLN_LOG_SEVERITY_ERROR,
+    _,
+};
+
+/// A set of `LogSeverity` values.
+///
+/// C: `mln_log_severity_flags`
+pub const LogSeverities = packed struct(u32) {
+    _0: u1 = 0,
+    info: bool = false,
+    warning: bool = false,
+    @"error": bool = false,
+    _4: u28 = 0,
+
+    /// The severities that `logging.setCallback()` logs on a background thread.
+    pub const default: LogSeverities = .{ .info = true, .warning = true };
+
+    pub const all: LogSeverities = .{ .info = true, .warning = true, .@"error" = true };
+
+    comptime {
+        // Each bit and set is the C API's.
+        std.debug.assert(@as(u32, @bitCast(LogSeverities{ .info = true })) == c.MLN_LOG_SEVERITY_FLAG_INFO);
+        std.debug.assert(@as(u32, @bitCast(LogSeverities{ .warning = true })) == c.MLN_LOG_SEVERITY_FLAG_WARNING);
+        std.debug.assert(@as(u32, @bitCast(LogSeverities{ .@"error" = true })) == c.MLN_LOG_SEVERITY_FLAG_ERROR);
+        std.debug.assert(@as(u32, @bitCast(LogSeverities.default)) == c.MLN_LOG_SEVERITY_FLAG_DEFAULT);
+        std.debug.assert(@as(u32, @bitCast(LogSeverities.all)) == c.MLN_LOG_SEVERITY_FLAG_ALL);
+    }
+};
+
+/// Receives a log message, of the `max_queued_messages` that wait.
+///
+/// Threads:
+/// Runs on the thread that logged the message.
+///
+/// `message` is valid only until the callback returns.
+///
+/// C: `mln_log_callback`
+pub const LogCallback = struct {
+    context: ?*anyopaque,
+    log: *const fn (context: ?*anyopaque, severity: LogSeverity, code: i64, message: []const u8) void,
+    /// Runs once, after the library's last call, or when the function that
+    /// takes the callback fails.
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+
+    /// The callback that calls `log` with `context` and, once last,
+    /// `deinit(context)`.
+    pub fn init(
+        context: anytype,
+        comptime log: fn (@TypeOf(context), LogSeverity, i64, []const u8) void,
+        comptime deinit: ?fn (@TypeOf(context)) void,
+    ) LogCallback {
+        const Context = @TypeOf(context);
+        const Erased = struct {
+            fn erasedCall(ptr: ?*anyopaque, severity: LogSeverity, code: i64, message: []const u8) void {
+                return log(support.unerase(Context, ptr), severity, code, message);
+            }
+
+            fn erasedDeinit(ptr: ?*anyopaque) void {
+                if (deinit) |function| function(support.unerase(Context, ptr));
+            }
+        };
+        return .{
+            .context = support.erase(context),
+            .log = Erased.erasedCall,
+            .deinit = if (deinit == null) null else Erased.erasedDeinit,
+        };
+    }
+
+    fn trampoline(user_data: ?*anyopaque, severity: c.mln_log_severity, code: i64, message: c.mln_buffer_view) callconv(.c) void {
+        const self = support.callback(LogCallback, user_data);
+        self.log(self.context, @fromBackingInt(severity), code, support.slice(message));
+    }
+};
+
+/// A log callback, for `logging.setCallback()`.
+///
+/// C: `mln_log_handler`
+pub const LogHandler = struct {
+    /// The callback that the library calls.
+    callback: LogCallback,
+    /// The queue whose dispatch runs the callback and its `deinit`, or null to
+    /// run them on the library's threads.
+    queue: ?DeliveryQueue = null,
+    /// The severities that also go to the platform's log; none sends
+    /// `LogSeverities.all` nowhere else.
+    platform_severities: LogSeverities,
+
+    /// The C registration. Its user data is the caller's to release when the
+    /// function that takes it fails.
+    pub fn toC(self: LogHandler) Allocator.Error!c.mln_log_handler {
+        var raw = std.mem.zeroes(c.mln_log_handler);
+        raw.size = @sizeOf(c.mln_log_handler);
+        raw.platform_severities = @bitCast(self.platform_severities);
+        raw.callback = LogCallback.trampoline;
+        raw.user_data = try support.userData(self.callback);
+        raw.release_user_data = support.releaseUserData;
+        raw.queue = DeliveryQueue.handleOf(self.queue);
+        return raw;
+    }
+};
+
+/// Log messages from the library.
+pub const logging = struct {
+    /// Sends log messages to a callback.
+    ///
+    /// Errors:
+    /// - `error.InvalidArgument` when `handler`'s severities name unknown bits.
+    /// - `error.InvalidState` when `handler`'s queue was released.
+    ///
+    /// C: `mln_log_set_callback`
+    pub fn setCallback(handler: LogHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        const raw_handler = try handler.toC();
+        errdefer support.releaseUserData(raw_handler.user_data);
+        try support.call(c.mln_log_set_callback, .{&raw_handler}, diagnostic);
+    }
+
+    /// Stops logging; `logging.reset()` is this one, and `runtime.reset()`
+    /// another.
+    ///
+    /// C: `mln_logging_reset`
+    pub fn reset() void {
+        support.callInfallible("mln_logging_reset", c.mln_logging_reset, .{});
+    }
+};
+
+/// What a runtime reports about itself.
+///
+/// C: `mln_runtime_info`
+pub const RuntimeInfo = struct {
+    map_count: u32,
+    cache_path: ?[]const u8 = null,
+    /// The runtime's cache database, as it is on disk.
+    snapshot: []const u8,
+
+    /// The C value of `self`.
+    pub fn toC(self: RuntimeInfo) c.mln_runtime_info {
+        var raw = std.mem.zeroes(c.mln_runtime_info);
+        raw.size = @sizeOf(c.mln_runtime_info);
+        raw.map_count = self.map_count;
+        raw.cache_path = support.optionalView(self.cache_path);
+        raw.snapshot = self.snapshot.ptr;
+        raw.snapshot_size = self.snapshot.len;
+        return raw;
+    }
+
+    /// The value of `raw`, whose text and lists stay the library's.
+    pub fn fromC(raw: c.mln_runtime_info) RuntimeInfo {
+        return .{
+            .map_count = raw.map_count,
+            .cache_path = support.optionalSlice(raw.cache_path),
+            .snapshot = support.items(u8, raw.snapshot, raw.snapshot_size),
+        };
+    }
+};
+
+/// A maintenance action on a runtime's cache database.
+///
+/// A newer library can return values that this binding doesn't name.
+///
+/// C: `mln_cache_database_operation`
+pub const CacheDatabaseOperation = enum(u32) {
+    /// Deletes the ambient cache.
+    clear = c.MLN_CACHE_DATABASE_OPERATION_CLEAR,
+    reset = c.MLN_CACHE_DATABASE_OPERATION_RESET,
+    _,
+};
+
+/// A registry of plugins.
+///
+/// C: `mln_registry`
+pub const Registry = struct {
+    /// The C API's handle.
+    handle: c.mln_registry,
+
+    /// Releases the registry.
+    ///
+    /// C: `mln_registry_release`
+    pub fn deinit(self: Registry) void {
+        c.mln_registry_release(self.handle);
+    }
+};
+
+/// A runtime, which owns maps and their resources.
+///
+/// C: `mln_runtime`
+pub const Runtime = struct {
+    /// The C API's handle.
+    handle: c.mln_runtime,
+
+    /// Creates a runtime.
+    ///
+    /// C: `mln_runtime_new`
+    pub fn new(allocator: Allocator, options: RuntimeOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!Runtime {
+        var arena_state: std.heap.ArenaAllocator = .init(allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const raw_options = try options.toC(arena);
+        var out: c.mln_runtime = 0;
+        try support.call(c.mln_runtime_new, .{ &raw_options, &out }, diagnostic);
+        return .{ .handle = out };
+    }
+
+    /// Releases the runtime once its maps are gone.
+    ///
+    /// Errors:
+    /// - `error.InvalidState` when the runtime still has maps.
+    ///
+    /// C: `mln_runtime_release`
+    pub fn release(self: Runtime, completion: Completion, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        const raw_completion = try completion.toC();
+        errdefer support.releaseUserData(raw_completion.user_data);
+        try support.call(c.mln_runtime_release, .{ self.handle, &raw_completion }, diagnostic);
+    }
+
+    /// Releases the runtime in the background.
+    ///
+    /// C: `mln_runtime_dispose`
+    pub fn dispose(self: Runtime, diagnostic: ?*Diagnostic) Error!void {
+        try support.call(c.mln_runtime_dispose, .{self.handle}, diagnostic);
+    }
+
+    /// Runs a `CacheDatabaseOperation` on the runtime's database.
+    ///
+    /// Completion errors:
+    /// - `error.Unsupported` when the runtime has no
+    ///   `RuntimeOptions.cache_path`.
+    ///
+    /// C: `mln_runtime_run_cache_database_operation`
+    pub fn runCacheDatabaseOperation(self: Runtime, operation: CacheDatabaseOperation, completion: Completion, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        const raw_completion = try completion.toC();
+        errdefer support.releaseUserData(raw_completion.user_data);
+        try support.call(c.mln_runtime_run_cache_database_operation, .{ self.handle, @backingInt(operation), &raw_completion }, diagnostic);
+    }
+
+    /// Names the runtime in its log messages, and shares `registry`'s plugins.
+    ///
+    /// C: `mln_runtime_set_label`
+    pub fn setLabel(self: Runtime, label: []const u8, registry: Registry, diagnostic: ?*Diagnostic) Error!void {
+        try support.call(c.mln_runtime_set_label, .{ self.handle, support.view(label), registry.handle }, diagnostic);
+    }
+
+    /// Filters the runtime's requests.
+    ///
+    /// C: `mln_runtime_set_request_filter`
+    pub fn setRequestFilter(self: Runtime, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        const raw_handler = try handler.toC();
+        errdefer support.releaseUserData(raw_handler.user_data);
+        try support.call(c.mln_runtime_set_request_filter, .{ self.handle, &raw_handler }, diagnostic);
+    }
+};
+
+/// The settings of a new runtime.
+///
+/// C: `mln_runtime_options`
+pub const RuntimeOptions = struct {
+    /// The cache database's path, or none for no cache.
+    cache_path: ?[]const u8 = null,
+    registry: ?Registry = null,
+    maximum_cache_size: ?u64 = null,
+    tags: []const []const u8 = &.{},
+    statuses: []const u32 = &.{},
+    stretch_x: []const f32 = &.{},
+
+    /// The C value of `self`, whose lists are in memory of `arena`'s.
+    pub fn toC(self: RuntimeOptions, arena: Allocator) Allocator.Error!c.mln_runtime_options {
+        var raw = std.mem.zeroes(c.mln_runtime_options);
+        raw.size = @sizeOf(c.mln_runtime_options);
+        raw.cache_path = support.optionalView(self.cache_path);
+        raw.registry = if (self.registry) |value| value.handle else 0;
+        if (self.maximum_cache_size) |value| {
+            raw.fields |= c.MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE;
+            raw.maximum_cache_size = value;
+        }
+        const c_tags = try arena.alloc(c.mln_buffer_view, self.tags.len);
+        for (self.tags, c_tags) |item, *out| out.* = support.view(item);
+        raw.tags = c_tags.ptr;
+        raw.tag_count = c_tags.len;
+        raw.statuses = @ptrCast(self.statuses.ptr);
+        raw.statuse_count = self.statuses.len;
+        raw.stretch_x = @ptrCast(self.stretch_x.ptr);
+        raw.stretch_x_count = self.stretch_x.len;
+        return raw;
+    }
+};
+
+/// Decides whether a request may go to the network.
+///
+/// `url` is valid only until the callback returns.
+///
+/// The library waits for the callback to return.
+///
+/// C: `mln_request_filter`
+pub const RequestFilter = struct {
+    context: ?*anyopaque,
+    allows: *const fn (context: ?*anyopaque, url: []const u8) bool,
+    /// Runs once, after the library's last call, or when the function that
+    /// takes the callback fails.
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+
+    /// The callback that calls `allows` with `context` and, once last,
+    /// `deinit(context)`.
+    pub fn init(
+        context: anytype,
+        comptime allows: fn (@TypeOf(context), []const u8) bool,
+        comptime deinit: ?fn (@TypeOf(context)) void,
+    ) RequestFilter {
+        const Context = @TypeOf(context);
+        const Erased = struct {
+            fn erasedCall(ptr: ?*anyopaque, url: []const u8) bool {
+                return allows(support.unerase(Context, ptr), url);
+            }
+
+            fn erasedDeinit(ptr: ?*anyopaque) void {
+                if (deinit) |function| function(support.unerase(Context, ptr));
+            }
+        };
+        return .{
+            .context = support.erase(context),
+            .allows = Erased.erasedCall,
+            .deinit = if (deinit == null) null else Erased.erasedDeinit,
+        };
+    }
+
+    fn trampoline(user_data: ?*anyopaque, url: c.mln_buffer_view) callconv(.c) bool {
+        const self = support.callback(RequestFilter, user_data);
+        return self.allows(self.context, support.slice(url));
+    }
+};
+
+/// The hosts that requests may go to, which decide for a `RequestFilter` where
+/// a host's own code can't.
+///
+/// C: `mln_request_rules`
+pub const RequestRules = struct {
+    allowed_hosts: []const []const u8,
+
+    /// The C value of `self`, whose lists are in memory of `arena`'s.
+    pub fn toC(self: RequestRules, arena: Allocator) Allocator.Error!c.mln_request_rules {
+        var raw = std.mem.zeroes(c.mln_request_rules);
+        const c_allowed_hosts = try arena.alloc(c.mln_buffer_view, self.allowed_hosts.len);
+        for (self.allowed_hosts, c_allowed_hosts) |item, *out| out.* = support.view(item);
+        raw.allowed_hosts = c_allowed_hosts.ptr;
+        raw.allowed_host_count = c_allowed_hosts.len;
+        return raw;
+    }
+};
+
+/// A request filter, for `Runtime.setRequestFilter()`.
+///
+/// C: `mln_request_handler`
+pub const RequestHandler = struct {
+    /// The callback that the library calls.
+    callback: RequestFilter,
+
+    /// The C registration. Its user data is the caller's to release when the
+    /// function that takes it fails.
+    pub fn toC(self: RequestHandler) Allocator.Error!c.mln_request_handler {
+        var raw = std.mem.zeroes(c.mln_request_handler);
+        raw.size = @sizeOf(c.mln_request_handler);
+        raw.callback = RequestFilter.trampoline;
+        raw.user_data = try support.userData(self.callback);
+        raw.release_user_data = support.releaseUserData;
+        return raw;
+    }
+};
+
+/// Runtimes.
+pub const runtime = struct {
+    /// Resets every runtime, unlike `logging.reset()`; see `runtime.reset()`.
+    ///
+    /// C: `mln_runtime_reset`
+    pub fn reset() void {
+        support.callInfallible("mln_runtime_reset", c.mln_runtime_reset, .{});
+    }
+};

@@ -1,0 +1,90 @@
+// The public API of the Zig binding's generated source, from
+// `binding-gen emit zig`: its declarations without their bodies. The
+// handwritten runtime (src/support.zig) adds Error, Diagnostic,
+// DeliveryQueue, Wake, Completion, WebObject and checkVersion.
+pub const max_queued_messages: u32 = 1024;
+pub const LogSeverity = enum(u32) {
+    info = 1,
+    warning = 2,
+    @"error" = 3,
+    _,
+};
+pub const LogSeverities = packed struct(u32) {
+    info: bool = false, // bit 1
+    warning: bool = false, // bit 2
+    @"error": bool = false, // bit 3
+    pub const default: LogSeverities = .{ .info = true, .warning = true };
+    pub const all: LogSeverities = .{ .info = true, .warning = true, .@"error" = true };
+};
+pub const LogCallback = struct {
+    context: ?*anyopaque,
+    log: *const fn (context: ?*anyopaque, severity: LogSeverity, code: i64, message: []const u8) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime log: fn (@TypeOf(context), LogSeverity, i64, []const u8) void, comptime deinit: ?fn (@TypeOf(context)) void) LogCallback;
+};
+pub const LogHandler = struct {
+    callback: LogCallback,
+    queue: ?DeliveryQueue = null,
+    platform_severities: LogSeverities,
+    pub fn toC(self: LogHandler) Allocator.Error!c.mln_log_handler;
+};
+pub const logging = struct {
+    pub fn setCallback(handler: LogHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn reset() void;
+};
+pub const RuntimeInfo = struct {
+    map_count: u32,
+    cache_path: ?[]const u8 = null,
+    snapshot: []const u8,
+    pub fn toC(self: RuntimeInfo) c.mln_runtime_info;
+    pub fn fromC(raw: c.mln_runtime_info) RuntimeInfo;
+};
+pub const CacheDatabaseOperation = enum(u32) {
+    clear = 1,
+    reset = 4,
+    _,
+};
+pub const Registry = struct {
+    handle: c.mln_registry,
+    pub fn deinit(self: Registry) void;
+};
+pub const Runtime = struct {
+    handle: c.mln_runtime,
+    pub fn new(allocator: Allocator, options: RuntimeOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!Runtime;
+    pub fn release(self: Runtime, completion: Completion, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn dispose(self: Runtime, diagnostic: ?*Diagnostic) Error!void;
+    pub fn runCacheDatabaseOperation(self: Runtime, operation: CacheDatabaseOperation, completion: Completion, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setLabel(self: Runtime, label: []const u8, registry: Registry, diagnostic: ?*Diagnostic) Error!void;
+    pub fn setRequestFilter(self: Runtime, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+};
+pub const RuntimeOptions = struct {
+    cache_path: ?[]const u8 = null,
+    registry: ?Registry = null,
+    maximum_cache_size: ?u64 = null,
+    tags: []const []const u8 = &.{},
+    statuses: []const u32 = &.{},
+    stretch_x: []const f32 = &.{},
+    pub fn toC(self: RuntimeOptions, arena: Allocator) Allocator.Error!c.mln_runtime_options;
+};
+pub const RequestFilter = struct {
+    context: ?*anyopaque,
+    allows: *const fn (context: ?*anyopaque, url: []const u8) bool,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime allows: fn (@TypeOf(context), []const u8) bool, comptime deinit: ?fn (@TypeOf(context)) void) RequestFilter;
+};
+pub const RequestRules = struct {
+    allowed_hosts: []const []const u8,
+    pub fn toC(self: RequestRules, arena: Allocator) Allocator.Error!c.mln_request_rules;
+};
+pub const RequestHandler = struct {
+    callback: RequestFilter,
+    pub fn toC(self: RequestHandler) Allocator.Error!c.mln_request_handler;
+};
+pub const runtime = struct {
+    pub fn reset() void;
+};
+
+// Left out: the model's items that this binding has no form for yet, and why.
+// runtime.get_cache_size: `runtime.get_cache_size`: the C emitter generates no C form for a completion with a value yet
+// runtime.get_info: the model doesn't say how long the text, bytes or lists of a returned `runtime_info` live
+// runtime.merge_into: `runtime.merge_into`: the C emitter generates no C form for a consuming receiver yet

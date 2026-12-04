@@ -1,7 +1,11 @@
 //! `binding-gen extract` writes ffi/runtime/api.json from the binding
 //! surface; `binding-gen generate` writes every committed generated file
-//! and removes the ones it no longer writes (`mise run generate:bindings`); `binding-gen emit c --headers <dir>`
-//! writes the C headers under `<dir>/maplibre_native_c` from api.json.
+//! and removes the ones it no longer writes (`mise run generate:bindings`);
+//! `binding-gen emit c --headers <dir>` writes the C headers under
+//! `<dir>/maplibre_native_c` from api.json; and
+//! `binding-gen emit zig --out <dir>` writes the Zig binding's generated
+//! source and API dump to `<dir>`, from api.json or from the model that
+//! `--model <path>` names.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -9,7 +13,8 @@ use std::process::ExitCode;
 use binding_gen::{API_JSON, Output};
 use mln_ffi_model::schema::Api;
 
-const USAGE: &str = "usage: binding-gen extract | generate | emit c --headers <dir>";
+const USAGE: &str =
+    "usage: binding-gen extract | generate | emit c --headers <dir> | emit zig --out <dir> [--model <api.json>]";
 
 #[expect(clippy::print_stderr, reason = "a command-line tool reports to stderr")]
 fn main() -> ExitCode {
@@ -36,7 +41,13 @@ fn main() -> ExitCode {
             (outputs, repo)
         }
         ["emit", "c", "--headers", dir] => {
-            (read_api(&repo).and_then(|api| binding_gen::emit::c::headers(&api)), PathBuf::from(dir))
+            (read_api(&repo.join(API_JSON)).and_then(|api| binding_gen::emit::c::headers(&api)), PathBuf::from(dir))
+        }
+        ["emit", "zig", "--out", dir] => {
+            (read_api(&repo.join(API_JSON)).and_then(|api| binding_gen::emit::zig::emit(&api)), PathBuf::from(dir))
+        }
+        ["emit", "zig", "--out", dir, "--model", model] => {
+            (read_api(Path::new(model)).and_then(|api| binding_gen::emit::zig::emit(&api)), PathBuf::from(dir))
         }
         _ => {
             eprintln!("{USAGE}");
@@ -62,8 +73,8 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// The committed model, which emitters read.
-fn read_api(repo: &Path) -> Result<Api, String> {
-    let text = std::fs::read_to_string(repo.join(API_JSON)).map_err(|error| format!("{API_JSON}: {error}"))?;
-    serde_json::from_str(&text).map_err(|error| format!("{API_JSON}: {error}"))
+/// The model at `path`, such as the committed api.json, which emitters read.
+fn read_api(path: &Path) -> Result<Api, String> {
+    let text = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))
 }

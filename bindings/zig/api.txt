@@ -1,0 +1,378 @@
+// The public API of the Zig binding's generated source, from
+// `binding-gen emit zig`: its declarations without their bodies. The
+// handwritten runtime (src/support.zig) adds Error, Diagnostic,
+// DeliveryQueue, Wake, Completion, WebObject and checkVersion.
+pub const LogSeverity = enum(u32) {
+    info = 1,
+    warning = 2,
+    @"error" = 3,
+    _,
+};
+pub const LogSeverities = packed struct(u32) {
+    info: bool = false, // bit 1
+    warning: bool = false, // bit 2
+    @"error": bool = false, // bit 3
+    pub const default: LogSeverities = .{ .info = true, .warning = true };
+    pub const all: LogSeverities = .{ .info = true, .warning = true, .@"error" = true };
+};
+pub const LogEvent = enum(u32) {
+    general = 0,
+    setup = 1,
+    parse_style = 3,
+    parse_tile = 4,
+    render = 5,
+    style = 6,
+    database = 7,
+    http_request = 8,
+    sprite = 9,
+    image = 10,
+    graphics_backend = 11,
+    crash = 14,
+    glyph = 15,
+    timing = 16,
+    _,
+};
+pub const LogCallback = struct {
+    context: ?*anyopaque,
+    log: *const fn (context: ?*anyopaque, severity: LogSeverity, event: LogEvent, code: i64, message: []const u8) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime log: fn (@TypeOf(context), LogSeverity, LogEvent, i64, []const u8) void, comptime deinit: ?fn (@TypeOf(context)) void) LogCallback;
+};
+pub const LogHandler = struct {
+    callback: LogCallback,
+    queue: ?DeliveryQueue = null,
+    platform_severities: LogSeverities,
+    pub fn toC(self: LogHandler) Allocator.Error!c.mln_log_handler;
+};
+pub const logging = struct {
+    pub fn setCallback(handler: LogHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn clearCallback() void;
+    pub fn setAsyncSeverityMask(mask: LogSeverities) void;
+};
+pub const LogicalSize = struct {
+    width: u32,
+    height: u32,
+    pub fn toC(self: LogicalSize) c.mln_logical_size;
+};
+pub const LatLng = struct {
+    latitude: f64,
+    longitude: f64,
+    pub fn toC(self: LatLng) c.mln_lat_lng;
+};
+pub const Registry = struct {
+    handle: c.mln_registry,
+    pub fn deinit(self: Registry) void;
+};
+pub const texture_ring_max_depth: u32 = 8;
+pub const VulkanNonDispatchableHandle = enum(u64) { _ };
+pub const GpuExportKind = enum(u32) {
+    none = 0,
+    io_surface = 1,
+    dma_buf = 2,
+    android_hardware_buffer = 3,
+    dxgi_shared_handle = 4,
+    opaque_fd = 5,
+    _,
+};
+pub const GpuExportKinds = packed struct(u32) {
+    io_surface: bool = false, // bit 0
+    dma_buf: bool = false, // bit 1
+    android_hardware_buffer: bool = false, // bit 2
+    dxgi_shared_handle: bool = false, // bit 3
+    opaque_fd: bool = false, // bit 4
+};
+pub const RenderTarget = union(RenderTarget.Kind) {
+    offscreen: OffscreenTarget,
+    metal_layer: MetalLayerTarget,
+    win32_window: Win32WindowTarget,
+    xlib_window: XlibWindowTarget,
+    wayland_surface: WaylandSurfaceTarget,
+    android_window: AndroidWindowTarget,
+    ohos_window: OhosWindowTarget,
+    vulkan_surface: VulkanSurfaceTarget,
+    open_gl_surface: OpenGlSurfaceTarget,
+    metal_borrowed_textures: MetalBorrowedTexturesTarget,
+    vulkan_borrowed_textures: VulkanBorrowedTexturesTarget,
+    open_gl_borrowed_textures: OpenGlBorrowedTexturesTarget,
+    web_gpu_borrowed_textures: WebGpuBorrowedTexturesTarget,
+    exported_ring: ExportedRingTarget,
+    web_canvas: WebCanvasTarget,
+    d3d12_borrowed_textures: D3d12BorrowedTexturesTarget,
+    d3d12_composition: D3d12CompositionTarget,
+    web_gl_borrowed_textures: WebGlBorrowedTexturesTarget,
+    pub const Kind = enum(u32) {
+        offscreen = 1,
+        metal_layer = 2,
+        win32_window = 3,
+        xlib_window = 4,
+        wayland_surface = 5,
+        android_window = 6,
+        ohos_window = 7,
+        vulkan_surface = 10,
+        open_gl_surface = 11,
+        metal_borrowed_textures = 12,
+        vulkan_borrowed_textures = 13,
+        open_gl_borrowed_textures = 14,
+        web_gpu_borrowed_textures = 15,
+        exported_ring = 16,
+        web_canvas = 17,
+        d3d12_borrowed_textures = 18,
+        d3d12_composition = 19,
+        web_gl_borrowed_textures = 20,
+    };
+    pub fn toC(self: RenderTarget, arena: Allocator) Allocator.Error!c.mln_render_target;
+};
+pub const OffscreenTarget = struct {
+    logical_size: LogicalSize,
+    pub fn toC(self: OffscreenTarget) c.mln_offscreen_target;
+};
+pub const MetalLayerTarget = struct {
+    logical_size: LogicalSize,
+    layer: *anyopaque,
+    pub fn toC(self: MetalLayerTarget) c.mln_metal_layer_target;
+};
+pub const Win32WindowTarget = struct {
+    logical_size: LogicalSize,
+    window: *anyopaque,
+    pub fn toC(self: Win32WindowTarget) c.mln_win32_window_target;
+};
+pub const XlibWindowTarget = struct {
+    logical_size: LogicalSize,
+    display: *anyopaque,
+    window: u64,
+    pub fn toC(self: XlibWindowTarget) c.mln_xlib_window_target;
+};
+pub const WaylandSurfaceTarget = struct {
+    logical_size: LogicalSize,
+    display: *anyopaque,
+    surface: *anyopaque,
+    pub fn toC(self: WaylandSurfaceTarget) c.mln_wayland_surface_target;
+};
+pub const AndroidWindowTarget = struct {
+    logical_size: LogicalSize,
+    window: *anyopaque,
+    pub fn toC(self: AndroidWindowTarget) c.mln_android_window_target;
+};
+pub const OhosWindowTarget = struct {
+    logical_size: LogicalSize,
+    window: *anyopaque,
+    pub fn toC(self: OhosWindowTarget) c.mln_ohos_window_target;
+};
+pub const WebCanvasTarget = struct {
+    logical_size: LogicalSize,
+    canvas: WebObject,
+    format: ?[]const u8 = null,
+    pub fn toC(self: WebCanvasTarget) c.mln_web_canvas_target;
+};
+pub const VulkanSurfaceTarget = struct {
+    logical_size: LogicalSize,
+    surface: VulkanNonDispatchableHandle,
+    pub fn toC(self: VulkanSurfaceTarget) c.mln_vulkan_surface_target;
+};
+pub const OpenGlSurfaceTarget = struct {
+    logical_size: LogicalSize,
+    surface: *anyopaque,
+    pub fn toC(self: OpenGlSurfaceTarget) c.mln_open_gl_surface_target;
+};
+pub const MetalBorrowedTexture = struct {
+    texture: *anyopaque,
+    pub fn toC(self: MetalBorrowedTexture) c.mln_metal_borrowed_texture;
+};
+pub const MetalBorrowedTexturesTarget = struct {
+    logical_size: LogicalSize,
+    physical_width: u32,
+    physical_height: u32,
+    textures: []const MetalBorrowedTexture,
+    depth_textures: []const MetalBorrowedTexture,
+    pub fn toC(self: MetalBorrowedTexturesTarget, arena: Allocator) Allocator.Error!c.mln_metal_borrowed_textures_target;
+};
+pub const VulkanBorrowedTexture = struct {
+    image: VulkanNonDispatchableHandle,
+    image_view: VulkanNonDispatchableHandle,
+    pub fn toC(self: VulkanBorrowedTexture) c.mln_vulkan_borrowed_texture;
+};
+pub const VulkanImageOwner = enum(u32) {
+    graphics_queue = 0,
+    external = 1,
+    foreign = 2,
+    _,
+};
+pub const VulkanBorrowedTexturesTarget = struct {
+    logical_size: LogicalSize,
+    physical_width: u32,
+    physical_height: u32,
+    textures: []const VulkanBorrowedTexture,
+    format: u32,
+    final_layout: u32,
+    owner: VulkanImageOwner,
+    depth_textures: []const VulkanBorrowedTexture,
+    depth_format: u32,
+    depth_final_layout: u32,
+    pub fn toC(self: VulkanBorrowedTexturesTarget, arena: Allocator) Allocator.Error!c.mln_vulkan_borrowed_textures_target;
+};
+pub const OpenGlBorrowedTexture = struct {
+    texture: u32,
+    pub fn toC(self: OpenGlBorrowedTexture) c.mln_open_gl_borrowed_texture;
+};
+pub const OpenGlBorrowedTexturesTarget = struct {
+    logical_size: LogicalSize,
+    physical_width: u32,
+    physical_height: u32,
+    textures: []const OpenGlBorrowedTexture,
+    target: u32,
+    depth_textures: []const OpenGlBorrowedTexture,
+    pub fn toC(self: OpenGlBorrowedTexturesTarget, arena: Allocator) Allocator.Error!c.mln_open_gl_borrowed_textures_target;
+};
+pub const WebGlBorrowedTexture = struct {
+    texture: WebObject,
+    pub fn toC(self: WebGlBorrowedTexture) c.mln_web_gl_borrowed_texture;
+};
+pub const WebGlBorrowedTexturesTarget = struct {
+    logical_size: LogicalSize,
+    physical_width: u32,
+    physical_height: u32,
+    textures: []const WebGlBorrowedTexture,
+    depth_textures: []const WebGlBorrowedTexture,
+    pub fn toC(self: WebGlBorrowedTexturesTarget, arena: Allocator) Allocator.Error!c.mln_web_gl_borrowed_textures_target;
+};
+pub const WebGpuBorrowedTexture = struct {
+    texture: WebObject,
+    pub fn toC(self: WebGpuBorrowedTexture) c.mln_web_gpu_borrowed_texture;
+};
+pub const WebGpuBorrowedTexturesTarget = struct {
+    logical_size: LogicalSize,
+    physical_width: u32,
+    physical_height: u32,
+    textures: []const WebGpuBorrowedTexture,
+    format: []const u8,
+    depth_textures: []const WebGpuBorrowedTexture,
+    depth_format: ?[]const u8 = null,
+    pub fn toC(self: WebGpuBorrowedTexturesTarget, arena: Allocator) Allocator.Error!c.mln_web_gpu_borrowed_textures_target;
+};
+pub const D3d12BorrowedTexture = struct {
+    resource: *anyopaque,
+    pub fn toC(self: D3d12BorrowedTexture) c.mln_d3d12_borrowed_texture;
+};
+pub const D3d12BorrowedTexturesTarget = struct {
+    logical_size: LogicalSize,
+    physical_width: u32,
+    physical_height: u32,
+    textures: []const D3d12BorrowedTexture,
+    state: u32,
+    depth_textures: []const D3d12BorrowedTexture,
+    depth_state: u32,
+    pub fn toC(self: D3d12BorrowedTexturesTarget, arena: Allocator) Allocator.Error!c.mln_d3d12_borrowed_textures_target;
+};
+pub const D3d12CompositionKind = enum(u32) {
+    visual = 1,
+    swap_chain_panel = 2,
+    _,
+};
+pub const D3d12CompositionTarget = struct {
+    logical_size: LogicalSize,
+    kind: D3d12CompositionKind,
+    object: *anyopaque,
+    pub fn toC(self: D3d12CompositionTarget) c.mln_d3d12_composition_target;
+};
+pub const DmaBufFormat = struct {
+    fourcc: u32,
+    modifier: u64,
+    pub fn toC(self: DmaBufFormat) c.mln_dma_buf_format;
+};
+pub const ExportedRingTarget = struct {
+    logical_size: LogicalSize,
+    texture_count: u32,
+    export_kinds: GpuExportKinds,
+    dma_buf_formats: []const DmaBufFormat,
+    android_hardware_buffer_usage: u64,
+    pub fn toC(self: ExportedRingTarget, arena: Allocator) Allocator.Error!c.mln_exported_ring_target;
+};
+pub const CacheDatabaseOperation = enum(u32) {
+    clear = 1,
+    invalidate = 2,
+    pack = 3,
+    reset = 4,
+    _,
+};
+pub const RuntimeOptions = struct {
+    asset_path: ?[]const u8 = null,
+    cache_path: ?[]const u8 = null,
+    registry: ?Registry = null,
+    pub fn toC(self: RuntimeOptions) c.mln_runtime_options;
+};
+pub const Runtime = struct {
+    handle: c.mln_runtime,
+    pub fn create(options: RuntimeOptions, diagnostic: ?*Diagnostic) Error!Runtime;
+    pub fn runCacheDatabaseOperation(self: Runtime, operation: CacheDatabaseOperation, completion: Completion, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn release(self: Runtime, completion: Completion, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn dispose(self: Runtime, diagnostic: ?*Diagnostic) Error!void;
+};
+pub const CanonicalTileId = struct {
+    z: u32,
+    x: u32,
+    y: u32,
+    pub fn toC(self: CanonicalTileId) c.mln_canonical_tile_id;
+};
+pub const StyleExpressionTypeKind = enum(u32) {
+    value = 0,
+    number = 1,
+    string = 2,
+    boolean = 3,
+    color = 4,
+    object = 5,
+    formatted = 6,
+    image = 7,
+    padding = 8,
+    variable_anchor_offset_collection = 9,
+    array = 10,
+    _,
+};
+pub const StyleExpressionType = struct {
+    kind: StyleExpressionTypeKind,
+    item_kind: StyleExpressionTypeKind,
+    item_count: u32,
+    pub fn toC(self: StyleExpressionType) c.mln_style_expression_type;
+};
+pub const StyleExpressionOptions = struct {
+    expected_type: ?StyleExpressionType = null,
+    registry: ?Registry = null,
+    pub fn toC(self: StyleExpressionOptions) c.mln_style_expression_options;
+};
+pub const StyleExpressionCamera = struct {
+    zoom: f64,
+    bearing: f64,
+    pitch: f64,
+    roll: f64,
+    field_of_view: f64,
+    center: LatLng,
+    center_altitude: f64,
+    viewport_width: f64,
+    viewport_height: f64,
+    meters_per_pixel: f64,
+    is_globe: bool,
+    pub fn toC(self: StyleExpressionCamera) c.mln_style_expression_camera;
+};
+pub const StyleExpressionInputs = struct {
+    zoom: ?f64 = null,
+    color_ramp_parameter: ?f64 = null,
+    feature: ?[]const u8 = null,
+    feature_state: ?[]const u8 = null,
+    global_state: ?[]const u8 = null,
+    canonical_tile_id: ?CanonicalTileId = null,
+    available_images: []const []const u8 = &.{},
+    camera: ?StyleExpressionCamera = null,
+    pub fn toC(self: StyleExpressionInputs, arena: Allocator) Allocator.Error!c.mln_style_expression_inputs;
+};
+pub const StyleExpressionInfo = struct {
+    is_feature_constant: bool,
+    is_zoom_constant: bool,
+    pub fn toC(self: StyleExpressionInfo) c.mln_style_expression_info;
+    pub fn fromC(raw: c.mln_style_expression_info) StyleExpressionInfo;
+};
+pub const StyleExpression = struct {
+    handle: c.mln_style_expression,
+    pub fn create(expression: []const u8, options: StyleExpressionOptions, diagnostic: ?*Diagnostic) Error!StyleExpression;
+    pub fn deinit(self: StyleExpression) void;
+    pub fn getInfo(self: StyleExpression) StyleExpressionInfo;
+    pub fn evaluate(self: StyleExpression, allocator: Allocator, inputs: StyleExpressionInputs, diagnostic: ?*Diagnostic) (Error || Allocator.Error)![]u8;
+};
