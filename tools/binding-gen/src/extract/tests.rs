@@ -23,6 +23,7 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
                 "items.rs:9:5: each value has an explicit discriminant",
                 "items.rs:15:15: an `Option` field has `#[ffi(bit = n)]` unless its type can hold none itself",
                 "items.rs:19:12: an item of the binding surface has a doc comment",
+                "mod.rs:7:1: a module of the binding surface exists on every platform",
             ]),
         ),
         (

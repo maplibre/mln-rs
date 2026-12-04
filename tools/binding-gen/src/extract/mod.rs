@@ -3,8 +3,10 @@
 //!
 //! It starts at the surface's `mod.rs`, whose `mod x;` items are the
 //! model's modules in order, and follows each module's own `mod y;` items
-//! to `y.rs` or `y/mod.rs`. It reads every file whatever `#[cfg]` says, so
-//! one pass covers every platform. Each item under an `#[ffi::*]` attribute
+//! to their files as rustc does, `#[path]` included. It reads every file
+//! whatever `#[cfg]` says, so one pass covers every platform, but skips
+//! `#[cfg(test)]` modules, and a module of the surface has no `#[cfg]`, as
+//! it exists on every platform. Each item under an `#[ffi::*]` attribute
 //! lowers through `mln_ffi_model`'s front-end, which the attribute macros
 //! check the same items with; then `resolve` checks what needs several
 //! items and resolves references and intra-doc links to ids.
@@ -61,9 +63,17 @@ pub fn extract(api_dir: &Path, display_root: &Path) -> Result<Api, Errors> {
     let mut module_locations = Vec::new();
     for item in &file.items {
         match item {
+            Item::Mod(module) if is_test(&module.attrs) => {}
+            Item::Mod(module) if module.attrs.iter().any(|attr| attr.path().is_ident("cfg")) => {
+                extractor.error(
+                    &root,
+                    module.span(),
+                    "a module of the binding surface exists on every platform: no `#[cfg]`",
+                );
+            }
             Item::Mod(module) if module.content.is_none() => {
                 let name = module.ident.to_string();
-                let path = module_file(api_dir, &name);
+                let Some(path) = extractor.module_path(&root, api_dir, api_dir, module) else { continue };
                 let Some(module_file) = extractor.parse(&path) else { continue };
                 let at = Location { file: extractor.display(&path), line: 1, column: 1 };
                 match frontend::module_doc(&module_file.attrs, module.span()) {
@@ -73,7 +83,7 @@ pub fn extract(api_dir: &Path, display_root: &Path) -> Result<Api, Errors> {
                     }
                     Err(error) => extractor.errors.push(format!("{at}: {error}")),
                 }
-                let dir = path.with_extension("");
+                let dir = submodule_dir(&path, path_attr(&module.attrs).is_some());
                 extractor.items(&name, &path, &dir, &module_file.items);
             }
             Item::Mod(module) => {
@@ -93,6 +103,26 @@ pub fn extract(api_dir: &Path, display_root: &Path) -> Result<Api, Errors> {
 fn module_file(dir: &Path, name: &str) -> PathBuf {
     let file = dir.join(format!("{name}.rs"));
     if file.exists() { file } else { dir.join(name).join("mod.rs") }
+}
+
+/// The directory of the submodules of the module in `file`: its own
+/// directory for a `mod.rs` or a file that `#[path]` names, and otherwise
+/// the directory named for the file.
+fn submodule_dir(file: &Path, by_path: bool) -> PathBuf {
+    let parent = || file.parent().map(Path::to_path_buf).unwrap_or_default();
+    if by_path || file.file_name().is_some_and(|name| name == "mod.rs") { parent() } else { file.with_extension("") }
+}
+
+/// The value of a `#[path = ".."]` attribute among `attrs`.
+fn path_attr(attrs: &[syn::Attribute]) -> Option<&syn::Attribute> {
+    attrs.iter().find(|attr| attr.path().is_ident("path"))
+}
+
+/// Whether `attrs` have `#[cfg(test)]`: test code isn't the surface's.
+fn is_test(attrs: &[syn::Attribute]) -> bool {
+    attrs
+        .iter()
+        .any(|attr| attr.path().is_ident("cfg") && attr.parse_args::<syn::Ident>().is_ok_and(|ident| ident == "test"))
 }
 
 struct Extractor<'a> {
@@ -142,21 +172,49 @@ impl Extractor<'_> {
     /// Collects the annotated items among `items` of module `module`, in
     /// the file `path`, whose submodules are in `dir`.
     fn items(&mut self, module: &str, path: &Path, dir: &Path, items: &[Item]) {
+        self.items_in(module, path, dir, None, items);
+    }
+
+    /// As [`Self::items`], for the items of an inline module when `inline`
+    /// is its directory, where its `#[path]`s are relative to.
+    fn items_in(&mut self, module: &str, path: &Path, dir: &Path, inline: Option<&Path>, items: &[Item]) {
         for item in items {
             match item {
+                Item::Mod(inner) if is_test(&inner.attrs) => {}
                 Item::Mod(inner) => {
+                    let inner_dir = dir.join(inner.ident.to_string());
                     if let Some((_, items)) = &inner.content {
-                        self.items(module, path, &dir.join(inner.ident.to_string()), items);
-                    } else {
-                        let file = module_file(dir, &inner.ident.to_string());
-                        if let Some(parsed) = self.parse(&file) {
-                            self.items(module, &file, &file.with_extension(""), &parsed.items);
-                        }
+                        self.items_in(module, path, &inner_dir, Some(&inner_dir), items);
+                        continue;
+                    }
+                    // A `#[path]` outside an inline module is relative to the
+                    // directory of the file that declares it.
+                    let path_dir = inline.map_or_else(|| submodule_dir(path, true), Path::to_path_buf);
+                    let Some(file) = self.module_path(path, dir, &path_dir, inner) else { continue };
+                    if let Some(parsed) = self.parse(&file) {
+                        let dir = submodule_dir(&file, path_attr(&inner.attrs).is_some());
+                        self.items(module, &file, &dir, &parsed.items);
                     }
                 }
                 Item::Use(item) => self.forbid_alias(path, &item.tree),
                 item => self.item(module, path, item),
             }
+        }
+    }
+
+    /// The file of `module`, declared in the file `path`: by its
+    /// `#[path]`, relative to `path_dir`, or by its name in `dir`.
+    fn module_path(&mut self, path: &Path, dir: &Path, path_dir: &Path, module: &syn::ItemMod) -> Option<PathBuf> {
+        let Some(attr) = path_attr(&module.attrs) else { return Some(module_file(dir, &module.ident.to_string())) };
+        if let syn::Meta::NameValue(syn::MetaNameValue {
+            value: syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(file), .. }),
+            ..
+        }) = &attr.meta
+        {
+            Some(path_dir.join(file.value()))
+        } else {
+            self.error(path, attr.span(), "`#[path]` names a file: `#[path = \"file.rs\"]`");
+            None
         }
     }
 

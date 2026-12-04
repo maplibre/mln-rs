@@ -33,28 +33,7 @@ pub trait LogCallback: Send + Sync {
     fn log(&self, severity: LogSeverity, code: i64, message: &str);
 }
 
-/// A log callback, for [`set_callback`].
-#[ffi::registration]
-pub struct LogHandler {
-    pub callback: Box<dyn LogCallback>,
-    /// The severities that also go to the platform's log; none sends
-    /// [`LogSeverities::ALL`] nowhere else.
-    pub platform_severities: LogSeverities,
-}
+mod handler;
 
-/// Sends log messages to a callback.
-///
-/// # Errors
-///
-/// - [`ErrorKind::InvalidArgument`] when `handler`'s severities name unknown
-///   bits.
-#[ffi::export]
-#[ffi(name = "log_set_callback")]
-pub fn set_callback(handler: LogHandler) -> Result<(), Error> {
-    #[cfg(target_os = "android")]
-    android_only();
-    Ok(())
-}
-
-/// Not part of the surface.
-pub fn helper() {}
+#[cfg(test)]
+mod tests;
