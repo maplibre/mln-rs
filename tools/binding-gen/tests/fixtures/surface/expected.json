@@ -540,6 +540,26 @@
       }
     },
     {
+      "id": "runtime.get_cache_size",
+      "name": "get_cache_size",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::get_cache_size",
+      "c": "mln_runtime_get_cache_size",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": {
+          "prim": "u64"
+        }
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Measures the runtime's cache database, in bytes."
+      }
+    },
+    {
       "id": "runtime.get_info",
       "name": "get_info",
       "module": "runtime",

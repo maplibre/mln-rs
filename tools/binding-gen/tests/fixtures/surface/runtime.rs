@@ -50,6 +50,10 @@ impl Runtime {
     #[ffi(execution = operation)]
     pub fn run_cache_database_operation(&self, operation: CacheDatabaseOperation) -> Result<Completion<()>, Error> {}
 
+    /// Measures the runtime's cache database, in bytes.
+    #[ffi(execution = query)]
+    pub fn get_cache_size(&self) -> Result<Completion<u64>, Error> {}
+
     /// Reads the runtime's [info](RuntimeInfo); see [`Self::dispose`].
     pub fn get_info(&self) -> RuntimeInfo {}
 
