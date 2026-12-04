@@ -13,7 +13,14 @@
 //!   the bits of their enum;
 //! - an object is resolved from its handle through `handles::resolve`, with
 //!   the null handle as none where none is allowed;
-//! - a record decodes field by field in a function of its own;
+//! - a platform object is checked not to be null or 0 through
+//!   `abi::native_pointer`, `abi::native_id` and `abi::web_object`, and a
+//!   newtype wraps its primitive;
+//! - a record decodes field by field in a function of its own, which is
+//!   unsafe when the record holds views or arrays;
+//! - a union is read through `abi::read_sized` by a `pub(crate)` reader of
+//!   its own, `read_<union>`, which decodes the member of its data that its
+//!   kind selects; handwritten exports that take the union call it too;
 //! - options are read through `abi::read_sized_uninit`, which leaves each
 //!   member with a bit unread until `abi::Fields` shows its bit set, and a
 //!   null pointer is the options' defaults;
@@ -74,7 +81,8 @@ pub(crate) fn mod_rs(modules: &[&str]) -> String {
     out
 }
 
-/// The exports of `module`, or `None` when it has no functions.
+/// The exports of `module` and the readers of its unions, or `None` when it
+/// has neither functions nor unions.
 ///
 /// # Errors
 ///
@@ -82,11 +90,23 @@ pub(crate) fn mod_rs(modules: &[&str]) -> String {
 /// yet.
 pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<Option<String>, String> {
     let functions = lower::module_functions(model, &module.name);
-    if functions.is_empty() {
+    let unions: Vec<&str> = model
+        .api
+        .types
+        .iter()
+        .filter(|def| def.module == module.name && matches!(def.kind, TypeKind::Union { .. }))
+        .map(|def| def.id.as_str())
+        .collect();
+    if functions.is_empty() && unions.is_empty() {
         return Ok(None);
     }
     let mut generator =
         Generator { model, uses: Uses::default(), known: BTreeMap::new(), helpers: Vec::new(), comments: Vec::new() };
+    // A union's reader is the crate's, for the handwritten exports that take
+    // one too.
+    for id in unions {
+        generator.request(Helper::Union(id.to_owned()));
+    }
     let mut exports = Vec::new();
     for function in functions {
         exports.push(match function {
@@ -158,6 +178,9 @@ impl Uses {
 enum Helper {
     /// The reader of a caller's options.
     Options(String),
+    /// The reader of a caller's union, which the crate's other modules call
+    /// too.
+    Union(String),
     /// The decoder of a caller's record.
     Decode(String),
     /// The encoder of a record for the caller.
@@ -172,8 +195,9 @@ impl Helper {
         match self {
             Self::Registration(_) => 0,
             Self::Options(_) => 1,
-            Self::Decode(_) => 2,
-            Self::Encode(_) => 3,
+            Self::Union(_) => 2,
+            Self::Decode(_) => 3,
+            Self::Encode(_) => 4,
         }
     }
 }
@@ -243,13 +267,21 @@ impl Binding {
 enum Decode {
     /// The C value is the value.
     Same,
-    /// `path(value, extra..)`, which returns a `Result` when `fallible`.
-    Call { path: TokenStream, extra: Vec<TokenStream>, fallible: bool },
+    /// `path(value, extra..)`, which returns a `Result` when `fallible`,
+    /// and is unsafe when it reads the views and arrays of the value.
+    Call { path: TokenStream, extra: Vec<TokenStream>, fallible: bool, reads: bool },
     /// Text or JSON in a view, which only unsafe code reads.
     Text { json: bool },
     /// Flags, checked against the bits that name their enum's values,
     /// `known`.
     Flags { known: syn::Ident, set: TokenStream },
+}
+
+impl Decode {
+    /// A call that reads nothing that the value points to.
+    fn call(path: TokenStream, extra: Vec<TokenStream>, fallible: bool) -> Self {
+        Self::Call { path, extra, fallible, reads: false }
+    }
 }
 
 struct Generator<'a> {
@@ -354,6 +386,7 @@ impl Generator<'_> {
     fn helper(&mut self, helper: &Helper) -> Result<TokenStream, String> {
         match helper {
             Helper::Options(id) => self.options_reader(id),
+            Helper::Union(id) => self.union_reader(id),
             Helper::Decode(id) => self.record_decoder(id),
             Helper::Encode(id) => self.record_encoder(id),
             Helper::Registration(id) => self.registration(id),
@@ -599,6 +632,12 @@ impl Generator<'_> {
                     let comment = self.comment("SAFETY: the caller's contract.");
                     return Ok(Binding::bound(vec![quote! { #comment let #ident = unsafe { #read(#ident) }?; }]));
                 }
+                TypeKind::Union { .. } => {
+                    self.request(Helper::Union(id.clone()));
+                    let read = format_ident!("read_{id}");
+                    let comment = self.comment("SAFETY: the caller's contract.");
+                    return Ok(Binding::bound(vec![quote! { #comment let #ident = unsafe { #read(#ident) }?; }]));
+                }
                 TypeKind::Registration { .. } => {
                     if function.fallible {
                         return Err(format!(
@@ -630,32 +669,70 @@ impl Generator<'_> {
                 match &def.kind {
                     TypeKind::Enum { .. } => {
                         let abi = self.krate_module("abi");
-                        Ok(Decode::Call { path: quote!(#abi::enumeration), extra: vec![quote!(#name)], fallible: true })
+                        Ok(Decode::call(quote!(#abi::enumeration), vec![quote!(#name)], true))
                     }
-                    TypeKind::Flags { of, .. } => {
-                        let known = self.known_flags(of)?;
+                    TypeKind::Flags { of, offset, .. } => {
+                        let known = self.known_flags(of, *offset)?;
                         let ty = self.api(&def.rust);
                         Ok(Decode::Flags { known, set: quote!(#ty::from_bits_truncate) })
                     }
                     TypeKind::Record { .. } => {
                         self.request(Helper::Decode(id.clone()));
                         let decode = format_ident!("decode_{id}");
+                        let ty = TypeRef::Ref(id.clone());
                         Ok(Decode::Call {
                             path: quote!(#decode),
                             extra: Vec::new(),
-                            fallible: self.fallible(&TypeRef::Ref(id.clone()))?,
+                            fallible: self.fallible(&ty)?,
+                            reads: self.reads(&ty)?,
                         })
                     }
                     TypeKind::Object { .. } => {
                         let ty = self.api(&def.rust);
                         let handles = self.krate_module("handles");
-                        Ok(Decode::Call { path: quote!(#handles::resolve::<#ty>), extra: Vec::new(), fallible: true })
+                        Ok(Decode::call(quote!(#handles::resolve::<#ty>), Vec::new(), true))
+                    }
+                    TypeKind::Newtype { .. } => {
+                        let ty = self.api(&def.rust);
+                        Ok(Decode::call(ty, Vec::new(), false))
                     }
                     _ => Err(format!("the C emitter doesn't decode a `{id}` here yet")),
                 }
             }
+            TypeRef::NativePointer => {
+                let abi = self.krate_module("abi");
+                Ok(Decode::call(quote!(#abi::native_pointer), vec![quote!(#name)], true))
+            }
+            TypeRef::NativeId(_) => {
+                let abi = self.krate_module("abi");
+                Ok(Decode::call(quote!(#abi::native_id), vec![quote!(#name)], true))
+            }
+            TypeRef::WebObject => {
+                let abi = self.krate_module("abi");
+                Ok(Decode::call(quote!(#abi::web_object), vec![quote!(#name)], true))
+            }
             ty => Err(format!("the C emitter doesn't decode a {ty:?} yet")),
         }
+    }
+
+    /// Whether decoding a C value of `ty` reads memory that it points to:
+    /// the views of text and JSON, and the arrays of lists.
+    fn reads(&self, ty: &TypeRef) -> Result<bool, String> {
+        Ok(match ty {
+            TypeRef::String | TypeRef::Json | TypeRef::List(_) => true,
+            TypeRef::Optional(inner) => self.reads(inner)?,
+            TypeRef::Ref(id) => match &self.model.ty(id)?.kind {
+                TypeKind::Record { fields, .. } => {
+                    let mut reads = false;
+                    for field in fields {
+                        reads |= self.reads(&field.ty)?;
+                    }
+                    reads
+                }
+                _ => false,
+            },
+            _ => false,
+        })
     }
 
     /// Whether decoding a C value of `ty` can fail.
@@ -671,6 +748,7 @@ impl Generator<'_> {
                     }
                     fallible
                 }
+                TypeKind::Newtype { .. } => false,
                 _ => true,
             },
             _ => true,
@@ -802,14 +880,20 @@ impl Generator<'_> {
                         Ok(Binding { statements: Vec::new(), value: Some(read) })
                     }
                 }
-                Decode::Call { path, extra, fallible } => {
+                Decode::Call { path, extra, fallible, reads } => {
                     let mut statements = Vec::new();
                     let raw = self.raw(var, &read, unsafe_read, member_comment, &mut statements);
-                    if fallible {
-                        statements.push(quote!(let #var = #path(#raw #(, #extra)*)?;));
+                    let call = quote!(#path(#raw #(, #extra)*));
+                    if reads {
+                        let comment = self.comment("SAFETY: the caller's contract: its views and arrays are valid.");
+                        let question = fallible.then(|| quote!(?));
+                        statements.push(quote! { #comment let #var = unsafe { #call }#question; });
+                        Ok(Binding::bound(statements))
+                    } else if fallible {
+                        statements.push(quote!(let #var = #call?;));
                         Ok(Binding::bound(statements))
                     } else {
-                        Ok(Binding { statements, value: Some(quote!(#path(#raw #(, #extra)*))) })
+                        Ok(Binding { statements, value: Some(call) })
                     }
                 }
                 Decode::Flags { known, set } => {
@@ -867,7 +951,10 @@ impl Generator<'_> {
         }
         match self.decode(inner, name)? {
             Decode::Same => Ok(None),
-            Decode::Call { path, extra, fallible } => {
+            Decode::Call { reads: true, .. } => {
+                Err(format!("`{name}`: the C emitter doesn't decode an optional value with views or arrays yet"))
+            }
+            Decode::Call { path, extra, fallible, reads: false } => {
                 let map = if extra.is_empty() {
                     quote!(.map(#path))
                 } else {
@@ -882,7 +969,7 @@ impl Generator<'_> {
 
     /// The constant of the bits of the flags type of `of` that name one of
     /// its values.
-    fn known_flags(&mut self, of: &str) -> Result<syn::Ident, String> {
+    fn known_flags(&mut self, of: &str, offset: u32) -> Result<syn::Ident, String> {
         let flags = names::flags_type(of);
         let known = format_ident!("KNOWN_{}", upper(&flags["mln_".len()..]));
         if !self.known.contains_key(&known.to_string()) {
@@ -890,8 +977,12 @@ impl Generator<'_> {
                 return Err(format!("flags of `{of}`, which is no enum"));
             };
             let ty = self.c(&flags);
-            let bits: Vec<TokenStream> =
-                values.iter().map(|value| self.c(&names::flag_constant(of, &value.name))).collect();
+            // A value below the offset has no bit.
+            let bits: Vec<TokenStream> = values
+                .iter()
+                .filter(|value| value.value >= offset)
+                .map(|value| self.c(&names::flag_constant(of, &value.name)))
+                .collect();
             let doc = doc_attrs(&format!("The bits of `{flags}` that name a value."));
             self.known.insert(known.to_string(), quote! { #doc const #known: #ty = #(#bits)|*; });
         }
@@ -982,24 +1073,27 @@ impl Generator<'_> {
         let mut statements = Vec::new();
         let mut values = Vec::new();
         for field in fields {
-            if matches!(field.ty, TypeRef::String | TypeRef::Json | TypeRef::List(_) | TypeRef::Optional(_)) {
-                return Err(format!(
-                    "`{id}.{}`: the C emitter doesn't decode a record's text or lists yet",
-                    field.name
-                ));
-            }
             let var = format_ident!("{}", field.name);
             let binding =
                 self.bind(&var, &field.ty, None, &source, &field.name, &format!("{c_name}.{}", field.name))?;
             statements.extend(binding.statements.iter().cloned());
             values.push(binding.field(&var));
         }
-        let doc = doc_attrs(&format!("Decodes a caller's `{c_name}`."));
-        if self.fallible(&TypeRef::Ref(id.to_owned()))? {
+        let ty = TypeRef::Ref(id.to_owned());
+        let (doc, unsafety) = if self.reads(&ty)? {
+            let doc = format!(
+                "Decodes a caller's `{c_name}`.\n\n# Safety\n\nThe views and arrays of `value` are valid for the header's use of them."
+            );
+            (doc, quote!(unsafe))
+        } else {
+            (format!("Decodes a caller's `{c_name}`."), quote!())
+        };
+        let doc = doc_attrs(&doc);
+        if self.fallible(&ty)? {
             let error = self.error();
             Ok(quote! {
                 #doc
-                fn #decode(#value: #c_type) -> Result<#rust_type, #error> {
+                #unsafety fn #decode(#value: #c_type) -> Result<#rust_type, #error> {
                     #(#statements)*
                     Ok(#rust_type { #(#values),* })
                 }
@@ -1007,11 +1101,67 @@ impl Generator<'_> {
         } else {
             Ok(quote! {
                 #doc
-                fn #decode(#value: #c_type) -> #rust_type {
+                #unsafety fn #decode(#value: #c_type) -> #rust_type {
                     #rust_type { #(#values),* }
                 }
             })
         }
+    }
+
+    /// The reader of a caller's union `id`: the variant that its kind names,
+    /// from the member of its data that the kind selects.
+    fn union_reader(&mut self, id: &str) -> Result<TokenStream, String> {
+        let def = self.model.ty(id)?;
+        let TypeKind::Union { variants, .. } = &def.kind else { return Err(format!("`{id}` is no union")) };
+        let c_name = names::type_name(id);
+        let c_type = self.c(&c_name);
+        let rust_type = self.api(&def.rust);
+        let error = self.error();
+        let abi = self.krate_module("abi");
+        let read = format_ident!("read_{id}");
+        let param = format_ident!("{}", last_word(id));
+        let data = format_ident!("data");
+        let mut arms = Vec::new();
+        for variant in variants {
+            let constant = self.c(&names::union_constant(id, &variant.name));
+            let member = format_ident!("{}", variant.name);
+            let rust_variant = format_ident!("{}", camel(&variant.name));
+            let binding = self.bind(
+                &data,
+                &variant.payload,
+                None,
+                &Source::Expr(quote!(#data)),
+                "",
+                &format!("{c_name}.data.{}", variant.name),
+            )?;
+            let statements = binding.statements;
+            let value = binding.value.unwrap_or_else(|| quote!(#data));
+            let comment = self.comment("SAFETY: `kind` names the member of `data` that the caller initialized.");
+            arms.push(quote! {
+                #constant => {
+                    #comment
+                    let #data = unsafe { #param.data.#member };
+                    #(#statements)*
+                    Ok(#rust_type::#rust_variant(#value))
+                }
+            });
+        }
+        let kind_name = format!("{c_name}.kind");
+        let doc = doc_attrs(&format!(
+            "Reads a caller's `{c_name}`: the variant that its kind names.\n\n# Safety\n\n`{param}` is null or points to a readable `{c_name}` of the size it declares, whose kind names the member of its data that is initialized, with views and arrays that are valid for the header's use of them."
+        ));
+        let read_comment = self.comment("SAFETY: the caller's contract.");
+        Ok(quote! {
+            #doc
+            pub(crate) unsafe fn #read(#param: *const #c_type) -> Result<#rust_type, #error> {
+                #read_comment
+                let #param = unsafe { #abi::read_sized(#param) }?;
+                match #param.kind {
+                    #(#arms)*
+                    kind => Err(#abi::unknown(kind, #kind_name)),
+                }
+            }
+        })
     }
 
     /// The encoder of record `id` for the caller.
@@ -1298,6 +1448,17 @@ fn callback_struct(def: &TypeDef) -> TokenStream {
     let name = def.rust.rsplit("::").next().unwrap_or(&def.rust);
     let ident = format_ident!("C{name}");
     quote!(#ident)
+}
+
+/// A variant's Rust name from its snake case name: `web_canvas` is
+/// `WebCanvas`.
+fn camel(name: &str) -> String {
+    name.split('_')
+        .map(|word| {
+            let mut chars = word.chars();
+            chars.next().map(|first| first.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
+        })
+        .collect()
 }
 
 /// `#[doc]` attributes of `text`, reflowed.

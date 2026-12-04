@@ -21,6 +21,10 @@ platform, and generates bindings for other languages from the headers here.
   `handles::CObject`, which each object's table implements by hand. Its entry
   can hold state that only the C API needs, and handwritten functions resolve
   and store objects through the same trait.
+- A header can be generated in part. `src/exports` also holds a reader for each
+  union of the surface, such as `read_render_target`, which handwritten exports
+  call to decode their arguments into the surface's types before they act on
+  them, as `mln_map_attach()` does with its target.
 - Put logic that isn't particular to C, which other language bindings would
   share, in the internal FFI runtime (ffi/runtime) instead of this crate.
 - Wrap every non-trivial `extern "C"` entry point in `export!` (for

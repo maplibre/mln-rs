@@ -1,11 +1,13 @@
 //! The versioning rules of the headers' structs: a leading `size` that says
 //! how much of the struct the caller knows, `fields` bits that say which
-//! option members are set, and enum values from a closed range.
+//! option members are set, and enum values from a closed range; and the
+//! checks of the platform objects that members name.
 
+use core::ffi::c_void;
 use core::ops::RangeInclusive;
 use core::time::Duration;
 
-use mln_ffi_runtime::vocab::Enumeration;
+use mln_ffi_runtime::vocab::{Enumeration, NativeId, NativePointer, WebObject};
 
 use crate::error::Error;
 use crate::generated::types::mln_unit_bezier;
@@ -195,7 +197,34 @@ pub(crate) fn enum_value(value: u32, valid: RangeInclusive<u32>, name: &str) -> 
 
 /// The value of enumeration `E` whose ABI value is `value`.
 pub(crate) fn enumeration<E: Enumeration>(value: u32, name: &str) -> Result<E, Error> {
-    E::from_value(value).ok_or_else(|| Error::invalid_argument(format!("{name} {value} is unknown")))
+    E::from_value(value).ok_or_else(|| unknown(value, name))
+}
+
+/// The error of `name`, an enum value or a union's kind, whose `value`
+/// names nothing.
+pub(crate) fn unknown(value: u32, name: &str) -> Error {
+    Error::invalid_argument(format!("{name} is invalid: {value} is unknown"))
+}
+
+/// A caller's pointer to a platform object, which must not be null.
+pub(crate) fn native_pointer(pointer: *mut c_void, name: &str) -> Result<NativePointer, Error> {
+    NativePointer::new(pointer).ok_or_else(|| null(name))
+}
+
+/// A caller's integer that names a platform object, which must not be 0, the
+/// ID of none.
+pub(crate) fn native_id<T: Copy + Default + PartialEq>(id: T, name: &str) -> Result<NativeId<T>, Error> {
+    NativeId::new(id).ok_or_else(|| null(name))
+}
+
+/// A caller's ID of a web host's object, which must not be 0, the ID of
+/// none.
+pub(crate) fn web_object(id: u32, name: &str) -> Result<WebObject, Error> {
+    WebObject::new(id).ok_or_else(|| null(name))
+}
+
+fn null(name: &str) -> Error {
+    Error::invalid_argument(format!("{name} must not be null"))
 }
 
 /// Converts `milliseconds` to a [`Duration`] of whole nanoseconds: finite, not

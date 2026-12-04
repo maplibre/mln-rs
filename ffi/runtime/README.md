@@ -41,8 +41,16 @@ Helpers follow the item attribute: `#[ffi(bit = n)]` on an options field,
 The rest comes from types and names:
 
 - Every field, parameter and result is of the binding vocabulary
-  (`src/vocab.rs`): primitives, `String`, `Json`, `Option`, `Vec`, the surface's
-  items, and `Result<_, Error>` and `Completion` in a returned result.
+  (`src/vocab.rs`): primitives, `String`, `Json`, the platform objects
+  `NativePointer`, `NativeId<u32>`, `NativeId<u64>` and `WebObject`, `Option`,
+  `Vec`, the surface's items, and `Result<_, Error>` and `Completion` in a
+  returned result. A platform object is never null or 0: the adapter checks that
+  as it decodes one, and vouches for what it points to.
+- A flags value's bit is `1 << (value - offset)`. A value below the offset, such
+  as one that names none, has no bit.
+- A union variant with `#[ffi(platforms(..))]` exists everywhere, and is useful
+  only on those platforms: an adapter decodes it on every target, and the code
+  that acts on it fails with `ErrorKind::Unsupported` elsewhere.
 - An associated function that returns `Self` or `Result<Self, Error>` is a
   constructor. An object with `release(&self) -> Result<Completion<()>, Error>`
   and `dispose(&self) -> Result<(), Error>` is torn down in two phases; one with

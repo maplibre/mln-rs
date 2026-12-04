@@ -241,7 +241,7 @@ static inline void mln_test_run_set_target_table(
     {"zero physical width", member##_zero_physical_width,                  \
      MLN_STATUS_INVALID_ARGUMENT, "physical texture dimensions"},          \
     {"null textures array", member##_without_textures,                     \
-     MLN_STATUS_INVALID_ARGUMENT, "at least one texture"},                 \
+     MLN_STATUS_INVALID_ARGUMENT, "must not be null"},                     \
     {"zero texture count", member##_without_texture_count,                 \
      MLN_STATUS_INVALID_ARGUMENT, "at least one texture"},                 \
     {"a texture named twice", member##_with_a_texture_twice,               \
