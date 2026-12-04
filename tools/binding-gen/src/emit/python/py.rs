@@ -574,8 +574,11 @@ impl Writer<'_, '_> {
                 name
             }
             TypeRef::NativePointer | TypeRef::NativeId(_) | TypeRef::WebObject => "int".to_owned(),
-            // The adapter supplies an options type's wake itself.
-            TypeRef::Wake => "None".to_owned(),
+            // A wake is a callable that the running loop calls, or none.
+            TypeRef::Wake => {
+                self.imports.abc.insert("Callable");
+                "Callable[[], object] | None".to_owned()
+            }
             TypeRef::ErrorKind => {
                 self.imports.package.entry("errors".to_owned()).or_default().insert("ErrorKind".to_owned());
                 "ErrorKind".to_owned()

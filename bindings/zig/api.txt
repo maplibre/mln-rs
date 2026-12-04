@@ -58,6 +58,7 @@ pub const Wake = struct {
     wake: *const fn (context: ?*anyopaque) void,
     deinit: ?*const fn (context: ?*anyopaque) void = null,
     pub fn init(context: anytype, comptime wake: fn (@TypeOf(context)) void, comptime deinit: ?fn (@TypeOf(context)) void) Wake;
+    pub fn intoC(self: Wake) Allocator.Error!c.mln_wake;
 };
 pub fn Completion(comptime T: type) type {
     return struct {

@@ -58,6 +58,7 @@ pub const Wake = struct {
     wake: *const fn (context: ?*anyopaque) void,
     deinit: ?*const fn (context: ?*anyopaque) void = null,
     pub fn init(context: anytype, comptime wake: fn (@TypeOf(context)) void, comptime deinit: ?fn (@TypeOf(context)) void) Wake;
+    pub fn intoC(self: Wake) Allocator.Error!c.mln_wake;
 };
 pub fn Completion(comptime T: type) type {
     return struct {
@@ -175,6 +176,7 @@ pub const Runtime = struct {
     pub fn beginCacheView(self: Runtime, diagnostic: ?*Diagnostic) Error!CacheView;
     pub fn take(self: Runtime, registry: ?Registry, diagnostic: ?*Diagnostic) Error!void;
     pub fn setRequestFilter(self: Runtime, allocator: Allocator, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn watch(self: Runtime, options: WatchOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setRequestCallback(self: Runtime, questioner: RequestQuestioner, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setEventHandler(self: Runtime, handler: RuntimeEventHandler, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn clearEventHandler(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
@@ -217,6 +219,11 @@ pub const PriorityPicker = struct {
 pub const PriorityPicking = struct {
     callback: PriorityPicker,
     pub fn intoC(self: PriorityPicking) Allocator.Error!c.mln_priority_picking;
+};
+pub const WatchOptions = struct {
+    wake: ?Wake = null,
+    interval: ?u32 = null,
+    pub fn toC(self: WatchOptions) c.mln_watch_options;
 };
 pub const RequestHeader = struct {
     name: []const u8,
@@ -317,8 +324,6 @@ pub const values = struct {
 // header_sourcing: `header_source` is left out: the Zig emitter doesn't answer a synchronous callback with a list yet
 // prefetch_options: no C form for a `priority_picking` in a field
 // region_batch: the Zig emitter decodes no list of Ref("region")
-// watch_options: the Zig emitter doesn't pass a wake yet
 // runtime.get_last_batch: `region_batch` is left out: the Zig emitter decodes no list of Ref("region")
 // runtime.prefetch: `prefetch_options` is left out: no C form for a `priority_picking` in a field
 // runtime.set_header_source: `header_sourcing` is left out: `header_source` is left out: the Zig emitter doesn't answer a synchronous callback with a list yet
-// runtime.watch: `watch_options` is left out: the Zig emitter doesn't pass a wake yet

@@ -444,6 +444,16 @@ pub const Runtime = struct {
         try support.call(c.mln_runtime_set_request_filter, .{ self.handle, &raw_handler }, diagnostic);
     }
 
+    /// Watches the runtime's cache as `WatchOptions` say.
+    ///
+    /// C: `mln_runtime_watch`
+    pub fn watch(self: Runtime, options: WatchOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        var raw_options = options.toC();
+        if (options.wake) |wake| raw_options.wake = try wake.intoC();
+        errdefer support.releaseUserData(raw_options.wake.user_data);
+        try support.call(c.mln_runtime_watch, .{ self.handle, &raw_options }, diagnostic);
+    }
+
     /// Asks about each of the runtime's requests.
     ///
     /// Errors:
@@ -748,6 +758,27 @@ pub const PriorityPicking = struct {
         raw.callback = PriorityPicker.trampoline;
         raw.user_data = try support.userData(self.callback);
         raw.release_user_data = support.releaseUserData;
+        return raw;
+    }
+};
+
+/// How a runtime tells its host that its cache changed.
+///
+/// C: `mln_watch_options`
+pub const WatchOptions = struct {
+    /// What the runtime calls once the cache changes.
+    wake: ?Wake = null,
+    /// The least time between two calls, in milliseconds.
+    interval: ?u32 = null,
+
+    /// The C value of `self`.
+    pub fn toC(self: WatchOptions) c.mln_watch_options {
+        var raw = std.mem.zeroes(c.mln_watch_options);
+        raw.size = @sizeOf(c.mln_watch_options);
+        if (self.interval) |value| {
+            raw.fields |= c.MLN_WATCH_OPTION_INTERVAL;
+            raw.interval = value;
+        }
         return raw;
     }
 };

@@ -3,7 +3,7 @@
 """Runtimes."""
 
 import enum
-from collections.abc import Awaitable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Final, Self, final
@@ -188,9 +188,17 @@ class Runtime:
         :param limit: The most tiles to prefetch.
         """
 
-    def watch(self, *, interval: int | None = None) -> None:
+    def watch(
+        self,
+        *,
+        wake: Callable[[], object] | None = None,
+        interval: int | None = None,
+    ) -> None:
         """Watches the runtime's cache as the keyword arguments say.
 
+        :param wake: What the runtime calls once the cache changes. The event loop
+            that runs this call calls it with no arguments, once for all the wakes
+            that come while a call waits to run. ``None`` turns it off.
         :param interval: The least time between two calls, in milliseconds.
         """
 

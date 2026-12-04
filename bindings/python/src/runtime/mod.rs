@@ -11,12 +11,14 @@
 //! - [`stream`]: a stream callback's calls as an async iterator.
 //! - [`object`]: an object's handle, and the one Python object of each.
 //! - [`value`]: the binding vocabulary's values in Python's types.
+//! - [`wake`]: a host's wake as a callable that its loop calls.
 
 pub(crate) mod completion;
 pub(crate) mod dispatch;
 pub(crate) mod object;
 pub(crate) mod stream;
 pub(crate) mod value;
+pub(crate) mod wake;
 
 use core::fmt;
 
@@ -32,6 +34,7 @@ pub(crate) fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
     let testing = PyModule::new(py, "_testing")?;
     testing.add_function(wrap_pyfunction!(stream::synthetic, &testing)?)?;
     testing.add_function(wrap_pyfunction!(stream::registered, &testing)?)?;
+    testing.add_function(wrap_pyfunction!(wake::wake, &testing)?)?;
     testing.add_function(wrap_pyfunction!(completion::ready, &testing)?)?;
     module.add_submodule(&testing)?;
     let stop = wrap_pyfunction!(dispatch::stop, module)?;

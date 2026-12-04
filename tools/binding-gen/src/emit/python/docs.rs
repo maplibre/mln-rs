@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 
 use mln_ffi_model::index::{Segment, Target};
-use mln_ffi_model::schema::{Doc, ErrorDoc, ErrorKind, Overflow, Pass, Platform, TypeDef, TypeKind};
+use mln_ffi_model::schema::{Doc, ErrorDoc, ErrorKind, Overflow, Pass, Platform, TypeDef, TypeKind, TypeRef};
 
 use super::names;
 use super::plan::{Plan, PyFunction, Returns, Shape};
@@ -131,6 +131,13 @@ pub(crate) fn function(plan: &Plan<'_>, function: &PyFunction<'_>, width: usize)
                 .filter(|text| !text.is_empty())
                 .map(|text| self::text(plan, text))
                 .collect();
+            if arg.ty == TypeRef::Wake {
+                text.push(
+                    "The event loop that runs this call calls it with no arguments, once for all the wakes that \
+                     come while a call waits to run. ``None`` turns it off."
+                        .to_owned(),
+                );
+            }
             if arg.pass == Pass::Consumed {
                 text.push("The call consumes it: a later call on it raises".to_owned());
                 text.push(format!(":class:`~{PACKAGE}.errors.{}`.", exception(ErrorKind::InvalidState)));

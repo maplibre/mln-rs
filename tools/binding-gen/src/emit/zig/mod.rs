@@ -22,6 +22,7 @@
 //! | object | `struct { handle }`, with `deinit` or `release` and `dispose` |
 //! | callback | a context, a function per call and a `deinit` |
 //! | registration | `struct` of the callback, its queue and its settings |
+//! | wake | an options field `?Wake = null`, which the function that takes the options gives C |
 //! | text, JSON, bytes | `[]const u8` |
 //! | list | `[]const T` |
 //! | list of a fixed capacity | `support.Fixed(T, capacity)` |
@@ -648,6 +649,8 @@ impl<'m, 'a> Emitter<'m, 'a> {
             let ident = names::ident(&field.name);
             let (ty, default) = match self.fixed_type(field)? {
                 Some(ty) => (ty, if options { " = .{}" } else { "" }),
+                // A wake is off when null.
+                None if field.ty == TypeRef::Wake => ("?Wake".to_owned(), " = null"),
                 None => (self.zig_type(&field.ty)?, self.default(&field.ty, options)?),
             };
             let _ = writeln!(source, "    {ident}: {ty}{default},");
@@ -744,6 +747,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
         }
         let count = field.c.as_ref().and_then(|c| c.count.as_deref());
         match &field.ty {
+            // The function that takes the options gives the library the
+            // wake, which `toC` can't release when the call fails.
+            TypeRef::Wake => {}
             TypeRef::List(item) if field.capacity.is_some() => {
                 let count = count.ok_or_else(|| format!("`{}.{}` has no C count", def.id, field.name))?;
                 let c_item = ctype(&c_abi::value(self.model, item, Place::Field)?);
@@ -961,7 +967,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
             TypeRef::NativeId(IdWidth::U64) => "u64".to_owned(),
             TypeRef::WebObject => "WebObject".to_owned(),
             TypeRef::ErrorKind => "Error".to_owned(),
-            TypeRef::Wake => return Err("the Zig emitter doesn't pass a wake yet".to_owned()),
+            TypeRef::Wake => "?Wake".to_owned(),
             TypeRef::Completion(_) => return Err("a completion is no value".to_owned()),
             TypeRef::Started(object) => self.zig_type(object)?,
         })
@@ -1459,6 +1465,22 @@ impl<'m, 'a> Emitter<'m, 'a> {
                                 arena = true;
                             }
                             args.push(self.to_c(&param.ty, &ident)?);
+                        }
+                        TypeKind::Options { fields, .. } if fields.iter().any(|field| field.ty == TypeRef::Wake) => {
+                            if self.needs_arena(&param.ty) {
+                                arena = true;
+                            }
+                            allocates = true;
+                            statements.push(format!("var {raw} = {};", self.to_c(&param.ty, &ident)?));
+                            // Each wake's user data is the caller's until the
+                            // call succeeds, as a registration's is.
+                            for field in fields.iter().filter(|field| field.ty == TypeRef::Wake) {
+                                let member = names::ident(&field.name);
+                                statements
+                                    .push(format!("if ({ident}.{member}) |wake| {raw}.{member} = try wake.intoC();"));
+                                statements.push(format!("errdefer support.releaseUserData({raw}.{member}.user_data);"));
+                            }
+                            args.push(format!("&{raw}"));
                         }
                         TypeKind::Record { .. } | TypeKind::Options { .. } | TypeKind::Union { .. } => {
                             if self.needs_arena(&param.ty) {

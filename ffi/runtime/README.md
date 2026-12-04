@@ -103,8 +103,11 @@ The rest comes from types and names:
 - A `Wake` is what the library calls when it has work ready for the host, or
   off, and only an options field of its own. C reads it as an `mln_wake`, which
   the function that takes the options accepts or revokes as it does a
-  registration's user data; Python leaves it off, and Zig doesn't generate it
-  yet.
+  registration's user data, and Zig as a `?Wake = null` field that the function
+  gives C the same way. Python takes a callable or `None`, which the event loop
+  that runs the call calls with no arguments, once for all the wakes that come
+  while a call waits to run, as asyncio code expects of a signal from another
+  thread.
 - A flags value's bit is `1 << (value - offset)`. A value below the offset, such
   as one that names none, has no bit. Flags with `bits(NAME = n, ..)` name their
   own bits instead, in upper snake case, each below the width of their `u32` or

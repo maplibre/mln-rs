@@ -842,11 +842,7 @@ impl Generator<'_, '_> {
                     if let TypeKind::Options { fields: all, .. } = &def.kind {
                         for field in all.iter().filter(|field| supplied(self.plan.index, &field.ty)) {
                             let member = ident(&field.name);
-                            if field.ty == TypeRef::Wake {
-                                members.push(quote!(#member: mln_ffi_runtime::vocab::Wake::off()));
-                            } else {
-                                members.push(quote!(#member: None));
-                            }
+                            members.push(quote!(#member: None));
                         }
                     }
                     decodes.push(quote!(let #var = #rust { #(#members),* };));
@@ -916,6 +912,7 @@ impl Generator<'_, '_> {
                 let python = &arg.name;
                 let name = quote!(Name::Arg(#python));
                 let decode = match (arg.default, &arg.ty) {
+                    (_, TypeRef::Wake) => quote!(runtime::wake::decode(#var, #name)),
                     (Default::None, TypeRef::Optional(inner)) => {
                         let inner = self.decode(inner, Pass::Owned, &quote!(value), &name);
                         quote!(runtime::value::optional_arg(#var, |value| #inner))
@@ -1112,7 +1109,7 @@ impl Generator<'_, '_> {
             TypeRef::WebObject => quote!(runtime::value::web_object(#value, #name)),
             TypeRef::ErrorKind => quote!(crate::generated::errors::decode_kind(#value, #name)),
             TypeRef::Completion(_) | TypeRef::Started(_) => quote!(compile_error!("a completion isn't an argument")),
-            TypeRef::Wake => quote!(compile_error!("the adapter supplies a wake itself")),
+            TypeRef::Wake => quote!(compile_error!("a wake is only an options field, which `fields` decodes")),
         }
     }
 

@@ -520,20 +520,25 @@ impl PyRuntime {
 
     /// Watches the runtime's cache as the keyword arguments say.
     ///
+    /// :param wake: What the runtime calls once the cache changes. The event loop that runs this call
+    ///     calls it with no arguments, once for all the wakes that come while a call waits to run.
+    ///     ``None`` turns it off.
     /// :param interval: The least time between two calls, in milliseconds.
-    #[pyo3(signature = (*, interval = None))]
+    #[pyo3(signature = (*, wake = None, interval = None))]
     fn watch<'py>(
         &self,
         py: Python<'py>,
+        wake: Option<&Bound<'py, PyAny>>,
         interval: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<()> {
+        let wake = runtime::wake::decode(wake, Name::Arg("wake"))?;
         let interval = runtime::value::optional_arg(
             interval,
             |value| runtime::value::extract(value, Name::Arg("interval")),
         )?;
         let param_options = api::runtime::WatchOptions {
+            wake,
             interval,
-            wake: mln_ffi_runtime::vocab::Wake::off(),
         };
         let object = self.0.get(py)?;
         runtime::call(py, move || object.watch(param_options))

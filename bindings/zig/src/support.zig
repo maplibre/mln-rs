@@ -371,7 +371,11 @@ pub const Wake = struct {
         };
     }
 
-    fn intoC(self: Wake) Allocator.Error!c.mln_wake {
+    /// Moves the wake into a C wake for a call. Its user data, in memory of
+    /// `std.heap.c_allocator`'s, owns the wake from then on: the C API
+    /// releases it, or the caller with `releaseUserData` when the function
+    /// that takes it fails.
+    pub fn intoC(self: Wake) Allocator.Error!c.mln_wake {
         return .{
             .callback = trampoline,
             .user_data = try userData(self),

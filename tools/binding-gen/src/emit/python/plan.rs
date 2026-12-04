@@ -605,7 +605,8 @@ fn field_arg<'a>(index: &Index<'_>, field: &'a Field) -> Arg<'a> {
 /// left out.
 pub(crate) fn field_default(index: &Index<'_>, field: &Field) -> Default {
     match &field.ty {
-        TypeRef::Optional(_) => Default::None,
+        // A wake is off for none.
+        TypeRef::Optional(_) | TypeRef::Wake => Default::None,
         TypeRef::List(_) | TypeRef::Bytes => Default::Empty,
         TypeRef::Ref(id) if matches!(index.ty(id).map(|def| &def.kind), Ok(TypeKind::Options { .. })) => {
             Default::Defaults
@@ -646,10 +647,9 @@ enum PendingDelivery<'a> {
 /// the binding doesn't expose: an `Option<Registration>`, which it leaves
 /// none, as a Python callback can't run on a library thread while the
 /// library waits for it, and a registration in options has no stream to
-/// return; or a wake, which it leaves off.
+/// return.
 pub(crate) fn supplied(index: &Index<'_>, ty: &TypeRef) -> bool {
     match ty {
-        TypeRef::Wake => true,
         TypeRef::Optional(inner) => matches!(&**inner, TypeRef::Ref(id)
             if matches!(index.ty(id).map(|def| &def.kind), Ok(TypeKind::Registration { .. }))),
         _ => false,
