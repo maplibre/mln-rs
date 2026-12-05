@@ -248,6 +248,7 @@
   { "job": "python", "unit": "python" },
   { "job": "go", "unit": "go" },
   { "job": "dotnet", "unit": "dotnet" },
+  { "job": "dart", "unit": "dart" },
   { "job": "web", "unit": "web" },
   { "job": "bench", "unit": "bench" }
 ]

@@ -664,6 +664,30 @@ jobs:
       - name: Test the .NET binding
         run: mise run dotnet:test
 
+  # The Dart binding (`mise run dart:test`, bindings/dart/README.md): its
+  # libraries generated from the binding model, the C library of Cargo's dev
+  # profile, which its build hook bundles, `dart format`, `dart analyze` and its
+  # tests, which include the process's exit with the library live. Its tests
+  # render offscreen with Vulkan, on lavapipe.
+  dart:
+    name: dart
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'dart') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test
+        run: mise run dart:test
+
   # The browser build in headless Chromium (`mise run web:check --profile
   # release`, examples/web/README.md): views of the render suite, served offline from
   # its cache database to the page with its tile workers in Web Workers, each
@@ -1019,6 +1043,7 @@ jobs:
         python,
         go,
         dotnet,
+        dart,
         web,
         web-preview,
         bench,

@@ -371,6 +371,25 @@ ci:
               - ffi/c/**
               - .config/mise/tasks/dotnet/**
           then: apply
+    dart:
+      covers: >-
+        Builds the Dart binding (bindings/dart) from the binding model against
+        the C library of Cargo's dev profile on Linux x64, and runs `dart
+        format`, `dart analyze` and its tests (`mise run dart:test`): its
+        futures, streams, objects, values and exceptions, offscreen rendering
+        and the process's exit with the library live. Catches breakage in the
+        Dart emitter, the binding's handwritten runtime, the C library and
+        binding surface changes that Dart's projection rejects.
+      rules:
+        - if:
+            files:
+              - bindings/dart/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/**
+              - .config/mise/tasks/dart/**
+          then: apply
     package:
       covers: >-
         Runs `cargo package --locked` for every publishable crate and builds all
