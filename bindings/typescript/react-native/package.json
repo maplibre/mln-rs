@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "license": "BSD-2-Clause",
-  "description": "Installs @maplibre/native in React Native apps, on Hermes, through a TurboModule",
+  "description": "Installs @maplibre/native in React Native apps, on Hermes, through a TurboModule, and lends a native view's surface to it",
   "main": "src/index.ts",
   "react-native": "src/index.ts",
   "files": [
@@ -16,16 +16,20 @@
   ],
   "peerDependencies": {
     "@maplibre/native": "*",
+    "react": "*",
     "react-native": ">=0.80"
   },
   "codegenConfig": {
     "name": "MapLibreNativeReactNativeSpec",
-    "type": "modules",
+    "type": "all",
     "jsSrcsDir": "src",
     "android": {
       "javaPackageName": "org.maplibre.mlnjs"
     },
     "ios": {
+      "componentProvider": {
+        "MapLibreSurfaceView": "MLNMapLibreSurfaceView"
+      },
       "modulesProvider": {
         "MapLibreNative": "MLNMapLibreNative"
       }

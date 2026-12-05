@@ -30,6 +30,32 @@ end, and it calls no callback after.
 The package needs React Native's New Architecture, in React Native 0.80 or
 later.
 
+## Surfaces
+
+`MapLibreSurfaceView` lends its native surface to JavaScript: a `CAMetalLayer`
+on iOS, and a `SurfaceView`'s window on Android. It reports the surface's ID
+with `onSurfaceAvailable` when the platform gives the view a surface, and with
+`onSurfaceLost` when the platform takes it away, as when the app goes to the
+background.
+
+```tsx
+<MapLibreSurfaceView
+  style={StyleSheet.absoluteFill}
+  onSurfaceAvailable={async ({ nativeEvent }) => {
+    const target = surfaces.acquire(nativeEvent.surface, size);
+    if (target !== undefined) session = await map.attach(target, options);
+  }}
+/>
+```
+
+`surfaces.acquire()` gives the surface as a render target, `"metal-layer"` or
+`"android-window"`, at a logical size, to attach a session to or to give an
+attached one with `setTarget()`. The package keeps a surface that JavaScript
+acquired until `surfaces.release()`, even after its view lets go of it, so
+release it once its session no longer draws on it (`cpp/surfaces.h`). A module's
+teardown releases the surfaces that its runtime holds. examples/react-native is
+an app over the package.
+
 ## Build
 
 `mise run typescript:react-native-build <platform>` builds `mln_js`'s static
@@ -45,9 +71,7 @@ every simulator architecture sets `ARCHS=arm64`.
 
 `mise run typescript:hermes-test` runs the binding's suite on Hermes in a
 desktop host, over the same Node-API shim (`cpp/node_api_jsi.cpp`), which CI
-compiles and runs. Nothing yet compiles the rest of the package or runs it in an
-app on a device: the TurboModule's glue (`cpp/install.cpp`,
-`android/src/main/jni/OnLoad.cpp`, the Kotlin module and package,
-`ios/MLNMapLibreNative.mm`), the podspec, `build.gradle` and
-`android/CMakeLists.txt`. An example app that CI builds, which would also show
-the package in use, is still to come.
+compiles and runs. CI's react-native job builds examples/react-native, which
+compiles the rest of the package for Android: the TurboModule's and the surface
+view's glue, `build.gradle` and `android/CMakeLists.txt`. Its iOS half, the
+podspec and the Objective-C++ in `ios/`, builds with the example's iOS app.

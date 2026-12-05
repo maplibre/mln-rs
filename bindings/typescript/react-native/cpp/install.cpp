@@ -9,6 +9,7 @@
 #include "install.h"
 
 #include "node_api_jsi.h"
+#include "surfaces.h"
 
 namespace jsi = facebook::jsi;
 
@@ -62,6 +63,7 @@ void install(
   auto env =
     std::make_unique<napi::Env>(runtime, std::make_shared<Host>(invoker));
   runtime.global().setProperty(runtime, "__mlnNative", env->load());
+  surfaces::install(runtime, owner);
   Installed previous{nullptr, nullptr};
   {
     std::scoped_lock lock(mutex);
@@ -78,6 +80,7 @@ void install(
 }
 
 void cleanup(std::uintptr_t owner) {
+  surfaces::releaseAll(owner);
   std::unique_ptr<napi::Env> env;
   {
     std::scoped_lock lock(mutex);

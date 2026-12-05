@@ -16,8 +16,9 @@ namespace mln::react_native {
 /// Loads mln_js into `runtime`, over Node-API on JSI, as
 /// `globalThis.__mlnNative`, with `invoker` running the work that the
 /// library's threads hand back on the JavaScript thread, as the environment
-/// of `owner`, a key unique to the module instance. Runs on the JavaScript
-/// thread, as React Native loads the module.
+/// of `owner`, a key unique to the module instance, and installs the surface
+/// registry's functions (surfaces.h). Runs on the JavaScript thread, as React
+/// Native loads the module.
 void install(
   facebook::jsi::Runtime& runtime,
   const std::shared_ptr<facebook::react::CallInvoker>& invoker,
@@ -27,8 +28,9 @@ void install(
 /// Tears down the environment that `owner` installed, if any, while its
 /// runtime is live, as React Native invalidates the module instance on its
 /// JavaScript thread before it destroys the runtime, such as on a reload.
-/// The library's objects end, and it calls no callback after. Other
-/// instances' environments stay.
+/// The library's objects end, and it calls no callback after, and the
+/// surfaces that the environment holds are released. Other instances'
+/// environments stay.
 void cleanup(std::uintptr_t owner);
 
 }  // namespace mln::react_native

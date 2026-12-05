@@ -1,5 +1,6 @@
 # The TurboModule's native library on Android: its JNI half and its
-# installation, the Node-API shim over React Native's JSI, and mln_js's
+# installation, the surface view's JNI half and the surface registry, the
+# Node-API shim over React Native's JSI, and mln_js's
 # static library for the ABI, which
 # `mise -E target-android run typescript:react-native-build` puts in
 # libs/<abi>, with what it links against.
@@ -26,6 +27,7 @@ find_package(fbjni REQUIRED CONFIG)
 add_library(mln_react_native SHARED
   "${package}/cpp/install.cpp"
   "${package}/cpp/node_api_jsi.cpp"
+  "${package}/cpp/surfaces.cpp"
   src/main/jni/OnLoad.cpp
 )
 target_include_directories(mln_react_native PRIVATE "${package}/cpp")
@@ -35,4 +37,5 @@ target_link_libraries(mln_react_native PRIVATE
   ReactAndroid::jsi
   ReactAndroid::reactnative
   fbjni::fbjni
+  android
 )

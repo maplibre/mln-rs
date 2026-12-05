@@ -9,3 +9,6 @@
 # libraries for the React Native package.
 /react-native/android/libs/
 /react-native/ios/MlnJs.xcframework/
+# What an app's Gradle build of the React Native package writes beside it.
+/react-native/android/.cxx/
+/react-native/android/build/
