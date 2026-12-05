@@ -828,7 +828,15 @@ impl Links for Emitter<'_, '_> {
                     if synchronous { names::ty(callback) } else { self.stream_function(callback)? }
                 }
                 _ if self.skipped_types.contains_key(&def.id) => return None,
-                TypeKind::Options { .. } if self.flattened(&def.id) => return None,
+                // Options that a function takes as its named arguments are
+                // that function.
+                TypeKind::Options { .. } if self.flattened(&def.id) => {
+                    let taker = self.api().functions.iter().find(|function| {
+                        !self.skipped_functions.contains_key(&function.id)
+                            && function.params.iter().any(|param| ty_names(&param.ty, &def.id))
+                    })?;
+                    return self.link(Target::Function(taker));
+                }
                 _ => names::ty(&def.id),
             },
             Target::Function(function) => {

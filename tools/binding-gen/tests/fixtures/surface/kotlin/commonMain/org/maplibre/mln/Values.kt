@@ -217,7 +217,7 @@ public class MapLibreMap internal constructor(
         NativeApi.mapJumpTo(this, options)
 
     /**
-     * Pads the camera as `padding_options` say.
+     * Pads the camera as [MapLibreMap.pad] say.
      *
      * @param edges The camera's padding.
      * @param zooms The zooms at which the padding applies, of which the map keeps the first as its

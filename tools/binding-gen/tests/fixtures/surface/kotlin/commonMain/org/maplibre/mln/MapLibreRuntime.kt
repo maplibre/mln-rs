@@ -250,7 +250,7 @@ public class MapLibreRuntime internal constructor(
         NativeApi.runtimeSetHeaderSource(this, source)
 
     /**
-     * Prefetches tiles as `prefetch_options` say.
+     * Prefetches tiles as [MapLibreRuntime.prefetch] say.
      *
      * @param picker What picks each tile's priority, or none for the order of requests.
      * @param limit The most tiles to prefetch.
@@ -259,7 +259,7 @@ public class MapLibreRuntime internal constructor(
         NativeApi.runtimePrefetch(this, PrefetchOptions(picker = picker, limit = limit))
 
     /**
-     * Watches the runtime's cache as `watch_options` say.
+     * Watches the runtime's cache as [MapLibreRuntime.watch] say.
      *
      * @param wake What the runtime calls once the cache changes.
      * @param interval The least time between two calls, in milliseconds.
