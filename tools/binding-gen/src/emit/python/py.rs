@@ -521,7 +521,9 @@ impl Writer<'_, '_> {
         self.all.push(name.clone());
         if !self.stub {
             self.imports.native = true;
-            let _ = writeln!(self.body, "{}{name} = _native.{}.{name}", self.gap(), names::module(&def.module));
+            let gap = self.gap();
+            self.body.push_str(gap);
+            assignment(&mut self.body, &name, &format!("_native.{}.{name}", names::module(&def.module)));
             return Ok(());
         }
         self.imports.typing.insert("final");
@@ -568,7 +570,9 @@ impl Writer<'_, '_> {
         if !self.stub {
             self.imports.native = true;
             let module = names::module(self.module);
-            let _ = writeln!(self.body, "{}{} = _native.{module}.{}", self.gap(), function.name, function.name);
+            let gap = self.gap();
+            self.body.push_str(gap);
+            assignment(&mut self.body, &function.name, &format!("_native.{module}.{}", function.name));
             return;
         }
         self.body.push_str(self.gap());
@@ -703,6 +707,17 @@ fn signature(out: &mut String, depth: usize, head: &str, params: &[String], retu
         let _ = writeln!(out, "{indent}    {param},");
     }
     let _ = writeln!(out, "{indent}) -> {returns}:");
+}
+
+/// `name = value` at the top level, with the value in parentheses on a line
+/// of its own when the line is too long.
+fn assignment(out: &mut String, name: &str, value: &str) {
+    let line = format!("{name} = {value}");
+    if line.len() <= WIDTH {
+        let _ = writeln!(out, "{line}");
+    } else {
+        let _ = writeln!(out, "{name} = (\n    {value}\n)");
+    }
 }
 
 /// A docstring of `lines` at `depth`.
