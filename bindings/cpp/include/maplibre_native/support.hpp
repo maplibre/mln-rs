@@ -893,6 +893,7 @@ class Completion {
   using Callback = std::function<void(Result<T>)>;
 
   /// No completion, which a command takes when the caller doesn't need its
+  /// result. A function that needs a completion takes one that drops the
   /// result.
   Completion() = default;
 
@@ -929,6 +930,7 @@ class Completion {
     void* user_data, const mln_completion_result* raw
   ) noexcept {
     const auto& callback = detail::unbox<Callback>(user_data);
+    if (!callback) return;
     detail::invoke(callback, decode(*raw));
   }
 

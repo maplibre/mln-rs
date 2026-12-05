@@ -80,6 +80,16 @@ TEST_CASE("a dispose after any teardown does nothing") {
   }
 }
 
+TEST_CASE("a release without a callback drops its result") {
+  const mln::Runtime runtime;
+  const mln::Map map = testing::styled_map(runtime, testing::red_style);
+  map.release({});
+  // The runtime's release completes after its map's.
+  testing::Awaited<void> runtime_released;
+  runtime.release(runtime_released.completion());
+  runtime_released.wait().value();
+}
+
 TEST_CASE("a second release fails, and drops its completion uncalled") {
   const mln::Runtime runtime;
   testing::Awaited<void> released;
