@@ -33,6 +33,14 @@ Checks: >
   -readability-implicit-bool-conversion, -readability-magic-numbers,
   -readability-named-parameter, -readability-redundant-typename,
   -readability-trailing-comma, -readability-uppercase-literal-suffix
+# Where the build compiles with GCC, clang-tidy parses GCC's flags and
+# libstdc++, so the warnings that the tests' CMakeLists.txt turns off only for
+# compilers that know the flag are turned off here too, and libstdc++'s
+# `#warning` that <ciso646>, which doctest includes, is gone from C++20 is not
+# the binding's.
+ExtraArgs:
+  - -Wno-missing-designated-field-initializers
+  - -Wno-#warnings
 # The C API's own headers aren't the binding's.
 HeaderFilterRegex: "(maplibre_native\\.hpp|maplibre_native/.*\\.hpp|tests/.*\\.hpp)$"
 WarningsAsErrors: "*"
