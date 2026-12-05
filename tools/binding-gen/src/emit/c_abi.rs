@@ -42,9 +42,9 @@
 //!
 //! A method lends the text, bytes, lists and objects' handles of the value
 //! it returns, however deep, and a returned list's items, from its
-//! receiver: they stay valid until the calling thread's next call of the
-//! same function on the same handle, or until the handle is retired
-//! ([`lent_result`]). Calls on other threads leave them alone. An object
+//! receiver: they stay valid until the next call of the same function on
+//! the same handle, from any thread, or until the handle is retired
+//! ([`lent_result`]), so a host serializes such calls. An object
 //! that a method returns itself is a new handle, the caller's to release.
 //! A completion's value is lent until its callback returns
 //! ([`completion_value`]). A list that the
@@ -639,8 +639,9 @@ pub(crate) fn lent_result_lifetimes(model: &Model<'_>, function: &Function) -> R
     let owner = function.owner.as_deref().ok_or_else(|| format!("`{}` has no receiver to lend from", function.id))?;
     let receiver = receiver(model.ty(owner)?)?;
     let mut text = format!(
-        "What `out_{word}` points to stays valid until this thread's next call of this function with the same \
-         `{receiver}`, or until `{receiver}` is released; calls on other threads leave it alone."
+        "What `out_{word}` points to stays valid until the next call of this function with the same \
+         `{receiver}`, from any thread, or until `{receiver}` is released. Make one such call at a time, and copy \
+         what you keep before the next."
     );
     if function.result.as_ref().is_some_and(|result| holds_handle(model, result)) {
         text.push_str(" So do the handles that it holds, which the caller doesn't release.");
@@ -1538,8 +1539,9 @@ mod tests {
         assert!(signature(&model, of("get_any_region")).err().unwrap_or_default().contains("no receiver"));
         assert_eq!(
             lent_result_lifetimes(&model, of("get_region")).as_deref(),
-            Ok("What `out_region` points to stays valid until this thread's next call of this function with the \
-                 same `expression`, or until `expression` is released; calls on other threads leave it alone.")
+            Ok("What `out_region` points to stays valid until the next call of this function with the same \
+                 `expression`, from any thread, or until `expression` is released. Make one such call at a time, and \
+                 copy what you keep before the next.")
         );
         let nullable: Vec<bool> = ["set_limit", "load"].into_iter().map(|name| completion_nullable(of(name))).collect();
         assert_eq!(nullable, [true, false]);

@@ -192,9 +192,12 @@ own terms:
 - Bytes are `Vec<u8>`, or `&[u8]` in a parameter. C passes them as a pointer and
   their length, `<name>_size`.
 - A method's result that holds text, bytes or lists lends them: in C, what
-  `out_<word>` points to stays valid until the calling thread's next call of the
-  same function on the same handle, or until the handle is released, and Zig
-  borrows it as long. Calls on other threads leave it alone. So does an object
+  `out_<word>` points to stays valid until the next call of the same function on
+  the same handle, from any thread, or until the handle is released, and Zig
+  borrows it as long. A host makes one such call at a time on a handle, and
+  copies the result before the next, whichever threads they run on, as a
+  runtime that moves its tasks between threads, such as Go's, needs. So does an
+  object
   inside a returned record, options or union: C lends the host's own handle of
   it, or a handle of its own, which the host doesn't release. A free function
   has no receiver to lend from, so it returns such a value only as text itself,

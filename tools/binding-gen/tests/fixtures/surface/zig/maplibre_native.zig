@@ -379,9 +379,9 @@ pub const Runtime = struct {
 
     /// Reads the runtime's info; see `Runtime.dispose()`.
     ///
-    /// The result borrows its text, bytes and lists from the library until this
-    /// thread's next call of this function on `self`, or until `self` is
-    /// released; calls on other threads leave them alone.
+    /// The result borrows its text, bytes and lists from the library until the
+    /// next call of this function on `self`, from any thread, or until `self`
+    /// is released, so make one such call at a time.
     ///
     /// C: `mln_runtime_get_info`
     pub fn getInfo(self: Runtime) RuntimeInfo {
@@ -597,9 +597,9 @@ pub const Runtime = struct {
 
     /// The regions that the runtime knows of now.
     ///
-    /// The result borrows its text, bytes and lists from the library until this
-    /// thread's next call of this function on `self`, or until `self` is
-    /// released; calls on other threads leave them alone.
+    /// The result borrows its text, bytes and lists from the library until the
+    /// next call of this function on `self`, from any thread, or until `self`
+    /// is released, so make one such call at a time.
     ///
     /// C: `mln_runtime_regions`
     pub fn regions(self: Runtime) support.Strided(Region) {
@@ -611,9 +611,9 @@ pub const Runtime = struct {
 
     /// The regions that the runtime's last download fetched.
     ///
-    /// The result borrows its text, bytes and lists from the library until this
-    /// thread's next call of this function on `self`, or until `self` is
-    /// released; calls on other threads leave them alone.
+    /// The result borrows its text, bytes and lists from the library until the
+    /// next call of this function on `self`, from any thread, or until `self`
+    /// is released, so make one such call at a time.
     ///
     /// C: `mln_runtime_get_last_batch`
     pub fn getLastBatch(self: Runtime) RegionBatch {
@@ -1809,8 +1809,8 @@ pub const Map = struct {
     ///   doesn't know, of a newer library's.
     ///
     /// The result borrows its text, bytes, lists and objects from the library
-    /// until this thread's next call of this function on `self`, or until
-    /// `self` is released; calls on other threads leave them alone.
+    /// until the next call of this function on `self`, from any thread, or
+    /// until `self` is released, so make one such call at a time.
     ///
     /// C: `mln_map_get_status`
     pub fn getStatus(self: Map, diagnostic: ?*Diagnostic) Error!MapStatus {

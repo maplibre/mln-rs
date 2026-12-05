@@ -61,8 +61,8 @@ fn drain(session: mln_render_session) -> Vec<mln_render_frame_result> {
     if list.count == 0 {
         return Vec::new();
     }
-    // SAFETY: the list's results, which the session lends until this
-    // thread's next drain.
+    // SAFETY: the list's results, which the session lends until the next
+    // drain.
     unsafe { core::slice::from_raw_parts(list.items, list.count) }.to_vec()
 }
 

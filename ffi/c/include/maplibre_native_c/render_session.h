@@ -440,9 +440,9 @@ MLN_API mln_status mln_render_session_stop_frame_pacing(
  * result is queued.
  *
  * Lifetimes:
- * What `out_results` points to stays valid until this thread's next call of
- * this function with the same `session`, or until `session` is released; calls
- * on other threads leave it alone.
+ * What `out_results` points to stays valid until the next call of this function
+ * with the same `session`, from any thread, or until `session` is released.
+ * Make one such call at a time, and copy what you keep before the next.
  */
 MLN_API mln_status mln_render_session_drain_frame_results(
   mln_render_session session, mln_render_frame_result_list* out_results,

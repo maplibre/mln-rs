@@ -14,8 +14,8 @@
 //! second object.
 //!
 //! A slot also keeps the memory that a function's result lends its caller
-//! ([`lend_result`]) until the same thread's next call of that function on
-//! the handle, or until the handle is retired; the thread that its object's
+//! ([`lend_result`]) until the next call of that function on the handle,
+//! from any thread, or until the handle is retired; the thread that its object's
 //! thread-bound functions belong to; and whether its object's release is
 //! pending, while the handle names it only for the functions that take it
 //! after a release ([`Access`]).
@@ -134,10 +134,9 @@ struct Slots<T> {
 struct Slot<T> {
     generation: u64,
     object: Option<Arc<T>>,
-    /// The memory that each function's latest result on each thread lends,
-    /// by the function's C name and the thread: one thread's call leaves
-    /// what another thread's call lent alone.
-    lent: Vec<((&'static str, ThreadId), Memory)>,
+    /// The memory that each function's latest result lends, by the
+    /// function's C name.
+    lent: Vec<(&'static str, Memory)>,
     /// The thread that the first thread-bound call came from.
     thread: Option<ThreadId>,
     /// Whether the object's release is pending.
@@ -276,18 +275,16 @@ impl<T> HandleTable<T> {
     }
 
     /// Keeps `memory`, which the latest result of `function` on `handle`
-    /// lends the calling thread, in place of what its result lent that
-    /// thread before, which it frees.
+    /// lends, in place of what its result lent before, which it frees.
     pub(crate) fn lend(&self, handle: u64, function: &'static str, memory: Memory) -> Result<(), Error> {
         let mut table = self.slots.lock();
         let Some(slot) = table.live_mut(self.kind, handle) else {
             return Err(self.fault(&table, handle));
         };
-        let key = (function, std::thread::current().id());
-        let earlier = if let Some((_, lent)) = slot.lent.iter_mut().find(|(known, _)| *known == key) {
+        let earlier = if let Some((_, lent)) = slot.lent.iter_mut().find(|(known, _)| *known == function) {
             Some(core::mem::replace(lent, memory))
         } else {
-            slot.lent.push((key, memory));
+            slot.lent.push((function, memory));
             None
         };
         drop(table);
@@ -474,7 +471,7 @@ pub(crate) fn retire<T: CObject>(handle: u64) -> Result<Option<T>, Error> {
 }
 
 /// Keeps `memory`, which the result of `function` lends to the caller of
-/// `handle`, until the calling thread's next call of `function` on `handle`
+/// `handle`, until the next call of `function` on `handle`, from any thread,
 /// or until `handle` is retired, as the header promises.
 pub(crate) fn lend_result<T: CObject>(handle: u64, function: &'static str, memory: Memory) -> Result<(), Error> {
     T::table().lend(handle, function, memory)
@@ -580,11 +577,12 @@ mod tests {
         // did.
         table.lend(handle, "a", lent()).unwrap();
         assert_eq!(freed.load(Ordering::Relaxed), 1);
-        // Nor what another thread's call of `a` lent.
+        // A call of `a` on another thread frees it too, as a host's task
+        // that moved between threads makes its calls on either.
         std::thread::scope(|scope| {
             scope.spawn(|| table.lend(handle, "a", lent()).unwrap());
         });
-        assert_eq!(freed.load(Ordering::Relaxed), 1);
+        assert_eq!(freed.load(Ordering::Relaxed), 2);
         table.remove(handle).unwrap();
         assert_eq!(freed.load(Ordering::Relaxed), 4);
         assert_eq!(table.lend(handle, "a", lent()).unwrap_err().status(), MLN_STATUS_INVALID_STATE);

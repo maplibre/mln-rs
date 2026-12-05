@@ -252,10 +252,10 @@ MLN_API mln_status mln_map_read_camera(
  * Reads what the map shows and follows.
  *
  * Lifetimes:
- * What `out_status` points to stays valid until this thread's next call of this
- * function with the same `map`, or until `map` is released; calls on other
- * threads leave it alone. So do the handles that it holds, which the caller
- * doesn't release.
+ * What `out_status` points to stays valid until the next call of this function
+ * with the same `map`, from any thread, or until `map` is released. Make one
+ * such call at a time, and copy what you keep before the next. So do the
+ * handles that it holds, which the caller doesn't release.
  */
 MLN_API mln_status mln_map_get_status(
   mln_map map, mln_map_status* out_status, mln_diagnostic* out_diagnostic

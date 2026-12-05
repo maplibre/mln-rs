@@ -444,9 +444,9 @@ MLN_API mln_status mln_runtime_get_cache_size(
  * Reads the runtime's info; see mln_runtime_dispose().
  *
  * Lifetimes:
- * What `out_info` points to stays valid until this thread's next call of this
- * function with the same `runtime`, or until `runtime` is released; calls on
- * other threads leave it alone.
+ * What `out_info` points to stays valid until the next call of this function
+ * with the same `runtime`, from any thread, or until `runtime` is released.
+ * Make one such call at a time, and copy what you keep before the next.
  */
 MLN_API mln_status mln_runtime_get_info(
   mln_runtime runtime, mln_runtime_info* out_info,
@@ -657,9 +657,9 @@ MLN_API mln_status mln_runtime_read_settings(
  * The regions that the runtime knows of now.
  *
  * Lifetimes:
- * What `out_regions` points to stays valid until this thread's next call of
- * this function with the same `runtime`, or until `runtime` is released; calls
- * on other threads leave it alone.
+ * What `out_regions` points to stays valid until the next call of this function
+ * with the same `runtime`, from any thread, or until `runtime` is released.
+ * Make one such call at a time, and copy what you keep before the next.
  */
 MLN_API mln_status mln_runtime_regions(
   mln_runtime runtime, mln_region_list* out_regions,
@@ -670,9 +670,9 @@ MLN_API mln_status mln_runtime_regions(
  * The regions that the runtime's last download fetched.
  *
  * Lifetimes:
- * What `out_batch` points to stays valid until this thread's next call of this
- * function with the same `runtime`, or until `runtime` is released; calls on
- * other threads leave it alone.
+ * What `out_batch` points to stays valid until the next call of this function
+ * with the same `runtime`, from any thread, or until `runtime` is released.
+ * Make one such call at a time, and copy what you keep before the next.
  */
 MLN_API mln_status mln_runtime_get_last_batch(
   mln_runtime runtime, mln_region_batch* out_batch,

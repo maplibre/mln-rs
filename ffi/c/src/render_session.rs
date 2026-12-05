@@ -482,7 +482,7 @@ pub(crate) mod tests {
             if list.count != 0 {
                 assert_eq!((list.count, list.item_size as usize), (1, size_of::<mln_render_frame_result>()));
                 // SAFETY: the list's one result, which the session lends until
-                // this thread's next drain.
+                // the next drain.
                 return unsafe { *list.items };
             }
             wait_for_frame_wake(seen);

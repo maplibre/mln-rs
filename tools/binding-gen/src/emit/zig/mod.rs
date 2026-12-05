@@ -33,9 +33,9 @@
 //! | started object | the object, with a `Completion(void)` of its readiness |
 //!
 //! A method's result that holds text, bytes or lists borrows them from the
-//! library until the calling thread's next call of the method on the same
-//! object, or until the object is released, and a completion's value until `complete`
-//! returns.
+//! library until the next call of the method on the same object, from any
+//! thread, or until the object is released, and a completion's value until
+//! `complete` returns.
 //! | constant | `pub const` |
 
 mod docs;
@@ -2031,8 +2031,8 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 "text, bytes and lists"
             };
             notes.push(format!(
-                "The result borrows its {what} from the library until this thread's next call of this function on \
-                 `self`, or until `self` is released; calls on other threads leave them alone."
+                "The result borrows its {what} from the library until the next call of this function on `self`, \
+                 from any thread, or until `self` is released, so make one such call at a time."
             ));
         }
         if function.thread_bound {
