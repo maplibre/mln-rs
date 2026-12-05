@@ -118,16 +118,13 @@ typedef struct mln_render_frame_result {
   uint64_t frame_generation;
   bool needs_repaint;
   /** The camera and extent that a rendered frame shows. */
-  mln_map_view view MLN_BINDING(
-    "mask=fields;bit=MLN_RENDER_FRAME_RESULT_VIEW"
-  );
+  mln_map_view view MLN_BINDING("mask=fields;bit=MLN_RENDER_FRAME_RESULT_VIEW");
   /**
    * Where a rendered frame drew the map, for drawing into its frame with
    * depth.
    */
-  mln_frame_projection frame_projection MLN_BINDING(
-    "mask=fields;bit=MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION"
-  );
+  mln_frame_projection frame_projection
+    MLN_BINDING("mask=fields;bit=MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION");
   mln_render_mode mode;
 } mln_render_frame_result;
 
@@ -377,8 +374,9 @@ typedef struct mln_frame_pacing_options {
  *
  * At the first display refresh after the session has something new to draw,
  * the library demands a frame without flags and with token 0, unless you
- * demanded one first. Each call replaces the session's pacing, and a null
- * `options` stops it. You can call it once the attach call returns.
+ * demanded one first. Each call replaces the session's pacing, which
+ * mln_render_session_stop_frame_pacing() stops. A null `options` paces with
+ * the default options. You can call it once the attach call returns.
  *
  * On iOS, macOS, and tvOS, the library uses a `CADisplayLink` on a thread of
  * its own. With mln_frame_pacing_options.view, call it on the main thread.
@@ -417,6 +415,20 @@ MLN_API mln_status mln_render_session_set_frame_pacing(
   mln_render_session session,
   const mln_frame_pacing_options* options MLN_BINDING("nullable=true"),
   mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Stops the session's frame pacing, if it has one.
+ *
+ * Returns:
+ * - MLN_STATUS_TARGET_LOST or MLN_STATUS_NATIVE_ERROR, as
+ *   mln_render_session_snapshot.failure reports, when the session has
+ *   failed.
+ * - MLN_STATUS_INVALID_STATE when you attached the session with a redraw
+ *   wake, or detached, abandoned, released, or disposed it.
+ */
+MLN_API mln_status mln_render_session_stop_frame_pacing(
+  mln_render_session session, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**

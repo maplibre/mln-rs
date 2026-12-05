@@ -8,12 +8,12 @@ use mln_runtime::DemandMode;
 use mln_style::error::{Error, ErrorKind};
 
 use crate::api::map::{FrameProjection, LogicalExtent, Map, MapUpdate, MapView};
-use crate::api::runtime::RenderMode;
 use crate::api::render_target::{
     GpuExportKind, GpuSync, GpuSyncKind, RenderDriverKind, RenderSessionCapabilities, RenderSessionCapabilityFlags,
 };
+use crate::api::runtime::RenderMode;
 use crate::ffi;
-use crate::vocab::Completion;
+use crate::vocab::{Completion, NativePointer};
 
 /// A render session: what draws a map's frames into a target, on a GPU
 /// device.
@@ -273,6 +273,24 @@ impl TryFrom<FrameDemand> for mln_runtime::FrameDemand {
     }
 }
 
+/// Options for a render session's frame pacing.
+#[ffi::options]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FramePacingOptions {
+    /// The most frames per second that the library demands, greater than
+    /// zero. It skips display refreshes to stay within it. By default, it can
+    /// demand a frame at every refresh.
+    #[ffi(bit = 0)]
+    pub maximum_frames_per_second: Option<u32>,
+    /// The `NSView*` on macOS, or the `UIView*` on iOS and tvOS, that shows
+    /// the session's frames, to pace them to its window's display rather than
+    /// the main one. On iOS and tvOS, set the pacing again when the scene
+    /// moves to another screen, as `windowScene:didUpdateEffectiveGeometry:`
+    /// reports.
+    #[ffi(bit = 1)]
+    pub view: Option<NativePointer>,
+}
+
 /// How a frame demand finished.
 #[ffi::enumeration]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -469,6 +487,67 @@ impl RenderSession {
     ///   its ring.
     pub fn demand_frame(&self, demand: FrameDemand) -> Result<(), Error> {
         self.inner().demand_frame(demand.try_into()?)
+    }
+
+    /// Paces the session's frames to the display.
+    ///
+    /// At the first display refresh after the session has something new to
+    /// draw, the library demands a frame without flags and with token 0,
+    /// unless you demanded one first. Each call replaces the session's
+    /// pacing, which [`stop_frame_pacing`](Self::stop_frame_pacing) stops.
+    /// You can call it once the attach call returns.
+    ///
+    /// On iOS, macOS, and tvOS, the library uses a `CADisplayLink` on a
+    /// thread of its own. With a [view](FramePacingOptions::view), call it on
+    /// the main thread. The library asks the system for the frame rate
+    /// limit's refresh rate. On iPhone, a rate above 60 needs
+    /// `CADisableMinimumFrameDurationOnPhone` in the app's `Info.plist`.
+    ///
+    /// On Android, the library uses `AChoreographer` on a thread of its own,
+    /// from any thread. `AChoreographer` can stop while the phone's display
+    /// is off, even while a Surface on another display, such as an Android
+    /// Auto projection, still shows the map. The library then keeps demanding
+    /// frames from a timer on that thread, within the frame rate limit, until
+    /// vsyncs arrive again.
+    ///
+    /// On OpenHarmony, the library uses `OH_NativeVSync`, from any thread.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidArgument`] when the
+    ///   [frame rate limit](FramePacingOptions::maximum_frames_per_second)
+    ///   is zero.
+    /// - [`ErrorKind::Unsupported`] on the other platforms, such as visionOS,
+    ///   Linux, and Windows, where the library has no source of display
+    ///   refreshes, on macOS before 14, and for a
+    ///   [view](FramePacingOptions::view) on a platform other than macOS,
+    ///   iOS, and tvOS.
+    /// - [`ErrorKind::TargetLost`] when the session failed because it lost
+    ///   its target.
+    /// - [`ErrorKind::Failed`] when the session failed for another reason, on
+    ///   iOS, macOS, and tvOS when the system has no display to follow, and
+    ///   on Android and OpenHarmony when the system can't report the
+    ///   display's refreshes to the process.
+    /// - [`ErrorKind::InvalidState`] when you attached the session with a
+    ///   redraw wake, or detached, abandoned, released, or disposed it, and
+    ///   for a [view](FramePacingOptions::view) off the main thread or, on iOS
+    ///   and tvOS, in no window.
+    pub fn set_frame_pacing(&self, options: FramePacingOptions) -> Result<(), Error> {
+        let pacer = crate::render_session::frame_pacer(options)?;
+        self.inner().set_frame_pacer(Some(pacer))
+    }
+
+    /// Stops the session's frame pacing, if it has one.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::TargetLost`] when the session failed because it lost
+    ///   its target.
+    /// - [`ErrorKind::Failed`] when the session failed for another reason.
+    /// - [`ErrorKind::InvalidState`] when you attached the session with a
+    ///   redraw wake, or detached, abandoned, released, or disposed it.
+    pub fn stop_frame_pacing(&self) -> Result<(), Error> {
+        self.inner().set_frame_pacer(None)
     }
 
     /// Takes the frame results that the session has queued, which are none

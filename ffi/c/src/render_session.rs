@@ -6,7 +6,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::ThreadId;
 
-use ::mln_runtime::frame_pacer::{FramePacer, Limit};
 use ::mln_runtime::{
     AttachOptions, ClipDepthRange, Driver, DriverWork, FrameProjection, FrameResult, RenderSession, RenderSessionState,
     RenderTarget,
@@ -18,21 +17,19 @@ use mln_style::error::ErrorKind;
 use mln_style::hash::HashMap;
 use parking_lot::Mutex;
 
-use crate::abi::{self, Fields};
 use crate::callback::Wake;
 use crate::completion::{self, CompletionValue, PendingCompletion};
 use crate::error::Error;
-use crate::generated::abi::{KNOWN_FRAME_PACING_OPTION_FIELDS, KNOWN_GPU_SYNC_KIND_FLAGS};
+use crate::generated::abi::KNOWN_GPU_SYNC_KIND_FLAGS;
 use crate::generated::types::{
     MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE, MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE,
-    MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW,
     MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_KIND_CORE_WORKER,
-    MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION, MLN_RENDER_FRAME_RESULT_VIEW, MLN_STATUS_INVALID_STATE, mln_completion, mln_diagnostic,
-    mln_frame_pacing_options, mln_frame_projection, mln_map_view, mln_mat4, mln_render_abandon_result,
-    mln_render_frame_result, mln_render_session, mln_render_session_attach_options, mln_status, mln_vec4,
+    MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION, MLN_RENDER_FRAME_RESULT_VIEW, MLN_STATUS_INVALID_STATE, mln_completion,
+    mln_diagnostic, mln_frame_projection, mln_map_view, mln_mat4, mln_render_abandon_result, mln_render_frame_result,
+    mln_render_session, mln_render_session_attach_options, mln_status, mln_vec4,
 };
 use crate::handles::{self, CObject, HandleKind, HandleTable};
-use crate::{events, map};
+use crate::{abi, events, map};
 
 static SESSIONS: HandleTable<Session> = HandleTable::new(HandleKind::RenderSession);
 
@@ -172,57 +169,6 @@ pub(crate) fn attach(
 }
 
 // MARK: - Frames
-
-/// `mln_render_session_set_frame_pacing()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_render_session_set_frame_pacing(
-    session: mln_render_session,
-    options: *const mln_frame_pacing_options,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        let object = resolve(session)?;
-        let pacer = if options.is_null() {
-            None
-        } else {
-            // SAFETY: the caller's contract.
-            let options = unsafe { abi::read_sized(options) }?;
-            Some(frame_pacer(&options)?)
-        };
-        object.inner().set_frame_pacer(pacer)?;
-        Ok(())
-    })
-}
-
-/// A pacer of the display that `options` names, at its frame rate limit.
-fn frame_pacer(options: &mln_frame_pacing_options) -> Result<Arc<FramePacer>, Error> {
-    let fields = Fields::new(options.fields, KNOWN_FRAME_PACING_OPTION_FIELDS, "mln_frame_pacing_options.fields")?;
-    let limit = match fields.get(MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, options.maximum_frames_per_second) {
-        Some(frames_per_second) => Some(Limit::new(frames_per_second).ok_or_else(|| {
-            Error::invalid_argument("mln_frame_pacing_options.maximum_frames_per_second must be greater than zero")
-        })?),
-        None => None,
-    };
-    let Some(view) = fields.get(MLN_FRAME_PACING_OPTION_VIEW, options.view) else {
-        return Ok(FramePacer::new(limit)?);
-    };
-    let view = core::ptr::NonNull::new(view)
-        .ok_or_else(|| Error::invalid_argument("mln_frame_pacing_options.view must not be null"))?;
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
-    {
-        // SAFETY: the header's contract makes the view an NSView or a UIView.
-        Ok(unsafe { FramePacer::for_view(view, limit) }?)
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "tvos")))]
-    {
-        let _ = view;
-        Err(Error::new(ErrorKind::Unsupported, "mln_frame_pacing_options.view needs macOS, iOS or tvOS"))
-    }
-}
 
 /// The `mln_render_frame_result` of `result`, whose view reports the map's
 /// first scale factor, `initial_scale_factor`, as its caller gave it.
@@ -435,7 +381,7 @@ fn ended_service(session: mln_render_session, error: Error) -> Result<(), Error>
 // MARK: - Lifecycle
 
 /// What an abandon reports when it kept `kept` graphics objects until the
-/// process exits, for the abandons of binding_support.h.
+/// process exits, for the abandons of `binding_support.h`.
 pub(crate) fn abandon_result(kept: u32) -> mln_render_abandon_result {
     let result = mln_ffi_runtime::api::render_session::RenderAbandonResult::kept(kept);
     mln_render_abandon_result {
@@ -477,15 +423,12 @@ pub(crate) mod tests {
     };
     use crate::exports::runtime::mln_runtime_release;
     use crate::generated::types::{
-        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE,
-        MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_SUPERSEDED, MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK,
-        MLN_RENDER_SESSION_STATE_ATTACHED,
+        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE, MLN_RENDER_RESULT_RENDERED,
+        MLN_RENDER_RESULT_SUPERSEDED, MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK, MLN_RENDER_SESSION_STATE_ATTACHED,
         MLN_RENDER_TARGET_KIND_OFFSCREEN, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, MLN_STATUS_TARGET_LOST,
         mln_completion_result, mln_frame_demand, mln_logical_size, mln_map, mln_map_snapshot, mln_offscreen_target,
-        mln_render_frame_result_list, mln_render_session_capabilities, mln_render_session_snapshot,
-        mln_render_target, mln_render_target_data,
-        mln_runtime,
-        mln_texture_readback_result, mln_wake,
+        mln_render_frame_result_list, mln_render_session_capabilities, mln_render_session_snapshot, mln_render_target,
+        mln_render_target_data, mln_runtime, mln_texture_readback_result, mln_wake,
     };
     use crate::map::tests::{create_map, options, release_map, view};
     use crate::render_target::mln_map_attach;
@@ -826,10 +769,8 @@ mod driver_tests {
     };
     use crate::generated::types::{
         MLN_FRAME_DEMAND_FLAG_FORCE, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_RENDER_RESULT_RENDERED,
-        MLN_RENDER_SESSION_STATE_ATTACHED,
-        MLN_RENDER_SESSION_STATE_ATTACHING,
-        MLN_STATUS_OK, MLN_STATUS_TARGET_LOST, MLN_STATUS_UNSUPPORTED, MLN_STATUS_WRONG_THREAD, mln_map,
-        mln_render_session_capabilities, mln_wake,
+        MLN_RENDER_SESSION_STATE_ATTACHED, MLN_RENDER_SESSION_STATE_ATTACHING, MLN_STATUS_OK, MLN_STATUS_TARGET_LOST,
+        MLN_STATUS_UNSUPPORTED, MLN_STATUS_WRONG_THREAD, mln_map, mln_render_session_capabilities, mln_wake,
     };
     use crate::map::tests::{create_map, options, release_map};
     use crate::render_target::mln_map_attach;

@@ -11,27 +11,74 @@ use mln_ffi_runtime::api::map::{
     MapViewport, Mat4, ProjectionDefinition, ProjectionMode, Vec4,
 };
 use mln_ffi_runtime::api::render_session::{
-    FrameDemand, FrameDemandFlags, RenderAbandonResult, RenderFrameResult, RenderSession,
-    RenderSessionSnapshot,
+    FrameDemand, FrameDemandFlags, FramePacingOptions, RenderAbandonResult,
+    RenderFrameResult, RenderSession, RenderSessionSnapshot,
 };
 use mln_ffi_runtime::api::render_target::{GpuSync, RenderSessionCapabilities};
 use mln_ffi_runtime::vocab::Enumeration;
 
-use crate::abi;
+use crate::abi::{self, Fields};
 use crate::buffer;
 use crate::completion::{self, Lending, PendingCompletion};
 use crate::error::{self, Error};
 use crate::generated::types::{
+    MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW,
     MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION, MLN_RENDER_FRAME_RESULT_VIEW,
     MLN_STATUS_OK, mln_camera, mln_completion, mln_diagnostic, mln_edge_insets,
-    mln_frame_demand, mln_frame_projection, mln_gpu_sync, mln_lat_lng,
-    mln_logical_extent, mln_map_update, mln_map_view, mln_map_viewport, mln_mat4,
-    mln_projection_definition, mln_projection_mode, mln_render_abandon_result,
-    mln_render_frame_result, mln_render_frame_result_list, mln_render_session,
-    mln_render_session_capabilities, mln_render_session_snapshot, mln_status, mln_vec4,
+    mln_frame_demand, mln_frame_pacing_option_fields, mln_frame_pacing_options,
+    mln_frame_projection, mln_gpu_sync, mln_lat_lng, mln_logical_extent, mln_map_update,
+    mln_map_view, mln_map_viewport, mln_mat4, mln_projection_definition,
+    mln_projection_mode, mln_render_abandon_result, mln_render_frame_result,
+    mln_render_frame_result_list, mln_render_session, mln_render_session_capabilities,
+    mln_render_session_snapshot, mln_status, mln_vec4,
 };
 use crate::handles;
 use crate::lend;
+
+/// The bits of `mln_frame_pacing_option_fields` that name a field.
+const KNOWN_FRAME_PACING_OPTION_FIELDS: mln_frame_pacing_option_fields = MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND
+    | MLN_FRAME_PACING_OPTION_VIEW;
+
+/// Reads a caller's `mln_frame_pacing_options`, where null means the defaults.
+///
+/// # Safety
+///
+/// `options` is null or points to a readable `mln_frame_pacing_options` of the size it declares,
+/// whose members are valid for the header's use of them.
+unsafe fn read_frame_pacing_options(
+    options: *const mln_frame_pacing_options,
+) -> Result<FramePacingOptions, Error> {
+    if options.is_null() {
+        return Ok(FramePacingOptions::default());
+    }
+    // SAFETY: the caller's contract.
+    let copy = unsafe { abi::read_sized_uninit(options) }?;
+    let options = copy.as_ptr();
+    // SAFETY: the caller's contract: `fields` is initialized.
+    let fields = Fields::new(
+        unsafe { (*options).fields },
+        KNOWN_FRAME_PACING_OPTION_FIELDS,
+        "mln_frame_pacing_options.fields",
+    )?;
+    // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
+    let maximum_frames_per_second = unsafe {
+        fields
+            .read(
+                MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND,
+                &raw const (*options).maximum_frames_per_second,
+            )
+    };
+    // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
+    let view = unsafe {
+        fields.read(MLN_FRAME_PACING_OPTION_VIEW, &raw const (*options).view)
+    };
+    Ok(FramePacingOptions {
+        maximum_frames_per_second,
+        view: view
+            .map(|value| abi::native_pointer(value, "mln_frame_pacing_options.view"))
+            .transpose()?,
+    })
+}
 
 /// Decodes a caller's `mln_frame_demand`.
 fn decode_frame_demand(value: mln_frame_demand) -> Result<FrameDemand, Error> {
@@ -521,6 +568,60 @@ pub(crate) unsafe extern "C" fn mln_render_session_demand_frame(
         let demand = unsafe { abi::read_sized(demand) }?;
         let demand = decode_frame_demand(demand)?;
         session.demand_frame(demand)?;
+        Ok(())
+    })
+}
+
+/// Paces the session's frames to the display.
+///
+/// At the first display refresh after the session has something new to draw, the library demands a
+/// frame without flags and with token 0, unless you demanded one first. Each call replaces the
+/// session's pacing, which `stop_frame_pacing` stops. You can call it once the attach call returns.
+///
+/// On iOS, macOS, and tvOS, the library uses a `CADisplayLink` on a thread of its own. With a view,
+/// call it on the main thread. The library asks the system for the frame rate limit's refresh rate.
+/// On iPhone, a rate above 60 needs `CADisableMinimumFrameDurationOnPhone` in the app's
+/// `Info.plist`.
+///
+/// On Android, the library uses `AChoreographer` on a thread of its own, from any thread.
+/// `AChoreographer` can stop while the phone's display is off, even while a Surface on another
+/// display, such as an Android Auto projection, still shows the map. The library then keeps
+/// demanding frames from a timer on that thread, within the frame rate limit, until vsyncs arrive
+/// again.
+///
+/// On OpenHarmony, the library uses `OH_NativeVSync`, from any thread.
+///
+/// # Safety
+///
+/// `options` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_render_session_set_frame_pacing(
+    session: mln_render_session,
+    options: *const mln_frame_pacing_options,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let session = handles::resolve::<RenderSession>(session)?;
+        // SAFETY: the caller's contract.
+        let options = unsafe { read_frame_pacing_options(options) }?;
+        session.set_frame_pacing(options)?;
+        Ok(())
+    })
+}
+
+/// Stops the session's frame pacing, if it has one.
+///
+/// # Safety
+///
+/// `out_diagnostic` is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_render_session_stop_frame_pacing(
+    session: mln_render_session,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let session = handles::resolve::<RenderSession>(session)?;
+        session.stop_frame_pacing()?;
         Ok(())
     })
 }

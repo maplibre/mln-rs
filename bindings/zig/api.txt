@@ -1028,6 +1028,8 @@ pub const RenderSession = struct {
     pub fn getSnapshot(self: RenderSession, diagnostic: ?*Diagnostic) Error!RenderSessionSnapshot;
     pub fn getFailure(self: RenderSession, allocator: Allocator, diagnostic: ?*Diagnostic) (Error || Allocator.Error)![]u8;
     pub fn demandFrame(self: RenderSession, demand: FrameDemand, diagnostic: ?*Diagnostic) Error!void;
+    pub fn setFramePacing(self: RenderSession, options: FramePacingOptions, diagnostic: ?*Diagnostic) Error!void;
+    pub fn stopFramePacing(self: RenderSession, diagnostic: ?*Diagnostic) Error!void;
     pub fn drainFrameResults(self: RenderSession, diagnostic: ?*Diagnostic) Error!support.Strided(RenderFrameResult);
     pub fn resize(self: RenderSession, extent: LogicalExtent, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn releaseTarget(self: RenderSession, completion: Completion(?GpuSync), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
@@ -1069,6 +1071,11 @@ pub const FrameDemand = struct {
     flags: FrameDemandFlags,
     token: u64,
     pub fn toC(self: FrameDemand) c.mln_frame_demand;
+};
+pub const FramePacingOptions = struct {
+    maximum_frames_per_second: ?u32 = null,
+    view: ?*anyopaque = null,
+    pub fn toC(self: FramePacingOptions) c.mln_frame_pacing_options;
 };
 pub const RenderResult = enum(u32) {
     rendered = 0,

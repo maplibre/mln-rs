@@ -78,6 +78,11 @@ pub mod process_exit;
 mod projection;
 pub mod query;
 pub mod registry;
+#[cfg_attr(
+    any(target_os = "macos", target_os = "ios", target_os = "tvos"),
+    expect(unsafe_code, reason = "a frame pacer follows the display of a host's view")
+)]
+mod render_session;
 pub mod render_target;
 pub mod style;
 pub mod style_expression;

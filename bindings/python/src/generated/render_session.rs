@@ -167,6 +167,85 @@ impl PyRenderSession {
         runtime::call(py, move || object.demand_frame(demand))
     }
 
+    /// Paces the session's frames to the display.
+    ///
+    /// At the first display refresh after the session has something new to draw, the library demands a
+    /// frame without flags and with token 0, unless you demanded one first. Each call replaces the
+    /// session's pacing, which
+    /// :meth:``stop_frame_pacing` <mln.render_session.RenderSession.stop_frame_pacing>` stops. You can
+    /// call it once the attach call returns.
+    ///
+    /// On iOS, macOS, and tvOS, the library uses a ``CADisplayLink`` on a thread of its own. With a
+    /// :meth:`view <mln.render_session.RenderSession.set_frame_pacing>`, call it on the main thread.
+    /// The library asks the system for the frame rate limit's refresh rate. On iPhone, a rate above 60
+    /// needs ``CADisableMinimumFrameDurationOnPhone`` in the app's ``Info.plist``.
+    ///
+    /// On Android, the library uses ``AChoreographer`` on a thread of its own, from any thread.
+    /// ``AChoreographer`` can stop while the phone's display is off, even while a Surface on another
+    /// display, such as an Android Auto projection, still shows the map. The library then keeps
+    /// demanding frames from a timer on that thread, within the frame rate limit, until vsyncs arrive
+    /// again.
+    ///
+    /// On OpenHarmony, the library uses ``OH_NativeVSync``, from any thread.
+    ///
+    /// :param maximum_frames_per_second: The most frames per second that the library demands, greater
+    ///     than zero. It skips display refreshes to stay within it. By default, it can demand a frame
+    ///     at every refresh.
+    /// :param view: The ``NSView*`` on macOS, or the ``UIView*`` on iOS and tvOS, that shows the
+    ///     session's frames, to pace them to its window's display rather than the main one. On iOS and
+    ///     tvOS, set the pacing again when the scene moves to another screen, as
+    ///     ``windowScene:didUpdateEffectiveGeometry:`` reports.
+    /// :raises ~mln.errors.InvalidArgumentError: when the :meth:`frame rate limit
+    ///     <mln.render_session.RenderSession.set_frame_pacing>` is zero.
+    /// :raises ~mln.errors.UnsupportedError: on the other platforms, such as visionOS, Linux, and
+    ///     Windows, where the library has no source of display refreshes, on macOS before 14, and for a
+    ///     :meth:`view <mln.render_session.RenderSession.set_frame_pacing>` on a platform other than
+    ///     macOS, iOS, and tvOS.
+    /// :raises ~mln.errors.TargetLostError: when the session failed because it lost its target.
+    /// :raises ~mln.errors.FailedError: when the session failed for another reason, on iOS, macOS, and
+    ///     tvOS when the system has no display to follow, and on Android and OpenHarmony when the
+    ///     system can't report the display's refreshes to the process.
+    /// :raises ~mln.errors.StateError: when you attached the session with a redraw wake, or detached,
+    ///     abandoned, released, or disposed it, and for a :meth:`view
+    ///     <mln.render_session.RenderSession.set_frame_pacing>` off the main thread or, on iOS and
+    ///     tvOS, in no window.
+    #[pyo3(signature = (*, maximum_frames_per_second = None, view = None))]
+    fn set_frame_pacing<'py>(
+        &self,
+        py: Python<'py>,
+        maximum_frames_per_second: Option<&Bound<'py, PyAny>>,
+        view: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<()> {
+        let maximum_frames_per_second = runtime::value::optional_arg(
+            maximum_frames_per_second,
+            |value| runtime::value::extract(
+                value,
+                Name::Arg("maximum_frames_per_second"),
+            ),
+        )?;
+        let view = runtime::value::optional_arg(
+            view,
+            |value| runtime::value::native_pointer(value, Name::Arg("view")),
+        )?;
+        let param_options = api::render_session::FramePacingOptions {
+            maximum_frames_per_second,
+            view,
+        };
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.set_frame_pacing(param_options))
+    }
+
+    /// Stops the session's frame pacing, if it has one.
+    ///
+    /// :raises ~mln.errors.TargetLostError: when the session failed because it lost its target.
+    /// :raises ~mln.errors.FailedError: when the session failed for another reason.
+    /// :raises ~mln.errors.StateError: when you detached, abandoned, released, or disposed the session.
+    #[pyo3(signature = ())]
+    fn stop_frame_pacing(&self, py: Python<'_>) -> PyResult<()> {
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.stop_frame_pacing())
+    }
+
     /// Takes the frame results that the session has queued, which are none when no result is queued.
     #[pyo3(signature = ())]
     fn drain_frame_results<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {

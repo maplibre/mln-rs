@@ -1733,13 +1733,14 @@ const _: unsafe extern "C" fn(
     mln_render_session,
     *const mln_frame_pacing_options,
     *mut mln_diagnostic,
-) -> mln_status = crate::render_session::mln_render_session_set_frame_pacing;
+) -> mln_status = crate::exports::render_session::mln_render_session_set_frame_pacing;
 const _: unsafe extern "C" fn(
     mln_render_session,
     *const mln_render_target,
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::render_target::mln_render_session_set_target;
+const _: unsafe extern "C" fn(mln_render_session, *mut mln_diagnostic) -> mln_status = crate::exports::render_session::mln_render_session_stop_frame_pacing;
 const _: unsafe extern "C" fn(
     mln_resource_request,
     *const mln_completion,

@@ -1,5 +1,5 @@
 //! `mln_render_session_set_frame_pacing()`: its options and its session, that
-//! null options stop a pacer that the test refreshes, and on the platforms
+//! `mln_render_session_stop_frame_pacing()` stops a pacer that the test refreshes, and on the platforms
 //! with a display to follow, the frames it demands. The runtime's tests cover
 //! how a pacer demands frames, and `mln_runtime::frame_pacer`'s each
 //! platform's source.
@@ -8,7 +8,7 @@ use core::ffi::c_void;
 use std::sync::{OnceLock, mpsc};
 use std::time::Duration;
 
-use ::mln_runtime::frame_pacer::{VsyncSource, Vsyncs};
+use ::mln_runtime::frame_pacer::{FramePacer, VsyncSource, Vsyncs};
 
 use super::tests::{
     attach_options, demand, frame_wakes, offscreen_target, release_session, rendered_session, sized,
@@ -16,10 +16,14 @@ use super::tests::{
 };
 use super::*;
 use crate::exports::map::mln_map_set_style_json;
-use crate::exports::render_session::{mln_render_session_barrier, mln_render_session_drain_frame_results};
+use crate::exports::render_session::{
+    mln_render_session_barrier, mln_render_session_drain_frame_results, mln_render_session_set_frame_pacing,
+    mln_render_session_stop_frame_pacing,
+};
 use crate::generated::types::{
-    MLN_RENDER_RESULT_RENDERED, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED,
-    mln_completion_result, mln_map, mln_map_update, mln_render_frame_result_list, mln_runtime,
+    MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW, MLN_RENDER_RESULT_RENDERED,
+    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED, mln_completion_result,
+    mln_frame_pacing_options, mln_map, mln_map_update, mln_render_frame_result_list, mln_runtime,
 };
 use crate::map::tests::{create_map, options, release_map, view};
 use crate::render_target::mln_map_attach;
@@ -27,10 +31,14 @@ use crate::runtime::tests::{Waiter, channel_completion, create as create_runtime
 
 const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
 
+/// Sets `session`'s pacing to `options`, or stops it for none.
 fn set_pacing(session: mln_render_session, options: Option<&mln_frame_pacing_options>) -> mln_status {
-    let options = options.map_or(core::ptr::null(), core::ptr::from_ref);
-    // SAFETY: the caller's options, and a null diagnostic.
-    unsafe { mln_render_session_set_frame_pacing(session, options, NO_DIAGNOSTIC) }
+    match options {
+        // SAFETY: the caller's options, and a null diagnostic.
+        Some(options) => unsafe { mln_render_session_set_frame_pacing(session, options, NO_DIAGNOSTIC) },
+        // SAFETY: a null diagnostic.
+        None => unsafe { mln_render_session_stop_frame_pacing(session, NO_DIAGNOSTIC) },
+    }
 }
 
 fn pacing(fields: u32, maximum_frames_per_second: u32, view: *mut c_void) -> mln_frame_pacing_options {
