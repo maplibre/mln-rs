@@ -182,14 +182,6 @@ pub(crate) fn event_mask(flags: mln_runtime_event_flags) -> Option<EventMask> {
     (flags & !known == 0).then_some(mask)
 }
 
-/// The `mln_runtime_event_flags` of the events in `mask`.
-pub(crate) fn event_flags(mask: EventMask) -> mln_runtime_event_flags {
-    EVENT_FLAGS
-        .iter()
-        .filter(|(_, event_type)| mask.contains(*event_type))
-        .fold(MLN_RUNTIME_EVENT_FLAG_NONE, |flags, (flag, _)| flags | flag)
-}
-
 impl EventBatch {
     /// The batch of `events`, which the runtime `runtime` raised: a map event
     /// names its map by the handle that `map_handle` gives.
@@ -453,7 +445,7 @@ mod tests {
     }
 
     #[test]
-    fn event_flags_convert_to_masks_and_back() {
+    fn event_flags_convert_to_masks() {
         for (flags, mask) in [
             (MLN_RUNTIME_EVENT_FLAG_NONE, EventMask::NONE),
             (MLN_RUNTIME_EVENT_FLAG_ALL, EventMask::ALL),
@@ -462,7 +454,6 @@ mod tests {
             (MLN_RUNTIME_EVENT_FLAG_MAP_IDLE, EventType::MapIdle.into()),
         ] {
             assert_eq!(event_mask(flags), Some(mask), "{flags:#x}");
-            assert_eq!(event_flags(mask), flags, "{mask:?}");
         }
         for unknown in [1, 1 << 25, MLN_RUNTIME_EVENT_FLAG_ALL | 1 << 31] {
             assert_eq!(event_mask(unknown), None, "{unknown:#x}");

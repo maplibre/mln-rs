@@ -90,16 +90,6 @@ unsafe extern "C" fn mln_resource_request_cancel_callback(
         &[JsValue::from(user_data as usize), JsValue::from(handle)],
     );
 }
-/// `mln_camera_transition_end_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_camera_transition_end_callback(
-    user_data: *mut ::core::ffi::c_void,
-    end: *const mln_camera_transition_end,
-) {
-    let _ = dispatch(
-        "mln_camera_transition_end_callback",
-        &[JsValue::from(user_data as usize), JsValue::from(end as usize)],
-    );
-}
 /// `mln_wake_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_wake_callback(user_data: *mut ::core::ffi::c_void) {
     let _ = dispatch("mln_wake_callback", &[JsValue::from(user_data as usize)]);
@@ -508,9 +498,6 @@ pub(crate) fn pointer(name: &str) -> Option<usize> {
         }
         "mln_resource_request_cancel_callback" => {
             Some(mln_resource_request_cancel_callback as *const () as usize)
-        }
-        "mln_camera_transition_end_callback" => {
-            Some(mln_camera_transition_end_callback as *const () as usize)
         }
         "mln_wake_callback" => Some(mln_wake_callback as *const () as usize),
         "mln_queue_lock_callback" => Some(mln_queue_lock_callback as *const () as usize),

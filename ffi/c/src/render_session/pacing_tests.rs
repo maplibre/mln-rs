@@ -15,10 +15,10 @@ use super::tests::{
     wait_for_frame_wake,
 };
 use super::*;
+use crate::exports::map::mln_map_set_style_json;
 use crate::generated::types::{
     MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_UNSUPPORTED, mln_completion_result, mln_map, mln_map_update, mln_runtime,
 };
-use crate::map::mln_map_set_style_json;
 use crate::map::tests::{create_map, options, release_map, view};
 use crate::render_target::mln_map_attach;
 use crate::runtime::tests::{Waiter, channel_completion, create as create_runtime, release as release_runtime};

@@ -41,7 +41,7 @@ use crate::generated::types::{
     mln_render_session_snapshot, mln_status, mln_vec4,
 };
 use crate::handles::{self, CObject, HandleKind, HandleTable};
-use crate::{acquired_frame, buffer, events, map, projection, render_target};
+use crate::{acquired_frame, buffer, events, map, render_target};
 
 static SESSIONS: HandleTable<Session> = HandleTable::new(HandleKind::RenderSession);
 
@@ -409,7 +409,7 @@ fn disposition(disposition: FrameDisposition) -> u32 {
 pub(crate) fn frame_result(result: &FrameResult, initial_scale_factor: f64) -> mln_render_frame_result {
     let view = match &result.view {
         Some(view) => {
-            let mut view = projection::from_map_view(view);
+            let mut view = map::from_map_view(view);
             view.extent.scale_factor = map::exact_scale_factor(initial_scale_factor, view.extent.scale_factor);
             view
         }
@@ -835,7 +835,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::completion::tests::discard_warnings;
     use crate::diagnostic::tests::{diagnostic, message};
-    use crate::exports::map::{mln_map_dispose, mln_map_release};
+    use crate::exports::map::{mln_map_dispose, mln_map_get_snapshot, mln_map_release, mln_map_set_style_json};
     use crate::exports::render_session::mln_render_session_release;
     use crate::exports::runtime::mln_runtime_release;
     use crate::generated::types::{
@@ -844,7 +844,6 @@ pub(crate) mod tests {
         mln_texture_readback_result, mln_wake,
     };
     use crate::map::tests::{create_map, options, release_map, view};
-    use crate::map::{mln_map_get_snapshot, mln_map_set_style_json};
     use crate::render_target::mln_map_attach;
     use crate::runtime::tests::{Waiter, channel_completion, create, release};
     use crate::texture::mln_render_session_read_texture;

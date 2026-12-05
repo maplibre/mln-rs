@@ -322,7 +322,7 @@ static const mln_test_validation_case viewport_cases[] = {
   {"infinite frustum offset", viewport_infinite_offset,
    MLN_STATUS_INVALID_ARGUMENT, "must be finite"},
   {"negative frustum offset", viewport_negative_offset,
-   MLN_STATUS_INVALID_ARGUMENT, "greater than or equal to 0"},
+   MLN_STATUS_INVALID_ARGUMENT, "at least 0"},
 };
 
 static mln_status submit_tile_row(
@@ -391,7 +391,8 @@ static void mode_nan_x_skew(void* descriptor) {
 }
 
 static const mln_test_validation_case projection_mode_cases[] = {
-  {"undersized", mode_undersized, MLN_STATUS_INVALID_ARGUMENT, "valid size"},
+  {"undersized", mode_undersized, MLN_STATUS_INVALID_ARGUMENT,
+   "size is too small"},
   {"unknown field", mode_unknown_field, MLN_STATUS_INVALID_ARGUMENT,
    "unknown bits"},
   {"NaN x skew", mode_nan_x_skew, MLN_STATUS_INVALID_ARGUMENT,
@@ -424,9 +425,10 @@ static void option_descriptors_reject_what_they_cannot_express(void) {
   );
 
   mln_completion discard = mln_test_discard_completion();
-  MLN_TEST_INVALID(mln_map_set_viewport_options(map, NULL, &discard, NULL));
-  MLN_TEST_INVALID(mln_map_set_tile_options(map, NULL, &discard, NULL));
-  MLN_TEST_INVALID(mln_map_set_projection_mode(map, NULL, &discard, NULL));
+  // Null options set nothing.
+  MLN_TEST_OK(mln_map_set_viewport_options(map, NULL, &discard, NULL));
+  MLN_TEST_OK(mln_map_set_tile_options(map, NULL, &discard, NULL));
+  MLN_TEST_OK(mln_map_set_projection_mode(map, NULL, &discard, NULL));
   MLN_TEST_INVALID(mln_map_dump_debug_logs(MLN_HANDLE_NULL, &discard, NULL));
 
   // A rejected command publishes nothing, so the snapshot keeps the defaults.

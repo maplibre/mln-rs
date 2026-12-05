@@ -2,22 +2,37 @@
 
 //! `map.h`: maps, the types that describe their camera and view, and offline regions.
 
-use mln_ffi_runtime::api::map::{LogicalExtent, Map, MapOptions};
+use mln_ffi_runtime::api::map::{
+    Camera, CameraBounds, EdgeInsets, FeatureId, FeatureStateSelector, FreeCamera,
+    LatLng, LatLngBounds, LogicalExtent, Map, MapOptions, MapSnapshot, MapTileSettings,
+    MapUpdate, MapView, MapViewport, ProjectionDefinition, ProjectionMode, Quaternion,
+    Vec3,
+};
 use mln_ffi_runtime::api::runtime::{Runtime, RuntimeEvents};
-use mln_ffi_runtime::vocab::Json;
+use mln_ffi_runtime::vocab::{Enumeration, Json};
 
 use crate::abi::{self, Fields};
 use crate::buffer;
-use crate::completion::{self, PendingCompletion};
+use crate::completion::{self, Lending, PendingCompletion};
 use crate::error::Error;
 use crate::generated::types::{
-    MLN_MAP_OPTION_EVENT_MASK, MLN_MAP_OPTION_LOCAL_IDEOGRAPHS_ENABLED,
-    MLN_MAP_OPTION_SYSTEM_FONTS_ENABLED, MLN_MAP_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT,
-    MLN_MAP_OPTION_TERRAIN_SKIRT_LENGTH, MLN_MAP_OPTION_TILE_CACHE_ENABLED,
-    mln_completion, mln_diagnostic, mln_logical_extent, mln_map, mln_map_option_fields,
-    mln_map_options, mln_runtime, mln_status,
+    MLN_FEATURE_ID_TYPE_NUMBER, MLN_FEATURE_ID_TYPE_SIGNED_INTEGER,
+    MLN_FEATURE_ID_TYPE_STRING, MLN_FEATURE_ID_TYPE_UNSIGNED_INTEGER,
+    MLN_FEATURE_STATE_SELECTOR_FEATURE_ID, MLN_MAP_OPTION_EVENT_MASK,
+    MLN_MAP_OPTION_LOCAL_IDEOGRAPHS_ENABLED, MLN_MAP_OPTION_SYSTEM_FONTS_ENABLED,
+    MLN_MAP_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT, MLN_MAP_OPTION_TERRAIN_SKIRT_LENGTH,
+    MLN_MAP_OPTION_TILE_CACHE_ENABLED, mln_buffer_view, mln_camera, mln_camera_bounds,
+    mln_completion, mln_diagnostic, mln_edge_insets, mln_feature_id,
+    mln_feature_state_selector, mln_feature_state_selector_fields, mln_free_camera,
+    mln_lat_lng, mln_lat_lng_bounds, mln_logical_extent, mln_map, mln_map_option_fields,
+    mln_map_options, mln_map_snapshot, mln_map_tile_settings, mln_map_update,
+    mln_map_view, mln_map_viewport, mln_projection_definition, mln_projection_mode,
+    mln_quaternion, mln_runtime, mln_runtime_event_flags, mln_status, mln_vec3,
 };
 use crate::handles;
+
+/// The bits of `mln_feature_state_selector_fields` that name a field.
+const KNOWN_FEATURE_STATE_SELECTOR_FIELDS: mln_feature_state_selector_fields = MLN_FEATURE_STATE_SELECTOR_FEATURE_ID;
 
 /// The bits of `mln_map_option_fields` that name a field.
 const KNOWN_MAP_OPTION_FIELDS: mln_map_option_fields = MLN_MAP_OPTION_EVENT_MASK
@@ -120,12 +135,274 @@ unsafe fn read_map_options(
     })
 }
 
+/// Reads a caller's `mln_feature_id`: the variant that its kind names.
+///
+/// # Safety
+///
+/// `id` is null or points to a readable `mln_feature_id` of the size it declares, whose kind names
+/// the member of its data that is initialized, with views and arrays that are valid for the
+/// header's use of them.
+pub(crate) unsafe fn read_feature_id(
+    id: *const mln_feature_id,
+) -> Result<FeatureId, Error> {
+    if id.is_null() {
+        return Err(Error::invalid_argument("id must not be null"));
+    }
+    // SAFETY: the caller's contract.
+    let id = unsafe { id.read() };
+    match id.kind {
+        MLN_FEATURE_ID_TYPE_STRING => {
+            // SAFETY: `kind` names the member of `data` that the caller initialized.
+            let data = unsafe { id.data.string };
+            // SAFETY: the caller's view.
+            let data = unsafe { buffer::text(data, "mln_feature_id.data.string") }?
+                .to_owned();
+            Ok(FeatureId::String(data))
+        }
+        MLN_FEATURE_ID_TYPE_UNSIGNED_INTEGER => {
+            // SAFETY: `kind` names the member of `data` that the caller initialized.
+            let data = unsafe { id.data.unsigned_integer };
+            Ok(FeatureId::UnsignedInteger(data))
+        }
+        MLN_FEATURE_ID_TYPE_SIGNED_INTEGER => {
+            // SAFETY: `kind` names the member of `data` that the caller initialized.
+            let data = unsafe { id.data.signed_integer };
+            Ok(FeatureId::SignedInteger(data))
+        }
+        MLN_FEATURE_ID_TYPE_NUMBER => {
+            // SAFETY: `kind` names the member of `data` that the caller initialized.
+            let data = unsafe { id.data.number };
+            Ok(FeatureId::Number(data))
+        }
+        kind => Err(abi::unknown(kind, "mln_feature_id.kind")),
+    }
+}
+
 /// Decodes a caller's `mln_logical_extent`.
 fn decode_logical_extent(value: mln_logical_extent) -> LogicalExtent {
     LogicalExtent {
         width: value.width,
         height: value.height,
         scale_factor: value.scale_factor,
+    }
+}
+
+/// Decodes a caller's `mln_feature_state_selector`.
+///
+/// # Safety
+///
+/// The views and arrays of `value` are valid for the header's use of them.
+unsafe fn decode_feature_state_selector(
+    value: mln_feature_state_selector,
+) -> Result<FeatureStateSelector, Error> {
+    let fields = Fields::new(
+        value.fields,
+        KNOWN_FEATURE_STATE_SELECTOR_FIELDS,
+        "mln_feature_state_selector.fields",
+    )?;
+    // SAFETY: the caller's view.
+    let source_id = unsafe {
+        buffer::text(value.source_id, "mln_feature_state_selector.source_id")
+    }?
+        .to_owned();
+    // SAFETY: the caller's view.
+    let source_layer_id = unsafe {
+        buffer::text(value.source_layer_id, "mln_feature_state_selector.source_layer_id")
+    }?;
+    let feature_id = fields.get(MLN_FEATURE_STATE_SELECTOR_FEATURE_ID, value.feature_id);
+    let feature_id = match feature_id {
+        Some(value) => {
+            // SAFETY: the caller's contract: the kind names the member of the data that is
+            // initialized, with views that are valid.
+            Some(unsafe { read_feature_id(&raw const value) }?)
+        }
+        None => None,
+    };
+    // SAFETY: the caller's view.
+    let state_key = unsafe {
+        buffer::text(value.state_key, "mln_feature_state_selector.state_key")
+    }?;
+    Ok(FeatureStateSelector {
+        source_id,
+        source_layer_id: (!source_layer_id.is_empty())
+            .then(|| source_layer_id.to_owned()),
+        feature_id,
+        state_key: (!state_key.is_empty()).then(|| state_key.to_owned()),
+    })
+}
+
+/// Encodes a `mln_map_snapshot` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+fn encode_map_snapshot(value: MapSnapshot) -> mln_map_snapshot {
+    mln_map_snapshot {
+        size: 0,
+        generation: value.generation,
+        fully_loaded: value.fully_loaded,
+        gesture_in_progress: value.gesture_in_progress,
+        transition_in_progress: value.transition_in_progress,
+        event_mask: value.event_mask.bits(),
+        latest_render_update_generation: value.latest_render_update_generation,
+        tile: encode_map_tile_settings(value.tile),
+        bounds: encode_camera_bounds(value.bounds),
+        free_camera: encode_free_camera(value.free_camera),
+        view: {
+            let mut encoded = encode_map_view(value.view);
+            encoded.size = size_of::<mln_map_view>() as u32;
+            encoded
+        },
+        globe_rendering: value.globe_rendering,
+    }
+}
+
+/// Encodes a `mln_map_update` for the caller.
+fn encode_map_update(value: MapUpdate) -> mln_map_update {
+    mln_map_update {
+        generation: value.generation,
+        render_update_generation: value.render_update_generation,
+    }
+}
+
+/// Encodes a `mln_map_tile_settings` for the caller.
+fn encode_map_tile_settings(value: MapTileSettings) -> mln_map_tile_settings {
+    mln_map_tile_settings {
+        prefetch_zoom_delta: value.prefetch_zoom_delta,
+        lod_min_radius: value.lod_min_radius,
+        lod_scale: value.lod_scale,
+        lod_pitch_threshold: value.lod_pitch_threshold,
+        lod_zoom_shift: value.lod_zoom_shift,
+        lod_mode: value.lod_mode.value(),
+    }
+}
+
+/// Encodes a `mln_camera_bounds` for the caller.
+fn encode_camera_bounds(value: CameraBounds) -> mln_camera_bounds {
+    mln_camera_bounds {
+        bounds: encode_lat_lng_bounds(value.bounds),
+        unbounded: value.unbounded,
+        min_zoom: value.min_zoom,
+        max_zoom: value.max_zoom,
+        min_pitch: value.min_pitch,
+        max_pitch: value.max_pitch,
+    }
+}
+
+/// Encodes a `mln_free_camera` for the caller.
+fn encode_free_camera(value: FreeCamera) -> mln_free_camera {
+    mln_free_camera {
+        position: encode_vec3(value.position),
+        orientation: encode_quaternion(value.orientation),
+    }
+}
+
+/// Encodes a `mln_map_view` for the caller. Its `size` stays the caller's, as `abi::write_sized`
+/// writes it.
+fn encode_map_view(value: MapView) -> mln_map_view {
+    mln_map_view {
+        size: 0,
+        camera: encode_camera(value.camera),
+        extent: encode_logical_extent(value.extent),
+        projection_mode: encode_projection_mode(value.projection_mode),
+        viewport: encode_map_viewport(value.viewport),
+        projection: encode_projection_definition(value.projection),
+    }
+}
+
+/// Encodes a `mln_lat_lng_bounds` for the caller.
+fn encode_lat_lng_bounds(value: LatLngBounds) -> mln_lat_lng_bounds {
+    mln_lat_lng_bounds {
+        southwest: encode_lat_lng(value.southwest),
+        northeast: encode_lat_lng(value.northeast),
+    }
+}
+
+/// Encodes a `mln_vec3` for the caller.
+fn encode_vec3(value: Vec3) -> mln_vec3 {
+    mln_vec3 {
+        x: value.x,
+        y: value.y,
+        z: value.z,
+    }
+}
+
+/// Encodes a `mln_quaternion` for the caller.
+fn encode_quaternion(value: Quaternion) -> mln_quaternion {
+    mln_quaternion {
+        x: value.x,
+        y: value.y,
+        z: value.z,
+        w: value.w,
+    }
+}
+
+/// Encodes a `mln_camera` for the caller.
+fn encode_camera(value: Camera) -> mln_camera {
+    mln_camera {
+        center: encode_lat_lng(value.center),
+        center_altitude: value.center_altitude,
+        padding: encode_edge_insets(value.padding),
+        zoom: value.zoom,
+        bearing: value.bearing,
+        pitch: value.pitch,
+        roll: value.roll,
+        field_of_view: value.field_of_view,
+    }
+}
+
+/// Encodes a `mln_logical_extent` for the caller.
+fn encode_logical_extent(value: LogicalExtent) -> mln_logical_extent {
+    mln_logical_extent {
+        width: value.width,
+        height: value.height,
+        scale_factor: value.scale_factor,
+    }
+}
+
+/// Encodes a `mln_projection_mode` for the caller.
+fn encode_projection_mode(value: ProjectionMode) -> mln_projection_mode {
+    mln_projection_mode {
+        axonometric: value.axonometric,
+        x_skew: value.x_skew,
+        y_skew: value.y_skew,
+    }
+}
+
+/// Encodes a `mln_map_viewport` for the caller.
+fn encode_map_viewport(value: MapViewport) -> mln_map_viewport {
+    mln_map_viewport {
+        north_orientation: value.north_orientation.value(),
+        constrain_mode: value.constrain_mode.value(),
+        frustum_offset: encode_edge_insets(value.frustum_offset),
+        center_clamped_to_ground: value.center_clamped_to_ground,
+        globe_free_bearing: value.globe_free_bearing,
+    }
+}
+
+/// Encodes a `mln_projection_definition` for the caller.
+fn encode_projection_definition(
+    value: ProjectionDefinition,
+) -> mln_projection_definition {
+    mln_projection_definition {
+        from: value.from.value(),
+        to: value.to.value(),
+        transition: value.transition,
+    }
+}
+
+/// Encodes a `mln_lat_lng` for the caller.
+fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
+    mln_lat_lng {
+        latitude: value.latitude,
+        longitude: value.longitude,
+    }
+}
+
+/// Encodes a `mln_edge_insets` for the caller.
+fn encode_edge_insets(value: EdgeInsets) -> mln_edge_insets {
+    mln_edge_insets {
+        top: value.top,
+        left: value.left,
+        bottom: value.bottom,
+        right: value.right,
     }
 }
 
@@ -217,6 +494,514 @@ pub(crate) unsafe extern "C" fn mln_map_dispose(
         if let Some(object) = handles::retire::<Map>(map)? {
             object.dispose()?;
         }
+        Ok(())
+    })
+}
+
+/// Copies the map's state.
+///
+/// The copy doesn't wait for pending commands. To read the camera after they apply, use
+/// `get_camera`.
+///
+/// # Safety
+///
+/// `out_snapshot` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_get_snapshot(
+    map: mln_map,
+    out_snapshot: *mut mln_map_snapshot,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_snapshot) }?;
+        let map = handles::resolve::<Map>(map)?;
+        let snapshot = map.get_snapshot()?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_snapshot, &encode_map_snapshot(snapshot)) }?;
+        Ok(())
+    })
+}
+
+/// Sets the map's size and scale factor.
+///
+/// The map keeps its loaded tiles. A map with a render session takes its size and scale factor from
+/// the session, so resize the session instead.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_resize(
+    map: mln_map,
+    extent: mln_logical_extent,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let map = handles::resolve::<Map>(map)?;
+        let extent = decode_logical_extent(extent);
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        let started = map.resize(extent)?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(
+                        value,
+                        |value, _| encode_map_update(value),
+                    ))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Renders a new frame of a continuous map, even when nothing changed.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_request_repaint(
+    map: mln_map,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let map = handles::resolve::<Map>(map)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        let started = map.request_repaint()?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(
+                        value,
+                        |value, _| encode_map_update(value),
+                    ))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Holds back the map's changes from rendering until `end_command_group`, so they show in the same
+/// frame.
+///
+/// Groups nest, and the changes render when the outermost group ends.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_begin_command_group(
+    map: mln_map,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let map = handles::resolve::<Map>(map)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        let started = map.begin_command_group()?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(
+                        value,
+                        |value, _| encode_map_update(value),
+                    ))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Ends the group that `begin_command_group` began.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_end_command_group(
+    map: mln_map,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let map = handles::resolve::<Map>(map)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        let started = map.end_command_group()?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(
+                        value,
+                        |value, _| encode_map_update(value),
+                    ))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Merges `state` into the state of a feature.
+///
+/// The state is a JSON object. Its keys replace the same keys in the feature's state, and the other
+/// keys stay.
+///
+/// The map keeps the state until it is removed, its source leaves the style, or a style loads.
+/// Removing a source from the style removes the state of its features, and a style that loads
+/// removes the state of every source, so a later source with the same ID starts with no state. To
+/// set state for a new style's sources, wait until `set_style_url` or `set_style_json` completes.
+/// The style load removes state set before then.
+///
+/// # Safety
+///
+/// `selector`, `state`, `completion` and `out_diagnostic` are null or valid for the header's use of
+/// them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_set_feature_state(
+    map: mln_map,
+    selector: *const mln_feature_state_selector,
+    state: mln_buffer_view,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let map = handles::resolve::<Map>(map)?;
+        // SAFETY: the caller's contract.
+        let selector = unsafe { abi::read_sized(selector) }?;
+        // SAFETY: the caller's contract: its views and arrays are valid.
+        let selector = unsafe { decode_feature_state_selector(selector) }?;
+        // SAFETY: the caller's view.
+        let state = Json(unsafe { buffer::text(state, "state") }?.to_owned());
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        let started = map.set_feature_state(selector, state)?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(
+                        value,
+                        |value, _| encode_map_update(value),
+                    ))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Reads the state of a feature, as a JSON object.
+///
+/// The object is empty when the feature has no state, including after its source leaves the style
+/// or a style loads, as `set_feature_state` describes.
+///
+/// # Safety
+///
+/// `selector`, `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_get_feature_state(
+    map: mln_map,
+    selector: *const mln_feature_state_selector,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let map = handles::resolve::<Map>(map)?;
+        // SAFETY: the caller's contract.
+        let selector = unsafe { abi::read_sized(selector) }?;
+        // SAFETY: the caller's contract: its views and arrays are valid.
+        let selector = unsafe { decode_feature_state_selector(selector) }?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = map.get_feature_state(selector)?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(
+                        value,
+                        |value, memory| memory.text(&value.0),
+                    ))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Removes the feature state that a selector selects.
+///
+/// # Safety
+///
+/// `selector`, `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_remove_feature_state(
+    map: mln_map,
+    selector: *const mln_feature_state_selector,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let map = handles::resolve::<Map>(map)?;
+        // SAFETY: the caller's contract.
+        let selector = unsafe { abi::read_sized(selector) }?;
+        // SAFETY: the caller's contract: its views and arrays are valid.
+        let selector = unsafe { decode_feature_state_selector(selector) }?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        let started = map.remove_feature_state(selector)?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(
+                        value,
+                        |value, _| encode_map_update(value),
+                    ))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Renders a still image of a static or tile map.
+///
+/// The map's render session draws the image once every resource that the image needs has loaded.
+/// While the image waits, the session holds a frame demand of its own for it, whose frame result
+/// names the still image:
+///
+/// - It waits for the map to load what the image needs, and while every texture of a borrowed ring
+///   holds a frame.
+/// - It finishes with the image's frame, and the image completes once that frame's result is
+///   queued. Frames of your own demands complete no image.
+/// - Your demands never replace it, nor it them.
+/// - A barrier ends it with no update, and a detach or a release of the session's target ends it as
+///   the target not being ready. The image gets a new demand once the barrier runs, the session has
+///   a target again, or the next session attaches.
+/// - An image that fails ends its demand with no update.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_request_still_image(
+    map: mln_map,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let map = handles::resolve::<Map>(map)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = map.request_still_image()?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| result.map_err(Error::from),
+        );
+        Ok(())
+    })
+}
+
+/// Loads the map's style from `url`.
+///
+/// The command completes once the style document has loaded and parsed. The style's sources,
+/// sprites, and glyphs then load in the background.
+///
+/// The map's style is loaded from the time a style document parses until the next style load. While
+/// the style isn't loaded, the commands that change it fail as invalid state. To change a new map's
+/// style without a style document, first load an empty style, such as
+/// `{"version":8,"sources":{},"layers":[]}`.
+///
+/// # Safety
+///
+/// `url`, `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_set_style_url(
+    map: mln_map,
+    url: mln_buffer_view,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let map = handles::resolve::<Map>(map)?;
+        // SAFETY: the caller's view.
+        let url = unsafe { buffer::text(url, "url") }?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        let started = map.set_style_url(url)?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(
+                        value,
+                        |value, _| encode_map_update(value),
+                    ))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Loads the map's style from `json`.
+///
+/// The command completes once the style has parsed, and the map's style is then loaded, as
+/// `set_style_url` describes. The style's sources, sprites, and glyphs load in the background.
+///
+/// # Safety
+///
+/// `json`, `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_set_style_json(
+    map: mln_map,
+    json: mln_buffer_view,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let map = handles::resolve::<Map>(map)?;
+        // SAFETY: the caller's view.
+        let json = Json(unsafe { buffer::text(json, "json") }?.to_owned());
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        let started = map.set_style_json(json)?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(
+                        value,
+                        |value, _| encode_map_update(value),
+                    ))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Reads the JSON of the style that the map loaded.
+///
+/// The JSON doesn't include the changes made to the style since it loaded.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_get_loaded_style_json(
+    map: mln_map,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let map = handles::resolve::<Map>(map)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = map.get_loaded_style_json()?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(
+                        value,
+                        |value, memory| memory.text(&value.0),
+                    ))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Reads the URL of the map's style, which is empty when the style came from `set_style_json`.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_get_style_url(
+    map: mln_map,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let map = handles::resolve::<Map>(map)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = map.get_style_url()?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(
+                        value,
+                        |value, memory| memory.text(&value),
+                    ))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Selects the events that the map reports.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_set_event_mask(
+    map: mln_map,
+    mask: mln_runtime_event_flags,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let map = handles::resolve::<Map>(map)?;
+        let mask = RuntimeEvents::from_bits(mask, "mask")?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        let started = map.set_event_mask(mask)?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(
+                        value,
+                        |value, _| encode_map_update(value),
+                    ))
+            },
+        );
         Ok(())
     })
 }

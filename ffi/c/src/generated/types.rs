@@ -928,12 +928,12 @@ pub const MLN_CAMERA_OPTION_FIELD_OF_VIEW: mln_camera_option_field = 256;
 pub type mln_camera_option_field = u32;
 /// A set of mln_camera_option_field bits.
 pub type mln_camera_option_fields = u32;
-pub const MLN_ANIMATION_OPTION_DURATION: mln_animation_option_field = 1;
+pub const MLN_ANIMATION_OPTION_DURATION_MS: mln_animation_option_field = 1;
 pub const MLN_ANIMATION_OPTION_VELOCITY: mln_animation_option_field = 2;
 pub const MLN_ANIMATION_OPTION_MIN_ZOOM: mln_animation_option_field = 4;
 pub const MLN_ANIMATION_OPTION_EASING: mln_animation_option_field = 8;
 pub const MLN_ANIMATION_OPTION_TRANSITION_ID: mln_animation_option_field = 16;
-pub const MLN_ANIMATION_OPTION_MAX_DURATION: mln_animation_option_field = 32;
+pub const MLN_ANIMATION_OPTION_MAX_DURATION_MS: mln_animation_option_field = 32;
 /// The fields that mln_animation_options sets.
 pub type mln_animation_option_field = u32;
 /// A set of mln_animation_option_field bits.
@@ -952,8 +952,8 @@ pub const MLN_BOUND_OPTION_MIN_ZOOM: mln_bound_option_field = 2;
 pub const MLN_BOUND_OPTION_MAX_ZOOM: mln_bound_option_field = 4;
 pub const MLN_BOUND_OPTION_MIN_PITCH: mln_bound_option_field = 8;
 pub const MLN_BOUND_OPTION_MAX_PITCH: mln_bound_option_field = 16;
-/** Removes the area that limits the camera's center. It can't be combined
- with MLN_BOUND_OPTION_BOUNDS.*/
+/** Whether to remove the area that limits the camera's center. It can't be
+ combined with MLN_BOUND_OPTION_BOUNDS.*/
 pub const MLN_BOUND_OPTION_UNBOUNDED: mln_bound_option_field = 32;
 /// The fields that mln_bound_options sets.
 pub type mln_bound_option_field = u32;
@@ -1209,33 +1209,13 @@ pub struct mln_camera_transition_end {
  the camera, or 0 when the map closed first.*/
     pub generation: u64,
 }
-/** Receives the end of a camera change.
-
- Lifetimes:
- `end` stays valid until the callback returns.*/
-pub type mln_camera_transition_end_callback = ::core::option::Option<
-    unsafe extern "C" fn(
-        user_data: *mut ::core::ffi::c_void,
-        end: *const mln_camera_transition_end,
-    ),
->;
-/** A callback for the end of a camera change, for mln_animation_options.
-
- The callback runs once for each camera command, after every part of the
- change that the command started has ended.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_camera_transition_handler {
-    pub callback: mln_camera_transition_end_callback,
-    pub user_data: *mut ::core::ffi::c_void,
-    pub release_user_data: mln_user_data_release,
-    pub queue: mln_delivery_queue,
-}
 /// How a camera change animates.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_animation_options {
+    pub size: u32,
     pub fields: mln_animation_option_fields,
+    /// How long the change takes, in milliseconds.
     pub duration_ms: f64,
     /** The average speed of a fly animation, in screens per second.
  `duration_ms` overrides it.*/
@@ -1247,11 +1227,11 @@ pub struct mln_animation_options {
  and so does one too slow for the library to time, without this field.
  Other animations ignore it.*/
     pub max_duration_ms: f64,
+    /// The timing curve of the change.
     pub easing: mln_unit_bezier,
     /** An ID that mln_map_cancel_camera_transitions_with_id() cancels the change
  by. Several changes can share one.*/
     pub transition_id: u64,
-    pub end_handler: mln_camera_transition_handler,
 }
 /// Moves the camera at once.
 pub const MLN_CAMERA_UPDATE_MODE_JUMP: mln_camera_update_mode = 0;
@@ -1288,19 +1268,6 @@ pub struct mln_camera_delta {
  needs one of them, and it combines with `offset` only in a delta without
  a duration.*/
     pub anchor: mln_screen_point,
-    pub animation: mln_animation_options,
-}
-/** A camera change for mln_map_update_camera().
-
- A jump uses only the end handler of `animation`, and the handler runs as
- soon as the camera moves.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_camera_update {
-    pub size: u32,
-    pub mode: mln_camera_update_mode,
-    pub camera: mln_camera_options,
-    pub animation: mln_animation_options,
 }
 /** Options for finding the camera that fits an area.
 
@@ -1325,21 +1292,6 @@ pub struct mln_camera_fit_options {
     /** The highest zoom that the fit may choose, as for an area too small to
  fill the view. Without it, the map's maximum zoom.*/
     pub max_zoom: f64,
-}
-/** A camera change that fits an area, for mln_map_fit_camera_to_lat_lng_bounds()
- and the other fit commands.
-
- Animations of the padding, bearing, and pitch that `fit` doesn't set keep
- running, unless the change's center stops them, as
- MLN_CAMERA_TRANSITION_OUTCOME_REPLACED describes. A jump uses only the end
- handler of `animation`, as in mln_camera_update.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_camera_fit_update {
-    pub size: u32,
-    pub mode: mln_camera_update_mode,
-    pub fit: mln_camera_fit_options,
-    pub animation: mln_animation_options,
 }
 /// A vector in three dimensions.
 #[repr(C)]
@@ -1388,20 +1340,21 @@ pub struct mln_free_camera {
     pub orientation: mln_quaternion,
 }
 pub const MLN_FEATURE_ID_TYPE_STRING: mln_feature_id_type = 1;
-pub const MLN_FEATURE_ID_TYPE_UINT: mln_feature_id_type = 2;
-pub const MLN_FEATURE_ID_TYPE_INT: mln_feature_id_type = 3;
-pub const MLN_FEATURE_ID_TYPE_DOUBLE: mln_feature_id_type = 4;
-/// The type of an mln_feature_id.
+pub const MLN_FEATURE_ID_TYPE_UNSIGNED_INTEGER: mln_feature_id_type = 2;
+pub const MLN_FEATURE_ID_TYPE_SIGNED_INTEGER: mln_feature_id_type = 3;
+/// A finite number.
+pub const MLN_FEATURE_ID_TYPE_NUMBER: mln_feature_id_type = 4;
+/// The kind of an mln_feature_id.
 pub type mln_feature_id_type = u32;
-/// The string or number of an mln_feature_id.
+/// The string or number of an mln_feature_id, which its kind selects.
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub union mln_feature_id_data {
-    pub string_value: mln_buffer_view,
-    pub uint_value: u64,
-    pub int_value: i64,
+    pub string: mln_buffer_view,
+    pub unsigned_integer: u64,
+    pub signed_integer: i64,
     /// A finite number.
-    pub double_value: f64,
+    pub number: f64,
 }
 /** The ID of a feature in a source, as the source's data gives it.
 
@@ -1411,7 +1364,7 @@ pub union mln_feature_id_data {
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct mln_feature_id {
-    pub type_: mln_feature_id_type,
+    pub kind: mln_feature_id_type,
     pub data: mln_feature_id_data,
 }
 pub const MLN_FEATURE_STATE_SELECTOR_FEATURE_ID: mln_feature_state_selector_field = 1;
@@ -1457,6 +1410,9 @@ pub struct mln_bound_options {
     pub min_pitch: f64,
     /// The highest pitch, in degrees.
     pub max_pitch: f64,
+    /** Whether to remove the area that limits the camera's center, which can't
+ be combined with `bounds`. False changes nothing.*/
+    pub unbounded: bool,
 }
 /** All the limits on a map's camera.
 
@@ -5886,24 +5842,6 @@ pub struct mln_crs_point {
 pub struct mln_crs_bounds {
     pub min: mln_crs_point,
     pub max: mln_crs_point,
-}
-/// A projection's camera, as mln_map_projection_get_camera() reports it.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_map_projection_camera_result {
-    pub size: u32,
-    pub camera: mln_camera,
-}
-/// The height of the ground at a coordinate.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_map_projection_terrain_elevation_result {
-    pub size: u32,
-    /// Whether the map drew terrain at the coordinate.
-    pub has_elevation: bool,
-    /** Meters above sea level, with the terrain's exaggeration. 0 without
- `has_elevation`.*/
-    pub elevation_meters: f64,
 }
 /** Square power-of-two quadtree tile grid over a CRS plane: tile `0/0/0` has
  top-left corner `origin` (`min_x`, `max_y`) and side `extent_at_zoom0`.*/

@@ -337,7 +337,7 @@ static void creation_rejects_invalid_views(void) {
     {"unknown orientation", unknown_orientation, MLN_STATUS_INVALID_ARGUMENT,
      "north_orientation"},
     {"unknown projection type", unknown_projection_type,
-     MLN_STATUS_INVALID_ARGUMENT, "projection types"},
+     MLN_STATUS_INVALID_ARGUMENT, "is unknown"},
     {"non-finite projection transition", nan_projection_transition,
      MLN_STATUS_INVALID_ARGUMENT, "projection transition"},
     {"done leaving the globe", done_leaving_the_globe, MLN_STATUS_OK, NULL},

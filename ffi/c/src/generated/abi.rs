@@ -8,6 +8,10 @@ const _: () = assert!(
 unsafe impl crate::abi::Versioned for mln_android_hardware_buffer_frame {
     const NAME: &'static str = "mln_android_hardware_buffer_frame";
 }
+const _: () = assert!(core::mem::offset_of!(mln_animation_options, size) == 0);
+unsafe impl crate::abi::Versioned for mln_animation_options {
+    const NAME: &'static str = "mln_animation_options";
+}
 const _: () = assert!(core::mem::offset_of!(mln_bound_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_bound_options {
     const NAME: &'static str = "mln_bound_options";
@@ -20,10 +24,6 @@ const _: () = assert!(core::mem::offset_of!(mln_camera_fit_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_camera_fit_options {
     const NAME: &'static str = "mln_camera_fit_options";
 }
-const _: () = assert!(core::mem::offset_of!(mln_camera_fit_update, size) == 0);
-unsafe impl crate::abi::Versioned for mln_camera_fit_update {
-    const NAME: &'static str = "mln_camera_fit_update";
-}
 const _: () = assert!(core::mem::offset_of!(mln_camera_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_camera_options {
     const NAME: &'static str = "mln_camera_options";
@@ -31,10 +31,6 @@ unsafe impl crate::abi::Versioned for mln_camera_options {
 const _: () = assert!(core::mem::offset_of!(mln_camera_transition_end, size) == 0);
 unsafe impl crate::abi::Versioned for mln_camera_transition_end {
     const NAME: &'static str = "mln_camera_transition_end";
-}
-const _: () = assert!(core::mem::offset_of!(mln_camera_update, size) == 0);
-unsafe impl crate::abi::Versioned for mln_camera_update {
-    const NAME: &'static str = "mln_camera_update";
 }
 const _: () = assert!(core::mem::offset_of!(mln_completion, size) == 0);
 unsafe impl crate::abi::Versioned for mln_completion {
@@ -153,18 +149,6 @@ unsafe impl crate::abi::Versioned for mln_log_handler {
 const _: () = assert!(core::mem::offset_of!(mln_map_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_map_options {
     const NAME: &'static str = "mln_map_options";
-}
-const _: () = assert!(
-    core::mem::offset_of!(mln_map_projection_camera_result, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_map_projection_camera_result {
-    const NAME: &'static str = "mln_map_projection_camera_result";
-}
-const _: () = assert!(
-    core::mem::offset_of!(mln_map_projection_terrain_elevation_result, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_map_projection_terrain_elevation_result {
-    const NAME: &'static str = "mln_map_projection_terrain_elevation_result";
 }
 const _: () = assert!(core::mem::offset_of!(mln_map_snapshot, size) == 0);
 unsafe impl crate::abi::Versioned for mln_map_snapshot {
@@ -506,10 +490,10 @@ const _: () = assert!(core::mem::offset_of!(mln_web_gpu_texture_frame, size) == 
 unsafe impl crate::abi::Versioned for mln_web_gpu_texture_frame {
     const NAME: &'static str = "mln_web_gpu_texture_frame";
 }
-pub const KNOWN_ANIMATION_OPTION_FIELDS: mln_animation_option_fields = MLN_ANIMATION_OPTION_DURATION
+pub const KNOWN_ANIMATION_OPTION_FIELDS: mln_animation_option_fields = MLN_ANIMATION_OPTION_DURATION_MS
     | MLN_ANIMATION_OPTION_VELOCITY | MLN_ANIMATION_OPTION_MIN_ZOOM
     | MLN_ANIMATION_OPTION_EASING | MLN_ANIMATION_OPTION_TRANSITION_ID
-    | MLN_ANIMATION_OPTION_MAX_DURATION;
+    | MLN_ANIMATION_OPTION_MAX_DURATION_MS;
 pub const KNOWN_BOUND_OPTION_FIELDS: mln_bound_option_fields = MLN_BOUND_OPTION_BOUNDS
     | MLN_BOUND_OPTION_MIN_ZOOM | MLN_BOUND_OPTION_MAX_ZOOM | MLN_BOUND_OPTION_MIN_PITCH
     | MLN_BOUND_OPTION_MAX_PITCH | MLN_BOUND_OPTION_UNBOUNDED;

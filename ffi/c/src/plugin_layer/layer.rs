@@ -56,7 +56,7 @@ use crate::plugin_layer::context::{
 use crate::plugin_layer::query::{CFrameQueryCx, CHitCx};
 use crate::plugin_layer::resources::{CAfterGpu, CDraws};
 use crate::plugin_layer::{to_color, to_layer_input, to_translate_anchor};
-use crate::{buffer, geo, log_target, projection, registry, render_session};
+use crate::{buffer, geo, log_target, map, registry, render_session};
 
 // ---------------------------------------------------------------------------
 // Per-tile state wrapper (leak-proof Drop & reuse)
@@ -424,7 +424,7 @@ impl DynamicLayerInstance for CLayerInstance {
         };
         let view = frame.view().map_view(f64::from(frame.pixel_ratio()));
         let lend_frame = mln_plugin_lend_frame {
-            view: projection::from_map_view(&view),
+            view: map::from_map_view(&view),
             frame_projection: render_session::frame_projection(frame_projection),
             width: frame.size().width,
             height: frame.size().height,

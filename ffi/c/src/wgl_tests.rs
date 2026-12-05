@@ -22,6 +22,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::acquired_frame::{
     mln_acquired_frame_get_open_gl_texture, mln_acquired_frame_release, mln_render_session_acquire_frame,
 };
+use crate::exports::map::mln_map_set_style_json;
 use crate::generated::types::{
     MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API,
     MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_OPEN_GL_CLIENT_API_GL,
@@ -41,7 +42,6 @@ use crate::generated::types::{
 use crate::gpu_device::{
     mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release, mln_gpu_device_wrap_open_gl,
 };
-use crate::map::mln_map_set_style_json;
 use crate::map::tests::{create_map, options, release_map, view};
 use crate::render_session::mln_render_session_get_capabilities;
 use crate::render_session::tests::{

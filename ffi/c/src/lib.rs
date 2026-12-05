@@ -56,7 +56,6 @@ mod base;
 mod binding_support;
 mod buffer;
 mod callback;
-mod camera;
 mod completion;
 #[cfg(test)]
 #[cfg(backend_d3d12)]
@@ -65,8 +64,10 @@ mod delivery;
 mod diagnostic;
 mod error;
 mod events;
-// As tools/binding-gen writes it.
+// As tools/binding-gen writes it, whose encoders take the values they
+// encode, a map's snapshot among them.
 #[rustfmt::skip]
+#[expect(clippy::large_types_passed_by_value, reason = "an encoder consumes the value it encodes")]
 mod exports;
 mod geo;
 mod gesture;

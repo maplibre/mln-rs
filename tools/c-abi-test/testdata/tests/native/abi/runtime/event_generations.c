@@ -198,8 +198,14 @@ typedef struct probed_result {
   size_t end;
 } probed_result;
 
-static probed_result run_probed(mln_map map, map_command command) {
-  mln_test_completion completion = mln_test_completion_default(0);
+// Runs `command`, which completes with an mln_map_update, or with an
+// mln_camera_transition_end when it is a camera command.
+static probed_result run_probed(
+  mln_map map, map_command command, bool camera_command
+) {
+  mln_test_completion completion = mln_test_completion_default(
+    camera_command ? sizeof(mln_camera_transition_end) : 0
+  );
   completion_probe probe = {.inner = completion.descriptor};
   const mln_completion probed = {
     .size = sizeof(mln_completion),
@@ -209,13 +215,18 @@ static probed_result run_probed(mln_map map, map_command command) {
   };
   const size_t start = recorder_count();
   MLN_TEST_OK(command(map, &probed));
-  probed_result result = {
-    .status = mln_test_completion_finish(&completion),
-    .generation = mln_test_completion_generation(&completion),
-    .start = start,
-    .end = probe.count_at_completion,
-  };
-  mln_test_completion_destroy(&completion);
+  probed_result result = {.start = start};
+  if (camera_command) {
+    mln_camera_transition_end end = {0};
+    result.status =
+      mln_test_completion_finish_value(&completion, &end, sizeof(end));
+    result.generation = end.generation;
+  } else {
+    result.status = mln_test_completion_finish(&completion);
+    result.generation = mln_test_completion_generation(&completion);
+    mln_test_completion_destroy(&completion);
+  }
+  result.end = probe.count_at_completion;
   return result;
 }
 
@@ -274,7 +285,7 @@ static void assert_command_events_precede_completion(bool callbacks) {
   recorder_drain();
   const size_t creation_end = recorder_count();
 
-  const probed_result style = run_probed(map, set_background_style);
+  const probed_result style = run_probed(map, set_background_style, false);
   MLN_TEST_OK(style.status);
   TEST_ASSERT_GREATER_THAN_UINT64(0, style.generation);
   TEST_ASSERT_EQUAL_size_t(
@@ -287,7 +298,7 @@ static void assert_command_events_precede_completion(bool callbacks) {
     );
   }
 
-  const probed_result jump = run_probed(map, jump_to_zoom_three);
+  const probed_result jump = run_probed(map, jump_to_zoom_three, true);
   MLN_TEST_OK(jump.status);
   TEST_ASSERT_GREATER_THAN_UINT64(style.generation, jump.generation);
   TEST_ASSERT_EQUAL_size_t(
@@ -328,7 +339,7 @@ static void a_failed_commands_events_carry_the_maps_latest_generation(void) {
   recorder_reset(runtime, false);
   recorder_drain();
 
-  probed_result failed = run_probed(map, set_malformed_style);
+  probed_result failed = run_probed(map, set_malformed_style, false);
   MLN_TEST_STATUS(MLN_STATUS_INVALID_ARGUMENT, failed.status);
   // A failure completes without an update, and its events carry the
   // generation of the map's latest snapshot.

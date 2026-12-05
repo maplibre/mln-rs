@@ -36,6 +36,7 @@ use crate::acquired_frame::{
     mln_acquired_frame_get_producer_sync, mln_acquired_frame_get_vulkan_texture, mln_acquired_frame_release,
     mln_render_session_acquire_frame,
 };
+use crate::exports::map::mln_map_set_style_json;
 use crate::exports::registry::mln_registry_release;
 use crate::exports::runtime::mln_runtime_create;
 use crate::generated::types::{
@@ -63,7 +64,6 @@ use crate::gpu_device::{
     mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_get_d3d12_context,
     mln_gpu_device_get_vulkan_context, mln_gpu_device_release, mln_gpu_device_wrap_d3d12,
 };
-use crate::map::mln_map_set_style_json;
 use crate::map::tests::{create_map, options, release_map, view};
 use crate::plugin_layer::layer::mln_registry_builder_register_layer_type;
 use crate::plugin_layer::resources::mln_plugin_draws_lend;

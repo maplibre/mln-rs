@@ -162,9 +162,9 @@ static void animation_easing_outside_the_unit_square(void* descriptor) {
 
 static const mln_test_validation_case update_cases[] = {
   {"undersized camera", camera_undersized, MLN_STATUS_INVALID_ARGUMENT,
-   "valid size"},
+   "size is too small"},
   {"undersized animation", animation_undersized, MLN_STATUS_INVALID_ARGUMENT,
-   "valid size"},
+   "size is too small"},
   {"mode out of range", update_bad_mode, MLN_STATUS_INVALID_ARGUMENT,
    "mode is invalid"},
   {"unknown camera field", camera_unknown_field, MLN_STATUS_INVALID_ARGUMENT,
@@ -173,9 +173,9 @@ static const mln_test_validation_case update_cases[] = {
    MLN_STATUS_INVALID_ARGUMENT, "within [-90, 90]"},
   {"NaN zoom", camera_nan_zoom, MLN_STATUS_INVALID_ARGUMENT, "must be finite"},
   {"negative padding", camera_negative_padding, MLN_STATUS_INVALID_ARGUMENT,
-   "greater than or equal to 0"},
+   "at least 0"},
   {"NaN anchor", camera_nan_anchor, MLN_STATUS_INVALID_ARGUMENT,
-   "screen point values must be finite"},
+   "anchor must be finite"},
   {"unknown animation field", animation_unknown_field,
    MLN_STATUS_INVALID_ARGUMENT, "unknown bits"},
   {"duration past the native range", animation_duration_past_the_native_range,
@@ -183,7 +183,7 @@ static const mln_test_validation_case update_cases[] = {
   {"negative max duration", animation_negative_max_duration,
    MLN_STATUS_INVALID_ARGUMENT, "native duration range"},
   {"zero velocity", animation_zero_velocity, MLN_STATUS_INVALID_ARGUMENT,
-   "positive and finite"},
+   "finite and positive"},
   {"easing outside the unit square", animation_easing_outside_the_unit_square,
    MLN_STATUS_INVALID_ARGUMENT, "within [0, 1]"},
 };
@@ -239,20 +239,21 @@ static void fit_animation_zero_velocity(void* descriptor) {
 }
 
 static const mln_test_validation_case fit_update_cases[] = {
-  {"undersized fit", fit_undersized, MLN_STATUS_INVALID_ARGUMENT, "valid size"},
+  {"undersized fit", fit_undersized, MLN_STATUS_INVALID_ARGUMENT,
+   "size is too small"},
   {"mode out of range", fit_update_bad_mode, MLN_STATUS_INVALID_ARGUMENT,
    "mode is invalid"},
   {"unknown fit field", fit_unknown_field, MLN_STATUS_INVALID_ARGUMENT,
    "unknown bits"},
   {"negative padding", fit_negative_padding, MLN_STATUS_INVALID_ARGUMENT,
-   "greater than or equal to 0"},
+   "at least 0"},
   {"negative margin", fit_negative_margin, MLN_STATUS_INVALID_ARGUMENT,
-   "greater than or equal to 0"},
+   "at least 0"},
   {"NaN pitch", fit_nan_pitch, MLN_STATUS_INVALID_ARGUMENT, "must be finite"},
   {"NaN max zoom", fit_nan_max_zoom, MLN_STATUS_INVALID_ARGUMENT,
    "must be finite"},
   {"zero velocity", fit_animation_zero_velocity, MLN_STATUS_INVALID_ARGUMENT,
-   "positive and finite"},
+   "finite and positive"},
 };
 
 // One absolute camera field and the value MapLibre must hand back for it.
@@ -683,7 +684,8 @@ static void delta_animated_anchored_pan(void* descriptor) {
 }
 
 static const mln_test_validation_case delta_cases[] = {
-  {"undersized", delta_undersized, MLN_STATUS_INVALID_ARGUMENT, "valid size"},
+  {"undersized", delta_undersized, MLN_STATUS_INVALID_ARGUMENT,
+   "size is too small"},
   {"unknown field", delta_unknown_field, MLN_STATUS_INVALID_ARGUMENT,
    "unknown bits"},
   {"unselected fields stay unread", delta_unselected_garbage, MLN_STATUS_OK,
@@ -1283,9 +1285,8 @@ static void camera_calls_reject_what_they_cannot_express(void) {
     MLN_TEST_INVALID(mln_map_camera_for_geometry(
       map, (mln_buffer_view){0}, NULL, &operation, NULL
     ));
-    MLN_TEST_INVALID(
-      mln_map_lat_lng_bounds_for_camera(map, NULL, &operation, NULL)
-    );
+    // Null options leave every field to the map's camera.
+    MLN_TEST_OK(mln_map_lat_lng_bounds_for_camera(map, NULL, &operation, NULL));
     mln_camera_options undersized = {.size = sizeof(mln_camera_options)};
     undersized.size -= 1;
     MLN_TEST_INVALID(
@@ -1329,7 +1330,8 @@ static void camera_calls_reject_what_they_cannot_express(void) {
     mln_bound_options options = {.size = sizeof(mln_bound_options)};
     options.size = sizeof(mln_bound_options) - 1;
     mln_completion command = mln_test_discard_completion();
-    MLN_TEST_INVALID(mln_map_set_bounds(map, NULL, &command, NULL));
+    // Null options change no limit.
+    MLN_TEST_OK(mln_map_set_bounds(map, NULL, &command, NULL));
     MLN_TEST_INVALID(mln_map_set_bounds(map, &options, &command, NULL));
     options = (mln_bound_options){.size = sizeof(mln_bound_options)};
     options.fields = UINT32_C(1) << 31;
@@ -1345,15 +1347,14 @@ static void camera_calls_reject_what_they_cannot_express(void) {
     MLN_TEST_INVALID(
       mln_map_set_bounds(map, &options, &command, MLN_TEST_DIAGNOSTIC)
     );
-    TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "min_zoom"));
+    TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "minimum zoom"));
   }
   {
     mln_free_camera_options options = {.size = sizeof(mln_free_camera_options)};
     options.size = sizeof(mln_free_camera_options) - 1;
     mln_completion completion = mln_test_discard_completion();
-    MLN_TEST_INVALID(
-      mln_map_set_free_camera_options(map, NULL, &completion, NULL)
-    );
+    // Null options move the camera nowhere.
+    MLN_TEST_OK(mln_map_set_free_camera_options(map, NULL, &completion, NULL));
     MLN_TEST_INVALID(
       mln_map_set_free_camera_options(map, &options, &completion, NULL)
     );
@@ -1377,7 +1378,7 @@ static void camera_calls_reject_what_they_cannot_express(void) {
     MLN_TEST_INVALID(mln_map_set_free_camera_options(
       map, &options, &completion, MLN_TEST_DIAGNOSTIC
     ));
-    TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "zero length"));
+    TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "not zero"));
   }
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);

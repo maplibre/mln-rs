@@ -7,6 +7,7 @@ use std::sync::mpsc;
 use parking_lot::{Condvar, Mutex};
 
 use crate::delivery::{mln_delivery_queue_create, mln_delivery_queue_dispatch, mln_delivery_queue_release};
+use crate::exports::map::mln_map_set_style_json;
 use crate::exports::registry::mln_registry_release;
 use crate::exports::runtime::mln_runtime_create;
 use crate::generated::types::{
@@ -59,7 +60,6 @@ use crate::generated::types::{
     mln_tile_request,
 };
 use crate::handles;
-use crate::map::mln_map_set_style_json;
 use crate::map::tests::{create_map, options as map_options, release_map};
 use crate::plugin_layer::context::{
     mln_plugin_evaluate_cx_evaluated, mln_plugin_evaluate_cx_time_point_ns, mln_plugin_evaluated_layer_paint_bool,
