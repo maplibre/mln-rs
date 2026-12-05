@@ -121,7 +121,6 @@ pub(crate) fn encode_offline_region_definition(
         api::map::OfflineRegionDefinition::TilePyramid(payload) => {
             encode_offline_tile_pyramid_region_definition(py, payload)
         }
-
         api::map::OfflineRegionDefinition::Geometry(payload) => encode_offline_geometry_region_definition(py, payload),
     }
 }
@@ -3240,14 +3239,12 @@ impl PyMap {
         if !self.0.is_live() {
             return Python::attach(|py| Ok(py.None()));
         }
-
         let released = self.release().await;
         Python::attach(|py| match released {
             Err(_) if !exc.is_none(py) => {
                 let _ = self.dispose(py);
                 Ok(py.None())
             }
-
             released => released,
         })
     }

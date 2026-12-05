@@ -262,29 +262,19 @@ pub(crate) fn encode_runtime_event_payload(
 ) -> PyResult<Bound<'_, PyAny>> {
     match value {
         api::runtime::RuntimeEventPayload::None => none_runtime_event_payload_class(py)?.call0(),
-
         api::runtime::RuntimeEventPayload::CameraChange(payload) => encode_runtime_event_camera_change(py, payload),
-
         api::runtime::RuntimeEventPayload::LoadingFailed(payload) => encode_runtime_event_loading_failed(py, payload),
-
         api::runtime::RuntimeEventPayload::RenderFrame(payload) => encode_runtime_event_render_frame(py, payload),
-
         api::runtime::RuntimeEventPayload::StyleImage(payload) => encode_runtime_event_style_image(py, payload),
-
         api::runtime::RuntimeEventPayload::TileAction(payload) => encode_runtime_event_tile_action(py, payload),
-
         api::runtime::RuntimeEventPayload::SourceChanged(payload) => encode_runtime_event_source_changed(py, payload),
-
         api::runtime::RuntimeEventPayload::OfflineRegionStatus(payload) => {
             encode_runtime_event_offline_region_status(py, payload)
         }
-
         api::runtime::RuntimeEventPayload::OfflineRegionResponseError(payload) => {
             encode_runtime_event_offline_region_response_error(py, payload)
         }
-
         api::runtime::RuntimeEventPayload::Glyphs(payload) => encode_runtime_event_glyphs(py, payload),
-
         api::runtime::RuntimeEventPayload::Sprite(payload) => encode_runtime_event_sprite(py, payload),
     }
 }
@@ -1453,14 +1443,12 @@ impl PyRuntime {
         if !self.0.is_live() {
             return Python::attach(|py| Ok(py.None()));
         }
-
         let released = self.release().await;
         Python::attach(|py| match released {
             Err(_) if !exc.is_none(py) => {
                 let _ = self.dispose(py);
                 Ok(py.None())
             }
-
             released => released,
         })
     }

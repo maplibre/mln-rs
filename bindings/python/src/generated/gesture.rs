@@ -758,25 +758,19 @@ pub(crate) fn encode_gesture_event(py: Python<'_>, value: api::gesture::GestureE
         api::gesture::GestureEvent::Tap(payload) => {
             tap_gesture_event_class(py)?.call1((encode_gesture_tap(py, payload)?,))
         }
-
         api::gesture::GestureEvent::DoubleTap(payload) => {
             double_tap_gesture_event_class(py)?.call1((encode_gesture_tap(py, payload)?,))
         }
-
         api::gesture::GestureEvent::TwoFingerTap(payload) => {
             two_finger_tap_gesture_event_class(py)?.call1((encode_gesture_tap(py, payload)?,))
         }
-
         api::gesture::GestureEvent::Notch(payload) => encode_gesture_notch_event(py, payload),
-
         api::gesture::GestureEvent::LongPress(payload) => {
             long_press_gesture_event_class(py)?.call1((encode_gesture_tap(py, payload)?,))
         }
-
         api::gesture::GestureEvent::SingleTap(payload) => {
             single_tap_gesture_event_class(py)?.call1((encode_gesture_tap(py, payload)?,))
         }
-
         api::gesture::GestureEvent::DragPending(payload) => encode_gesture_drag_pending(py, payload),
     }
 }

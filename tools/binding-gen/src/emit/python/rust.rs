@@ -1581,18 +1581,20 @@ fn format(tokens: &TokenStream) -> String {
     out
 }
 
-/// `text` with a blank line between the items of an `impl`, and without the
-/// space that prettyplease leaves in a macro's `& module`.
+/// `text` with a blank line between the items of a top-level `impl`, and
+/// without the space that prettyplease leaves in a macro's `& module`.
 fn spaced(text: &str) -> String {
+    /// The indent of a top-level `impl`'s items.
+    const ITEM: usize = 4;
     let mut out = String::with_capacity(text.len());
-    let mut closed = None;
+    let mut closed = false;
     for line in text.lines() {
         let trimmed = line.trim_start();
         let indent = line.len() - trimmed.len();
-        if closed == Some(indent) && !trimmed.starts_with('}') && !trimmed.is_empty() {
+        if closed && indent == ITEM && !trimmed.starts_with('}') && !trimmed.is_empty() {
             out.push('\n');
         }
-        closed = (trimmed == "}" && indent > 0).then_some(indent);
+        closed = trimmed == "}" && indent == ITEM;
         out.push_str(&line.replace(", & module)", ", &module)"));
         out.push('\n');
     }

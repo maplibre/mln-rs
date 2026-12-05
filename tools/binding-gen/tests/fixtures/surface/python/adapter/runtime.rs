@@ -656,14 +656,12 @@ impl PyRuntime {
         if !self.0.is_live() {
             return Python::attach(|py| Ok(py.None()));
         }
-
         let released = self.release().await;
         Python::attach(|py| match released {
             Err(_) if !exc.is_none(py) => {
                 let _ = self.dispose(py);
                 Ok(py.None())
             }
-
             released => released,
         })
     }
@@ -944,7 +942,6 @@ impl PyHostWork {
                 self.0.release_when(ended);
                 Ok(())
             }
-
             Err(error) => {
                 self.0.release();
                 Err(error)
@@ -993,14 +990,12 @@ impl PyHostWork {
         if !self.0.is_live() {
             return Python::attach(|py| Ok(py.None()));
         }
-
         let released = self.release().await;
         Python::attach(|py| match released {
             Err(_) if !exc.is_none(py) => {
                 let _ = self.dispose(py);
                 Ok(py.None())
             }
-
             released => released,
         })
     }
