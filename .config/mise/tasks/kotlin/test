@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#MISE description="Lint the Kotlin binding, and run its tests (bindings/kotlin/src/commonTest) on the JVM against this checkout's C library"
+#MISE tools={"core:java"="temurin-25.0.5.1+2.0.LTS"}
+#MISE depends=["kotlin:build"]
+#USAGE arg "[args]..." var=#true help="Arguments to Gradle's jvmTest, such as `--tests '*StreamTest*'`"
+# The generated Kotlin must read as handwritten Kotlin would: ktlint checks it
+# with the runtime and the tests.
+set -euo pipefail
+eval "set -- ${usage_args:-}"
+cd bindings/kotlin
+ktlint --relative 'src/**/*.kt' 'build/generated/mln/**/*.kt' 'build-logic/src/**/*.kt' '*.kts' 'build-logic/*.kts'
+# A test waits on the library's events, never on a clock of its own, and
+# Gradle ends a run that hangs.
+gradle jvmTest "$@"

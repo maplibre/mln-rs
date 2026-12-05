@@ -77,6 +77,13 @@ all_compile = false
 # The Dart binding (bindings/dart): the Dart SDK that builds, formats, lints
 # and tests it.
 dart = "3.14.2"
+# The Kotlin binding (bindings/kotlin): Gradle, which builds it with the JDK
+# that the kotlin tasks name, jextract, which generates the JVM's Java
+# bindings of the C headers as each build runs, and ktlint, which lints it.
+# jextract publishes no build for Windows on Arm, which runs the x64 one.
+"aqua:gradle/gradle-distributions" = "9.9.3"
+"http:jextract" = { version = "25+2-4", bin_path = "jextract-25/bin", platforms = { linux-x64 = { url = "https://download.java.net/java/early_access/jextract/25/2/openjdk-25-jextract+2-4_linux-x64_bin.tar.gz", checksum = "sha256:d0cc481abc1adb16fb9514e1c5e0bfc08d38c29228bece667fb5054ceaffaa42" }, linux-arm64 = { url = "https://download.java.net/java/early_access/jextract/25/2/openjdk-25-jextract+2-4_linux-aarch64_bin.tar.gz", checksum = "sha256:0e25e6f6efa042f8758eaec65a873887fd2247fcf2e3e22dcfd7e4179fc8b0ae" }, macos-arm64 = { url = "https://download.java.net/java/early_access/jextract/25/2/openjdk-25-jextract+2-4_macos-aarch64_bin.tar.gz", checksum = "sha256:3dd1dd1bde059d271739e2cc2290c64f93f85488c86c01e566c0e374eece798f" }, windows-x64 = { url = "https://download.java.net/java/early_access/jextract/25/2/openjdk-25-jextract+2-4_windows-x64_bin.tar.gz", checksum = "sha256:b03533eb6b249a154752b7c7bf93cdb8c147cf2f9699422e615e84b7fb652872" }, windows-arm64 = { url = "https://download.java.net/java/early_access/jextract/25/2/openjdk-25-jextract+2-4_windows-x64_bin.tar.gz", checksum = "sha256:b03533eb6b249a154752b7c7bf93cdb8c147cf2f9699422e615e84b7fb652872" } } }
+"aqua:pinterest/ktlint" = "1.8.0"
 # The formatters and linters (.config/hk.pkl): hk runs them, dprint formats
 # (.config/dprint.jsonc), jactionlint lints the workflows and audits their
 # security, and shellcheck lints the tasks.

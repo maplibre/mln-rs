@@ -270,6 +270,40 @@ url = "https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golan
 url_api = "https://api.github.com/repos/golangci/golangci-lint/releases/assets/647132900"
 provenance = "github-attestations"
 
+[[tools."aqua:gradle/gradle-distributions"]]
+version = "9.9.3"
+backend = "aqua:gradle/gradle-distributions"
+specifiers = ["9.9.3"]
+
+[tools."aqua:gradle/gradle-distributions"."platforms.linux-arm64"]
+checksum = "sha256:4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b"
+checksum_source = "mise-versions"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.3/gradle-9.9.3-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/800784930"
+
+[tools."aqua:gradle/gradle-distributions"."platforms.linux-x64"]
+checksum = "sha256:4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b"
+checksum_source = "mise-versions"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.3/gradle-9.9.3-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/800784930"
+
+[tools."aqua:gradle/gradle-distributions"."platforms.macos-arm64"]
+checksum = "sha256:4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.3/gradle-9.9.3-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/800784930"
+
+[tools."aqua:gradle/gradle-distributions"."platforms.windows-arm64"]
+checksum = "sha256:4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b"
+checksum_source = "mise-versions"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.3/gradle-9.9.3-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/800784930"
+
+[tools."aqua:gradle/gradle-distributions"."platforms.windows-x64"]
+checksum = "sha256:4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b"
+checksum_source = "mise-versions"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.3/gradle-9.9.3-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/800784930"
+
 [[tools."aqua:jdx/hk"]]
 version = "2.12.0"
 backend = "aqua:jdx/hk"
@@ -409,6 +443,40 @@ checksum = "sha256:8a4e35ab0b331c85d73567b12f2a444df187f483e5079ceffa6bda1faa2e7
 checksum_source = "mise-versions"
 url = "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.zip"
 url_api = "https://api.github.com/repos/koalaman/shellcheck/releases/assets/279056944"
+
+[[tools."aqua:pinterest/ktlint"]]
+version = "1.8.0"
+backend = "aqua:pinterest/ktlint"
+specifiers = ["1.8.0"]
+
+[tools."aqua:pinterest/ktlint"."platforms.linux-arm64"]
+checksum = "sha256:3722801dd119b96a2fbeda0b9d66f173994f249998c87bcf2274b51977aa8f77"
+checksum_source = "mise-versions"
+url = "https://github.com/ktlint/ktlint/releases/download/1.8.0/ktlint-1.8.0.zip"
+url_api = "https://api.github.com/repos/ktlint/ktlint/releases/assets/316074523"
+
+[tools."aqua:pinterest/ktlint"."platforms.linux-x64"]
+checksum = "sha256:3722801dd119b96a2fbeda0b9d66f173994f249998c87bcf2274b51977aa8f77"
+checksum_source = "mise-versions"
+url = "https://github.com/ktlint/ktlint/releases/download/1.8.0/ktlint-1.8.0.zip"
+url_api = "https://api.github.com/repos/ktlint/ktlint/releases/assets/316074523"
+
+[tools."aqua:pinterest/ktlint"."platforms.macos-arm64"]
+checksum = "sha256:3722801dd119b96a2fbeda0b9d66f173994f249998c87bcf2274b51977aa8f77"
+url = "https://github.com/ktlint/ktlint/releases/download/1.8.0/ktlint-1.8.0.zip"
+url_api = "https://api.github.com/repos/ktlint/ktlint/releases/assets/316074523"
+
+[tools."aqua:pinterest/ktlint"."platforms.windows-arm64"]
+checksum = "sha256:3722801dd119b96a2fbeda0b9d66f173994f249998c87bcf2274b51977aa8f77"
+checksum_source = "mise-versions"
+url = "https://github.com/ktlint/ktlint/releases/download/1.8.0/ktlint-1.8.0.zip"
+url_api = "https://api.github.com/repos/ktlint/ktlint/releases/assets/316074523"
+
+[tools."aqua:pinterest/ktlint"."platforms.windows-x64"]
+checksum = "sha256:3722801dd119b96a2fbeda0b9d66f173994f249998c87bcf2274b51977aa8f77"
+checksum_source = "mise-versions"
+url = "https://github.com/ktlint/ktlint/releases/download/1.8.0/ktlint-1.8.0.zip"
+url_api = "https://api.github.com/repos/ktlint/ktlint/releases/assets/316074523"
 
 [[tools."aqua:pnpm/pnpm"]]
 version = "12.18.0"
@@ -835,6 +903,53 @@ url = "https://dl.google.com/go/go1.27.4.windows-arm64.zip"
 [tools.go."platforms.windows-x64"]
 checksum = "sha256:178ab98950ac69ab25069307dc6ade79f3816e414cce95b4da166a115cde1e7e"
 url = "https://dl.google.com/go/go1.27.4.windows-amd64.zip"
+
+[[tools."http:jextract"]]
+version = "25+2-4"
+backend = "http:jextract"
+specifiers = ["25+2-4"]
+
+[tools."http:jextract"."platforms.linux-arm64"]
+checksum = "sha256:0e25e6f6efa042f8758eaec65a873887fd2247fcf2e3e22dcfd7e4179fc8b0ae"
+url = "https://download.java.net/java/early_access/jextract/25/2/openjdk-25-jextract+2-4_linux-aarch64_bin.tar.gz"
+
+[tools."http:jextract"."platforms.linux-x64"]
+checksum = "sha256:d0cc481abc1adb16fb9514e1c5e0bfc08d38c29228bece667fb5054ceaffaa42"
+url = "https://download.java.net/java/early_access/jextract/25/2/openjdk-25-jextract+2-4_linux-x64_bin.tar.gz"
+
+[tools."http:jextract"."platforms.macos-arm64"]
+checksum = "blake3:8af32b83919ef3e6d3a9affe62fc6a451049c3fcbf9ab8c3cc65b4c0f523c572"
+url = "https://download.java.net/java/early_access/jextract/25/2/openjdk-25-jextract+2-4_macos-aarch64_bin.tar.gz"
+
+[tools."http:jextract"."platforms.windows-arm64"]
+checksum = "sha256:b03533eb6b249a154752b7c7bf93cdb8c147cf2f9699422e615e84b7fb652872"
+url = "https://download.java.net/java/early_access/jextract/25/2/openjdk-25-jextract+2-4_windows-x64_bin.tar.gz"
+
+[tools."http:jextract"."platforms.windows-x64"]
+checksum = "sha256:b03533eb6b249a154752b7c7bf93cdb8c147cf2f9699422e615e84b7fb652872"
+url = "https://download.java.net/java/early_access/jextract/25/2/openjdk-25-jextract+2-4_windows-x64_bin.tar.gz"
+
+[[tools.java]]
+version = "temurin-25.0.5.1+2.0.LTS"
+backend = "core:java"
+specifiers = ["temurin-25.0.5.1+2.0.LTS"]
+unsupported_platforms = ["windows-arm64"]
+
+[tools.java."platforms.linux-arm64"]
+checksum = "sha256:c37879e0d08eeb1baa69fcbb7758cd455b7b1c0ceab1e2a136ccb1713c530984"
+url = "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_aarch64_linux_hotspot_25.0.5.1_2.tar.gz"
+
+[tools.java."platforms.linux-x64"]
+checksum = "sha256:760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0"
+url = "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz"
+
+[tools.java."platforms.macos-arm64"]
+checksum = "sha256:248353ea41be39d5d2c1c67c7ce0ae4d1668966aacd0c5308464bc1be42f677b"
+url = "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_aarch64_mac_hotspot_25.0.5.1_2.tar.gz"
+
+[tools.java."platforms.windows-x64"]
+checksum = "sha256:849d380ab0a64d9098e7d3a2de28beb73841c3b255c8284f019ccd8748c5eb5b"
+url = "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_windows_hotspot_25.0.5.1_2.zip"
 
 [[tools.node]]
 version = "24.22.2"
