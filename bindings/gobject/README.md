@@ -74,6 +74,7 @@ the formatter would wrap past the scanner's reading.
 GLib 2.80 and GObject Introspection 1.80 or later, with pkg-config: on macOS,
 `mise bootstrap packages apply` installs them from Homebrew, with cairo, which
 PyGObject's pycairo builds against; on Debian and Ubuntu, `libglib2.0-dev`,
+`gir1.2-glib-2.0-dev` (GLib's GIRs, which g-ir-scanner includes),
 `libgirepository-2.0-dev`, `gobject-introspection`, `pkg-config` and
 `libcairo2-dev`.
 
