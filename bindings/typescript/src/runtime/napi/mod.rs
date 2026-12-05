@@ -148,6 +148,13 @@ impl Cx {
                 message.len() as isize,
                 &raw mut text,
             );
+        }
+        #[cfg(target_env = "ohos")]
+        if let Some(error) = self.constructed_error(Value(text), class) {
+            return Throw(error);
+        }
+        // SAFETY: as above, and `text` is a string of this environment.
+        unsafe {
             match class {
                 ErrorClass::Error => napi_sys::napi_create_error(self.env, ptr::null_mut(), text, &raw mut error),
                 ErrorClass::Type => napi_sys::napi_create_type_error(self.env, ptr::null_mut(), text, &raw mut error),
@@ -155,6 +162,22 @@ impl Cx {
             };
         }
         Throw(Value(error))
+    }
+
+    /// A `TypeError` or `RangeError` of `text`, from the global constructor:
+    /// `ArkTS`'s `napi_create_type_error` and `napi_create_range_error` make a
+    /// plain `Error`, which isn't the class that the binding's errors name.
+    /// None for a plain `Error`, or when the constructor fails.
+    #[cfg(target_env = "ohos")]
+    fn constructed_error(&mut self, text: Value, class: ErrorClass) -> Option<Value> {
+        let name = match class {
+            ErrorClass::Error => return None,
+            ErrorClass::Type => "TypeError",
+            ErrorClass::Range => "RangeError",
+        };
+        let global = self.global().ok()?;
+        let constructor = self.get(global, name).ok()?;
+        self.construct(constructor, &[text]).ok()
     }
 
     /// Throws `throw` as the current call's exception.
