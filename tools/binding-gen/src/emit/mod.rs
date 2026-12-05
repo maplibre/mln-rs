@@ -6,5 +6,6 @@ pub(crate) mod c_abi;
 pub mod cpp;
 pub mod go;
 pub mod python;
+pub mod swift;
 pub(crate) mod text;
 pub mod zig;

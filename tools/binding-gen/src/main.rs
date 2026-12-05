@@ -7,8 +7,9 @@
 //! source and API dump to `<dir>`; `binding-gen emit cpp --out <dir>`
 //! writes the C++ binding's generated headers and API dump to `<dir>`,
 //! formatted with dprint where it runs; and `binding-gen emit go --out <dir>`
-//! writes the Go binding's generated sources, removing the ones it no longer
-//! writes. Each reads api.json, or the model that `--model <path>` names.
+//! and `binding-gen emit swift --out <dir>` write the Go and Swift bindings'
+//! generated sources to `<dir>`, removing the ones they no longer write.
+//! Each reads api.json, or the model that `--model <path>` names.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -16,8 +17,8 @@ use std::process::ExitCode;
 use binding_gen::{API_JSON, Output};
 use mln_ffi_model::schema::Api;
 
-const USAGE: &str = "usage: binding-gen extract | generate | emit python --out <dir> | emit (zig | cpp | go) --out <dir> \
-                     [--model <api.json>]";
+const USAGE: &str = "usage: binding-gen extract | generate | emit python --out <dir> | emit (zig | cpp | go | swift) \
+                     --out <dir> [--model <api.json>]";
 
 #[expect(clippy::print_stderr, reason = "a command-line tool reports to stderr")]
 fn main() -> ExitCode {
@@ -50,6 +51,10 @@ fn main() -> ExitCode {
         ["emit", "go", "--out", dir] => (emit_go(&repo, &repo.join(API_JSON), Path::new(dir)), PathBuf::from(dir)),
         ["emit", "go", "--out", dir, "--model", model] => {
             (emit_go(&repo, Path::new(model), Path::new(dir)), PathBuf::from(dir))
+        }
+        ["emit", "swift", "--out", dir] => (emit_swift(&repo.join(API_JSON), Path::new(dir)), PathBuf::from(dir)),
+        ["emit", "swift", "--out", dir, "--model", model] => {
+            (emit_swift(Path::new(model), Path::new(dir)), PathBuf::from(dir))
         }
         ["emit", "python", "--out", dir] => {
             let outputs = read_api(&repo.join(API_JSON)).and_then(|api| binding_gen::emit::python::emit(&api));
@@ -133,6 +138,14 @@ fn emit_go(repo: &Path, model: &Path, dir: &Path) -> Result<Vec<Output>, String>
     Ok(outputs)
 }
 
+/// The Swift binding's generated sources of the model at `model`, once the
+/// Swift files of `dir` that they leave out are deleted.
+fn emit_swift(model: &Path, dir: &Path) -> Result<Vec<Output>, String> {
+    let outputs = binding_gen::emit::swift::emit(&read_api(model)?)?;
+    remove_stale(dir, &outputs, &["swift"])?;
+    Ok(outputs)
+}
+
 /// Removes the Python files under `dir` that `outputs` no longer has, such
 /// as a module that the model renamed, which the package would still ship.
 /// The extension module that maturin builds there stays.
@@ -145,6 +158,24 @@ fn remove_stale_python(dir: &Path, outputs: &[Output]) -> Result<(), String> {
             || path.file_name().is_some_and(|name| name == "py.typed");
         let written = outputs.iter().any(|output| dir.join(&output.path) == path);
         if python && !written {
+            std::fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Removes the files under `dir` with one of `extensions` that `outputs`
+/// no longer has, such as a module that the model renamed.
+fn remove_stale(dir: &Path, outputs: &[Output], extensions: &[&str]) -> Result<(), String> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Ok(()) };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let ours = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extensions.contains(&extension));
+        let written = outputs.iter().any(|output| dir.join(&output.path) == path);
+        if ours && !written {
             std::fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
         }
     }

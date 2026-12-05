@@ -6,7 +6,7 @@
 //! emitters ([`emit`]) that are committed: the C library's headers of the
 //! model's modules in `ffi/c/include` and its exports in
 //! `ffi/c/src/exports`, the Python binding's extension module in
-//! `bindings/python/src/generated`, and the Python, Zig, C++ and Go
+//! `bindings/python/src/generated`, and the Python, Zig, C++, Go and Swift
 //! bindings' public API dumps. Emitters read only that model, never the Rust
 //! sources. The generated Rust is formatted with the nightly rustfmt that
 //! dprint runs ([`rustfmt`]), and the generated C++ with dprint's
@@ -93,6 +93,7 @@ fn emit_all(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
         outputs.push(emit::zig::api_dump(&api, &support)?);
         outputs.push(emit::cpp::api_dump(&api, &cpp_support)?);
         outputs.push(emit::go::api_dump(&api, &go_runtime)?);
+        outputs.push(emit::swift::api_dump(&api, &emit::swift::runtime_sources(repo)?)?);
         Ok(outputs)
     };
     outputs.extend(emitted().map_err(|error| extract::Errors(vec![error]))?);

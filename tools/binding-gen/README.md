@@ -16,6 +16,8 @@ from that model:
   modules and stubs (`emit python --out <dir>`), which each build writes.
 - Zig: the binding's public API dump (`bindings/zig/api.txt`), committed, and
   its source and errors (`emit zig --out <dir>`), which each build writes.
+- Swift: the binding's public API dump (`bindings/swift/api.txt`), committed,
+  and its sources (`emit swift --out <dir>`), which each build writes.
 
 The model's contracts, how each value, object and callback crosses, are
 ffi/runtime/README.md's. Every binding that calls the C API directly lowers them
@@ -35,8 +37,9 @@ The fixture surface holds every shape of the model, which ffi/runtime's surface
 may not use yet, and it compiles: `fixture` builds it as the binding surface,
 with its generated C exports and their types over ffi/c's own modules, and its
 tests call the exports as a C host does; `fixture-python` builds its Python
-adapter over the Python binding's runtime; and the Zig binding's build
-(`mise run zig:test`) compiles its Zig binding against its headers. A change to
+adapter over the Python binding's runtime; the Zig binding's build
+(`mise run zig:test`) compiles its Zig binding against its headers; and
+`mise run swift:fixture` type-checks its Swift binding against them. A change to
 an emitter shows in the snapshots' diff, and in these builds before any surface
 relies on it.
 

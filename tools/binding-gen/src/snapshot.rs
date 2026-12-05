@@ -16,6 +16,13 @@ pub(crate) fn surface() -> mln_ffi_model::schema::Api {
     serde_json::from_str(&json).unwrap()
 }
 
+/// The Swift binding's handwritten runtime, whose declarations its API dump
+/// lists.
+pub(crate) fn swift_runtime() -> Vec<(String, String)> {
+    let repo = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
+    crate::emit::swift::runtime_sources(&repo).unwrap()
+}
+
 /// The Zig binding's handwritten runtime, whose declarations its API dump
 /// lists.
 pub(crate) fn zig_support() -> String {

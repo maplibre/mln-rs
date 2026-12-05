@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+#MISE description="Type-check binding-gen's fixture Swift binding with the Swift binding's runtime"
+# Type-checks tools/binding-gen's fixture binding, the Swift emitter's
+# snapshot of the shapes that the C API's surface lacks, against the
+# fixture's headers, with the handwritten runtime. It links nothing: the
+# fixture's exports run in tools/binding-gen/fixture's tests.
+set -euo pipefail
+repo="$PWD"
+modules="$(mktemp -d)"
+trap 'rm -rf "$modules"' EXIT
+cat >"$modules/module.modulemap" <<EOF
+module CMapLibreNative [system] {
+  header "$repo/tools/binding-gen/fixture/include/fixture.h"
+  export *
+}
+EOF
+swiftc -typecheck -swift-version 6 -module-name MapLibreNative \
+  -I "$modules" \
+  -Xcc -I"$repo/tools/binding-gen/fixture/include" \
+  -Xcc -I"$repo/tools/binding-gen/tests/fixtures/surface/c/include" \
+  -Xcc -I"$repo/ffi/c/include" \
+  -Xcc -I"$repo/ffi/c/include/maplibre_native_c" \
+  bindings/swift/Sources/MapLibreNative/Runtime/*.swift \
+  tools/binding-gen/tests/fixtures/surface/swift/*.swift

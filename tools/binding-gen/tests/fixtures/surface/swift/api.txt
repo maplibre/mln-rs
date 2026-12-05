@@ -1,0 +1,327 @@
+// The public API of the Swift binding, from `binding-gen emit swift`: the
+// public declarations of its handwritten runtime and of its generated
+// sources, without their bodies.
+
+// Runtime/Calls.swift
+
+public func checkVersion() throws(MapLibreError)
+
+// Runtime/Completions.swift
+
+public final class Pending<Value: Sendable>: Sendable
+  public var value: Value
+public struct Started<Object: Sendable>: Sendable
+  public let object: Object
+  public let ready: Pending<Void>
+  public var value: Object
+
+// Runtime/Conversions.swift
+
+public struct NativePointer: Hashable, @unchecked Sendable
+  public var rawValue: UnsafeMutableRawPointer
+  public init(_ rawValue: UnsafeMutableRawPointer)
+  public init?(_ rawValue: UnsafeMutableRawPointer?)
+public struct WebObject: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init?(rawValue: UInt32)
+
+// Runtime/EventStream.swift
+
+public final class EventStream<Element: Sendable>: AsyncSequence, Sendable
+  public typealias Failure = MapLibreError
+  public var dropped: Int
+  public func finish()
+  public func makeAsyncIterator() -> AsyncIterator
+  public struct AsyncIterator: AsyncIteratorProtocol
+    public mutating func next(isolation actor: isolated (any Actor)? = #isolation) async throws(MapLibreError) -> Element?
+    public mutating func next() async throws(MapLibreError) -> Element?
+
+// Runtime/MapLibreError.swift
+
+public struct MapLibreError: Error, Hashable, Sendable, CustomStringConvertible
+  public var kind: Kind
+  public var message: String
+  public init(_ kind: Kind, message: String = "")
+  public var description: String
+
+// Runtime/Signal.swift
+
+public final class Signal: AsyncSequence, Hashable, Sendable
+  public typealias Element = Void
+  public typealias Failure = Never
+  public init()
+  public func finish()
+  public func makeAsyncIterator() -> AsyncIterator
+  public struct AsyncIterator: AsyncIteratorProtocol
+    public mutating func next(isolation actor: isolated (any Actor)? = #isolation) async -> Void?
+    public mutating func next() async -> Void?
+  public static func == (lhs: Signal, rhs: Signal) -> Bool
+  public func hash(into hasher: inout Hasher)
+
+// Generated/Logging.swift
+
+public let maxQueuedMessages: UInt32 = 1024
+public struct LogSeverity: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let info = LogSeverity(rawValue: 1)
+  public static let warning = LogSeverity(rawValue: 2)
+  public static let error = LogSeverity(rawValue: 3)
+public struct LogSeverities: OptionSet, Hashable, Sendable
+  public let rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let info = LogSeverities(rawValue: 1 << 1)
+  public static let warning = LogSeverities(rawValue: 1 << 2)
+  public static let error = LogSeverities(rawValue: 1 << 3)
+  public static let `default`: LogSeverities = [.info, .warning]
+  public static let all: LogSeverities = [.info, .warning, .error]
+public struct LogMessage: Hashable, Sendable
+  public var severity: LogSeverity
+  public var code: Int64?
+  public var message: String
+  public init(severity: LogSeverity, code: Int64? = nil, message: String)
+extension Runtime
+  public func setLogSeverity(severity: LogSeverity) throws(MapLibreError)
+public enum Logging
+  public static func messages(platformSeverities: LogSeverities) throws(MapLibreError) -> EventStream<LogMessage>
+  public static func reset()
+
+// Generated/Runtime.swift
+
+public let maxZoomLevels: UInt32 = 8
+public struct RuntimeInfo: Hashable, Sendable
+  public var mapCount: UInt32
+  public var cachePath: String?
+  public var snapshot: [UInt8]
+  public init(mapCount: UInt32, cachePath: String? = nil, snapshot: [UInt8] = [])
+public struct Region: Hashable, Sendable
+  public var id: Int64
+  public var name: String
+  public init(id: Int64, name: String)
+public struct RegionBatch: Hashable, Sendable
+  public var regions: [Region]
+  public init(regions: [Region] = [])
+public struct ZoomLevels: Hashable, Sendable
+  public var levels: [UInt16]
+  public init(levels: [UInt16] = [])
+public struct CacheDatabaseOperation: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let clear = CacheDatabaseOperation(rawValue: 1)
+  public static let reset = CacheDatabaseOperation(rawValue: 4)
+public final class Registry: Hashable, Sendable
+  public static func == (lhs: Registry, rhs: Registry) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public static func load(path: String) throws(MapLibreError) -> Started<Registry>
+public final class CacheView: Hashable, Sendable
+  public static func == (lhs: CacheView, rhs: CacheView) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public func close()
+public final class Runtime: Hashable, Sendable
+  public static func == (lhs: Runtime, rhs: Runtime) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public convenience init(options: RuntimeOptions = .init()) throws(MapLibreError)
+  public func release() async throws(MapLibreError)
+  public func dispose() throws(MapLibreError)
+  public func runCacheDatabaseOperation(operation: CacheDatabaseOperation) async throws(MapLibreError)
+  public func getCacheSize() async throws(MapLibreError) -> UInt64
+  public func getInfo() throws(MapLibreError) -> RuntimeInfo
+  public func readInfo() async throws(MapLibreError) -> RuntimeInfo
+  public func restore(snapshot: [UInt8]) throws(MapLibreError)
+  public func setLabel(label: String, registry: Registry) throws(MapLibreError)
+  public func mergeInto(other: Runtime) throws(MapLibreError)
+  public func beginCacheView() throws(MapLibreError) -> CacheView
+  public func take(registry: Registry? = nil) throws(MapLibreError)
+  public func createMap(surface: Surface) throws(MapLibreError) -> Map
+  public func setRequestFilter(handler: RequestHandler) throws(MapLibreError)
+  public func createWork(services: UInt32, handler: RequestHandler) throws(MapLibreError) -> HostWork
+  public func setHeaderSource(source: HeaderSourcing) throws(MapLibreError)
+  public func prefetch(options: PrefetchOptions = .init()) throws(MapLibreError)
+  public func watch(options: WatchOptions = .init()) throws(MapLibreError)
+  public func setUrlRewriter(rewriting: UrlRewriting) throws(MapLibreError)
+  public func requests() throws(MapLibreError) -> EventStream<RequestAsked>
+  public func events() throws(MapLibreError) -> EventStream<RuntimeEvent>
+  public func clearEventHandler() throws(MapLibreError) -> Pending<Void>
+  public func setCacheLimit(bytes: UInt64) throws(MapLibreError) -> Pending<Void>
+  public func findRegion(name: String) async throws(MapLibreError) -> Region?
+  public func listRegions() async throws(MapLibreError) -> [Region]
+  public func readSettings() async throws(MapLibreError) -> String
+  public func regions() throws(MapLibreError) -> [Region]
+  public func getLastBatch() throws(MapLibreError) -> RegionBatch
+  public func getZoomLevels() throws(MapLibreError) -> ZoomLevels
+  public func downloadZoomLevels(levels: ZoomLevels) throws(MapLibreError)
+  public func measureRegions(ids: [Int64]) throws(MapLibreError) -> [UInt64]
+  public func request(url: String) throws(MapLibreError)
+public struct RuntimeOptions: Hashable, Sendable
+  public var cachePath: String?
+  public var registry: Registry?
+  public var maximumCacheSize: UInt64?
+  public var tags: [String]
+  public var statuses: [UInt32]
+  public var stretchX: [Float]
+  public init(cachePath: String? = nil, registry: Registry? = nil, maximumCacheSize: UInt64? = nil, tags: [String] = [], statuses: [UInt32] = [], stretchX: [Float] = [])
+public struct RequestHandler: Sendable
+  public var callback: (@Sendable (String) -> Bool)?
+  public var allowedHosts: [String]
+  public init(callback: (@Sendable (String) -> Bool)? = nil, allowedHosts: [String] = [])
+public struct PriorityPicking: Sendable
+  public var callback: @Sendable (String) -> UInt32
+  public init(callback: @escaping @Sendable (String) -> UInt32)
+public struct PrefetchOptions: Sendable
+  public var picker: PriorityPicking?
+  public var limit: UInt32?
+  public init(picker: PriorityPicking? = nil, limit: UInt32? = nil)
+public struct WatchOptions: Hashable, Sendable
+  public var wake: Signal?
+  public var interval: UInt32?
+  public init(wake: Signal? = nil, interval: UInt32? = nil)
+public struct RequestHeader: Hashable, Sendable
+  public var name: String
+  public var value: String
+  public init(name: String, value: String)
+public struct HeaderSourcing: Sendable
+  public var callback: (@Sendable (String) -> [RequestHeader])?
+  public var headers: [RequestHeader]
+  public init(callback: (@Sendable (String) -> [RequestHeader])? = nil, headers: [RequestHeader] = [])
+public struct QueryParameter: Hashable, Sendable
+  public var name: String
+  public var value: String
+  public init(name: String, value: String)
+public struct RewriteRule: Hashable, Sendable
+  public var prefix: String
+  public var parameters: [QueryParameter]
+  public init(prefix: String, parameters: [QueryParameter] = [])
+public struct UrlRewriting: Sendable
+  public var callback: (@Sendable (String) -> String?)?
+  public var rules: [RewriteRule]
+  public init(callback: (@Sendable (String) -> String?)? = nil, rules: [RewriteRule] = [])
+public final class RequestQuestion: Hashable, Sendable
+  public static func == (lhs: RequestQuestion, rhs: RequestQuestion) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public func block() throws(MapLibreError)
+public struct RequestInfo: Hashable, Sendable
+  public var url: String
+  public var levels: ZoomLevels
+  public init(url: String, levels: ZoomLevels)
+public struct RequestAsked: Hashable, Sendable
+  public var info: RequestInfo
+  public var question: RequestQuestion
+  public var source: Runtime
+  public init(info: RequestInfo, question: RequestQuestion, source: Runtime)
+public struct RuntimeEvent: Hashable, Sendable
+  public var region: Int64
+  public var message: String
+  public var levels: ZoomLevels
+  public init(region: Int64, message: String, levels: ZoomLevels)
+public final class HostWork: Hashable, Sendable
+  public static func == (lhs: HostWork, rhs: HostWork) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public convenience init(services: UInt32) throws(MapLibreError)
+  public func release() async throws(MapLibreError)
+  public func dispose() throws(MapLibreError)
+  public func service() throws(MapLibreError) -> UInt32
+  public func getServiceCount() throws(MapLibreError) -> UInt32
+extension Runtime
+  public static func reset()
+
+// Generated/Values.swift
+
+public struct LatLng: Hashable, Sendable
+  public var latitude: Double
+  public var longitude: Double
+  public init(latitude: Double, longitude: Double)
+public struct DebugOverlays: OptionSet, Hashable, Sendable
+  public let rawValue: UInt64
+  public init(rawValue: UInt64)
+  public static let tileBorders = DebugOverlays(rawValue: 1 << 0)
+  public static let collision = DebugOverlays(rawValue: 1 << 40)
+  public static let all: DebugOverlays = [.tileBorders, .collision]
+public struct Edges: Hashable, Sendable
+  public var top: Double?
+  public var bottom: Double?
+  public init(top: Double? = nil, bottom: Double? = nil)
+public struct CameraOptions: Hashable, Sendable
+  public var center: LatLng?
+  public var padding: Edges
+  public var surface: Surface?
+  public init(center: LatLng? = nil, padding: Edges = .init(), surface: Surface? = nil)
+public struct PaddingOptions: Hashable, Sendable
+  public var edges: Edges?
+  public var zooms: [Double]?
+  public init(edges: Edges? = nil, zooms: [Double]? = nil)
+public struct SourceState: Hashable, Sendable
+  public var zoom: Double?
+  public var error: MapLibreError.Kind?
+  public init(zoom: Double? = nil, error: MapLibreError.Kind? = nil)
+public enum Surface: Hashable, Sendable
+  case detached
+  case anchored(LatLng)
+public struct MapStatus: Hashable, Sendable
+  public var surface: Surface
+  public var leader: Map?
+  public init(surface: Surface, leader: Map? = nil)
+public struct NativeWindow: Hashable, Sendable
+  public var window: NativePointer
+  public var display: NativePointer?
+  public var texture: UInt32?
+  public var canvas: WebObject?
+  public init(window: NativePointer, display: NativePointer? = nil, texture: UInt32? = nil, canvas: WebObject? = nil)
+public struct ImageId: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt64
+  public init?(rawValue: UInt64)
+public struct FrameImages: Hashable, Sendable
+  public var color: ImageId
+  public var depth: ImageId?
+  public init(color: ImageId, depth: ImageId? = nil)
+public final class Frame: Hashable, Sendable
+  public static func == (lhs: Frame, rhs: Frame) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public func getImages() throws(MapLibreError) -> FrameImages
+  public func present(times: UInt32) throws(MapLibreError)
+  public func discard() throws(MapLibreError)
+public final class Map: Hashable, Sendable
+  public static func == (lhs: Map, rhs: Map) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public convenience init(surface: Surface) throws(MapLibreError)
+  public func jumpTo(options: CameraOptions = .init()) throws(MapLibreError)
+  public func pad(options: PaddingOptions = .init()) throws(MapLibreError)
+  public func setCenter(center: LatLng? = nil, zoom: Double? = nil, overlays: DebugOverlays? = nil) throws(MapLibreError)
+  public func getCenter() throws(MapLibreError) -> LatLng
+  public func getZoom() -> Double?
+  public func getDebug() -> DebugOverlays
+  public func getSourceState(id: String) throws(MapLibreError) -> SourceState?
+  public func getSurface() throws(MapLibreError) -> Surface
+  public func getCamera() throws(MapLibreError) -> CameraOptions
+  public func readCamera() async throws(MapLibreError) -> CameraOptions
+  public func getStatus() throws(MapLibreError) -> MapStatus
+  public func getLeader() throws(MapLibreError) -> Map?
+  public func follow(leader: Map? = nil) throws(MapLibreError)
+  public func setWindow(window: NativeWindow) throws(MapLibreError)
+  public func getWindow() throws(MapLibreError) -> NativeWindow
+  public func acquireFrame(images: FrameImages) throws(MapLibreError) -> Frame?
+public enum Values
+  public static func maxMaps() -> UInt32
+
+// Generated/MapLibreError+Kind.swift
+
+extension MapLibreError
+  public enum Kind: Hashable, Sendable
+    case invalidArgument
+    case invalidState
+    case wrongThread
+    case unsupported
+    case failed
+    case cancelled
+    case busy
+    case targetLost
+    case notFound
+    case alreadyExists
+    case streamOverflow
+    public var category: Category
+  public enum Category: Hashable, Sendable
+    case argument
+    case state
+    case lookup
+    case unsupported
+    case cancelled
+    case failure
