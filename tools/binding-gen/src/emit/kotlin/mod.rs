@@ -164,10 +164,10 @@ fn render(api: &Api, runtime: &[(String, String)]) -> Result<(Vec<Output>, Strin
     outputs.push(Output { path: PathBuf::from(HEADER_FILE), contents: emitter.header() });
     outputs.push(Output { path: PathBuf::from(DEF_FILE), contents: emitter.definition() });
     let mut dump = String::from(DUMP_HEADER);
-    let common = format!("commonMain/{PACKAGE_DIR}/");
+    // By components, which a Windows path separates with `\` as well as `/`.
+    let common = Path::new("commonMain").join(PACKAGE_DIR);
     let generated = outputs.iter().filter_map(|output| {
-        let path = output.path.to_string_lossy();
-        let name = path.strip_prefix(&common)?.to_owned();
+        let name = output.path.strip_prefix(&common).ok()?.to_string_lossy().into_owned();
         Some((name, output.contents.as_str()))
     });
     let files = runtime.iter().map(|(name, text)| (name.clone(), text.as_str())).chain(generated);
