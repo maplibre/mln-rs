@@ -5,6 +5,7 @@
 # fixture's headers, with the handwritten runtime. It links nothing: the
 # fixture's exports run in tools/binding-gen/fixture's tests.
 set -euo pipefail
+source tools/swift-env.sh
 repo="$PWD"
 modules="$(mktemp -d)"
 trap 'rm -rf "$modules"' EXIT

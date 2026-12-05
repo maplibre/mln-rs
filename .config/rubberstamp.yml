@@ -313,6 +313,7 @@ ci:
               - ffi/runtime/api.json
               - ffi/c/include/**
               - .config/mise/tasks/swift/**
+              - tools/swift-env.sh
           then: apply
     python:
       covers: >-

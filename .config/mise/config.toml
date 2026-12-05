@@ -23,6 +23,8 @@ lockfile_platforms = [
 # Rust comes from rust-toolchain.toml, which rustup and CI also read; mise
 # installs that toolchain through rustup.
 idiomatic_version_file_enable_tools = ["rust"]
+# The distro whose Swift toolchain Linux installs ([tools]).
+swift.platform = "ubuntu24.04"
 # Adopt upcoming mise defaults early:
 # Default in mise 2027.5.0 (removes arg/option/flag template functions in run
 # scripts).
@@ -62,8 +64,13 @@ all_compile = false
 "aqua:golangci/golangci-lint" = "2.15.0"
 # The Swift binding (bindings/swift): its compiler, SwiftPM and swift-format,
 # on Linux. On macOS, Xcode's toolchain builds it, with the SDKs that Swift's
-# Apple platforms need.
+# Apple platforms need. Swift publishes a toolchain per distro, and none for
+# Ubuntu 26.04: every Linux machine installs Ubuntu 24.04's, which the lockfile
+# records (swift.platform). Its SwiftPM and linkers load libxml2.so.2, which
+# Ubuntu from 26.04 on no longer ships, so the swift tasks load conda-forge's
+# (tools/swift-env.sh).
 "core:swift" = { version = "6.3.1", os = ["linux"] }
+"conda:libxml2" = { version = "2.13.9", os = ["linux"] }
 # The Dart binding (bindings/dart): the Dart SDK that builds, formats, lints
 # and tests it.
 dart = "3.14.2"
