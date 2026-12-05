@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use egui::{
     Align2, Color32, CornerRadius, CursorIcon, Frame, Id, LayerId, Margin, Order, Pos2, Rect, Response, RichText,
-    Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    Sense, Shadow, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 use mln_engine::geo::ScreenCoordinate;
 use mln_example_common::catalog::{ProjectionOverride, StyleEntry};
@@ -137,6 +137,7 @@ struct Palette {
     accent_text: Color32,
     signal: Color32,
     hover: Color32,
+    shadow: Color32,
 }
 
 fn c32(c: Rgba) -> Color32 {
@@ -147,6 +148,7 @@ impl Palette {
     fn new(dark: bool) -> Self {
         let p = theme::tokens().for_dark(dark);
         let hover = if dark { Color32::from_white_alpha(18) } else { Color32::from_black_alpha(14) };
+        let shadow = if dark { Color32::from_black_alpha(90) } else { Color32::from_black_alpha(28) };
         Self {
             paper: c32(p.paper),
             well: c32(p.well),
@@ -158,6 +160,7 @@ impl Palette {
             accent_text: c32(p.accent_text),
             signal: c32(p.signal),
             hover,
+            shadow,
         }
     }
 
@@ -178,7 +181,11 @@ impl Palette {
     }
 
     fn shell_frame(&self) -> Frame {
-        Frame::new().fill(self.paper).stroke(Stroke::new(1.0, self.rule)).corner_radius(CornerRadius::same(12))
+        Frame::new()
+            .fill(self.paper)
+            .stroke(Stroke::new(1.0, self.rule))
+            .corner_radius(CornerRadius::same(12))
+            .shadow(Shadow { offset: [0, 4], blur: 18, spread: 0, color: self.shadow })
     }
 }
 
@@ -197,19 +204,22 @@ impl Controls {
         egui::Area::new(Id::unique("dock_sheet"))
             .anchor(Align2::LEFT_TOP, vec2(GUTTER, GUTTER))
             .order(Order::Foreground)
+            .constrain(true)
             .show(ctx, |ui| self.dock_and_sheet(ui, shown, &palette, &mut actions));
 
         // Top-right: 1-click Projection icons + Tools + Zoom + Compass
         egui::Area::new(Id::unique("instruments"))
             .anchor(Align2::RIGHT_TOP, vec2(-GUTTER, GUTTER))
             .order(Order::Foreground)
+            .constrain(true)
             .show(ctx, |ui| self.instruments(ui, shown, &palette, &mut actions));
 
         // Tools popover (anchored just left of the top-right instrument column)
         if self.tools_open {
             egui::Area::new(Id::unique("tools_popover"))
-                .anchor(Align2::RIGHT_TOP, vec2(-(GUTTER + TOOL_BTN + 16.0), GUTTER))
+                .anchor(Align2::RIGHT_TOP, vec2(-(GUTTER + TOOL_BTN + 18.0), GUTTER))
                 .order(Order::Tooltip)
+                .constrain(true)
                 .show(ctx, |ui| self.tools_popover(ui, shown, &palette, &mut actions));
         }
 
@@ -217,6 +227,7 @@ impl Controls {
         egui::Area::new(Id::unique("telemetry_strip"))
             .anchor(Align2::LEFT_BOTTOM, vec2(GUTTER, -GUTTER))
             .order(Order::Foreground)
+            .constrain(true)
             .show(ctx, |ui| self.telemetry_strip(ui, shown, &palette, &mut actions));
 
         // Bottom-right: Collapsible Attribution pill
@@ -224,6 +235,7 @@ impl Controls {
             egui::Area::new(Id::unique("attribution"))
                 .anchor(Align2::RIGHT_BOTTOM, vec2(-GUTTER, -GUTTER))
                 .order(Order::Foreground)
+                .constrain(true)
                 .show(ctx, |ui| self.attribution_pill(ui, shown, &palette));
         }
 
@@ -258,53 +270,51 @@ impl Controls {
             "Custom style"
         };
 
-        let max_height = (ui.ctx().content_rect().height() - GUTTER * 2.0 - 52.0).max(220.0);
+        let scroll_max = (ui.ctx().content_rect().height() - GUTTER * 2.0 - 156.0).max(200.0);
 
         palette.shell_frame().inner_margin(Margin::same(0)).show(ui, |ui| {
             ui.set_width(SHEET_WIDTH);
 
             // Compact Dock row
-            Frame::new().inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+            let mut stop_clicked = false;
+            let header = Frame::new().inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+                ui.set_width(SHEET_WIDTH - 24.0);
                 ui.horizontal(|ui| {
-                    let toggle_resp = ui
-                        .scope(|ui| {
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 1.0;
-                                ui.label(RichText::new(active_title).size(13.5).strong().color(palette.ink));
-                                ui.label(RichText::new(style_subtitle).size(11.0).color(palette.ink_muted));
-                            });
-                        })
-                        .response
-                        .interact(Sense::click())
-                        .on_hover_cursor(CursorIcon::PointingHand);
-                    if toggle_resp.clicked() {
-                        self.sheet_open = !self.sheet_open;
-                    }
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.label(RichText::new(active_title).size(13.5).strong().color(palette.ink));
+                        ui.label(RichText::new(style_subtitle).size(11.0).color(palette.ink_muted));
+                    });
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        let chevron = if self.sheet_open { "^" } else { "v" };
-                        if icon_chip(ui, chevron, palette, false).clicked() {
+                        if chevron_chip(ui, self.sheet_open, palette).clicked() {
                             self.sheet_open = !self.sheet_open;
                         }
                         if active.is_some()
                             && icon_chip(ui, "×", palette, false).on_hover_text("Stop showcase").clicked()
                         {
+                            stop_clicked = true;
                             actions.push(Action::SelectProbe(None));
                             self.browsing_list = false;
                         }
                     });
                 });
             });
+            let header_resp = header.response.interact(Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+            if header_resp.clicked() && !stop_clicked {
+                self.sheet_open = !self.sheet_open;
+            }
 
             if !self.sheet_open {
                 return;
             }
 
-            hairline(ui, palette.rule);
+            hairline_width(ui, SHEET_WIDTH, palette.rule);
 
             // 2-tab bar: Showcases | Styles
             Frame::new().inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+                ui.set_width(SHEET_WIDTH - 24.0);
                 if let Some(next) = segmented_bar(
                     ui,
                     &[("showcases", "Showcases"), ("styles", "Styles")],
@@ -318,58 +328,75 @@ impl Controls {
                 }
             });
 
-            // Scrollable sheet content with generous padding
-            egui::ScrollArea::vertical().max_height(max_height - 96.0).auto_shrink([false, true]).show(ui, |ui| {
-                Frame::new().inner_margin(Margin::symmetric(12, 6)).show(ui, |ui| match self.tab {
-                    SheetTab::Showcases => {
-                        if let Some(probe) = active
-                            && !self.browsing_list
-                        {
-                            self.showcase_detail(ui, probe, shown.camera, palette, actions);
-                        } else {
-                            self.showcase_list(ui, shown, palette, actions);
+            // Scrollable sheet content with generous padding.
+            // `min_scrolled_height` prevents `ScrollArea` from stalling at egui's
+            // default 64 px minimum when the unified Dock/Sheet `Area` grows
+            // from its collapsed height on the first expanded frame.
+            egui::ScrollArea::vertical()
+                .id_salt("sheet-scroll")
+                .max_height(scroll_max)
+                .min_scrolled_height(scroll_max)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    Frame::new().inner_margin(Margin::symmetric(12, 6)).show(ui, |ui| {
+                        ui.set_width(SHEET_WIDTH - 24.0);
+                        match self.tab {
+                            SheetTab::Showcases => {
+                                if let Some(probe) = active
+                                    && !self.browsing_list
+                                {
+                                    self.showcase_detail(ui, probe, shown.camera, palette, actions);
+                                } else {
+                                    self.showcase_list(ui, shown, palette, actions);
+                                }
+                            }
+                            SheetTab::Styles => {
+                                Self::style_list(ui, shown, palette, actions);
+                            }
                         }
-                    }
-                    SheetTab::Styles => {
-                        Self::style_list(ui, shown, palette, actions);
-                    }
+                    });
                 });
-            });
         });
     }
 
     fn showcase_list(&mut self, ui: &mut Ui, shown: &Shown<'_>, palette: &Palette, actions: &mut Vec<Action>) {
         let active_id = shown.lab.active.as_ref().map(|a| a.id.as_str());
         ui.spacing_mut().item_spacing.y = 4.0;
+        let inner_width = ui.available_width();
         for item in &shown.lab.showcases {
             let is_running = active_id == Some(item.id.as_str());
-            let fill = if is_running { palette.accent.gamma_multiply(0.14) } else { Color32::TRANSPARENT };
-            let stroke = if is_running { Stroke::new(1.0, palette.accent) } else { Stroke::NONE };
-
-            let resp = Frame::new()
-                .fill(fill)
-                .stroke(stroke)
+            let mut prepared = Frame::new()
+                .fill(if is_running { palette.accent.gamma_multiply(0.14) } else { Color32::TRANSPARENT })
+                .stroke(if is_running { Stroke::new(1.0, palette.accent) } else { Stroke::NONE })
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(Margin::symmetric(10, 8))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(RichText::new(&item.title).size(13.0).strong().color(if is_running {
+                .begin(ui);
+            {
+                let ui = &mut prepared.content_ui;
+                ui.set_width((inner_width - 20.0).max(80.0));
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add(
+                        egui::Label::new(RichText::new(&item.title).size(13.0).strong().color(if is_running {
                             palette.accent
                         } else {
                             palette.ink
-                        }));
-                        ui.label(RichText::new(&item.description).size(11.5).color(palette.ink_muted));
-                    });
-                })
-                .response
-                .interact(Sense::click())
-                .on_hover_cursor(CursorIcon::PointingHand);
-
-            if resp.hovered() && !is_running {
-                ui.painter().rect_filled(resp.rect, CornerRadius::same(8), palette.hover);
+                        }))
+                        .wrap(),
+                    );
+                    ui.add(
+                        egui::Label::new(RichText::new(&item.description).size(11.5).color(palette.ink_muted)).wrap(),
+                    );
+                });
             }
+            let rect = prepared.allocate_space(ui).rect;
+            let resp = ui
+                .interact(rect, ui.scope_id().with(&item.id), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if resp.hovered() && !is_running {
+                prepared.frame.fill = palette.hover;
+            }
+            prepared.paint(ui);
             if resp.clicked() {
                 self.browsing_list = false;
                 actions.push(Action::SelectProbe(Some(item.id.clone())));
@@ -468,8 +495,9 @@ impl Controls {
                 });
                 ui.add_space(2.0);
                 let mut v = current;
+                ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(80.0);
                 let slider = egui::Slider::new(&mut v, *min..=*max).step_by(*step).show_value(false);
-                if ui.add_sized([ui.available_width(), 20.0], slider).changed() {
+                if ui.add(slider).changed() {
                     actions.push(Action::SetProbeControl { id: control.id.clone(), value: ControlValue::Number(v) });
                 }
             }
@@ -490,37 +518,39 @@ impl Controls {
             ControlKind::Swatches { value, presets } => {
                 ui.label(RichText::new(&control.label).size(12.0).color(palette.ink_muted));
                 ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                    for hex in presets {
-                        let fill = Color32::from_hex(hex).unwrap_or(palette.accent);
-                        let selected = hex.eq_ignore_ascii_case(value);
-                        let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
-                        let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-                        let p = ui.painter();
-                        p.rect_filled(rect, CornerRadius::same(6), fill);
-                        if selected {
-                            p.rect_stroke(
-                                rect.expand(2.0),
-                                CornerRadius::same(8),
-                                Stroke::new(2.0, palette.accent),
-                                StrokeKind::Outside,
-                            );
-                        } else {
-                            p.rect_stroke(
-                                rect,
-                                CornerRadius::same(6),
-                                Stroke::new(1.0, Color32::from_black_alpha(45)),
-                                StrokeKind::Inside,
-                            );
+                Frame::new().inner_margin(Margin::symmetric(4, 3)).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                        for hex in presets {
+                            let fill = Color32::from_hex(hex).unwrap_or(palette.accent);
+                            let selected = hex.eq_ignore_ascii_case(value);
+                            let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                            let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+                            let p = ui.painter();
+                            p.rect_filled(rect, CornerRadius::same(6), fill);
+                            if selected {
+                                p.rect_stroke(
+                                    rect.expand(2.0),
+                                    CornerRadius::same(8),
+                                    Stroke::new(2.0, palette.accent),
+                                    StrokeKind::Outside,
+                                );
+                            } else {
+                                p.rect_stroke(
+                                    rect,
+                                    CornerRadius::same(6),
+                                    Stroke::new(1.0, Color32::from_black_alpha(45)),
+                                    StrokeKind::Inside,
+                                );
+                            }
+                            if resp.clicked() {
+                                actions.push(Action::SetProbeControl {
+                                    id: control.id.clone(),
+                                    value: ControlValue::String(hex.clone()),
+                                });
+                            }
                         }
-                        if resp.clicked() {
-                            actions.push(Action::SetProbeControl {
-                                id: control.id.clone(),
-                                value: ControlValue::String(hex.clone()),
-                            });
-                        }
-                    }
+                    });
                 });
             }
             ControlKind::Search { value, placeholder } => {
@@ -705,10 +735,12 @@ impl Controls {
     }
 
     fn instruments(&mut self, ui: &mut Ui, shown: &Shown<'_>, palette: &Palette, actions: &mut Vec<Action>) {
+        ui.set_width(TOOL_BTN + 8.0);
         ui.spacing_mut().item_spacing.y = 8.0;
 
         // 1-click Projection icons (Flat / Globe / Auto)
         palette.shell_frame().inner_margin(Margin::same(4)).show(ui, |ui| {
+            ui.set_width(TOOL_BTN);
             ui.spacing_mut().item_spacing.y = 2.0;
             for (override_kind, tip, icon) in [
                 (ProjectionOverride::Flat, "Flat map", ProjIcon::Flat),
@@ -732,6 +764,7 @@ impl Controls {
             || shown.network != Network::Online
             || shown.cache_disabled;
         palette.shell_frame().inner_margin(Margin::same(4)).show(ui, |ui| {
+            ui.set_width(TOOL_BTN);
             let (rect, resp) = ui.allocate_exact_size(vec2(TOOL_BTN, TOOL_BTN), Sense::click());
             let resp = resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Tools");
             let fill = if self.tools_open {
@@ -761,15 +794,16 @@ impl Controls {
 
         // Zoom +/- and Compass
         palette.shell_frame().inner_margin(Margin::same(4)).show(ui, |ui| {
+            ui.set_width(TOOL_BTN);
             ui.spacing_mut().item_spacing.y = 2.0;
             if square_text_button(ui, "+", palette).on_hover_text("Zoom in").clicked() {
                 actions.push(Action::ZoomIn);
             }
-            hairline(ui, palette.rule);
+            hairline_width(ui, TOOL_BTN, palette.rule);
             if square_text_button(ui, "−", palette).on_hover_text("Zoom out").clicked() {
                 actions.push(Action::ZoomOut);
             }
-            hairline(ui, palette.rule);
+            hairline_width(ui, TOOL_BTN, palette.rule);
             if compass_button(ui, shown.camera.bearing, palette).on_hover_text("Reset north").clicked() {
                 actions.push(Action::ResetNorth);
             }
@@ -964,9 +998,26 @@ fn paint_box_zoom(ctx: &egui::Context, [a, b]: [ScreenCoordinate; 2], palette: &
 }
 
 fn hairline(ui: &mut Ui, color: Color32) {
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
+    hairline_width(ui, ui.available_width(), color);
+}
+
+fn hairline_width(ui: &mut Ui, width: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width.max(1.0), 1.0), Sense::hover());
     ui.painter().line_segment([rect.left_center(), rect.right_center()], Stroke::new(1.0, color));
+}
+
+fn chevron_chip(ui: &mut Ui, up: bool, palette: &Palette) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(6), palette.hover);
+    }
+    let c = rect.center();
+    let dy = if up { -2.2 } else { 2.2 };
+    let stroke = Stroke::new(1.6, palette.ink_muted);
+    ui.painter().line_segment([pos2(c.x - 4.5, c.y - dy), pos2(c.x, c.y + dy)], stroke);
+    ui.painter().line_segment([pos2(c.x, c.y + dy), pos2(c.x + 4.5, c.y - dy)], stroke);
+    resp
 }
 
 fn icon_chip(ui: &mut Ui, label: &str, palette: &Palette, active: bool) -> Response {
@@ -1096,12 +1147,36 @@ fn projection_button(ui: &mut Ui, icon: ProjIcon, selected: bool, palette: &Pale
         ProjIcon::Globe => {
             p.circle_stroke(c, 7.5, stroke);
             p.line_segment([pos2(c.x - 7.5, c.y), pos2(c.x + 7.5, c.y)], stroke);
-            p.line_segment([pos2(c.x, c.y - 7.5), pos2(c.x, c.y + 7.5)], stroke);
+            // Curved meridian ellipse so it reads clearly as a globe.
+            let meridian_l: Vec<Pos2> = (0..=10)
+                .map(|i| {
+                    let t = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * (i as f32 / 10.0);
+                    pos2(c.x - 3.6 * t.cos(), c.y + 7.5 * t.sin())
+                })
+                .collect();
+            let meridian_r: Vec<Pos2> = (0..=10)
+                .map(|i| {
+                    let t = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * (i as f32 / 10.0);
+                    pos2(c.x + 3.6 * t.cos(), c.y + 7.5 * t.sin())
+                })
+                .collect();
+            p.add(Shape::line(meridian_l, Stroke::new(1.2, fg)));
+            p.add(Shape::line(meridian_r, Stroke::new(1.2, fg)));
         }
         ProjIcon::Auto => {
-            p.circle_stroke(c, 5.5, stroke);
-            p.circle_filled(pos2(c.x + 6.0, c.y - 5.0), 2.0, fg);
-            p.line_segment([pos2(c.x - 8.0, c.y + 5.0), pos2(c.x + 8.0, c.y - 5.0)], stroke);
+            // Orbiting planet: small center globe + tilted elliptical ring + satellite dot.
+            p.circle_stroke(c, 3.6, stroke);
+            let ring: Vec<Pos2> = (0..=20)
+                .map(|i| {
+                    let a = std::f32::consts::TAU * (i as f32 / 20.0);
+                    let rx = 8.4 * a.cos();
+                    let ry = 3.4 * a.sin();
+                    let tilt = -0.52_f32;
+                    pos2(c.x + rx * tilt.cos() - ry * tilt.sin(), c.y + rx * tilt.sin() + ry * tilt.cos())
+                })
+                .collect();
+            p.add(Shape::line(ring, Stroke::new(1.25, fg)));
+            p.circle_filled(pos2(c.x + 6.4, c.y - 4.2), 1.8, fg);
         }
     }
     resp
@@ -1159,4 +1234,120 @@ fn strip_html_links(entries: &[String]) -> String {
 /// egui's background.
 pub(crate) fn over_controls(ctx: &egui::Context, x: f32, y: f32) -> bool {
     ctx.layer_id_at(pos2(x, y)).is_some_and(|layer| layer.order != Order::Background)
+}
+
+#[cfg(test)]
+mod tests {
+    use mln_example_common::catalog::styles;
+    use mln_example_common::lab::{HostCapabilities, Lab};
+
+    use super::*;
+
+    fn run_frames(ctx: &egui::Context, controls: &mut Controls, shown: &Shown<'_>, count: usize) {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+            ..Default::default()
+        };
+        for _ in 0..count {
+            let mut output = ctx.run_ui(input.clone(), |ui| {
+                let _ = controls.show(ui.ctx(), shown);
+            });
+            output.textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn dock_sheet_expands_and_instruments_stay_compact_at_right_edge() {
+        let styles = styles();
+        let lab = Lab::new(HostCapabilities::default()).snapshot();
+        let attributions = vec!["<a href=\"https://openfreemap.org\">OpenFreeMap</a>".to_owned()];
+        let shown = Shown {
+            styles: &styles,
+            style: &styles[0],
+            dark: false,
+            style_name: "Liberty",
+            projection: ProjectionOverride::Style,
+            camera: LiveCamera::default(),
+            attributions: &attributions,
+            backend: Kind::ALL[0],
+            network: Network::Online,
+            cache_disabled: false,
+            adapter: "Test GPU",
+            frame_report: "120 fps",
+            box_zoom: None,
+            lab: &lab,
+        };
+
+        let ctx = egui::Context::default();
+        let mut controls = Controls::default();
+
+        // Start collapsed (as on launch), then expand Showcases and open Tools.
+        run_frames(&ctx, &mut controls, &shown, 3);
+        let collapsed = ctx.memory(|m| m.area_rect(Id::unique("dock_sheet"))).expect("dock_sheet rect");
+        assert!(collapsed.height() < 80.0, "collapsed dock should be compact, got {collapsed:?}");
+        assert!(collapsed.width() <= SHEET_WIDTH + 8.0, "dock width overflow: {collapsed:?}");
+
+        controls.sheet_open = true;
+        controls.tools_open = true;
+        run_frames(&ctx, &mut controls, &shown, 3);
+
+        let expanded = ctx.memory(|m| m.area_rect(Id::unique("dock_sheet"))).expect("expanded dock_sheet rect");
+        assert!(
+            expanded.height() > 450.0,
+            "expanded showcase sheet should show multiple showcases, not stall at egui's 64px minimum: {expanded:?}"
+        );
+        assert!(expanded.width() <= SHEET_WIDTH + 8.0, "expanded sheet width overflow: {expanded:?}");
+
+        let instruments = ctx.memory(|m| m.area_rect(Id::unique("instruments"))).expect("instruments rect");
+        assert!(
+            instruments.width() <= TOOL_BTN + 16.0,
+            "instruments column must stay compact, not stretch across the screen: {instruments:?}"
+        );
+        assert!(
+            instruments.right() >= 1280.0 - GUTTER - 2.0,
+            "instruments column should stay anchored to the right edge: {instruments:?}"
+        );
+
+        let tools = ctx.memory(|m| m.area_rect(Id::unique("tools_popover"))).expect("tools_popover rect");
+        assert!(tools.width() <= 300.0, "tools popover width overflow: {tools:?}");
+        assert!(tools.right() <= instruments.left(), "tools popover should sit left of instruments");
+
+        // Switch to Styles tab and verify it also stays tall and bounded.
+        controls.tab = SheetTab::Styles;
+        run_frames(&ctx, &mut controls, &shown, 3);
+        let styles_sheet = ctx.memory(|m| m.area_rect(Id::unique("dock_sheet"))).expect("styles dock_sheet rect");
+        assert!(styles_sheet.height() > 350.0, "styles tab should show catalog styles: {styles_sheet:?}");
+        assert!(styles_sheet.width() <= SHEET_WIDTH + 8.0, "styles tab width overflow: {styles_sheet:?}");
+
+        // Collapse again and verify the dock shrinks back cleanly.
+        controls.sheet_open = false;
+        run_frames(&ctx, &mut controls, &shown, 3);
+        let recollapsed = ctx.memory(|m| m.area_rect(Id::unique("dock_sheet"))).expect("recollapsed dock_sheet rect");
+        assert!(recollapsed.height() < 80.0, "recollapsed dock should shrink back: {recollapsed:?}");
+
+        // Verify a short active showcase shrinks to its content rather than leaving blank scroll area.
+        let mut short_lab = lab.clone();
+        short_lab.active = Some(ActiveProbeSnapshot {
+            id: "short".to_owned(),
+            title: "Short".to_owned(),
+            description: "Just one switch.".to_owned(),
+            icon: "sparkles".to_owned(),
+            owns_style: false,
+            needs_tap: false,
+            controls: vec![Control {
+                id: "s".to_owned(),
+                label: "Toggle".to_owned(),
+                kind: ControlKind::Switch { value: true },
+            }],
+        });
+        let short_shown = Shown { lab: &short_lab, ..shown };
+        controls.tab = SheetTab::Showcases;
+        controls.sheet_open = true;
+        run_frames(&ctx, &mut controls, &short_shown, 3);
+        let short_sheet = ctx.memory(|m| m.area_rect(Id::unique("dock_sheet"))).expect("short dock_sheet rect");
+        assert!(
+            short_sheet.height() < 350.0,
+            "short showcase should shrink to fit its controls, not stay forced to scroll_max: {short_sheet:?}"
+        );
+    }
 }
