@@ -873,7 +873,7 @@ mod tests {
             ),
             (
                 ItemKind::Flags,
-                quote!(bits(TILE_BORDERS = 0, COLLISION = 33)),
+                quote!(bits(TILE_BORDERS = 0, COLLISION = 33, D3D12_STATS = 34)),
                 parse_quote! { /// Overlays.
                 pub struct DebugOverlays(u64); },
             ),
@@ -910,6 +910,7 @@ mod tests {
         assert_eq!(c("debug_overlays").name, "mln_debug_overlay_flags");
         let bits = &c("debug_overlays").bits.as_ref().unwrap().0;
         assert_eq!(bits[1], ("collision".to_owned(), "MLN_DEBUG_OVERLAY_FLAG_COLLISION".to_owned()));
+        assert_eq!(bits[2], ("d3d12_stats".to_owned(), "MLN_DEBUG_OVERLAY_FLAG_D3D12_STATS".to_owned()));
         assert_eq!(c("platform").kind.as_deref(), Some("mln_open_gl_platform"));
         assert_eq!(c("platform").data, None);
         let results: Vec<_> = api.functions.iter().map(|function| function.c_result.as_deref()).collect();

@@ -156,7 +156,9 @@ pub(super) fn flags(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &m
         if !rust.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
             errors.at(&bit.name, "a bit is a constant of its flags type, whose name is in upper snake case");
         }
-        let name = snake(&rust);
+        // Written in upper snake case, which camel case's word breaks would
+        // split again at a digit, as in `D3D12`.
+        let name = rust.to_ascii_lowercase();
         if bit.bit >= repr.bits() {
             errors.push(syn::Error::new(bit.span, format!("a bit of a `u{0}` is less than {0}", repr.bits())));
         }
@@ -174,7 +176,7 @@ pub(super) fn flags(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &m
     }
     let mut constants: Vec<FlagConstant> = Vec::new();
     for constant in &args.constants {
-        let name = snake(&constant.name.to_string());
+        let name = constant.name.to_string().to_ascii_lowercase();
         if constant.name == "NONE" {
             errors.at(&constant.name, "`NONE`, the empty set, is every flags type's own");
         } else if constants.iter().any(|known| known.name == name) || bits.iter().any(|bit| bit.name == name) {
@@ -183,7 +185,15 @@ pub(super) fn flags(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &m
         if constant.values.is_empty() {
             errors.at(&constant.name, "a constant names at least one value");
         }
-        let values: Vec<String> = constant.values.iter().map(|value| snake(&value.to_string())).collect();
+        // An enum's values are in camel case, and bits in upper snake case.
+        let values: Vec<String> = constant
+            .values
+            .iter()
+            .map(|value| {
+                let value = value.to_string();
+                if args.of.is_some() { snake(&value) } else { value.to_ascii_lowercase() }
+            })
+            .collect();
         if args.of.is_none() {
             for (value, ident) in values.iter().zip(&constant.values) {
                 if !bits.iter().any(|bit| bit.name == *value) {
