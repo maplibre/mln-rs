@@ -15,20 +15,22 @@ correctness, not another renderer's code.
 - `crates/`: the published Rust libraries (`core/`, including the thread-safe
   runtime, `backends/`, `plugin-sdk/`, `plugins/`).
 - `ffi/`: the C API (`c/`), C plugin adapter (`plugin-c/`), the internal FFI
-  runtime (`runtime/`, unpublished), and browser font-shaper module
+  runtime and its binding surface (`runtime/`, unpublished), the binding model
+  and its attribute macros (`model/`, `macros/`), and browser font-shaper module
   (`web-shaper/`).
+- `bindings/`: the language bindings that tools/binding-gen generates over the
+  binding surface, with their handwritten runtimes.
 - `examples/`: apps that run mln-rs.
 - `tools/`: tools for developing mln-rs.
 
 ## The C API
 
 `ffi/c` holds the MapLibre Native C API's headers and implements them.
-maplibre-native-ffi builds that crate and generates its language bindings from
-the headers. tools/binding-gen generates most of the headers and their exports
-from the binding surface, ffi/runtime/src/api, so change the API there and run
-`mise run generate:bindings`; the native-only plugin headers and C's own
-primitives stay handwritten. Read `ffi/c/README.md` before you design, change or
-review the C API.
+tools/binding-gen generates most of the headers and their exports, and the
+language bindings in `bindings/`, from the binding surface, ffi/runtime/src/api,
+so change the API there and run `mise run generate:bindings`; the native-only
+plugin headers and C's own primitives stay handwritten. Read `ffi/c/README.md`
+before you design, change or review the C API.
 
 ## Library invariants
 
