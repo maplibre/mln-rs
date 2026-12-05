@@ -55,7 +55,7 @@ static void an_attached_session_holds_its_map(void) {
   // is still attaching after submission, and wakes the host for its driver
   // work before any service.
   const bool caller =
-    fixture.driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD;
+    fixture.driver == MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD;
   if (caller) {
     TEST_ASSERT_TRUE(fixture.observed_attaching);
     TEST_ASSERT_TRUE(fixture.observed_driver_ready);
@@ -418,7 +418,7 @@ static void abandon_completes_pending_work_and_invalidates_accessors(void) {
   TEST_ASSERT_EQUAL_UINT32(1, abandoned.quarantined_resource_count);
 #endif
   TEST_ASSERT_TRUE(mln_test_completion_poll(&pending));
-  if (fixture.driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD) {
+  if (fixture.driver == MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD) {
     MLN_TEST_STATUS(
       MLN_STATUS_TARGET_LOST, mln_test_completion_status(&pending)
     );
@@ -696,7 +696,7 @@ static void a_demand_made_while_attaching_renders_after_the_attach(void) {
   MLN_TEST_OK(
     mln_test_render_fixture_start_attach(map, &options, &completion, &fixture)
   );
-  if (fixture.driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD) {
+  if (fixture.driver == MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD) {
     TEST_ASSERT_EQUAL_UINT32(
       MLN_RENDER_SESSION_STATE_ATTACHING, read_snapshot(fixture.session).state
     );
@@ -752,7 +752,7 @@ static void a_session_disposed_while_attaching_frees_the_map(void) {
 
   TEST_ASSERT_TRUE(mln_test_completion_wait(&attach, -1));
   const mln_status attach_status = mln_test_completion_status(&attach);
-  if (fixture.driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD) {
+  if (fixture.driver == MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD) {
     MLN_TEST_STATUS(MLN_STATUS_TARGET_LOST, attach_status);
   } else {
     TEST_ASSERT_TRUE(
@@ -1216,7 +1216,7 @@ static void wakes_may_call_back_into_the_session(void) {
     "a frame result drained inside the frame wake"
   ));
   disarm_reentrant_host();
-  if (fixture.driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD) {
+  if (fixture.driver == MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD) {
     TEST_ASSERT_NOT_EQUAL_UINT(0, atomic_load(&reentrant.inline_services));
   }
 
@@ -1259,7 +1259,7 @@ static void attach_caller_driven_with_warnings(
   MLN_TEST_OK(mln_log_set_callback(&handler, NULL));
   mln_test_render_prepare_map(map);
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed_ring(
-    map, fixture, 2, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD
+    map, fixture, 2, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD
   ));
   mln_test_render_demand_forced(fixture, 1);
   mln_render_frame_batch_release(mln_test_render_wait_for_results(fixture));

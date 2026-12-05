@@ -60,9 +60,9 @@ typedef enum mln_render_backend : uint32_t {
 /** The thread that runs a render session's graphics work. */
 typedef enum mln_render_driver_kind : uint32_t {
   /** A library thread. */
-  MLN_RENDER_DRIVER_CORE_WORKER = 1U,
+  MLN_RENDER_DRIVER_KIND_CORE_WORKER = 1U,
   /** Your thread, when it calls mln_render_session_service_driver_work(). */
-  MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD = 2U,
+  MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD = 2U,
 } mln_render_driver_kind;
 
 /** Something that a render session can do. */
@@ -219,20 +219,21 @@ typedef struct mln_render_session_attach_options {
    * The thread that runs the session's graphics work, which depends on the
    * target:
    *
-   * - MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD for a borrowed ring of WebGPU
-   *   textures.
-   * - MLN_RENDER_DRIVER_CORE_WORKER for an offscreen target, a window, a
+   * - MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD for a borrowed ring of
+   * WebGPU textures.
+   * - MLN_RENDER_DRIVER_KIND_CORE_WORKER for an offscreen target, a window, a
    *   DirectComposition visual, or an exported ring.
-   * - MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD for a XAML `SwapChainPanel`,
-   *   on the panel's UI thread.
+   * - MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD for a XAML
+   * `SwapChainPanel`, on the panel's UI thread.
    * - Either one for a web canvas or a borrowed ring of WebGL2 textures. In a
    *   browser both run on the thread that loaded the library:
-   *   MLN_RENDER_DRIVER_CORE_WORKER in the library's own tasks, and
-   *   MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD when you service the session.
+   *   MLN_RENDER_DRIVER_KIND_CORE_WORKER in the library's own tasks, and
+   *   MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD when you service the
+   * session.
    * - Either one for a Metal layer, a Vulkan surface, an OpenGL surface, or a
    *   borrowed ring of Metal, Vulkan, D3D12, or OpenGL textures. A build may
-   *   drive these on MLN_RENDER_DRIVER_CORE_WORKER only, and fails an attach
-   *   with MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD then.
+   *   drive these on MLN_RENDER_DRIVER_KIND_CORE_WORKER only, and fails an
+   * attach with MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD then.
    *
    * An attach with another driver fails with MLN_STATUS_UNSUPPORTED.
    */
@@ -256,11 +257,12 @@ typedef struct mln_render_session_attach_options {
    */
   mln_wake redraw_wake;
   /**
-   * Called when a session driven by MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD
-   * has work for mln_render_session_service_driver_work(). It isn't called
-   * again until a service runs. It's never called on your graphics thread
-   * during a service: the service runs the work that comes while it runs, so
-   * you can call mln_render_session_service_driver_work() from the wake.
+   * Called when a session driven by
+   * MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD has work for
+   * mln_render_session_service_driver_work(). It isn't called again until a
+   * service runs. It's never called on your graphics thread during a service:
+   * the service runs the work that comes while it runs, so you can call
+   * mln_render_session_service_driver_work() from the wake.
    */
   mln_wake driver_work_wake;
   /**
@@ -941,7 +943,7 @@ typedef enum mln_d3d12_composition_kind : uint32_t {
  * alpha, and sets it as the visual's content or the panel's swap chain. Commit
  * your DirectComposition device once the attach completes. A panel takes its
  * swap chain only on its UI thread: attach it there with
- * MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, and service the session there.
+ * MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, and service the session there.
  * Scale the visual or the panel to show the swap chain at the display's scale.
  * The session references `object` until a replacement or release of the target
  * completes, or the session ends.
@@ -1003,9 +1005,9 @@ typedef struct mln_dma_buf_format {
  *   mln_acquired_frame_get_opaque_fd().
  *
  * mln_gpu_device_capabilities.export_kinds reports the kinds that a device
- * exports. Attach with MLN_RENDER_DRIVER_CORE_WORKER. Without a device, the
- * session renders on the first of the platform's backends whose device exports
- * one of `export_kinds`.
+ * exports. Attach with MLN_RENDER_DRIVER_KIND_CORE_WORKER. Without a device,
+ * the session renders on the first of the platform's backends whose device
+ * exports one of `export_kinds`.
  *
  * Each frame hands over with MLN_GPU_SYNC_KIND_CPU_COMPLETE or with the sync
  * kind that crosses APIs on its platform: MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT

@@ -2927,9 +2927,9 @@ pub const MLN_RENDER_BACKEND_D3D12: mln_render_backend = 5;
 /// A render backend.
 pub type mln_render_backend = u32;
 /// A library thread.
-pub const MLN_RENDER_DRIVER_CORE_WORKER: mln_render_driver_kind = 1;
+pub const MLN_RENDER_DRIVER_KIND_CORE_WORKER: mln_render_driver_kind = 1;
 /// Your thread, when it calls mln_render_session_service_driver_work().
-pub const MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD: mln_render_driver_kind = 2;
+pub const MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD: mln_render_driver_kind = 2;
 /// The thread that runs a render session's graphics work.
 pub type mln_render_driver_kind = u32;
 /// mln_render_session_acquire_frame() can take the frames it renders.
@@ -3050,20 +3050,20 @@ pub struct mln_render_session_attach_options {
     /** The thread that runs the session's graphics work, which depends on the
  target:
 
- - MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD for a borrowed ring of WebGPU
+ - MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD for a borrowed ring of WebGPU
    textures.
- - MLN_RENDER_DRIVER_CORE_WORKER for an offscreen target, a window, a
+ - MLN_RENDER_DRIVER_KIND_CORE_WORKER for an offscreen target, a window, a
    DirectComposition visual, or an exported ring.
- - MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD for a XAML `SwapChainPanel`,
+ - MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD for a XAML `SwapChainPanel`,
    on the panel's UI thread.
  - Either one for a web canvas or a borrowed ring of WebGL2 textures. In a
    browser both run on the thread that loaded the library:
-   MLN_RENDER_DRIVER_CORE_WORKER in the library's own tasks, and
-   MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD when you service the session.
+   MLN_RENDER_DRIVER_KIND_CORE_WORKER in the library's own tasks, and
+   MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD when you service the session.
  - Either one for a Metal layer, a Vulkan surface, an OpenGL surface, or a
    borrowed ring of Metal, Vulkan, D3D12, or OpenGL textures. A build may
-   drive these on MLN_RENDER_DRIVER_CORE_WORKER only, and fails an attach
-   with MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD then.
+   drive these on MLN_RENDER_DRIVER_KIND_CORE_WORKER only, and fails an attach
+   with MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD then.
 
  An attach with another driver fails with MLN_STATUS_UNSUPPORTED.*/
     pub driver: mln_render_driver_kind,
@@ -3079,7 +3079,7 @@ pub struct mln_render_session_attach_options {
  next display refresh. It isn't called again until you demand a frame, or
  while the session has no target.*/
     pub redraw_wake: mln_wake,
-    /** Called when a session driven by MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD
+    /** Called when a session driven by MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD
  has work for mln_render_session_service_driver_work(). It isn't called
  again until a service runs. It's never called on your graphics thread
  during a service: the service runs the work that comes while it runs, so
@@ -3692,7 +3692,7 @@ pub type mln_d3d12_composition_kind = u32;
  alpha, and sets it as the visual's content or the panel's swap chain. Commit
  your DirectComposition device once the attach completes. A panel takes its
  swap chain only on its UI thread: attach it there with
- MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, and service the session there.
+ MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, and service the session there.
  Scale the visual or the panel to show the swap chain at the display's scale.
  The session references `object` until a replacement or release of the target
  completes, or the session ends.*/
@@ -3754,15 +3754,15 @@ pub struct mln_dma_buf_format {
    mln_acquired_frame_get_opaque_fd().
 
  mln_gpu_device_capabilities.export_kinds reports the kinds that a device
- exports. Attach with MLN_RENDER_DRIVER_CORE_WORKER. Without a device, the
+ exports. Attach with MLN_RENDER_DRIVER_KIND_CORE_WORKER. Without a device, the
  session renders on the first of the platform's backends whose device exports
  one of `export_kinds`.
 
- Each frame hands over with MLN_GPU_SYNC_KIND_CPU_COMPLETE or with the sync kind
- that crosses APIs on its platform: MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT for an
- IOSurface, MLN_GPU_SYNC_KIND_D3D12_FENCE for a DXGI shared texture, and
- MLN_GPU_SYNC_KIND_SYNC_FD for the others, where the device has them. For a reader
- that waits on neither, such as a Wayland compositor without explicit
+ Each frame hands over with MLN_GPU_SYNC_KIND_CPU_COMPLETE or with the sync
+ kind that crosses APIs on its platform: MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT
+ for an IOSurface, MLN_GPU_SYNC_KIND_D3D12_FENCE for a DXGI shared texture,
+ and MLN_GPU_SYNC_KIND_SYNC_FD for the others, where the device has them. For
+ a reader that waits on neither, such as a Wayland compositor without explicit
  synchronization or Flutter's `copyPixelBuffer`, leave them out of
  mln_render_session_attach_options.producer_sync_kinds, so that each frame
  finishes before you acquire it, and release each frame only once the
@@ -3929,8 +3929,8 @@ pub struct mln_vulkan_device_descriptor {
     /** The names of the device extensions that you enabled on `context.device`,
  such as "VK_KHR_external_semaphore_fd". Vulkan offers no way to ask a
  device which extensions it has, so the device offers the export kinds and
- MLN_GPU_SYNC_KIND_SYNC_FD only when the extensions that they need are listed
- here, and none of them when the list is empty.*/
+ MLN_GPU_SYNC_KIND_SYNC_FD only when the extensions that they need are
+ listed here, and none of them when the list is empty.*/
     pub enabled_extensions: *const mln_buffer_view,
     pub enabled_extension_count: usize,
 }

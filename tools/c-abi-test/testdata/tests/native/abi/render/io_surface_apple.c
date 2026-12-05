@@ -59,7 +59,7 @@ static void attach(
 ) {
   mln_test_completion completion = mln_test_completion_default(0);
   MLN_TEST_OK(start_attach(
-    map, MLN_RENDER_DRIVER_CORE_WORKER, producer_sync_kinds, &completion,
+    map, MLN_RENDER_DRIVER_KIND_CORE_WORKER, producer_sync_kinds, &completion,
     fixture
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &completion));
@@ -320,7 +320,7 @@ static void an_io_surface_ring_rejects_the_callers_graphics_thread(void) {
     MLN_TEST_STATUS(
       MLN_STATUS_UNSUPPORTED,
       start_attach(
-        map, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, 0, &completion, &fixture
+        map, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, 0, &completion, &fixture
       )
     );
     mln_test_completion_destroy(&completion);
@@ -339,7 +339,7 @@ static void an_io_surface_ring_needs_the_metal_backend(void) {
     mln_test_completion completion = mln_test_completion_default(0);
     MLN_TEST_STATUS(
       MLN_STATUS_UNSUPPORTED,
-      start_attach(map, MLN_RENDER_DRIVER_CORE_WORKER, 0, &completion, &fixture)
+      start_attach(map, MLN_RENDER_DRIVER_KIND_CORE_WORKER, 0, &completion, &fixture)
     );
     mln_test_completion_destroy(&completion);
     TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, fixture.session);

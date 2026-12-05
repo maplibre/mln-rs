@@ -26,7 +26,7 @@ use crate::generated::types::{
     MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE, MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE, MLN_FRAME_DEMAND_FORCE,
     MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW,
     MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_RENDER_ABANDON_DISPOSITION_CLEAN, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED,
-    MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_CORE_WORKER, MLN_RENDER_RESULT_FAILED,
+    MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_KIND_CORE_WORKER, MLN_RENDER_RESULT_FAILED,
     MLN_RENDER_RESULT_NO_UPDATE, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_SUPERSEDED,
     MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION,
     MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, MLN_RENDER_SESSION_CAPABILITY_READBACK,
@@ -99,8 +99,8 @@ pub(crate) unsafe fn attach_options(options: *const mln_render_session_attach_op
     // SAFETY: the caller's contract.
     let options = unsafe { abi::read_sized(options) }?;
     let driver = match options.driver {
-        MLN_RENDER_DRIVER_CORE_WORKER => Driver::CoreWorker,
-        MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD => Driver::CallerThread,
+        MLN_RENDER_DRIVER_KIND_CORE_WORKER => Driver::CoreWorker,
+        MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD => Driver::CallerThread,
         _ => return Err(Error::invalid_argument("render driver kind is invalid")),
     };
     if options.producer_sync_kinds & !KNOWN_GPU_SYNC_KIND_FLAGS != 0 {
@@ -233,8 +233,8 @@ pub(crate) unsafe extern "C" fn mln_render_session_get_capabilities(
         let capabilities = mln_render_session_capabilities {
             size: size_of::<mln_render_session_capabilities>() as u32,
             driver: match capabilities.driver {
-                Driver::CoreWorker => MLN_RENDER_DRIVER_CORE_WORKER,
-                Driver::CallerThread => MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD,
+                Driver::CoreWorker => MLN_RENDER_DRIVER_KIND_CORE_WORKER,
+                Driver::CallerThread => MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD,
             },
             texture_ring_depth: capabilities.texture_ring_depth,
             flags: flag(capabilities.frame_acquisition, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION)
@@ -950,7 +950,7 @@ pub(crate) mod tests {
             release_user_data: None,
             queue: 0,
         };
-        mln_render_session_attach_options { driver: MLN_RENDER_DRIVER_CORE_WORKER, frame_wake, ..sized() }
+        mln_render_session_attach_options { driver: MLN_RENDER_DRIVER_KIND_CORE_WORKER, frame_wake, ..sized() }
     }
 
     pub(crate) fn snapshot(session: mln_render_session) -> Result<mln_render_session_snapshot, mln_status> {
@@ -1327,7 +1327,7 @@ mod driver_tests {
             queue: 0,
         };
         let options = mln_render_session_attach_options {
-            driver: MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD,
+            driver: MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD,
             driver_work_wake: wake,
             ..attach_options()
         };
@@ -1360,7 +1360,7 @@ mod driver_tests {
         let mut capabilities = sized::<mln_render_session_capabilities>();
         // SAFETY: local capabilities.
         unsafe { mln_render_session_get_capabilities(session, &raw mut capabilities, NO_DIAGNOSTIC) };
-        assert_eq!(capabilities.driver, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD);
+        assert_eq!(capabilities.driver, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD);
 
         assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
         assert_eq!(service(session), MLN_STATUS_OK);
@@ -1446,8 +1446,10 @@ mod driver_tests {
         let runtime = create();
         let map = create_map(runtime, &options(1.0));
         let target = offscreen_target(16, 16);
-        let options =
-            mln_render_session_attach_options { driver: MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, ..attach_options() };
+        let options = mln_render_session_attach_options {
+            driver: MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD,
+            ..attach_options()
+        };
         let (mut session, attached) = (0, Waiter::new());
         // SAFETY: local arguments.
         let status = unsafe {

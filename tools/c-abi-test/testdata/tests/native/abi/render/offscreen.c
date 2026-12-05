@@ -25,7 +25,7 @@ static mln_render_session_attach_options core_worker_options(void) {
   mln_render_session_attach_options options = {
     .size = sizeof(mln_render_session_attach_options)
   };
-  options.driver = MLN_RENDER_DRIVER_CORE_WORKER;
+  options.driver = MLN_RENDER_DRIVER_KIND_CORE_WORKER;
   return options;
 }
 
@@ -33,7 +33,7 @@ static mln_render_session_attach_options core_worker_options(void) {
 static mln_test_render_fixture attach_offscreen_session(
   mln_map map, mln_gpu_device device
 ) {
-  mln_test_render_fixture fixture = {.driver = MLN_RENDER_DRIVER_CORE_WORKER};
+  mln_test_render_fixture fixture = {.driver = MLN_RENDER_DRIVER_KIND_CORE_WORKER};
   const mln_render_target target = offscreen_target();
   const mln_render_session_attach_options options = core_worker_options();
   mln_test_completion attach = mln_test_completion_default(0);
@@ -381,7 +381,7 @@ static void a_session_reads_back_after_its_device_is_released(void) {
   MLN_TEST_OK(
     mln_render_session_get_capabilities(fixture.session, &capabilities, NULL)
   );
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_DRIVER_CORE_WORKER, capabilities.driver);
+  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_DRIVER_KIND_CORE_WORKER, capabilities.driver);
   TEST_ASSERT_EQUAL_UINT32(1, capabilities.texture_ring_depth);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_SESSION_CAPABILITY_READBACK, capabilities.flags
@@ -470,7 +470,7 @@ static void attach_rejects_what_an_offscreen_session_cannot_take(void) {
     MLN_STATUS_INVALID_ARGUMENT, map, device, &unknown, &options
   );
   mln_render_session_attach_options caller_thread = options;
-  caller_thread.driver = MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD;
+  caller_thread.driver = MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD;
   expect_attach_status(
     MLN_STATUS_UNSUPPORTED, map, device, &descriptor, &caller_thread
   );

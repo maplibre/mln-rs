@@ -599,7 +599,7 @@ static void a_view_opened_during_an_abandon_finds_the_session_gone(void) {
   probe.session = fixture.session;
   probe.frame = mln_test_render_and_acquire(&fixture, 1);
   // A caller driver runs the wake on this thread.
-  if (fixture.driver != MLN_RENDER_DRIVER_CORE_WORKER) {
+  if (fixture.driver != MLN_RENDER_DRIVER_KIND_CORE_WORKER) {
     mln_test_render_release_frame(&probe.frame);
     detach(runtime, map, &fixture);
     return;

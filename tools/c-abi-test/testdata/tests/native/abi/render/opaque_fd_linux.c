@@ -51,11 +51,11 @@ static mln_status start_attach(
   };
   mln_render_session_attach_options options = {
     .size = sizeof(mln_render_session_attach_options),
-    .driver = MLN_RENDER_DRIVER_CORE_WORKER,
+    .driver = MLN_RENDER_DRIVER_KIND_CORE_WORKER,
     .keep_depth = attach_keep_depth,
   };
   options.frame_wake = mln_test_pulse_wake();
-  fixture->driver = MLN_RENDER_DRIVER_CORE_WORKER;
+  fixture->driver = MLN_RENDER_DRIVER_KIND_CORE_WORKER;
   const mln_status status = mln_map_attach(
     map, &target, device, &options, &fixture->session, &completion->descriptor,
     MLN_TEST_DIAGNOSTIC

@@ -65,12 +65,12 @@ static void expect_attach_unsupported(mln_render_driver_kind driver) {
 static void a_dxgi_shared_texture_ring_rejects_the_callers_graphics_thread(
   void
 ) {
-  expect_attach_unsupported(MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD);
+  expect_attach_unsupported(MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD);
 }
 
 #if defined(MLN_FFI_TEST_BACKEND_OPENGL)
 static void an_opengl_build_renders_into_no_dxgi_shared_textures(void) {
-  expect_attach_unsupported(MLN_RENDER_DRIVER_CORE_WORKER);
+  expect_attach_unsupported(MLN_RENDER_DRIVER_KIND_CORE_WORKER);
 }
 #endif
 

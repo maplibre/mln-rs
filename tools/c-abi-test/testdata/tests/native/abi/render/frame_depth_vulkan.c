@@ -197,7 +197,7 @@ static void an_attach_rejects_depth_that_the_ring_cannot_take(void) {
   };
   const mln_render_session_attach_options options = {
     .size = sizeof(mln_render_session_attach_options),
-    .driver = MLN_RENDER_DRIVER_CORE_WORKER,
+    .driver = MLN_RENDER_DRIVER_KIND_CORE_WORKER,
   };
   const mln_completion discard = mln_test_discard_completion();
   mln_render_session session = MLN_HANDLE_NULL;

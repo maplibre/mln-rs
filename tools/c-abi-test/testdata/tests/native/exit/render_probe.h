@@ -244,7 +244,7 @@ static inline void probe_attach_rendering(
   };
   options.driver = driver;
   options.frame_wake = probe_signal_wake(&probe->frames);
-  if (driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD) {
+  if (driver == MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD) {
     options.driver_work_wake = probe_signal_wake(&probe->driver_work);
   }
 
@@ -257,7 +257,7 @@ static inline void probe_attach_rendering(
     ),
     "attaching the render session"
   );
-  if (driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD) {
+  if (driver == MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD) {
     probe_start_driving(probe);
   }
   probe_require(probe_latch_wait(&latch), "attaching the render session");
@@ -291,11 +291,11 @@ static inline int probe_exit_after_abandoning(
   static probe_session caller_driven;
   probe_attach_rendering(
     &core_worker, probe_create_map(runtime), graphics_backend, attach,
-    MLN_RENDER_DRIVER_CORE_WORKER
+    MLN_RENDER_DRIVER_KIND_CORE_WORKER
   );
   probe_attach_rendering(
     &caller_driven, probe_create_map(runtime), graphics_backend, attach,
-    MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD
+    MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD
   );
   for (int frame = 0; frame < 64; frame += 1) {
     probe_demand_frame(core_worker.session);

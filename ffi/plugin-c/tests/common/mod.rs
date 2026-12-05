@@ -37,7 +37,7 @@ mod c_abi {
     pub type mln_gpu_device = u64;
 
     pub const MLN_RENDER_TARGET_KIND_OFFSCREEN: u32 = 1;
-    pub const MLN_RENDER_DRIVER_CORE_WORKER: u32 = 1;
+    pub const MLN_RENDER_DRIVER_KIND_CORE_WORKER: u32 = 1;
     pub const MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT: u32 = 1;
 
     pub type mln_wake_callback = Option<unsafe extern "C" fn(user_data: *mut c_void)>;
@@ -528,7 +528,7 @@ impl CMapHost {
         };
         let attach_opts = c_abi::mln_render_session_attach_options_padded {
             size: size_of::<c_abi::mln_render_session_attach_options_padded>() as u32,
-            driver: c_abi::MLN_RENDER_DRIVER_CORE_WORKER,
+            driver: c_abi::MLN_RENDER_DRIVER_KIND_CORE_WORKER,
             _pad: [0; 32],
         };
         let (comp, rx) = completion_channel::<(mln_status, String)>(on_status_done);

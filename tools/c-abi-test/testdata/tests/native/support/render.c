@@ -70,7 +70,7 @@ void mln_test_render_count_wake(void* user_data) {
 mln_status mln_test_render_fixture_service(
   const mln_test_render_fixture* fixture
 ) {
-  if (fixture->driver != MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD) {
+  if (fixture->driver != MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD) {
     return MLN_STATUS_OK;
   }
   return mln_render_session_service_driver_work(
@@ -203,7 +203,7 @@ mln_status mln_test_render_fixture_finish_disposal(
 ) {
   return finish_disposal(
     fixture->session,
-    fixture->driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, completion
+    fixture->driver == MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, completion
   );
 }
 
@@ -214,7 +214,7 @@ mln_status mln_test_render_session_release(mln_render_session session) {
   const bool caller_driven =
     mln_render_session_get_capabilities(session, &capabilities, NULL) ==
       MLN_STATUS_OK &&
-    capabilities.driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD;
+    capabilities.driver == MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD;
   mln_test_completion completion = mln_test_completion_default(0);
   const mln_status status = mln_render_session_release(
     session, &completion.descriptor, MLN_TEST_DIAGNOSTIC
@@ -312,7 +312,7 @@ static bool create_fixture(
     // The session's first driver work wake can come from the runtime's
     // thread after the attach returns, so the fixture waits for it, before
     // any service.
-    if (fixture->driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD) {
+    if (fixture->driver == MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD) {
       fixture->observed_driver_ready = mln_test_await(
         driver_woken, fixture, mln_test_deadline_default(),
         "a caller driver's first driver work wake"
@@ -376,7 +376,7 @@ bool mln_test_render_fixture_create_offscreen_on(
 ) {
   attach_offscreen_device = device;
   const bool created = create_fixture(
-    map, fixture, attach_offscreen, MLN_RENDER_DRIVER_CORE_WORKER, 0
+    map, fixture, attach_offscreen, MLN_RENDER_DRIVER_KIND_CORE_WORKER, 0
   );
   attach_offscreen_device = MLN_HANDLE_NULL;
   return created;
@@ -445,7 +445,7 @@ mln_status mln_test_render_fixture_start_offscreen_attach(
 ) {
   return mln_test_render_fixture_start_attach_with(
     map, options, completion, fixture, attach_offscreen,
-    MLN_RENDER_DRIVER_CORE_WORKER
+    MLN_RENDER_DRIVER_KIND_CORE_WORKER
   );
 }
 

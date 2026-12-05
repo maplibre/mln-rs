@@ -73,7 +73,7 @@ static void attach(
   const mln_gpu_device device = mln_test_create_presenting_device();
   mln_test_completion completion = mln_test_completion_default(0);
   const mln_status attached = start_attach(
-    map, wayland, surface, device, MLN_RENDER_DRIVER_CORE_WORKER, &completion,
+    map, wayland, surface, device, MLN_RENDER_DRIVER_KIND_CORE_WORKER, &completion,
     fixture
   );
   mln_gpu_device_release(device);
@@ -259,7 +259,7 @@ static void a_wayland_surface_rejects_the_callers_graphics_thread(void) {
       MLN_STATUS_UNSUPPORTED,
       start_attach(
         map, wayland, surfaces[0], MLN_HANDLE_NULL,
-        MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, &completion, &fixture
+        MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, &completion, &fixture
       )
     );
     mln_test_completion_destroy(&completion);

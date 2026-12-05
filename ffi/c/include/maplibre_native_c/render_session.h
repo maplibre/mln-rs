@@ -657,8 +657,8 @@ MLN_API mln_status mln_render_session_dump_debug_logs(
 /**
  * Runs the session's ready graphics work on your graphics thread.
  *
- * Use it with MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, and call it from the
- * same thread every time. Call it each time
+ * Use it with MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, and call it from
+ * the same thread every time. Call it each time
  * mln_render_session_attach_options.driver_work_wake is called, even while you
  * demand no frames, until a detach, release, or disposal of the session
  * finishes. It returns once no work is ready.
@@ -709,7 +709,7 @@ MLN_API mln_status mln_render_session_detach(
  * A session lets go of your graphics objects later when you call this on the
  * thread that runs its graphics work: from a callback that the session runs
  * there, once the callback returns, and for a session driven by
- * MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, at your next
+ * MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, at your next
  * mln_render_session_service_driver_work() for it.
  *
  * Returns:
@@ -730,7 +730,7 @@ MLN_API mln_status mln_render_session_abandon(
  * the release completes, the library no longer uses your graphics objects, and
  * you can attach another session to the map.
  *
- * A session driven by MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD detaches at
+ * A session driven by MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD detaches at
  * your next mln_render_session_service_driver_work(), so keep servicing it
  * until the release completes. When the session isn't attached, such as while
  * it attaches or after it fails, or when you release or dispose its map before
@@ -752,7 +752,7 @@ MLN_API mln_status mln_render_session_release(
  * Use it from destructors and finalizers, and mln_render_session_release()
  * elsewhere. It ends the session as a release does, except that it abandons a
  * session whose frames you hold, which ends those frames. Keep servicing a
- * session driven by MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD until
+ * session driven by MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD until
  * mln_render_session_service_driver_work() no longer accepts it.
  */
 MLN_API mln_status mln_render_session_dispose(

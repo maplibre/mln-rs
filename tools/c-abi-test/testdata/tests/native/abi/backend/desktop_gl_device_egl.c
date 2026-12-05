@@ -58,7 +58,7 @@ static mln_gpu_device create_desktop_gl_device(bool single_context) {
 static mln_test_render_fixture attach_offscreen_session(
   mln_map map, mln_gpu_device device
 ) {
-  mln_test_render_fixture fixture = {.driver = MLN_RENDER_DRIVER_CORE_WORKER};
+  mln_test_render_fixture fixture = {.driver = MLN_RENDER_DRIVER_KIND_CORE_WORKER};
   mln_render_target descriptor = {
     .size = sizeof(mln_render_target),
     .kind = MLN_RENDER_TARGET_KIND_OFFSCREEN,

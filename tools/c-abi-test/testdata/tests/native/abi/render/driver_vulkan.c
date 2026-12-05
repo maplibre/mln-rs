@@ -449,7 +449,7 @@ static void a_session_takes_the_host_queue_lock_around_its_queue_calls(void) {
     ),
     mln_test_graphics_last_error()
   );
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_DRIVER_CORE_WORKER, fixture.driver);
+  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_DRIVER_KIND_CORE_WORKER, fixture.driver);
 
   mln_test_graphics_context context = {0};
   TEST_ASSERT_TRUE(mln_test_graphics_get_context(

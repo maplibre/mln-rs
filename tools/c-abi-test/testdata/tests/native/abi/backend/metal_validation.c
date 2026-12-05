@@ -107,7 +107,7 @@ static void metal_attach_rejects_malformed_calls(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_target_map(runtime);
   mln_test_target_call call =
-    mln_test_target_call_default(map, MLN_RENDER_DRIVER_CORE_WORKER);
+    mln_test_target_call_default(map, MLN_RENDER_DRIVER_KIND_CORE_WORKER);
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
   mln_test_graphics* graphics =
     mln_test_graphics_create(MLN_TEST_GRAPHICS_BACKEND_METAL);
@@ -166,7 +166,7 @@ static void metal_set_target_rejects_malformed_replacements(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_test_target_call call =
-    mln_test_target_call_default(map, MLN_RENDER_DRIVER_CORE_WORKER);
+    mln_test_target_call_default(map, MLN_RENDER_DRIVER_KIND_CORE_WORKER);
   call.session = mln_test_create_disposed_session(map);
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
   // The ring-depth row needs a live ring, whose device makes the textures.

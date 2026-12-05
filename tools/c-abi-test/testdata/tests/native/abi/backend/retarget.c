@@ -371,7 +371,7 @@ static void a_borrowed_retarget_returns_quarantined_slots_to_service(void) {
 // demand renders into a texture that the replacement retires.
 static void frames_published_before_a_retarget_cannot_be_acquired(void) {
   retarget_map map = {0};
-  open_borrowed_ring(&map, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD);
+  open_borrowed_ring(&map, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD);
   const mln_test_render_fixture* fixture = &map.fixture;
   mln_test_graphics_texture* replacements[2] = {
     mln_test_render_fixture_new_texture(fixture),

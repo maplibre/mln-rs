@@ -105,7 +105,7 @@ static void attach(
 ) {
   mln_test_completion completion = mln_test_completion_default(0);
   MLN_TEST_OK(start_attach(
-    map, device, MLN_RENDER_DRIVER_CORE_WORKER, linear_formats,
+    map, device, MLN_RENDER_DRIVER_KIND_CORE_WORKER, linear_formats,
     sizeof(linear_formats) / sizeof(linear_formats[0]), &completion, fixture
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &completion));
@@ -221,7 +221,7 @@ static void a_frame_renders_into_a_dma_buf_that_the_host_reads(void) {
   if (TEST_PROTECT()) {
     if (!exports) {
       expect_attach_status(
-        MLN_STATUS_UNSUPPORTED, map, device, MLN_RENDER_DRIVER_CORE_WORKER,
+        MLN_STATUS_UNSUPPORTED, map, device, MLN_RENDER_DRIVER_KIND_CORE_WORKER,
         linear_formats, sizeof(linear_formats) / sizeof(linear_formats[0])
       );
     } else {
@@ -397,7 +397,7 @@ static void a_dma_buf_ring_rejects_the_callers_graphics_thread(void) {
   if (TEST_PROTECT()) {
     expect_attach_status(
       MLN_STATUS_UNSUPPORTED, map, MLN_HANDLE_NULL,
-      MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, linear_formats,
+      MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, linear_formats,
       sizeof(linear_formats) / sizeof(linear_formats[0])
     );
   }
@@ -415,7 +415,7 @@ static void a_dma_buf_ring_rejects_formats_that_it_cannot_render(void) {
     };
     expect_attach_status(
       MLN_STATUS_UNSUPPORTED, map, MLN_HANDLE_NULL,
-      MLN_RENDER_DRIVER_CORE_WORKER, formats,
+      MLN_RENDER_DRIVER_KIND_CORE_WORKER, formats,
       sizeof(formats) / sizeof(formats[0])
     );
   }
@@ -428,7 +428,7 @@ static void a_dma_buf_ring_needs_formats(void) {
   if (TEST_PROTECT()) {
     expect_attach_status(
       MLN_STATUS_INVALID_ARGUMENT, map, MLN_HANDLE_NULL,
-      MLN_RENDER_DRIVER_CORE_WORKER, NULL, 0
+      MLN_RENDER_DRIVER_KIND_CORE_WORKER, NULL, 0
     );
   }
   destroy_map_and_runtime(map, runtime);

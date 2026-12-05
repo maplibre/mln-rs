@@ -256,7 +256,7 @@ static void attach_rejects_malformed_targets(void) {
   mln_map map = mln_test_create_target_map(runtime);
   for (size_t index = 0; index < kind_count; index += 1) {
     mln_test_target_call call =
-      mln_test_target_call_default(map, MLN_RENDER_DRIVER_CORE_WORKER);
+      mln_test_target_call_default(map, MLN_RENDER_DRIVER_KIND_CORE_WORKER);
     call.descriptor.target = describe(every_kind[index].kind);
     if (index == 0) {
       mln_test_run_attach_table(
@@ -295,7 +295,7 @@ static void set_target_rejects_malformed_targets(void) {
   const mln_render_session disposed = mln_test_create_disposed_session(map);
   for (size_t index = 0; index < kind_count; index += 1) {
     mln_test_target_call call =
-      mln_test_target_call_default(map, MLN_RENDER_DRIVER_CORE_WORKER);
+      mln_test_target_call_default(map, MLN_RENDER_DRIVER_KIND_CORE_WORKER);
     call.session = disposed;
     call.descriptor.target = describe(every_kind[index].kind);
     if (index == 0) {
@@ -351,7 +351,7 @@ static void attach_refuses_the_kinds_that_the_device_lacks(void) {
   for (size_t index = 0; index < kind_count; index += 1) {
     if ((capabilities.target_kinds & every_kind[index].flag) != 0) continue;
     mln_test_target_call call =
-      mln_test_target_call_default(map, MLN_RENDER_DRIVER_CORE_WORKER);
+      mln_test_target_call_default(map, MLN_RENDER_DRIVER_KIND_CORE_WORKER);
     call.device = device;
     call.descriptor.target = describe(every_kind[index].kind);
     const mln_test_validation_case refused = {

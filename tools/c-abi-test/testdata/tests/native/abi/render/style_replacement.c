@@ -157,7 +157,7 @@ static void waiting_demands_settle_replaced_styles_with_revalidated_tiles(
   mln_test_render_prepare_map(map);
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed_ring(
-    map, &fixture, 1, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD
+    map, &fixture, 1, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD
   ));
   replacement_wait wait = {.runtime = runtime, .map = map, .fixture = &fixture};
   request_next(&wait);

@@ -87,7 +87,7 @@ static void attach_with_lock(
 ) {
   mln_test_completion completion = mln_test_completion_default(0);
   MLN_TEST_OK(start_attach(
-    map, MLN_RENDER_DRIVER_CORE_WORKER, queue_lock, &completion, fixture
+    map, MLN_RENDER_DRIVER_KIND_CORE_WORKER, queue_lock, &completion, fixture
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &completion));
   mln_test_completion_destroy(&completion);
@@ -388,7 +388,7 @@ static void a_hardware_buffer_ring_rejects_the_callers_graphics_thread(void) {
     mln_test_completion completion = mln_test_completion_default(0);
     MLN_TEST_STATUS(
       MLN_STATUS_UNSUPPORTED, start_attach(
-                                map, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD,
+                                map, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD,
                                 NULL, &completion, &fixture
                               )
     );

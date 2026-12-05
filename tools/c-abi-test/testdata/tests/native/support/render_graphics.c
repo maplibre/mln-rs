@@ -211,9 +211,9 @@ void mln_test_backend_destroy(void* opaque_state) {
 
 uint32_t mln_test_backend_driver(void) {
 #if defined(HOST_OPENGL)
-  return MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD;
+  return MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD;
 #else
-  return MLN_RENDER_DRIVER_CORE_WORKER;
+  return MLN_RENDER_DRIVER_KIND_CORE_WORKER;
 #endif
 }
 
@@ -757,7 +757,7 @@ mln_status mln_test_render_fixture_start_surface_attach(
 ) {
   return mln_test_render_fixture_start_attach_with(
     map, options, completion, fixture, attach_surface,
-    MLN_RENDER_DRIVER_CORE_WORKER
+    MLN_RENDER_DRIVER_KIND_CORE_WORKER
   );
 }
 
@@ -765,7 +765,7 @@ bool mln_test_render_fixture_create_surface(
   mln_map map, mln_test_render_fixture* fixture
 ) {
   return mln_test_render_fixture_create_on(
-    map, fixture, attach_surface, MLN_RENDER_DRIVER_CORE_WORKER
+    map, fixture, attach_surface, MLN_RENDER_DRIVER_KIND_CORE_WORKER
   );
 }
 

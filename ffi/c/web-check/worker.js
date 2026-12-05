@@ -276,7 +276,7 @@ async function show(label, end) {
   outcome.finally(() => clearTimeout(timer)).catch(() => {});
   const attach = alloc(96);
   view().setUint32(attach, 96, true);
-  // MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD or MLN_RENDER_DRIVER_CORE_WORKER.
+  // MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD or MLN_RENDER_DRIVER_KIND_CORE_WORKER.
   view().setUint32(attach + 4, driver === "caller" ? 2 : 1, true);
   // The frame wake runs in the task that rendered, while the canvas still has
   // the frame.

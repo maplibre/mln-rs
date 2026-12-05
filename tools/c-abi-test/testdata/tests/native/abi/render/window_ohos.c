@@ -153,7 +153,7 @@ static void attach(
 ) {
   mln_test_completion completion = mln_test_completion_default(0);
   MLN_TEST_OK(start_attach(
-    map, window, MLN_HANDLE_NULL, MLN_RENDER_DRIVER_CORE_WORKER, &completion,
+    map, window, MLN_HANDLE_NULL, MLN_RENDER_DRIVER_KIND_CORE_WORKER, &completion,
     fixture
   ));
   finish_attach(fixture, &completion);
@@ -211,7 +211,7 @@ static void a_session_presents_to_a_window_that_the_host_let_go_of(void) {
     );
     mln_test_completion completion = mln_test_completion_default(0);
     const mln_status attached = start_attach(
-      map, consumer.window, MLN_HANDLE_NULL, MLN_RENDER_DRIVER_CORE_WORKER,
+      map, consumer.window, MLN_HANDLE_NULL, MLN_RENDER_DRIVER_KIND_CORE_WORKER,
       &completion, &fixture
     );
     (void)OH_NativeWindow_NativeObjectUnreference(consumer.window);
@@ -314,7 +314,7 @@ static void an_ohos_surface_rejects_the_callers_graphics_thread(void) {
       MLN_STATUS_UNSUPPORTED,
       start_attach(
         map, consumer.window, MLN_HANDLE_NULL,
-        MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, &completion, &fixture
+        MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, &completion, &fixture
       )
     );
     mln_test_completion_destroy(&completion);
