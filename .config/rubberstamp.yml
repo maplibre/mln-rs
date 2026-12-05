@@ -636,13 +636,18 @@ ci:
         PyGObject suite (`mise run gobject:test`): its objects, errors,
         completions, values, streams and offscreen rendering; then introspects
         and tests the emitter's fixture adapter (`mise run gobject:fixture`),
-        and lints both with clippy. Catches breakage in the GObject emitter, the
-        binding's handwritten runtime, and binding surface changes that the
-        GObject projection or introspection rejects.
+        and lints both with clippy; then runs the GTK example (examples/gtk) on
+        Xvfb until its map loads. Catches breakage in the GObject emitter, the
+        binding's handwritten runtime, binding surface changes that the GObject
+        projection or introspection rejects, and changes to the GTK example or
+        the style catalog that it reads that break it.
       rules:
         - if:
             files:
               - bindings/gobject/**
+              - examples/gtk/**
+              - examples/styles.json
+              - .config/mise/tasks/gtk/**
               - tools/binding-gen/**
               - ffi/model/**
               # The workspace's builds leave the adapter empty without GLib,

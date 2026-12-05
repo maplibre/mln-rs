@@ -1062,7 +1062,8 @@ jobs:
   # warning as an error, and its PyGObject suite; then the emitter's fixture
   # adapter, introspected and tested the same way (`mise run gobject:fixture`),
   # and clippy on the two, which the workspace's builds leave empty without
-  # GLib. Its tests render offscreen with Vulkan, on lavapipe.
+  # GLib. Its tests render offscreen with Vulkan, on lavapipe. Then the GTK
+  # example (examples/gtk) on Xvfb, which saves its window once the map loads.
   gobject:
     name: gobject
     needs: plan
@@ -1080,11 +1081,12 @@ jobs:
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
 
       # GLib and GObject Introspection, GLib's own GIRs, which g-ir-scanner
-      # includes, and cairo, which PyGObject's pycairo builds against.
+      # includes, cairo, which PyGObject's pycairo builds against, and GTK's
+      # typelib and Xvfb, which the GTK example runs on.
       - name: Install system packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libglib2.0-dev gir1.2-glib-2.0-dev libgirepository-2.0-dev gobject-introspection pkg-config libcairo2-dev
+          sudo apt-get install -y --no-install-recommends libglib2.0-dev gir1.2-glib-2.0-dev libgirepository-2.0-dev gobject-introspection pkg-config libcairo2-dev gir1.2-gtk-4.0 xvfb
 
       - name: Lint
         run: >-
@@ -1097,6 +1099,22 @@ jobs:
 
       - name: Test the fixture adapter
         run: mise run gobject:fixture
+
+      # GTK draws with cairo on Xvfb, which has no GPU.
+      - name: Run the GTK example
+        env:
+          GSK_RENDERER: cairo
+        run: >-
+          xvfb-run --auto-servernum mise run gtk:run --screenshot
+          "$RUNNER_TEMP/gtk-example.png"
+
+      - name: Upload the GTK example's screenshot
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gtk-example-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gtk-example.png
+          if-no-files-found: ignore
 
   # The browser build in headless Chromium (`mise run web:check --profile
   # release`, examples/web/README.md): views of the render suite, served offline from
