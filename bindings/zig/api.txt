@@ -475,7 +475,52 @@ pub const GestureRecognizer = struct {
 };
 pub const GpuDevice = struct {
     handle: c.mln_gpu_device,
+    pub fn create(options: GpuDeviceOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!GpuDevice;
+    pub fn wrapVulkan(allocator: Allocator, descriptor: VulkanContextDescriptor, options: VulkanDeviceOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!GpuDevice;
+    pub fn wrapMetal(descriptor: MetalDeviceDescriptor, diagnostic: ?*Diagnostic) Error!GpuDevice;
+    pub fn wrapD3d12(descriptor: D3d12DeviceDescriptor, diagnostic: ?*Diagnostic) Error!GpuDevice;
+    pub fn wrapOpenGl(descriptor: OpenGlContextDescriptor, diagnostic: ?*Diagnostic) Error!GpuDevice;
+    pub fn wrapWebGpu(descriptor: WebGpuContextDescriptor, diagnostic: ?*Diagnostic) Error!GpuDevice;
     pub fn deinit(self: GpuDevice) void;
+    pub fn getCapabilities(self: GpuDevice) GpuDeviceCapabilities;
+    pub fn getVulkanContext(self: GpuDevice, diagnostic: ?*Diagnostic) Error!VulkanContextDescriptor;
+    pub fn getD3d12Context(self: GpuDevice, diagnostic: ?*Diagnostic) Error!D3d12DeviceDescriptor;
+};
+pub const GpuDeviceOptions = struct {
+    backend: ?RenderBackend = null,
+    adapter_index: ?u32 = null,
+    adapter_uuid: []const u8 = &.{},
+    adapter_luid: []const u8 = &.{},
+    open_gl_client_api: ?OpenGlClientApi = null,
+    open_gl_single_context: ?bool = null,
+    queue_lock: ?QueueLock = null,
+    pub fn toC(self: GpuDeviceOptions) c.mln_gpu_device_options;
+};
+pub const VulkanDeviceOptions = struct {
+    enabled_extensions: []const []const u8 = &.{},
+    queue_lock: ?QueueLock = null,
+    pub fn toC(self: VulkanDeviceOptions, arena: Allocator) Allocator.Error!c.mln_vulkan_device_options;
+};
+pub const MetalDeviceDescriptor = struct {
+    device: *anyopaque,
+    command_queue: ?*anyopaque = null,
+    pub fn toC(self: MetalDeviceDescriptor) c.mln_metal_device_descriptor;
+};
+pub const D3d12DeviceDescriptor = struct {
+    device: *anyopaque,
+    command_queue: *anyopaque,
+    pub fn toC(self: D3d12DeviceDescriptor) c.mln_d3d12_device_descriptor;
+    pub fn fromC(raw: c.mln_d3d12_device_descriptor) D3d12DeviceDescriptor;
+};
+pub const GpuDeviceCapabilities = struct {
+    backend: RenderBackend,
+    target_kinds: RenderTargetKinds,
+    export_kinds: GpuExportKinds,
+    sync_kinds: GpuSyncKinds,
+    depth_stencil_formats: DepthStencilFormats,
+    depth_export_kinds: GpuExportKinds,
+    pub fn toC(self: GpuDeviceCapabilities) c.mln_gpu_device_capabilities;
+    pub fn fromC(raw: c.mln_gpu_device_capabilities) GpuDeviceCapabilities;
 };
 pub const LogSeverity = enum(u32) {
     info = 1,
@@ -1112,6 +1157,59 @@ pub const OpenGlContextProviders = packed struct(u32) {
     wgl: bool = false, // bit 0
     egl: bool = false, // bit 1
     web_gl: bool = false, // bit 2
+};
+pub const QueueLockCallback = struct {
+    context: ?*anyopaque,
+    setLocked: *const fn (context: ?*anyopaque, locked: bool) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime setLocked: fn (@TypeOf(context), bool) void, comptime deinit: ?fn (@TypeOf(context)) void) QueueLockCallback;
+};
+pub const QueueLock = struct {
+    callback: QueueLockCallback,
+    pub fn intoC(self: QueueLock) Allocator.Error!c.mln_queue_lock;
+};
+pub const VulkanContextDescriptor = struct {
+    instance: *anyopaque,
+    physical_device: *anyopaque,
+    device: *anyopaque,
+    graphics_queue: *anyopaque,
+    graphics_queue_family_index: u32,
+    get_instance_proc_addr: ?*anyopaque = null,
+    get_device_proc_addr: ?*anyopaque = null,
+    pub fn toC(self: VulkanContextDescriptor) c.mln_vulkan_context_descriptor;
+    pub fn fromC(raw: c.mln_vulkan_context_descriptor) VulkanContextDescriptor;
+};
+pub const WebGpuContextDescriptor = struct {
+    device: WebObject,
+    pub fn toC(self: WebGpuContextDescriptor) c.mln_web_gpu_context_descriptor;
+};
+pub const WglContextDescriptor = struct {
+    device_context: *anyopaque,
+    share_context: *anyopaque,
+    get_proc_address: ?*anyopaque = null,
+    pub fn toC(self: WglContextDescriptor) c.mln_wgl_context_descriptor;
+};
+pub const EglContextDescriptor = struct {
+    display: *anyopaque,
+    config: *anyopaque,
+    share_context: *anyopaque,
+    get_proc_address: ?*anyopaque = null,
+    pub fn toC(self: EglContextDescriptor) c.mln_egl_context_descriptor;
+};
+pub const WebGlContextDescriptor = struct {
+    context: WebObject,
+    pub fn toC(self: WebGlContextDescriptor) c.mln_web_gl_context_descriptor;
+};
+pub const OpenGlContextDescriptor = union(OpenGlContextDescriptor.Kind) {
+    wgl: WglContextDescriptor,
+    egl: EglContextDescriptor,
+    web_gl: WebGlContextDescriptor,
+    pub const Kind = enum(u32) {
+        wgl = 1,
+        egl = 2,
+        web_gl = 3,
+    };
+    pub fn toC(self: OpenGlContextDescriptor) c.mln_open_gl_context_descriptor;
 };
 pub const GpuExportKind = enum(u32) {
     none = 0,

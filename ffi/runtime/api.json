@@ -3160,6 +3160,289 @@
       "phases": "one"
     },
     {
+      "id": "gpu_device_options",
+      "module": "gpu_device",
+      "rust": "gpu_device::GpuDeviceOptions",
+      "c": {
+        "name": "mln_gpu_device_options",
+        "receiver": "options",
+        "field": "mln_gpu_device_option_field",
+        "fields": "mln_gpu_device_option_fields"
+      },
+      "doc": {
+        "summary": "Options for [[gpu_device.create]].",
+        "body": "Name the GPU by at most one of [[gpu_device_options.adapter_index|`adapter_index`]],\n[[gpu_device_options.adapter_uuid|`adapter_uuid`]], and\n[[gpu_device_options.adapter_luid|`adapter_luid`]]. Without one, the device prefers a\ndiscrete GPU. An OpenGL device takes none of them: it renders on the GPU\nthat the platform picks."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "backend",
+          "type": {
+            "optional": {
+              "ref": "render_backend"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_GPU_DEVICE_OPTION_BACKEND"
+          },
+          "doc": {
+            "summary": "The backend that the device renders with. By default, the platform's own: Metal on Apple platforms, Vulkan elsewhere, then D3D12 on Windows, or OpenGL where the system has neither, and in a browser the build's one backend: WebGPU or OpenGL (WebGL2)."
+          }
+        },
+        {
+          "name": "adapter_index",
+          "type": {
+            "optional": {
+              "prim": "u32"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX"
+          },
+          "doc": {
+            "summary": "The GPU to use, as an index into the backend's list of GPUs. OpenGL's list holds one GPU: the one that its display renders on."
+          }
+        },
+        {
+          "name": "adapter_uuid",
+          "type": "bytes",
+          "bit": null,
+          "c": {
+            "count": "adapter_uuid_size"
+          },
+          "doc": {
+            "summary": "The 16-byte UUID of the GPU to use, or empty for none: Vulkan's `VkPhysicalDeviceIDProperties.deviceUUID`. Only a Vulkan device takes one."
+          }
+        },
+        {
+          "name": "adapter_luid",
+          "type": "bytes",
+          "bit": null,
+          "c": {
+            "count": "adapter_luid_size"
+          },
+          "doc": {
+            "summary": "The 8-byte LUID of the GPU to use, or empty for none: on Windows, its DXGI adapter LUID, which Vulkan reports as `VkPhysicalDeviceIDProperties.deviceLUID` and D3D12 as `ID3D12Device::GetAdapterLuid`. Only a Vulkan or D3D12 device takes one."
+          }
+        },
+        {
+          "name": "open_gl_client_api",
+          "type": {
+            "optional": {
+              "ref": "open_gl_client_api"
+            }
+          },
+          "bit": 2,
+          "c": {
+            "bit": "MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API"
+          },
+          "doc": {
+            "summary": "The OpenGL API that an OpenGL device renders with. An EGL device defaults to [[open_gl_client_api.gles]], and takes [[open_gl_client_api.gl]] too on Linux and FreeBSD. A WGL device takes only [[open_gl_client_api.gl]], its default, and a WebGL device only [[open_gl_client_api.gles]], its default."
+          }
+        },
+        {
+          "name": "open_gl_single_context",
+          "type": {
+            "optional": {
+              "prim": "bool"
+            }
+          },
+          "bit": 3,
+          "c": {
+            "bit": "MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT"
+          },
+          "doc": {
+            "summary": "Whether the sessions of an EGL device take turns in one OpenGL context instead of having one each."
+          }
+        },
+        {
+          "name": "queue_lock",
+          "type": {
+            "optional": {
+              "ref": "queue_lock"
+            }
+          },
+          "bit": null,
+          "doc": {
+            "summary": "Your lock on a Vulkan device's queue, when you submit to the queue that [[gpu_device.get_vulkan_context]] reports. Only a Vulkan device takes one."
+          }
+        }
+      ]
+    },
+    {
+      "id": "vulkan_device_options",
+      "module": "gpu_device",
+      "rust": "gpu_device::VulkanDeviceOptions",
+      "c": {
+        "name": "mln_vulkan_device_options",
+        "receiver": "options"
+      },
+      "doc": {
+        "summary": "Options for [[gpu_device.wrap_vulkan]]."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "enabled_extensions",
+          "type": {
+            "list": "string"
+          },
+          "bit": null,
+          "c": {
+            "count": "enabled_extension_count"
+          },
+          "doc": {
+            "summary": "The names of the device extensions that you enabled on the context's device, such as `VK_KHR_external_semaphore_fd`. Vulkan offers no way to ask a device which extensions it has, so the device offers the export kinds and [[gpu_sync_kind.sync_fd]] only when the extensions that they need are listed here, and none of them when the list is empty."
+          }
+        },
+        {
+          "name": "queue_lock",
+          "type": {
+            "optional": {
+              "ref": "queue_lock"
+            }
+          },
+          "bit": null,
+          "doc": {
+            "summary": "Your lock on the context's graphics queue, when you submit to it yourself."
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal_device_descriptor",
+      "module": "gpu_device",
+      "rust": "gpu_device::MetalDeviceDescriptor",
+      "c": {
+        "name": "mln_metal_device_descriptor",
+        "receiver": "descriptor"
+      },
+      "doc": {
+        "summary": "Your Metal device and command queue, for [[gpu_device.wrap_metal]]."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "device",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "Your `MTLDevice`."
+          }
+        },
+        {
+          "name": "command_queue",
+          "type": {
+            "optional": "native_pointer"
+          },
+          "doc": {
+            "summary": "Your `MTLCommandQueue` on `device`, or none for a queue of the library's. With your queue, borrowed rings can use [[gpu_sync_kind.queue_order]]."
+          }
+        }
+      ]
+    },
+    {
+      "id": "d3d12_device_descriptor",
+      "module": "gpu_device",
+      "rust": "gpu_device::D3d12DeviceDescriptor",
+      "c": {
+        "name": "mln_d3d12_device_descriptor",
+        "receiver": "descriptor"
+      },
+      "doc": {
+        "summary": "Your D3D12 device and direct command queue, as [[gpu_device.wrap_d3d12]] takes them and [[gpu_device.get_d3d12_context]] reports them."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "device",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "Your `ID3D12Device`."
+          }
+        },
+        {
+          "name": "command_queue",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`, which sessions on the device submit to. Submit your reads of a borrowed ring's textures to it for [[gpu_sync_kind.queue_order]]."
+          }
+        }
+      ]
+    },
+    {
+      "id": "gpu_device_capabilities",
+      "module": "gpu_device",
+      "rust": "gpu_device::GpuDeviceCapabilities",
+      "c": {
+        "name": "mln_gpu_device_capabilities",
+        "receiver": "capabilities"
+      },
+      "doc": {
+        "summary": "What a GPU device can do."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "backend",
+          "type": {
+            "ref": "render_backend"
+          }
+        },
+        {
+          "name": "target_kinds",
+          "type": {
+            "ref": "render_target_kinds"
+          },
+          "doc": {
+            "summary": "The kinds of render target that sessions on the device render to."
+          }
+        },
+        {
+          "name": "export_kinds",
+          "type": {
+            "ref": "gpu_export_kinds"
+          },
+          "doc": {
+            "summary": "The ways that the device can share the textures of an exported ring. A kind is here only once the device has exported a texture of it, so a driver that offers an extension but can't allocate the memory reports no kind of it."
+          }
+        },
+        {
+          "name": "sync_kinds",
+          "type": {
+            "ref": "gpu_sync_kinds"
+          },
+          "doc": {
+            "summary": "The kinds of GPU sync that the device can signal and wait on."
+          }
+        },
+        {
+          "name": "depth_stencil_formats",
+          "type": {
+            "ref": "depth_stencil_formats"
+          },
+          "doc": {
+            "summary": "The formats of the depth textures that a borrowed ring takes."
+          }
+        },
+        {
+          "name": "depth_export_kinds",
+          "type": {
+            "ref": "gpu_export_kinds"
+          },
+          "doc": {
+            "summary": "The kinds of `export_kinds` whose rings also share each frame's depth texture, when the session keeps it. An IOSurface or a dmabuf holds no depth format, so only [[gpu_export_kind.opaque_fd]] can be here."
+          }
+        }
+      ]
+    },
+    {
       "id": "log_severity",
       "module": "logging",
       "rust": "logging::LogSeverity",
@@ -6421,6 +6704,318 @@
         }
       ],
       "constants": []
+    },
+    {
+      "id": "queue_lock_callback",
+      "module": "render_target",
+      "rust": "render_target::QueueLockCallback",
+      "c": {
+        "name": "mln_queue_lock_callback"
+      },
+      "doc": {
+        "summary": "Locks or unlocks the Vulkan queue that you share with the render sessions of a GPU device.",
+        "body": "A session holds the lock only while it submits or presents to the queue,\nor submits the empty batch that drains its work from the queue. It never\nholds the lock while it waits.\n\nDon't hold the lock while you call the library: a call such as\n[[render_session.release]] or [[render_session.dispose]] can wait for a\nsession's work, which takes the lock.",
+        "sections": {
+          "threads": "Runs on a library thread or one of yours that waits for it, and can't call\nthe library."
+        }
+      },
+      "kind": "callback",
+      "method": "set_locked",
+      "method_doc": {
+        "summary": "Takes the lock when `locked` is true, and gives it back when it is false."
+      },
+      "params": [
+        {
+          "name": "locked",
+          "type": {
+            "prim": "bool"
+          }
+        }
+      ],
+      "reentrant": false,
+      "synchronous": true
+    },
+    {
+      "id": "queue_lock",
+      "module": "render_target",
+      "rust": "render_target::QueueLock",
+      "c": {
+        "name": "mln_queue_lock",
+        "receiver": "lock"
+      },
+      "doc": {
+        "summary": "Your lock on a Vulkan queue that you and the render sessions of a GPU device all submit to, for [[gpu_device_options.queue_lock]] and [[vulkan_device_options.queue_lock]].",
+        "body": "Give every device that wraps the queue the same lock. A device drops the\nlock once the device and every session on it are gone."
+      },
+      "kind": "registration",
+      "callback": "queue_lock_callback",
+      "fields": []
+    },
+    {
+      "id": "vulkan_context_descriptor",
+      "module": "render_target",
+      "rust": "render_target::VulkanContextDescriptor",
+      "c": {
+        "name": "mln_vulkan_context_descriptor",
+        "receiver": "context"
+      },
+      "doc": {
+        "summary": "The Vulkan device and queue that a render session uses.",
+        "body": "Keep these objects alive until a detach or release of the session\ncompletes, or an abandon of it returns."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "instance",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "A `VkInstance`."
+          }
+        },
+        {
+          "name": "physical_device",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "A `VkPhysicalDevice`."
+          }
+        },
+        {
+          "name": "device",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "A `VkDevice`."
+          }
+        },
+        {
+          "name": "graphics_queue",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "A `VkQueue` from `graphics_queue_family_index` that supports graphics. If you submit to it too, give the device your [[queue_lock]]."
+          }
+        },
+        {
+          "name": "graphics_queue_family_index",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "get_instance_proc_addr",
+          "type": {
+            "optional": "native_pointer"
+          },
+          "doc": {
+            "summary": "Your `vkGetInstanceProcAddr`, or none to use the Vulkan loader's."
+          }
+        },
+        {
+          "name": "get_device_proc_addr",
+          "type": {
+            "optional": "native_pointer"
+          },
+          "doc": {
+            "summary": "Your `vkGetDeviceProcAddr`, or none to look it up from the instance."
+          }
+        }
+      ]
+    },
+    {
+      "id": "web_gpu_context_descriptor",
+      "module": "render_target",
+      "rust": "render_target::WebGpuContextDescriptor",
+      "c": {
+        "name": "mln_web_gpu_context_descriptor",
+        "receiver": "descriptor"
+      },
+      "doc": {
+        "summary": "The WebGPU device that a render session uses."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "device",
+          "type": "web_object",
+          "doc": {
+            "summary": "Your `GPUDevice`. Sessions submit to its `queue`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "wgl_context_descriptor",
+      "module": "render_target",
+      "rust": "render_target::WglContextDescriptor",
+      "c": {
+        "name": "mln_wgl_context_descriptor",
+        "receiver": "descriptor"
+      },
+      "doc": {
+        "summary": "Your WGL context, which each session's context shares objects with."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "device_context",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "An `HDC` with the pixel format of `share_context`."
+          }
+        },
+        {
+          "name": "share_context",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "Your `HGLRC`."
+          }
+        },
+        {
+          "name": "get_proc_address",
+          "type": {
+            "optional": "native_pointer"
+          },
+          "doc": {
+            "summary": "Your `wglGetProcAddress`, or none to use the system's."
+          }
+        }
+      ]
+    },
+    {
+      "id": "egl_context_descriptor",
+      "module": "render_target",
+      "rust": "render_target::EglContextDescriptor",
+      "c": {
+        "name": "mln_egl_context_descriptor",
+        "receiver": "descriptor"
+      },
+      "doc": {
+        "summary": "Your EGL context, which each session's context shares objects with.",
+        "body": "Each session makes its context on `display` with\n`config` and the client API and version of\n`share_context`."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "display",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "An `EGLDisplay`, which you initialized."
+          }
+        },
+        {
+          "name": "config",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "The `EGLConfig` of `share_context`."
+          }
+        },
+        {
+          "name": "share_context",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "Your `EGLContext`."
+          }
+        },
+        {
+          "name": "get_proc_address",
+          "type": {
+            "optional": "native_pointer"
+          },
+          "doc": {
+            "summary": "Your `eglGetProcAddress`, or none to use the system's."
+          }
+        }
+      ]
+    },
+    {
+      "id": "web_gl_context_descriptor",
+      "module": "render_target",
+      "rust": "render_target::WebGlContextDescriptor",
+      "c": {
+        "name": "mln_web_gl_context_descriptor",
+        "receiver": "descriptor"
+      },
+      "doc": {
+        "summary": "The WebGL2 context that an OpenGL device wraps."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "context",
+          "type": "web_object",
+          "doc": {
+            "summary": "Your `WebGL2RenderingContext`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "open_gl_context_descriptor",
+      "module": "render_target",
+      "rust": "render_target::OpenGlContextDescriptor",
+      "c": {
+        "name": "mln_open_gl_context_descriptor",
+        "receiver": "descriptor",
+        "kind": "mln_open_gl_context_platform",
+        "data": "mln_open_gl_context_descriptor_data"
+      },
+      "doc": {
+        "summary": "Your OpenGL context, for [[gpu_device.wrap_open_gl]]: the root of the share group that the device's sessions join, by the platform API that provides it."
+      },
+      "kind": "union",
+      "repr": "u32",
+      "sized": false,
+      "variants": [
+        {
+          "name": "wgl",
+          "value": 1,
+          "c": "MLN_OPEN_GL_CONTEXT_PLATFORM_WGL",
+          "payload": {
+            "ref": "wgl_context_descriptor"
+          },
+          "platforms": [
+            "windows"
+          ],
+          "doc": {
+            "summary": "A WGL context, on Windows."
+          }
+        },
+        {
+          "name": "egl",
+          "value": 2,
+          "c": "MLN_OPEN_GL_CONTEXT_PLATFORM_EGL",
+          "payload": {
+            "ref": "egl_context_descriptor"
+          },
+          "platforms": [
+            "android",
+            "freebsd",
+            "linux",
+            "macos",
+            "ohos"
+          ],
+          "doc": {
+            "summary": "An EGL context."
+          }
+        },
+        {
+          "name": "web_gl",
+          "value": 3,
+          "c": "MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL",
+          "payload": {
+            "ref": "web_gl_context_descriptor"
+          },
+          "platforms": [
+            "web"
+          ],
+          "doc": {
+            "summary": "A WebGL2 context, in a browser."
+          }
+        }
+      ]
     },
     {
       "id": "gpu_export_kind",
@@ -12905,6 +13500,344 @@
       ],
       "doc": {
         "summary": "Times long presses, steps the eases of discrete deltas, ends deltas once they idle, and samples the camera for notches, at `time_ms` on the inputs' clock. Call it when the last result's [[gesture_result.next_tick|next tick]] says: on the next display frame, or at its time with a frame or a timer. A tick at any other time does no harm."
+      }
+    },
+    {
+      "id": "gpu_device.create",
+      "name": "create",
+      "module": "gpu_device",
+      "owner": "gpu_device",
+      "rust": "gpu_device::GpuDevice::create",
+      "c": "mln_gpu_device_create",
+      "role": "constructor",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "gpu_device_options"
+          }
+        }
+      ],
+      "result": {
+        "ref": "gpu_device"
+      },
+      "fallible": true,
+      "c_result": "device",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the options name the GPU more than once, or an adapter UUID or LUID of the wrong length, or [[open_gl_client_api.unspecified]]."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "when this build or platform lacks the backend, when the device can't render with the OpenGL client API, when the options name a GPU that the backend can't select (an OpenGL device takes no adapter index, UUID, or LUID, only a Vulkan device takes an adapter UUID, and only a Vulkan or D3D12 device an adapter LUID), when a device that doesn't render with OpenGL gets OpenGL options, when a device that doesn't render with Vulkan gets a queue lock, or in a browser for every backend: WebGPU makes devices asynchronously, and a WebGL2 context needs a canvas. Attach without a device, which the session makes itself, or wrap your WebGL2 context."
+        },
+        {
+          "kind": "not_found",
+          "doc": "when no GPU matches the adapter index, UUID, or LUID."
+        },
+        {
+          "kind": "failed",
+          "doc": "when the platform can't create the device."
+        }
+      ],
+      "doc": {
+        "summary": "Creates a GPU device that the library owns, for render sessions to share.",
+        "body": "The sessions on a device share its GPU and queue: one `VkDevice` and\nqueue, one `MTLDevice` and command queue, or one OpenGL share group. A\nmap's attach creates a device of its own when it gets none. Create one\nto share it among the sessions of many maps, or to pick the backend\nor the GPU. A Vulkan device enables the presentation, timeline\nsemaphore, external memory, and external semaphore extensions that\nits GPU offers."
+      }
+    },
+    {
+      "id": "gpu_device.wrap_vulkan",
+      "name": "wrap_vulkan",
+      "module": "gpu_device",
+      "owner": "gpu_device",
+      "rust": "gpu_device::GpuDevice::wrap_vulkan",
+      "c": "mln_gpu_device_wrap_vulkan",
+      "role": "constructor",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "descriptor",
+          "type": {
+            "ref": "vulkan_context_descriptor"
+          }
+        },
+        {
+          "name": "options",
+          "type": {
+            "ref": "vulkan_device_options"
+          }
+        }
+      ],
+      "result": {
+        "ref": "gpu_device"
+      },
+      "fallible": true,
+      "c_result": "device",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when an extension's name holds a NUL."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "when [[render_target::supported_render_backends]] lacks [[render_backend.vulkan]]."
+        },
+        {
+          "kind": "failed",
+          "doc": "when the library can't load the device's functions."
+        }
+      ],
+      "platforms": [
+        "android",
+        "freebsd",
+        "linux",
+        "macos",
+        "ohos",
+        "windows"
+      ],
+      "doc": {
+        "summary": "Wraps your Vulkan device and queue, so that sessions render on them.",
+        "body": "Sessions on the device render into your images, present to your\nsurfaces, and submit to your queue, under your queue lock when you\ngive one. Sessions of several devices that wrap one queue never submit\nto it at once.\n\nThe device must have the extensions that its sessions use enabled:\n`VK_KHR_swapchain` for windows and Vulkan surfaces,\n`VK_KHR_external_semaphore_fd` for\n[[gpu_sync_kind.sync_fd]],\n`VK_KHR_external_memory_fd` for [[gpu_export_kind.opaque_fd]], and that\nwith `VK_EXT_external_memory_dma_buf` and\n`VK_EXT_image_drm_format_modifier` for [[gpu_export_kind.dma_buf]]. List\nthe ones you enabled in\n[[vulkan_device_options.enabled_extensions|`enabled_extensions`]]. When\nthe GPU supports timeline semaphores, also enable the\n`timelineSemaphore` feature, of Vulkan 1.2 or\n`VK_KHR_timeline_semaphore`: the device offers\n[[gpu_sync_kind.vulkan_timeline_semaphore]]\nwherever the GPU supports it.\n\nKeep the objects that the descriptor names alive until every session on\nthe device detaches or is released, or is abandoned, and the device\nis released."
+      }
+    },
+    {
+      "id": "gpu_device.wrap_metal",
+      "name": "wrap_metal",
+      "module": "gpu_device",
+      "owner": "gpu_device",
+      "rust": "gpu_device::GpuDevice::wrap_metal",
+      "c": "mln_gpu_device_wrap_metal",
+      "role": "constructor",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "descriptor",
+          "type": {
+            "ref": "metal_device_descriptor"
+          }
+        }
+      ],
+      "result": {
+        "ref": "gpu_device"
+      },
+      "fallible": true,
+      "c_result": "device",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when [[render_target::supported_render_backends]] lacks [[render_backend.metal]]."
+        }
+      ],
+      "platforms": [
+        "ios",
+        "macos",
+        "tvos",
+        "visionos"
+      ],
+      "doc": {
+        "summary": "Wraps your Metal device and command queue, so that sessions render on them.",
+        "body": "The device retains the objects that the descriptor names until every\nsession on it ends and the device is released."
+      }
+    },
+    {
+      "id": "gpu_device.wrap_d3d12",
+      "name": "wrap_d3d12",
+      "module": "gpu_device",
+      "owner": "gpu_device",
+      "rust": "gpu_device::GpuDevice::wrap_d3d12",
+      "c": "mln_gpu_device_wrap_d3d12",
+      "role": "constructor",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "descriptor",
+          "type": {
+            "ref": "d3d12_device_descriptor"
+          }
+        }
+      ],
+      "result": {
+        "ref": "gpu_device"
+      },
+      "fallible": true,
+      "c_result": "device",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when [[render_target::supported_render_backends]] lacks [[render_backend.d3d12]], when the device runs no shader model 6.0, when the command queue isn't a direct queue of the device, or when the library can't load DXC (`dxcompiler.dll`) to compile its shaders."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when the device or the command queue isn't of its interface."
+        }
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "doc": {
+        "summary": "Wraps your D3D12 device and direct command queue, so that sessions render on them.",
+        "body": "Sessions on the device render into your textures and submit to your\nqueue. The device references the objects that the descriptor names\nuntil every session on it ends and the device is released."
+      }
+    },
+    {
+      "id": "gpu_device.wrap_open_gl",
+      "name": "wrap_open_gl",
+      "module": "gpu_device",
+      "owner": "gpu_device",
+      "rust": "gpu_device::GpuDevice::wrap_open_gl",
+      "c": "mln_gpu_device_wrap_open_gl",
+      "role": "constructor",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "descriptor",
+          "type": {
+            "ref": "open_gl_context_descriptor"
+          }
+        }
+      ],
+      "result": {
+        "ref": "gpu_device"
+      },
+      "fallible": true,
+      "c_result": "device",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when [[render_target::open_gl_supported_context_providers]] lacks the context's platform."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when a WebGL context names no `WebGL2RenderingContext`."
+        },
+        {
+          "kind": "failed",
+          "doc": "when the platform rejects the context."
+        }
+      ],
+      "doc": {
+        "summary": "Makes an OpenGL device whose share group is your context's.",
+        "body": "Each session on the device makes a context of its own that shares\nobjects with yours, so that it can render into your textures and\npresent to your surfaces. A device that the library creates is a share\ngroup of its own.\n\nWebGL has no share groups: a WebGL device is your context. Its\nsessions render into a borrowed ring of your `WebGLTexture`s in that\ncontext, or present to a web canvas target whose canvas is the\ncontext's own, and take turns in the context. The library resets the\ncontext's state that it tracks at the start of each frame, and leaves\nit undefined after.\n\nKeep the objects that the descriptor names alive until every session on\nthe device detaches or is released, or is abandoned, and the device\nis released."
+      }
+    },
+    {
+      "id": "gpu_device.wrap_web_gpu",
+      "name": "wrap_web_gpu",
+      "module": "gpu_device",
+      "owner": "gpu_device",
+      "rust": "gpu_device::GpuDevice::wrap_web_gpu",
+      "c": "mln_gpu_device_wrap_web_gpu",
+      "role": "constructor",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "descriptor",
+          "type": {
+            "ref": "web_gpu_context_descriptor"
+          }
+        }
+      ],
+      "result": {
+        "ref": "gpu_device"
+      },
+      "fallible": true,
+      "c_result": "device",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "in every build: the library's WebGPU (wgpu) can't wrap a `GPUDevice` yet (<https://github.com/maplibre/mln-rs/issues/263>). Attach a web canvas target without a device, and the session asks the browser for one."
+        }
+      ],
+      "platforms": [
+        "web"
+      ],
+      "doc": {
+        "summary": "Wraps your WebGPU device, so that sessions render on it, into your textures and your canvases."
+      }
+    },
+    {
+      "id": "gpu_device.get_capabilities",
+      "name": "get_capabilities",
+      "module": "gpu_device",
+      "owner": "gpu_device",
+      "rust": "gpu_device::GpuDevice::get_capabilities",
+      "c": "mln_gpu_device_get_capabilities",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "gpu_device_capabilities"
+      },
+      "fallible": false,
+      "c_result": "capabilities",
+      "doc": {
+        "summary": "Reads what the device can do.",
+        "body": "Check [[gpu_device_capabilities.export_kinds|`export_kinds`]] before you\nattach an exported ring, to choose between the ring and a way of your\nown to show the map."
+      }
+    },
+    {
+      "id": "gpu_device.get_vulkan_context",
+      "name": "get_vulkan_context",
+      "module": "gpu_device",
+      "owner": "gpu_device",
+      "rust": "gpu_device::GpuDevice::get_vulkan_context",
+      "c": "mln_gpu_device_get_vulkan_context",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "vulkan_context_descriptor"
+      },
+      "fallible": true,
+      "c_result": "context",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when the device doesn't render with Vulkan."
+        }
+      ],
+      "platforms": [
+        "android",
+        "freebsd",
+        "linux",
+        "macos",
+        "ohos",
+        "windows"
+      ],
+      "doc": {
+        "summary": "Gets the Vulkan instance, device, and graphics queue of a Vulkan device.",
+        "body": "Use them to make the images of a borrowed ring, or a surface, that\nsessions on the device render to. The sessions on the device share its\ngraphics queue. To submit to the queue yourself, create the device\nwith a [[gpu_device_options.queue_lock|queue lock]]. The objects stay\nvalid until the device is released."
+      }
+    },
+    {
+      "id": "gpu_device.get_d3d12_context",
+      "name": "get_d3d12_context",
+      "module": "gpu_device",
+      "owner": "gpu_device",
+      "rust": "gpu_device::GpuDevice::get_d3d12_context",
+      "c": "mln_gpu_device_get_d3d12_context",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "d3d12_device_descriptor"
+      },
+      "fallible": true,
+      "c_result": "descriptor",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when the device doesn't render with D3D12."
+        }
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "doc": {
+        "summary": "Gets the D3D12 device and direct command queue of a D3D12 device.",
+        "body": "Use them to make the textures of a borrowed ring that sessions on the\ndevice render into, and to submit your reads of them, which the queue\norders after the frames submitted before them. The objects stay valid\nuntil the device is released: add a reference of your own to keep one\nlonger."
       }
     },
     {

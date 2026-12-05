@@ -100,21 +100,9 @@ const _: () = assert!(core::mem::offset_of!(mln_gpu_device_capabilities, size) =
 unsafe impl crate::abi::Versioned for mln_gpu_device_capabilities {
     const NAME: &'static str = "mln_gpu_device_capabilities";
 }
-const _: () = assert!(
-    core::mem::offset_of!(mln_gpu_device_d3d12_context_result, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_gpu_device_d3d12_context_result {
-    const NAME: &'static str = "mln_gpu_device_d3d12_context_result";
-}
 const _: () = assert!(core::mem::offset_of!(mln_gpu_device_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_gpu_device_options {
     const NAME: &'static str = "mln_gpu_device_options";
-}
-const _: () = assert!(
-    core::mem::offset_of!(mln_gpu_device_vulkan_context_result, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_gpu_device_vulkan_context_result {
-    const NAME: &'static str = "mln_gpu_device_vulkan_context_result";
 }
 const _: () = assert!(core::mem::offset_of!(mln_gpu_sync, size) == 0);
 unsafe impl crate::abi::Versioned for mln_gpu_sync {
@@ -356,6 +344,10 @@ const _: () = assert!(core::mem::offset_of!(mln_projection_mode_options, size) =
 unsafe impl crate::abi::Versioned for mln_projection_mode_options {
     const NAME: &'static str = "mln_projection_mode_options";
 }
+const _: () = assert!(core::mem::offset_of!(mln_queue_lock, size) == 0);
+unsafe impl crate::abi::Versioned for mln_queue_lock {
+    const NAME: &'static str = "mln_queue_lock";
+}
 const _: () = assert!(core::mem::offset_of!(mln_render_abandon_result, size) == 0);
 unsafe impl crate::abi::Versioned for mln_render_abandon_result {
     const NAME: &'static str = "mln_render_abandon_result";
@@ -458,9 +450,9 @@ const _: () = assert!(core::mem::offset_of!(mln_style_transition_options, size) 
 unsafe impl crate::abi::Versioned for mln_style_transition_options {
     const NAME: &'static str = "mln_style_transition_options";
 }
-const _: () = assert!(core::mem::offset_of!(mln_vulkan_device_descriptor, size) == 0);
-unsafe impl crate::abi::Versioned for mln_vulkan_device_descriptor {
-    const NAME: &'static str = "mln_vulkan_device_descriptor";
+const _: () = assert!(core::mem::offset_of!(mln_vulkan_device_options, size) == 0);
+unsafe impl crate::abi::Versioned for mln_vulkan_device_options {
+    const NAME: &'static str = "mln_vulkan_device_options";
 }
 const _: () = assert!(core::mem::offset_of!(mln_vulkan_texture_frame, size) == 0);
 unsafe impl crate::abi::Versioned for mln_vulkan_texture_frame {
@@ -547,8 +539,7 @@ pub const KNOWN_GESTURE_TAP_DRAG_OPTION_FIELDS: mln_gesture_tap_drag_option_fiel
 pub const KNOWN_GESTURE_TAP_ZOOM_OPTION_FIELDS: mln_gesture_tap_zoom_option_fields = MLN_GESTURE_TAP_ZOOM_OPTION_ENABLED
     | MLN_GESTURE_TAP_ZOOM_OPTION_ZOOM_LEVELS | MLN_GESTURE_TAP_ZOOM_OPTION_ANCHOR;
 pub const KNOWN_GPU_DEVICE_OPTION_FIELDS: mln_gpu_device_option_fields = MLN_GPU_DEVICE_OPTION_BACKEND
-    | MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX | MLN_GPU_DEVICE_OPTION_ADAPTER_UUID
-    | MLN_GPU_DEVICE_OPTION_ADAPTER_LUID | MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API
+    | MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX | MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API
     | MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT;
 pub const KNOWN_GPU_EXPORT_KIND_FLAGS: mln_gpu_export_kind_flags = MLN_GPU_EXPORT_KIND_FLAG_IO_SURFACE
     | MLN_GPU_EXPORT_KIND_FLAG_DMA_BUF | MLN_GPU_EXPORT_KIND_FLAG_ANDROID_HARDWARE_BUFFER

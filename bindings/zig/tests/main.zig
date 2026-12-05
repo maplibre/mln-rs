@@ -351,6 +351,31 @@ test "a log handler on a released queue fails, and is dropped" {
     try testing.expectEqual(@as(u32, 0), logs.messages);
 }
 
+test "a registration in the options of a refused call is dropped once" {
+    const Lock = struct {
+        locks: u32 = 0,
+        deinits: u32 = 0,
+
+        fn setLocked(self: *@This(), locked: bool) void {
+            _ = locked;
+            self.locks += 1;
+        }
+
+        fn deinit(self: *@This()) void {
+            self.deinits += 1;
+        }
+    };
+    var lock: Lock = .{};
+    const short_uuid: [7]u8 = @splat(0);
+    var diagnostic: mln.Diagnostic = .{};
+    try testing.expectError(error.InvalidArgument, mln.GpuDevice.create(.{
+        .adapter_uuid = &short_uuid,
+        .queue_lock = .{ .callback = .init(&lock, Lock.setLocked, Lock.deinit) },
+    }, &diagnostic));
+    try testing.expectEqual(@as(u32, 1), lock.deinits);
+    try testing.expectEqual(@as(u32, 0), lock.locks);
+}
+
 test "the async severities take a flags set" {
     mln.logging.setAsyncSeverityMask(.{ .@"error" = true });
     mln.logging.setAsyncSeverityMask(.default);

@@ -2,14 +2,664 @@
 
 //! `gpu_device.h`: the GPU devices that render sessions render on.
 
-use mln_ffi_runtime::api::gpu_device::GpuDevice;
+use core::ffi::c_void;
+use core::ptr::null_mut;
+use std::sync::Arc;
 
-use crate::export::catch_and_log;
-use crate::generated::types::mln_gpu_device;
+use mln_ffi_runtime::api::gpu_device::{
+    D3d12DeviceDescriptor, GpuDevice, GpuDeviceCapabilities, GpuDeviceOptions,
+    MetalDeviceDescriptor, VulkanDeviceOptions,
+};
+use mln_ffi_runtime::api::render_target::{
+    QueueLock, QueueLockCallback, VulkanContextDescriptor, WebGpuContextDescriptor,
+};
+use mln_ffi_runtime::vocab::{Enumeration, NativePointer};
+
+use crate::abi::{self, Fields};
+use crate::buffer;
+use crate::callback::{Held, Registration};
+use crate::error::Error;
+use crate::export::{ForbidReentry, REENTRY, catch_and_log};
+use crate::exports::render_target::read_open_gl_context_descriptor;
+use crate::generated::types::{
+    MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX, MLN_GPU_DEVICE_OPTION_BACKEND,
+    MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API,
+    MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT, mln_d3d12_device_descriptor,
+    mln_diagnostic, mln_gpu_device, mln_gpu_device_capabilities,
+    mln_gpu_device_option_fields, mln_gpu_device_options, mln_metal_device_descriptor,
+    mln_open_gl_context_descriptor, mln_queue_lock, mln_status,
+    mln_vulkan_context_descriptor, mln_vulkan_device_options,
+    mln_web_gpu_context_descriptor,
+};
 use crate::handles;
+
+/// The bits of `mln_gpu_device_option_fields` that name a field.
+const KNOWN_GPU_DEVICE_OPTION_FIELDS: mln_gpu_device_option_fields = MLN_GPU_DEVICE_OPTION_BACKEND
+    | MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX | MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API
+    | MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT;
+
+/// A host's `mln_queue_lock_callback`, with its user data.
+struct CQueueLockCallback {
+    callback: unsafe extern "C" fn(*mut c_void, bool) -> mln_status,
+    registration: Option<Arc<Registration>>,
+}
+
+impl QueueLockCallback for CQueueLockCallback {
+    fn set_locked(&self, locked: bool) {
+        let _forbid = ForbidReentry::enter(REENTRY);
+        let Some(registration) = &self.registration else { return };
+        let callback = self.callback;
+        let status = registration
+            .call(|user_data| {
+                // SAFETY: the host's callback, with its user data, and arguments that live until it
+                // returns.
+                unsafe { callback(user_data.get(), locked) }
+            });
+        let _ = status;
+    }
+}
+
+impl Drop for CQueueLockCallback {
+    fn drop(&mut self) {
+        // The release of the host's user data can't call the library either.
+        let _forbid = ForbidReentry::enter(REENTRY);
+        drop(self.registration.take());
+    }
+}
+
+/// Reads a caller's `mln_queue_lock`, and the registration of its user data, which stays the
+/// caller's until the call that takes it accepts it.
+///
+/// # Safety
+///
+/// `lock` is null or points to a readable `mln_queue_lock` of the size it declares.
+unsafe fn read_queue_lock(
+    lock: *const mln_queue_lock,
+) -> Result<(QueueLock, Arc<Registration>), Error> {
+    // SAFETY: the caller's contract.
+    let lock = unsafe { abi::read_sized(lock) }?;
+    let Some(callback) = lock.callback else {
+        return Err(Error::invalid_argument("queue lock requires a callback"));
+    };
+    let registration = Arc::new(
+        Registration::new(lock.user_data, lock.release_user_data, handles::NULL)?,
+    );
+    let callback = Box::new(CQueueLockCallback {
+        callback,
+        registration: Some(Arc::clone(&registration)),
+    });
+    let lock = QueueLock { callback };
+    Ok((lock, registration))
+}
+
+/// Reads a caller's `mln_gpu_device_options`, where null means the defaults, and the user data of
+/// the wakes and registrations it holds, which stays the caller's until the call that takes them
+/// accepts it.
+///
+/// # Safety
+///
+/// `options` is null or points to a readable `mln_gpu_device_options` of the size it declares,
+/// whose members are valid for the header's use of them.
+unsafe fn read_gpu_device_options(
+    options: *const mln_gpu_device_options,
+) -> Result<(GpuDeviceOptions, Held), Error> {
+    let mut held = Held::default();
+    if options.is_null() {
+        return Ok((GpuDeviceOptions::default(), held));
+    }
+    // SAFETY: the caller's contract.
+    let copy = unsafe { abi::read_sized_uninit(options) }?;
+    let options = copy.as_ptr();
+    // SAFETY: the caller's contract: `fields` is initialized.
+    let fields = Fields::new(
+        unsafe { (*options).fields },
+        KNOWN_GPU_DEVICE_OPTION_FIELDS,
+        "mln_gpu_device_options.fields",
+    )?;
+    // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
+    let backend = unsafe {
+        fields.read(MLN_GPU_DEVICE_OPTION_BACKEND, &raw const (*options).backend)
+    };
+    // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
+    let adapter_index = unsafe {
+        fields
+            .read(
+                MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX,
+                &raw const (*options).adapter_index,
+            )
+    };
+    // SAFETY: the caller's contract: a member without a bit is initialized, and its array valid.
+    let adapter_uuid = unsafe {
+        buffer::items(
+            (*options).adapter_uuid,
+            (*options).adapter_uuid_size,
+            (
+                "mln_gpu_device_options.adapter_uuid",
+                "mln_gpu_device_options.adapter_uuid_size",
+            ),
+        )
+    }?
+        .to_vec();
+    // SAFETY: the caller's contract: a member without a bit is initialized, and its array valid.
+    let adapter_luid = unsafe {
+        buffer::items(
+            (*options).adapter_luid,
+            (*options).adapter_luid_size,
+            (
+                "mln_gpu_device_options.adapter_luid",
+                "mln_gpu_device_options.adapter_luid_size",
+            ),
+        )
+    }?
+        .to_vec();
+    // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
+    let open_gl_client_api = unsafe {
+        fields
+            .read(
+                MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API,
+                &raw const (*options).open_gl_client_api,
+            )
+    };
+    // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
+    let open_gl_single_context = unsafe {
+        fields
+            .read(
+                MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT,
+                &raw const (*options).open_gl_single_context,
+            )
+    };
+    // SAFETY: the caller's contract: a member without a bit is initialized.
+    let queue_lock = unsafe { (*options).queue_lock };
+    let queue_lock = if queue_lock.is_null() {
+        None
+    } else {
+        // SAFETY: the caller's contract: a registration that isn't null is valid.
+        let (queue_lock, registration) = unsafe { read_queue_lock(queue_lock) }?;
+        held.registration(registration);
+        Some(queue_lock)
+    };
+    Ok((
+        GpuDeviceOptions {
+            backend: backend
+                .map(|value| abi::enumeration(value, "mln_gpu_device_options.backend"))
+                .transpose()?,
+            adapter_index,
+            adapter_uuid,
+            adapter_luid,
+            open_gl_client_api: open_gl_client_api
+                .map(|value| abi::enumeration(
+                    value,
+                    "mln_gpu_device_options.open_gl_client_api",
+                ))
+                .transpose()?,
+            open_gl_single_context,
+            queue_lock,
+        },
+        held,
+    ))
+}
+
+/// Reads a caller's `mln_vulkan_device_options`, where null means the defaults, and the user data
+/// of the wakes and registrations it holds, which stays the caller's until the call that takes them
+/// accepts it.
+///
+/// # Safety
+///
+/// `options` is null or points to a readable `mln_vulkan_device_options` of the size it declares,
+/// whose members are valid for the header's use of them.
+unsafe fn read_vulkan_device_options(
+    options: *const mln_vulkan_device_options,
+) -> Result<(VulkanDeviceOptions, Held), Error> {
+    let mut held = Held::default();
+    if options.is_null() {
+        return Ok((VulkanDeviceOptions::default(), held));
+    }
+    // SAFETY: the caller's contract.
+    let copy = unsafe { abi::read_sized_uninit(options) }?;
+    let options = copy.as_ptr();
+    let enabled_extensions = {
+        // SAFETY: the caller's contract: a member without a bit is initialized, and its array
+        // valid.
+        let items = unsafe {
+            buffer::items(
+                (*options).enabled_extensions,
+                (*options).enabled_extension_count,
+                (
+                    "mln_vulkan_device_options.enabled_extensions",
+                    "mln_vulkan_device_options.enabled_extension_count",
+                ),
+            )
+        }?;
+        let mut list = Vec::with_capacity(items.len());
+        for item in items {
+            // SAFETY: the caller's view.
+            let item = unsafe {
+                buffer::text(*item, "mln_vulkan_device_options.enabled_extensions")
+            }?
+                .to_owned();
+            list.push(item);
+        }
+        list
+    };
+    // SAFETY: the caller's contract: a member without a bit is initialized.
+    let queue_lock = unsafe { (*options).queue_lock };
+    let queue_lock = if queue_lock.is_null() {
+        None
+    } else {
+        // SAFETY: the caller's contract: a registration that isn't null is valid.
+        let (queue_lock, registration) = unsafe { read_queue_lock(queue_lock) }?;
+        held.registration(registration);
+        Some(queue_lock)
+    };
+    Ok((
+        VulkanDeviceOptions {
+            enabled_extensions,
+            queue_lock,
+        },
+        held,
+    ))
+}
+
+/// Decodes a caller's `mln_vulkan_context_descriptor`.
+fn decode_vulkan_context_descriptor(
+    value: mln_vulkan_context_descriptor,
+) -> Result<VulkanContextDescriptor, Error> {
+    let instance = abi::native_pointer(
+        value.instance,
+        "mln_vulkan_context_descriptor.instance",
+    )?;
+    let physical_device = abi::native_pointer(
+        value.physical_device,
+        "mln_vulkan_context_descriptor.physical_device",
+    )?;
+    let device = abi::native_pointer(
+        value.device,
+        "mln_vulkan_context_descriptor.device",
+    )?;
+    let graphics_queue = abi::native_pointer(
+        value.graphics_queue,
+        "mln_vulkan_context_descriptor.graphics_queue",
+    )?;
+    Ok(VulkanContextDescriptor {
+        instance,
+        physical_device,
+        device,
+        graphics_queue,
+        graphics_queue_family_index: value.graphics_queue_family_index,
+        get_instance_proc_addr: NativePointer::new(value.get_instance_proc_addr),
+        get_device_proc_addr: NativePointer::new(value.get_device_proc_addr),
+    })
+}
+
+/// Decodes a caller's `mln_metal_device_descriptor`.
+fn decode_metal_device_descriptor(
+    value: mln_metal_device_descriptor,
+) -> Result<MetalDeviceDescriptor, Error> {
+    let device = abi::native_pointer(
+        value.device,
+        "mln_metal_device_descriptor.device",
+    )?;
+    Ok(MetalDeviceDescriptor {
+        device,
+        command_queue: NativePointer::new(value.command_queue),
+    })
+}
+
+/// Decodes a caller's `mln_d3d12_device_descriptor`.
+fn decode_d3d12_device_descriptor(
+    value: mln_d3d12_device_descriptor,
+) -> Result<D3d12DeviceDescriptor, Error> {
+    let device = abi::native_pointer(
+        value.device,
+        "mln_d3d12_device_descriptor.device",
+    )?;
+    let command_queue = abi::native_pointer(
+        value.command_queue,
+        "mln_d3d12_device_descriptor.command_queue",
+    )?;
+    Ok(D3d12DeviceDescriptor {
+        device,
+        command_queue,
+    })
+}
+
+/// Decodes a caller's `mln_web_gpu_context_descriptor`.
+fn decode_web_gpu_context_descriptor(
+    value: mln_web_gpu_context_descriptor,
+) -> Result<WebGpuContextDescriptor, Error> {
+    let device = abi::web_object(value.device, "mln_web_gpu_context_descriptor.device")?;
+    Ok(WebGpuContextDescriptor { device })
+}
+
+/// Encodes a `mln_gpu_device_capabilities` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+fn encode_gpu_device_capabilities(
+    value: GpuDeviceCapabilities,
+) -> mln_gpu_device_capabilities {
+    mln_gpu_device_capabilities {
+        size: 0,
+        backend: value.backend.value(),
+        target_kinds: value.target_kinds.bits(),
+        export_kinds: value.export_kinds.bits(),
+        sync_kinds: value.sync_kinds.bits(),
+        depth_stencil_formats: value.depth_stencil_formats.bits(),
+        depth_export_kinds: value.depth_export_kinds.bits(),
+    }
+}
+
+/// Encodes a `mln_vulkan_context_descriptor` for the caller.
+fn encode_vulkan_context_descriptor(
+    value: VulkanContextDescriptor,
+) -> mln_vulkan_context_descriptor {
+    mln_vulkan_context_descriptor {
+        instance: value.instance.as_ptr(),
+        physical_device: value.physical_device.as_ptr(),
+        device: value.device.as_ptr(),
+        graphics_queue: value.graphics_queue.as_ptr(),
+        graphics_queue_family_index: value.graphics_queue_family_index,
+        get_instance_proc_addr: if let Some(value) = value.get_instance_proc_addr {
+            value.as_ptr()
+        } else {
+            null_mut()
+        },
+        get_device_proc_addr: if let Some(value) = value.get_device_proc_addr {
+            value.as_ptr()
+        } else {
+            null_mut()
+        },
+    }
+}
+
+/// Encodes a `mln_d3d12_device_descriptor` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+fn encode_d3d12_device_descriptor(
+    value: D3d12DeviceDescriptor,
+) -> mln_d3d12_device_descriptor {
+    mln_d3d12_device_descriptor {
+        size: 0,
+        device: value.device.as_ptr(),
+        command_queue: value.command_queue.as_ptr(),
+    }
+}
+
+/// Creates a GPU device that the library owns, for render sessions to share.
+///
+/// The sessions on a device share its GPU and queue: one `VkDevice` and queue, one `MTLDevice` and
+/// command queue, or one OpenGL share group. A map's attach creates a device of its own when it
+/// gets none. Create one to share it among the sessions of many maps, or to pick the backend or the
+/// GPU. A Vulkan device enables the presentation, timeline semaphore, external memory, and external
+/// semaphore extensions that its GPU offers.
+///
+/// # Safety
+///
+/// `options`, `out_device` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_gpu_device_create(
+    options: *const mln_gpu_device_options,
+    out_device: *mut mln_gpu_device,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
+        // SAFETY: the caller's contract.
+        let (options, options_held) = unsafe { read_gpu_device_options(options) }?;
+        // The library owns the user data from before the call, which may drop the registration
+        // before it returns.
+        options_held.accept();
+        let result = GpuDevice::create(options);
+        if result.is_err() {
+            // A call that fails leaves the user data with the caller.
+            options_held.revoke();
+        }
+        let device = result?;
+        *out_device = handles::insert(device)?;
+        Ok(())
+    })
+}
+
+/// Wraps your Vulkan device and queue, so that sessions render on them.
+///
+/// Sessions on the device render into your images, present to your surfaces, and submit to your
+/// queue, under your queue lock when you give one. Sessions of several devices that wrap one queue
+/// never submit to it at once.
+///
+/// The device must have the extensions that its sessions use enabled: `VK_KHR_swapchain` for
+/// windows and Vulkan surfaces, `VK_KHR_external_semaphore_fd` for `MLN_GPU_SYNC_KIND_SYNC_FD`,
+/// `VK_KHR_external_memory_fd` for `MLN_GPU_EXPORT_KIND_OPAQUE_FD`, and that with
+/// `VK_EXT_external_memory_dma_buf` and `VK_EXT_image_drm_format_modifier` for
+/// `MLN_GPU_EXPORT_KIND_DMA_BUF`. List the ones you enabled in `enabled_extensions`. When the GPU
+/// supports timeline semaphores, also enable the `timelineSemaphore` feature, of Vulkan 1.2 or
+/// `VK_KHR_timeline_semaphore`: the device offers `MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE`
+/// wherever the GPU supports it.
+///
+/// Keep the objects that the descriptor names alive until every session on the device detaches or
+/// is released, or is abandoned, and the device is released.
+///
+/// # Safety
+///
+/// `options`, `out_device` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_vulkan(
+    descriptor: mln_vulkan_context_descriptor,
+    options: *const mln_vulkan_device_options,
+    out_device: *mut mln_gpu_device,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
+        let descriptor = decode_vulkan_context_descriptor(descriptor)?;
+        // SAFETY: the caller's contract.
+        let (options, options_held) = unsafe { read_vulkan_device_options(options) }?;
+        // The library owns the user data from before the call, which may drop the registration
+        // before it returns.
+        options_held.accept();
+        let result = GpuDevice::wrap_vulkan(descriptor, options);
+        if result.is_err() {
+            // A call that fails leaves the user data with the caller.
+            options_held.revoke();
+        }
+        let device = result?;
+        *out_device = handles::insert(device)?;
+        Ok(())
+    })
+}
+
+/// Wraps your Metal device and command queue, so that sessions render on them.
+///
+/// The device retains the objects that the descriptor names until every session on it ends and the
+/// device is released.
+///
+/// # Safety
+///
+/// `descriptor`, `out_device` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_metal(
+    descriptor: *const mln_metal_device_descriptor,
+    out_device: *mut mln_gpu_device,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
+        // SAFETY: the caller's contract.
+        let descriptor = unsafe { abi::read_sized(descriptor) }?;
+        let descriptor = decode_metal_device_descriptor(descriptor)?;
+        let device = GpuDevice::wrap_metal(descriptor)?;
+        *out_device = handles::insert(device)?;
+        Ok(())
+    })
+}
+
+/// Wraps your D3D12 device and direct command queue, so that sessions render on them.
+///
+/// Sessions on the device render into your textures and submit to your queue. The device references
+/// the objects that the descriptor names until every session on it ends and the device is released.
+///
+/// # Safety
+///
+/// `descriptor`, `out_device` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_d3d12(
+    descriptor: *const mln_d3d12_device_descriptor,
+    out_device: *mut mln_gpu_device,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
+        // SAFETY: the caller's contract.
+        let descriptor = unsafe { abi::read_sized(descriptor) }?;
+        let descriptor = decode_d3d12_device_descriptor(descriptor)?;
+        let device = GpuDevice::wrap_d3d12(descriptor)?;
+        *out_device = handles::insert(device)?;
+        Ok(())
+    })
+}
+
+/// Makes an OpenGL device whose share group is your context's.
+///
+/// Each session on the device makes a context of its own that shares objects with yours, so that it
+/// can render into your textures and present to your surfaces. A device that the library creates is
+/// a share group of its own.
+///
+/// WebGL has no share groups: a WebGL device is your context. Its sessions render into a borrowed
+/// ring of your `WebGLTexture`s in that context, or present to a web canvas target whose canvas is
+/// the context's own, and take turns in the context. The library resets the context's state that it
+/// tracks at the start of each frame, and leaves it undefined after.
+///
+/// Keep the objects that the descriptor names alive until every session on the device detaches or
+/// is released, or is abandoned, and the device is released.
+///
+/// # Safety
+///
+/// `descriptor`, `out_device` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_open_gl(
+    descriptor: *const mln_open_gl_context_descriptor,
+    out_device: *mut mln_gpu_device,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
+        // SAFETY: the caller's contract.
+        let descriptor = unsafe { read_open_gl_context_descriptor(descriptor) }?;
+        let device = GpuDevice::wrap_open_gl(descriptor)?;
+        *out_device = handles::insert(device)?;
+        Ok(())
+    })
+}
+
+/// Wraps your WebGPU device, so that sessions render on it, into your textures and your canvases.
+///
+/// # Safety
+///
+/// `out_device` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_web_gpu(
+    descriptor: mln_web_gpu_context_descriptor,
+    out_device: *mut mln_gpu_device,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
+        let descriptor = decode_web_gpu_context_descriptor(descriptor)?;
+        let device = GpuDevice::wrap_web_gpu(descriptor)?;
+        *out_device = handles::insert(device)?;
+        Ok(())
+    })
+}
 
 /// Releases a `mln_gpu_device`.
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn mln_gpu_device_release(device: mln_gpu_device) {
     catch_and_log(|| drop(handles::remove::<GpuDevice>(device)));
+}
+
+/// Reads what the device can do.
+///
+/// Check `export_kinds` before you attach an exported ring, to choose between the ring and a way of
+/// your own to show the map.
+///
+/// # Safety
+///
+/// `out_capabilities` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_gpu_device_get_capabilities(
+    device: mln_gpu_device,
+    out_capabilities: *mut mln_gpu_device_capabilities,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_capabilities) }?;
+        let device = handles::resolve::<GpuDevice>(device)?;
+        let capabilities = device.get_capabilities();
+        // SAFETY: the caller's contract.
+        unsafe {
+            abi::write_sized(
+                out_capabilities,
+                &encode_gpu_device_capabilities(capabilities),
+            )
+        }?;
+        Ok(())
+    })
+}
+
+/// Gets the Vulkan instance, device, and graphics queue of a Vulkan device.
+///
+/// Use them to make the images of a borrowed ring, or a surface, that sessions on the device render
+/// to. The sessions on the device share its graphics queue. To submit to the queue yourself, create
+/// the device with a queue lock. The objects stay valid until the device is released.
+///
+/// # Safety
+///
+/// `out_context` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_gpu_device_get_vulkan_context(
+    device: mln_gpu_device,
+    out_context: *mut mln_vulkan_context_descriptor,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        if out_context.is_null() {
+            return Err(Error::invalid_argument("out_context must not be null"));
+        }
+        let device = handles::resolve::<GpuDevice>(device)?;
+        let context = device.get_vulkan_context()?;
+        // SAFETY: the caller's contract.
+        unsafe { out_context.write(encode_vulkan_context_descriptor(context)) };
+        Ok(())
+    })
+}
+
+/// Gets the D3D12 device and direct command queue of a D3D12 device.
+///
+/// Use them to make the textures of a borrowed ring that sessions on the device render into, and to
+/// submit your reads of them, which the queue orders after the frames submitted before them. The
+/// objects stay valid until the device is released: add a reference of your own to keep one longer.
+///
+/// # Safety
+///
+/// `out_descriptor` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_gpu_device_get_d3d12_context(
+    device: mln_gpu_device,
+    out_descriptor: *mut mln_d3d12_device_descriptor,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_descriptor) }?;
+        let device = handles::resolve::<GpuDevice>(device)?;
+        let descriptor = device.get_d3d12_context()?;
+        // SAFETY: the caller's contract.
+        unsafe {
+            abi::write_sized(out_descriptor, &encode_d3d12_device_descriptor(descriptor))
+        }?;
+        Ok(())
+    })
 }

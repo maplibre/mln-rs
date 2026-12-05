@@ -29,7 +29,10 @@
 //! - `render_target`: the checks of the render targets that callers
 //!   describe, and their conversions that need no platform's objects;
 //! - `gpu_device`: the backends that this build draws with, and the GPU
-//!   devices that render sessions render on;
+//!   devices that render sessions render on, which the library creates or
+//!   wraps;
+//! - `web`: in a browser, the JavaScript objects that the host lends the
+//!   library;
 //! - the process-wide services: what happens at process exit
 //!   (`process_exit`), the thread that parses for callers that wait
 //!   (`parse_thread`), the network status that every runtime follows
@@ -57,6 +60,10 @@ pub mod custom_source;
 pub mod geojson_source;
 pub mod geometry;
 pub mod gesture;
+#[cfg_attr(
+    any(backend_vulkan, backend_metal, backend_d3d12, backend_gl),
+    expect(unsafe_code, reason = "a wrapped device takes the host's device objects, which the adapter vouches for")
+)]
 pub mod gpu_device;
 pub mod logging;
 pub mod map;
@@ -76,6 +83,8 @@ pub mod style;
 pub mod style_expression;
 pub mod url_rules;
 pub mod vocab;
+#[cfg(target_family = "wasm")]
+pub mod web;
 
 use mln_ffi_macros as ffi;
 use mln_style::error::Error;

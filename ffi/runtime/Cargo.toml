@@ -20,10 +20,10 @@ doctest = false
 [features]
 default = ["metal", "vulkan", "d3d12", "gl"]
 webgpu = ["mln_runtime/webgpu"]
-metal = ["mln_runtime/metal"]
-vulkan = ["mln_runtime/vulkan"]
-d3d12 = ["mln_runtime/d3d12"]
-gl = ["mln_runtime/gl"]
+metal = ["mln_runtime/metal", "dep:mln_mtl"]
+vulkan = ["mln_runtime/vulkan", "dep:mln_vulkan"]
+d3d12 = ["mln_runtime/d3d12", "dep:mln_d3d12"]
+gl = ["mln_runtime/gl", "dep:mln_gl"]
 
 [dependencies]
 # The GeoJSON geometries and features that callers pass as text.
@@ -41,6 +41,8 @@ mln_location_puck.workspace = true
 mln_engine.workspace = true
 # The attribute macros of the binding surface (src/api).
 mln_ffi_macros.workspace = true
+# The errors of the backends whose devices a host wraps.
+mln_gfx.workspace = true
 mln_style.workspace = true
 # The HTTP headers that the library manages, which a header rule can't set,
 # and the feature state and GeoJSON source options that callers pass.
@@ -49,6 +51,23 @@ parking_lot.workspace = true
 # The log bridge: the library's events, and wgpu's and naga's `log` records.
 tracing.workspace = true
 tracing-log.workspace = true
+
+# The backends whose devices a host wraps, and what such a device can do.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+mln_mtl = { workspace = true, optional = true }
+
+[target.'cfg(any(windows, all(unix, not(all(target_vendor = "apple", not(target_os = "macos")))), target_family = "wasm"))'.dependencies]
+mln_gl = { workspace = true, optional = true }
+
+[target.'cfg(not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm")))'.dependencies]
+mln_vulkan = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+mln_d3d12 = { workspace = true, optional = true }
+
+# The JavaScript objects that a browser host lends the library.
+[target.'cfg(target_family = "wasm")'.dependencies]
+wasm-bindgen.workspace = true
 
 # The C runtime: its atexit, which marks the start of process exit.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]

@@ -182,43 +182,51 @@ static void vulkan_set_target_rejects_malformed_replacements(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-static void lock_nothing(void* user_data) { (void)user_data; }
+static void lock_release(void* user_data) { (void)user_data; }
 
-// mln_gpu_device_wrap_vulkan() checks its descriptor and queue lock before it
-// looks the device's functions up, and a build without Vulkan wraps none.
+static mln_status lock_nothing(void* user_data, bool locked) {
+  (void)user_data;
+  (void)locked;
+  return MLN_STATUS_OK;
+}
+
+// mln_gpu_device_wrap_vulkan() checks its descriptor, options and queue lock
+// before it looks the device's functions up, and a build without Vulkan wraps
+// none.
 static void wrap_vulkan_rejects_malformed_descriptors(void) {
-  const mln_vulkan_device_descriptor fake = {
-    .size = sizeof(mln_vulkan_device_descriptor),
-    .context = {
-      .instance = MLN_TEST_FAKE_HANDLE,
-      .physical_device = MLN_TEST_FAKE_HANDLE,
-      .device = MLN_TEST_FAKE_HANDLE,
-      .graphics_queue = MLN_TEST_FAKE_HANDLE,
-    },
+  const mln_vulkan_context_descriptor fake = {
+    .instance = MLN_TEST_FAKE_HANDLE,
+    .physical_device = MLN_TEST_FAKE_HANDLE,
+    .device = MLN_TEST_FAKE_HANDLE,
+    .graphics_queue = MLN_TEST_FAKE_HANDLE,
   };
   mln_gpu_device device = MLN_HANDLE_NULL;
-  MLN_TEST_INVALID(mln_gpu_device_wrap_vulkan(NULL, &device, NULL));
-  MLN_TEST_INVALID(mln_gpu_device_wrap_vulkan(&fake, NULL, NULL));
-  mln_vulkan_device_descriptor edited = fake;
-  edited.size = sizeof(mln_vulkan_device_descriptor) - 1;
-  MLN_TEST_INVALID(mln_gpu_device_wrap_vulkan(&edited, &device, NULL));
+  MLN_TEST_INVALID(mln_gpu_device_wrap_vulkan(fake, NULL, NULL, NULL));
+  mln_vulkan_context_descriptor edited = fake;
+  edited.device = NULL;
+  MLN_TEST_INVALID(mln_gpu_device_wrap_vulkan(edited, NULL, &device, NULL));
   edited = fake;
-  edited.context.device = NULL;
-  MLN_TEST_INVALID(mln_gpu_device_wrap_vulkan(&edited, &device, NULL));
-  edited = fake;
-  edited.context.graphics_queue = NULL;
-  MLN_TEST_INVALID(mln_gpu_device_wrap_vulkan(&edited, &device, NULL));
-  edited = fake;
-  edited.queue_lock.lock = lock_nothing;
-  MLN_TEST_INVALID(mln_gpu_device_wrap_vulkan(&edited, &device, NULL));
-  edited = fake;
-  edited.queue_lock.release_user_data = lock_nothing;
-  MLN_TEST_INVALID(mln_gpu_device_wrap_vulkan(&edited, &device, NULL));
+  edited.graphics_queue = NULL;
+  MLN_TEST_INVALID(mln_gpu_device_wrap_vulkan(edited, NULL, &device, NULL));
+  mln_vulkan_device_options options = {
+    .size = sizeof(mln_vulkan_device_options) - 1
+  };
+  MLN_TEST_INVALID(mln_gpu_device_wrap_vulkan(fake, &options, &device, NULL));
+  mln_queue_lock lock = {
+    .size = sizeof(mln_queue_lock), .release_user_data = lock_release
+  };
+  options.size = sizeof(mln_vulkan_device_options);
+  options.queue_lock = &lock;
+  MLN_TEST_INVALID(mln_gpu_device_wrap_vulkan(fake, &options, &device, NULL));
+  lock.callback = lock_nothing;
+  lock.size = sizeof(mln_queue_lock) - 1;
+  MLN_TEST_INVALID(mln_gpu_device_wrap_vulkan(fake, &options, &device, NULL));
   mln_gpu_device occupied = 1;
-  MLN_TEST_INVALID(mln_gpu_device_wrap_vulkan(&fake, &occupied, NULL));
+  MLN_TEST_INVALID(mln_gpu_device_wrap_vulkan(fake, NULL, &occupied, NULL));
   if (!vulkan_build()) {
     MLN_TEST_STATUS(
-      MLN_STATUS_UNSUPPORTED, mln_gpu_device_wrap_vulkan(&fake, &device, NULL)
+      MLN_STATUS_UNSUPPORTED,
+      mln_gpu_device_wrap_vulkan(fake, NULL, &device, NULL)
     );
   }
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, device);

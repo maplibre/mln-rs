@@ -25,10 +25,8 @@ typedef enum MLN_BINDING(
 ) mln_gpu_device_option_field : uint32_t {
   MLN_GPU_DEVICE_OPTION_BACKEND = 1U << 0U,
   MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX = 1U << 1U,
-  MLN_GPU_DEVICE_OPTION_ADAPTER_UUID = 1U << 2U,
-  MLN_GPU_DEVICE_OPTION_ADAPTER_LUID = 1U << 3U,
-  MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API = 1U << 4U,
-  MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT = 1U << 5U,
+  MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API = 1U << 2U,
+  MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT = 1U << 3U,
 } mln_gpu_device_option_field;
 
 /** A set of mln_gpu_device_option_field bits. */
@@ -59,21 +57,21 @@ typedef struct mln_gpu_device_options {
   uint32_t adapter_index
     MLN_BINDING("mask=fields;bit=MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX");
   /**
-   * The 16-byte UUID of the GPU to use: Vulkan's
+   * The 16-byte UUID of the GPU to use, or empty for none: Vulkan's
    * `VkPhysicalDeviceIDProperties.deviceUUID`. Only a Vulkan device takes one.
    */
-  mln_buffer_view adapter_uuid MLN_BINDING(
-    "encoding=bytes;mask=fields;bit=MLN_GPU_DEVICE_OPTION_ADAPTER_UUID"
-  );
+  const uint8_t* adapter_uuid
+    MLN_BINDING("length=adapter_uuid_size;encoding=bytes");
+  size_t adapter_uuid_size;
   /**
-   * The 8-byte LUID of the GPU to use: on Windows, its DXGI adapter LUID,
-   * which Vulkan reports as `VkPhysicalDeviceIDProperties.deviceLUID` and
-   * D3D12 as `ID3D12Device::GetAdapterLuid`. Only a Vulkan or D3D12 device
-   * takes one.
+   * The 8-byte LUID of the GPU to use, or empty for none: on Windows, its DXGI
+   * adapter LUID, which Vulkan reports as
+   * `VkPhysicalDeviceIDProperties.deviceLUID` and D3D12 as
+   * `ID3D12Device::GetAdapterLuid`. Only a Vulkan or D3D12 device takes one.
    */
-  mln_buffer_view adapter_luid MLN_BINDING(
-    "encoding=bytes;mask=fields;bit=MLN_GPU_DEVICE_OPTION_ADAPTER_LUID"
-  );
+  const uint8_t* adapter_luid
+    MLN_BINDING("length=adapter_luid_size;encoding=bytes");
+  size_t adapter_luid_size;
   /**
    * The OpenGL API that an OpenGL device renders with. An EGL device
    * defaults to MLN_OPEN_GL_CLIENT_API_GLES, and takes
@@ -91,11 +89,59 @@ typedef struct mln_gpu_device_options {
     MLN_BINDING("mask=fields;bit=MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT");
   /**
    * Your lock on a Vulkan device's queue, when you submit to the queue that
-   * mln_gpu_device_get_vulkan_context() reports. Only a Vulkan device takes
-   * one.
+   * mln_gpu_device_get_vulkan_context() reports, or null for none. Only a
+   * Vulkan device takes one.
    */
-  mln_queue_lock queue_lock;
+  const mln_queue_lock* queue_lock MLN_BINDING("nullable=true");
 } mln_gpu_device_options;
+
+/** Options for mln_gpu_device_wrap_vulkan(). */
+typedef struct mln_vulkan_device_options {
+  uint32_t size;
+  /**
+   * The names of the device extensions that you enabled on the context's
+   * device, such as "VK_KHR_external_semaphore_fd". Vulkan offers no way to ask
+   * a device which extensions it has, so the device offers the export kinds and
+   * MLN_GPU_SYNC_KIND_SYNC_FD only when the extensions that they need are
+   * listed here, and none of them when the list is empty.
+   */
+  const mln_buffer_view* enabled_extensions
+    MLN_BINDING("length=enabled_extension_count");
+  size_t enabled_extension_count;
+  /**
+   * Your lock on the context's graphics queue, when you submit to it yourself,
+   * or null for none.
+   */
+  const mln_queue_lock* queue_lock MLN_BINDING("nullable=true");
+} mln_vulkan_device_options;
+
+/** Your Metal device and command queue, for mln_gpu_device_wrap_metal(). */
+typedef struct mln_metal_device_descriptor {
+  uint32_t size;
+  /** Your `MTLDevice`. */
+  void* device MLN_BINDING("required=true");
+  /**
+   * Your `MTLCommandQueue` on `device`, or null for a queue of the library's.
+   * With your queue, borrowed rings can use MLN_GPU_SYNC_KIND_QUEUE_ORDER.
+   */
+  void* command_queue;
+} mln_metal_device_descriptor;
+
+/**
+ * Your D3D12 device and direct command queue, as mln_gpu_device_wrap_d3d12()
+ * takes them and mln_gpu_device_get_d3d12_context() reports them.
+ */
+typedef struct mln_d3d12_device_descriptor {
+  uint32_t size;
+  /** Your `ID3D12Device`. */
+  void* device MLN_BINDING("required=true");
+  /**
+   * Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
+   * which sessions on the device submit to. Submit your reads of a borrowed
+   * ring's textures to it for MLN_GPU_SYNC_KIND_QUEUE_ORDER.
+   */
+  void* command_queue MLN_BINDING("required=true");
+} mln_d3d12_device_descriptor;
 
 /** What a GPU device can do. */
 typedef struct mln_gpu_device_capabilities {
@@ -122,89 +168,6 @@ typedef struct mln_gpu_device_capabilities {
    */
   mln_gpu_export_kind_flags depth_export_kinds;
 } mln_gpu_device_capabilities;
-
-/**
- * Your Vulkan device and queue, for mln_gpu_device_wrap_vulkan().
- *
- * The device must have the extensions that its sessions use enabled:
- * `VK_KHR_swapchain` for windows and Vulkan surfaces,
- * `VK_KHR_external_semaphore_fd` for MLN_GPU_SYNC_KIND_SYNC_FD,
- * `VK_KHR_external_memory_fd` for MLN_GPU_EXPORT_KIND_OPAQUE_FD, and that with
- * `VK_EXT_external_memory_dma_buf` and `VK_EXT_image_drm_format_modifier` for
- * MLN_GPU_EXPORT_KIND_DMA_BUF. List the ones you enabled in
- * `enabled_extensions`. When the GPU supports timeline semaphores, also enable
- * the `timelineSemaphore` feature, of Vulkan 1.2 or
- * `VK_KHR_timeline_semaphore`: the device offers
- * MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE wherever the GPU supports it.
- */
-typedef struct mln_vulkan_device_descriptor {
-  uint32_t size;
-  mln_vulkan_context_descriptor context;
-  /**
-   * Your lock on `context.graphics_queue`, when you submit to it yourself.
-   * Give every device that wraps the queue the same lock.
-   */
-  mln_queue_lock queue_lock;
-  /**
-   * The names of the device extensions that you enabled on `context.device`,
-   * such as "VK_KHR_external_semaphore_fd". Vulkan offers no way to ask a
-   * device which extensions it has, so the device offers the export kinds and
-   * MLN_GPU_SYNC_KIND_SYNC_FD only when the extensions that they need are
-   * listed here, and none of them when the list is empty.
-   */
-  const mln_buffer_view* enabled_extensions
-    MLN_BINDING("length=enabled_extension_count");
-  size_t enabled_extension_count;
-} mln_vulkan_device_descriptor;
-
-/** Your Metal device and command queue, for mln_gpu_device_wrap_metal(). */
-typedef struct mln_metal_device_descriptor {
-  uint32_t size;
-  /** Your `MTLDevice`. */
-  void* device MLN_BINDING("required=true");
-  /**
-   * Your `MTLCommandQueue` on `device`, or null for a queue of the library's.
-   * With your queue, borrowed rings can use MLN_GPU_SYNC_KIND_QUEUE_ORDER.
-   */
-  void* command_queue;
-} mln_metal_device_descriptor;
-
-/**
- * Your D3D12 device and direct command queue, for
- * mln_gpu_device_wrap_d3d12().
- */
-typedef struct mln_d3d12_device_descriptor {
-  uint32_t size;
-  /** Your `ID3D12Device`. */
-  void* device MLN_BINDING("required=true");
-  /**
-   * Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
-   * which sessions on the device submit to. Submit your reads of a borrowed
-   * ring's textures to it for MLN_GPU_SYNC_KIND_QUEUE_ORDER.
-   */
-  void* command_queue MLN_BINDING("required=true");
-} mln_d3d12_device_descriptor;
-
-/**
- * The D3D12 objects of a device, as mln_gpu_device_get_d3d12_context()
- * reports them.
- */
-typedef struct mln_gpu_device_d3d12_context_result {
-  uint32_t size;
-  /** The `ID3D12Device`. */
-  void* device;
-  /** The direct `ID3D12CommandQueue` that sessions on the device submit to. */
-  void* command_queue;
-} mln_gpu_device_d3d12_context_result;
-
-/**
- * The Vulkan objects of a device, as mln_gpu_device_get_vulkan_context()
- * reports them.
- */
-typedef struct mln_gpu_device_vulkan_context_result {
-  uint32_t size;
-  mln_vulkan_context_descriptor context;
-} mln_gpu_device_vulkan_context_result;
 
 /**
  * Creates a GPU device that the library owns, for render sessions to share.
@@ -244,7 +207,19 @@ MLN_API mln_status mln_gpu_device_create(
  * and submit to your queue, under your queue lock when you give one. Sessions
  * of several devices that wrap one queue never submit to it at once.
  *
+ * The device must have the extensions that its sessions use enabled:
+ * `VK_KHR_swapchain` for windows and Vulkan surfaces,
+ * `VK_KHR_external_semaphore_fd` for MLN_GPU_SYNC_KIND_SYNC_FD,
+ * `VK_KHR_external_memory_fd` for MLN_GPU_EXPORT_KIND_OPAQUE_FD, and that with
+ * `VK_EXT_external_memory_dma_buf` and `VK_EXT_image_drm_format_modifier` for
+ * MLN_GPU_EXPORT_KIND_DMA_BUF. List the ones you enabled in
+ * mln_vulkan_device_options.enabled_extensions. When the GPU supports timeline
+ * semaphores, also enable the `timelineSemaphore` feature, of Vulkan 1.2 or
+ * `VK_KHR_timeline_semaphore`: the device offers
+ * MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE wherever the GPU supports it.
+ *
  * Returns:
+ * - MLN_STATUS_INVALID_ARGUMENT when an extension's name holds a NUL.
  * - MLN_STATUS_UNSUPPORTED when mln_supported_render_backend_mask() lacks
  *   MLN_RENDER_BACKEND_FLAG_VULKAN.
  * - MLN_STATUS_NATIVE_ERROR when the library can't load the device's
@@ -256,7 +231,8 @@ MLN_API mln_status mln_gpu_device_create(
  */
 MLN_BINDING("platforms=android,freebsd,linux,macos,ohos,windows")
 MLN_API mln_status mln_gpu_device_wrap_vulkan(
-  const mln_vulkan_device_descriptor* descriptor,
+  mln_vulkan_context_descriptor descriptor,
+  const mln_vulkan_device_options* options MLN_BINDING("nullable=true"),
   mln_gpu_device* out_device MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
@@ -320,14 +296,16 @@ MLN_API mln_status mln_gpu_device_wrap_d3d12(
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when mln_open_gl_supported_context_provider_mask()
  *   lacks the context's platform.
+ * - MLN_STATUS_INVALID_ARGUMENT when a WebGL context names no
+ *   `WebGL2RenderingContext`.
  * - MLN_STATUS_NATIVE_ERROR when the platform rejects the context.
  *
  * Lifetimes:
- * Keep the objects that `context` names alive until every session on the
+ * Keep the objects that `descriptor` names alive until every session on the
  * device detaches or is released, or is abandoned, and you release the device.
  */
 MLN_API mln_status mln_gpu_device_wrap_open_gl(
-  const mln_open_gl_context_descriptor* context,
+  const mln_open_gl_context_descriptor* descriptor,
   mln_gpu_device* out_device MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
@@ -344,7 +322,7 @@ MLN_API mln_status mln_gpu_device_wrap_open_gl(
  */
 MLN_BINDING("platforms=web")
 MLN_API mln_status mln_gpu_device_wrap_web_gpu(
-  const mln_web_gpu_context_descriptor* context,
+  mln_web_gpu_context_descriptor descriptor,
   mln_gpu_device* out_device MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
@@ -373,13 +351,13 @@ MLN_API mln_status mln_gpu_device_get_capabilities(
  * - MLN_STATUS_UNSUPPORTED when the device doesn't render with Vulkan.
  *
  * Lifetimes:
- * The objects that `out_result` names stay valid until you release the
+ * The objects that `out_context` names stay valid until you release the
  * device.
  */
 MLN_BINDING("platforms=android,freebsd,linux,macos,ohos,windows")
 MLN_API mln_status mln_gpu_device_get_vulkan_context(
   mln_gpu_device device,
-  mln_gpu_device_vulkan_context_result* out_result MLN_BINDING("direction=out"),
+  mln_vulkan_context_descriptor* out_context MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
@@ -394,13 +372,13 @@ MLN_API mln_status mln_gpu_device_get_vulkan_context(
  * - MLN_STATUS_UNSUPPORTED when the device doesn't render with D3D12.
  *
  * Lifetimes:
- * The objects that `out_result` names stay valid until you release the
+ * The objects that `out_descriptor` names stay valid until you release the
  * device. Add a reference of your own to keep one longer.
  */
 MLN_BINDING("platforms=windows")
 MLN_API mln_status mln_gpu_device_get_d3d12_context(
   mln_gpu_device device,
-  mln_gpu_device_d3d12_context_result* out_result MLN_BINDING("direction=out"),
+  mln_d3d12_device_descriptor* out_descriptor MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 

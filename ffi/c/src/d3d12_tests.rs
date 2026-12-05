@@ -36,6 +36,10 @@ use crate::acquired_frame::{
     mln_acquired_frame_get_producer_sync, mln_acquired_frame_get_vulkan_texture, mln_acquired_frame_release,
     mln_render_session_acquire_frame,
 };
+use crate::exports::gpu_device::{
+    mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_get_d3d12_context,
+    mln_gpu_device_get_vulkan_context, mln_gpu_device_release, mln_gpu_device_wrap_d3d12,
+};
 use crate::exports::map::mln_map_set_style_json;
 use crate::exports::registry::{
     mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
@@ -58,15 +62,11 @@ use crate::generated::types::{
     MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED,
     mln_d3d12_borrowed_texture, mln_d3d12_borrowed_textures_target, mln_d3d12_composition_target,
     mln_d3d12_device_descriptor, mln_d3d12_texture_frame, mln_diagnostic, mln_dxgi_shared_texture_frame,
-    mln_exported_ring_target, mln_gpu_device, mln_gpu_device_capabilities, mln_gpu_device_d3d12_context_result,
-    mln_gpu_device_options, mln_gpu_device_vulkan_context_result, mln_gpu_sync, mln_logical_size, mln_map,
-    mln_plugin_draws, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer, mln_plugin_evaluation_result,
-    mln_plugin_layer_type_desc, mln_plugin_layer_vtable, mln_plugin_lend_parameters, mln_plugin_prepare_cx,
-    mln_render_target, mln_render_target_data, mln_runtime_options, mln_vulkan_texture_frame,
-};
-use crate::gpu_device::{
-    mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_get_d3d12_context,
-    mln_gpu_device_get_vulkan_context, mln_gpu_device_release, mln_gpu_device_wrap_d3d12,
+    mln_exported_ring_target, mln_gpu_device, mln_gpu_device_capabilities, mln_gpu_device_options, mln_gpu_sync,
+    mln_logical_size, mln_map, mln_plugin_draws, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer,
+    mln_plugin_evaluation_result, mln_plugin_layer_type_desc, mln_plugin_layer_vtable, mln_plugin_lend_parameters,
+    mln_plugin_prepare_cx, mln_render_target, mln_render_target_data, mln_runtime_options,
+    mln_vulkan_context_descriptor, mln_vulkan_texture_frame,
 };
 use crate::map::tests::{create_map, options, release_map, view};
 use crate::plugin_layer::layer::mln_registry_builder_register_layer_type;
@@ -103,7 +103,7 @@ fn d3d12_device() -> Option<mln_gpu_device> {
 
 /// The device's D3D12 device and queue.
 fn context(device: mln_gpu_device) -> (ID3D12Device, ID3D12CommandQueue) {
-    let mut result = sized::<mln_gpu_device_d3d12_context_result>();
+    let mut result = sized::<mln_d3d12_device_descriptor>();
     // SAFETY: local arguments.
     assert_eq!(unsafe { mln_gpu_device_get_d3d12_context(device, &raw mut result, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
     // SAFETY: the device's live objects; the clones add references.
@@ -300,7 +300,8 @@ fn a_d3d12_device_reports_its_targets_and_objects() {
     // SAFETY: a plain query of the device's queue.
     assert_eq!(D3D12_COMMAND_LIST_TYPE_DIRECT, unsafe { queue.GetDesc() }.Type);
     drop(d3d);
-    let mut vulkan = sized::<mln_gpu_device_vulkan_context_result>();
+    // SAFETY: zeros are a valid `mln_vulkan_context_descriptor`.
+    let mut vulkan: mln_vulkan_context_descriptor = unsafe { core::mem::zeroed() };
     // SAFETY: local arguments.
     let status = unsafe { mln_gpu_device_get_vulkan_context(device, &raw mut vulkan, NO_DIAGNOSTIC) };
     assert_eq!(MLN_STATUS_UNSUPPORTED, status);

@@ -977,25 +977,29 @@ static void parent_first_disposal_retires_a_native_render_attachment(void) {
   mln_test_render_fixture_destroy(&fixture);
 }
 
-static void lock_nothing(void* context) { (void)context; }
+static void lock_released(void* user_data) { (void)user_data; }
+
+static mln_status lock_nothing(void* user_data, bool locked) {
+  (void)user_data;
+  (void)locked;
+  return MLN_STATUS_OK;
+}
 
 // Only a Vulkan device takes a queue lock, because only the Vulkan driver
 // submits to a queue that the host can share.
 static void device_create_checks_the_queue_lock(void) {
-  mln_gpu_device_options options = {.size = sizeof(mln_gpu_device_options)};
+  mln_queue_lock lock = {
+    .size = sizeof(mln_queue_lock), .release_user_data = lock_released
+  };
+  mln_gpu_device_options options = {
+    .size = sizeof(mln_gpu_device_options), .queue_lock = &lock
+  };
   mln_gpu_device device = MLN_HANDLE_NULL;
-  options.queue_lock.release_user_data = lock_nothing;
   MLN_TEST_STATUS(
     MLN_STATUS_INVALID_ARGUMENT,
     mln_gpu_device_create(&options, &device, MLN_TEST_DIAGNOSTIC)
   );
-  options.queue_lock.release_user_data = NULL;
-  options.queue_lock.lock = lock_nothing;
-  MLN_TEST_STATUS(
-    MLN_STATUS_INVALID_ARGUMENT,
-    mln_gpu_device_create(&options, &device, MLN_TEST_DIAGNOSTIC)
-  );
-  options.queue_lock.unlock = lock_nothing;
+  lock.callback = lock_nothing;
   static const struct {
     mln_render_backend backend;
     uint32_t flag;

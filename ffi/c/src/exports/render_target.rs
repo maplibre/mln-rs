@@ -6,22 +6,25 @@
 use mln_ffi_runtime::api::map::{LogicalExtent, LogicalSize};
 use mln_ffi_runtime::api::render_target::{
     self, AndroidWindowTarget, D3d12BorrowedTexture, D3d12BorrowedTexturesTarget,
-    D3d12CompositionTarget, DmaBufFormat, ExportedRingTarget, GpuExportKinds,
-    MetalBorrowedTexture, MetalBorrowedTexturesTarget, MetalLayerTarget, OffscreenTarget,
-    OhosWindowTarget, OpenGlBorrowedTexture, OpenGlBorrowedTexturesTarget,
-    OpenGlSurfaceTarget, PhysicalSize, RenderTarget, VulkanBorrowedTexture,
-    VulkanBorrowedTexturesTarget, VulkanNonDispatchableHandle, VulkanSurfaceTarget,
-    WaylandSurfaceTarget, WebCanvasTarget, WebGlBorrowedTexture,
-    WebGlBorrowedTexturesTarget, WebGpuBorrowedTexture, WebGpuBorrowedTexturesTarget,
-    Win32WindowTarget, XlibWindowTarget,
+    D3d12CompositionTarget, DmaBufFormat, EglContextDescriptor, ExportedRingTarget,
+    GpuExportKinds, MetalBorrowedTexture, MetalBorrowedTexturesTarget, MetalLayerTarget,
+    OffscreenTarget, OhosWindowTarget, OpenGlBorrowedTexture,
+    OpenGlBorrowedTexturesTarget, OpenGlContextDescriptor, OpenGlSurfaceTarget,
+    PhysicalSize, RenderTarget, VulkanBorrowedTexture, VulkanBorrowedTexturesTarget,
+    VulkanNonDispatchableHandle, VulkanSurfaceTarget, WaylandSurfaceTarget,
+    WebCanvasTarget, WebGlBorrowedTexture, WebGlBorrowedTexturesTarget,
+    WebGlContextDescriptor, WebGpuBorrowedTexture, WebGpuBorrowedTexturesTarget,
+    WglContextDescriptor, Win32WindowTarget, XlibWindowTarget,
 };
+use mln_ffi_runtime::vocab::NativePointer;
 
 use crate::abi;
 use crate::buffer;
 use crate::error::Error;
 use crate::export::catch_and_log;
 use crate::generated::types::{
-    MLN_RENDER_TARGET_KIND_ANDROID_WINDOW,
+    MLN_OPEN_GL_CONTEXT_PLATFORM_EGL, MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL,
+    MLN_OPEN_GL_CONTEXT_PLATFORM_WGL, MLN_RENDER_TARGET_KIND_ANDROID_WINDOW,
     MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES,
     MLN_RENDER_TARGET_KIND_D3D12_COMPOSITION, MLN_RENDER_TARGET_KIND_EXPORTED_RING,
     MLN_RENDER_TARGET_KIND_METAL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_METAL_LAYER,
@@ -35,17 +38,57 @@ use crate::generated::types::{
     MLN_RENDER_TARGET_KIND_WIN32_WINDOW, MLN_RENDER_TARGET_KIND_XLIB_WINDOW,
     mln_android_window_target, mln_d3d12_borrowed_texture,
     mln_d3d12_borrowed_textures_target, mln_d3d12_composition_target, mln_diagnostic,
-    mln_dma_buf_format, mln_exported_ring_target, mln_logical_extent, mln_logical_size,
-    mln_metal_borrowed_texture, mln_metal_borrowed_textures_target,
-    mln_metal_layer_target, mln_offscreen_target, mln_ohos_window_target,
-    mln_open_gl_borrowed_texture, mln_open_gl_borrowed_textures_target,
+    mln_dma_buf_format, mln_egl_context_descriptor, mln_exported_ring_target,
+    mln_logical_extent, mln_logical_size, mln_metal_borrowed_texture,
+    mln_metal_borrowed_textures_target, mln_metal_layer_target, mln_offscreen_target,
+    mln_ohos_window_target, mln_open_gl_borrowed_texture,
+    mln_open_gl_borrowed_textures_target, mln_open_gl_context_descriptor,
     mln_open_gl_context_provider_flags, mln_open_gl_surface_target, mln_physical_size,
     mln_render_backend_flags, mln_render_target, mln_status, mln_vulkan_borrowed_texture,
     mln_vulkan_borrowed_textures_target, mln_vulkan_surface_target,
     mln_wayland_surface_target, mln_web_canvas_target, mln_web_gl_borrowed_texture,
-    mln_web_gl_borrowed_textures_target, mln_web_gpu_borrowed_texture,
-    mln_web_gpu_borrowed_textures_target, mln_win32_window_target, mln_xlib_window_target,
+    mln_web_gl_borrowed_textures_target, mln_web_gl_context_descriptor,
+    mln_web_gpu_borrowed_texture, mln_web_gpu_borrowed_textures_target,
+    mln_wgl_context_descriptor, mln_win32_window_target, mln_xlib_window_target,
 };
+
+/// Reads a caller's `mln_open_gl_context_descriptor`: the variant that its kind names.
+///
+/// # Safety
+///
+/// `descriptor` is null or points to a readable `mln_open_gl_context_descriptor` of the size it
+/// declares, whose kind names the member of its data that is initialized, with views and arrays
+/// that are valid for the header's use of them.
+pub(crate) unsafe fn read_open_gl_context_descriptor(
+    descriptor: *const mln_open_gl_context_descriptor,
+) -> Result<OpenGlContextDescriptor, Error> {
+    if descriptor.is_null() {
+        return Err(Error::invalid_argument("descriptor must not be null"));
+    }
+    // SAFETY: the caller's contract.
+    let descriptor = unsafe { descriptor.read() };
+    match descriptor.kind {
+        MLN_OPEN_GL_CONTEXT_PLATFORM_WGL => {
+            // SAFETY: `kind` names the member of `data` that the caller initialized.
+            let data = unsafe { descriptor.data.wgl };
+            let data = decode_wgl_context_descriptor(data)?;
+            Ok(OpenGlContextDescriptor::Wgl(data))
+        }
+        MLN_OPEN_GL_CONTEXT_PLATFORM_EGL => {
+            // SAFETY: `kind` names the member of `data` that the caller initialized.
+            let data = unsafe { descriptor.data.egl };
+            let data = decode_egl_context_descriptor(data)?;
+            Ok(OpenGlContextDescriptor::Egl(data))
+        }
+        MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL => {
+            // SAFETY: `kind` names the member of `data` that the caller initialized.
+            let data = unsafe { descriptor.data.web_gl };
+            let data = decode_web_gl_context_descriptor(data)?;
+            Ok(OpenGlContextDescriptor::WebGl(data))
+        }
+        kind => Err(abi::unknown(kind, "mln_open_gl_context_descriptor.kind")),
+    }
+}
 
 /// Reads a caller's `mln_render_target`: the variant that its kind names.
 ///
@@ -185,6 +228,57 @@ fn decode_logical_extent(value: mln_logical_extent) -> LogicalExtent {
         height: value.height,
         scale_factor: value.scale_factor,
     }
+}
+
+/// Decodes a caller's `mln_wgl_context_descriptor`.
+fn decode_wgl_context_descriptor(
+    value: mln_wgl_context_descriptor,
+) -> Result<WglContextDescriptor, Error> {
+    let device_context = abi::native_pointer(
+        value.device_context,
+        "mln_wgl_context_descriptor.device_context",
+    )?;
+    let share_context = abi::native_pointer(
+        value.share_context,
+        "mln_wgl_context_descriptor.share_context",
+    )?;
+    Ok(WglContextDescriptor {
+        device_context,
+        share_context,
+        get_proc_address: NativePointer::new(value.get_proc_address),
+    })
+}
+
+/// Decodes a caller's `mln_egl_context_descriptor`.
+fn decode_egl_context_descriptor(
+    value: mln_egl_context_descriptor,
+) -> Result<EglContextDescriptor, Error> {
+    let display = abi::native_pointer(
+        value.display,
+        "mln_egl_context_descriptor.display",
+    )?;
+    let config = abi::native_pointer(value.config, "mln_egl_context_descriptor.config")?;
+    let share_context = abi::native_pointer(
+        value.share_context,
+        "mln_egl_context_descriptor.share_context",
+    )?;
+    Ok(EglContextDescriptor {
+        display,
+        config,
+        share_context,
+        get_proc_address: NativePointer::new(value.get_proc_address),
+    })
+}
+
+/// Decodes a caller's `mln_web_gl_context_descriptor`.
+fn decode_web_gl_context_descriptor(
+    value: mln_web_gl_context_descriptor,
+) -> Result<WebGlContextDescriptor, Error> {
+    let context = abi::web_object(
+        value.context,
+        "mln_web_gl_context_descriptor.context",
+    )?;
+    Ok(WebGlContextDescriptor { context })
 }
 
 /// Decodes a caller's `mln_offscreen_target`.

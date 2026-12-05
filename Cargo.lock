@@ -2995,15 +2995,21 @@ dependencies = [
  "glam",
  "libc",
  "mln-rs-builtins",
+ "mln-rs-d3d12",
  "mln-rs-engine",
  "mln-rs-ffi-macros",
+ "mln-rs-gfx",
+ "mln-rs-gl",
  "mln-rs-location-puck",
+ "mln-rs-mtl",
  "mln-rs-runtime",
  "mln-rs-style",
+ "mln-rs-vulkan",
  "parking_lot",
  "serde_json",
  "tracing",
  "tracing-log",
+ "wasm-bindgen",
 ]
 
 [[package]]

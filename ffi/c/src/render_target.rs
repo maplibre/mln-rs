@@ -4,7 +4,7 @@
 use core::ffi::c_void;
 use core::ptr::NonNull;
 
-use ::mln_runtime::{BorrowedRing, ExportKind, ExportKinds, ExportedRing, RenderTarget, Surface, SurfaceType};
+use ::mln_runtime::{BorrowedRing, ExportKind, ExportedRing, RenderTarget, Surface, SurfaceType};
 use mln_ffi_runtime::api::render_target::{self as descriptor};
 use mln_style::error::ErrorKind;
 use mln_style::size::Size;
@@ -677,11 +677,6 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
     Ok(target)
 }
 
-/// The `mln_gpu_export_kind_flag` bits of `kinds`.
-pub(crate) fn export_flags(kinds: ExportKinds) -> crate::generated::types::mln_gpu_export_kind_flags {
-    kinds.iter().map(|kind| 1 << (export_kind_value(kind) - 1)).fold(0, |flags, bit| flags | bit)
-}
-
 /// The `mln_gpu_export_kind` of `kind`.
 pub(crate) fn export_kind_value(kind: ExportKind) -> crate::generated::types::mln_gpu_export_kind {
     use crate::generated::types::{
@@ -1009,8 +1004,11 @@ mod tests {
     fn an_ohos_window_target_holds_its_window_and_presents_on_each_backend() {
         use std::os::fd::FromRawFd as _;
 
+        use mln_ffi_runtime::api::render_target::RenderBackend;
+        use mln_ffi_runtime::vocab::Enumeration as _;
         use parking_lot::{Condvar, Mutex};
 
+        use crate::exports::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities};
         use crate::exports::map::mln_map_set_style_json;
         use crate::generated::types::{
             MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
@@ -1018,7 +1016,6 @@ mod tests {
             MLN_RENDER_TARGET_KIND_FLAG_OHOS_WINDOW, MLN_STATUS_OK, mln_gpu_device_capabilities,
             mln_gpu_device_options, mln_render_session_capabilities,
         };
-        use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities};
         use crate::map::tests::{create_map, options, release_map, view};
         use crate::render_session::mln_render_session_get_capabilities;
         use crate::render_session::tests::{attach_options, demand, release_session, sized, wait_for_result};
@@ -1175,10 +1172,10 @@ mod tests {
         assert_eq!((status, session), (MLN_STATUS_INVALID_ARGUMENT, 0));
 
         let mut presented = 0;
-        for (index, (backend, value, _)) in gpu_device::BACKENDS.iter().enumerate() {
+        for (index, backend) in mln_ffi_runtime::gpu_device::BACKENDS.iter().enumerate() {
             let mut device_options = sized::<mln_gpu_device_options>();
             device_options.fields = MLN_GPU_DEVICE_OPTION_BACKEND;
-            device_options.backend = *value;
+            device_options.backend = RenderBackend::from(*backend).value();
             let mut device = 0;
             // SAFETY: local arguments.
             if unsafe { mln_gpu_device_create(&raw const device_options, &raw mut device, core::ptr::null_mut()) }
@@ -1284,11 +1281,14 @@ mod tests {
     #[test]
     #[ignore = "needs an X server"]
     fn an_xlib_window_target_presents_moves_and_rescales_on_each_backend() {
+        use mln_ffi_runtime::api::render_target::RenderBackend;
+        use mln_ffi_runtime::vocab::Enumeration as _;
         use winit::dpi::PhysicalSize;
         use winit::event_loop::EventLoop;
         use winit::platform::x11::EventLoopBuilderExtX11;
         use winit::window::Window;
 
+        use crate::exports::gpu_device::mln_gpu_device_create;
         use crate::exports::map::mln_map_set_style_json;
         use crate::exports::render_session::mln_render_session_resize;
         use crate::generated::types::{
@@ -1296,7 +1296,6 @@ mod tests {
             MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION, MLN_STATUS_OK, mln_gpu_device_options,
             mln_render_session_capabilities,
         };
-        use crate::gpu_device::mln_gpu_device_create;
         use crate::map::tests::{create_map, options, release_map, view};
         use crate::render_session::mln_render_session_get_capabilities;
         use crate::render_session::tests::{attach_options, demand, release_session, sized, snapshot, wait_for_result};
@@ -1328,12 +1327,12 @@ mod tests {
 
         // A session on a library device of each backend, then one that makes
         // its own.
-        let mut devices: Vec<_> = gpu_device::BACKENDS
+        let mut devices: Vec<_> = mln_ffi_runtime::gpu_device::BACKENDS
             .iter()
-            .map(|(backend, value, _)| {
+            .map(|backend| {
                 let mut options = sized::<mln_gpu_device_options>();
                 options.fields = MLN_GPU_DEVICE_OPTION_BACKEND;
-                options.backend = *value;
+                options.backend = RenderBackend::from(*backend).value();
                 let mut device = 0;
                 // SAFETY: local arguments.
                 let status =

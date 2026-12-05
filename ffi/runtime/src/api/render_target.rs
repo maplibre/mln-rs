@@ -5,7 +5,11 @@ use mln_style::error::Error;
 #[cfg(doc)]
 use mln_style::error::ErrorKind;
 
+#[cfg(doc)]
+use crate::api::gpu_device::{GpuDevice, GpuDeviceOptions, VulkanDeviceOptions};
 use crate::api::map::{LogicalExtent, LogicalSize};
+#[cfg(doc)]
+use crate::api::render_session::RenderSession;
 use crate::ffi;
 use crate::vocab::{NativeId, NativePointer, WebObject};
 
@@ -202,6 +206,128 @@ pub enum OpenGlClientApi {
 #[ffi::flags(bits(WGL = 0, EGL = 1, WEB_GL = 2))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct OpenGlContextProviders(u32);
+
+/// Locks or unlocks the Vulkan queue that you share with the render sessions
+/// of a GPU device.
+///
+/// A session holds the lock only while it submits or presents to the queue,
+/// or submits the empty batch that drains its work from the queue. It never
+/// holds the lock while it waits.
+///
+/// Don't hold the lock while you call the library: a call such as
+/// [`RenderSession::release`] or [`RenderSession::dispose`] can wait for a
+/// session's work, which takes the lock.
+///
+/// # Threads
+///
+/// Runs on a library thread or one of yours that waits for it, and can't call
+/// the library.
+#[ffi::callback(synchronous, reentrant = false)]
+pub trait QueueLockCallback: Send + Sync {
+    /// Takes the lock when `locked` is true, and gives it back when it is
+    /// false.
+    fn set_locked(&self, locked: bool);
+}
+
+/// Your lock on a Vulkan queue that you and the render sessions of a GPU
+/// device all submit to, for [`GpuDeviceOptions::queue_lock`] and
+/// [`VulkanDeviceOptions::queue_lock`].
+///
+/// Give every device that wraps the queue the same lock. A device drops the
+/// lock once the device and every session on it are gone.
+#[ffi::registration]
+pub struct QueueLock {
+    pub callback: Box<dyn QueueLockCallback>,
+}
+
+/// The Vulkan device and queue that a render session uses.
+///
+/// Keep these objects alive until a detach or release of the session
+/// completes, or an abandon of it returns.
+#[ffi::record(c_receiver = "context")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VulkanContextDescriptor {
+    /// A `VkInstance`.
+    pub instance: NativePointer,
+    /// A `VkPhysicalDevice`.
+    pub physical_device: NativePointer,
+    /// A `VkDevice`.
+    pub device: NativePointer,
+    /// A `VkQueue` from `graphics_queue_family_index`
+    /// that supports graphics. If you submit to it too, give the device your
+    /// [`QueueLock`].
+    pub graphics_queue: NativePointer,
+    pub graphics_queue_family_index: u32,
+    /// Your `vkGetInstanceProcAddr`, or none to use the Vulkan loader's.
+    pub get_instance_proc_addr: Option<NativePointer>,
+    /// Your `vkGetDeviceProcAddr`, or none to look it up from the instance.
+    pub get_device_proc_addr: Option<NativePointer>,
+}
+
+/// The WebGPU device that a render session uses.
+#[ffi::record]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WebGpuContextDescriptor {
+    /// Your `GPUDevice`. Sessions submit to its `queue`.
+    pub device: WebObject,
+}
+
+/// Your WGL context, which each session's context shares objects with.
+#[ffi::record]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WglContextDescriptor {
+    /// An `HDC` with the pixel format of
+    /// `share_context`.
+    pub device_context: NativePointer,
+    /// Your `HGLRC`.
+    pub share_context: NativePointer,
+    /// Your `wglGetProcAddress`, or none to use the system's.
+    pub get_proc_address: Option<NativePointer>,
+}
+
+/// Your EGL context, which each session's context shares objects with.
+///
+/// Each session makes its context on `display` with
+/// `config` and the client API and version of
+/// `share_context`.
+#[ffi::record]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EglContextDescriptor {
+    /// An `EGLDisplay`, which you initialized.
+    pub display: NativePointer,
+    /// The `EGLConfig` of `share_context`.
+    pub config: NativePointer,
+    /// Your `EGLContext`.
+    pub share_context: NativePointer,
+    /// Your `eglGetProcAddress`, or none to use the system's.
+    pub get_proc_address: Option<NativePointer>,
+}
+
+/// The WebGL2 context that an OpenGL device wraps.
+#[ffi::record]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WebGlContextDescriptor {
+    /// Your `WebGL2RenderingContext`.
+    pub context: WebObject,
+}
+
+/// Your OpenGL context, for [`GpuDevice::wrap_open_gl`]: the root of the
+/// share group that the device's sessions join, by the platform API that
+/// provides it.
+#[ffi::union(c_kind = "open_gl_context_platform")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum OpenGlContextDescriptor {
+    /// A WGL context, on Windows.
+    #[ffi(platforms(windows))]
+    Wgl(WglContextDescriptor) = 1,
+    /// An EGL context.
+    #[ffi(platforms(android, freebsd, linux, macos, ohos))]
+    Egl(EglContextDescriptor) = 2,
+    /// A WebGL2 context, in a browser.
+    #[ffi(platforms(web))]
+    WebGl(WebGlContextDescriptor) = 3,
+}
 
 /// A way to share a texture's memory with another API or process.
 #[ffi::enumeration]

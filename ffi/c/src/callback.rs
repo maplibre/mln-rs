@@ -297,16 +297,11 @@ impl Held {
     }
 
     /// Keeps `registration`, of a registration that the options hold.
-    #[expect(dead_code, reason = "the exports of options with registrations call it, and the surface has none yet")]
     pub(crate) fn registration(&mut self, registration: Arc<Registration>) {
         self.registrations.push(registration);
     }
 
     /// Takes ownership of each wake's user data, and turns it on.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the exports of options with wakes call it, and the surface has none yet")
-    )]
     pub(crate) fn accept(&self) {
         self.wakes.iter().for_each(|wake| wake.accept());
         self.registrations.iter().for_each(|registration| registration.accept());
@@ -314,10 +309,6 @@ impl Held {
 
     /// Gives each wake's user data back to the caller, for a call that fails
     /// after it accepted.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the exports of options with wakes call it, and the surface has none yet")
-    )]
     pub(crate) fn revoke(&self) {
         self.wakes.iter().for_each(|wake| wake.revoke());
         self.registrations.iter().for_each(|registration| registration.revoke());

@@ -1086,10 +1086,27 @@ GESTURE_RESULT_EVENT_CAPACITY: Final = 4
 
 """The GPU devices that render sessions render on."""
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import final
 
+from mln.render_target import (
+    DepthStencilFormats,
+    GpuExportKinds,
+    GpuSyncKinds,
+    OpenGlClientApi,
+    OpenGlContextDescriptor,
+    RenderBackend,
+    RenderTargetKinds,
+    VulkanContextDescriptor,
+    WebGpuContextDescriptor,
+)
+
 __all__ = [
+    "D3d12DeviceDescriptor",
     "GpuDevice",
+    "GpuDeviceCapabilities",
+    "MetalDeviceDescriptor",
 ]
 
 @final
@@ -1101,6 +1118,294 @@ class GpuDevice:
     of it is released and no session uses it, so destroy the objects that you
     created with its context, such as Vulkan images, before then. A device that
     wraps yours lets go of its queue lock then.
+    """
+
+    @staticmethod
+    def create(
+        *,
+        backend: RenderBackend | None = None,
+        adapter_index: int | None = None,
+        adapter_uuid: bytes = b"",
+        adapter_luid: bytes = b"",
+        open_gl_client_api: OpenGlClientApi | None = None,
+        open_gl_single_context: bool | None = None,
+    ) -> GpuDevice:
+        """Creates a GPU device that the library owns, for render sessions to share.
+
+        The sessions on a device share its GPU and queue: one ``VkDevice`` and
+        queue, one ``MTLDevice`` and command queue, or one OpenGL share group. A
+        map's attach creates a device of its own when it gets none. Create one to
+        share it among the sessions of many maps, or to pick the backend or the
+        GPU. A Vulkan device enables the presentation, timeline semaphore,
+        external memory, and external semaphore extensions that its GPU offers.
+
+        :param backend: The backend that the device renders with. By default, the
+            platform's own: Metal on Apple platforms, Vulkan elsewhere, then D3D12
+            on Windows, or OpenGL where the system has neither, and in a browser
+            the build's one backend: WebGPU or OpenGL (WebGL2).
+        :param adapter_index: The GPU to use, as an index into the backend's list
+            of GPUs. OpenGL's list holds one GPU: the one that its display renders
+            on.
+        :param adapter_uuid: The 16-byte UUID of the GPU to use, or empty for
+            none: Vulkan's ``VkPhysicalDeviceIDProperties.deviceUUID``. Only a
+            Vulkan device takes one.
+        :param adapter_luid: The 8-byte LUID of the GPU to use, or empty for none:
+            on Windows, its DXGI adapter LUID, which Vulkan reports as
+            ``VkPhysicalDeviceIDProperties.deviceLUID`` and D3D12 as
+            ``ID3D12Device::GetAdapterLuid``. Only a Vulkan or D3D12 device takes
+            one.
+        :param open_gl_client_api: The OpenGL API that an OpenGL device renders
+            with. An EGL device defaults to
+            :attr:`~mln.render_target.OpenGlClientApi.GLES`, and takes
+            :attr:`~mln.render_target.OpenGlClientApi.GL` too on Linux and
+            FreeBSD. A WGL device takes only
+            :attr:`~mln.render_target.OpenGlClientApi.GL`, its default, and a
+            WebGL device only :attr:`~mln.render_target.OpenGlClientApi.GLES`, its
+            default.
+        :param open_gl_single_context: Whether the sessions of an EGL device take
+            turns in one OpenGL context instead of having one each.
+        :raises ~mln.errors.InvalidArgumentError: when the options name the GPU
+            more than once, or an adapter UUID or LUID of the wrong length, or
+            :attr:`~mln.render_target.OpenGlClientApi.UNSPECIFIED`.
+        :raises ~mln.errors.UnsupportedError: when this build or platform lacks
+            the backend, when the device can't render with the OpenGL client API,
+            when the options name a GPU that the backend can't select (an OpenGL
+            device takes no adapter index, UUID, or LUID, only a Vulkan device
+            takes an adapter UUID, and only a Vulkan or D3D12 device an adapter
+            LUID), when a device that doesn't render with OpenGL gets OpenGL
+            options, when a device that doesn't render with Vulkan gets a queue
+            lock, or in a browser for every backend: WebGPU makes devices
+            asynchronously, and a WebGL2 context needs a canvas. Attach without a
+            device, which the session makes itself, or wrap your WebGL2 context.
+        :raises ~mln.errors.NotFoundError: when no GPU matches the adapter index,
+            UUID, or LUID.
+        :raises ~mln.errors.FailedError: when the platform can't create the
+            device.
+        """
+
+    @staticmethod
+    def wrap_vulkan(
+        descriptor: VulkanContextDescriptor,
+        *,
+        enabled_extensions: Sequence[str] = (),
+    ) -> GpuDevice:
+        """Wraps your Vulkan device and queue, so that sessions render on them.
+
+        Sessions on the device render into your images, present to your surfaces,
+        and submit to your queue, under your queue lock when you give one.
+        Sessions of several devices that wrap one queue never submit to it at
+        once.
+
+        The device must have the extensions that its sessions use enabled:
+        ``VK_KHR_swapchain`` for windows and Vulkan surfaces,
+        ``VK_KHR_external_semaphore_fd`` for
+        :attr:`~mln.render_target.GpuSyncKind.SYNC_FD`,
+        ``VK_KHR_external_memory_fd`` for
+        :attr:`~mln.render_target.GpuExportKind.OPAQUE_FD`, and that with
+        ``VK_EXT_external_memory_dma_buf`` and
+        ``VK_EXT_image_drm_format_modifier`` for
+        :attr:`~mln.render_target.GpuExportKind.DMA_BUF`. List the ones you
+        enabled in
+        :meth:``enabled_extensions` <mln.gpu_device.GpuDevice.wrap_vulkan>`. When
+        the GPU supports timeline semaphores, also enable the
+        ``timelineSemaphore`` feature, of Vulkan 1.2 or
+        ``VK_KHR_timeline_semaphore``: the device offers
+        :attr:`~mln.render_target.GpuSyncKind.VULKAN_TIMELINE_SEMAPHORE` wherever
+        the GPU supports it.
+
+        Keep the objects that the descriptor names alive until every session on
+        the device detaches or is released, or is abandoned, and the device is
+        released.
+
+        Only on Android, FreeBSD, Linux, macOS, OpenHarmony and Windows.
+        Elsewhere, it raises :class:`~mln.errors.UnsupportedError`.
+
+        :param enabled_extensions: The names of the device extensions that you
+            enabled on the context's device, such as
+            ``VK_KHR_external_semaphore_fd``. Vulkan offers no way to ask a device
+            which extensions it has, so the device offers the export kinds and
+            :attr:`~mln.render_target.GpuSyncKind.SYNC_FD` only when the
+            extensions that they need are listed here, and none of them when the
+            list is empty.
+        :raises ~mln.errors.InvalidArgumentError: when an extension's name holds a
+            NUL.
+        :raises ~mln.errors.UnsupportedError: when
+            :func:`~mln.render_target.supported_render_backends` lacks
+            :attr:`~mln.render_target.RenderBackend.VULKAN`.
+        :raises ~mln.errors.FailedError: when the library can't load the device's
+            functions.
+        """
+
+    @staticmethod
+    def wrap_metal(descriptor: MetalDeviceDescriptor) -> GpuDevice:
+        """Wraps your Metal device and command queue, so that sessions render on
+        them.
+
+        The device retains the objects that the descriptor names until every
+        session on it ends and the device is released.
+
+        Only on iOS, macOS, tvOS and visionOS. Elsewhere, it raises
+        :class:`~mln.errors.UnsupportedError`.
+
+        :raises ~mln.errors.UnsupportedError: when
+            :func:`~mln.render_target.supported_render_backends` lacks
+            :attr:`~mln.render_target.RenderBackend.METAL`.
+        """
+
+    @staticmethod
+    def wrap_d3d12(descriptor: D3d12DeviceDescriptor) -> GpuDevice:
+        """Wraps your D3D12 device and direct command queue, so that sessions render
+        on them.
+
+        Sessions on the device render into your textures and submit to your queue.
+        The device references the objects that the descriptor names until every
+        session on it ends and the device is released.
+
+        Only on Windows. Elsewhere, it raises
+        :class:`~mln.errors.UnsupportedError`.
+
+        :raises ~mln.errors.UnsupportedError: when
+            :func:`~mln.render_target.supported_render_backends` lacks
+            :attr:`~mln.render_target.RenderBackend.D3D12`, when the device runs
+            no shader model 6.0, when the command queue isn't a direct queue of
+            the device, or when the library can't load DXC (``dxcompiler.dll``) to
+            compile its shaders.
+        :raises ~mln.errors.InvalidArgumentError: when the device or the command
+            queue isn't of its interface.
+        """
+
+    @staticmethod
+    def wrap_open_gl(descriptor: OpenGlContextDescriptor) -> GpuDevice:
+        """Makes an OpenGL device whose share group is your context's.
+
+        Each session on the device makes a context of its own that shares objects
+        with yours, so that it can render into your textures and present to your
+        surfaces. A device that the library creates is a share group of its own.
+
+        WebGL has no share groups: a WebGL device is your context. Its sessions
+        render into a borrowed ring of your ``WebGLTexture``s in that context, or
+        present to a web canvas target whose canvas is the context's own, and take
+        turns in the context. The library resets the context's state that it
+        tracks at the start of each frame, and leaves it undefined after.
+
+        Keep the objects that the descriptor names alive until every session on
+        the device detaches or is released, or is abandoned, and the device is
+        released.
+
+        :raises ~mln.errors.UnsupportedError: when
+            :func:`~mln.render_target.open_gl_supported_context_providers` lacks
+            the context's platform.
+        :raises ~mln.errors.InvalidArgumentError: when a WebGL context names no
+            ``WebGL2RenderingContext``.
+        :raises ~mln.errors.FailedError: when the platform rejects the context.
+        """
+
+    @staticmethod
+    def wrap_web_gpu(descriptor: WebGpuContextDescriptor) -> GpuDevice:
+        """Wraps your WebGPU device, so that sessions render on it, into your
+        textures and your canvases.
+
+        Only on the web. Elsewhere, it raises
+        :class:`~mln.errors.UnsupportedError`.
+
+        :raises ~mln.errors.UnsupportedError: in every build: the library's WebGPU
+            (wgpu) can't wrap a ``GPUDevice`` yet
+            (<https://github.com/maplibre/mln-rs/issues/263>). Attach a web canvas
+            target without a device, and the session asks the browser for one.
+        """
+
+    def get_capabilities(self) -> GpuDeviceCapabilities:
+        """Reads what the device can do.
+
+        Check
+        :attr:``export_kinds` <mln.gpu_device.GpuDeviceCapabilities.export_kinds>`
+        before you attach an exported ring, to choose between the ring and a way
+        of your own to show the map.
+        """
+
+    def get_vulkan_context(self) -> VulkanContextDescriptor:
+        """Gets the Vulkan instance, device, and graphics queue of a Vulkan device.
+
+        Use them to make the images of a borrowed ring, or a surface, that
+        sessions on the device render to. The sessions on the device share its
+        graphics queue. To submit to the queue yourself, create the device with a
+        :meth:`queue lock <mln.gpu_device.GpuDevice.create>`. The objects stay
+        valid until the device is released.
+
+        Only on Android, FreeBSD, Linux, macOS, OpenHarmony and Windows.
+        Elsewhere, it raises :class:`~mln.errors.UnsupportedError`.
+
+        :raises ~mln.errors.UnsupportedError: when the device doesn't render with
+            Vulkan.
+        """
+
+    def get_d3d12_context(self) -> D3d12DeviceDescriptor:
+        """Gets the D3D12 device and direct command queue of a D3D12 device.
+
+        Use them to make the textures of a borrowed ring that sessions on the
+        device render into, and to submit your reads of them, which the queue
+        orders after the frames submitted before them. The objects stay valid
+        until the device is released: add a reference of your own to keep one
+        longer.
+
+        Only on Windows. Elsewhere, it raises
+        :class:`~mln.errors.UnsupportedError`.
+
+        :raises ~mln.errors.UnsupportedError: when the device doesn't render with
+            D3D12.
+        """
+
+@dataclass(frozen=True, slots=True)
+class MetalDeviceDescriptor:
+    """Your Metal device and command queue, for
+    :meth:`~mln.gpu_device.GpuDevice.wrap_metal`.
+    """
+
+    device: int
+    """Your ``MTLDevice``."""
+    command_queue: int | None
+    """Your ``MTLCommandQueue`` on ``device``, or none for a queue of the library's.
+    With your queue, borrowed rings can use
+    :attr:`~mln.render_target.GpuSyncKind.QUEUE_ORDER`.
+    """
+
+@dataclass(frozen=True, slots=True)
+class D3d12DeviceDescriptor:
+    """Your D3D12 device and direct command queue, as
+    :meth:`~mln.gpu_device.GpuDevice.wrap_d3d12` takes them and
+    :meth:`~mln.gpu_device.GpuDevice.get_d3d12_context` reports them.
+    """
+
+    device: int
+    """Your ``ID3D12Device``."""
+    command_queue: int
+    """Your ``ID3D12CommandQueue`` of ``D3D12_COMMAND_LIST_TYPE_DIRECT`` on
+    ``device``, which sessions on the device submit to. Submit your reads of a
+    borrowed ring's textures to it for
+    :attr:`~mln.render_target.GpuSyncKind.QUEUE_ORDER`.
+    """
+
+@dataclass(frozen=True, slots=True)
+class GpuDeviceCapabilities:
+    """What a GPU device can do."""
+
+    backend: RenderBackend
+    target_kinds: RenderTargetKinds
+    """The kinds of render target that sessions on the device render to."""
+    export_kinds: GpuExportKinds
+    """The ways that the device can share the textures of an exported ring. A kind is
+    here only once the device has exported a texture of it, so a driver that
+    offers an extension but can't allocate the memory reports no kind of it.
+    """
+    sync_kinds: GpuSyncKinds
+    """The kinds of GPU sync that the device can signal and wait on."""
+    depth_stencil_formats: DepthStencilFormats
+    """The formats of the depth textures that a borrowed ring takes."""
+    depth_export_kinds: GpuExportKinds
+    """The kinds of ``export_kinds`` whose rings also share each frame's depth
+    texture, when the session keeps it. An IOSurface or a dmabuf holds no depth
+    format, so only :attr:`~mln.render_target.GpuExportKind.OPAQUE_FD` can be
+    here.
     """
 
 # ---- mln.log ----
@@ -4107,6 +4412,7 @@ __all__ = [
     "D3d12CompositionTarget",
     "DepthStencilFormats",
     "DmaBufFormat",
+    "EglContextDescriptor",
     "ExportedRingTarget",
     "GpuExportKind",
     "GpuExportKinds",
@@ -4121,6 +4427,7 @@ __all__ = [
     "OpenGlBorrowedTexture",
     "OpenGlBorrowedTexturesTarget",
     "OpenGlClientApi",
+    "OpenGlContextDescriptor",
     "OpenGlContextProviders",
     "OpenGlSurfaceTarget",
     "PhysicalSize",
@@ -4133,6 +4440,7 @@ __all__ = [
     "TEXTURE_RING_MAX_DEPTH",
     "VulkanBorrowedTexture",
     "VulkanBorrowedTexturesTarget",
+    "VulkanContextDescriptor",
     "VulkanImageOwner",
     "VulkanNonDispatchableHandle",
     "VulkanSurfaceTarget",
@@ -4140,8 +4448,11 @@ __all__ = [
     "WebCanvasTarget",
     "WebGlBorrowedTexture",
     "WebGlBorrowedTexturesTarget",
+    "WebGlContextDescriptor",
     "WebGpuBorrowedTexture",
     "WebGpuBorrowedTexturesTarget",
+    "WebGpuContextDescriptor",
+    "WglContextDescriptor",
     "Win32WindowTarget",
     "XlibWindowTarget",
     "open_gl_supported_context_providers",
@@ -4340,6 +4651,86 @@ class OpenGlContextProviders(enum.IntFlag):
     WGL = 1
     EGL = 2
     WEB_GL = 4
+
+@dataclass(frozen=True, slots=True)
+class VulkanContextDescriptor:
+    """The Vulkan device and queue that a render session uses.
+
+    Keep these objects alive until a detach or release of the session completes,
+    or an abandon of it returns.
+    """
+
+    instance: int
+    """A ``VkInstance``."""
+    physical_device: int
+    """A ``VkPhysicalDevice``."""
+    device: int
+    """A ``VkDevice``."""
+    graphics_queue: int
+    """A ``VkQueue`` from ``graphics_queue_family_index`` that supports graphics. If
+    you submit to it too, give the device your ``QueueLock``.
+    """
+    graphics_queue_family_index: int
+    get_instance_proc_addr: int | None
+    """Your ``vkGetInstanceProcAddr``, or none to use the Vulkan loader's."""
+    get_device_proc_addr: int | None
+    """Your ``vkGetDeviceProcAddr``, or none to look it up from the instance."""
+
+@dataclass(frozen=True, slots=True)
+class WebGpuContextDescriptor:
+    """The WebGPU device that a render session uses."""
+
+    device: int
+    """Your ``GPUDevice``. Sessions submit to its ``queue``."""
+
+@dataclass(frozen=True, slots=True)
+class WglContextDescriptor:
+    """Your WGL context, which each session's context shares objects with."""
+
+    device_context: int
+    """An ``HDC`` with the pixel format of ``share_context``."""
+    share_context: int
+    """Your ``HGLRC``."""
+    get_proc_address: int | None
+    """Your ``wglGetProcAddress``, or none to use the system's."""
+
+@dataclass(frozen=True, slots=True)
+class EglContextDescriptor:
+    """Your EGL context, which each session's context shares objects with.
+
+    Each session makes its context on ``display`` with ``config`` and the client
+    API and version of ``share_context``.
+    """
+
+    display: int
+    """An ``EGLDisplay``, which you initialized."""
+    config: int
+    """The ``EGLConfig`` of ``share_context``."""
+    share_context: int
+    """Your ``EGLContext``."""
+    get_proc_address: int | None
+    """Your ``eglGetProcAddress``, or none to use the system's."""
+
+@dataclass(frozen=True, slots=True)
+class WebGlContextDescriptor:
+    """The WebGL2 context that an OpenGL device wraps."""
+
+    context: int
+    """Your ``WebGL2RenderingContext``."""
+
+type OpenGlContextDescriptor = (
+    WglContextDescriptor | EglContextDescriptor | WebGlContextDescriptor
+)
+"""Your OpenGL context, for :meth:`~mln.gpu_device.GpuDevice.wrap_open_gl`: the root
+of the share group that the device's sessions join, by the platform API that
+provides it.
+
+- :class:`WglContextDescriptor`: A WGL context, on Windows. Only on Windows.
+- :class:`EglContextDescriptor`: An EGL context. Only on Android, FreeBSD, Linux,
+  macOS and OpenHarmony.
+- :class:`WebGlContextDescriptor`: A WebGL2 context, in a browser. Only on the
+  web.
+"""
 
 class GpuExportKind(enum.IntEnum):
     """A way to share a texture's memory with another API or process."""

@@ -22,7 +22,7 @@
 
 // A context of `platform` whose handles only validation reads.
 static mln_open_gl_context_descriptor fake_context(uint32_t platform) {
-  mln_open_gl_context_descriptor context = {.platform = platform};
+  mln_open_gl_context_descriptor context = {.kind = platform};
   if (platform == MLN_OPEN_GL_CONTEXT_PLATFORM_WGL) {
     context.data.wgl = (mln_wgl_context_descriptor){
       .device_context = MLN_TEST_FAKE_HANDLE,
@@ -237,9 +237,9 @@ static void wrap_open_gl_rejects_malformed_contexts(void) {
   const mln_open_gl_context_descriptor fake = fake_context(PRESET_PLATFORM);
   MLN_TEST_INVALID(mln_gpu_device_wrap_open_gl(&fake, NULL, NULL));
   mln_open_gl_context_descriptor edited = fake;
-  edited.platform = 7;
+  edited.kind = 7;
   MLN_TEST_INVALID(wrap(&edited));
-  edited.platform = MLN_OPEN_GL_CONTEXT_PLATFORM_UNSPECIFIED;
+  edited.kind = 0;
   MLN_TEST_INVALID(wrap(&edited));
   edited = fake_context(MLN_OPEN_GL_CONTEXT_PLATFORM_EGL);
   edited.data.egl.share_context = NULL;

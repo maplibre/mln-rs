@@ -27,6 +27,12 @@ pub(crate) fn encode_physical_size(
     physical_size_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
+/// The class `mln.render_target.RenderBackend`.
+pub(crate) fn render_backend_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "RenderBackend")
+}
+
 /// The class `mln.render_target.RenderBackends`.
 pub(crate) fn render_backends_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -37,6 +43,12 @@ pub(crate) fn render_backends_class(py: Python<'_>) -> PyResult<&Bound<'_, PyTyp
 pub(crate) fn gpu_sync_kind_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.render_target", "GpuSyncKind")
+}
+
+/// The class `mln.render_target.GpuSyncKinds`.
+pub(crate) fn gpu_sync_kinds_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "GpuSyncKinds")
 }
 
 /// The class `mln.render_target.GpuSync`.
@@ -58,12 +70,254 @@ pub(crate) fn encode_gpu_sync(
     gpu_sync_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
+/// The class `mln.render_target.DepthStencilFormats`.
+pub(crate) fn depth_stencil_formats_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "DepthStencilFormats")
+}
+
+/// The class `mln.render_target.RenderTargetKinds`.
+pub(crate) fn render_target_kinds_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "RenderTargetKinds")
+}
+
 /// The class `mln.render_target.OpenGlContextProviders`.
 pub(crate) fn open_gl_context_providers_class(
     py: Python<'_>,
 ) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.render_target", "OpenGlContextProviders")
+}
+
+/// The class `mln.render_target.VulkanContextDescriptor`.
+pub(crate) fn vulkan_context_descriptor_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "VulkanContextDescriptor")
+}
+
+/// `value`, an instance of `VulkanContextDescriptor`.
+pub(crate) fn decode_vulkan_context_descriptor(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::VulkanContextDescriptor> {
+    runtime::value::instance(value, vulkan_context_descriptor_class(value.py())?, name)?;
+    Ok(api::render_target::VulkanContextDescriptor {
+        instance: runtime::value::native_pointer(
+            &runtime::value::field(value, "instance")?,
+            name.field("instance"),
+        )?,
+        physical_device: runtime::value::native_pointer(
+            &runtime::value::field(value, "physical_device")?,
+            name.field("physical_device"),
+        )?,
+        device: runtime::value::native_pointer(
+            &runtime::value::field(value, "device")?,
+            name.field("device"),
+        )?,
+        graphics_queue: runtime::value::native_pointer(
+            &runtime::value::field(value, "graphics_queue")?,
+            name.field("graphics_queue"),
+        )?,
+        graphics_queue_family_index: runtime::value::extract(
+            &runtime::value::field(value, "graphics_queue_family_index")?,
+            name.field("graphics_queue_family_index"),
+        )?,
+        get_instance_proc_addr: runtime::value::optional(
+            &runtime::value::field(value, "get_instance_proc_addr")?,
+            |value| runtime::value::native_pointer(
+                value,
+                name.field("get_instance_proc_addr"),
+            ),
+        )?,
+        get_device_proc_addr: runtime::value::optional(
+            &runtime::value::field(value, "get_device_proc_addr")?,
+            |value| runtime::value::native_pointer(
+                value,
+                name.field("get_device_proc_addr"),
+            ),
+        )?,
+    })
+}
+
+/// `value` as an instance of `VulkanContextDescriptor`.
+pub(crate) fn encode_vulkan_context_descriptor(
+    py: Python<'_>,
+    value: api::render_target::VulkanContextDescriptor,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_native_pointer(py, value.instance)?,
+        runtime::value::encode_native_pointer(py, value.physical_device)?,
+        runtime::value::encode_native_pointer(py, value.device)?,
+        runtime::value::encode_native_pointer(py, value.graphics_queue)?,
+        runtime::value::encode(py, value.graphics_queue_family_index)?,
+        runtime::value::encode_optional(
+            py,
+            value.get_instance_proc_addr,
+            runtime::value::encode_native_pointer,
+        )?,
+        runtime::value::encode_optional(
+            py,
+            value.get_device_proc_addr,
+            runtime::value::encode_native_pointer,
+        )?,
+    ];
+    vulkan_context_descriptor_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.render_target.WebGpuContextDescriptor`.
+pub(crate) fn web_gpu_context_descriptor_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "WebGpuContextDescriptor")
+}
+
+/// `value`, an instance of `WebGpuContextDescriptor`.
+pub(crate) fn decode_web_gpu_context_descriptor(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::WebGpuContextDescriptor> {
+    runtime::value::instance(
+        value,
+        web_gpu_context_descriptor_class(value.py())?,
+        name,
+    )?;
+    Ok(api::render_target::WebGpuContextDescriptor {
+        device: runtime::value::web_object(
+            &runtime::value::field(value, "device")?,
+            name.field("device"),
+        )?,
+    })
+}
+
+/// The class `mln.render_target.WglContextDescriptor`.
+pub(crate) fn wgl_context_descriptor_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "WglContextDescriptor")
+}
+
+/// `value`, an instance of `WglContextDescriptor`.
+pub(crate) fn decode_wgl_context_descriptor(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::WglContextDescriptor> {
+    runtime::value::instance(value, wgl_context_descriptor_class(value.py())?, name)?;
+    Ok(api::render_target::WglContextDescriptor {
+        device_context: runtime::value::native_pointer(
+            &runtime::value::field(value, "device_context")?,
+            name.field("device_context"),
+        )?,
+        share_context: runtime::value::native_pointer(
+            &runtime::value::field(value, "share_context")?,
+            name.field("share_context"),
+        )?,
+        get_proc_address: runtime::value::optional(
+            &runtime::value::field(value, "get_proc_address")?,
+            |value| runtime::value::native_pointer(value, name.field("get_proc_address")),
+        )?,
+    })
+}
+
+/// The class `mln.render_target.EglContextDescriptor`.
+pub(crate) fn egl_context_descriptor_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "EglContextDescriptor")
+}
+
+/// `value`, an instance of `EglContextDescriptor`.
+pub(crate) fn decode_egl_context_descriptor(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::EglContextDescriptor> {
+    runtime::value::instance(value, egl_context_descriptor_class(value.py())?, name)?;
+    Ok(api::render_target::EglContextDescriptor {
+        display: runtime::value::native_pointer(
+            &runtime::value::field(value, "display")?,
+            name.field("display"),
+        )?,
+        config: runtime::value::native_pointer(
+            &runtime::value::field(value, "config")?,
+            name.field("config"),
+        )?,
+        share_context: runtime::value::native_pointer(
+            &runtime::value::field(value, "share_context")?,
+            name.field("share_context"),
+        )?,
+        get_proc_address: runtime::value::optional(
+            &runtime::value::field(value, "get_proc_address")?,
+            |value| runtime::value::native_pointer(value, name.field("get_proc_address")),
+        )?,
+    })
+}
+
+/// The class `mln.render_target.WebGlContextDescriptor`.
+pub(crate) fn web_gl_context_descriptor_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "WebGlContextDescriptor")
+}
+
+/// `value`, an instance of `WebGlContextDescriptor`.
+pub(crate) fn decode_web_gl_context_descriptor(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::WebGlContextDescriptor> {
+    runtime::value::instance(value, web_gl_context_descriptor_class(value.py())?, name)?;
+    Ok(api::render_target::WebGlContextDescriptor {
+        context: runtime::value::web_object(
+            &runtime::value::field(value, "context")?,
+            name.field("context"),
+        )?,
+    })
+}
+
+/// `value`, an instance of one of `OpenGlContextDescriptor`'s classes.
+pub(crate) fn decode_open_gl_context_descriptor(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::OpenGlContextDescriptor> {
+    let py = value.py();
+    if value.is_instance(wgl_context_descriptor_class(py)?)? {
+        return Ok(
+            api::render_target::OpenGlContextDescriptor::Wgl(
+                decode_wgl_context_descriptor(value, name)?,
+            ),
+        );
+    }
+
+    if value.is_instance(egl_context_descriptor_class(py)?)? {
+        return Ok(
+            api::render_target::OpenGlContextDescriptor::Egl(
+                decode_egl_context_descriptor(value, name)?,
+            ),
+        );
+    }
+
+    if value.is_instance(web_gl_context_descriptor_class(py)?)? {
+        return Ok(
+            api::render_target::OpenGlContextDescriptor::WebGl(
+                decode_web_gl_context_descriptor(value, name)?,
+            ),
+        );
+    }
+
+    Err(runtime::value::type_error(value, name, "a OpenGlContextDescriptor"))
+}
+
+/// The class `mln.render_target.GpuExportKinds`.
+pub(crate) fn gpu_export_kinds_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "GpuExportKinds")
 }
 
 /// Computes the size in pixels of a target with a logical size and scale factor.

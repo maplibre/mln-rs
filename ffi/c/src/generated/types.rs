@@ -2951,31 +2951,37 @@ pub const MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION: mln_render_session_ca
 pub type mln_render_session_capability_flag = u32;
 /// A set of mln_render_session_capability_flag bits.
 pub type mln_render_session_capability_flags = u32;
-/** Locks or unlocks the Vulkan queue that you share with the render sessions of
- a GPU device.
-
- Threads:
- It can run on a library thread, and it can't call the library.*/
-pub type mln_queue_lock_callback = ::core::option::Option<
-    unsafe extern "C" fn(user_data: *mut ::core::ffi::c_void),
->;
-/** Your lock on a Vulkan queue that you and the render sessions of a GPU device
- all submit to.
+/** Locks the Vulkan queue that you share with the render sessions of a GPU
+ device when `locked` is true, and unlocks it when it is false.
 
  A session holds the lock only while it submits or presents to the queue, or
  submits the empty batch that drains its work from the queue. It never holds
- the lock while it waits. Set both `lock` and `unlock`, or neither when you
- don't submit to the queue yourself.
+ the lock while it waits.
 
  Don't hold the lock while you call the library. A call such as
  mln_render_session_abandon(), mln_render_session_release(),
  mln_render_session_dispose(), or mln_render_session_service_driver_work()
- can wait for a session's work, which takes the lock.*/
+ can wait for a session's work, which takes the lock.
+
+ The library ignores the status that the callback returns.
+
+ Threads:
+ It runs on a library thread or one of yours that waits for it, and it can't
+ call the library.*/
+pub type mln_queue_lock_callback = ::core::option::Option<
+    unsafe extern "C" fn(user_data: *mut ::core::ffi::c_void, locked: bool) -> mln_status,
+>;
+/** Your lock on a Vulkan queue that you and the render sessions of a GPU device
+ all submit to, for mln_gpu_device_options.queue_lock and
+ mln_vulkan_device_options.queue_lock.
+
+ Give every device that wraps the queue the same lock. A device drops the lock
+ once the device and every session on it are gone.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_queue_lock {
-    pub lock: mln_queue_lock_callback,
-    pub unlock: mln_queue_lock_callback,
+    pub size: u32,
+    pub callback: mln_queue_lock_callback,
     pub user_data: *mut ::core::ffi::c_void,
     pub release_user_data: mln_user_data_release,
 }
@@ -3180,11 +3186,14 @@ pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL: mln_open_gl_context_provider
 pub type mln_open_gl_context_provider_flag = u32;
 /// A set of mln_open_gl_context_provider_flag bits.
 pub type mln_open_gl_context_provider_flags = u32;
-pub const MLN_OPEN_GL_CONTEXT_PLATFORM_UNSPECIFIED: mln_open_gl_context_platform = 0;
+/// A WGL context, on Windows.
 pub const MLN_OPEN_GL_CONTEXT_PLATFORM_WGL: mln_open_gl_context_platform = 1;
+/// An EGL context.
 pub const MLN_OPEN_GL_CONTEXT_PLATFORM_EGL: mln_open_gl_context_platform = 2;
+/// A WebGL2 context, in a browser.
 pub const MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL: mln_open_gl_context_platform = 3;
-/// The platform API that provides an OpenGL context.
+/** The platform API that provides an OpenGL context: the kind of a
+ mln_open_gl_context_descriptor.*/
 pub type mln_open_gl_context_platform = u32;
 pub const MLN_OPEN_GL_CLIENT_API_UNSPECIFIED: mln_open_gl_client_api = 0;
 pub const MLN_OPEN_GL_CLIENT_API_GL: mln_open_gl_client_api = 1;
@@ -3238,7 +3247,7 @@ pub union mln_open_gl_context_descriptor_data {
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct mln_open_gl_context_descriptor {
-    pub platform: mln_open_gl_context_platform,
+    pub kind: mln_open_gl_context_platform,
     pub data: mln_open_gl_context_descriptor_data,
 }
 /// An image that the session allocates, and that you read back.
@@ -3846,10 +3855,8 @@ pub struct mln_render_target {
 }
 pub const MLN_GPU_DEVICE_OPTION_BACKEND: mln_gpu_device_option_field = 1;
 pub const MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX: mln_gpu_device_option_field = 2;
-pub const MLN_GPU_DEVICE_OPTION_ADAPTER_UUID: mln_gpu_device_option_field = 4;
-pub const MLN_GPU_DEVICE_OPTION_ADAPTER_LUID: mln_gpu_device_option_field = 8;
-pub const MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API: mln_gpu_device_option_field = 16;
-pub const MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT: mln_gpu_device_option_field = 32;
+pub const MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API: mln_gpu_device_option_field = 4;
+pub const MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT: mln_gpu_device_option_field = 8;
 /// The fields that mln_gpu_device_options sets.
 pub type mln_gpu_device_option_field = u32;
 /// A set of mln_gpu_device_option_field bits.
@@ -3872,14 +3879,16 @@ pub struct mln_gpu_device_options {
     /** The GPU to use, as an index into the backend's list of GPUs. OpenGL's
  list holds one GPU: the one that its display renders on.*/
     pub adapter_index: u32,
-    /** The 16-byte UUID of the GPU to use: Vulkan's
+    /** The 16-byte UUID of the GPU to use, or empty for none: Vulkan's
  `VkPhysicalDeviceIDProperties.deviceUUID`. Only a Vulkan device takes one.*/
-    pub adapter_uuid: mln_buffer_view,
-    /** The 8-byte LUID of the GPU to use: on Windows, its DXGI adapter LUID,
- which Vulkan reports as `VkPhysicalDeviceIDProperties.deviceLUID` and
- D3D12 as `ID3D12Device::GetAdapterLuid`. Only a Vulkan or D3D12 device
- takes one.*/
-    pub adapter_luid: mln_buffer_view,
+    pub adapter_uuid: *const u8,
+    pub adapter_uuid_size: usize,
+    /** The 8-byte LUID of the GPU to use, or empty for none: on Windows, its DXGI
+ adapter LUID, which Vulkan reports as
+ `VkPhysicalDeviceIDProperties.deviceLUID` and D3D12 as
+ `ID3D12Device::GetAdapterLuid`. Only a Vulkan or D3D12 device takes one.*/
+    pub adapter_luid: *const u8,
+    pub adapter_luid_size: usize,
     /** The OpenGL API that an OpenGL device renders with. An EGL device
  defaults to MLN_OPEN_GL_CLIENT_API_GLES, and takes
  MLN_OPEN_GL_CLIENT_API_GL too on Linux and FreeBSD. A WGL device takes
@@ -3890,9 +3899,49 @@ pub struct mln_gpu_device_options {
  instead of having one each.*/
     pub open_gl_single_context: bool,
     /** Your lock on a Vulkan device's queue, when you submit to the queue that
- mln_gpu_device_get_vulkan_context() reports. Only a Vulkan device takes
- one.*/
-    pub queue_lock: mln_queue_lock,
+ mln_gpu_device_get_vulkan_context() reports, or null for none. Only a
+ Vulkan device takes one.*/
+    pub queue_lock: *const mln_queue_lock,
+}
+/// Options for mln_gpu_device_wrap_vulkan().
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_vulkan_device_options {
+    pub size: u32,
+    /** The names of the device extensions that you enabled on the context's
+ device, such as "VK_KHR_external_semaphore_fd". Vulkan offers no way to ask
+ a device which extensions it has, so the device offers the export kinds and
+ MLN_GPU_SYNC_KIND_SYNC_FD only when the extensions that they need are
+ listed here, and none of them when the list is empty.*/
+    pub enabled_extensions: *const mln_buffer_view,
+    pub enabled_extension_count: usize,
+    /** Your lock on the context's graphics queue, when you submit to it yourself,
+ or null for none.*/
+    pub queue_lock: *const mln_queue_lock,
+}
+/// Your Metal device and command queue, for mln_gpu_device_wrap_metal().
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_metal_device_descriptor {
+    pub size: u32,
+    /// Your `MTLDevice`.
+    pub device: *mut ::core::ffi::c_void,
+    /** Your `MTLCommandQueue` on `device`, or null for a queue of the library's.
+ With your queue, borrowed rings can use MLN_GPU_SYNC_KIND_QUEUE_ORDER.*/
+    pub command_queue: *mut ::core::ffi::c_void,
+}
+/** Your D3D12 device and direct command queue, as mln_gpu_device_wrap_d3d12()
+ takes them and mln_gpu_device_get_d3d12_context() reports them.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_d3d12_device_descriptor {
+    pub size: u32,
+    /// Your `ID3D12Device`.
+    pub device: *mut ::core::ffi::c_void,
+    /** Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
+ which sessions on the device submit to. Submit your reads of a borrowed
+ ring's textures to it for MLN_GPU_SYNC_KIND_QUEUE_ORDER.*/
+    pub command_queue: *mut ::core::ffi::c_void,
 }
 /// What a GPU device can do.
 #[repr(C)]
@@ -3916,77 +3965,6 @@ pub struct mln_gpu_device_capabilities {
  or a dmabuf holds no depth format, so only MLN_GPU_EXPORT_KIND_OPAQUE_FD
  can be here.*/
     pub depth_export_kinds: mln_gpu_export_kind_flags,
-}
-/** Your Vulkan device and queue, for mln_gpu_device_wrap_vulkan().
-
- The device must have the extensions that its sessions use enabled:
- `VK_KHR_swapchain` for windows and Vulkan surfaces,
- `VK_KHR_external_semaphore_fd` for MLN_GPU_SYNC_KIND_SYNC_FD,
- `VK_KHR_external_memory_fd` for MLN_GPU_EXPORT_KIND_OPAQUE_FD, and that with
- `VK_EXT_external_memory_dma_buf` and `VK_EXT_image_drm_format_modifier` for
- MLN_GPU_EXPORT_KIND_DMA_BUF. List the ones you enabled in
- `enabled_extensions`. When the GPU supports timeline semaphores, also enable
- the `timelineSemaphore` feature, of Vulkan 1.2 or
- `VK_KHR_timeline_semaphore`: the device offers
- MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE wherever the GPU supports it.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_vulkan_device_descriptor {
-    pub size: u32,
-    pub context: mln_vulkan_context_descriptor,
-    /** Your lock on `context.graphics_queue`, when you submit to it yourself.
- Give every device that wraps the queue the same lock.*/
-    pub queue_lock: mln_queue_lock,
-    /** The names of the device extensions that you enabled on `context.device`,
- such as "VK_KHR_external_semaphore_fd". Vulkan offers no way to ask a
- device which extensions it has, so the device offers the export kinds and
- MLN_GPU_SYNC_KIND_SYNC_FD only when the extensions that they need are
- listed here, and none of them when the list is empty.*/
-    pub enabled_extensions: *const mln_buffer_view,
-    pub enabled_extension_count: usize,
-}
-/// Your Metal device and command queue, for mln_gpu_device_wrap_metal().
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_metal_device_descriptor {
-    pub size: u32,
-    /// Your `MTLDevice`.
-    pub device: *mut ::core::ffi::c_void,
-    /** Your `MTLCommandQueue` on `device`, or null for a queue of the library's.
- With your queue, borrowed rings can use MLN_GPU_SYNC_KIND_QUEUE_ORDER.*/
-    pub command_queue: *mut ::core::ffi::c_void,
-}
-/** Your D3D12 device and direct command queue, for
- mln_gpu_device_wrap_d3d12().*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_d3d12_device_descriptor {
-    pub size: u32,
-    /// Your `ID3D12Device`.
-    pub device: *mut ::core::ffi::c_void,
-    /** Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
- which sessions on the device submit to. Submit your reads of a borrowed
- ring's textures to it for MLN_GPU_SYNC_KIND_QUEUE_ORDER.*/
-    pub command_queue: *mut ::core::ffi::c_void,
-}
-/** The D3D12 objects of a device, as mln_gpu_device_get_d3d12_context()
- reports them.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gpu_device_d3d12_context_result {
-    pub size: u32,
-    /// The `ID3D12Device`.
-    pub device: *mut ::core::ffi::c_void,
-    /// The direct `ID3D12CommandQueue` that sessions on the device submit to.
-    pub command_queue: *mut ::core::ffi::c_void,
-}
-/** The Vulkan objects of a device, as mln_gpu_device_get_vulkan_context()
- reports them.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gpu_device_vulkan_context_result {
-    pub size: u32,
-    pub context: mln_vulkan_context_descriptor,
 }
 pub const MLN_LOG_SEVERITY_INFO: mln_log_severity = 1;
 pub const MLN_LOG_SEVERITY_WARNING: mln_log_severity = 2;

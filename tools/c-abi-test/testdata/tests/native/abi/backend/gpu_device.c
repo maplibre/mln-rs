@@ -29,26 +29,28 @@ static void create_rejects_malformed_options(void) {
   MLN_TEST_INVALID(
     mln_gpu_device_create(&options, &device, MLN_TEST_DIAGNOSTIC)
   );
-  options.fields = MLN_GPU_DEVICE_OPTION_ADAPTER_UUID;
-  options.adapter_uuid =
-    (mln_buffer_view){.data = short_id, .size = sizeof(short_id)};
+  options.fields = 0;
+  options.adapter_uuid = short_id;
+  options.adapter_uuid_size = sizeof(short_id);
   MLN_TEST_INVALID(
     mln_gpu_device_create(&options, &device, MLN_TEST_DIAGNOSTIC)
   );
-  options.fields = MLN_GPU_DEVICE_OPTION_ADAPTER_LUID;
-  options.adapter_luid =
-    (mln_buffer_view){.data = short_id, .size = sizeof(short_id)};
+  options.adapter_uuid_size = 0;
+  options.adapter_luid = short_id;
+  options.adapter_luid_size = sizeof(short_id);
   MLN_TEST_INVALID(
     mln_gpu_device_create(&options, &device, MLN_TEST_DIAGNOSTIC)
   );
+  options.adapter_luid_size = 0;
   // At most one of the adapter options names the GPU.
-  options.fields =
-    MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX | MLN_GPU_DEVICE_OPTION_ADAPTER_UUID;
-  options.adapter_uuid =
-    (mln_buffer_view){.data = short_id, .size = sizeof(short_id)};
+  static const uint8_t uuid[16] = {0};
+  options.fields = MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX;
+  options.adapter_uuid = uuid;
+  options.adapter_uuid_size = sizeof(uuid);
   MLN_TEST_INVALID(
     mln_gpu_device_create(&options, &device, MLN_TEST_DIAGNOSTIC)
   );
+  options.adapter_uuid_size = 0;
   options.fields = MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API;
   options.open_gl_client_api = MLN_OPEN_GL_CLIENT_API_UNSPECIFIED;
   MLN_TEST_INVALID(
@@ -61,31 +63,27 @@ static void create_rejects_malformed_options(void) {
   MLN_TEST_INVALID(mln_gpu_device_get_capabilities(
     MLN_HANDLE_NULL, &capabilities, MLN_TEST_DIAGNOSTIC
   ));
-  mln_gpu_device_vulkan_context_result result = {.size = sizeof(result)};
+  mln_vulkan_context_descriptor context = {0};
   MLN_TEST_INVALID(mln_gpu_device_get_vulkan_context(
-    MLN_HANDLE_NULL, &result, MLN_TEST_DIAGNOSTIC
+    MLN_HANDLE_NULL, &context, MLN_TEST_DIAGNOSTIC
   ));
   mln_gpu_device_release(MLN_HANDLE_NULL);
 }
 
 static void wrap_web_gpu_rejects_malformed_contexts(void) {
   mln_gpu_device device = MLN_HANDLE_NULL;
-  MLN_TEST_INVALID(
-    mln_gpu_device_wrap_web_gpu(NULL, &device, MLN_TEST_DIAGNOSTIC)
-  );
   mln_web_gpu_context_descriptor context = {0};
   MLN_TEST_INVALID(
-    mln_gpu_device_wrap_web_gpu(&context, &device, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_wrap_web_gpu(context, &device, MLN_TEST_DIAGNOSTIC)
   );
-  // Validation reads the handle, which names no object outside a browser.
   context.device = 1;
   MLN_TEST_INVALID(
-    mln_gpu_device_wrap_web_gpu(&context, NULL, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_wrap_web_gpu(context, NULL, MLN_TEST_DIAGNOSTIC)
   );
   // No build wraps a GPUDevice yet.
   MLN_TEST_STATUS(
     MLN_STATUS_UNSUPPORTED,
-    mln_gpu_device_wrap_web_gpu(&context, &device, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_wrap_web_gpu(context, &device, MLN_TEST_DIAGNOSTIC)
   );
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, device);
 }
@@ -224,19 +222,18 @@ static mln_gpu_device create_vulkan_device(const uint8_t* uuid) {
   options.fields = MLN_GPU_DEVICE_OPTION_BACKEND;
   options.backend = MLN_RENDER_BACKEND_VULKAN;
   if (uuid != NULL) {
-    options.fields |= MLN_GPU_DEVICE_OPTION_ADAPTER_UUID;
-    options.adapter_uuid =
-      (mln_buffer_view){.data = uuid, .size = VK_UUID_SIZE};
+    options.adapter_uuid = uuid;
+    options.adapter_uuid_size = VK_UUID_SIZE;
   }
   return create_device(&options);
 }
 
 static mln_vulkan_context_descriptor device_context(mln_gpu_device device) {
-  mln_gpu_device_vulkan_context_result result = {.size = sizeof(result)};
+  mln_vulkan_context_descriptor context = {0};
   MLN_TEST_OK(
-    mln_gpu_device_get_vulkan_context(device, &result, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_get_vulkan_context(device, &context, MLN_TEST_DIAGNOSTIC)
   );
-  return result.context;
+  return context;
 }
 
 static PFN_vkVoidFunction instance_function(
@@ -411,11 +408,10 @@ static void create_picks_the_gpu_that_adapter_uuid_names(void) {
     unknown[index] = (uint8_t)~list.uuids[index % list.count][index];
   }
   mln_gpu_device_options options = {.size = sizeof(mln_gpu_device_options)};
-  options.fields =
-    MLN_GPU_DEVICE_OPTION_BACKEND | MLN_GPU_DEVICE_OPTION_ADAPTER_UUID;
+  options.fields = MLN_GPU_DEVICE_OPTION_BACKEND;
   options.backend = MLN_RENDER_BACKEND_VULKAN;
-  options.adapter_uuid =
-    (mln_buffer_view){.data = unknown, .size = VK_UUID_SIZE};
+  options.adapter_uuid = unknown;
+  options.adapter_uuid_size = VK_UUID_SIZE;
   mln_gpu_device device = MLN_HANDLE_NULL;
   MLN_TEST_STATUS(
     MLN_STATUS_NOT_FOUND,

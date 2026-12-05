@@ -22,6 +22,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::acquired_frame::{
     mln_acquired_frame_get_open_gl_texture, mln_acquired_frame_release, mln_render_session_acquire_frame,
 };
+use crate::exports::gpu_device::{
+    mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release, mln_gpu_device_wrap_open_gl,
+};
 use crate::exports::map::mln_map_set_style_json;
 use crate::exports::render_target::mln_open_gl_supported_context_provider_mask;
 use crate::generated::types::{
@@ -39,9 +42,6 @@ use crate::generated::types::{
     mln_open_gl_context_descriptor_data, mln_open_gl_surface_target, mln_open_gl_texture_frame, mln_render_session,
     mln_render_session_capabilities, mln_render_target, mln_render_target_data, mln_wgl_context_descriptor,
     mln_win32_window_target,
-};
-use crate::gpu_device::{
-    mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release, mln_gpu_device_wrap_open_gl,
 };
 use crate::map::tests::{create_map, options, release_map, view};
 use crate::render_session::mln_render_session_get_capabilities;
@@ -371,7 +371,7 @@ fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
     let window = HostWindow::new();
     let host = HostContext::new(window.0);
     let descriptor = mln_open_gl_context_descriptor {
-        platform: MLN_OPEN_GL_CONTEXT_PLATFORM_WGL,
+        kind: MLN_OPEN_GL_CONTEXT_PLATFORM_WGL,
         data: mln_open_gl_context_descriptor_data {
             wgl: mln_wgl_context_descriptor {
                 device_context: host.dc,

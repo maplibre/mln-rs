@@ -87,32 +87,38 @@ typedef enum MLN_BINDING(
 typedef uint32_t mln_render_session_capability_flags;
 
 /**
- * Locks or unlocks the Vulkan queue that you share with the render sessions of
- * a GPU device.
- *
- * Threads:
- * It can run on a library thread, and it can't call the library.
- */
-MLN_BINDING("synchronous=true")
-typedef void (*mln_queue_lock_callback)(void* user_data);
-
-/**
- * Your lock on a Vulkan queue that you and the render sessions of a GPU device
- * all submit to.
+ * Locks the Vulkan queue that you share with the render sessions of a GPU
+ * device when `locked` is true, and unlocks it when it is false.
  *
  * A session holds the lock only while it submits or presents to the queue, or
  * submits the empty batch that drains its work from the queue. It never holds
- * the lock while it waits. Set both `lock` and `unlock`, or neither when you
- * don't submit to the queue yourself.
+ * the lock while it waits.
  *
  * Don't hold the lock while you call the library. A call such as
  * mln_render_session_abandon(), mln_render_session_release(),
  * mln_render_session_dispose(), or mln_render_session_service_driver_work()
  * can wait for a session's work, which takes the lock.
+ *
+ * The library ignores the status that the callback returns.
+ *
+ * Threads:
+ * It runs on a library thread or one of yours that waits for it, and it can't
+ * call the library.
+ */
+MLN_BINDING("synchronous=true")
+typedef mln_status (*mln_queue_lock_callback)(void* user_data, bool locked);
+
+/**
+ * Your lock on a Vulkan queue that you and the render sessions of a GPU device
+ * all submit to, for mln_gpu_device_options.queue_lock and
+ * mln_vulkan_device_options.queue_lock.
+ *
+ * Give every device that wraps the queue the same lock. A device drops the lock
+ * once the device and every session on it are gone.
  */
 typedef struct mln_queue_lock {
-  mln_queue_lock_callback lock MLN_BINDING("nullable=true");
-  mln_queue_lock_callback unlock MLN_BINDING("nullable=true");
+  uint32_t size;
+  mln_queue_lock_callback callback;
   void* user_data MLN_BINDING("kind=context");
   mln_user_data_release release_user_data;
 } mln_queue_lock MLN_BINDING(
@@ -368,11 +374,16 @@ typedef enum MLN_BINDING(
 /** A set of mln_open_gl_context_provider_flag bits. */
 typedef uint32_t mln_open_gl_context_provider_flags;
 
-/** The platform API that provides an OpenGL context. */
+/**
+ * The platform API that provides an OpenGL context: the kind of a
+ * mln_open_gl_context_descriptor.
+ */
 typedef enum mln_open_gl_context_platform : uint32_t {
-  MLN_OPEN_GL_CONTEXT_PLATFORM_UNSPECIFIED = 0u,
+  /** A WGL context, on Windows. */
   MLN_OPEN_GL_CONTEXT_PLATFORM_WGL = 1u,
+  /** An EGL context. */
   MLN_OPEN_GL_CONTEXT_PLATFORM_EGL = 2u,
+  /** A WebGL2 context, in a browser. */
   MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL = 3u,
 } mln_open_gl_context_platform;
 
@@ -431,8 +442,8 @@ typedef union mln_open_gl_context_descriptor_data {
  * share group that the device's sessions join.
  */
 typedef struct mln_open_gl_context_descriptor {
-  mln_open_gl_context_platform platform;
-  mln_open_gl_context_descriptor_data data MLN_BINDING("tag=platform");
+  mln_open_gl_context_platform kind;
+  mln_open_gl_context_descriptor_data data MLN_BINDING("tag=kind");
 } mln_open_gl_context_descriptor;
 
 /** The kind of a render target, which says what its descriptor holds. */

@@ -67,7 +67,7 @@ static mln_status start_attach(
       .size = sizeof(mln_gpu_device_options),
       .fields = MLN_GPU_DEVICE_OPTION_BACKEND,
       .backend = MLN_RENDER_BACKEND_VULKAN,
-      .queue_lock = *queue_lock,
+      .queue_lock = queue_lock,
     };
     MLN_TEST_OK(mln_gpu_device_create(&device_options, &device, NULL));
   }
@@ -409,12 +409,10 @@ typedef struct counted_queue_lock {
 
 static counted_queue_lock host_lock;
 
-static void take_host_lock(void* user_data) {
-  atomic_fetch_add(&((counted_queue_lock*)user_data)->locks, 1);
-}
-
-static void give_host_lock(void* user_data) {
-  atomic_fetch_add(&((counted_queue_lock*)user_data)->unlocks, 1);
+static mln_status set_host_lock(void* user_data, bool locked) {
+  counted_queue_lock* lock = user_data;
+  atomic_fetch_add(locked ? &lock->locks : &lock->unlocks, 1);
+  return MLN_STATUS_OK;
 }
 
 // A host that submits to the device's queue itself gives the device its lock,
@@ -423,8 +421,8 @@ static void a_hardware_buffer_ring_takes_the_host_queue_lock(void) {
   atomic_store(&host_lock.locks, 0);
   atomic_store(&host_lock.unlocks, 0);
   const mln_queue_lock queue_lock = {
-    .lock = take_host_lock,
-    .unlock = give_host_lock,
+    .size = sizeof(mln_queue_lock),
+    .callback = set_host_lock,
     .user_data = &host_lock,
   };
   const mln_runtime runtime = mln_test_create_runtime();
