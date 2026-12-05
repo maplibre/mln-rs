@@ -3991,9 +3991,10 @@ from typing import Final, Self, final
 
 from mln import Json
 from mln.errors import ErrorKind
-from mln.maps import LogicalExtent, MapUpdate
+from mln.maps import FrameProjection, LogicalExtent, MapUpdate, MapView
 from mln.query import RenderedFeature, RenderedQueryGeometry, SourceFeature
 from mln.render_target import GpuSync, RenderSessionCapabilities
+from mln.runtime import RenderMode
 
 __all__ = [
     "FRAME_DEMAND_TOKEN_STILL_IMAGE",
@@ -4001,6 +4002,8 @@ __all__ = [
     "FrameDemandFlags",
     "RenderAbandonDisposition",
     "RenderAbandonResult",
+    "RenderFrameResult",
+    "RenderResult",
     "RenderSession",
     "RenderSessionSnapshot",
     "RenderSessionState",
@@ -4123,6 +4126,11 @@ class RenderSession:
         :raises ~mln.errors.StateError: when you detached, abandoned, released, or
             disposed the session, or discarded a frame from every texture of its
             ring.
+        """
+
+    def drain_frame_results(self) -> Sequence[RenderFrameResult]:
+        """Takes the frame results that the session has queued, which are none when
+        no result is queued.
         """
 
     def resize(self, extent: LogicalExtent) -> Awaitable[MapUpdate]:
@@ -4414,6 +4422,48 @@ class FrameDemand:
     flags: FrameDemandFlags
     token: int
     """A value of your choice that the demand's frame result carries."""
+
+class RenderResult(enum.IntEnum):
+    """How a frame demand finished."""
+
+    RENDERED = 0
+    NO_UPDATE = 1
+    """The map had nothing new to draw."""
+    TARGET_NOT_READY = 2
+    """The target couldn't take a frame, such as while a window is hidden or
+    destroyed, or after a release of the session's target. Demand a frame again
+    later.
+    """
+    SUPERSEDED = 3
+    """A later demand with the same flags replaced this one."""
+    FAILED = 4
+    """The session failed, and its failure says why. Once a release of the session
+    completes, you can attach a new session.
+    """
+
+@dataclass(frozen=True, slots=True)
+class RenderFrameResult:
+    """How one frame demand finished."""
+
+    disposition: RenderResult
+    token: int
+    map_update_generation: int
+    """The map update that a rendered frame shows. The frame includes a command's
+    change when this is at least the command's
+    :attr:`~mln.maps.MapUpdate.render_update_generation`.
+    """
+    generation: int
+    frame_generation: int
+    needs_repaint: bool
+    view: MapView | None
+    """The camera and extent that a rendered frame shows. None for a demand that
+    rendered nothing.
+    """
+    frame_projection: FrameProjection | None
+    """Where a rendered frame drew the map, for drawing into its frame with depth.
+    None for a demand that rendered nothing.
+    """
+    mode: RenderMode
 
 @dataclass(frozen=True, slots=True)
 class RenderSessionSnapshot:

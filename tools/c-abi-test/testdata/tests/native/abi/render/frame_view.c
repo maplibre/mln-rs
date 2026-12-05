@@ -33,10 +33,10 @@ static mln_render_frame_result render_frame(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
   mln_test_render_demand_forced(fixture, token);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   TEST_ASSERT_EQUAL_UINT32(sizeof(mln_map_view), result.view.size);
   return result;
@@ -51,10 +51,10 @@ static mln_render_frame_result render_update(
   demand.flags = MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
   demand.token = token;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   return result;
 }
@@ -301,11 +301,11 @@ static void a_frame_view_places_coordinates_where_the_frame_drew_them(void) {
 
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
   MLN_TEST_OK(mln_render_session_demand_frame(fixture.session, &demand, NULL));
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(&fixture);
   const mln_render_frame_result unchanged =
     mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_NO_UPDATE, unchanged.disposition);
   TEST_ASSERT_EQUAL_UINT32(0, unchanged.view.size);
 

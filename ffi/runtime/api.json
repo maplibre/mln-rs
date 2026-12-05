@@ -6169,6 +6169,152 @@
       ]
     },
     {
+      "id": "render_result",
+      "module": "render_session",
+      "rust": "render_session::RenderResult",
+      "c": {
+        "name": "mln_render_result"
+      },
+      "doc": {
+        "summary": "How a frame demand finished."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "rendered",
+          "value": 0,
+          "c": "MLN_RENDER_RESULT_RENDERED"
+        },
+        {
+          "name": "no_update",
+          "value": 1,
+          "c": "MLN_RENDER_RESULT_NO_UPDATE",
+          "doc": {
+            "summary": "The map had nothing new to draw."
+          }
+        },
+        {
+          "name": "target_not_ready",
+          "value": 2,
+          "c": "MLN_RENDER_RESULT_TARGET_NOT_READY",
+          "doc": {
+            "summary": "The target couldn't take a frame, such as while a window is hidden or destroyed, or after a release of the session's target. Demand a frame again later."
+          }
+        },
+        {
+          "name": "superseded",
+          "value": 3,
+          "c": "MLN_RENDER_RESULT_SUPERSEDED",
+          "doc": {
+            "summary": "A later demand with the same flags replaced this one."
+          }
+        },
+        {
+          "name": "failed",
+          "value": 4,
+          "c": "MLN_RENDER_RESULT_FAILED",
+          "doc": {
+            "summary": "The session failed, and its failure says why. Once a release of the session completes, you can attach a new session."
+          }
+        }
+      ]
+    },
+    {
+      "id": "render_frame_result",
+      "module": "render_session",
+      "rust": "render_session::RenderFrameResult",
+      "c": {
+        "name": "mln_render_frame_result",
+        "receiver": "result",
+        "list": "mln_render_frame_result_list",
+        "field": "mln_render_frame_result_field",
+        "fields": "mln_render_frame_result_fields"
+      },
+      "doc": {
+        "summary": "How one frame demand finished."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "disposition",
+          "type": {
+            "ref": "render_result"
+          }
+        },
+        {
+          "name": "token",
+          "type": {
+            "prim": "u64"
+          }
+        },
+        {
+          "name": "map_update_generation",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "The map update that a rendered frame shows. The frame includes a command's change when this is at least the command's [[map_update.render_update_generation]]."
+          }
+        },
+        {
+          "name": "generation",
+          "type": {
+            "prim": "u64"
+          }
+        },
+        {
+          "name": "frame_generation",
+          "type": {
+            "prim": "u64"
+          }
+        },
+        {
+          "name": "needs_repaint",
+          "type": {
+            "prim": "bool"
+          }
+        },
+        {
+          "name": "view",
+          "type": {
+            "optional": {
+              "ref": "map_view"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_RENDER_FRAME_RESULT_VIEW"
+          },
+          "doc": {
+            "summary": "The camera and extent that a rendered frame shows. None for a demand that rendered nothing."
+          }
+        },
+        {
+          "name": "frame_projection",
+          "type": {
+            "optional": {
+              "ref": "frame_projection"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION"
+          },
+          "doc": {
+            "summary": "Where a rendered frame drew the map, for drawing into its frame with depth. None for a demand that rendered nothing."
+          }
+        },
+        {
+          "name": "mode",
+          "type": {
+            "ref": "render_mode"
+          }
+        }
+      ]
+    },
+    {
       "id": "render_session_snapshot",
       "module": "render_session",
       "rust": "render_session::RenderSessionSnapshot",
@@ -16247,6 +16393,27 @@
       "doc": {
         "summary": "Asks the session to render a frame.",
         "body": "The frame shows the map commands that you sent before the call,\nexcept the changes that an open command group holds back, and the\nmap's camera animations as they are at the time of the call. Demand\neach frame when the display is ready for it, so that animations move\nevenly. Frame pacing does that for you.\n\nYou can call it once the attach call returns. While the attach runs,\nthe demand waits for it to complete. Every demand finishes with one\nframe result that carries its token, which a drain of the session's\nframe results takes. A demand that doesn't force a frame replaces\neach pending demand with the same flags."
+      }
+    },
+    {
+      "id": "render_session.drain_frame_results",
+      "name": "drain_frame_results",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::drain_frame_results",
+      "c": "mln_render_session_drain_frame_results",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "list": {
+          "ref": "render_frame_result"
+        }
+      },
+      "fallible": true,
+      "c_result": "results",
+      "doc": {
+        "summary": "Takes the frame results that the session has queued, which are none when no result is queued."
       }
     },
     {

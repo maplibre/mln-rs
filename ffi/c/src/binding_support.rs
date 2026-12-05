@@ -86,7 +86,6 @@ fn dispose_owner(handle: u64) -> Result<(), Error> {
         HandleKind::MapProjection => projection::release(handle),
         HandleKind::RenderSession => render_session::dispose_keeping_graphics(handle),
         HandleKind::ResourceRequest => resources::release(handle),
-        HandleKind::RenderFrameBatch => render_session::release_batch(handle),
         HandleKind::DeliveryQueue => delivery::release(handle),
         HandleKind::StyleExpression => handles::remove::<StyleExpression>(handle).map(drop),
         HandleKind::GpuDevice => gpu_device::release(handle),

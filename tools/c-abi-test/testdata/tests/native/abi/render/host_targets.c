@@ -30,10 +30,10 @@ static uint32_t render_frame(
   demand.flags = MLN_FRAME_DEMAND_FLAG_FORCE;
   demand.token = token;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   return result.disposition;
 }
@@ -193,13 +193,13 @@ static void a_borrowed_ring_hands_each_frame_to_the_host(void) {
       fixture.session, &completion.descriptor, NULL
     )
   );
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture.session, &batch, NULL));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
   mln_test_render_release_frame(&first);
   batch = mln_test_render_wait_for_results(&fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(3, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   mln_acquired_frame third = MLN_HANDLE_NULL;

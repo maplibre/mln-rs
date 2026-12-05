@@ -174,7 +174,7 @@ typedef struct render_wait {
 static bool transition_ended(void* context) {
   render_wait* wait = context;
   if (wait->demand_pending) {
-    mln_render_frame_batch batch = MLN_HANDLE_NULL;
+    mln_test_frame_batch batch = MLN_HANDLE_NULL;
     const mln_status drained =
       mln_test_drain_frame_results(wait->fixture->session, &batch, NULL);
     if (drained != MLN_STATUS_OK) {
@@ -182,7 +182,7 @@ static bool transition_ended(void* context) {
       return true;
     }
     if (batch == MLN_HANDLE_NULL) return false;
-    mln_render_frame_batch_release(batch);
+    mln_test_frame_batch_release(batch);
     wait->demand_pending = false;
   }
   if (atomic_load(&wait->probe->releases) > 0) {
@@ -214,7 +214,7 @@ static void render_until_ended(
 
 // Renders one more frame and waits for its result.
 static bool settled_result(void* context) {
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   const mln_test_render_fixture* fixture = context;
   if (
     mln_test_drain_frame_results(fixture->session, &batch, NULL) !=
@@ -223,7 +223,7 @@ static bool settled_result(void* context) {
   ) {
     return false;
   }
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   return true;
 }
 
@@ -297,9 +297,9 @@ static void an_unobserved_animation_publishes_its_final_snapshot(void) {
     MLN_TEST_OK(
       mln_render_session_demand_frame(fixture.session, &demand, NULL)
     );
-    mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
+    mln_test_frame_batch batch = mln_test_render_wait_for_results(&fixture);
     result = mln_test_render_batch_result(batch, 0);
-    mln_render_frame_batch_release(batch);
+    mln_test_frame_batch_release(batch);
     TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   } while (result.needs_repaint);
 

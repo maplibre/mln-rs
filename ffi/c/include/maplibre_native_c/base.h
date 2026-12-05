@@ -136,11 +136,6 @@ typedef uint64_t mln_acquired_frame MLN_BINDING(
   "view_begin=mln_acquired_frame_view_begin;"
   "view_end=mln_acquired_frame_view_end"
 );
-/** The frame results that mln_render_session_drain_frame_results() took. */
-typedef uint64_t mln_render_frame_batch MLN_BINDING(
-  "kind=handle;release=mln_render_frame_batch_release;"
-  "dispose=mln_render_frame_batch_release"
-);
 /** A queue that holds callback calls until the caller dispatches them. */
 typedef uint64_t mln_delivery_queue MLN_BINDING(
   "kind=handle;release=mln_delivery_queue_release;"

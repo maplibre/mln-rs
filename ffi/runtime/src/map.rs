@@ -11,8 +11,8 @@ use mln_style::geo::LatLngBounds as CoreBounds;
 use mln_style::types::ProjectionDefinition as CoreDefinition;
 
 use crate::api::map::{
-    CameraBounds, FeatureId, FeatureStateSelector, FreeCamera, LogicalExtent, Map, MapSnapshot, MapTileSettings,
-    MapView, MapViewport, ProjectionDefinition, ProjectionMode, Quaternion, Vec3,
+    CameraBounds, FeatureId, FeatureStateSelector, FrameProjection, FreeCamera, LogicalExtent, Map, Mat4, MapSnapshot,
+    MapTileSettings, MapView, MapViewport, ProjectionDefinition, ProjectionMode, Quaternion, Vec3, Vec4,
 };
 use crate::vocab::Json;
 use crate::{camera, parse_thread};
@@ -236,5 +236,22 @@ mod tests {
     fn fallback_font_faces_that_dont_parse_are_invalid() {
         let message = check_fallback_font_faces("{", "fallback font faces").unwrap_err().message;
         assert!(message.starts_with("fallback font faces is invalid"), "{message}");
+    }
+}
+
+impl From<&mln_runtime::FrameProjection> for FrameProjection {
+    fn from(projection: &mln_runtime::FrameProjection) -> Self {
+        let column = |index: usize| {
+            let [x, y, z, w] = projection.matrix.col(index).to_array();
+            Vec4 { x, y, z, w }
+        };
+        Self {
+            matrix: Mat4 { x: column(0), y: column(1), z: column(2), w: column(3) },
+            clip_depth_range: projection.clip_depth_range,
+            near_distance: projection.near_distance,
+            far_distance: projection.far_distance,
+            far_depth: projection.far_depth,
+            globe: projection.globe,
+        }
     }
 }

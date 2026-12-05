@@ -79,12 +79,12 @@ static void render_red_frame(
   );
   MLN_TEST_OK(mln_test_map_fence(map));
   mln_test_render_demand_forced(fixture, token);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
 }
 
 static mln_map create_static_red_map(mln_runtime runtime) {
@@ -310,9 +310,9 @@ static void a_resize_changes_the_scale_factor_and_keeps_the_tiles(void) {
   TEST_ASSERT_EQUAL_UINT32(64, snapshot.extent.height);
   TEST_ASSERT_EQUAL_DOUBLE(2.0, snapshot.extent.scale_factor);
   mln_test_render_demand_forced(&fixture, 2);
-  mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
+  mln_test_frame_batch batch = mln_test_render_wait_for_results(&fixture);
   mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   TEST_ASSERT_EQUAL_DOUBLE(2.0, result.view.extent.scale_factor);
   expect_red_pixels_at(&fixture, 128, 128);

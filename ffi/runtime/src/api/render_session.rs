@@ -7,7 +7,8 @@ use std::sync::Arc;
 use mln_runtime::DemandMode;
 use mln_style::error::{Error, ErrorKind};
 
-use crate::api::map::{LogicalExtent, Map, MapUpdate};
+use crate::api::map::{FrameProjection, LogicalExtent, Map, MapUpdate, MapView};
+use crate::api::runtime::RenderMode;
 use crate::api::render_target::{
     GpuExportKind, GpuSync, GpuSyncKind, RenderDriverKind, RenderSessionCapabilities, RenderSessionCapabilityFlags,
 };
@@ -272,6 +273,85 @@ impl TryFrom<FrameDemand> for mln_runtime::FrameDemand {
     }
 }
 
+/// How a frame demand finished.
+#[ffi::enumeration]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum RenderResult {
+    Rendered = 0,
+    /// The map had nothing new to draw.
+    NoUpdate = 1,
+    /// The target couldn't take a frame, such as while a window is hidden or
+    /// destroyed, or after a release of the session's target. Demand a frame
+    /// again later.
+    TargetNotReady = 2,
+    /// A later demand with the same flags replaced this one.
+    Superseded = 3,
+    /// The session failed, and its failure says why. Once a release of the
+    /// session completes, you can attach a new session.
+    Failed = 4,
+}
+
+impl From<mln_runtime::FrameDisposition> for RenderResult {
+    fn from(disposition: mln_runtime::FrameDisposition) -> Self {
+        match disposition {
+            mln_runtime::FrameDisposition::Rendered => Self::Rendered,
+            mln_runtime::FrameDisposition::NoUpdate => Self::NoUpdate,
+            mln_runtime::FrameDisposition::TargetNotReady => Self::TargetNotReady,
+            mln_runtime::FrameDisposition::Superseded => Self::Superseded,
+            mln_runtime::FrameDisposition::Failed => Self::Failed,
+        }
+    }
+}
+
+/// How one frame demand finished.
+#[ffi::record(sized)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RenderFrameResult {
+    pub disposition: RenderResult,
+    pub token: u64,
+    /// The map update that a rendered frame shows. The frame includes a
+    /// command's change when this is at least the command's
+    /// [`MapUpdate::render_update_generation`].
+    pub map_update_generation: u64,
+    pub generation: u64,
+    pub frame_generation: u64,
+    pub needs_repaint: bool,
+    /// The camera and extent that a rendered frame shows. None for a demand
+    /// that rendered nothing.
+    #[ffi(bit = 0)]
+    pub view: Option<MapView>,
+    /// Where a rendered frame drew the map, for drawing into its frame with
+    /// depth. None for a demand that rendered nothing.
+    #[ffi(bit = 1)]
+    pub frame_projection: Option<FrameProjection>,
+    pub mode: RenderMode,
+}
+
+impl RenderFrameResult {
+    /// The result of `result`, whose view reports the scale factor that the
+    /// map was created with, `initial_scale_factor`, as its caller gave it.
+    #[must_use]
+    pub fn new(result: &mln_runtime::FrameResult, initial_scale_factor: f64) -> Self {
+        Self {
+            disposition: result.disposition.into(),
+            token: result.token.unwrap_or(FRAME_DEMAND_TOKEN_STILL_IMAGE),
+            map_update_generation: result.map_update_generation,
+            generation: result.generation,
+            frame_generation: result.frame_generation,
+            needs_repaint: result.needs_repaint,
+            view: result.view.as_ref().map(|view| {
+                let mut view = MapView::from(view);
+                view.extent.scale_factor =
+                    crate::map::exact_scale_factor(initial_scale_factor, view.extent.scale_factor);
+                view
+            }),
+            frame_projection: result.projection.as_ref().map(FrameProjection::from),
+            mode: result.mode,
+        }
+    }
+}
+
 /// The state of a render session at one moment.
 #[ffi::record(sized)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -389,6 +469,14 @@ impl RenderSession {
     ///   its ring.
     pub fn demand_frame(&self, demand: FrameDemand) -> Result<(), Error> {
         self.inner().demand_frame(demand.try_into()?)
+    }
+
+    /// Takes the frame results that the session has queued, which are none
+    /// when no result is queued.
+    pub fn drain_frame_results(&self) -> Result<Vec<RenderFrameResult>, Error> {
+        let initial_scale_factor = self.map().initial_scale_factor();
+        let results = self.inner().drain_frame_results()?;
+        Ok(results.iter().map(|result| RenderFrameResult::new(result, initial_scale_factor)).collect())
     }
 
     /// Resizes the session's target and its map, and sets the map's scale

@@ -17,7 +17,7 @@ typedef struct still_image_wait {
 
 // Releases every frame rendered meanwhile so the texture ring never fills.
 static void collect_frames(still_image_wait* wait) {
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   const mln_status drained = mln_test_drain_frame_results(
     wait->fixture->session, &batch, MLN_TEST_DIAGNOSTIC
   );
@@ -26,8 +26,8 @@ static void collect_frames(still_image_wait* wait) {
     return;
   }
   if (batch == MLN_HANDLE_NULL) return;
-  const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
-  for (size_t index = 0; index < view.result_count; ++index) {
+  const mln_render_frame_result_list view = mln_test_render_batch_view(batch);
+  for (size_t index = 0; index < view.count; ++index) {
     if (
       mln_test_render_view_result(&view, index)->token ==
       MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE
@@ -35,7 +35,7 @@ static void collect_frames(still_image_wait* wait) {
       wait->frame_arrived = true;
     }
   }
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   const mln_gpu_sync done = {
     .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_KIND_CPU_COMPLETE
   };

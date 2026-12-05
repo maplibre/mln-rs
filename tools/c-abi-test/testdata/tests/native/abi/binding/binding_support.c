@@ -200,8 +200,8 @@ static void an_acquired_frame_token_discards_before_or_after_its_session(void) {
     TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &fixture));
 
     mln_test_render_demand_forced(&fixture, 1);
-    mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
-    mln_render_frame_batch_release(batch);
+    mln_test_frame_batch batch = mln_test_render_wait_for_results(&fixture);
+    mln_test_frame_batch_release(batch);
 
     mln_acquired_frame frame = MLN_HANDLE_NULL;
     MLN_TEST_OK(

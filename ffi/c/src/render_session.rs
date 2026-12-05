@@ -8,11 +8,12 @@ use std::thread::ThreadId;
 
 use ::mln_runtime::frame_pacer::{FramePacer, Limit};
 use ::mln_runtime::{
-    AttachOptions, ClipDepthRange, Driver, DriverWork, FrameDisposition, FrameProjection, FrameResult, RenderSession,
-    RenderSessionState, RenderTarget,
+    AttachOptions, ClipDepthRange, Driver, DriverWork, FrameProjection, FrameResult, RenderSession, RenderSessionState,
+    RenderTarget,
 };
 use mln_ffi_runtime::api::map::Map;
-use mln_ffi_runtime::api::render_session::RenderSession as Session;
+use mln_ffi_runtime::api::render_session::{RenderFrameResult, RenderSession as Session};
+use mln_ffi_runtime::vocab::Enumeration as _;
 use mln_style::error::ErrorKind;
 use mln_style::hash::HashMap;
 use parking_lot::Mutex;
@@ -25,13 +26,10 @@ use crate::generated::abi::{KNOWN_FRAME_PACING_OPTION_FIELDS, KNOWN_GPU_SYNC_KIN
 use crate::generated::types::{
     MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE, MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE,
     MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW,
-    MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_KIND_CORE_WORKER, MLN_RENDER_RESULT_FAILED,
-    MLN_RENDER_RESULT_NO_UPDATE, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_SUPERSEDED,
-    MLN_RENDER_RESULT_TARGET_NOT_READY,
-    MLN_STATUS_INVALID_STATE, mln_completion, mln_diagnostic, mln_frame_pacing_options, mln_frame_projection,
-    mln_map_view, mln_mat4, mln_render_abandon_result, mln_render_frame_batch, mln_render_frame_batch_view,
-    mln_render_frame_result, mln_render_session, mln_render_session_attach_options,
-    mln_status, mln_vec4,
+    MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_KIND_CORE_WORKER,
+    MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION, MLN_RENDER_FRAME_RESULT_VIEW, MLN_STATUS_INVALID_STATE, mln_completion, mln_diagnostic,
+    mln_frame_pacing_options, mln_frame_projection, mln_map_view, mln_mat4, mln_render_abandon_result,
+    mln_render_frame_result, mln_render_session, mln_render_session_attach_options, mln_status, mln_vec4,
 };
 use crate::handles::{self, CObject, HandleKind, HandleTable};
 use crate::{events, map};
@@ -54,24 +52,10 @@ impl CObject for Session {
     }
 }
 
-/// The results of one drain, which their batch handle owns.
-struct FrameBatch(Box<[mln_render_frame_result]>);
-
-// SAFETY: the results are plain values; their views point nowhere.
-unsafe impl Send for FrameBatch {}
-// SAFETY: as for `Send`.
-unsafe impl Sync for FrameBatch {}
-
-static BATCHES: HandleTable<FrameBatch> = HandleTable::new(HandleKind::RenderFrameBatch);
-
 /// The session that `session` names.
 pub(crate) fn resolve(session: mln_render_session) -> Result<Session, Error> {
     handles::resolve(session)
 }
-
-/// `MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE`: the token of a still image's frame
-/// results, which a host's demand can't use.
-const STILL_IMAGE_TOKEN: u64 = u64::MAX;
 
 // MARK: - Attach
 
@@ -240,43 +224,41 @@ fn frame_pacer(options: &mln_frame_pacing_options) -> Result<Arc<FramePacer>, Er
     }
 }
 
-fn disposition(disposition: FrameDisposition) -> u32 {
-    match disposition {
-        FrameDisposition::Rendered => MLN_RENDER_RESULT_RENDERED,
-        FrameDisposition::NoUpdate => MLN_RENDER_RESULT_NO_UPDATE,
-        FrameDisposition::TargetNotReady => MLN_RENDER_RESULT_TARGET_NOT_READY,
-        FrameDisposition::Superseded => MLN_RENDER_RESULT_SUPERSEDED,
-        FrameDisposition::Failed => MLN_RENDER_RESULT_FAILED,
-    }
-}
-
+/// The `mln_render_frame_result` of `result`, whose view reports the map's
+/// first scale factor, `initial_scale_factor`, as its caller gave it.
 pub(crate) fn frame_result(result: &FrameResult, initial_scale_factor: f64) -> mln_render_frame_result {
-    let view = match &result.view {
+    let surface = RenderFrameResult::new(result, initial_scale_factor);
+    let mut fields = 0;
+    let view = match &surface.view {
         Some(view) => {
-            let mut view = map::from_map_view(view);
-            view.extent.scale_factor = map::exact_scale_factor(initial_scale_factor, view.extent.scale_factor);
-            view
+            fields |= MLN_RENDER_FRAME_RESULT_VIEW;
+            map::c_map_view(view)
         }
         // SAFETY: zeros are a valid `mln_map_view`, of no size, as a result
         // that rendered nothing has.
         None => unsafe { core::mem::zeroed::<mln_map_view>() },
     };
+    let frame_projection = match &result.projection {
+        Some(projection) => {
+            fields |= MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION;
+            frame_projection(projection)
+        }
+        // SAFETY: zeros are a valid `mln_frame_projection`, as a result that
+        // rendered nothing has.
+        None => unsafe { core::mem::zeroed::<mln_frame_projection>() },
+    };
     mln_render_frame_result {
         size: size_of::<mln_render_frame_result>() as u32,
-        disposition: disposition(result.disposition),
-        token: result.token.unwrap_or(STILL_IMAGE_TOKEN),
-        map_update_generation: result.map_update_generation,
-        generation: result.generation,
-        frame_generation: result.frame_generation,
-        needs_repaint: result.needs_repaint,
+        fields,
+        disposition: surface.disposition.value(),
+        token: surface.token,
+        map_update_generation: surface.map_update_generation,
+        generation: surface.generation,
+        frame_generation: surface.frame_generation,
+        needs_repaint: surface.needs_repaint,
         view,
-        mode: events::render_mode(result.mode),
-        frame_projection: result.projection.as_ref().map_or_else(
-            // SAFETY: zeros are a valid `mln_frame_projection`, as a result
-            // that rendered nothing has.
-            || unsafe { core::mem::zeroed::<mln_frame_projection>() },
-            frame_projection,
-        ),
+        frame_projection,
+        mode: events::render_mode(surface.mode),
     }
 }
 
@@ -298,59 +280,6 @@ pub(crate) fn frame_projection(projection: &FrameProjection) -> mln_frame_projec
         far_depth: projection.far_depth,
         globe: projection.globe,
     }
-}
-
-/// `mln_render_session_drain_frame_results()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_render_session_drain_frame_results(
-    session: mln_render_session,
-    out_batch: *mut mln_render_frame_batch,
-    out_view: *mut mln_render_frame_batch_view,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_view), {
-        // SAFETY: the caller's contract.
-        let out_batch = unsafe { handles::out_handle(out_batch, "out_batch") }?;
-        let object = resolve(session)?;
-        let mut view = mln_render_frame_batch_view {
-            size: size_of::<mln_render_frame_batch_view>() as u32,
-            result_size: size_of::<mln_render_frame_result>() as u32,
-            results: core::ptr::null(),
-            result_count: 0,
-        };
-        // A view too small fails before the drain takes the results.
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_view, &view) }?;
-        let results = object.inner().drain_frame_results()?;
-        if results.is_empty() {
-            return Ok(());
-        }
-        let results: Box<[_]> =
-            results.iter().map(|result| frame_result(result, object.map().initial_scale_factor())).collect();
-        let batch = Arc::new(FrameBatch(results));
-        view.results = batch.0.as_ptr();
-        view.result_count = batch.0.len();
-        *out_batch = BATCHES.insert(batch)?;
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_view, &view) }
-    })
-}
-
-/// `mln_render_frame_batch_release()`.
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_render_frame_batch_release(batch: mln_render_frame_batch) {
-    if batch != handles::NULL {
-        crate::export::catch_and_log(|| drop(release_batch(batch)));
-    }
-}
-
-/// Releases `batch`, as `mln_render_frame_batch_release()` does.
-pub(crate) fn release_batch(batch: mln_render_frame_batch) -> Result<(), Error> {
-    BATCHES.remove(batch).map(drop)
 }
 
 // MARK: - Work
@@ -543,16 +472,18 @@ pub(crate) mod tests {
     use crate::diagnostic::tests::{diagnostic, message};
     use crate::exports::map::{mln_map_dispose, mln_map_get_snapshot, mln_map_release, mln_map_set_style_json};
     use crate::exports::render_session::{
-        mln_render_session_demand_frame, mln_render_session_get_capabilities, mln_render_session_get_snapshot,
-        mln_render_session_release,
+        mln_render_session_demand_frame, mln_render_session_drain_frame_results, mln_render_session_get_capabilities,
+        mln_render_session_get_snapshot, mln_render_session_release,
     };
     use crate::exports::runtime::mln_runtime_release;
     use crate::generated::types::{
         MLN_FRAME_DEMAND_FLAG_FORCE, MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE,
-        MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK, MLN_RENDER_SESSION_STATE_ATTACHED,
+        MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_SUPERSEDED, MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK,
+        MLN_RENDER_SESSION_STATE_ATTACHED,
         MLN_RENDER_TARGET_KIND_OFFSCREEN, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, MLN_STATUS_TARGET_LOST,
         mln_completion_result, mln_frame_demand, mln_logical_size, mln_map, mln_map_snapshot, mln_offscreen_target,
-        mln_render_session_capabilities, mln_render_session_snapshot, mln_render_target, mln_render_target_data,
+        mln_render_frame_result_list, mln_render_session_capabilities, mln_render_session_snapshot,
+        mln_render_target, mln_render_target_data,
         mln_runtime,
         mln_texture_readback_result, mln_wake,
     };
@@ -622,21 +553,16 @@ pub(crate) mod tests {
     pub(crate) fn wait_for_result(session: mln_render_session) -> mln_render_frame_result {
         loop {
             let seen = frame_wakes();
-            let mut batch = 0;
-            let mut view = sized::<mln_render_frame_batch_view>();
-            // SAFETY: local outputs.
-            let status = unsafe {
-                mln_render_session_drain_frame_results(session, &raw mut batch, &raw mut view, NO_DIAGNOSTIC)
-            };
+            let mut list = sized::<mln_render_frame_result_list>();
+            // SAFETY: a local list.
+            let status = unsafe { mln_render_session_drain_frame_results(session, &raw mut list, NO_DIAGNOSTIC) };
             assert_eq!(status, MLN_STATUS_OK);
-            if batch != handles::NULL {
-                assert_eq!((view.result_count, view.result_size as usize), (1, size_of::<mln_render_frame_result>()));
-                // SAFETY: the batch's one result, live until its release.
-                let result = unsafe { *view.results };
-                mln_render_frame_batch_release(batch);
-                return result;
+            if list.count != 0 {
+                assert_eq!((list.count, list.item_size as usize), (1, size_of::<mln_render_frame_result>()));
+                // SAFETY: the list's one result, which the session lends until
+                // this thread's next drain.
+                return unsafe { *list.items };
             }
-            assert!(view.results.is_null());
             wait_for_frame_wake(seen);
         }
     }
@@ -866,7 +792,7 @@ pub(crate) mod tests {
     #[test]
     fn a_result_that_rendered_nothing_has_no_view() {
         let result = FrameResult {
-            disposition: FrameDisposition::Superseded,
+            disposition: ::mln_runtime::FrameDisposition::Superseded,
             token: Some(3),
             map_update_generation: 4,
             generation: 0,
@@ -879,7 +805,7 @@ pub(crate) mod tests {
         let converted = frame_result(&result, 2.0);
         let fields = (converted.disposition, converted.token, converted.map_update_generation);
         assert_eq!(fields, (MLN_RENDER_RESULT_SUPERSEDED, 3, 4));
-        assert_eq!(converted.view.size, 0);
+        assert_eq!((converted.fields, converted.view.size), (0, 0));
         assert_eq!(converted.frame_projection.clip_depth_range, 0);
     }
 }
@@ -899,7 +825,8 @@ mod driver_tests {
         mln_render_session_get_capabilities, mln_render_session_release,
     };
     use crate::generated::types::{
-        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_RENDER_SESSION_STATE_ATTACHED,
+        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_RENDER_RESULT_RENDERED,
+        MLN_RENDER_SESSION_STATE_ATTACHED,
         MLN_RENDER_SESSION_STATE_ATTACHING,
         MLN_STATUS_OK, MLN_STATUS_TARGET_LOST, MLN_STATUS_UNSUPPORTED, MLN_STATUS_WRONG_THREAD, mln_map,
         mln_render_session_capabilities, mln_wake,

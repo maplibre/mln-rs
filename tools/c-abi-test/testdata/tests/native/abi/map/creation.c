@@ -58,10 +58,10 @@ static void a_creating_map_runs_accepted_work_once_it_is_ready(void) {
   MLN_TEST_OK(mln_map_get_snapshot(map, &snapshot, NULL));
 
   mln_test_render_demand_forced(&fixture, 1);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(&fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
 
   mln_test_render_fixture_destroy(&fixture);

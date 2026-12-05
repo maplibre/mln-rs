@@ -61,8 +61,6 @@ pub type mln_resource_request = u64;
 pub type mln_render_session = u64;
 /// A rendered frame that the caller holds to read or show.
 pub type mln_acquired_frame = u64;
-/// The frame results that mln_render_session_drain_frame_results() took.
-pub type mln_render_frame_batch = u64;
 /// A queue that holds callback calls until the caller dispatches them.
 pub type mln_delivery_queue = u64;
 /// A builder that collects style and rendering registrations for a registry.
@@ -6255,16 +6253,25 @@ pub struct mln_frame_demand {
     /// A value of your choice that the demand's frame result carries.
     pub token: u64,
 }
+/// The view, which a demand that rendered nothing lacks.
+pub const MLN_RENDER_FRAME_RESULT_VIEW: mln_render_frame_result_field = 1;
+/// The frame projection, which a demand that rendered nothing lacks.
+pub const MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION: mln_render_frame_result_field = 2;
+/// The fields that mln_render_frame_result sets.
+pub type mln_render_frame_result_field = u32;
+/// A set of mln_render_frame_result_field bits.
+pub type mln_render_frame_result_fields = u32;
 /// How one frame demand finished.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_render_frame_result {
     pub size: u32,
+    pub fields: mln_render_frame_result_fields,
     pub disposition: mln_render_result,
     pub token: u64,
     /** The map update that a rendered frame shows. The frame includes a command's
  change when this is at least the command's
- mln_completion_result.render_update_generation.*/
+ mln_map_update.render_update_generation.*/
     pub map_update_generation: u64,
     pub generation: u64,
     pub frame_generation: u64,
@@ -6272,18 +6279,22 @@ pub struct mln_render_frame_result {
     /// The camera and extent that a rendered frame shows.
     pub view: mln_map_view,
     /** Where a rendered frame drew the map, for drawing into its frame with
- depth. All zero for a demand that rendered nothing.*/
+ depth.*/
     pub frame_projection: mln_frame_projection,
     pub mode: mln_render_mode,
 }
-/// The frame results that mln_render_session_drain_frame_results() took.
+/** A list of mln_render_frame_result that the library lends.
+
+ Step through `items` by `item_size` bytes, as MLN_STRIDED_AT() does: a newer
+ library's items can be larger than the mln_render_frame_result in these
+ headers.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_render_frame_batch_view {
+pub struct mln_render_frame_result_list {
     pub size: u32,
-    pub result_size: u32,
-    pub results: *const mln_render_frame_result,
-    pub result_count: usize,
+    pub item_size: u32,
+    pub items: *const mln_render_frame_result,
+    pub count: usize,
 }
 /// The state of a render session at one moment.
 #[repr(C)]

@@ -352,13 +352,13 @@ const _: () = assert!(core::mem::offset_of!(mln_render_abandon_result, size) == 
 unsafe impl crate::abi::Versioned for mln_render_abandon_result {
     const NAME: &'static str = "mln_render_abandon_result";
 }
-const _: () = assert!(core::mem::offset_of!(mln_render_frame_batch_view, size) == 0);
-unsafe impl crate::abi::Versioned for mln_render_frame_batch_view {
-    const NAME: &'static str = "mln_render_frame_batch_view";
-}
 const _: () = assert!(core::mem::offset_of!(mln_render_frame_result, size) == 0);
 unsafe impl crate::abi::Versioned for mln_render_frame_result {
     const NAME: &'static str = "mln_render_frame_result";
+}
+const _: () = assert!(core::mem::offset_of!(mln_render_frame_result_list, size) == 0);
+unsafe impl crate::abi::Versioned for mln_render_frame_result_list {
+    const NAME: &'static str = "mln_render_frame_result_list";
 }
 const _: () = assert!(
     core::mem::offset_of!(mln_render_session_attach_options, size) == 0
@@ -607,6 +607,8 @@ pub const KNOWN_PROJECTION_MODE_OPTION_FIELDS: mln_projection_mode_option_fields
 pub const KNOWN_RENDER_BACKEND_FLAGS: mln_render_backend_flags = MLN_RENDER_BACKEND_FLAG_METAL
     | MLN_RENDER_BACKEND_FLAG_VULKAN | MLN_RENDER_BACKEND_FLAG_OPEN_GL
     | MLN_RENDER_BACKEND_FLAG_WEB_GPU | MLN_RENDER_BACKEND_FLAG_D3D12;
+pub const KNOWN_RENDER_FRAME_RESULT_FIELDS: mln_render_frame_result_fields = MLN_RENDER_FRAME_RESULT_VIEW
+    | MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION;
 pub const KNOWN_RENDER_SESSION_CAPABILITY_FLAGS: mln_render_session_capability_flags = MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION
     | MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK
     | MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION;

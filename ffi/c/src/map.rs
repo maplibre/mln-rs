@@ -53,7 +53,12 @@ pub(crate) fn dispose(map: mln_map) -> Result<(), Error> {
 /// The `mln_map_view` of a map's view, for the exports that report one by
 /// hand.
 pub(crate) fn from_map_view(view: &::mln_engine::camera::MapView) -> mln_map_view {
-    let view = MapView::from(view);
+    c_map_view(&MapView::from(view))
+}
+
+/// The `mln_map_view` of the binding surface's `view`.
+pub(crate) fn c_map_view(view: &MapView) -> mln_map_view {
+    let view = *view;
     let Camera {
         center: LatLng { latitude, longitude },
         center_altitude,

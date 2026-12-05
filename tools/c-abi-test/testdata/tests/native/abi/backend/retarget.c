@@ -110,18 +110,18 @@ static uint32_t render_frame(const mln_test_render_fixture* fixture) {
   demand.flags = MLN_FRAME_DEMAND_FLAG_FORCE;
   demand.token = next_token++;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
-  const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
+  const mln_render_frame_result_list view = mln_test_render_batch_view(batch);
   uint32_t disposition = UINT32_MAX;
-  for (size_t index = 0; index < view.result_count; index += 1) {
+  for (size_t index = 0; index < view.count; index += 1) {
     const mln_render_frame_result* result =
       mln_test_render_view_result(&view, index);
     if (result->token == demand.token) {
       disposition = result->disposition;
     }
   }
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   return disposition;
 }
 
@@ -399,10 +399,10 @@ static void frames_published_before_a_retarget_cannot_be_acquired(void) {
   MLN_TEST_OK(acquire(fixture, &frame));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, frame);
 
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(demand.token, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   finish(fixture, &completion, MLN_STATUS_OK, "the ring replacement");
@@ -447,7 +447,7 @@ static void a_borrowed_retarget_renders_a_waiting_demand(void) {
     fixture->session, &fence.descriptor, NULL
   ));
   finish(fixture, &fence, MLN_STATUS_OK, "the fence");
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture->session, &batch, NULL));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
 
@@ -461,7 +461,7 @@ static void a_borrowed_retarget_renders_a_waiting_demand(void) {
   finish(fixture, &completion, MLN_STATUS_OK, "the texture replacement");
   batch = mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(3000, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   expect_texture_color(fixture, replacement, red, "the replacement");
@@ -511,7 +511,7 @@ static void a_retarget_to_the_current_target_renders_nothing(void) {
     fixture->session, &fence.descriptor, NULL
   ));
   finish(fixture, &fence, MLN_STATUS_OK, "the fence");
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture->session, &batch, NULL));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
 
@@ -519,7 +519,7 @@ static void a_retarget_to_the_current_target_renders_nothing(void) {
   release_target(fixture, MLN_STATUS_OK);
   batch = mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(demand.token, result.token);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_RESULT_TARGET_NOT_READY, result.disposition
@@ -966,10 +966,10 @@ static void a_release_finishes_a_waiting_demand(void) {
   finish(fixture, &fence, MLN_STATUS_OK, "the fence");
 
   release_target(fixture, MLN_STATUS_OK);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(demand.token, result.token);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_RESULT_TARGET_NOT_READY, result.disposition

@@ -42,7 +42,7 @@ typedef struct frame_wait {
 
 static bool frame_arrived(void* context) {
   frame_wait* wait = context;
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   if (
     mln_test_drain_frame_results(wait->session, &batch, NULL) !=
       MLN_STATUS_OK ||
@@ -50,17 +50,17 @@ static bool frame_arrived(void* context) {
   ) {
     return wait->found;
   }
-  const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
-  for (size_t index = 0; index < view.result_count; index += 1) {
+  const mln_render_frame_result_list view = mln_test_render_batch_view(batch);
+  for (size_t index = 0; index < view.count; index += 1) {
     const mln_render_frame_result* result = MLN_STRIDED_AT(
-      mln_render_frame_result, view.results, view.result_size, index
+      mln_render_frame_result, view.items, view.item_size, index
     );
     if (result->token == wait->token) {
       wait->found = true;
       wait->disposition = result->disposition;
     }
   }
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   return wait->found;
 }
 

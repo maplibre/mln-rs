@@ -130,20 +130,17 @@ static inline void probe_demand_frame(mln_render_session session) {
 }
 
 static inline bool probe_drain_rendered(mln_render_session session) {
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
-  mln_render_frame_batch_view view = {.size = sizeof(view)};
+  mln_render_frame_result_list view = {.size = sizeof(view)};
   const mln_status status =
-    mln_render_session_drain_frame_results(session, &batch, &view, NULL);
+    mln_render_session_drain_frame_results(session, &view, NULL);
   probe_require(status, "draining frame results");
-  if (batch == MLN_HANDLE_NULL) return false;
   bool rendered = false;
-  for (size_t index = 0; index < view.result_count; index += 1) {
+  for (size_t index = 0; index < view.count; index += 1) {
     const mln_render_frame_result* result =
-      (const mln_render_frame_result*)((const char*)view.results +
-                                       (index * view.result_size));
+      (const mln_render_frame_result*)((const char*)view.items +
+                                       (index * view.item_size));
     rendered = rendered || result->disposition == MLN_RENDER_RESULT_RENDERED;
   }
-  mln_render_frame_batch_release(batch);
   return rendered;
 }
 

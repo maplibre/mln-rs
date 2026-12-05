@@ -58,8 +58,6 @@ pub type mln_resource_request = u64;
 pub type mln_render_session = u64;
 /// A rendered frame that the caller holds to read or show.
 pub type mln_acquired_frame = u64;
-/// The frame results that mln_render_session_drain_frame_results() took.
-pub type mln_render_frame_batch = u64;
 /// A queue that holds callback calls until the caller dispatches them.
 pub type mln_delivery_queue = u64;
 /// A builder that collects style and rendering registrations for a registry.

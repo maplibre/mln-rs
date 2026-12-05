@@ -671,6 +671,7 @@ pub const Vec4 = struct {
     z: f64,
     w: f64,
     pub fn toC(self: Vec4) c.mln_vec4;
+    pub fn fromC(raw: c.mln_vec4) Vec4;
 };
 pub const Mat4 = struct {
     x: Vec4,
@@ -678,6 +679,7 @@ pub const Mat4 = struct {
     z: Vec4,
     w: Vec4,
     pub fn toC(self: Mat4) c.mln_mat4;
+    pub fn fromC(raw: c.mln_mat4) Mat4;
 };
 pub const Quaternion = struct {
     x: f64,
@@ -785,6 +787,7 @@ pub const FrameProjection = struct {
     far_depth: f64,
     globe: bool,
     pub fn toC(self: FrameProjection) c.mln_frame_projection;
+    pub fn fromC(raw: c.mln_frame_projection) FrameProjection;
 };
 pub const MapMode = enum(u32) {
     continuous = 0,
@@ -1025,6 +1028,7 @@ pub const RenderSession = struct {
     pub fn getSnapshot(self: RenderSession, diagnostic: ?*Diagnostic) Error!RenderSessionSnapshot;
     pub fn getFailure(self: RenderSession, allocator: Allocator, diagnostic: ?*Diagnostic) (Error || Allocator.Error)![]u8;
     pub fn demandFrame(self: RenderSession, demand: FrameDemand, diagnostic: ?*Diagnostic) Error!void;
+    pub fn drainFrameResults(self: RenderSession, diagnostic: ?*Diagnostic) Error!support.Strided(RenderFrameResult);
     pub fn resize(self: RenderSession, extent: LogicalExtent, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn releaseTarget(self: RenderSession, completion: Completion(?GpuSync), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn barrier(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
@@ -1065,6 +1069,27 @@ pub const FrameDemand = struct {
     flags: FrameDemandFlags,
     token: u64,
     pub fn toC(self: FrameDemand) c.mln_frame_demand;
+};
+pub const RenderResult = enum(u32) {
+    rendered = 0,
+    no_update = 1,
+    target_not_ready = 2,
+    superseded = 3,
+    failed = 4,
+    _,
+};
+pub const RenderFrameResult = struct {
+    disposition: RenderResult,
+    token: u64,
+    map_update_generation: u64,
+    generation: u64,
+    frame_generation: u64,
+    needs_repaint: bool,
+    view: ?MapView = null,
+    frame_projection: ?FrameProjection = null,
+    mode: RenderMode,
+    pub fn toC(self: RenderFrameResult) c.mln_render_frame_result;
+    pub fn fromC(raw: c.mln_render_frame_result) RenderFrameResult;
 };
 pub const RenderSessionSnapshot = struct {
     state: RenderSessionState,

@@ -31,9 +31,17 @@ void mln_test_render_demand_forced(
   const mln_test_render_fixture* fixture, uint64_t token
 );
 
+// A test's copy of the frame results that one drain took, which it keeps
+// until mln_test_frame_batch_release(), as the library lends a drain's list
+// only until the thread's next drain of the session. 0 names no batch.
+typedef uint64_t mln_test_frame_batch;
+
+// Frees `batch`'s copy. 0 is ignored.
+void mln_test_frame_batch_release(mln_test_frame_batch batch);
+
 // Services the fixture until a drain yields results and returns that batch.
 // The caller releases it.
-mln_render_frame_batch mln_test_render_wait_for_results(
+mln_test_frame_batch mln_test_render_wait_for_results(
   const mln_test_render_fixture* fixture
 );
 
@@ -52,26 +60,25 @@ void mln_test_render_wait_for_update(
 );
 
 // Drains frame results as mln_render_session_drain_frame_results() does, and
-// records the drained batch's view for mln_test_render_batch_view().
+// copies them to a batch, or writes 0 when the drain took none.
 mln_status mln_test_drain_frame_results(
-  mln_render_session session, mln_render_frame_batch* out_batch,
+  mln_render_session session, mln_test_frame_batch* out_batch,
   mln_diagnostic* out_diagnostic
 );
 
-// The borrowed view that the drain of `batch` returned, which stays valid
-// until the batch's release. `batch` must come from
-// mln_test_drain_frame_results().
-mln_render_frame_batch_view mln_test_render_batch_view(
-  mln_render_frame_batch batch
+// The list of `batch`'s results, which stays valid until the batch's
+// release. `batch` must come from mln_test_drain_frame_results().
+mln_render_frame_result_list mln_test_render_batch_view(
+  mln_test_frame_batch batch
 );
 
 // Returns record `index` of `view`, stepping by its stride.
 const mln_render_frame_result* mln_test_render_view_result(
-  const mln_render_frame_batch_view* view, size_t index
+  const mln_render_frame_result_list* view, size_t index
 );
 
 mln_render_frame_result mln_test_render_batch_result(
-  mln_render_frame_batch batch, size_t index
+  mln_test_frame_batch batch, size_t index
 );
 
 // Renders each update that the map publishes, one frame per batch of updates,

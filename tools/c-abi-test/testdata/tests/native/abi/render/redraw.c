@@ -45,9 +45,9 @@ static void move_camera(mln_map map, double zoom) {
 static mln_render_result redraw(const mln_test_render_fixture* fixture) {
   const mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
-  mln_render_frame_batch batch = mln_test_render_wait_for_results(fixture);
+  mln_test_frame_batch batch = mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   return result.disposition;
 }
 

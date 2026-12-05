@@ -212,7 +212,6 @@ view().setUint32(demand, 16, true);
 const scratch = new OffscreenCanvas(SIZE, SIZE).getContext("2d", {
   willReadFrequently: true,
 });
-const batch = alloc(8);
 const results = alloc(16);
 const abandoned = alloc(12);
 const failure = alloc(1024, 1);
@@ -285,12 +284,10 @@ async function show(label, end) {
     attach + 20,
     callback(() => {
       if (released) return;
-      view().setBigUint64(batch, 0n, true);
       view().setUint32(results, 16, true);
       check(
         wasm.mln_render_session_drain_frame_results(
           session,
-          batch,
           results,
           prepare(),
         ),
@@ -302,11 +299,10 @@ async function show(label, end) {
       let rendered = false;
       let failed = false;
       for (let i = 0; i < count; i++) {
-        const disposition = view().getUint32(first + i * stride + 4, true);
+        const disposition = view().getUint32(first + i * stride + 8, true);
         rendered ||= disposition === 0; // MLN_RENDER_RESULT_RENDERED
         failed ||= disposition === 4; // MLN_RENDER_RESULT_FAILED
       }
-      wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
       if (failed)
         settled.reject(new Error(`${label} failed: ${failureOf(session)}`));
       if (!rendered) return;
@@ -553,12 +549,10 @@ async function showBorrowedWebGl() {
     attach + 20,
     callback(() => {
       if (released) return;
-      view().setBigUint64(batch, 0n, true);
       view().setUint32(results, 16, true);
       check(
         wasm.mln_render_session_drain_frame_results(
           session,
-          batch,
           results,
           prepare(),
         ),
@@ -570,11 +564,10 @@ async function showBorrowedWebGl() {
       let rendered = false;
       let failed = false;
       for (let i = 0; i < count; i++) {
-        const disposition = view().getUint32(first + i * stride + 4, true);
+        const disposition = view().getUint32(first + i * stride + 8, true);
         rendered ||= disposition === 0;
         failed ||= disposition === 4;
       }
-      wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
       if (failed)
         settled.reject(
           new Error(`borrowed WebGL failed: ${failureOf(session)}`),
@@ -1202,12 +1195,10 @@ async function showPluginSourceAndLayer() {
     attach + 20,
     callback(() => {
       if (released) return;
-      view().setBigUint64(batch, 0n, true);
       view().setUint32(results, 16, true);
       check(
         wasm.mln_render_session_drain_frame_results(
           session,
-          batch,
           results,
           prepare(),
         ),
@@ -1219,11 +1210,10 @@ async function showPluginSourceAndLayer() {
       let rendered = false;
       let failed = false;
       for (let i = 0; i < count; i++) {
-        const disposition = view().getUint32(first + i * stride + 4, true);
+        const disposition = view().getUint32(first + i * stride + 8, true);
         rendered ||= disposition === 0;
         failed ||= disposition === 4;
       }
-      wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
       if (failed)
         settled.reject(new Error(`plugin failed: ${failureOf(session)}`));
       if (!rendered) return;
@@ -1643,12 +1633,10 @@ async function showWebGlLend() {
       attach + 20,
       callback(() => {
         if (done) return;
-        view().setBigUint64(batch, 0n, true);
         view().setUint32(results, 16, true);
         check(
           wasm.mln_render_session_drain_frame_results(
             session,
-            batch,
             results,
             prepare(),
           ),
@@ -1660,11 +1648,10 @@ async function showWebGlLend() {
         let rendered = false;
         let failed = false;
         for (let i = 0; i < count; i++) {
-          const disposition = view().getUint32(first + i * stride + 4, true);
+          const disposition = view().getUint32(first + i * stride + 8, true);
           rendered ||= disposition === 0;
           failed ||= disposition === 4;
         }
-        wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
         if (failed)
           settled.reject(
             new Error(`webgl lend canvas failed: ${failureOf(session)}`),
@@ -1838,12 +1825,10 @@ async function showWebGlLend() {
       attach + 20,
       callback(() => {
         if (done) return;
-        view().setBigUint64(batch, 0n, true);
         view().setUint32(results, 16, true);
         check(
           wasm.mln_render_session_drain_frame_results(
             session,
-            batch,
             results,
             prepare(),
           ),
@@ -1855,11 +1840,10 @@ async function showWebGlLend() {
         let rendered = false;
         let failed = false;
         for (let i = 0; i < count; i++) {
-          const disposition = view().getUint32(first + i * stride + 4, true);
+          const disposition = view().getUint32(first + i * stride + 8, true);
           rendered ||= disposition === 0;
           failed ||= disposition === 4;
         }
-        wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
         if (failed)
           settled.reject(
             new Error(`webgl lend borrowed failed: ${failureOf(session)}`),

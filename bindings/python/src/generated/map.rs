@@ -513,6 +513,46 @@ pub(crate) fn encode_vec3(
     vec3_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
+/// The class `mln.maps.Vec4`.
+pub(crate) fn vec4_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "Vec4")
+}
+
+/// `value` as an instance of `Vec4`.
+pub(crate) fn encode_vec4(
+    py: Python<'_>,
+    value: api::map::Vec4,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.x)?,
+        runtime::value::encode(py, value.y)?,
+        runtime::value::encode(py, value.z)?,
+        runtime::value::encode(py, value.w)?,
+    ];
+    vec4_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.Mat4`.
+pub(crate) fn mat4_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "Mat4")
+}
+
+/// `value` as an instance of `Mat4`.
+pub(crate) fn encode_mat4(
+    py: Python<'_>,
+    value: api::map::Mat4,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        encode_vec4(py, value.x)?,
+        encode_vec4(py, value.y)?,
+        encode_vec4(py, value.z)?,
+        encode_vec4(py, value.w)?,
+    ];
+    mat4_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
 /// The class `mln.maps.Quaternion`.
 pub(crate) fn quaternion_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -944,6 +984,37 @@ pub(crate) fn encode_map_view(
         encode_projection_definition(py, value.projection)?,
     ];
     map_view_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.ClipDepthRange`.
+pub(crate) fn clip_depth_range_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "ClipDepthRange")
+}
+
+/// The class `mln.maps.FrameProjection`.
+pub(crate) fn frame_projection_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "FrameProjection")
+}
+
+/// `value` as an instance of `FrameProjection`.
+pub(crate) fn encode_frame_projection(
+    py: Python<'_>,
+    value: api::map::FrameProjection,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        encode_mat4(py, value.matrix)?,
+        runtime::value::encode_enumeration(
+            clip_depth_range_class(py)?,
+            value.clip_depth_range,
+        )?,
+        runtime::value::encode(py, value.near_distance)?,
+        runtime::value::encode(py, value.far_distance)?,
+        runtime::value::encode(py, value.far_depth)?,
+        runtime::value::encode(py, value.globe)?,
+    ];
+    frame_projection_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// The class `mln.maps.MapUpdate`.

@@ -113,12 +113,12 @@ static void an_attached_session_holds_its_map(void) {
     MLN_RENDER_SESSION_STATE_ATTACHED, read_snapshot(fixture.session).state
   );
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
+  mln_test_frame_batch batch = mln_test_render_wait_for_results(&fixture);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_RESULT_RENDERED,
     mln_test_render_batch_result(batch, 0).disposition
   );
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
 
   mln_test_render_fixture_destroy(&fixture);
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &second));
@@ -234,7 +234,7 @@ typedef struct maintenance_probe {
 } maintenance_probe;
 
 static void drain_tokens(maintenance_probe* probe) {
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   const mln_status drained =
     mln_test_drain_frame_results(probe->session, &batch, NULL);
   if (drained != MLN_STATUS_OK) {
@@ -242,8 +242,8 @@ static void drain_tokens(maintenance_probe* probe) {
     return;
   }
   if (batch == MLN_HANDLE_NULL) return;
-  const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
-  for (size_t index = 0; index < view.result_count; index += 1) {
+  const mln_render_frame_result_list view = mln_test_render_batch_view(batch);
+  for (size_t index = 0; index < view.count; index += 1) {
     if (
       probe->token_count == sizeof(probe->tokens) / sizeof(probe->tokens[0])
     ) {
@@ -251,12 +251,12 @@ static void drain_tokens(maintenance_probe* probe) {
       break;
     }
     const mln_render_frame_result* result = MLN_STRIDED_AT(
-      mln_render_frame_result, view.results, view.result_size, index
+      mln_render_frame_result, view.items, view.item_size, index
     );
     probe->tokens[probe->token_count] = result->token;
     probe->token_count += 1;
   }
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
 }
 
 static void maintenance_completed(
@@ -451,7 +451,7 @@ static void abandon_at_exit_keeps_every_graphics_object(void) {
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &fixture));
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_test_frame_batch_release(mln_test_render_wait_for_results(&fixture));
 
   mln_render_abandon_result abandoned = {
     .size = sizeof(mln_render_abandon_result)
@@ -528,7 +528,7 @@ static void abandon_from_a_driver_completion_is_busy(void) {
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &fixture));
   // A rendered frame gives the maintenance command a renderer to act on.
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_test_frame_batch_release(mln_test_render_wait_for_results(&fixture));
 
   for (size_t row = 0;
        row < sizeof(driver_run_commands) / sizeof(driver_run_commands[0]);
@@ -713,10 +713,10 @@ static void a_demand_made_while_attaching_renders_after_the_attach(void) {
   MLN_TEST_OK(probe.results.status);
   TEST_ASSERT_FALSE(probe.results.drain_failed);
   TEST_ASSERT_EQUAL_size_t(0, probe.results.token_count);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(&fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(1, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
 
@@ -798,7 +798,7 @@ static void a_disposed_attached_session_releases_its_wakes_before_the_device(
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(&fixture, &attach));
   mln_test_completion_destroy(&attach);
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_test_frame_batch_release(mln_test_render_wait_for_results(&fixture));
 
   mln_test_completion queued = mln_test_completion_default(0);
   MLN_TEST_OK(mln_render_session_reduce_memory_use(
@@ -841,7 +841,7 @@ static void release_completes_once_the_session_has_retired(
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &fixture));
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_test_frame_batch_release(mln_test_render_wait_for_results(&fixture));
   if (state == DISPOSED_DETACHED) {
     MLN_TEST_RENDER_AWAIT(
       MLN_STATUS_OK, &fixture,
@@ -1101,17 +1101,17 @@ static MLN_TEST_THREAD_LOCAL bool on_graphics_thread;
 static void drain_inside_frame_wake(void* context) {
   reentrant_host* host = context;
   if (atomic_load(&host->armed)) {
-    mln_render_frame_batch batch = MLN_HANDLE_NULL;
+    mln_test_frame_batch batch = MLN_HANDLE_NULL;
     mln_status status = MLN_STATUS_OK;
     while (
       (status = mln_test_drain_frame_results(host->session, &batch, NULL)) ==
         MLN_STATUS_OK &&
       batch != MLN_HANDLE_NULL) {
-      const mln_render_frame_batch_view view =
+      const mln_render_frame_result_list view =
         mln_test_render_batch_view(batch);
-      for (size_t index = 0; index < view.result_count; index += 1) {
+      for (size_t index = 0; index < view.count; index += 1) {
         const mln_render_frame_result* result = MLN_STRIDED_AT(
-          mln_render_frame_result, view.results, view.result_size, index
+          mln_render_frame_result, view.items, view.item_size, index
         );
         if (
           result->token == host->token &&
@@ -1119,7 +1119,7 @@ static void drain_inside_frame_wake(void* context) {
         )
           atomic_store(&host->rendered, true);
       }
-      mln_render_frame_batch_release(batch);
+      mln_test_frame_batch_release(batch);
       batch = MLN_HANDLE_NULL;
     }
     if (status != MLN_STATUS_OK) atomic_fetch_add(&host->failures, 1U);
@@ -1267,7 +1267,7 @@ static void attach_caller_driven_with_warnings(
     map, fixture, 2, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD
   ));
   mln_test_render_demand_forced(fixture, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(fixture));
+  mln_test_frame_batch_release(mln_test_render_wait_for_results(fixture));
 }
 
 // A release hands an attached caller-driven session's detach to its driver and

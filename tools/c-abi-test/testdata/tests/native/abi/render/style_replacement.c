@@ -70,16 +70,16 @@ static bool note_settlement(const mln_runtime_event* event, void* context) {
 }
 
 static void drain_requested_frame(replacement_wait* wait) {
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   const mln_status status =
     mln_test_drain_frame_results(wait->fixture->session, &batch, NULL);
   MLN_TEST_OK(status);
   if (batch != MLN_HANDLE_NULL) {
-    const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
-    TEST_ASSERT_EQUAL_size_t(1, view.result_count);
+    const mln_render_frame_result_list view = mln_test_render_batch_view(batch);
+    TEST_ASSERT_EQUAL_size_t(1, view.count);
     const mln_render_frame_result result =
       *mln_test_render_view_result(&view, 0);
-    mln_render_frame_batch_release(batch);
+    mln_test_frame_batch_release(batch);
     TEST_ASSERT_EQUAL_UINT64(wait->token, result.token);
     TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
     // Runtime render events can arrive after a newer style has been applied.

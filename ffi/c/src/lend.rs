@@ -77,13 +77,6 @@ impl Memory {
 
 /// The C value that `encode` builds, with the memory it copies what the
 /// value points to into.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the generated exports of values that hold memory call it, as the surface's functions migrate"
-    )
-)]
 pub(crate) fn encode<T>(encode: impl FnOnce(&mut Memory) -> T) -> (T, Memory) {
     let mut memory = Memory::default();
     let value = encode(&mut memory);

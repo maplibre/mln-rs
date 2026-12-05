@@ -167,6 +167,14 @@ impl PyRenderSession {
         runtime::call(py, move || object.demand_frame(demand))
     }
 
+    /// Takes the frame results that the session has queued, which are none when no result is queued.
+    #[pyo3(signature = ())]
+    fn drain_frame_results<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.drain_frame_results())?;
+        runtime::value::encode_list(py, result, encode_render_frame_result)
+    }
+
     /// Resizes the session's target and its map, and sets the map's scale factor.
     ///
     /// Use it when the window changes size, or moves to a display with another scale factor. The map
@@ -701,6 +709,48 @@ pub(crate) fn decode_frame_demand(
             name.field("token"),
         )?,
     })
+}
+
+/// The class `mln.render_session.RenderResult`.
+pub(crate) fn render_result_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_session", "RenderResult")
+}
+
+/// The class `mln.render_session.RenderFrameResult`.
+pub(crate) fn render_frame_result_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_session", "RenderFrameResult")
+}
+
+/// `value` as an instance of `RenderFrameResult`.
+pub(crate) fn encode_render_frame_result(
+    py: Python<'_>,
+    value: api::render_session::RenderFrameResult,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_enumeration(render_result_class(py)?, value.disposition)?,
+        runtime::value::encode(py, value.token)?,
+        runtime::value::encode(py, value.map_update_generation)?,
+        runtime::value::encode(py, value.generation)?,
+        runtime::value::encode(py, value.frame_generation)?,
+        runtime::value::encode(py, value.needs_repaint)?,
+        runtime::value::encode_optional(
+            py,
+            value.view,
+            crate::generated::map::encode_map_view,
+        )?,
+        runtime::value::encode_optional(
+            py,
+            value.frame_projection,
+            crate::generated::map::encode_frame_projection,
+        )?,
+        runtime::value::encode_enumeration(
+            crate::generated::runtime::render_mode_class(py)?,
+            value.mode,
+        )?,
+    ];
+    render_frame_result_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// The class `mln.render_session.RenderSessionSnapshot`.

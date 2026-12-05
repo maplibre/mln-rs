@@ -49,7 +49,6 @@ pub(crate) enum HandleKind {
     RenderSession = 4,
     ResourceRequest = 12,
     AcquiredFrame = 20,
-    RenderFrameBatch = 21,
     DeliveryQueue = 23,
     StyleExpression = 25,
     GpuDevice = 26,
@@ -61,14 +60,13 @@ pub(crate) enum HandleKind {
 }
 
 impl HandleKind {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 14] = [
         Self::Runtime,
         Self::Map,
         Self::MapProjection,
         Self::RenderSession,
         Self::ResourceRequest,
         Self::AcquiredFrame,
-        Self::RenderFrameBatch,
         Self::DeliveryQueue,
         Self::StyleExpression,
         Self::GpuDevice,
@@ -93,7 +91,6 @@ impl HandleKind {
             Self::RenderSession => "mln_render_session",
             Self::ResourceRequest => "mln_resource_request",
             Self::AcquiredFrame => "mln_acquired_frame",
-            Self::RenderFrameBatch => "mln_render_frame_batch",
             Self::DeliveryQueue => "mln_delivery_queue",
             Self::StyleExpression => "mln_style_expression",
             Self::GpuDevice => "mln_gpu_device",
@@ -281,13 +278,6 @@ impl<T> HandleTable<T> {
     /// Keeps `memory`, which the latest result of `function` on `handle`
     /// lends the calling thread, in place of what its result lent that
     /// thread before, which it frees.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the exports of the methods whose results lend memory call it, as the surface's functions migrate"
-        )
-    )]
     pub(crate) fn lend(&self, handle: u64, function: &'static str, memory: Memory) -> Result<(), Error> {
         let mut table = self.slots.lock();
         let Some(slot) = table.live_mut(self.kind, handle) else {
@@ -486,10 +476,6 @@ pub(crate) fn retire<T: CObject>(handle: u64) -> Result<Option<T>, Error> {
 /// Keeps `memory`, which the result of `function` lends to the caller of
 /// `handle`, until the calling thread's next call of `function` on `handle`
 /// or until `handle` is retired, as the header promises.
-#[expect(
-    dead_code,
-    reason = "the exports of the methods whose results lend memory call it, as the surface's functions migrate"
-)]
 pub(crate) fn lend_result<T: CObject>(handle: u64, function: &'static str, memory: Memory) -> Result<(), Error> {
     T::table().lend(handle, function, memory)
 }

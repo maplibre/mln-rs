@@ -663,9 +663,9 @@ static void render_one_frame(
 ) {
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
-  const mln_render_frame_batch frames =
+  const mln_test_frame_batch frames =
     mln_test_render_wait_for_results(fixture);
-  mln_render_frame_batch_release(frames);
+  mln_test_frame_batch_release(frames);
   if (log != NULL) {
     log_drain(runtime, log);
   }

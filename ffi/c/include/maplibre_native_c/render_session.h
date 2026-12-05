@@ -89,38 +89,62 @@ typedef struct mln_frame_demand {
   uint64_t token;
 } mln_frame_demand;
 
+/** The fields that mln_render_frame_result sets. */
+typedef enum MLN_BINDING(
+  "kind=bitmask"
+) mln_render_frame_result_field : uint32_t {
+  /** The view, which a demand that rendered nothing lacks. */
+  MLN_RENDER_FRAME_RESULT_VIEW = 1U << 0U,
+  /** The frame projection, which a demand that rendered nothing lacks. */
+  MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION = 1U << 1U,
+} mln_render_frame_result_field;
+
+/** A set of mln_render_frame_result_field bits. */
+typedef uint32_t mln_render_frame_result_fields;
+
 /** How one frame demand finished. */
 typedef struct mln_render_frame_result {
   uint32_t size;
+  mln_render_frame_result_fields fields;
   mln_render_result disposition;
   uint64_t token;
   /**
    * The map update that a rendered frame shows. The frame includes a command's
    * change when this is at least the command's
-   * mln_completion_result.render_update_generation.
+   * mln_map_update.render_update_generation.
    */
   uint64_t map_update_generation;
   uint64_t generation;
   uint64_t frame_generation;
   bool needs_repaint;
   /** The camera and extent that a rendered frame shows. */
-  mln_map_view view;
+  mln_map_view view MLN_BINDING(
+    "mask=fields;bit=MLN_RENDER_FRAME_RESULT_VIEW"
+  );
   /**
    * Where a rendered frame drew the map, for drawing into its frame with
-   * depth. All zero for a demand that rendered nothing.
+   * depth.
    */
-  mln_frame_projection frame_projection;
+  mln_frame_projection frame_projection MLN_BINDING(
+    "mask=fields;bit=MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION"
+  );
   mln_render_mode mode;
 } mln_render_frame_result;
 
-/** The frame results that mln_render_session_drain_frame_results() took. */
-typedef struct mln_render_frame_batch_view {
+/**
+ * A list of mln_render_frame_result that the library lends.
+ *
+ * Step through `items` by `item_size` bytes, as MLN_STRIDED_AT() does: a newer
+ * library's items can be larger than the mln_render_frame_result in these
+ * headers.
+ */
+typedef struct mln_render_frame_result_list {
   uint32_t size;
-  uint32_t result_size;
-  const mln_render_frame_result* results
-    MLN_BINDING("length=result_count;stride=result_size");
-  size_t result_count;
-} mln_render_frame_batch_view MLN_BINDING("kind=slice");
+  uint32_t item_size;
+  const mln_render_frame_result* items
+    MLN_BINDING("length=count;stride=item_size");
+  size_t count;
+} mln_render_frame_result_list MLN_BINDING("kind=slice");
 
 /** The state of a render session at one moment. */
 typedef struct mln_render_session_snapshot {
@@ -398,24 +422,18 @@ MLN_API mln_status mln_render_session_set_frame_pacing(
 /**
  * Takes the frame results that the session has queued.
  *
- * When no result is queued, it succeeds and writes the null handle and an
- * empty view.
+ * When no result is queued, it succeeds and writes an empty list.
  *
  * Lifetimes:
- * `out_view` stays valid until you pass `out_batch` to
- * mln_render_frame_batch_release().
+ * What `out_results` points to stays valid until this thread's next call of
+ * this function with the same `session`, or until `session` is released; calls
+ * on other threads leave it alone.
  */
 MLN_BINDING("execution=event_batch")
 MLN_API mln_status mln_render_session_drain_frame_results(
   mln_render_session session,
-  mln_render_frame_batch* out_batch MLN_BINDING("direction=out;nullable=true"),
-  mln_render_frame_batch_view* out_view MLN_BINDING("direction=out"),
+  mln_render_frame_result_list* out_results MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/** Frees a batch of frame results. */
-MLN_API void mln_render_frame_batch_release(
-  mln_render_frame_batch batch
 ) MLN_NOEXCEPT;
 
 /**

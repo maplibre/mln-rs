@@ -16,10 +16,10 @@ use super::tests::{
 };
 use super::*;
 use crate::exports::map::mln_map_set_style_json;
-use crate::exports::render_session::mln_render_session_barrier;
+use crate::exports::render_session::{mln_render_session_barrier, mln_render_session_drain_frame_results};
 use crate::generated::types::{
-    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED, mln_completion_result, mln_map, mln_map_update,
-    mln_runtime,
+    MLN_RENDER_RESULT_RENDERED, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED,
+    mln_completion_result, mln_map, mln_map_update, mln_render_frame_result_list, mln_runtime,
 };
 use crate::map::tests::{create_map, options, release_map, view};
 use crate::render_target::mln_map_attach;
@@ -46,19 +46,16 @@ fn barrier(session: mln_render_session) {
 
 /// The frame results that wait.
 fn drain(session: mln_render_session) -> Vec<mln_render_frame_result> {
-    let mut batch = handles::NULL;
-    let mut view = sized::<mln_render_frame_batch_view>();
-    // SAFETY: local outputs.
-    let status =
-        unsafe { mln_render_session_drain_frame_results(session, &raw mut batch, &raw mut view, NO_DIAGNOSTIC) };
+    let mut list = sized::<mln_render_frame_result_list>();
+    // SAFETY: a local list.
+    let status = unsafe { mln_render_session_drain_frame_results(session, &raw mut list, NO_DIAGNOSTIC) };
     assert_eq!(status, MLN_STATUS_OK);
-    if batch == handles::NULL {
+    if list.count == 0 {
         return Vec::new();
     }
-    // SAFETY: the batch's results, live until its release.
-    let results = unsafe { core::slice::from_raw_parts(view.results, view.result_count) }.to_vec();
-    mln_render_frame_batch_release(batch);
-    results
+    // SAFETY: the list's results, which the session lends until this
+    // thread's next drain.
+    unsafe { core::slice::from_raw_parts(list.items, list.count) }.to_vec()
 }
 
 /// A session that rendered its map, with what the map had to draw answered,

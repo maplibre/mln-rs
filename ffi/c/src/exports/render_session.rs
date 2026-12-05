@@ -4,10 +4,14 @@
 //! runs on its driver.
 
 use core::ffi::c_char;
+use core::mem::zeroed;
 
-use mln_ffi_runtime::api::map::{LogicalExtent, MapUpdate};
+use mln_ffi_runtime::api::map::{
+    Camera, EdgeInsets, FrameProjection, LatLng, LogicalExtent, MapUpdate, MapView,
+    MapViewport, Mat4, ProjectionDefinition, ProjectionMode, Vec4,
+};
 use mln_ffi_runtime::api::render_session::{
-    FrameDemand, FrameDemandFlags, RenderAbandonResult, RenderSession,
+    FrameDemand, FrameDemandFlags, RenderAbandonResult, RenderFrameResult, RenderSession,
     RenderSessionSnapshot,
 };
 use mln_ffi_runtime::api::render_target::{GpuSync, RenderSessionCapabilities};
@@ -18,11 +22,16 @@ use crate::buffer;
 use crate::completion::{self, Lending, PendingCompletion};
 use crate::error::{self, Error};
 use crate::generated::types::{
-    MLN_STATUS_OK, mln_completion, mln_diagnostic, mln_frame_demand, mln_gpu_sync,
-    mln_logical_extent, mln_map_update, mln_render_abandon_result, mln_render_session,
-    mln_render_session_capabilities, mln_render_session_snapshot, mln_status,
+    MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION, MLN_RENDER_FRAME_RESULT_VIEW,
+    MLN_STATUS_OK, mln_camera, mln_completion, mln_diagnostic, mln_edge_insets,
+    mln_frame_demand, mln_frame_projection, mln_gpu_sync, mln_lat_lng,
+    mln_logical_extent, mln_map_update, mln_map_view, mln_map_viewport, mln_mat4,
+    mln_projection_definition, mln_projection_mode, mln_render_abandon_result,
+    mln_render_frame_result, mln_render_frame_result_list, mln_render_session,
+    mln_render_session_capabilities, mln_render_session_snapshot, mln_status, mln_vec4,
 };
 use crate::handles;
+use crate::lend;
 
 /// Decodes a caller's `mln_frame_demand`.
 fn decode_frame_demand(value: mln_frame_demand) -> Result<FrameDemand, Error> {
@@ -91,6 +100,47 @@ fn encode_render_session_snapshot(
     }
 }
 
+/// Encodes a `mln_render_frame_result` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+fn encode_render_frame_result(value: RenderFrameResult) -> mln_render_frame_result {
+    mln_render_frame_result {
+        size: 0,
+        fields: if value.view.is_some() { MLN_RENDER_FRAME_RESULT_VIEW } else { 0 }
+            | if value.frame_projection.is_some() {
+                MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION
+            } else {
+                0
+            },
+        disposition: value.disposition.value(),
+        token: value.token,
+        map_update_generation: value.map_update_generation,
+        generation: value.generation,
+        frame_generation: value.frame_generation,
+        needs_repaint: value.needs_repaint,
+        view: if let Some(value) = value.view {
+            {
+                let mut encoded = encode_map_view(value);
+                encoded.size = size_of::<mln_map_view>() as u32;
+                encoded
+            }
+        } else {
+            {
+                // SAFETY: zero is a valid value of a header struct.
+                unsafe { zeroed() }
+            }
+        },
+        frame_projection: if let Some(value) = value.frame_projection {
+            encode_frame_projection(value)
+        } else {
+            {
+                // SAFETY: zero is a valid value of a header struct.
+                unsafe { zeroed() }
+            }
+        },
+        mode: value.mode.value(),
+    }
+}
+
 /// Encodes a `mln_map_update` for the caller.
 fn encode_map_update(value: MapUpdate) -> mln_map_update {
     mln_map_update {
@@ -116,6 +166,114 @@ fn encode_logical_extent(value: LogicalExtent) -> mln_logical_extent {
         width: value.width,
         height: value.height,
         scale_factor: value.scale_factor,
+    }
+}
+
+/// Encodes a `mln_map_view` for the caller. Its `size` stays the caller's, as `abi::write_sized`
+/// writes it.
+fn encode_map_view(value: MapView) -> mln_map_view {
+    mln_map_view {
+        size: 0,
+        camera: encode_camera(value.camera),
+        extent: encode_logical_extent(value.extent),
+        projection_mode: encode_projection_mode(value.projection_mode),
+        viewport: encode_map_viewport(value.viewport),
+        projection: encode_projection_definition(value.projection),
+    }
+}
+
+/// Encodes a `mln_frame_projection` for the caller.
+fn encode_frame_projection(value: FrameProjection) -> mln_frame_projection {
+    mln_frame_projection {
+        matrix: encode_mat4(value.matrix),
+        clip_depth_range: value.clip_depth_range.value(),
+        near_distance: value.near_distance,
+        far_distance: value.far_distance,
+        far_depth: value.far_depth,
+        globe: value.globe,
+    }
+}
+
+/// Encodes a `mln_camera` for the caller.
+fn encode_camera(value: Camera) -> mln_camera {
+    mln_camera {
+        center: encode_lat_lng(value.center),
+        center_altitude: value.center_altitude,
+        padding: encode_edge_insets(value.padding),
+        zoom: value.zoom,
+        bearing: value.bearing,
+        pitch: value.pitch,
+        roll: value.roll,
+        field_of_view: value.field_of_view,
+    }
+}
+
+/// Encodes a `mln_projection_mode` for the caller.
+fn encode_projection_mode(value: ProjectionMode) -> mln_projection_mode {
+    mln_projection_mode {
+        axonometric: value.axonometric,
+        x_skew: value.x_skew,
+        y_skew: value.y_skew,
+    }
+}
+
+/// Encodes a `mln_map_viewport` for the caller.
+fn encode_map_viewport(value: MapViewport) -> mln_map_viewport {
+    mln_map_viewport {
+        north_orientation: value.north_orientation.value(),
+        constrain_mode: value.constrain_mode.value(),
+        frustum_offset: encode_edge_insets(value.frustum_offset),
+        center_clamped_to_ground: value.center_clamped_to_ground,
+        globe_free_bearing: value.globe_free_bearing,
+    }
+}
+
+/// Encodes a `mln_projection_definition` for the caller.
+fn encode_projection_definition(
+    value: ProjectionDefinition,
+) -> mln_projection_definition {
+    mln_projection_definition {
+        from: value.from.value(),
+        to: value.to.value(),
+        transition: value.transition,
+    }
+}
+
+/// Encodes a `mln_mat4` for the caller.
+fn encode_mat4(value: Mat4) -> mln_mat4 {
+    mln_mat4 {
+        x: encode_vec4(value.x),
+        y: encode_vec4(value.y),
+        z: encode_vec4(value.z),
+        w: encode_vec4(value.w),
+    }
+}
+
+/// Encodes a `mln_lat_lng` for the caller.
+fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
+    mln_lat_lng {
+        latitude: value.latitude,
+        longitude: value.longitude,
+    }
+}
+
+/// Encodes a `mln_edge_insets` for the caller.
+fn encode_edge_insets(value: EdgeInsets) -> mln_edge_insets {
+    mln_edge_insets {
+        top: value.top,
+        left: value.left,
+        bottom: value.bottom,
+        right: value.right,
+    }
+}
+
+/// Encodes a `mln_vec4` for the caller.
+fn encode_vec4(value: Vec4) -> mln_vec4 {
+    mln_vec4 {
+        x: value.x,
+        y: value.y,
+        z: value.z,
+        w: value.w,
     }
 }
 
@@ -363,6 +521,48 @@ pub(crate) unsafe extern "C" fn mln_render_session_demand_frame(
         let demand = unsafe { abi::read_sized(demand) }?;
         let demand = decode_frame_demand(demand)?;
         session.demand_frame(demand)?;
+        Ok(())
+    })
+}
+
+/// Takes the frame results that the session has queued, which are none when no result is queued.
+///
+/// # Safety
+///
+/// `out_results` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_render_session_drain_frame_results(
+    session: mln_render_session,
+    out_results: *mut mln_render_frame_result_list,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_results) }?;
+        let object = handles::resolve::<RenderSession>(session)?;
+        let results = object.drain_frame_results()?;
+        let (encoded, memory) = lend::encode(|memory| {
+            let (items, count) = memory
+                .list(
+                    results,
+                    |value, _| {
+                        let mut encoded = encode_render_frame_result(value);
+                        encoded.size = size_of::<mln_render_frame_result>() as u32;
+                        encoded
+                    },
+                );
+            mln_render_frame_result_list {
+                size: 0,
+                item_size: size_of::<mln_render_frame_result>() as u32,
+                items,
+                count,
+            }
+        });
+        handles::lend_result::<
+            RenderSession,
+        >(session, "mln_render_session_drain_frame_results", memory)?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_results, &encoded) }?;
         Ok(())
     })
 }

@@ -64,7 +64,7 @@ static void texture_readback_copies_the_latest_rendered_frame(void) {
 
   mln_test_load_style_and_wait(map, mln_test_red_background_style_json);
   mln_test_render_demand_forced(&fixture, 260);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_test_frame_batch_release(mln_test_render_wait_for_results(&fixture));
   mln_texture_image_info info = {0};
   uint8_t pixel[4] = {0};
   MLN_TEST_OK(mln_test_render_read_back(&fixture, &info, pixel, 4));
@@ -628,7 +628,7 @@ static void expect_parked_demand(const mln_test_render_fixture* fixture) {
       fixture->session, &completion.descriptor, NULL
     )
   );
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture->session, &batch, NULL));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
 }
@@ -673,10 +673,10 @@ static void disposing_a_frame_quarantines_only_its_slot(void) {
   mln_test_render_demand_forced(&fixture, 4);
   expect_parked_demand(&fixture);
   mln_test_render_release_frame(&held);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(&fixture);
   result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(4, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   detach_keeping_the_ring(runtime, map, &fixture);
@@ -720,12 +720,12 @@ static void render_forced(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
   mln_test_render_demand_forced(fixture, token);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
 }
 
 // Only an offscreen session resizes its texture; a borrowed ring takes new
@@ -804,10 +804,10 @@ static mln_render_frame_result render_one(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
   mln_test_render_demand_forced(fixture, token);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   mln_acquired_frame frame = MLN_HANDLE_NULL;
   while (mln_render_session_acquire_frame(fixture->session, &frame, NULL) ==
            MLN_STATUS_OK &&

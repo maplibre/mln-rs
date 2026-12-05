@@ -101,9 +101,9 @@ static void a_frame_projection_places_points_where_the_frame_drew_them(void) {
   mln_test_render_until_idle(runtime, map, &fixture);
 
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
+  mln_test_frame_batch batch = mln_test_render_wait_for_results(&fixture);
   const mln_render_frame_result frame = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, frame.disposition);
   const mln_frame_projection* projection = &frame.frame_projection;
   // A session without a device renders with the platform's own backend,
@@ -136,7 +136,7 @@ static void a_frame_projection_places_points_where_the_frame_drew_them(void) {
     );
     batch = mln_test_render_wait_for_results(&fixture);
     unchanged = mln_test_render_batch_result(batch, 0);
-    mln_render_frame_batch_release(batch);
+    mln_test_frame_batch_release(batch);
   } while (unchanged.disposition == MLN_RENDER_RESULT_RENDERED);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_NO_UPDATE, unchanged.disposition);
   TEST_ASSERT_EQUAL_UINT32(0, unchanged.frame_projection.clip_depth_range);
