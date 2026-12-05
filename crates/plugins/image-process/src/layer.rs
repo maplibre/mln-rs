@@ -9,7 +9,9 @@ use mln_plugin::{
     TextureChannelType, TextureFilter, TextureFormat, TextureWrap, TileOrder, Vec2, VertexAttribute, VertexBinding,
 };
 
-use crate::members::{GradientKind, NoiseAnchor, OPERATIONS_MEMBER, Operation, Operations, SOURCE_MEMBER, TargetName};
+use crate::members::{
+    DESTINATION_MEMBER, GradientKind, NoiseAnchor, OPERATIONS_MEMBER, Operation, Operations, SOURCE_MEMBER, TargetName,
+};
 use crate::plan::{EvaluatedGradient, EvaluatedOperation, FrameParams, OriginalInput, Size, plan, unproject_plane};
 use crate::program::create_program;
 
@@ -56,10 +58,11 @@ pub struct ImageProcessInstance {
     other_slot: u32,
     original_slot: u32,
     source: Option<Arc<str>>,
+    destination: Option<Arc<str>>,
     operations: Vec<EvaluatedOperation>,
     origin_time_ns: Option<i64>,
     white: Option<Texture>,
-    scratch: Vec<Target>,
+    scratch: Vec<(Target, TextureChannelType)>,
     passes: Vec<PassMesh>,
 }
 
@@ -98,6 +101,7 @@ impl LayerPlugin for ImageProcessPlugin {
             other_slot: self.other_slot,
             original_slot: self.original_slot,
             source: None,
+            destination: None,
             operations: Vec::new(),
             origin_time_ns: None,
             white: None,
@@ -113,6 +117,7 @@ impl LayerInstance for ImageProcessInstance {
     fn evaluate(&mut self, cx: EvaluateCx<'_>) -> Evaluation {
         let evaluated = cx.evaluated();
         self.source = evaluated.member::<TargetName>(SOURCE_MEMBER).map(|TargetName(name)| Arc::clone(name));
+        self.destination = evaluated.member::<TargetName>(DESTINATION_MEMBER).map(|TargetName(name)| Arc::clone(name));
         self.operations.clear();
         let zero = Vec2::new(0.0, 0.0);
         let mut animated = false;
@@ -215,6 +220,23 @@ impl LayerInstance for ImageProcessInstance {
         let ratio = if info.pixel_ratio > 0.0 { info.pixel_ratio } else { 1.0 };
         let logical = [(frame.width as f32 / ratio).max(1.0), (frame.height as f32 / ratio).max(1.0)];
         let logical_size = Size::new(logical[0].ceil().max(1.0) as u32, logical[1].ceil().max(1.0) as u32);
+        let (dest_w, dest_h) = cx.destination_size();
+        let dest_size = Size::new(dest_w.max(1), dest_h.max(1));
+        let source_info = self.source.as_deref().and_then(|s| cx.shared_target_info(s));
+        let dest_info = self.destination.as_deref().and_then(|d| cx.shared_target_info(d));
+        let source_size = source_info.map_or(dest_size, |t| Size::new(t.width.max(1), t.height.max(1)));
+        let is_high = |ch: TextureChannelType| ch != TextureChannelType::UnsignedByte;
+        let high_precision = source_info.is_some_and(|t| is_high(t.channel_type))
+            || dest_info.is_some_and(|t| is_high(t.channel_type))
+            || self.operations.iter().any(|op| {
+                matches!(
+                    op,
+                    EvaluatedOperation::Combine { target, .. }
+                        if cx.shared_target_info(target).is_some_and(|t| is_high(t.channel_type))
+                )
+            });
+        let scratch_channel =
+            if high_precision { TextureChannelType::HalfFloat } else { TextureChannelType::UnsignedByte };
         let elapsed_s = match info.time_point_ns {
             Some(now) => {
                 let origin = *self.origin_time_ns.get_or_insert(now);
@@ -233,8 +255,17 @@ impl LayerInstance for ImageProcessInstance {
         } else {
             ([0.0, 0.0], [[0.0; 4]; 3])
         };
-        let frame_params =
-            FrameParams { frame, logical, logical_size, zoom: view_info.zoom, origin_world, elapsed_s, unproject };
+        let frame_params = FrameParams {
+            source_size,
+            dest_size,
+            logical,
+            logical_size,
+            high_precision,
+            zoom: view_info.zoom,
+            origin_world,
+            elapsed_s,
+            unproject,
+        };
         let passes = plan(&self.operations, &frame_params);
 
         let source_tex = match self.source.as_deref() {
@@ -287,7 +318,7 @@ impl LayerInstance for ImageProcessInstance {
                     return;
                 }
                 if index < scratch_count {
-                    let Ok(next_input) = self.ensure_scratch(&mut res, index, pass.size) else {
+                    let Ok(next_input) = self.ensure_scratch(&mut res, index, pass.size, scratch_channel) else {
                         return;
                     };
                     scratch_textures.push(next_input.clone());
@@ -297,7 +328,7 @@ impl LayerInstance for ImageProcessInstance {
         }
 
         for (index, pass) in passes.iter().enumerate() {
-            let mut group = if index < scratch_count { draws.target(&self.scratch[index]) } else { draws.main() };
+            let mut group = if index < scratch_count { draws.target(&self.scratch[index].0) } else { draws.main() };
             let _ = group.set_block(&self.program, "process", bytemuck::bytes_of(&pass.block));
             let _ = group.push(&self.passes[index].mesh, DRAW, &[]);
         }
@@ -330,20 +361,23 @@ impl ImageProcessInstance {
         Ok(tex)
     }
 
-    /// Ensures the scratch target of the pass at `index` has `size` and returns
-    /// its color texture.
-    ///
-    /// Intermediate scratch targets use `HalfFloat` (falling back to
-    /// `UnsignedByte` on GPUs without half-float render target support) so
-    /// smooth blur fields preserve full precision into downstream thresholds,
-    /// ramps, bands, and multi-pass chains.
-    fn ensure_scratch(&mut self, res: &mut Resources<'_>, index: usize, size: Size) -> Result<Texture> {
+    /// Ensures the scratch target of the pass at `index` has `size` and
+    /// `channel_type` and returns its color texture.
+    fn ensure_scratch(
+        &mut self,
+        res: &mut Resources<'_>,
+        index: usize,
+        size: Size,
+        channel_type: TextureChannelType,
+    ) -> Result<Texture> {
         if index == self.scratch.len() {
-            let target =
-                res.create_target(size.width, size.height, TextureChannelType::HalfFloat, Color::TRANSPARENT)?;
-            self.scratch.push(target);
+            let target = res.create_target(size.width, size.height, channel_type, Color::TRANSPARENT)?;
+            self.scratch.push((target, channel_type));
+        } else if self.scratch[index].1 != channel_type {
+            let target = res.create_target(size.width, size.height, channel_type, Color::TRANSPARENT)?;
+            self.scratch[index] = (target, channel_type);
         }
-        let target = &self.scratch[index];
+        let target = &self.scratch[index].0;
         target.set_size(res, size.width, size.height)?;
         target.texture().ok_or_else(|| Error::native("scratch render target missing texture"))
     }

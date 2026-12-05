@@ -31,7 +31,9 @@ const REACH: f32 = 3.0;
 
 /// Minimum half-width of a threshold's antialiased edge, in coverage.
 /// Fine enough for contours on half-float targets without background bleed.
-const THRESHOLD_EDGE_FLOOR: f32 = 1e-5;
+const THRESHOLD_EDGE_FLOOR_HIGH: f32 = 1e-5;
+/// Half-LSB floor for 8-bit (`UnsignedByte`) targets to avoid quantization steps.
+const THRESHOLD_EDGE_FLOOR_STANDARD: f32 = 1.0 / 512.0;
 
 // Kernel kinds stored in `kernel_info.x`.
 #[cfg(test)]
@@ -71,12 +73,19 @@ impl Size {
 /// Frame and camera state needed to plan passes and populate uniforms.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FrameParams {
-    /// Device pixel size of the frame (final pass output).
-    pub(crate) frame: Size,
+    /// Pixel size of the initial input texture (source shared target, or
+    /// `dest_size` for standalone `gradient` layers).
+    pub(crate) source_size: Size,
+    /// Pixel size of the final output attachment (routed destination shared
+    /// target, or the map framebuffer's device pixel size).
+    pub(crate) dest_size: Size,
     /// Exact viewport size in logical pixels (`frame / pixel_ratio`).
     pub(crate) logical: [f32; 2],
-    /// Integer logical pixel size for scratch targets.
+    /// Integer logical pixel size (`ceil(logical)`).
     pub(crate) logical_size: Size,
+    /// Whether this pipeline uses half-float precision (source, destination,
+    /// or any combined target is `HalfFloat`/`Float`).
+    pub(crate) high_precision: bool,
     /// Current map zoom.
     pub(crate) zoom: f64,
     /// Map center in normalized `[0, 1]` world coordinates (unwrapped).
@@ -239,12 +248,24 @@ pub(crate) fn unproject_plane(m: &[f32; 16], world_size: f64) -> [[f32; 4]; 3] {
     ]
 }
 
-/// Plans the passes that apply `operations` to a texture of `params.frame`
-/// size, the last drawing at `params.frame`. Intermediate blur and morph
-/// scratch passes draw at `params.logical_size` at most.
+fn is_multi_tap(pass: &Pass) -> bool {
+    let kind = pass.block.kernel_info[0];
+    if kind == KERNEL_BLUR { pass.block.kernel_info[1] > 0.0 } else { kind == KERNEL_CONVOLVE || kind == KERNEL_MORPH }
+}
+
+fn has_more_pixels(a: Size, b: Size) -> bool {
+    u64::from(a.width) * u64::from(a.height) > u64::from(b.width) * u64::from(b.height)
+}
+
+/// Plans the passes that apply `operations` from `params.source_size` to
+/// `params.dest_size`. Multi-tap spatial kernels (`blur`, `morph`, `convolve`)
+/// run at their working target size (`<= logical_size` for blur/morph) and
+/// never upsample into a larger `dest_size`; a trailing 1-tap composite pass
+/// carries pointwise operations at `dest_size` when needed.
 pub(crate) fn plan(operations: &[EvaluatedOperation], params: &FrameParams) -> Vec<Pass> {
     let mut passes: Vec<Pass> = Vec::new();
-    let frame = params.frame;
+    let source = params.source_size;
+    let dest = params.dest_size;
     let logical = params.logical;
     let logical_size = params.logical_size;
     let has_room = |pass: &Pass| pass.ops() < MAX_OPS;
@@ -252,54 +273,50 @@ pub(crate) fn plan(operations: &[EvaluatedOperation], params: &FrameParams) -> V
     for operation in operations {
         match operation {
             EvaluatedOperation::Blur { size } => {
-                blur_like(&mut passes, *size, BlurCombine::None, 0.0, frame, logical, logical_size);
+                blur_like(&mut passes, *size, BlurCombine::None, 0.0, source, logical, logical_size);
             }
             EvaluatedOperation::Sharpen { size, amount } => {
                 let amount = amount.clamp(0.0, 10.0);
                 if amount > 0.0 {
-                    blur_like(&mut passes, *size, BlurCombine::Sharpen, amount, frame, logical, logical_size);
+                    blur_like(&mut passes, *size, BlurCombine::Sharpen, amount, source, logical, logical_size);
                 }
             }
             EvaluatedOperation::HighPass { size } => {
                 if *size <= 0.0 {
-                    last_full_res(&mut passes, frame, logical_size, has_room).push_op(
+                    pointwise_pass(&mut passes, params, has_room).push_op(
                         [OP_OPACITY, 0.0, 0.0, 0.0],
                         [0.0; 4],
                         [0.0; 4],
                     );
                 } else {
-                    blur_like(&mut passes, *size, BlurCombine::HighPass, 0.0, frame, logical, logical_size);
+                    blur_like(&mut passes, *size, BlurCombine::HighPass, 0.0, source, logical, logical_size);
                 }
             }
             EvaluatedOperation::Convolve { kernel } => {
-                convolve(&mut passes, kernel, frame, logical);
+                convolve(&mut passes, kernel, source, logical);
             }
             EvaluatedOperation::Dilate { size } => {
-                morph(&mut passes, *size, false, frame, logical, logical_size);
+                morph(&mut passes, *size, false, source, logical, logical_size);
             }
             EvaluatedOperation::Erode { size } => {
-                morph(&mut passes, *size, true, frame, logical, logical_size);
+                morph(&mut passes, *size, true, source, logical, logical_size);
             }
             EvaluatedOperation::Offset { translate } => {
-                offset(&mut passes, *translate, frame, logical);
+                offset(&mut passes, *translate, source, logical);
             }
             EvaluatedOperation::Threshold { cutoff } => {
                 let cutoff = cutoff.clamp(0.0, 1.0);
-                last_full_res(&mut passes, frame, logical_size, has_room).push_op(
+                pointwise_pass(&mut passes, params, has_room).push_op(
                     [OP_THRESHOLD, cutoff, 0.0, 0.0],
                     [0.0; 4],
                     [0.0; 4],
                 );
             }
             EvaluatedOperation::Invert => {
-                last_full_res(&mut passes, frame, logical_size, has_room).push_op(
-                    [OP_INVERT, 0.0, 0.0, 0.0],
-                    [0.0; 4],
-                    [0.0; 4],
-                );
+                pointwise_pass(&mut passes, params, has_room).push_op([OP_INVERT, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4]);
             }
             EvaluatedOperation::Color { color } => {
-                last_full_res(&mut passes, frame, logical_size, has_room).push_op(
+                pointwise_pass(&mut passes, params, has_room).push_op(
                     [OP_COLOR, 0.0, 0.0, 0.0],
                     premultiplied(*color),
                     [0.0; 4],
@@ -307,14 +324,14 @@ pub(crate) fn plan(operations: &[EvaluatedOperation], params: &FrameParams) -> V
             }
             EvaluatedOperation::Opacity { value } => {
                 let opacity = value.clamp(0.0, 1.0);
-                last_full_res(&mut passes, frame, logical_size, has_room).push_op(
+                pointwise_pass(&mut passes, params, has_room).push_op(
                     [OP_OPACITY, opacity, 0.0, 0.0],
                     [0.0; 4],
                     [0.0; 4],
                 );
             }
             EvaluatedOperation::Luminance => {
-                last_full_res(&mut passes, frame, logical_size, has_room).push_op(
+                pointwise_pass(&mut passes, params, has_room).push_op(
                     [OP_LUMINANCE, 0.0, 0.0, 0.0],
                     [0.0; 4],
                     [0.0; 4],
@@ -325,14 +342,14 @@ pub(crate) fn plan(operations: &[EvaluatedOperation], params: &FrameParams) -> V
                     continue;
                 }
                 let free = |pass: &Pass| has_room(pass) && !pass.has_ramp();
-                let pass = last_full_res(&mut passes, frame, logical_size, free);
+                let pass = pointwise_pass(&mut passes, params, free);
                 pass.set_ramp(stops);
                 pass.push_op([OP_RAMP, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4]);
             }
             EvaluatedOperation::Bands { count, width } => {
                 let count = count.max(0.0);
                 let width = width.clamp(0.0, 1.0);
-                last_full_res(&mut passes, frame, logical_size, has_room).push_op(
+                pointwise_pass(&mut passes, params, has_room).push_op(
                     [OP_BANDS, count, width, 0.0],
                     [0.0; 4],
                     [0.0; 4],
@@ -340,11 +357,11 @@ pub(crate) fn plan(operations: &[EvaluatedOperation], params: &FrameParams) -> V
             }
             EvaluatedOperation::Gradient { kind } => {
                 let (a, b, d) = encode_gradient(*kind, logical);
-                last_full_res(&mut passes, frame, logical_size, has_room).push_op(a, b, d);
+                pointwise_pass(&mut passes, params, has_room).push_op(a, b, d);
             }
             EvaluatedOperation::Combine { target, mode } => {
                 let free = |pass: &Pass| has_room(pass) && pass.other.as_ref().is_none_or(|other| other == target);
-                let pass = last_full_res(&mut passes, frame, logical_size, free);
+                let pass = pointwise_pass(&mut passes, params, free);
                 pass.other = Some(Arc::clone(target));
                 pass.push_op([OP_COMBINE, f32::from(*mode as u8), 0.0, 0.0], [0.0; 4], [0.0; 4]);
             }
@@ -354,7 +371,7 @@ pub(crate) fn plan(operations: &[EvaluatedOperation], params: &FrameParams) -> V
                     continue;
                 }
                 let (a, b, d) = encode_noise(*size, amount, speed.max(0.0), *anchor, params);
-                let pass = last_full_res(&mut passes, frame, logical_size, has_room);
+                let pass = pointwise_pass(&mut passes, params, has_room);
                 if matches!(anchor, NoiseAnchor::Adaptive | NoiseAnchor::Map { .. }) {
                     pass.block.unproject = params.unproject;
                 }
@@ -364,33 +381,45 @@ pub(crate) fn plan(operations: &[EvaluatedOperation], params: &FrameParams) -> V
     }
 
     if passes.is_empty() {
-        passes.push(Pass::copy(frame));
-    }
-    if let Some(pass) = passes.last_mut() {
-        pass.size = frame;
+        passes.push(Pass::copy(dest));
+    } else if let Some(last) = passes.last_mut() {
+        if is_multi_tap(last) && has_more_pixels(dest, last.size) {
+            passes.push(Pass::copy(dest));
+        } else {
+            last.size = dest;
+        }
     }
     let half_logical = [logical[0] * 0.5, logical[1] * 0.5];
+    let edge_floor = if params.high_precision { THRESHOLD_EDGE_FLOOR_HIGH } else { THRESHOLD_EDGE_FLOOR_STANDARD };
     for pass in &mut passes {
         let Size { width, height } = pass.size;
         pass.block.pass_info[0] = 1.0 / width.max(1) as f32;
         pass.block.pass_info[1] = 1.0 / height.max(1) as f32;
-        pass.block.view_info = [half_logical[0], half_logical[1], THRESHOLD_EDGE_FLOOR, 0.0];
+        pass.block.view_info = [half_logical[0], half_logical[1], edge_floor, 0.0];
     }
     passes
 }
 
-/// Returns the last pass if it satisfies `fits`, or appends a new copy pass.
-/// Promotes a halved blur output up to `logical_size` so fused pointwise ops
-/// (thresholds, bands, noise, gradients) never evaluate at halved resolution.
-fn last_full_res(passes: &mut Vec<Pass>, frame: Size, logical_size: Size, fits: impl Fn(&Pass) -> bool) -> &mut Pass {
-    if !passes.last().is_some_and(fits) {
-        let input = passes.last().map_or(frame, |pass| pass.size);
-        passes.push(Pass::copy(Size::new(input.width.max(logical_size.width), input.height.max(logical_size.height))));
+/// Returns the last pass if it can accept a pointwise operation without forcing
+/// a multi-tap spatial kernel to upsample into a larger `dest_size`, or appends
+/// a cheap 1-tap copy pass.
+fn pointwise_pass<'a>(passes: &'a mut Vec<Pass>, params: &FrameParams, fits: impl Fn(&Pass) -> bool) -> &'a mut Pass {
+    let pointwise_min = Size::new(
+        params.dest_size.width.min(params.logical_size.width),
+        params.dest_size.height.min(params.logical_size.height),
+    );
+    let can_reuse = passes
+        .last()
+        .is_some_and(|pass| fits(pass) && !(is_multi_tap(pass) && has_more_pixels(params.dest_size, pass.size)));
+    if !can_reuse {
+        let input = passes.last().map_or(params.source_size, |pass| pass.size);
+        let size = Size::new(input.width.max(pointwise_min.width), input.height.max(pointwise_min.height));
+        passes.push(Pass::copy(size));
     }
     let last = passes.len() - 1;
     let pass = &mut passes[last];
-    if pass.size.width < logical_size.width || pass.size.height < logical_size.height {
-        pass.size = logical_size;
+    if !is_multi_tap(pass) && (pass.size.width < pointwise_min.width || pass.size.height < pointwise_min.height) {
+        pass.size = Size::new(pass.size.width.max(pointwise_min.width), pass.size.height.max(pointwise_min.height));
     }
     pass
 }
@@ -540,8 +569,8 @@ fn blur_like(
     passes.push(along_x);
 
     let sigma_y = effective_sigma * blur_out.height as f32 / logical_h;
-    if combine != BlurCombine::None && halvings > 0 {
-        // Complete the blur at the halved size, then restore at full input
+    if combine != BlurCombine::None && (halvings > 0 || blur_out != initial_size) {
+        // Complete the blur at the reduced size, then restore at full input
         // resolution while combining against `original_source`.
         let mut along_y = Pass::copy(blur_out);
         write_blur_taps(&mut along_y, sigma_y, [0.0, 1.0 / blur_out.height.max(1) as f32], BlurCombine::None, 0.0);
@@ -662,9 +691,11 @@ mod tests {
 
     fn params() -> FrameParams {
         FrameParams {
-            frame: FRAME,
+            source_size: FRAME,
+            dest_size: FRAME,
             logical: [LOGICAL.width as f32, LOGICAL.height as f32],
             logical_size: LOGICAL,
+            high_precision: false,
             zoom: 5.25,
             origin_world: [0.5, 0.5],
             elapsed_s: 0.0,
@@ -694,19 +725,39 @@ mod tests {
     }
 
     #[test]
-    fn a_blur_draws_along_each_axis_at_logical_pixels_and_the_operations_after_it_join_the_last() {
+    fn a_blur_runs_both_axes_at_logical_size_and_composites_pointwise_ops_at_dest_size() {
         let operations = [EvaluatedOperation::Blur { size: 2.0 }, EvaluatedOperation::Threshold { cutoff: 0.5 }];
         let passes = plan(&operations, &params());
-        assert_eq!(sizes(&passes), [(100, 50), (200, 100)]);
-        // Along x, from the frame's texels: 4 of them a logical pixel's 2.
+        // Along X & Y run at logical (100x50); 1-tap composite applies threshold at full 2x dest (200x100).
+        assert_eq!(sizes(&passes), [(100, 50), (100, 50), (200, 100)]);
+        // Along x, from the 2x source's texels: 4 of them a logical pixel's 2.
         assert_eq!(passes[0].block.kernel_info[..2], [KERNEL_BLUR, 6.0]);
         assert_eq!(passes[0].block.step[..2], [1.0 / 200.0, 0.0]);
         assert_eq!(passes[1].block.kernel_info[..2], [KERNEL_BLUR, 3.0]);
         assert_eq!(passes[1].block.step[..2], [0.0, 1.0 / 50.0]);
-        assert_eq!(passes[1].block.pass_info[2], 1.0);
+        assert_eq!(passes[1].block.pass_info[2], 0.0);
+        assert_eq!(passes[2].block.kernel_info[0], KERNEL_COPY);
+        assert_eq!(passes[2].block.pass_info[2], 1.0);
         let block = &passes[1].block;
         let taps: f32 = (0..3).map(|tap| read_weight(block, 2 + 2 * tap)).sum();
         assert_abs_diff_eq!(read_weight(block, 0) + 2.0 * taps, 1.0, epsilon = 1e-5);
+    }
+
+    #[test]
+    fn a_scaled_source_blurs_at_source_scale_and_fuses_when_dest_matches() {
+        let half = Size::new(50, 25);
+        let to_map = FrameParams { source_size: half, dest_size: FRAME, ..params() };
+        let passes =
+            plan(&[EvaluatedOperation::Blur { size: 6.0 }, EvaluatedOperation::Opacity { value: 0.8 }], &to_map);
+        assert_eq!(sizes(&passes), [(50, 25), (50, 25), (200, 100)]);
+        assert_eq!(passes[2].block.kernel_info[0], KERNEL_COPY);
+        assert_eq!(passes[2].block.pass_info[2], 1.0);
+
+        let to_same = FrameParams { source_size: half, dest_size: half, ..params() };
+        let same_passes =
+            plan(&[EvaluatedOperation::Blur { size: 6.0 }, EvaluatedOperation::Opacity { value: 0.8 }], &to_same);
+        assert_eq!(sizes(&same_passes), [(50, 25), (50, 25)]);
+        assert_eq!(same_passes[1].block.pass_info[2], 1.0);
     }
 
     #[test]
@@ -722,12 +773,14 @@ mod tests {
     }
 
     #[test]
-    fn a_wide_blur_runs_on_its_input_halved() {
+    fn a_wide_blur_runs_on_its_input_halved_without_upsampling_blur_y() {
         let passes = plan(&[EvaluatedOperation::Blur { size: 40.0 }], &params());
-        // 40 logical pixels are 80 of the frame's, then 40, then 20 texels:
-        // 60 a side at three deviations.
-        assert_eq!(sizes(&passes), [(100, 50), (50, 25), (50, 25), (200, 100)]);
+        // 40 logical pixels are 80 of the 2x source's, then 40, then 20 texels:
+        // 60 a side at three deviations. Both blur X and Y run at 50x25, then
+        // a 1-tap composite draws to 200x100.
+        assert_eq!(sizes(&passes), [(100, 50), (50, 25), (50, 25), (50, 25), (200, 100)]);
         assert_eq!(passes[2].block.kernel_info[1], 30.0);
+        assert_eq!(passes[4].block.kernel_info[0], KERNEL_COPY);
     }
 
     #[test]
@@ -751,11 +804,19 @@ mod tests {
     }
 
     #[test]
-    fn narrow_high_pass_uses_two_passes_and_zero_size_zeros_coverage() {
+    fn narrow_high_pass_runs_blur_at_logical_and_restores_against_source() {
         let passes = plan(&[EvaluatedOperation::HighPass { size: 3.0 }], &params());
-        assert_eq!(passes.len(), 2);
-        assert_eq!(passes[1].original, Some(OriginalInput::Source));
-        assert_eq!(passes[1].block.kernel_info[2], 2.0);
+        // 2x source -> BlurX & BlurY at 1x logical (100x50), then 1-tap restore at 2x (200x100).
+        assert_eq!(passes.len(), 3);
+        assert_eq!(sizes(&passes), [(100, 50), (100, 50), (200, 100)]);
+        assert_eq!(passes[2].original, Some(OriginalInput::Source));
+        assert_eq!(passes[2].block.kernel_info[2], 2.0);
+
+        let logical_source = FrameParams { source_size: LOGICAL, dest_size: LOGICAL, ..params() };
+        let same = plan(&[EvaluatedOperation::HighPass { size: 3.0 }], &logical_source);
+        assert_eq!(same.len(), 2);
+        assert_eq!(same[1].original, Some(OriginalInput::Source));
+        assert_eq!(same[1].block.kernel_info[2], 2.0);
 
         let zero = plan(&[EvaluatedOperation::HighPass { size: 0.0 }], &params());
         assert_eq!(zero.len(), 1);

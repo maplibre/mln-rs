@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use mln_plugin::{
     Color, CompiledExpr, Error, ExprCompileCx, MemberPlace, Result, Routes, StyleMember, StyleView, TargetRouter,
-    TextureChannelType, Vec2,
+    TargetScale, TextureChannelType, Vec2,
 };
 use serde_json::Value;
 
@@ -26,10 +26,17 @@ pub(crate) const OPERATIONS_MEMBER: &str = "org.maplibre:operations";
 /// The most stops a `ramp` operation accepts.
 pub(crate) const MAX_RAMP_STOPS: usize = 8;
 
-/// The shared targets the style declares, in its order, each with the type
-/// of its texture's channels.
+/// One declared shared target in `org.maplibre:targets`.
 #[derive(Debug, PartialEq)]
-pub(crate) struct Targets(pub(crate) Vec<(Arc<str>, TextureChannelType)>);
+pub(crate) struct TargetDecl {
+    pub(crate) id: Arc<str>,
+    pub(crate) precision: TextureChannelType,
+    pub(crate) scale: TargetScale,
+}
+
+/// The shared targets the style declares, in its order.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Targets(pub(crate) Vec<TargetDecl>);
 
 /// The name of a shared target that a layer draws into or reads.
 #[derive(Debug, PartialEq)]
@@ -218,8 +225,8 @@ pub(crate) struct ImageProcessRouter;
 impl TargetRouter for ImageProcessRouter {
     fn route(&self, style: &StyleView<'_>, routes: &mut Routes<'_>) {
         if let Some(targets) = style.root_member::<Targets>(TARGETS_MEMBER) {
-            for (name, kind) in &targets.0 {
-                let _ = routes.target(name, *kind);
+            for target in &targets.0 {
+                let _ = routes.target_scaled(&target.id, target.precision, target.scale);
             }
         }
         for index in 0..style.layer_count() {
@@ -266,20 +273,36 @@ fn parse_targets(value: &Value) -> Result<Targets> {
         let Some(object) = target.as_object() else {
             return Err(Error::invalid_argument("expected a target"));
         };
-        only(object, &["id", "precision"])?;
+        only(object, &["id", "precision", "scale"])?;
         let id = object.get("id").ok_or_else(|| Error::invalid_argument("expected an id"))?;
         let id = name(id)?;
         if names.contains(&id) {
             return Err(Error::invalid_argument(format!("a second target \"{id}\"")));
         }
         names.push(Arc::clone(&id));
-        let kind = match object.get("precision") {
+        let precision = match object.get("precision") {
             None | Some(Value::Null) => TextureChannelType::UnsignedByte,
             Some(Value::String(precision)) if precision == "standard" => TextureChannelType::UnsignedByte,
             Some(Value::String(precision)) if precision == "high" => TextureChannelType::HalfFloat,
             Some(_) => return Err(Error::invalid_argument("expected a precision of \"standard\" or \"high\"")),
         };
-        Ok((id, kind))
+        let scale = match object.get("scale") {
+            None | Some(Value::Null) => TargetScale::Logical(1.0),
+            Some(Value::String(s)) if s == "device" => TargetScale::Device,
+            Some(Value::Number(n)) => {
+                let factor = n.as_f64().unwrap_or(f64::NAN) as f32;
+                if !factor.is_finite() || !(0.125..=4.0).contains(&factor) {
+                    return Err(Error::invalid_argument(
+                        "expected a scale of \"device\" or a number between 0.125 and 4",
+                    ));
+                }
+                TargetScale::Logical(factor)
+            }
+            Some(_) => {
+                return Err(Error::invalid_argument("expected a scale of \"device\" or a number between 0.125 and 4"));
+            }
+        };
+        Ok(TargetDecl { id, precision, scale })
     })?;
     Ok(Targets(targets))
 }
@@ -618,6 +641,12 @@ mod tests {
         assert_refused(&root_refusal(targets, r#"[{"id":"a"},{"id":"a"}]"#), r#"[1]: a second target "a""#);
         let precision = root_refusal(targets, r#"[{"id":"a","precision":"low"}]"#);
         assert_refused(&precision, r#"[0]: expected a precision of "standard" or "high""#);
+        let bad_scale_str = root_refusal(targets, r#"[{"id":"a","scale":"full"}]"#);
+        assert_refused(&bad_scale_str, r#"[0]: expected a scale of "device" or a number between 0.125 and 4"#);
+        let bad_scale_low = root_refusal(targets, r#"[{"id":"a","scale":0.1}]"#);
+        assert_refused(&bad_scale_low, r#"[0]: expected a scale of "device" or a number between 0.125 and 4"#);
+        let bad_scale_high = root_refusal(targets, r#"[{"id":"a","scale":8}]"#);
+        assert_refused(&bad_scale_high, r#"[0]: expected a scale of "device" or a number between 0.125 and 4"#);
     }
 
     #[test]
@@ -728,7 +757,8 @@ mod tests {
 
     #[test]
     fn a_style_writes_back_the_members_it_parsed() {
-        let targets = r#"[{"id":"shapes"},{"id":"soft","precision":"high"}]"#;
+        let targets =
+            r#"[{"id":"shapes"},{"id":"soft","precision":"high","scale":0.5},{"id":"crisp","scale":"device"}]"#;
         // In the order the style writes members out: by name.
         let operations = r##"[{"size":{"stops":[[0,1],[10,4]]},"type":"blur"},{"type":"threshold"},{"color":"#108880","type":"color"},{"type":"opacity","value":0.5},{"mode":"over","target":"shapes","type":"combine"}]"##;
         let process = format!(
@@ -741,8 +771,19 @@ mod tests {
         assert_eq!(process, layer);
 
         let members = style.members();
-        let declared =
-            [("shapes".into(), TextureChannelType::UnsignedByte), ("soft".into(), TextureChannelType::HalfFloat)];
+        let declared = [
+            TargetDecl {
+                id: "shapes".into(),
+                precision: TextureChannelType::UnsignedByte,
+                scale: TargetScale::Logical(1.0),
+            },
+            TargetDecl {
+                id: "soft".into(),
+                precision: TextureChannelType::HalfFloat,
+                scale: TargetScale::Logical(0.5),
+            },
+            TargetDecl { id: "crisp".into(), precision: TextureChannelType::UnsignedByte, scale: TargetScale::Device },
+        ];
         assert_eq!(Some(&Targets(declared.into())), members.get_by_name::<Targets>(TARGETS_MEMBER));
         // A layer's JSON adds back as the same layer.
         let mut copy = self::style("");
