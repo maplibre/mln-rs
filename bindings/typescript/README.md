@@ -30,8 +30,11 @@ tools/binding-gen generates the binding from ffi/runtime/api.json
   conversions.
 - `src/generated/*.ts`, written by each build: the package's modules, which hold
   the classes, interfaces and unions, and call the native module's functions.
-- `api.d.ts`, committed: the declarations of those modules, which are the
-  package's public API.
+- `api.d.ts`, committed: the package's public API, the declarations of those
+  modules and of what the handwritten entries, `src/index.ts` and
+  `src/browser.ts`, export themselves or re-export by name. binding-gen reads
+  the entries, so its freshness check fails when they change and the dump
+  doesn't.
 
 `src/runtime` is the handwritten part (src/runtime/README.md): the native
 module's runtime, over Node-API or wasm-bindgen, and the `Stream` and `Signal`

@@ -51,6 +51,13 @@ pub(crate) fn dart_runtime() -> String {
     std::fs::read_to_string(repo.join(crate::emit::dart::PUBLIC_RUNTIME)).unwrap()
 }
 
+/// The TypeScript binding's handwritten sources, whose entries' declarations
+/// its API dump lists.
+pub(crate) fn typescript_sources() -> Vec<(String, String)> {
+    let repo = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
+    crate::emit::typescript::read_sources(&repo).unwrap()
+}
+
 /// The Kotlin binding's handwritten common runtime, whose declarations its
 /// API dump lists.
 pub(crate) fn kotlin_runtime() -> Vec<(String, String)> {

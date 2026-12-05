@@ -1,5 +1,6 @@
 // The public API of mln-rs's TypeScript binding: the declarations of the `@maplibre/native` package, which
-// tools/binding-gen generates from ffi/runtime/api.json (`mise run generate:bindings`). Do not edit.
+// tools/binding-gen generates from ffi/runtime/api.json and the package's handwritten entries
+// (`mise run generate:bindings`). Do not edit.
 
 // ---- errors ----
 
@@ -7993,26 +7994,13 @@ export interface OpaqueFdDepth {
 
 // ---- runtime ----
 
-/**
- * The items that the library sends, in order, as an async iterator. A
- * stream ends when the library stops sending, or once you end it, as a
- * `break` out of a `for await` loop or its disposal does, which revokes
- * what sends them. At most as many items wait as its function says, and a
- * full stream drops items, which {@link Stream.dropped} counts, or ends
- * with a {@link MapLibreError} with kind "stream-overflow".
- */
-export declare class Stream<T>
-  implements AsyncIterableIterator<T, undefined>, AsyncDisposable
-{
-  private constructor();
-  /** How many items the stream dropped because it was full. */
-  get dropped(): number;
-  next(): Promise<IteratorResult<T, undefined>>;
-  /** Ends the stream, and revokes what sends its items. */
-  return(): Promise<IteratorResult<T, undefined>>;
-  [Symbol.asyncIterator](): this;
-  /** Ends the stream, as {@link Stream.return} does. */
-  [Symbol.asyncDispose](): Promise<void>;
+/** What a query or operation takes last, to stop waiting for it. */
+export interface Abortable {
+  /**
+   * Rejects the promise with the signal's reason once it aborts, and drops
+   * the value; the library's work goes on.
+   */
+  readonly signal?: AbortSignal | undefined;
 }
 
 /**
@@ -8032,11 +8020,68 @@ export declare class Signal
   [Symbol.asyncDispose](): Promise<void>;
 }
 
-/** What a query or operation takes last, to stop waiting for it. */
-export interface Abortable {
-  /**
-   * Rejects the promise with the signal's reason once it aborts, and drops
-   * the value; the library's work goes on.
-   */
-  readonly signal?: AbortSignal | undefined;
+/**
+ * The items that the library sends, in order, as an async iterator. A
+ * stream ends when the library stops sending, or once you end it, as a
+ * `break` out of a `for await` loop or its disposal does, which revokes
+ * what sends them. At most as many items wait as its function says, and a
+ * full stream drops items, which {@link Stream.dropped} counts, or ends
+ * with a {@link MapLibreError} with kind "stream-overflow".
+ */
+export declare class Stream<T>
+  implements AsyncIterableIterator<T, undefined>, AsyncDisposable
+{
+  /** A stream comes only from the library. */
+  private constructor();
+  /** How many items the stream dropped because it was full. */
+  get dropped(): number;
+  next(): Promise<IteratorResult<T, undefined>>;
+  /** Ends the stream, and revokes what sends its items. */
+  return(): Promise<IteratorResult<T, undefined>>;
+  [Symbol.asyncIterator](): this;
+  /** Ends the stream, as {@link Stream.return} does. */
+  [Symbol.asyncDispose](): Promise<void>;
 }
+
+// ---- browser ----
+
+/** The backend that the browser build draws with: WebGPU, or WebGL2. */
+export type Backend = "webgpu" | "webgl2";
+
+/** How {@link init} loads the library. */
+export interface InitOptions {
+  /**
+   * The backend that the library draws with. By default WebGPU where the
+   * browser has it, and WebGL2 elsewhere.
+   */
+  readonly backend?: Backend | undefined;
+  /**
+   * The backend's WebAssembly module, or where to fetch it from, when it
+   * isn't beside the package's scripts, as a bundler may move it.
+   */
+  readonly module?: WebAssembly.Module | URL | string | undefined;
+  /**
+   * How many Web Workers lay out the maps' tiles: by default one fewer than
+   * the browser's logical processors, from one to four. With 0, the tiles
+   * load on the library's own thread.
+   */
+  readonly tileWorkers?: number | undefined;
+}
+
+/**
+ * Loads the library, which the package's other calls need, once. A later
+ * call resolves once the first's load does, and rejects for another
+ * backend.
+ */
+export declare function init(options?: InitOptions): Promise<void>;
+
+/**
+ * Serves the tile workers of the map at the other end of `port`, in a Web
+ * Worker of your own that lays out the map's tiles with `registry`, which
+ * the same calls as the map's registry built. Without one, the tiles lay out
+ * with the default registry, as the package's own tile workers do.
+ */
+export declare function serveTileWorker(
+  port: MessagePort,
+  registry?: Registry,
+): void;

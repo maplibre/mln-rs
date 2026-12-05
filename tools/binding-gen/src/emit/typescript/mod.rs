@@ -1,13 +1,14 @@
 //! The TypeScript emitter: from the model alone, the `@maplibre/native`
 //! package's host-neutral TypeScript, which a build generates ([`emit`]),
 //! its native module's Rust adapter over the FFI runtime, which is
-//! committed ([`adapter`]), and its declarations as the binding's public API
-//! dump ([`api_dump`]).
+//! committed ([`adapter`]), and its declarations, with those of its
+//! handwritten entries, as the binding's public API dump ([`api_dump`]).
 //!
 //! - `plan`: the surface in TypeScript's shapes, which all three follow.
 //! - `names`: TypeScript's names for the model's.
 //! - `docs`: `TSDoc`.
 //! - `ts`: the TypeScript modules and their declarations.
+//! - `dump`: the declarations of the package's handwritten TypeScript.
 //! - `rust`: the adapter, written against the runtime's host-neutral `Cx`
 //!   and `Value`, which each host's backend implements.
 //!
@@ -15,6 +16,7 @@
 //! surface.
 
 mod docs;
+mod dump;
 mod names;
 mod plan;
 mod rust;
@@ -29,6 +31,7 @@ use std::path::PathBuf;
 use mln_ffi_model::index::Index;
 use mln_ffi_model::schema::Api;
 
+pub use self::dump::{SOURCES, read_sources};
 use crate::Output;
 
 /// The directory of the adapter's generated Rust, relative to the
@@ -84,18 +87,21 @@ pub fn adapter(api: &Api) -> Result<Vec<Output>, String> {
 }
 
 /// The binding's public API dump, [`API_DUMP`]: the declarations of the
-/// errors, of each module, and of the runtime's public items, each under a
-/// line that names it, and the functions that have no TypeScript form yet.
+/// errors, of each module, and of what the package's handwritten entries
+/// export, from `sources` ([`read_sources`]), each under a line that names
+/// it, and the functions that have no TypeScript form yet.
 ///
 /// # Errors
 ///
-/// When the surface has a form that the emitter doesn't generate yet.
-pub fn api_dump(api: &Api) -> Result<Output, String> {
+/// When the surface has a form that the emitter doesn't generate yet, or an
+/// entry re-exports a declaration that `sources` lack.
+pub fn api_dump(api: &Api, sources: &[(String, String)]) -> Result<Output, String> {
     let index = Index::new(api);
     let plan = plan::Plan::new(&index)?;
     let mut contents = String::from(
         "// The public API of mln-rs's TypeScript binding: the declarations of the `@maplibre/native` package, which\n\
-         // tools/binding-gen generates from ffi/runtime/api.json (`mise run generate:bindings`). Do not edit.\n",
+         // tools/binding-gen generates from ffi/runtime/api.json and the package's handwritten entries\n\
+         // (`mise run generate:bindings`). Do not edit.\n",
     );
     let mut sections = vec![("errors".to_owned(), ts::errors(true))];
     let mut modules: Vec<&str> = api.modules.iter().map(|module| module.name.as_str()).collect();
@@ -103,7 +109,9 @@ pub fn api_dump(api: &Api) -> Result<Output, String> {
     for module in modules {
         sections.push((names::file(module), ts::module(&plan, module, true)));
     }
-    sections.push(("runtime".to_owned(), ts::RUNTIME_DECLARATIONS.to_owned()));
+    for (section, entry) in dump::ENTRIES {
+        sections.push(((*section).to_owned(), format!("{}\n", dump::entry(sources, entry)?)));
+    }
     for (name, section) in sections {
         let _ = write!(contents, "\n// ---- {name} ----\n\n");
         contents.push_str(section.strip_prefix(ts::BANNER).unwrap_or(&section).trim_start());
