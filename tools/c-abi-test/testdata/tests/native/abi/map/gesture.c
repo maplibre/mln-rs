@@ -113,7 +113,7 @@ static void a_drag_reports_that_it_pans(void) {
     runtime, is_gesture_change, &change, mln_test_deadline_default()
   ));
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_CAMERA_CHANGE_PART_PAN, change.payload.camera_change.parts
+    MLN_CAMERA_CHANGE_PART_FLAG_PAN, change.payload.camera_change.parts
   );
 
   mln_gesture_recognizer_release(recognizer);
@@ -260,7 +260,7 @@ static void deferred_drag_waits_for_a_decision(void) {
     runtime, is_gesture_change, &change, mln_test_deadline_default()
   ));
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_CAMERA_CHANGE_PART_PAN, change.payload.camera_change.parts
+    MLN_CAMERA_CHANGE_PART_FLAG_PAN, change.payload.camera_change.parts
   );
   TEST_ASSERT_FALSE(
     handle(recognizer, pointer(MLN_GESTURE_INPUT_POINTER_UP, 1, 60, 20), 40)

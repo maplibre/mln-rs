@@ -285,10 +285,10 @@ typedef enum MLN_BINDING(
   "kind=bitmask"
 ) mln_camera_change_part_flag : uint32_t {
   /** The center moves with the map's content, as a drag moves it. */
-  MLN_CAMERA_CHANGE_PART_PAN = 1U << 0U,
-  MLN_CAMERA_CHANGE_PART_ZOOM = 1U << 1U,
-  MLN_CAMERA_CHANGE_PART_BEARING = 1U << 2U,
-  MLN_CAMERA_CHANGE_PART_PITCH = 1U << 3U,
+  MLN_CAMERA_CHANGE_PART_FLAG_PAN = 1U << 0U,
+  MLN_CAMERA_CHANGE_PART_FLAG_ZOOM = 1U << 1U,
+  MLN_CAMERA_CHANGE_PART_FLAG_BEARING = 1U << 2U,
+  MLN_CAMERA_CHANGE_PART_FLAG_PITCH = 1U << 3U,
 } mln_camera_change_part_flag;
 
 /** A set of mln_camera_change_part_flag bits. */

@@ -12,8 +12,8 @@ use mln_style::sprite::Sprite;
 
 use crate::buffer::LentText;
 use crate::generated::types::{
-    MLN_CAMERA_CHANGE_MODE_ANIMATED, MLN_CAMERA_CHANGE_MODE_IMMEDIATE, MLN_CAMERA_CHANGE_PART_BEARING,
-    MLN_CAMERA_CHANGE_PART_PAN, MLN_CAMERA_CHANGE_PART_PITCH, MLN_CAMERA_CHANGE_PART_ZOOM,
+    MLN_CAMERA_CHANGE_MODE_ANIMATED, MLN_CAMERA_CHANGE_MODE_IMMEDIATE, MLN_CAMERA_CHANGE_PART_FLAG_BEARING,
+    MLN_CAMERA_CHANGE_PART_FLAG_PAN, MLN_CAMERA_CHANGE_PART_FLAG_PITCH, MLN_CAMERA_CHANGE_PART_FLAG_ZOOM,
     MLN_CAMERA_CHANGE_SOURCE_COMMAND, MLN_CAMERA_CHANGE_SOURCE_GESTURE, MLN_CAMERA_CHANGE_SOURCE_MOMENTUM,
     MLN_MAP_LOAD_ERROR_STYLE_LOAD, MLN_MAP_LOAD_ERROR_STYLE_PARSE, MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE,
     MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE, MLN_RENDER_MODE_FULL, MLN_RENDER_MODE_PARTIAL,
@@ -343,10 +343,10 @@ fn camera_change(change: CameraChange) -> mln_runtime_event_camera_change {
     };
     let CameraParts { pan, zoom, bearing, pitch } = change.parts;
     let parts = [
-        (pan, MLN_CAMERA_CHANGE_PART_PAN),
-        (zoom, MLN_CAMERA_CHANGE_PART_ZOOM),
-        (bearing, MLN_CAMERA_CHANGE_PART_BEARING),
-        (pitch, MLN_CAMERA_CHANGE_PART_PITCH),
+        (pan, MLN_CAMERA_CHANGE_PART_FLAG_PAN),
+        (zoom, MLN_CAMERA_CHANGE_PART_FLAG_ZOOM),
+        (bearing, MLN_CAMERA_CHANGE_PART_FLAG_BEARING),
+        (pitch, MLN_CAMERA_CHANGE_PART_FLAG_PITCH),
     ]
     .into_iter()
     .filter(|&(moved, _)| moved)
@@ -526,7 +526,7 @@ mod tests {
                     (
                         MLN_CAMERA_CHANGE_MODE_ANIMATED,
                         MLN_CAMERA_CHANGE_SOURCE_GESTURE,
-                        MLN_CAMERA_CHANGE_PART_PAN | MLN_CAMERA_CHANGE_PART_BEARING
+                        MLN_CAMERA_CHANGE_PART_FLAG_PAN | MLN_CAMERA_CHANGE_PART_FLAG_BEARING
                     )
                 );
                 assert_eq!(text(camera.message), (String::new(), true));

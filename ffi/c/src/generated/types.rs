@@ -326,13 +326,13 @@ pub const MLN_CAMERA_CHANGE_SOURCE_MOMENTUM: mln_camera_change_source = 2;
 /// What moved the camera.
 pub type mln_camera_change_source = u32;
 /// The center moves with the map's content, as a drag moves it.
-pub const MLN_CAMERA_CHANGE_PART_PAN: mln_camera_change_part_flag = 1;
+pub const MLN_CAMERA_CHANGE_PART_FLAG_PAN: mln_camera_change_part_flag = 1;
 /// The center moves with the map's content, as a drag moves it.
-pub const MLN_CAMERA_CHANGE_PART_ZOOM: mln_camera_change_part_flag = 2;
+pub const MLN_CAMERA_CHANGE_PART_FLAG_ZOOM: mln_camera_change_part_flag = 2;
 /// The center moves with the map's content, as a drag moves it.
-pub const MLN_CAMERA_CHANGE_PART_BEARING: mln_camera_change_part_flag = 4;
+pub const MLN_CAMERA_CHANGE_PART_FLAG_BEARING: mln_camera_change_part_flag = 4;
 /// The center moves with the map's content, as a drag moves it.
-pub const MLN_CAMERA_CHANGE_PART_PITCH: mln_camera_change_part_flag = 8;
+pub const MLN_CAMERA_CHANGE_PART_FLAG_PITCH: mln_camera_change_part_flag = 8;
 /** A part of the camera that a gesture moves, as mln_gesture_options names it.
 
  A part that a limit holds, such as the zoom at its maximum, still reports
