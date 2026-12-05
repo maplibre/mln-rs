@@ -309,17 +309,26 @@ typedef struct mln_url_rewriting {
   uint32_t rule_size;
 } mln_url_rewriting;
 
+/** What a mln_request_callback learns of a request. */
+typedef struct mln_request_info {
+  mln_buffer_view url;
+  /** The zoom levels that the runtime downloads. */
+  mln_zoom_levels levels;
+} mln_request_info;
+
 /**
  * Asks about each request before it goes out.
  *
  * Lifetimes:
- * `url` and `source` stay valid until the callback returns.
+ * `source` stays valid until the callback returns.
+ *
+ * What `info` points to stays valid until the callback returns.
  *
  * `question` is a new handle, which the callback owns and releases with
  * mln_request_question_release().
  */
 typedef void (*mln_request_callback)(
-  void* user_data, mln_buffer_view url, mln_request_question question,
+  void* user_data, mln_request_info info, mln_request_question question,
   mln_runtime source
 );
 

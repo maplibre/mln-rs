@@ -485,17 +485,27 @@ pub struct mln_url_rewriting {
     pub rule_count: usize,
     pub rule_size: u32,
 }
+/// What a mln_request_callback learns of a request.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_request_info {
+    pub url: mln_buffer_view,
+    /// The zoom levels that the runtime downloads.
+    pub levels: mln_zoom_levels,
+}
 /** Asks about each request before it goes out.
 
  Lifetimes:
- `url` and `source` stay valid until the callback returns.
+ `source` stays valid until the callback returns.
+
+ What `info` points to stays valid until the callback returns.
 
  `question` is a new handle, which the callback owns and releases with
  mln_request_question_release().*/
 pub type mln_request_callback = ::core::option::Option<
     unsafe extern "C" fn(
         user_data: *mut ::core::ffi::c_void,
-        url: mln_buffer_view,
+        info: mln_request_info,
         question: mln_request_question,
         source: mln_runtime,
     ),

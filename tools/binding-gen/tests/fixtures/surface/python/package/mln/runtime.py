@@ -23,6 +23,7 @@ __all__ = [
     "Registry",
     "RequestAsked",
     "RequestHeader",
+    "RequestInfo",
     "RequestQuestion",
     "RequestRules",
     "RewriteRule",
@@ -147,12 +148,23 @@ RequestQuestion = _native.runtime.RequestQuestion
 
 
 @dataclass(frozen=True, slots=True)
+class RequestInfo:
+    """What a :meth:`RequestCallback <mln.runtime.Runtime.requests>` learns of a
+    request.
+    """
+
+    url: str
+    levels: ZoomLevels
+    """The zoom levels that the runtime downloads."""
+
+
+@dataclass(frozen=True, slots=True)
 class RequestAsked:
     """A request that a :meth:`RequestCallback <mln.runtime.Runtime.requests>` asks
     about.
     """
 
-    url: str
+    info: RequestInfo
     question: RequestQuestion
     """The question, which dropping answers."""
     source: Runtime

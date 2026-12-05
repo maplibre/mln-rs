@@ -360,16 +360,25 @@ impl RequestQuestion {
     }
 }
 
+/// What a [`RequestCallback`] learns of a request.
+#[ffi::record]
+#[derive(Clone, Debug, PartialEq)]
+pub struct RequestInfo {
+    pub url: String,
+    /// The zoom levels that the runtime downloads.
+    pub levels: ZoomLevels,
+}
+
 /// Asks about each request before it goes out.
 #[ffi::callback(stream(capacity = 16, overflow = drop_newest, item = RequestAsked))]
 pub trait RequestCallback: Send + Sync {
-    fn ask(&self, url: &str, question: RequestQuestion, source: &Runtime);
+    fn ask(&self, info: RequestInfo, question: RequestQuestion, source: &Runtime);
 }
 
 /// A request that a [`RequestCallback`] asks about.
 #[ffi::record]
 pub struct RequestAsked {
-    pub url: String,
+    pub info: RequestInfo,
     /// The question, which dropping answers.
     pub question: RequestQuestion,
     /// The runtime that makes the request.
@@ -516,7 +525,8 @@ impl Runtime {
                 blocked: AtomicBool::new(false),
                 answers: Arc::clone(&self.0.answers),
             };
-            questioner.ask(url, RequestQuestion(Arc::new(question)), self);
+            let info = RequestInfo { url: url.to_owned(), levels: self.0.zoom_levels.lock().clone() };
+            questioner.ask(info, RequestQuestion(Arc::new(question)), self);
         }
         Ok(())
     }

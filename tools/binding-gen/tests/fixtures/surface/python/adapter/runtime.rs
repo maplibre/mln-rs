@@ -1001,13 +1001,31 @@ impl PyRequestQuestion {
     }
 }
 
+/// The class `mln.runtime.RequestInfo`.
+pub(crate) fn request_info_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RequestInfo")
+}
+
+/// `value` as an instance of `RequestInfo`.
+pub(crate) fn encode_request_info(
+    py: Python<'_>,
+    value: api::runtime::RequestInfo,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.url)?,
+        encode_zoom_levels(py, value.levels)?,
+    ];
+    request_info_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
 /// A `RequestCallback` that queues each call as a `RequestAsked` of its stream.
 pub(crate) struct RequestCallbackStream(runtime::stream::Sender);
 
 impl api::runtime::RequestCallback for RequestCallbackStream {
     fn ask(
         &self,
-        url: &str,
+        info: api::runtime::RequestInfo,
         question: api::runtime::RequestQuestion,
         source: &api::runtime::Runtime,
     ) {
@@ -1015,7 +1033,7 @@ impl api::runtime::RequestCallback for RequestCallbackStream {
             self.0
                 .send(
                     api::runtime::RequestAsked {
-                        url: url.to_owned(),
+                        info,
                         question,
                         source: source.clone(),
                     },
@@ -1037,7 +1055,7 @@ pub(crate) fn encode_request_asked(
     value: api::runtime::RequestAsked,
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode(py, value.url)?,
+        encode_request_info(py, value.info)?,
         encode_request_question(py, value.question)?,
         encode_runtime(py, value.source)?,
     ];

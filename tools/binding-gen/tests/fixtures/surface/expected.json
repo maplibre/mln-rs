@@ -931,6 +931,35 @@
       "phases": "one"
     },
     {
+      "id": "request_info",
+      "module": "runtime",
+      "rust": "runtime::RequestInfo",
+      "c": {
+        "name": "mln_request_info",
+        "receiver": "info"
+      },
+      "doc": {
+        "summary": "What a [[request_callback]] learns of a request."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "url",
+          "type": "string"
+        },
+        {
+          "name": "levels",
+          "type": {
+            "ref": "zoom_levels"
+          },
+          "doc": {
+            "summary": "The zoom levels that the runtime downloads."
+          }
+        }
+      ]
+    },
+    {
       "id": "request_callback",
       "module": "runtime",
       "rust": "runtime::RequestCallback",
@@ -944,9 +973,10 @@
       "method": "ask",
       "params": [
         {
-          "name": "url",
-          "type": "string",
-          "pass": "lent"
+          "name": "info",
+          "type": {
+            "ref": "request_info"
+          }
         },
         {
           "name": "question",
@@ -985,8 +1015,10 @@
       "sized": false,
       "fields": [
         {
-          "name": "url",
-          "type": "string"
+          "name": "info",
+          "type": {
+            "ref": "request_info"
+          }
         },
         {
           "name": "question",

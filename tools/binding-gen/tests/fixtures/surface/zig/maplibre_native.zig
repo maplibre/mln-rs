@@ -1119,16 +1119,41 @@ pub const RequestQuestion = struct {
     }
 };
 
+/// What a `RequestCallback` learns of a request.
+///
+/// C: `mln_request_info`
+pub const RequestInfo = struct {
+    url: []const u8,
+    /// The zoom levels that the runtime downloads.
+    levels: ZoomLevels,
+
+    /// The C value of `self`.
+    pub fn toC(self: RequestInfo) c.mln_request_info {
+        var raw = std.mem.zeroes(c.mln_request_info);
+        raw.url = support.view(self.url);
+        raw.levels = self.levels.toC();
+        return raw;
+    }
+
+    /// The value of `raw`, whose text, lists and handles stay the library's.
+    pub fn fromC(raw: c.mln_request_info) RequestInfo {
+        return .{
+            .url = support.slice(raw.url),
+            .levels = ZoomLevels.fromC(raw.levels),
+        };
+    }
+};
+
 /// Asks about each request before it goes out.
 ///
-/// `url` and `source` are valid only until the callback returns.
+/// `source` is valid only until the callback returns.
 ///
 /// The callback owns `question` and releases it once done.
 ///
 /// C: `mln_request_callback`
 pub const RequestCallback = struct {
     context: ?*anyopaque,
-    ask: *const fn (context: ?*anyopaque, url: []const u8, question: RequestQuestion, source: Runtime) void,
+    ask: *const fn (context: ?*anyopaque, info: RequestInfo, question: RequestQuestion, source: Runtime) void,
     /// Runs once, after the library's last call, or when the function that
     /// takes the callback fails.
     deinit: ?*const fn (context: ?*anyopaque) void = null,
@@ -1137,13 +1162,13 @@ pub const RequestCallback = struct {
     /// `deinit(context)`.
     pub fn init(
         context: anytype,
-        comptime ask: fn (@TypeOf(context), []const u8, RequestQuestion, Runtime) void,
+        comptime ask: fn (@TypeOf(context), RequestInfo, RequestQuestion, Runtime) void,
         comptime deinit: ?fn (@TypeOf(context)) void,
     ) RequestCallback {
         const Context = @TypeOf(context);
         const Erased = struct {
-            fn erasedCall(ptr: ?*anyopaque, url: []const u8, question: RequestQuestion, source: Runtime) void {
-                return ask(support.unerase(Context, ptr), url, question, source);
+            fn erasedCall(ptr: ?*anyopaque, info: RequestInfo, question: RequestQuestion, source: Runtime) void {
+                return ask(support.unerase(Context, ptr), info, question, source);
             }
 
             fn erasedDeinit(ptr: ?*anyopaque) void {
@@ -1157,9 +1182,9 @@ pub const RequestCallback = struct {
         };
     }
 
-    fn trampoline(user_data: ?*anyopaque, url: c.mln_buffer_view, question: c.mln_request_question, source: c.mln_runtime) callconv(.c) void {
+    fn trampoline(user_data: ?*anyopaque, info: c.mln_request_info, question: c.mln_request_question, source: c.mln_runtime) callconv(.c) void {
         const self = support.callback(RequestCallback, user_data);
-        self.ask(self.context, support.slice(url), .{ .handle = question }, .{ .handle = source });
+        self.ask(self.context, RequestInfo.fromC(info), .{ .handle = question }, .{ .handle = source });
     }
 };
 

@@ -281,11 +281,17 @@ pub const RequestQuestion = struct {
     pub fn block(self: RequestQuestion, diagnostic: ?*Diagnostic) Error!void;
     pub fn deinit(self: RequestQuestion) void;
 };
+pub const RequestInfo = struct {
+    url: []const u8,
+    levels: ZoomLevels,
+    pub fn toC(self: RequestInfo) c.mln_request_info;
+    pub fn fromC(raw: c.mln_request_info) RequestInfo;
+};
 pub const RequestCallback = struct {
     context: ?*anyopaque,
-    ask: *const fn (context: ?*anyopaque, url: []const u8, question: RequestQuestion, source: Runtime) void,
+    ask: *const fn (context: ?*anyopaque, info: RequestInfo, question: RequestQuestion, source: Runtime) void,
     deinit: ?*const fn (context: ?*anyopaque) void = null,
-    pub fn init(context: anytype, comptime ask: fn (@TypeOf(context), []const u8, RequestQuestion, Runtime) void, comptime deinit: ?fn (@TypeOf(context)) void) RequestCallback;
+    pub fn init(context: anytype, comptime ask: fn (@TypeOf(context), RequestInfo, RequestQuestion, Runtime) void, comptime deinit: ?fn (@TypeOf(context)) void) RequestCallback;
 };
 pub const RequestQuestioner = struct {
     callback: ?RequestCallback = null,

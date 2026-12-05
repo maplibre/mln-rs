@@ -338,6 +338,14 @@ impl Header<'_> {
                         })
                         .into_iter()
                         .collect();
+                // A struct given by value lends what it points to.
+                let holding = lent_where(params, |index, param| {
+                    param.pass != Pass::Lent && !pointed[index] && c_abi::holds_memory(self.model, &param.ty)
+                });
+                if let Some((names, several)) = holding {
+                    let verb = if several { "point" } else { "points" };
+                    lifetimes.push(format!("What {names} {verb} to stays valid until the callback returns."));
+                }
                 // An object given by value is the host's, until it releases it.
                 for param in params.iter().filter(|param| param.pass == Pass::Owned) {
                     if let Some(release) = release_of(self.model, &param.ty)? {

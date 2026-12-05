@@ -2918,6 +2918,17 @@ impl<'a> Generator<'a> {
                             ))
                         }
                     }
+                    // The C value, in memory that the closure that calls the
+                    // host holds, with what it points to.
+                    TypeKind::Record { .. } | TypeKind::Union { .. } => {
+                        let lent = self.krate("lend", "LentList");
+                        let encode = self.item_encoder(&param.ty, callback)?;
+                        Ok((
+                            ty,
+                            Some(quote!(let #name = #lent::new(vec![#name], #encode);)),
+                            quote!(#name.items().read()),
+                        ))
+                    }
                     _ => Err(format!("`{callback}`: the C emitter doesn't pass a `{id}` to a callback yet")),
                 }
             }

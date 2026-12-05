@@ -10,9 +10,9 @@ use mln_ffi_runtime::api::runtime::{
     self, CacheView, HeaderRules, HeaderSource, HeaderSourcing, HostWork,
     PrefetchOptions, PriorityPicker, PriorityPicking, QueryParameter, Region,
     RegionBatch, Registry, RequestCallback, RequestFilter, RequestHandler, RequestHeader,
-    RequestQuestion, RequestQuestioner, RequestRules, RewriteRule, RewriteRules, Runtime,
-    RuntimeEvent, RuntimeEventCallback, RuntimeEventHandler, RuntimeInfo, RuntimeOptions,
-    UrlRewriter, UrlRewriting, WatchOptions, ZoomLevels,
+    RequestInfo, RequestQuestion, RequestQuestioner, RequestRules, RewriteRule,
+    RewriteRules, Runtime, RuntimeEvent, RuntimeEventCallback, RuntimeEventHandler,
+    RuntimeInfo, RuntimeOptions, UrlRewriter, UrlRewriting, WatchOptions, ZoomLevels,
 };
 
 use crate::abi::{self, Fields};
@@ -28,7 +28,7 @@ use crate::generated::types::{
     mln_diagnostic, mln_header_source_response, mln_header_sourcing, mln_host_work,
     mln_prefetch_option_fields, mln_prefetch_options, mln_priority_picking,
     mln_query_parameter, mln_region, mln_region_batch, mln_region_list, mln_registry,
-    mln_request_handler, mln_request_header, mln_request_question,
+    mln_request_handler, mln_request_header, mln_request_info, mln_request_question,
     mln_request_questioner, mln_rewrite_rule, mln_runtime, mln_runtime_event,
     mln_runtime_event_handler, mln_runtime_event_list, mln_runtime_info,
     mln_runtime_option_fields, mln_runtime_options, mln_status,
@@ -361,7 +361,7 @@ unsafe fn read_url_rewriting(
 struct CRequestCallback {
     callback: unsafe extern "C" fn(
         *mut c_void,
-        mln_buffer_view,
+        mln_request_info,
         mln_request_question,
         mln_runtime,
     ),
@@ -369,10 +369,17 @@ struct CRequestCallback {
 }
 
 impl RequestCallback for CRequestCallback {
-    fn ask(&self, url: &str, question: RequestQuestion, source: &Runtime) {
+    fn ask(&self, info: RequestInfo, question: RequestQuestion, source: &Runtime) {
         let registration = &self.registration;
         let callback = self.callback;
-        let url = LentText::new(url);
+        let checked = (|| -> Result<(), Error> {
+            check_request_info(&info)?;
+            Ok(())
+        })();
+        if !callback::fits(checked) {
+            return;
+        }
+        let info = LentList::new(vec![info], encode_request_info);
         // A call without a handle for the host drops the object.
         let Ok(question) = handles::Given::new(question) else { return };
         let source = handles::lend(source);
@@ -383,7 +390,12 @@ impl RequestCallback for CRequestCallback {
                 // SAFETY: the host's callback, with its user data, and arguments that live until it
                 // returns.
                 unsafe {
-                    callback(user_data.get(), url.view(), question.give(), source.get());
+                    callback(
+                        user_data.get(),
+                        info.items().read(),
+                        question.give(),
+                        source.get(),
+                    );
                 }
             });
     }
@@ -858,6 +870,15 @@ fn encode_zoom_levels(value: ZoomLevels) -> mln_zoom_levels {
     }
 }
 
+/// Encodes a `mln_request_info` for the caller, copying what it points to into `memory`.
+fn encode_request_info(value: RequestInfo, memory: &mut Memory) -> mln_request_info {
+    let RequestInfo { url, levels } = value;
+    mln_request_info {
+        url: memory.text(&url),
+        levels: encode_zoom_levels(levels),
+    }
+}
+
 /// Encodes a `mln_runtime_event` for the caller, copying what it points to into `memory`.
 fn encode_runtime_event(value: RuntimeEvent, memory: &mut Memory) -> mln_runtime_event {
     let RuntimeEvent { region, message, levels } = value;
@@ -881,6 +902,13 @@ fn check_zoom_levels(value: &ZoomLevels) -> Result<(), Error> {
             ),
         );
     }
+    Ok(())
+}
+
+/// Fails when a list of a `mln_request_info` that C holds inline is longer than its capacity, which
+/// the surface keeps it within.
+fn check_request_info(value: &RequestInfo) -> Result<(), Error> {
+    check_zoom_levels(&value.levels)?;
     Ok(())
 }
 
