@@ -22,6 +22,7 @@ enum State<T> {
 
 /// The thread that resolves a completion, where waiting for it would never
 /// end.
+#[derive(Clone)]
 pub(crate) enum Home {
     Anywhere,
     Thread(ThreadId),
@@ -156,6 +157,17 @@ impl<T: Send + 'static> Completion<T> {
         if let Some((callback, result)) = self.on_complete_unless_ready(callback) {
             callback(result);
         }
+    }
+
+    /// A completion of `f`'s value of this one's success, which arrives with
+    /// this one's result, on the thread that resolves it. A failure passes
+    /// through as it is. A completion whose result is discarded maps to one
+    /// whose result is discarded.
+    pub fn map<U: Send + 'static>(self, f: impl FnOnce(T) -> U + Send + 'static) -> Completion<U> {
+        let Some(shared) = &self.shared else { return Completion { shared: None } };
+        let (completion, resolver) = Completion::at(shared.home.clone());
+        self.on_complete(move |result| resolver.resolve(result.map(f)));
+        completion
     }
 
     /// As [`on_complete`](Self::on_complete), except that a result that is
@@ -299,6 +311,20 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         Completion::ready(Ok("done")).on_complete(move |result| tx.send(result).unwrap());
         assert_eq!(Ok("done"), rx.try_recv().unwrap());
+    }
+
+    #[test]
+    fn a_mapped_completion_carries_the_value_or_the_failure() {
+        assert_eq!(Ok(6), Completion::ready(Ok(3)).map(|value| value * 2).wait());
+        let (completion, resolver) = Completion::<u32>::new(None);
+        let mapped = completion.map(|value| value.to_string());
+        assert!(!mapped.is_complete());
+        resolver.resolve(Ok(4));
+        assert_eq!(Ok("4".to_owned()), mapped.wait());
+        let (completion, resolver) = Completion::<u32>::new(None);
+        let mapped = completion.map(|value| value + 1);
+        drop(resolver);
+        assert_eq!(ErrorKind::Cancelled, mapped.wait().unwrap_err().kind);
     }
 
     #[test]
