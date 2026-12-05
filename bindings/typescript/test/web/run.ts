@@ -23,11 +23,7 @@ import { parseArgs } from "node:util";
 /** What the run uses of playwright-core. */
 interface Playwright {
   readonly chromium: {
-    launch(options: {
-      channel: string;
-      args: string[];
-      env: NodeJS.ProcessEnv;
-    }): Promise<Browser>;
+    launch(options: { channel: string; args: string[] }): Promise<Browser>;
   };
 }
 
@@ -120,17 +116,18 @@ const { port } = server.address() as AddressInfo;
 
 const require = createRequire(join(PACKAGE, "../../examples/web/package.json"));
 const { chromium } = require("playwright-core") as Playwright;
-const environment = { ...process.env };
-// A Vulkan driver that a native run named, which ANGLE would load instead of
-// SwiftShader.
-delete environment["VK_DRIVER_FILES"];
+// On Linux, ANGLE runs on the SwiftShader too, rather than on the device
+// that the Vulkan loader finds, which a machine may lack or a native run's
+// VK_DRIVER_FILES may name. Without a device for ANGLE, Chromium's GPU
+// process falls back to one that can't hand a WebGPU canvas's frame to a 2D
+// context, and crashes when a test reads one.
 const graphics =
   process.platform === "darwin"
     ? ["--enable-unsafe-webgpu", "--ignore-gpu-blocklist"]
     : [
         "--enable-unsafe-webgpu",
         "--enable-features=Vulkan",
-        "--use-angle=vulkan",
+        "--use-angle=swiftshader",
         "--use-vulkan=swiftshader",
         "--use-webgpu-adapter=swiftshader",
       ];
@@ -141,7 +138,6 @@ const browser = await chromium.launch({
     "--js-flags=--expose-gc",
     "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
   ],
-  env: environment,
 });
 
 let failures = 0;
