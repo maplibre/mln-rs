@@ -57,8 +57,8 @@ MapLibreRuntime().use { runtime ->
 The binding is one Kotlin Multiplatform library, whose targets are the JVM,
 Android, Kotlin/Native, and in a browser Kotlin/JS and Kotlin/Wasm. The build
 has the Android target in the target-android environment, whose NDK builds its
-JNI library (`ANDROID_NDK_HOME`). Examples of a Kotlin app, such as one with
-Compose, are still to come.
+JNI library (`ANDROID_NDK_HOME`). `examples/compose` is a Compose Multiplatform
+app over the binding, on the desktop and Android.
 
 ## How the library looks in Kotlin
 

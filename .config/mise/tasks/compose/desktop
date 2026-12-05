@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Run the Compose example's desktop app against this checkout's C library"
+#MISE tools={"core:java"="temurin-25.0.5.1+2.0.LTS"}
+#USAGE arg "[args]..." var=#true help="Arguments to Gradle"
+# The app loads the C library of Cargo's dev profile, which this builds first.
+set -euo pipefail
+eval "set -- ${usage_args:-}"
+cargo build -q --locked -p mln-rs-c
+gradle --project-dir examples/compose :desktopApp:run "$@"
