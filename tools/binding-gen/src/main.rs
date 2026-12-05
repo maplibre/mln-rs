@@ -11,7 +11,10 @@
 //! `binding-gen emit go --out <dir>`, `binding-gen emit swift --out <dir>`,
 //! `binding-gen emit dart --out <dir>` and
 //! `binding-gen emit typescript --out <dir>` write the Go, Swift, Dart and
-//! TypeScript bindings' generated sources to `<dir>`. The emitters of files that
+//! TypeScript bindings' generated sources to `<dir>`; and
+//! `binding-gen emit kotlin --out <dir>` writes the Kotlin binding's generated
+//! Kotlin, the header that jextract binds, its cinterop definition and its API
+//! dump to `<dir>`. The emitters of files that
 //! `<dir>` holds alone remove the ones they no longer write. Each reads
 //! api.json, or the model that `--model <path>` names.
 
@@ -21,8 +24,8 @@ use std::process::ExitCode;
 use binding_gen::{API_JSON, Output};
 use mln_ffi_model::schema::Api;
 
-const USAGE: &str = "usage: binding-gen extract | generate | emit python --out <dir> | emit (zig | cpp | dart | dotnet | go | typescript \
-                     | swift) --out <dir> [--model <api.json>]";
+const USAGE: &str = "usage: binding-gen extract | generate | emit python --out <dir> | emit (zig | cpp | dart | dotnet | go \
+                     | kotlin | swift | typescript) --out <dir> [--model <api.json>]";
 
 #[expect(clippy::print_stderr, reason = "a command-line tool reports to stderr")]
 fn main() -> ExitCode {
@@ -75,6 +78,12 @@ fn main() -> ExitCode {
         }
         ["emit", "typescript", "--out", dir, "--model", model] => {
             (emit_typescript(&repo, Path::new(model), Path::new(dir)), PathBuf::from(dir))
+        }
+        ["emit", "kotlin", "--out", dir] => {
+            (emit_kotlin(&repo, &repo.join(API_JSON), Path::new(dir)), PathBuf::from(dir))
+        }
+        ["emit", "kotlin", "--out", dir, "--model", model] => {
+            (emit_kotlin(&repo, Path::new(model), Path::new(dir)), PathBuf::from(dir))
         }
         ["emit", "python", "--out", dir] => {
             let outputs = read_api(&repo.join(API_JSON)).and_then(|api| binding_gen::emit::python::emit(&api));
@@ -197,6 +206,16 @@ fn emit_typescript(repo: &Path, model: &Path, dir: &Path) -> Result<Vec<Output>,
         Err(error @ binding_gen::cppfmt::Error::Failed(_)) => return Err(error.to_string()),
     }
     remove_stale(dir, &outputs, &["ts"])?;
+    Ok(outputs)
+}
+
+/// The Kotlin binding of the model at `model`, with the repository's
+/// handwritten common runtime in its API dump, once the generated files under
+/// `dir` that it no longer writes are gone.
+fn emit_kotlin(repo: &Path, model: &Path, dir: &Path) -> Result<Vec<Output>, String> {
+    let runtime = binding_gen::emit::kotlin::read_runtime(repo)?;
+    let outputs = binding_gen::emit::kotlin::emit(&read_api(model)?, &runtime)?;
+    remove_stale(dir, &outputs, &["kt", "h", "def"])?;
     Ok(outputs)
 }
 

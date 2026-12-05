@@ -88,6 +88,7 @@ fn emit_all(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
     let go_runtime = go_runtime(repo).map_err(|error| extract::Errors(vec![error]))?;
     let dotnet = emit::dotnet::read_runtime(repo).map_err(|error| extract::Errors(vec![error]))?;
     let dart_runtime = read(emit::dart::PUBLIC_RUNTIME)?;
+    let kotlin = emit::kotlin::read_runtime(repo).map_err(|error| extract::Errors(vec![error]))?;
     let mut outputs = vec![Output { path: PathBuf::from(API_JSON), contents: api_json(&api) }];
     let emitted = || -> Result<Vec<Output>, String> {
         let mut outputs: Vec<Output> = emit::c::headers(&api)?
@@ -105,6 +106,7 @@ fn emit_all(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
         outputs.push(emit::dart::api_dump(&api, &dart_runtime)?);
         outputs.extend(emit::typescript::adapter(&api)?);
         outputs.push(emit::typescript::api_dump(&api)?);
+        outputs.push(emit::kotlin::api_dump(&api, &kotlin)?);
         Ok(outputs)
     };
     outputs.extend(emitted().map_err(|error| extract::Errors(vec![error]))?);
