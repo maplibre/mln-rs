@@ -394,6 +394,26 @@ ci:
               - ffi/c/**
               - .config/mise/tasks/dotnet/**
           then: apply
+    wpf:
+      covers: >-
+        Builds the WPF example (examples/wpf) on Windows x64 with the .NET
+        binding and the C library of Cargo's dev profile, with its analyzers'
+        warnings as errors, and checks its format with `dotnet format` (`mise
+        run wpf:build`). Catches changes to the example, the style catalog that
+        it reads, the .NET binding, the C# emitter, the binding model or the C
+        library that break the app's build on Windows.
+      rules:
+        - if:
+            files:
+              - examples/wpf/**
+              - examples/styles.json
+              - bindings/dotnet/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/**
+              - .config/mise/tasks/wpf/**
+          then: apply
     dart:
       covers: >-
         Builds the Dart binding (bindings/dart) from the binding model against

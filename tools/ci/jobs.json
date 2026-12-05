@@ -249,6 +249,7 @@
   { "job": "python", "unit": "python" },
   { "job": "go", "unit": "go" },
   { "job": "dotnet", "unit": "dotnet" },
+  { "job": "wpf", "unit": "wpf" },
   { "job": "dart", "unit": "dart" },
   { "job": "typescript", "unit": "typescript" },
   { "job": "typescript-ohos", "unit": "typescript-ohos" },

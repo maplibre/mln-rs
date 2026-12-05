@@ -693,6 +693,28 @@ jobs:
       - name: Test the .NET binding
         run: mise run dotnet:test
 
+  # The WPF example (`mise run wpf:build`, examples/wpf/README.md), on Windows:
+  # the app with the .NET binding and the C library of Cargo's dev profile,
+  # with its analyzers' warnings as errors, and `dotnet format`'s check of its
+  # code style. CI builds it without running it.
+  wpf:
+    name: wpf
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'wpf') }}
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the WPF example
+        run: mise run wpf:build
+
   # The Dart binding (`mise run dart:test`, bindings/dart/README.md): its
   # libraries generated from the binding model, the C library of Cargo's dev
   # profile, which its build hook bundles, `dart format`, `dart analyze` and its
@@ -1461,6 +1483,7 @@ jobs:
         python,
         go,
         dotnet,
+        wpf,
         dart,
         typescript,
         typescript-ohos,

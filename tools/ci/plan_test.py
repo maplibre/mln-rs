@@ -111,6 +111,7 @@ class PlanTest(unittest.TestCase):
             ["python"],
             ["go"],
             ["dotnet"],
+            ["wpf"],
             ["dart"],
             ["typescript"],
             ["typescript-ohos"],
