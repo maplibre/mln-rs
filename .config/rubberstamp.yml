@@ -454,6 +454,28 @@ ci:
               - tools/web-build.sh
               - .config/mise/tasks/typescript/**
           then: apply
+    kotlin:
+      covers: >-
+        Builds the Kotlin binding (bindings/kotlin) for the JVM from the binding
+        model, with jextract's bindings of the C headers, against the C library
+        of Cargo's dev profile on Linux x64, runs ktlint and its tests (`mise
+        run kotlin:test`): its suspend calls, flows, callbacks, objects, values
+        and exceptions, plugin-source tiles, offscreen rendering and the JVM's
+        exit with the library live, then compiles the emitter's fixture snapshot
+        with the binding's runtime (`mise run kotlin:fixture`). Catches breakage
+        in the Kotlin emitter, the binding's handwritten runtime, its Gradle
+        build, the C library and binding surface changes that Kotlin's
+        projection rejects.
+      rules:
+        - if:
+            files:
+              - bindings/kotlin/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/**
+              - .config/mise/tasks/kotlin/**
+          then: apply
     package:
       covers: >-
         Runs `cargo package --locked` for every publishable crate and builds all

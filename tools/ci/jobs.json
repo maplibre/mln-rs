@@ -252,6 +252,7 @@
   { "job": "typescript", "unit": "typescript" },
   { "job": "typescript-ohos", "unit": "typescript-ohos" },
   { "job": "typescript-web", "unit": "typescript-web" },
+  { "job": "kotlin", "unit": "kotlin" },
   { "job": "web", "unit": "web" },
   { "job": "bench", "unit": "bench" }
 ]

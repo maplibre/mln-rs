@@ -808,6 +808,36 @@ jobs:
       - name: Test
         run: mise run typescript:web-test
 
+  # The Kotlin binding (`mise run kotlin:test`, bindings/kotlin/README.md): its
+  # common API and JVM calls generated from the binding model, jextract's Java
+  # bindings of the C headers, built by Gradle with its warnings as errors,
+  # ktlint's check of its handwritten and generated Kotlin, and its tests on the
+  # JVM against the C library of Cargo's dev profile, which include the JVM's
+  # exit with the library live; then the emitter's fixture snapshot, compiled
+  # with the binding's runtime. Its tests render offscreen with Vulkan, on
+  # lavapipe.
+  kotlin:
+    name: kotlin
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'kotlin') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test the Kotlin binding
+        run: mise run kotlin:test
+
+      - name: Compile the fixture binding
+        run: mise run kotlin:fixture
+
   # The browser build in headless Chromium (`mise run web:check --profile
   # release`, examples/web/README.md): views of the render suite, served offline from
   # its cache database to the page with its tile workers in Web Workers, each
@@ -1156,6 +1186,7 @@ jobs:
         typescript,
         typescript-ohos,
         typescript-web,
+        kotlin,
         web,
         web-preview,
         bench,

@@ -60,6 +60,15 @@ local fileSteps = new Mapping<String, Step> {
     check = "bindings/typescript/node_modules/.bin/oxlint --deny-warnings -c bindings/typescript/.oxlintrc.json {{files}}"
     fix = "bindings/typescript/node_modules/.bin/oxlint --deny-warnings --fix -c bindings/typescript/.oxlintrc.json {{files}}"
   }
+  // The Kotlin binding's handwritten Kotlin and its Gradle scripts
+  // (.editorconfig). `mise run kotlin:test` also checks the Kotlin that
+  // binding-gen generates.
+  ["ktlint"] {
+    glob = List("bindings/kotlin/**/*.kt", "bindings/kotlin/**/*.kts")
+    exclude = List("bindings/kotlin/**/build/**", "bindings/kotlin/**/.gradle/**", "bindings/kotlin/**/.kotlin/**")
+    check = "ktlint --relative {{files}}"
+    fix = "ktlint --format {{files}}"
+  }
 }
 
 // The whole workspace at once: `check` and `fix` only.
