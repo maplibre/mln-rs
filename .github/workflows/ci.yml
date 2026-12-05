@@ -809,13 +809,14 @@ jobs:
         run: mise run typescript:web-test
 
   # The Kotlin binding (`mise run kotlin:test`, bindings/kotlin/README.md): its
-  # common API and JVM calls generated from the binding model, jextract's Java
-  # bindings of the C headers, built by Gradle with its warnings as errors,
-  # ktlint's check of its handwritten and generated Kotlin, and its tests on the
-  # JVM against the C library of Cargo's dev profile, which include the JVM's
+  # common API, JVM calls and Kotlin/Native calls generated from the binding
+  # model, jextract's Java bindings and cinterop's of the C headers, built by
+  # Gradle with its warnings as errors, ktlint's check of its handwritten and
+  # generated Kotlin, and its tests on the JVM and on Kotlin/Native's linuxX64
+  # against the C library of Cargo's dev profile, which include the process's
   # exit with the library live; then the emitter's fixture snapshot, compiled
-  # with the binding's runtime. Its tests render offscreen with Vulkan, on
-  # lavapipe.
+  # with the binding's runtime for both. Its tests render offscreen with Vulkan,
+  # on lavapipe.
   kotlin:
     name: kotlin
     needs: plan
@@ -831,6 +832,14 @@ jobs:
         with:
           lavapipe: "true"
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      # Kotlin/Native's compiler and the Linux toolchain that it links with,
+      # which Gradle downloads for the Kotlin that the build names.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.konan
+          key:
+            konan-${{ hashFiles('bindings/kotlin/gradle/libs.versions.toml') }}
 
       - name: Test the Kotlin binding
         run: mise run kotlin:test

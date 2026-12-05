@@ -456,16 +456,17 @@ ci:
           then: apply
     kotlin:
       covers: >-
-        Builds the Kotlin binding (bindings/kotlin) for the JVM from the binding
-        model, with jextract's bindings of the C headers, against the C library
-        of Cargo's dev profile on Linux x64, runs ktlint and its tests (`mise
+        Builds the Kotlin binding (bindings/kotlin) for the JVM and
+        Kotlin/Native from the binding model, with jextract's and cinterop's
+        bindings of the C headers, against the C library of Cargo's dev profile
+        on Linux x64, runs ktlint and its tests on the JVM and linuxX64 (`mise
         run kotlin:test`): its suspend calls, flows, callbacks, objects, values
-        and exceptions, plugin-source tiles, offscreen rendering and the JVM's
-        exit with the library live, then compiles the emitter's fixture snapshot
-        with the binding's runtime (`mise run kotlin:fixture`). Catches breakage
-        in the Kotlin emitter, the binding's handwritten runtime, its Gradle
-        build, the C library and binding surface changes that Kotlin's
-        projection rejects.
+        and exceptions, plugin-source tiles, offscreen rendering and the
+        process's exit with the library live, then compiles the emitter's
+        fixture snapshot with the binding's runtime for both (`mise run
+        kotlin:fixture`). Catches breakage in the Kotlin emitter, the binding's
+        handwritten runtimes, its Gradle build, the C library and binding
+        surface changes that Kotlin's projection rejects.
       rules:
         - if:
             files:
