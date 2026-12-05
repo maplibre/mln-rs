@@ -52,6 +52,13 @@ primitives, which every generated header uses: `mln_status`, whose values
 `binding_support.h`, the web glue, Android's `mln_android_init`, and the inline
 helpers for C callers, such as `helpers.h`.
 
+A language binding over the C library ports these primitives by hand, in its
+language's own terms: a completion becomes its future or callback, a delivery
+queue its executor, and a wake its event. The Zig binding's
+`bindings/zig/src/support.zig` is the reference port. The binding model names
+the primitives' types where the surface uses them (`Completion`, `Wake`), and
+each binding generator writes the code that converts them through its port.
+
 ## API guidelines
 
 If a rule doesn't fit a case, change the rule in the same PR instead of making
@@ -67,12 +74,13 @@ change increments the epoch.
 
 ### Annotations
 
-The generated headers carry no `MLN_BINDING` annotations: the language bindings
-are generated from the binding model (ffi/runtime/api.json), which says who owns
-each value, how long it lives, whether it can be null, and how each function
-runs.
+The headers of the binding surface and of C's own primitives carry no
+`MLN_BINDING` annotations: the language bindings are generated from the binding
+model (ffi/runtime/api.json), which says who owns each value, how long it lives,
+whether it can be null, and how each function runs, and port the primitives by
+hand from their docs.
 
-The handwritten declarations keep theirs, as the model doesn't describe them:
+The native-only plugin headers keep theirs, as the model doesn't describe them:
 `binding.h` defines the macro, which expands to nothing but under `MLN_BINDGEN`.
 Declarations that expose low-level renderer or plugin internals
 (`plugin_layer.h`, `plugin_projection.h`, and the registration/evaluation API of
@@ -80,7 +88,7 @@ Declarations that expose low-level renderer or plugin internals
 bindings (C, C++, Rust, Zig, Swift) bind them, while managed language bindings
 skip them. Synchronous engine callbacks in these headers also carry
 `synchronous=true` (`MLN_BINDING("native_only=true;synchronous=true")`). A
-handwritten function carries how it runs, as in
+plugin header's function carries how it runs, as in
 `MLN_BINDING("execution=command")`:
 
 | Execution     | Function                                                   |
@@ -325,18 +333,13 @@ mln_status mln_log_set_callback(
 ### Platform-specific APIs
 
 A function that only some platforms can use lists those platforms, and so does a
-tagged union's variant: in the surface, `#[ffi(platforms(..))]`, and in a
-handwritten header, its annotation. A function that integrates with one
-platform's own objects, such as Android's Java VM, goes in that platform's
-header under `include/maplibre_native_c/platform/`. A feature that each platform
-provides in its own way, such as pacing frames to the display, is one function
-for every platform, which returns `MLN_STATUS_UNSUPPORTED` where the platform
-lacks it.
-
-```c
-MLN_BINDING("platforms=android")
-MLN_API mln_status mln_android_init(/* ... */);
-```
+tagged union's variant: in the surface, `#[ffi(platforms(..))]`, which the
+generated headers' docs name. A function that integrates with one platform's own
+objects, such as Android's Java VM, goes in that platform's header under
+`include/maplibre_native_c/platform/`, and the browser's in `web.h`. A feature
+that each platform provides in its own way, such as pacing frames to the
+display, is one function for every platform, which returns
+`MLN_STATUS_UNSUPPORTED` where the platform lacks it.
 
 A union that describes something of many kinds, such as a render target, has one
 variant for each kind, in a struct that holds the kind and the union. Bindings

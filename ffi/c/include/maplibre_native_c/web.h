@@ -49,7 +49,6 @@ typedef uint32_t mln_web_object;
  *
  * Releasing `0` or an unknown handle does nothing.
  */
-MLN_BINDING("platforms=web")
 MLN_API void mln_web_object_release(mln_web_object object) MLN_NOEXCEPT;
 
 /**
@@ -59,7 +58,6 @@ MLN_API void mln_web_object_release(mln_web_object object) MLN_NOEXCEPT;
  * fails. Growing memory detaches existing `ArrayBuffer` views; recreate views
  * after each call.
  */
-MLN_BINDING("platforms=web")
 MLN_API void* mln_web_alloc(size_t size, size_t align) MLN_NOEXCEPT;
 
 /**
@@ -67,7 +65,6 @@ MLN_API void* mln_web_alloc(size_t size, size_t align) MLN_NOEXCEPT;
  *
  * Freeing null does nothing.
  */
-MLN_BINDING("platforms=web")
 MLN_API void mln_web_free(
   void* pointer, size_t size, size_t align
 ) MLN_NOEXCEPT;

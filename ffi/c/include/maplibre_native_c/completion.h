@@ -56,12 +56,10 @@ typedef void (*mln_completion_callback)(
 typedef struct mln_completion {
   uint32_t size;
   mln_completion_callback callback;
-  void* user_data MLN_BINDING("kind=context");
+  void* user_data;
   mln_user_data_release release_user_data;
-  mln_delivery_queue queue MLN_BINDING("kind=delivery_queue");
-} mln_completion MLN_BINDING(
-  "kind=callback_registration;release=release_user_data"
-);
+  mln_delivery_queue queue;
+} mln_completion;
 
 #ifdef __cplusplus
 }

@@ -18,7 +18,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "base.h"           // IWYU pragma: export
+#include "base.h"  // IWYU pragma: export
+#include "binding.h"
 #include "map.h"            // IWYU pragma: export
 #include "registry.h"       // IWYU pragma: export
 #include "render_target.h"  // IWYU pragma: export

@@ -34,8 +34,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "binding.h"
-
 #ifdef _WIN32
 #if defined(MLN_STATIC)
 #define MLN_API
@@ -131,10 +129,7 @@ typedef uint64_t mln_acquired_frame;
 /** A view that keeps an acquired frame's texture and sync objects in place. */
 typedef uint64_t mln_acquired_frame_view;
 /** A queue that holds callback calls until the caller dispatches them. */
-typedef uint64_t mln_delivery_queue MLN_BINDING(
-  "kind=handle;release=mln_delivery_queue_release;"
-  "dispose=mln_delivery_queue_release"
-);
+typedef uint64_t mln_delivery_queue;
 /** A builder that collects style and rendering registrations for a registry. */
 typedef uint64_t mln_registry_builder;
 /**
@@ -157,7 +152,7 @@ typedef uint64_t mln_tile_request;
  */
 typedef struct mln_buffer_view {
   const void* data;
-  size_t size MLN_BINDING("kind=count");
+  size_t size;
 } mln_buffer_view;
 
 /**
