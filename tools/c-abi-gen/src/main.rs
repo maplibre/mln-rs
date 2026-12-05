@@ -2,8 +2,8 @@
 //! C headers in `ffi/c/include` (`mise run generate:c-abi`): the headers
 //! that tools/binding-gen doesn't generate, and the handwritten ends of the
 //! ones it does (`ffi/c/handwritten`). tools/binding-gen declares the types
-//! of the binding model itself, in `ffi/c/src/exports/types.rs`, and their
-//! exports, which this leaves out.
+//! of the binding model itself, in `ffi/c/src/exports/types.rs`, which this
+//! leaves out, and their exports, whose signatures it checks.
 //!
 //! - `types.rs`: the declarations' types and constants, from bindgen, after
 //!   the model's types, which it re-exports. A `#define` constant is left
@@ -14,8 +14,10 @@
 //!   fails: it returns `MLN_STATUS_UNSUPPORTED` and writes a diagnostic when
 //!   the function takes one, returns zero, null or `None` when it returns
 //!   another value, and leaves every out-parameter as it found it.
-//! - `signatures.rs`: a compile-time check that each handwritten function
-//!   that `ffi/c` defines has the header's signature.
+//! - `signatures.rs`: a compile-time check that each function that `ffi/c`
+//!   defines, handwritten or exported from the binding model, has the
+//!   header's signature: the two sides lower a function apart, and C's
+//!   unmangled symbols would link either way.
 //! - `abi.rs`: `crate::abi::Versioned` implementations for every struct
 //!   that begins with `uint32_t size`, and `KNOWN_*` bitmasks for every
 //!   bitmask enum (`T` paired with its plural `Ts` typedef).
@@ -34,8 +36,7 @@
 //!
 //! A function counts as defined when a `#[unsafe(no_mangle)]` function of its
 //! name is in a file under `ffi/c/src` outside `generated/`, at the
-//! module path that the file's path names; one under `exports/` is the
-//! model's.
+//! module path that the file's path names.
 //!
 //! Running it needs libclang, which bindgen loads at run time
 //! (`LIBCLANG_PATH` names its directory when the default search misses it).
@@ -57,9 +58,6 @@ const HEADER_LINE: &str =
 /// tools/binding-gen declares.
 const MODEL_TYPES: &str = "pub(crate) use crate::exports::types::*;\n\n";
 
-/// The module path of the binding model's exports.
-const EXPORTS: &str = "crate::exports";
-
 fn main() -> Result<(), Box<dyn Error>> {
     // `absolute` rather than `canonicalize`, whose verbatim `\\?\` paths on
     // Windows break clang's search for the headers' includes.
@@ -69,19 +67,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     let out_dir = src_dir.join("generated");
 
     let headers = headers(&include_dir)?;
-    let mut defined = defined_functions(&src_dir, &out_dir)?;
-    // The model's items, which tools/binding-gen declares and exports.
-    let mut model = model_types(&src_dir.join("exports/types.rs"))?;
-    let exported: Vec<String> =
-        defined.iter().filter(|(_, module)| module.starts_with(EXPORTS)).map(|(name, _)| name.clone()).collect();
-    for name in &exported {
-        defined.remove(name);
-    }
-    model.extend(exported.into_iter().map(|name| (name, true)));
+    let defined = defined_functions(&src_dir, &out_dir)?;
+    // The model's types, which tools/binding-gen declares. Its functions
+    // stay, so that the headers' prototypes of its exports are checked
+    // against the exports as the handwritten ones are.
+    let model = model_types(&src_dir.join("exports/types.rs"))?;
     let (types, functions) = bind(&include_dir, &headers, &model)?;
 
     if let Some(name) = defined.keys().find(|name| !functions.iter().any(|f| f.ident == name.as_str())) {
-        return Err(format!("ffi/c defines {name}, which no handwritten declaration declares").into());
+        return Err(format!("ffi/c defines {name}, which no header declares").into());
     }
 
     let aliases = aliases(&types);
@@ -121,7 +115,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     write(&crate_dir.join("../plugin-c/src/sys/generated.rs"), "", plugin_items)?;
     fixture(&crate_dir.join("../.."))?;
     println!(
-        "{function_count} handwritten functions from {} headers: {} defined, {stub_count} stubs",
+        "{function_count} functions from {} headers: {} defined, {stub_count} stubs",
         headers.len(),
         function_count - stub_count,
     );

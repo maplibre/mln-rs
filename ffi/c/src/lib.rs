@@ -11,10 +11,11 @@
 //! hold yet (`handwritten/`). `src/generated` comes from those
 //! (`mise run generate:c-abi`): their types, and a stub for each of their
 //! functions that this crate doesn't define, which fails with
-//! `MLN_STATUS_UNSUPPORTED`. To implement one, define it outside `generated/`
-//! and `exports/` as `#[unsafe(no_mangle)] pub unsafe extern "C" fn` with the
-//! header's signature and regenerate; the generated code then checks that
-//! signature. Each handwritten function lives in the module of its header's
+//! `MLN_STATUS_UNSUPPORTED`, and a check that each function this crate
+//! defines, exports included, has its header's signature. To implement one,
+//! define it outside `generated/` and `exports/` as
+//! `#[unsafe(no_mangle)] pub unsafe extern "C" fn` with the header's signature
+//! and regenerate. Each handwritten function lives in the module of its header's
 //! name, which reads the caller's structs, checks their fields and views,
 //! and owns the handles. The modules the headers share hold the C-only rules:
 //! `export!` bodies, `handles`, struct versioning (`abi`), `buffer`s, the
