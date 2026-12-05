@@ -378,8 +378,9 @@ lookup, an unsupported feature, a cancellation or a failure. A binding's error
 of a kind is also its language's error of the category where the language has
 one, which tools/binding-gen keeps in one table for every emitter: Python's
 `ValueError`, `RuntimeError` and `LookupError`, Java's and Kotlin's
-`IllegalArgumentException`, `IllegalStateException`, `NoSuchElementException`,
-`UnsupportedOperationException` and `CancellationException`, and .NET's
+`IllegalArgumentException`, `IllegalStateException`, `NoSuchElementException`
+and `UnsupportedOperationException`, Java's `CancellationException`, which
+Kotlin's coroutines would take for their own cancellation, and .NET's
 `ArgumentException`, `InvalidOperationException`, `KeyNotFoundException`,
 `NotSupportedException` and `OperationCanceledException`. A stream that fails on
 overflow ends with the binding's error of its own for it, such as Python's

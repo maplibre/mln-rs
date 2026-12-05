@@ -142,8 +142,12 @@ pub(crate) fn platform_list(platforms: &[Platform]) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ErrorBases {
     pub(crate) python: Option<&'static str>,
-    /// Java's and Kotlin's, by its package's name.
+    /// Java's, by its package's name.
     pub(crate) jvm: Option<&'static str>,
+    /// Kotlin's, as its common standard library names it: Java's but for a
+    /// cancellation, as a coroutine takes a `CancellationException` that
+    /// reaches it for its own cancellation, which it swallows.
+    pub(crate) kotlin: Option<&'static str>,
     /// .NET's, by its namespace's name.
     pub(crate) dotnet: Option<&'static str>,
 }
@@ -170,7 +174,14 @@ pub(crate) fn error_bases(category: ErrorCategory) -> ErrorBases {
         }
         ErrorCategory::Failure => (None, None, None),
     };
-    ErrorBases { python, jvm, dotnet }
+    let kotlin = match category {
+        ErrorCategory::Argument => Some("IllegalArgumentException"),
+        ErrorCategory::State => Some("IllegalStateException"),
+        ErrorCategory::Lookup => Some("NoSuchElementException"),
+        ErrorCategory::Unsupported => Some("UnsupportedOperationException"),
+        ErrorCategory::Cancelled | ErrorCategory::Failure => None,
+    };
+    ErrorBases { python, jvm, kotlin, dotnet }
 }
 
 #[cfg(test)]
@@ -209,12 +220,15 @@ mod tests {
         let argument = bases("InvalidArgument");
         assert_eq!(argument.python, Some("ValueError"));
         assert_eq!(argument.jvm, Some("java.lang.IllegalArgumentException"));
+        assert_eq!(argument.kotlin, Some("IllegalArgumentException"));
         assert_eq!(argument.dotnet, Some("System.ArgumentException"));
         assert_eq!(bases("AlreadyExists"), argument);
         assert_eq!(bases("Busy"), bases("InvalidState"));
         assert_eq!(bases("NotFound").python, Some("LookupError"));
         assert_eq!(bases("Cancelled").python, None);
+        assert_eq!(bases("Cancelled").jvm, Some("java.util.concurrent.CancellationException"));
+        assert_eq!(bases("Cancelled").kotlin, None);
         assert_eq!(bases("Cancelled").dotnet, Some("System.OperationCanceledException"));
-        assert_eq!(bases("Failed"), ErrorBases { python: None, jvm: None, dotnet: None });
+        assert_eq!(bases("Failed"), ErrorBases { python: None, jvm: None, kotlin: None, dotnet: None });
     }
 }
