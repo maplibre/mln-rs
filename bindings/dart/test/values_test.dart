@@ -191,7 +191,7 @@ void main() {
 
   test('flags hold a bit for each value past their offset', () {
     expect(LogSeverities.info.bits, 1 << 1);
-    expect(LogSeverities.default_, LogSeverities.info | LogSeverities.warning);
+    expect(LogSeverities.defaults, LogSeverities.info | LogSeverities.warning);
     expect(LogSeverities.all.contains(LogSeverities.error), isTrue);
     expect(LogSeverities.all.without(LogSeverities.all).isEmpty, isTrue);
     expect(GpuExportKinds.ioSurface.bits, 1);

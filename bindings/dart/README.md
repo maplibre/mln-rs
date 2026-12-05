@@ -10,7 +10,7 @@ widget, comes later with the examples.
 import 'package:maplibre_native/maplibre_native.dart';
 
 Future<void> main() async {
-  final messages = Logging.messages(platformSeverities: const LogSeverities(0));
+  final messages = Logging.messages(platformSeverities: LogSeverities.none);
   final runtime = Runtime();
   await runtime.runCacheDatabaseOperation(CacheDatabaseOperation.clear);
   await runtime.release();

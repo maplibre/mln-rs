@@ -635,7 +635,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 Some(format!("{}.{}", names::ty(&owner.id), names::member(&value.name)))
             }
             Target::FlagConstant { owner, constant } => {
-                Some(format!("{}.{}", names::ty(&owner.id), names::member(&constant.name)))
+                Some(format!("{}.{}", names::ty(&owner.id), names::flag_set(&constant.name)))
             }
             Target::FlagBit { owner, bit } => Some(format!("{}.{}", names::ty(&owner.id), names::member(&bit.name))),
             Target::Variant { owner, variant } => self.variant_class(owner, variant).ok().map(|class| class.name),

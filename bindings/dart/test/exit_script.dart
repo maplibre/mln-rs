@@ -16,7 +16,7 @@ final Map<String, Future<void> Function(String cache)> exits = {
     }
   },
   'a consumer waiting on a stream': (cache) async {
-    Logging.messages(platformSeverities: const LogSeverities(0)).listen(null);
+    Logging.messages(platformSeverities: LogSeverities.none).listen(null);
     // The waiting consumer holds the isolate alive.
     exit(0);
   },
@@ -30,7 +30,7 @@ final Map<String, Future<void> Function(String cache)> exits = {
   },
   'logs from the library threads as it exits': (cache) async {
     Logging.setAsyncSeverityMask(LogSeverities.all);
-    Logging.messages(platformSeverities: const LogSeverities(0));
+    Logging.messages(platformSeverities: LogSeverities.none);
     for (var index = 0; index < 8; index++) {
       Runtime(cachePath: cache).dispose();
     }
@@ -53,7 +53,7 @@ final Map<String, Future<void> Function(String cache)> exits = {
             logicalSize: LogicalSize(width: 16, height: 16),
           ),
           driver: RenderDriverKind.coreWorker,
-          producerSyncKinds: const GpuSyncKinds(0),
+          producerSyncKinds: GpuSyncKinds.none,
           keepDepth: false,
         )
         .ready;

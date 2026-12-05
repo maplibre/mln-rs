@@ -137,7 +137,7 @@ void main() {
         .attach(
           offscreen,
           driver: RenderDriverKind.coreWorker,
-          producerSyncKinds: const GpuSyncKinds(0),
+          producerSyncKinds: GpuSyncKinds.none,
           keepDepth: false,
         )
         .ready;
@@ -164,7 +164,7 @@ void main() {
         .attach(
           offscreen,
           driver: RenderDriverKind.coreWorker,
-          producerSyncKinds: const GpuSyncKinds(0),
+          producerSyncKinds: GpuSyncKinds.none,
           frameWake: frames,
           keepDepth: false,
         )
@@ -211,7 +211,7 @@ void main() {
                 androidHardwareBufferUsage: 0,
               ),
               driver: RenderDriverKind.coreWorker,
-              producerSyncKinds: const GpuSyncKinds(0),
+              producerSyncKinds: GpuSyncKinds.none,
               frameWake: frames,
               keepDepth: false,
             )
@@ -296,7 +296,7 @@ void main() {
         layer: layer,
       ),
       driver: RenderDriverKind.callerGraphicsThread,
-      producerSyncKinds: const GpuSyncKinds(0),
+      producerSyncKinds: GpuSyncKinds.none,
       frameWake: wakes,
       driverWorkWake: wakes,
       keepDepth: false,

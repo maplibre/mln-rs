@@ -82,9 +82,9 @@ Future<void> openCache(String path) async {
 /// Logs every message on the thread that logs it, so that a stream has it
 /// by the time the call that logs it returns, and leaves no callback behind.
 void synchronousLogs() {
-  setUp(() => Logging.setAsyncSeverityMask(const LogSeverities(0)));
+  setUp(() => Logging.setAsyncSeverityMask(LogSeverities.none));
   tearDown(() {
     Logging.clearCallback();
-    Logging.setAsyncSeverityMask(LogSeverities.default_);
+    Logging.setAsyncSeverityMask(LogSeverities.defaults);
   });
 }

@@ -230,8 +230,12 @@ impl Emitter<'_, '_> {
         let head = format!("extension type const {name}(int bits) implements Object {{");
         let _ = writeln!(source, "{head}");
         let mut dump = vec![head];
-        let own = ["bits", "without", "contains", "isEmpty"];
-        let mut by_name: BTreeMap<&str, u64> = BTreeMap::new();
+        let own = ["bits", "without", "contains", "isEmpty", "none"];
+        source.push_str("  /// No flag.\n");
+        let line = format!("  static const {name} none = {name}(0);");
+        let _ = writeln!(source, "{line}\n");
+        dump.push(line);
+        let mut by_name: BTreeMap<&str, u32> = BTreeMap::new();
         for (bit, (value, doc)) in &by_bit {
             let member = names::member(value);
             if own.contains(&member.as_str()) {
@@ -241,21 +245,25 @@ impl Emitter<'_, '_> {
             let line = format!("  static const {name} {member} = {name}(1 << {bit});");
             let _ = writeln!(source, "{line}\n");
             dump.push(line);
-            by_name.insert(value, 1u64 << bit);
+            by_name.insert(value, *bit);
         }
         for FlagConstant { name: constant, values, doc, .. } in constants {
-            let member = names::member(constant);
+            let member = names::flag_set(constant);
             if by_name.contains_key(constant.as_str()) || own.contains(&member.as_str()) {
                 return Err(format!("`{}.{constant}` names both a bit and a set", def.id));
             }
-            let mut set = 0u64;
+            let mut set = Vec::new();
             for value in values {
-                set |= by_name
+                let bit = by_name
                     .get(value.as_str())
                     .ok_or_else(|| format!("`{}.{constant}` names no bit `{value}`", def.id))?;
+                set.push(format!("1 << {bit}"));
             }
+            // The bits of the set's flags: a const can't read another's
+            // `bits`.
+            let set = if set.is_empty() { "0".to_owned() } else { set.join(" | ") };
             source.push_str(&self.doc(&or_words(doc, "The flags", constant), &Extra::default(), 2));
-            let line = format!("  static const {name} {member} = {name}(0x{set:x});");
+            let line = format!("  static const {name} {member} = {name}({set});");
             let _ = writeln!(source, "{line}\n");
             dump.push(line);
         }

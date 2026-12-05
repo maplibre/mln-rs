@@ -73,7 +73,7 @@ void main() {
   synchronousLogs();
 
   BoundedStream<LogMessage> messages() =>
-      Logging.messages(platformSeverities: const LogSeverities(0));
+      Logging.messages(platformSeverities: LogSeverities.none);
 
   test('calls arrive in order as items', () async {
     final stream = messages();

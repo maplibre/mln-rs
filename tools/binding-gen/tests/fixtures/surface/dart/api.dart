@@ -49,6 +49,9 @@ extension type const LogSeverity._(int raw) implements Object {
 
 /// A set of [LogSeverity] values.
 extension type const LogSeverities(int bits) implements Object {
+  /// No flag.
+  static const LogSeverities none = LogSeverities(0);
+
   /// The flag info.
   static const LogSeverities info = LogSeverities(1 << 1);
 
@@ -59,10 +62,10 @@ extension type const LogSeverities(int bits) implements Object {
   static const LogSeverities error = LogSeverities(1 << 3);
 
   /// The severities that [Logging.messages] logs on a background thread.
-  static const LogSeverities default_ = LogSeverities(0x6);
+  static const LogSeverities defaults = LogSeverities(1 << 1 | 1 << 2);
 
   /// The flags all.
-  static const LogSeverities all = LogSeverities(0xe);
+  static const LogSeverities all = LogSeverities(1 << 1 | 1 << 2 | 1 << 3);
 
   /// The flags that either holds.
   LogSeverities operator |(LogSeverities other) => LogSeverities(bits | other.bits);
@@ -1108,6 +1111,9 @@ final class LatLng implements Surface {
 
 /// The overlays that show how the map draws, each a bit of its own.
 extension type const DebugOverlays(int bits) implements Object {
+  /// No flag.
+  static const DebugOverlays none = DebugOverlays(0);
+
   /// The borders of each tile.
   static const DebugOverlays tileBorders = DebugOverlays(1 << 0);
 
@@ -1116,7 +1122,7 @@ extension type const DebugOverlays(int bits) implements Object {
   static const DebugOverlays collision = DebugOverlays(1 << 40);
 
   /// Every overlay.
-  static const DebugOverlays all = DebugOverlays(0x10000000001);
+  static const DebugOverlays all = DebugOverlays(1 << 0 | 1 << 40);
 
   /// The flags that either holds.
   DebugOverlays operator |(DebugOverlays other) => DebugOverlays(bits | other.bits);

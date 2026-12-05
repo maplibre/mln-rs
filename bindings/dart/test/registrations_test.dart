@@ -43,7 +43,7 @@ void main() {
             logicalSize: LogicalSize(width: 64, height: 32),
           ),
           driver: RenderDriverKind.coreWorker,
-          producerSyncKinds: const GpuSyncKinds(0),
+          producerSyncKinds: GpuSyncKinds.none,
           keepDepth: false,
         )
         .ready;
@@ -116,7 +116,7 @@ void main() {
         kind: PointerKind.mouse,
         position: position,
         dragAction: GestureDragAction.pan,
-        flags: const GesturePointerFlags(0),
+        flags: GesturePointerFlags.none,
       ),
       0,
     );

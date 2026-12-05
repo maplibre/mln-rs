@@ -121,6 +121,12 @@ pub(crate) fn member(name: &str) -> String {
     camel
 }
 
+/// A flags type's named set: a [`member`], but `default`, a keyword, is
+/// `defaults`, as a set of flags is plural.
+pub(crate) fn flag_set(name: &str) -> String {
+    if name == "default" { "defaults".to_owned() } else { member(name) }
+}
+
 fn capitalized(word: &str) -> String {
     let mut chars = word.chars();
     let mut out = String::with_capacity(word.len());
@@ -144,6 +150,8 @@ mod tests {
             (ty("future"), "MapLibreFuture"),
             (member("run_cache_database_operation"), "runCacheDatabaseOperation"),
             (member("default"), "default_"),
+            (flag_set("default"), "defaults"),
+            (flag_set("all"), "all"),
             (member("hash_code"), "hashCode_"),
             (member("info"), "info"),
             (member("set"), "set"),

@@ -102,11 +102,12 @@ extension type const LogSeverity._(int raw) implements Object {
   String get name;
 }
 extension type const LogSeverities(int bits) implements Object {
+  static const LogSeverities none = LogSeverities(0);
   static const LogSeverities info = LogSeverities(1 << 1);
   static const LogSeverities warning = LogSeverities(1 << 2);
   static const LogSeverities error = LogSeverities(1 << 3);
-  static const LogSeverities default_ = LogSeverities(0x6);
-  static const LogSeverities all = LogSeverities(0xe);
+  static const LogSeverities defaults = LogSeverities(1 << 1 | 1 << 2);
+  static const LogSeverities all = LogSeverities(1 << 1 | 1 << 2 | 1 << 3);
   LogSeverities operator |(LogSeverities other);
   LogSeverities operator &(LogSeverities other);
   LogSeverities without(LogSeverities other);
@@ -253,9 +254,10 @@ final class LatLng implements Surface {
   final double longitude;
 }
 extension type const DebugOverlays(int bits) implements Object {
+  static const DebugOverlays none = DebugOverlays(0);
   static const DebugOverlays tileBorders = DebugOverlays(1 << 0);
   static const DebugOverlays collision = DebugOverlays(1 << 40);
-  static const DebugOverlays all = DebugOverlays(0x10000000001);
+  static const DebugOverlays all = DebugOverlays(1 << 0 | 1 << 40);
   DebugOverlays operator |(DebugOverlays other);
   DebugOverlays operator &(DebugOverlays other);
   DebugOverlays without(DebugOverlays other);

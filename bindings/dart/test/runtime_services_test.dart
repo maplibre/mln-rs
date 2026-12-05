@@ -16,7 +16,7 @@ const String emptyStyle = '{"version":8,"sources":{},"layers":[]}';
 
 const List<ResourceRoute> testUrls = [
   ResourceRoute(
-    kinds: ResourceKinds(0),
+    kinds: ResourceKinds.none,
     flags: UrlMatchFlags.glob,
     url: 'test://**',
   ),
