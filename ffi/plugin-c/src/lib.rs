@@ -11,6 +11,7 @@
 #![expect(unsafe_code, reason = "FFI wrappers over the MapLibre Native C Plugin ABI")]
 
 mod convert;
+pub mod entry_points;
 pub mod expression;
 mod extension;
 mod layer;

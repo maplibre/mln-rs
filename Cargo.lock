@@ -3086,6 +3086,7 @@ dependencies = [
  "mln-rs-location-puck",
  "mln-rs-ngon",
  "mln-rs-plugin",
+ "mln-rs-plugin-c",
  "mln-rs-projections",
  "mln-rs-render-test",
  "mln-rs-style",
