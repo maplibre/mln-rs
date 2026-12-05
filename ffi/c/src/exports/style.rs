@@ -856,7 +856,7 @@ pub(crate) unsafe extern "C" fn mln_map_remove_style_source(
 /// Reads a source of the map's style, or none when the style has no source named `source_id`.
 ///
 /// A tile source with a URL has no attribution until its TileJSON loads, which raises a
-/// `MapSourceChanged` event.
+/// `MLN_RUNTIME_EVENT_TYPE_MAP_SOURCE_CHANGED` event.
 ///
 /// # Safety
 ///
@@ -957,8 +957,8 @@ pub(crate) unsafe extern "C" fn mln_map_list_style_sources(
 
 /// Adds a GeoJSON source with no data.
 ///
-/// Give it data with `set_geo_json_source_data` or `set_geo_json_source_url`. Its options stay
-/// fixed for as long as the style holds it.
+/// Give it data with `mln_map_set_geo_json_source_data()` or `mln_map_set_geo_json_source_url()`.
+/// Its options stay fixed for as long as the style holds it.
 ///
 /// `attribution` is the source's
 /// [attribution](https://maplibre.org/maplibre-style-spec/sources/#attribution), or none.

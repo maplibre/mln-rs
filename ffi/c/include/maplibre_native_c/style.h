@@ -268,7 +268,8 @@ typedef enum mln_style_image_option_field : uint32_t {
   MLN_STYLE_IMAGE_OPTION_SDF = 1U << 1,
   /**
    * Keeps the image after no layer uses it. Without it, the map can remove an
-   * image that it asked for with a `MapStyleImageMissing` event.
+   * image that it asked for with a
+   * MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_IMAGE_MISSING event.
    */
   MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED = 1U << 7,
 } mln_style_image_option_field;
@@ -301,7 +302,8 @@ typedef struct mln_style_image_options {
   bool sdf;
   /**
    * Keeps the image after no layer uses it. Without it, the map can remove an
-   * image that it asked for with a `MapStyleImageMissing` event.
+   * image that it asked for with a
+   * MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_IMAGE_MISSING event.
    */
   bool keep_unused;
 } mln_style_image_options;
@@ -478,7 +480,7 @@ MLN_API mln_status mln_map_remove_style_source(
  * `source_id`.
  *
  * A tile source with a URL has no attribution until its TileJSON loads, which
- * raises a `MapSourceChanged` event.
+ * raises a MLN_RUNTIME_EVENT_TYPE_MAP_SOURCE_CHANGED event.
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
@@ -540,8 +542,9 @@ MLN_API mln_status mln_map_list_style_sources(
 /**
  * Adds a GeoJSON source with no data.
  *
- * Give it data with `set_geo_json_source_data` or `set_geo_json_source_url`.
- * Its options stay fixed for as long as the style holds it.
+ * Give it data with mln_map_set_geo_json_source_data() or
+ * mln_map_set_geo_json_source_url(). Its options stay fixed for as long as the
+ * style holds it.
  *
  * `attribution` is the source's
  * [attribution](https://maplibre.org/maplibre-style-spec/sources/#attribution),

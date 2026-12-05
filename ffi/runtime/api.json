@@ -253,7 +253,7 @@
       },
       "doc": {
         "summary": "How a camera change ended.",
-        "body": "A change that ends in more than one way reports\n[[camera_transition_outcome.cancelled|`Cancelled`]] if any of it was cancelled, and otherwise\n[[camera_transition_outcome.replaced|`Replaced`]] if any of it was replaced."
+        "body": "A change that ends in more than one way reports\n[[camera_transition_outcome.cancelled]] if any of it was cancelled, and otherwise\n[[camera_transition_outcome.replaced]] if any of it was replaced."
       },
       "kind": "enum",
       "repr": "u32",
@@ -907,7 +907,7 @@
             "bit": "MLN_MAP_TILE_OPTION_LOD_MODE"
           },
           "doc": {
-            "summary": "[[tile_lod_mode.distance|`TileLodMode::Distance`]] ignores the [[map_tile_options.lod_min_radius|minimum radius]]."
+            "summary": "[[tile_lod_mode.distance]] ignores the [[map_tile_options.lod_min_radius|minimum radius]]."
           }
         }
       ]
@@ -3177,7 +3177,7 @@
       },
       "doc": {
         "summary": "Options for [[gpu_device.create]].",
-        "body": "Name the GPU by at most one of [[gpu_device_options.adapter_index|`adapter_index`]],\n[[gpu_device_options.adapter_uuid|`adapter_uuid`]], and\n[[gpu_device_options.adapter_luid|`adapter_luid`]]. Without one, the device prefers a\ndiscrete GPU. An OpenGL device takes none of them: it renders on the GPU\nthat the platform picks."
+        "body": "Name the GPU by at most one of [[gpu_device_options.adapter_index]],\n[[gpu_device_options.adapter_uuid]], and\n[[gpu_device_options.adapter_luid]]. Without one, the device prefers a\ndiscrete GPU. An OpenGL device takes none of them: it renders on the GPU\nthat the platform picks."
       },
       "kind": "options",
       "sized": true,
@@ -3814,7 +3814,7 @@
       },
       "doc": {
         "summary": "An offline region that covers a GeoJSON geometry.",
-        "body": "The fields other than [[offline_geometry_region_definition.geometry|`geometry`]] mean the same as those\nof [[offline_tile_pyramid_region_definition]]."
+        "body": "The fields other than [[offline_geometry_region_definition.geometry]] mean the same as those\nof [[offline_tile_pyramid_region_definition]]."
       },
       "kind": "record",
       "sized": false,
@@ -5319,7 +5319,7 @@
         "receiver": "settings"
       },
       "doc": {
-        "summary": "All the settings for how a map picks the tiles to load, as [[map_tile_options|`MapTileOptions`]] sets them."
+        "summary": "All the settings for how a map picks the tiles to load, as [[map_tile_options]] sets them."
       },
       "kind": "record",
       "sized": false,
@@ -5386,7 +5386,7 @@
         "receiver": "bounds"
       },
       "doc": {
-        "summary": "All the limits on a map's camera, as [[bound_options|`BoundOptions`]] sets them."
+        "summary": "All the limits on a map's camera, as [[bound_options]] sets them."
       },
       "kind": "record",
       "sized": false,
@@ -5450,7 +5450,7 @@
         "receiver": "camera"
       },
       "doc": {
-        "summary": "A map camera's whole position and orientation in three dimensions, as [[free_camera_options|`FreeCameraOptions`]] sets them."
+        "summary": "A map camera's whole position and orientation in three dimensions, as [[free_camera_options]] sets them."
       },
       "kind": "record",
       "sized": false,
@@ -6922,7 +6922,7 @@
           "name": "force",
           "bit": 0,
           "doc": {
-            "summary": "Draws a frame even when nothing changed since the last one. It can't be combined with [[FrameDemandFlags::WAIT_FOR_UPDATE]]."
+            "summary": "Draws a frame even when nothing changed since the last one. It can't be combined with [[frame_demand_flags.wait_for_update]]."
           }
         },
         {
@@ -10010,7 +10010,7 @@
       },
       "doc": {
         "summary": "The ID of a tile.",
-        "body": "[[tile_id.canonical_x|`canonical_x`]] and\n[[tile_id.canonical_y|`canonical_y`]] place the tile in the source's grid at\nzoom [[tile_id.canonical_z|`canonical_z`]].\n[[tile_id.overscaled_z|`overscaled_z`]] is the zoom that the map draws the\ntile at, and is greater when the source has no tiles that deep.\n[[tile_id.wrap|`wrap`]] says which copy of the world holds the tile: zero for\nthe main one, negative to the west, and positive to the east."
+        "body": "[[tile_id.canonical_x]] and\n[[tile_id.canonical_y]] place the tile in the source's grid at\nzoom [[tile_id.canonical_z]].\n[[tile_id.overscaled_z]] is the zoom that the map draws the\ntile at, and is greater when the source has no tiles that deep.\n[[tile_id.wrap]] says which copy of the world holds the tile: zero for\nthe main one, negative to the west, and positive to the east."
       },
       "kind": "record",
       "sized": false,
@@ -10092,7 +10092,7 @@
       },
       "doc": {
         "summary": "The details of a glyph event.",
-        "body": "The event covers the glyphs from [[runtime_event_glyphs.first|`first`]] to\n[[runtime_event_glyphs.last|`last`]], both included."
+        "body": "The event covers the glyphs from [[runtime_event_glyphs.first]] to\n[[runtime_event_glyphs.last]], both included."
       },
       "kind": "record",
       "sized": false,
@@ -10139,7 +10139,7 @@
       },
       "doc": {
         "summary": "The details of a sprite event.",
-        "body": "[[runtime_event_sprite.id|`id`]] and [[runtime_event_sprite.url|`url`]] are both empty when the style has\nno sprite."
+        "body": "[[runtime_event_sprite.id]] and [[runtime_event_sprite.url]] are both empty when the style has\nno sprite."
       },
       "kind": "record",
       "sized": false,
@@ -10928,7 +10928,7 @@
         "receiver": "range"
       },
       "doc": {
-        "summary": "The bytes from [[resource_range.start|`start`]] to [[resource_range.end|`end`]] of a resource, both included."
+        "summary": "The bytes from [[resource_range.start]] to [[resource_range.end]] of a resource, both included."
       },
       "kind": "record",
       "sized": false,
@@ -11197,7 +11197,7 @@
       },
       "doc": {
         "summary": "A network request that a resource provider serves.",
-        "body": "Answer it once, with [[resource_request.complete|`complete`]] or\n[[resource_request.pass_through|`pass_through`]], now or later. Dropping it without\nan answer fails the request with [[resource_error_reason.other]].",
+        "body": "Answer it once, with [[resource_request.complete]] or\n[[resource_request.pass_through]], now or later. Dropping it without\nan answer fails the request with [[resource_error_reason.other]].",
         "sections": {
           "threads": "Any thread may answer it."
         }
@@ -11354,7 +11354,7 @@
       },
       "doc": {
         "summary": "A query parameter that a [[resource_transform_rule]] adds to a URL.",
-        "body": "Give [[url_query_parameter.name|`name`]] and [[url_query_parameter.value|`value`]] unencoded. The\nlibrary percent-encodes every byte of them except the letters, digits,\n`-`, `.`, `_`, and `~`, and adds them as `name=value`."
+        "body": "Give [[url_query_parameter.name]] and [[url_query_parameter.value]] unencoded. The\nlibrary percent-encodes every byte of them except the letters, digits,\n`-`, `.`, `_`, and `~`, and adds them as `name=value`."
       },
       "kind": "record",
       "sized": false,
@@ -11508,7 +11508,7 @@
       },
       "doc": {
         "summary": "An HTTP header.",
-        "body": "`Accept` and `User-Agent` replace the defaults the library sends for the\nrequest. [[http_header.name|`name`]] can't be a header that the library or the\nplatform manages: `Accept-Encoding`, `Connection`, `Content-Length`,\n`Host`, `If-Modified-Since`, `If-None-Match`, `Keep-Alive`,\n`Proxy-Authorization`, `Proxy-Connection`, `Range`, `TE`, `Trailer`,\n`Transfer-Encoding`, or `Upgrade`. Header names ignore letter case, and a\nlater header of a name replaces an earlier one. The library drops a header with\na name it manages, a name that isn't an HTTP field name, or a value with\ncontrol characters other than tabs."
+        "body": "`Accept` and `User-Agent` replace the defaults the library sends for the\nrequest. [[http_header.name]] can't be a header that the library or the\nplatform manages: `Accept-Encoding`, `Connection`, `Content-Length`,\n`Host`, `If-Modified-Since`, `If-None-Match`, `Keep-Alive`,\n`Proxy-Authorization`, `Proxy-Connection`, `Range`, `TE`, `Trailer`,\n`Transfer-Encoding`, or `Upgrade`. Header names ignore letter case, and a\nlater header of a name replaces an earlier one. The library drops a header with\na name it manages, a name that isn't an HTTP field name, or a value with\ncontrol characters other than tabs."
       },
       "kind": "record",
       "sized": false,
@@ -11662,7 +11662,7 @@
       },
       "doc": {
         "summary": "The kind of an event.",
-        "body": "Only maps in [[map_mode.continuous|`MapMode::Continuous`]]\nraise [[runtime_event_type.map_loading_finished|`MapLoadingFinished`]],\n[[runtime_event_type.map_idle|`MapIdle`]], and the render frame and render map events.\nOffline region events come only for the regions and types that the\nruntime observes."
+        "body": "Only maps in [[map_mode.continuous]]\nraise [[runtime_event_type.map_loading_finished]],\n[[runtime_event_type.map_idle]], and the render frame and render map events.\nOffline region events come only for the regions and types that the\nruntime observes."
       },
       "kind": "enum",
       "repr": "u32",
@@ -11724,7 +11724,7 @@
           "value": 9,
           "c": "MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_ERROR",
           "doc": {
-            "summary": "Rendering a frame failed on the GPU, as when the device runs out of memory or the driver rejects a shader. The frame shows what did render. A map in [[map_mode.continuous|`MapMode::Continuous`]] raises it once for a run of failed frames, and renders again shortly in case the failure passes."
+            "summary": "Rendering a frame failed on the GPU, as when the device runs out of memory or the driver rejects a shader. The frame shows what did render. A map in [[map_mode.continuous]] raises it once for a run of failed frames, and renders again shortly in case the failure passes."
           }
         },
         {
@@ -13025,7 +13025,7 @@
             "bit": "MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED"
           },
           "doc": {
-            "summary": "Keeps the image after no layer uses it. Without it, the map can remove an image that it asked for with a [[runtime_event_type.map_style_image_missing|`MapStyleImageMissing`]] event."
+            "summary": "Keeps the image after no layer uses it. Without it, the map can remove an image that it asked for with a [[runtime_event_type.map_style_image_missing]] event."
           }
         }
       ]
@@ -13853,7 +13853,7 @@
       ],
       "doc": {
         "summary": "Moves the camera relative to where it is, and completes once the change ends.",
-        "body": "The delta can pan the map's content by an offset on the screen, scale\nthe zoom, and add to the bearing and pitch. An anchor keeps one screen\npoint in place while the scale, bearing, or pitch changes.\n\nA delta that replaces an animated one starts from where that animation\nleft the camera, so the rest of the replaced change never happens. To\nreach an exact camera, use [[map.update_camera|`update_camera`]]."
+        "body": "The delta can pan the map's content by an offset on the screen, scale\nthe zoom, and add to the bearing and pitch. An anchor keeps one screen\npoint in place while the scale, bearing, or pitch changes.\n\nA delta that replaces an animated one starts from where that animation\nleft the camera, so the rest of the replaced change never happens. To\nreach an exact camera, use [[map.update_camera]]."
       }
     },
     {
@@ -14043,7 +14043,7 @@
         }
       ],
       "doc": {
-        "summary": "Computes a camera that fits `coordinates` in the map's view, as [[map.camera_for_lat_lng_bounds|`camera_for_lat_lng_bounds`]] does."
+        "summary": "Computes a camera that fits `coordinates` in the map's view, as [[map.camera_for_lat_lng_bounds]] does."
       }
     },
     {
@@ -14090,7 +14090,7 @@
         }
       ],
       "doc": {
-        "summary": "Computes a camera that fits a GeoJSON geometry in the map's view, as [[map.camera_for_lat_lng_bounds|`camera_for_lat_lng_bounds`]] does.",
+        "summary": "Computes a camera that fits a GeoJSON geometry in the map's view, as [[map.camera_for_lat_lng_bounds]] does.",
         "body": "The geometry is a GeoJSON geometry object with at least one\ncoordinate, not a feature."
       }
     },
@@ -14153,7 +14153,7 @@
       ],
       "doc": {
         "summary": "Moves the camera to fit `bounds` in the map's view, at once or with an animation, and completes once the change ends.",
-        "body": "The camera is the one that\n[[map.camera_for_lat_lng_bounds|`camera_for_lat_lng_bounds`]]\ncomputes after the commands sent before this one apply. Animations of\nthe padding, bearing, and pitch that the fit leaves out keep running,\nunless the change's center stops them, as\n[[camera_transition_outcome.replaced]] describes."
+        "body": "The camera is the one that\n[[map.camera_for_lat_lng_bounds]]\ncomputes after the commands sent before this one apply. Animations of\nthe padding, bearing, and pitch that the fit leaves out keep running,\nunless the change's center stops them, as\n[[camera_transition_outcome.replaced]] describes."
       }
     },
     {
@@ -14478,7 +14478,7 @@
       ],
       "doc": {
         "summary": "Computes the camera that shows exactly one tile on a square map.",
-        "body": "Jump a map in [[map_mode.tile|`MapMode::Tile`]] to the\ncamera to render the tile, where `logical_size` is the map's size. The\ncamera centers the tile, zooms until the tile fills the map, and looks\nstraight down with north up and no padding. The map keeps its camera\nwithin its zoom limits, so for a deep tile, raise the maximum zoom past\nthe camera's with [[map.set_bounds]]."
+        "body": "Jump a map in [[map_mode.tile]] to the\ncamera to render the tile, where `logical_size` is the map's size. The\ncamera centers the tile, zooms until the tile fills the map, and looks\nstraight down with north up and no padding. The map keeps its camera\nwithin its zoom limits, so for a deep tile, raise the maximum zoom past\nthe camera's with [[map.set_bounds]]."
       }
     },
     {
@@ -14709,7 +14709,7 @@
       ],
       "doc": {
         "summary": "Wraps your Vulkan device and queue, so that sessions render on them.",
-        "body": "Sessions on the device render into your images, present to your\nsurfaces, and submit to your queue, under your queue lock when you\ngive one. Sessions of several devices that wrap one queue never submit\nto it at once.\n\nThe device must have the extensions that its sessions use enabled:\n`VK_KHR_swapchain` for windows and Vulkan surfaces,\n`VK_KHR_external_semaphore_fd` for\n[[gpu_sync_kind.sync_fd]],\n`VK_KHR_external_memory_fd` for [[gpu_export_kind.opaque_fd]], and that\nwith `VK_EXT_external_memory_dma_buf` and\n`VK_EXT_image_drm_format_modifier` for [[gpu_export_kind.dma_buf]]. List\nthe ones you enabled in\n[[vulkan_device_options.enabled_extensions|`enabled_extensions`]]. When\nthe GPU supports timeline semaphores, also enable the\n`timelineSemaphore` feature, of Vulkan 1.2 or\n`VK_KHR_timeline_semaphore`: the device offers\n[[gpu_sync_kind.vulkan_timeline_semaphore]]\nwherever the GPU supports it.\n\nKeep the objects that the descriptor names alive until every session on\nthe device detaches or is released, or is abandoned, and the device\nis released."
+        "body": "Sessions on the device render into your images, present to your\nsurfaces, and submit to your queue, under your queue lock when you\ngive one. Sessions of several devices that wrap one queue never submit\nto it at once.\n\nThe device must have the extensions that its sessions use enabled:\n`VK_KHR_swapchain` for windows and Vulkan surfaces,\n`VK_KHR_external_semaphore_fd` for\n[[gpu_sync_kind.sync_fd]],\n`VK_KHR_external_memory_fd` for [[gpu_export_kind.opaque_fd]], and that\nwith `VK_EXT_external_memory_dma_buf` and\n`VK_EXT_image_drm_format_modifier` for [[gpu_export_kind.dma_buf]]. List\nthe ones you enabled in\n[[vulkan_device_options.enabled_extensions]]. When\nthe GPU supports timeline semaphores, also enable the\n`timelineSemaphore` feature, of Vulkan 1.2 or\n`VK_KHR_timeline_semaphore`: the device offers\n[[gpu_sync_kind.vulkan_timeline_semaphore]]\nwherever the GPU supports it.\n\nKeep the objects that the descriptor names alive until every session on\nthe device detaches or is released, or is abandoned, and the device\nis released."
       }
     },
     {
@@ -14884,7 +14884,7 @@
       "c_result": "capabilities",
       "doc": {
         "summary": "Reads what the device can do.",
-        "body": "Check [[gpu_device_capabilities.export_kinds|`export_kinds`]] before you\nattach an exported ring, to choose between the ring and a way of your\nown to show the map."
+        "body": "Check [[gpu_device_capabilities.export_kinds]] before you\nattach an exported ring, to choose between the ring and a way of your\nown to show the map."
       }
     },
     {
@@ -15571,7 +15571,7 @@
       "fallible": true,
       "doc": {
         "summary": "Releases a map in any state, and finishes in the background.",
-        "body": "Use it from destructors and finalizers, and [[map.release|`release`]]\nelsewhere. A map that was released or disposed already is left as it\nis."
+        "body": "Use it from destructors and finalizers, and [[map.release]]\nelsewhere. A map that was released or disposed already is left as it\nis."
       }
     },
     {
@@ -15597,7 +15597,7 @@
       ],
       "doc": {
         "summary": "Copies the map's state.",
-        "body": "The copy doesn't wait for pending commands. To read the camera after\nthey apply, use [[map.get_camera|`get_camera`]]."
+        "body": "The copy doesn't wait for pending commands. To read the camera after\nthey apply, use [[map.get_camera]]."
       }
     },
     {
@@ -15693,7 +15693,7 @@
         }
       ],
       "doc": {
-        "summary": "Holds back the map's changes from rendering until [[map.end_command_group|`end_command_group`]], so they show in the same frame.",
+        "summary": "Holds back the map's changes from rendering until [[map.end_command_group]], so they show in the same frame.",
         "body": "Groups nest, and the changes render when the outermost group ends."
       }
     },
@@ -15720,7 +15720,7 @@
         }
       ],
       "doc": {
-        "summary": "Ends the group that [[map.begin_command_group|`begin_command_group`]] began."
+        "summary": "Ends the group that [[map.begin_command_group]] began."
       }
     },
     {
@@ -15762,7 +15762,7 @@
       ],
       "doc": {
         "summary": "Merges `state` into the state of a feature.",
-        "body": "The state is a JSON object. Its keys replace the same keys in the\nfeature's state, and the other keys stay.\n\nThe map keeps the state until it is removed, its source leaves the\nstyle, or a style loads. Removing a source from the style removes the\nstate of its features, and a style that loads removes the state of\nevery source, so a later source with the same ID starts with no state.\nTo set state for a new style's sources, wait until\n[[map.set_style_url|`set_style_url`]] or\n[[map.set_style_json|`set_style_json`]] completes. The style load\nremoves state set before then."
+        "body": "The state is a JSON object. Its keys replace the same keys in the\nfeature's state, and the other keys stay.\n\nThe map keeps the state until it is removed, its source leaves the\nstyle, or a style loads. Removing a source from the style removes the\nstate of its features, and a style that loads removes the state of\nevery source, so a later source with the same ID starts with no state.\nTo set state for a new style's sources, wait until\n[[map.set_style_url]] or\n[[map.set_style_json]] completes. The style load\nremoves state set before then."
       }
     },
     {
@@ -15798,7 +15798,7 @@
       ],
       "doc": {
         "summary": "Reads the state of a feature, as a JSON object.",
-        "body": "The object is empty when the feature has no state, including after its\nsource leaves the style or a style loads, as\n[[map.set_feature_state|`set_feature_state`]] describes."
+        "body": "The object is empty when the feature has no state, including after its\nsource leaves the style or a style loads, as\n[[map.set_feature_state]] describes."
       }
     },
     {
@@ -15959,7 +15959,7 @@
       ],
       "doc": {
         "summary": "Loads the map's style from `json`.",
-        "body": "The command completes once the style has parsed, and the map's style\nis then loaded, as [[map.set_style_url|`set_style_url`]] describes.\nThe style's sources, sprites, and glyphs load in the background."
+        "body": "The command completes once the style has parsed, and the map's style\nis then loaded, as [[map.set_style_url]] describes.\nThe style's sources, sprites, and glyphs load in the background."
       }
     },
     {
@@ -16008,7 +16008,7 @@
         }
       ],
       "doc": {
-        "summary": "Reads the URL of the map's style, which is empty when the style came from [[map.set_style_json|`set_style_json`]]."
+        "summary": "Reads the URL of the map's style, which is empty when the style came from [[map.set_style_json]]."
       }
     },
     {
@@ -16565,7 +16565,7 @@
         }
       ],
       "doc": {
-        "summary": "Finds the screen points of several coordinates, as [[map_projection.pixel_for_lat_lng|`pixel_for_lat_lng`]] does."
+        "summary": "Finds the screen points of several coordinates, as [[map_projection.pixel_for_lat_lng]] does."
       }
     },
     {
@@ -16604,7 +16604,7 @@
         }
       ],
       "doc": {
-        "summary": "Finds the coordinates at several screen points, as [[map_projection.lat_lng_for_pixel|`lat_lng_for_pixel`]] does."
+        "summary": "Finds the coordinates at several screen points, as [[map_projection.lat_lng_for_pixel]] does."
       }
     },
     {
@@ -17198,7 +17198,7 @@
       "fallible": true,
       "doc": {
         "summary": "Releases the session in any state, and finishes in the background.",
-        "body": "Use it from destructors and finalizers, and [[render_session.release|`release`]]\nelsewhere. It ends the session as a release does, except that it\nabandons a session whose frames you hold, which ends those frames. Keep\nservicing a session that your graphics thread drives until its driver\nwork no longer accepts it. A session that was released\nor disposed already is left as it is."
+        "body": "Use it from destructors and finalizers, and [[render_session.release]]\nelsewhere. It ends the session as a release does, except that it\nabandons a session whose frames you hold, which ends those frames. Keep\nservicing a session that your graphics thread drives until its driver\nwork no longer accepts it. A session that was released\nor disposed already is left as it is."
       }
     },
     {
@@ -17389,7 +17389,7 @@
       ],
       "doc": {
         "summary": "Paces the session's frames to the display.",
-        "body": "At the first display refresh after the session has something new to\ndraw, the library demands a frame without flags and with token 0,\nunless you demanded one first. Each call replaces the session's\npacing, which [[render_session.stop_frame_pacing|`stop_frame_pacing`]] stops.\nYou can call it once the attach call returns.\n\nOn iOS, macOS, and tvOS, the library uses a `CADisplayLink` on a\nthread of its own. With a [[frame_pacing_options.view|view]], call it on\nthe main thread. The library asks the system for the frame rate\nlimit's refresh rate. On iPhone, a rate above 60 needs\n`CADisableMinimumFrameDurationOnPhone` in the app's `Info.plist`.\n\nOn Android, the library uses `AChoreographer` on a thread of its own,\nfrom any thread. `AChoreographer` can stop while the phone's display\nis off, even while a Surface on another display, such as an Android\nAuto projection, still shows the map. The library then keeps demanding\nframes from a timer on that thread, within the frame rate limit, until\nvsyncs arrive again.\n\nOn OpenHarmony, the library uses `OH_NativeVSync`, from any thread."
+        "body": "At the first display refresh after the session has something new to\ndraw, the library demands a frame without flags and with token 0,\nunless you demanded one first. Each call replaces the session's\npacing, which [[render_session.stop_frame_pacing]] stops.\nYou can call it once the attach call returns.\n\nOn iOS, macOS, and tvOS, the library uses a `CADisplayLink` on a\nthread of its own. With a [[frame_pacing_options.view|view]], call it on\nthe main thread. The library asks the system for the frame rate\nlimit's refresh rate. On iPhone, a rate above 60 needs\n`CADisableMinimumFrameDurationOnPhone` in the app's `Info.plist`.\n\nOn Android, the library uses `AChoreographer` on a thread of its own,\nfrom any thread. `AChoreographer` can stop while the phone's display\nis off, even while a Surface on another display, such as an Android\nAuto projection, still shows the map. The library then keeps demanding\nframes from a timer on that thread, within the frame rate limit, until\nvsyncs arrive again.\n\nOn OpenHarmony, the library uses `OH_NativeVSync`, from any thread."
       }
     },
     {
@@ -18423,7 +18423,7 @@
       ],
       "doc": {
         "summary": "Reads a source of the map's style, or none when the style has no source named `source_id`.",
-        "body": "A tile source with a URL has no attribution until its TileJSON loads,\nwhich raises a\n[[runtime_event_type.map_source_changed|`MapSourceChanged`]]\nevent."
+        "body": "A tile source with a URL has no attribution until its TileJSON loads,\nwhich raises a\n[[runtime_event_type.map_source_changed]]\nevent."
       }
     },
     {
@@ -18568,7 +18568,7 @@
       ],
       "doc": {
         "summary": "Adds a GeoJSON source with no data.",
-        "body": "Give it data with\n[[map.set_geo_json_source_data|`set_geo_json_source_data`]] or\n[[map.set_geo_json_source_url|`set_geo_json_source_url`]]. Its\noptions stay fixed for as long as the style holds it.\n\n`attribution` is the source's\n[attribution](https://maplibre.org/maplibre-style-spec/sources/#attribution),\nor none."
+        "body": "Give it data with\n[[map.set_geo_json_source_data]] or\n[[map.set_geo_json_source_url]]. Its\noptions stay fixed for as long as the style holds it.\n\n`attribution` is the source's\n[attribution](https://maplibre.org/maplibre-style-spec/sources/#attribution),\nor none."
       }
     },
     {

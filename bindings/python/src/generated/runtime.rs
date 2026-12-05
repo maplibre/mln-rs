@@ -637,9 +637,9 @@ pub(crate) fn decode_resource_response(
 
 /// A network request that a resource provider serves.
 ///
-/// Answer it once, with :meth:``complete` <mln.runtime.ResourceRequest.complete>` or
-/// :meth:``pass_through` <mln.runtime.ResourceRequest.pass_through>`, now or later. Dropping it
-/// without an answer fails the request with :attr:`~mln.runtime.ResourceErrorReason.OTHER`.
+/// Answer it once, with :meth:`~mln.runtime.ResourceRequest.complete` or
+/// :meth:`~mln.runtime.ResourceRequest.pass_through`, now or later. Dropping it without an answer
+/// fails the request with :attr:`~mln.runtime.ResourceErrorReason.OTHER`.
 #[pyclass(frozen, weakref, module = "mln.runtime", name = "ResourceRequest")]
 pub(crate) struct PyResourceRequest(
     runtime::object::Handle<api::runtime::ResourceRequest>,

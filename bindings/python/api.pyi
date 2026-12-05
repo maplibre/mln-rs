@@ -152,10 +152,9 @@ class CameraTransitionOutcome(enum.IntEnum):
     """How a camera change ended.
 
     A change that ends in more than one way reports
-    :attr:``Cancelled` <mln.camera.CameraTransitionOutcome.CANCELLED>` if any of
-    it was cancelled, and otherwise
-    :attr:``Replaced` <mln.camera.CameraTransitionOutcome.REPLACED>` if any of it
-    was replaced.
+    :attr:`~mln.camera.CameraTransitionOutcome.CANCELLED` if any of it was
+    cancelled, and otherwise :attr:`~mln.camera.CameraTransitionOutcome.REPLACED`
+    if any of it was replaced.
     """
 
     COMPLETED = 0
@@ -199,11 +198,11 @@ class CameraQueryResult:
 def for_tile(tile: CanonicalTileId, logical_size: LogicalSize) -> CameraOptions:
     """Computes the camera that shows exactly one tile on a square map.
 
-    Jump a map in :attr:``MapMode::Tile` <mln.maps.MapMode.TILE>` to the camera to
-    render the tile, where ``logical_size`` is the map's size. The camera centers
-    the tile, zooms until the tile fills the map, and looks straight down with
-    north up and no padding. The map keeps its camera within its zoom limits, so
-    for a deep tile, raise the maximum zoom past the camera's with
+    Jump a map in :attr:`~mln.maps.MapMode.TILE` to the camera to render the tile,
+    where ``logical_size`` is the map's size. The camera centers the tile, zooms
+    until the tile fills the map, and looks straight down with north up and no
+    padding. The map keeps its camera within its zoom limits, so for a deep tile,
+    raise the maximum zoom past the camera's with
     :meth:`~mln.maps.Map.set_bounds`.
 
     :raises ~mln.errors.InvalidArgumentError: when ``logical_size`` isn't square,
@@ -1208,7 +1207,7 @@ class GpuDevice:
         ``VK_EXT_image_drm_format_modifier`` for
         :attr:`~mln.render_target.GpuExportKind.DMA_BUF`. List the ones you
         enabled in
-        :meth:``enabled_extensions` <mln.gpu_device.GpuDevice.wrap_vulkan>`. When
+        :meth:`enabled_extensions <mln.gpu_device.GpuDevice.wrap_vulkan>`. When
         the GPU supports timeline semaphores, also enable the
         ``timelineSemaphore`` feature, of Vulkan 1.2 or
         ``VK_KHR_timeline_semaphore``: the device offers
@@ -1319,10 +1318,9 @@ class GpuDevice:
     def get_capabilities(self) -> GpuDeviceCapabilities:
         """Reads what the device can do.
 
-        Check
-        :attr:``export_kinds` <mln.gpu_device.GpuDeviceCapabilities.export_kinds>`
-        before you attach an exported ring, to choose between the ring and a way
-        of your own to show the map.
+        Check :attr:`~mln.gpu_device.GpuDeviceCapabilities.export_kinds` before
+        you attach an exported ring, to choose between the ring and a way of your
+        own to show the map.
         """
 
     def get_vulkan_context(self) -> VulkanContextDescriptor:
@@ -1609,8 +1607,8 @@ class OfflineGeometryRegionDefinition:
     """An offline region that covers a GeoJSON geometry.
 
     The fields other than
-    :attr:``geometry` <mln.maps.OfflineGeometryRegionDefinition.geometry>` mean
-    the same as those of :class:`~mln.maps.OfflineTilePyramidRegionDefinition`.
+    :attr:`~mln.maps.OfflineGeometryRegionDefinition.geometry` mean the same as
+    those of :class:`~mln.maps.OfflineTilePyramidRegionDefinition`.
     """
 
     style_url: str
@@ -2006,16 +2004,15 @@ class Map:
     def dispose(self) -> None:
         """Releases a map in any state, and finishes in the background.
 
-        Use it from destructors and finalizers, and
-        :meth:``release` <mln.maps.Map.release>` elsewhere. A map that was
-        released or disposed already is left as it is.
+        Use it from destructors and finalizers, and :meth:`~mln.maps.Map.release`
+        elsewhere. A map that was released or disposed already is left as it is.
         """
 
     def get_snapshot(self) -> MapSnapshot:
         """Copies the map's state.
 
         The copy doesn't wait for pending commands. To read the camera after they
-        apply, use :meth:``get_camera` <mln.maps.Map.get_camera>`.
+        apply, use :meth:`~mln.maps.Map.get_camera`.
 
         :raises ~mln.errors.StateError: until the map is ready, or when it was
             released.
@@ -2049,8 +2046,7 @@ class Map:
 
     def begin_command_group(self) -> Awaitable[MapUpdate]:
         """Holds back the map's changes from rendering until
-        :meth:``end_command_group` <mln.maps.Map.end_command_group>`, so they show
-        in the same frame.
+        :meth:`~mln.maps.Map.end_command_group`, so they show in the same frame.
 
         Groups nest, and the changes render when the outermost group ends.
 
@@ -2061,8 +2057,7 @@ class Map:
         """
 
     def end_command_group(self) -> Awaitable[MapUpdate]:
-        """Ends the group that
-        :meth:``begin_command_group` <mln.maps.Map.begin_command_group>` began.
+        """Ends the group that :meth:`~mln.maps.Map.begin_command_group` began.
 
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
@@ -2084,10 +2079,9 @@ class Map:
         or a style loads. Removing a source from the style removes the state of
         its features, and a style that loads removes the state of every source, so
         a later source with the same ID starts with no state. To set state for a
-        new style's sources, wait until
-        :meth:``set_style_url` <mln.maps.Map.set_style_url>` or
-        :meth:``set_style_json` <mln.maps.Map.set_style_json>` completes. The
-        style load removes state set before then.
+        new style's sources, wait until :meth:`~mln.maps.Map.set_style_url` or
+        :meth:`~mln.maps.Map.set_style_json` completes. The style load removes
+        state set before then.
 
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
@@ -2102,7 +2096,7 @@ class Map:
 
         The object is empty when the feature has no state, including after its
         source leaves the style or a style loads, as
-        :meth:``set_feature_state` <mln.maps.Map.set_feature_state>` describes.
+        :meth:`~mln.maps.Map.set_feature_state` describes.
 
         :raises ~mln.errors.InvalidArgumentError: when the selector has no source
             ID or feature ID.
@@ -2179,9 +2173,8 @@ class Map:
         """Loads the map's style from ``json``.
 
         The command completes once the style has parsed, and the map's style is
-        then loaded, as :meth:``set_style_url` <mln.maps.Map.set_style_url>`
-        describes. The style's sources, sprites, and glyphs load in the
-        background.
+        then loaded, as :meth:`~mln.maps.Map.set_style_url` describes. The style's
+        sources, sprites, and glyphs load in the background.
 
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
@@ -2201,7 +2194,7 @@ class Map:
 
     async def get_style_url(self) -> str:
         """Reads the URL of the map's style, which is empty when the style came from
-        :meth:``set_style_json` <mln.maps.Map.set_style_json>`.
+        :meth:`~mln.maps.Map.set_style_json`.
 
         :raises ~mln.errors.StateError: when the map was released.
         """
@@ -2279,9 +2272,8 @@ class Map:
             lowers the detail.
         :param lod_zoom_shift: Zoom levels to add for picking the detail. Below 0
             loads fewer tiles.
-        :param lod_mode: :attr:``TileLodMode::Distance`
-            <mln.maps.TileLodMode.DISTANCE>` ignores the :meth:`minimum radius
-            <mln.maps.Map.set_tile_options>`.
+        :param lod_mode: :attr:`~mln.maps.TileLodMode.DISTANCE` ignores the
+            :meth:`minimum radius <mln.maps.Map.set_tile_options>`.
         :raises ~mln.errors.InvalidArgumentError: when the :meth:`prefetch zoom
             delta <mln.maps.Map.set_tile_options>` is above 255, or a number isn't
             finite.
@@ -2374,8 +2366,7 @@ class Map:
 
         A delta that replaces an animated one starts from where that animation
         left the camera, so the rest of the replaced change never happens. To
-        reach an exact camera, use
-        :meth:``update_camera` <mln.maps.Map.update_camera>`.
+        reach an exact camera, use :meth:`~mln.maps.Map.update_camera`.
 
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
@@ -2496,8 +2487,7 @@ class Map:
         max_zoom: float | None = None,
     ) -> CameraOptions:
         """Computes a camera that fits ``coordinates`` in the map's view, as
-        :meth:``camera_for_lat_lng_bounds` <mln.maps.Map.camera_for_lat_lng_bounds>`
-        does.
+        :meth:`~mln.maps.Map.camera_for_lat_lng_bounds` does.
 
         :param margin: Space to leave between the area and each edge of the padded
             view. Without it, none. An uneven margin moves the area off the
@@ -2529,8 +2519,7 @@ class Map:
         max_zoom: float | None = None,
     ) -> CameraOptions:
         """Computes a camera that fits a GeoJSON geometry in the map's view, as
-        :meth:``camera_for_lat_lng_bounds` <mln.maps.Map.camera_for_lat_lng_bounds>`
-        does.
+        :meth:`~mln.maps.Map.camera_for_lat_lng_bounds` does.
 
         The geometry is a GeoJSON geometry object with at least one coordinate,
         not a feature.
@@ -2575,8 +2564,7 @@ class Map:
         """Moves the camera to fit ``bounds`` in the map's view, at once or with an
         animation, and completes once the change ends.
 
-        The camera is the one that
-        :meth:``camera_for_lat_lng_bounds` <mln.maps.Map.camera_for_lat_lng_bounds>`
+        The camera is the one that :meth:`~mln.maps.Map.camera_for_lat_lng_bounds`
         computes after the commands sent before this one apply. Animations of the
         padding, bearing, and pitch that the fit leaves out keep running, unless
         the change's center stops them, as
@@ -2986,8 +2974,7 @@ class Map:
         named ``source_id``.
 
         A tile source with a URL has no attribution until its TileJSON loads,
-        which raises a
-        :attr:``MapSourceChanged` <mln.runtime.RuntimeEventType.MAP_SOURCE_CHANGED>`
+        which raises a :attr:`~mln.runtime.RuntimeEventType.MAP_SOURCE_CHANGED`
         event.
 
         :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
@@ -3038,11 +3025,9 @@ class Map:
     ) -> Awaitable[MapUpdate]:
         """Adds a GeoJSON source with no data.
 
-        Give it data with
-        :meth:``set_geo_json_source_data` <mln.maps.Map.set_geo_json_source_data>`
-        or
-        :meth:``set_geo_json_source_url` <mln.maps.Map.set_geo_json_source_url>`.
-        Its options stay fixed for as long as the style holds it.
+        Give it data with :meth:`~mln.maps.Map.set_geo_json_source_data` or
+        :meth:`~mln.maps.Map.set_geo_json_source_url`. Its options stay fixed for
+        as long as the style holds it.
 
         ``attribution`` is the source's
         `attribution <https://maplibre.org/maplibre-style-spec/sources/#attribution>`_,
@@ -3183,8 +3168,7 @@ class Map:
             color.
         :param keep_unused: Keeps the image after no layer uses it. Without it,
             the map can remove an image that it asked for with a
-            :attr:``MapStyleImageMissing`
-            <mln.runtime.RuntimeEventType.MAP_STYLE_IMAGE_MISSING>` event.
+            :attr:`~mln.runtime.RuntimeEventType.MAP_STYLE_IMAGE_MISSING` event.
         :raises ~mln.errors.InvalidArgumentError: when ``image_id`` is empty, the
             image has no pixels, a stride shorter than its rows or fewer pixels
             than its rows need, or an option is invalid: a pixel ratio that isn't
@@ -3554,8 +3538,8 @@ class TileLodMode(enum.IntEnum):
 
 @dataclass(frozen=True, slots=True)
 class MapTileSettings:
-    """All the settings for how a map picks the tiles to load, as `MapTileOptions`
-    sets them.
+    """All the settings for how a map picks the tiles to load, as the keyword
+    arguments sets them.
     """
 
     prefetch_zoom_delta: int
@@ -3572,7 +3556,7 @@ class MapTileSettings:
 
 @dataclass(frozen=True, slots=True)
 class CameraBounds:
-    """All the limits on a map's camera, as `BoundOptions` sets them."""
+    """All the limits on a map's camera, as the keyword arguments sets them."""
 
     bounds: LatLngBounds
     """The area that the camera's center stays within, which covers the whole world
@@ -3589,8 +3573,8 @@ class CameraBounds:
 
 @dataclass(frozen=True, slots=True)
 class FreeCamera:
-    """A map camera's whole position and orientation in three dimensions, as
-    `FreeCameraOptions` sets them.
+    """A map camera's whole position and orientation in three dimensions, as the
+    keyword arguments sets them.
     """
 
     position: Vec3
@@ -4079,8 +4063,7 @@ class MapProjection:
         coordinates: Sequence[LatLng],
     ) -> Sequence[ScreenPoint]:
         """Finds the screen points of several coordinates, as
-        :meth:``pixel_for_lat_lng` <mln.projection.MapProjection.pixel_for_lat_lng>`
-        does.
+        :meth:`~mln.projection.MapProjection.pixel_for_lat_lng` does.
 
         :raises ~mln.errors.InvalidArgumentError: when a coordinate isn't on the
             globe.
@@ -4088,8 +4071,7 @@ class MapProjection:
 
     def lat_lngs_for_pixels(self, points: Sequence[ScreenPoint]) -> Sequence[LatLng]:
         """Finds the coordinates at several screen points, as
-        :meth:``lat_lng_for_pixel` <mln.projection.MapProjection.lat_lng_for_pixel>`
-        does.
+        :meth:`~mln.projection.MapProjection.lat_lng_for_pixel` does.
 
         :raises ~mln.errors.InvalidArgumentError: when a point isn't finite.
         """
@@ -4377,11 +4359,11 @@ class RenderSession:
         """Releases the session in any state, and finishes in the background.
 
         Use it from destructors and finalizers, and
-        :meth:``release` <mln.render_session.RenderSession.release>` elsewhere. It
-        ends the session as a release does, except that it abandons a session
-        whose frames you hold, which ends those frames. Keep servicing a session
-        that your graphics thread drives until its driver work no longer accepts
-        it. A session that was released or disposed already is left as it is.
+        :meth:`~mln.render_session.RenderSession.release` elsewhere. It ends the
+        session as a release does, except that it abandons a session whose frames
+        you hold, which ends those frames. Keep servicing a session that your
+        graphics thread drives until its driver work no longer accepts it. A
+        session that was released or disposed already is left as it is.
         """
 
     def abandon(self) -> RenderAbandonResult:
@@ -4469,8 +4451,8 @@ class RenderSession:
         At the first display refresh after the session has something new to draw,
         the library demands a frame without flags and with token 0, unless you
         demanded one first. Each call replaces the session's pacing, which
-        :meth:``stop_frame_pacing` <mln.render_session.RenderSession.stop_frame_pacing>`
-        stops. You can call it once the attach call returns.
+        :meth:`~mln.render_session.RenderSession.stop_frame_pacing` stops. You can
+        call it once the attach call returns.
 
         On iOS, macOS, and tvOS, the library uses a ``CADisplayLink`` on a thread
         of its own. With a
@@ -4820,7 +4802,7 @@ class FrameDemandFlags(enum.IntFlag):
 
     FORCE = 1
     """Draws a frame even when nothing changed since the last one. It can't be
-    combined with ``FrameDemandFlags::WAIT_FOR_UPDATE``.
+    combined with :attr:`~mln.render_session.FrameDemandFlags.WAIT_FOR_UPDATE`.
     """
     WAIT_FOR_UPDATE = 4
     """When the map has nothing new to draw, waits for its next update instead of
@@ -6090,14 +6072,13 @@ class RuntimeEventSourceChanged:
 class TileId:
     """The ID of a tile.
 
-    :attr:``canonical_x` <mln.runtime.TileId.canonical_x>` and
-    :attr:``canonical_y` <mln.runtime.TileId.canonical_y>` place the tile in the
-    source's grid at zoom :attr:``canonical_z` <mln.runtime.TileId.canonical_z>`.
-    :attr:``overscaled_z` <mln.runtime.TileId.overscaled_z>` is the zoom that the
-    map draws the tile at, and is greater when the source has no tiles that deep.
-    :attr:``wrap` <mln.runtime.TileId.wrap>` says which copy of the world holds
-    the tile: zero for the main one, negative to the west, and positive to the
-    east.
+    :attr:`~mln.runtime.TileId.canonical_x` and
+    :attr:`~mln.runtime.TileId.canonical_y` place the tile in the source's grid at
+    zoom :attr:`~mln.runtime.TileId.canonical_z`.
+    :attr:`~mln.runtime.TileId.overscaled_z` is the zoom that the map draws the
+    tile at, and is greater when the source has no tiles that deep.
+    :attr:`~mln.runtime.TileId.wrap` says which copy of the world holds the tile:
+    zero for the main one, negative to the west, and positive to the east.
     """
 
     overscaled_z: int
@@ -6119,9 +6100,8 @@ class RuntimeEventTileAction:
 class RuntimeEventGlyphs:
     """The details of a glyph event.
 
-    The event covers the glyphs from
-    :attr:``first` <mln.runtime.RuntimeEventGlyphs.first>` to
-    :attr:``last` <mln.runtime.RuntimeEventGlyphs.last>`, both included.
+    The event covers the glyphs from :attr:`~mln.runtime.RuntimeEventGlyphs.first`
+    to :attr:`~mln.runtime.RuntimeEventGlyphs.last`, both included.
     """
 
     font_stack: Sequence[str]
@@ -6134,9 +6114,9 @@ class RuntimeEventGlyphs:
 class RuntimeEventSprite:
     """The details of a sprite event.
 
-    :attr:``id` <mln.runtime.RuntimeEventSprite.id>` and
-    :attr:``url` <mln.runtime.RuntimeEventSprite.url>` are both empty when the
-    style has no sprite.
+    :attr:`~mln.runtime.RuntimeEventSprite.id` and
+    :attr:`~mln.runtime.RuntimeEventSprite.url` are both empty when the style has
+    no sprite.
     """
 
     id: str
@@ -6342,8 +6322,8 @@ class ResourceErrorReason(enum.IntEnum):
 
 @dataclass(frozen=True, slots=True)
 class ResourceRange:
-    """The bytes from :attr:``start` <mln.runtime.ResourceRange.start>` to
-    :attr:``end` <mln.runtime.ResourceRange.end>` of a resource, both included.
+    """The bytes from :attr:`~mln.runtime.ResourceRange.start` to
+    :attr:`~mln.runtime.ResourceRange.end` of a resource, both included.
     """
 
     start: int
@@ -6411,9 +6391,9 @@ class ResourceResponse:
 class ResourceRequest:
     """A network request that a resource provider serves.
 
-    Answer it once, with :meth:``complete` <mln.runtime.ResourceRequest.complete>`
-    or :meth:``pass_through` <mln.runtime.ResourceRequest.pass_through>`, now or
-    later. Dropping it without an answer fails the request with
+    Answer it once, with :meth:`~mln.runtime.ResourceRequest.complete` or
+    :meth:`~mln.runtime.ResourceRequest.pass_through`, now or later. Dropping it
+    without an answer fails the request with
     :attr:`~mln.runtime.ResourceErrorReason.OTHER`.
     """
 
@@ -6485,8 +6465,8 @@ class UrlQueryParameter:
     """A query parameter that a :class:`~mln.runtime.ResourceTransformRule` adds to a
     URL.
 
-    Give :attr:``name` <mln.runtime.UrlQueryParameter.name>` and
-    :attr:``value` <mln.runtime.UrlQueryParameter.value>` unencoded. The library
+    Give :attr:`~mln.runtime.UrlQueryParameter.name` and
+    :attr:`~mln.runtime.UrlQueryParameter.value` unencoded. The library
     percent-encodes every byte of them except the letters, digits, ``-``, ``.``,
     ``_``, and ``~``, and adds them as ``name=value``.
     """
@@ -6527,8 +6507,8 @@ class HttpHeader:
     """An HTTP header.
 
     ``Accept`` and ``User-Agent`` replace the defaults the library sends for the
-    request. :attr:``name` <mln.runtime.HttpHeader.name>` can't be a header that
-    the library or the platform manages: ``Accept-Encoding``, ``Connection``,
+    request. :attr:`~mln.runtime.HttpHeader.name` can't be a header that the
+    library or the platform manages: ``Accept-Encoding``, ``Connection``,
     ``Content-Length``, ``Host``, ``If-Modified-Since``, ``If-None-Match``,
     ``Keep-Alive``, ``Proxy-Authorization``, ``Proxy-Connection``, ``Range``,
     ``TE``, ``Trailer``, ``Transfer-Encoding``, or ``Upgrade``. Header names
@@ -6566,11 +6546,11 @@ class HttpHeaderRules:
 class RuntimeEventType(enum.IntEnum):
     """The kind of an event.
 
-    Only maps in :attr:``MapMode::Continuous` <mln.maps.MapMode.CONTINUOUS>` raise
-    :attr:``MapLoadingFinished` <mln.runtime.RuntimeEventType.MAP_LOADING_FINISHED>`,
-    :attr:``MapIdle` <mln.runtime.RuntimeEventType.MAP_IDLE>`, and the render
-    frame and render map events. Offline region events come only for the regions
-    and types that the runtime observes.
+    Only maps in :attr:`~mln.maps.MapMode.CONTINUOUS` raise
+    :attr:`~mln.runtime.RuntimeEventType.MAP_LOADING_FINISHED`,
+    :attr:`~mln.runtime.RuntimeEventType.MAP_IDLE`, and the render frame and
+    render map events. Offline region events come only for the regions and types
+    that the runtime observes.
     """
 
     MAP_CAMERA_WILL_CHANGE = 1
@@ -6592,8 +6572,8 @@ class RuntimeEventType(enum.IntEnum):
     MAP_RENDER_ERROR = 9
     """Rendering a frame failed on the GPU, as when the device runs out of memory or
     the driver rejects a shader. The frame shows what did render. A map in
-    :attr:``MapMode::Continuous` <mln.maps.MapMode.CONTINUOUS>` raises it once for
-    a run of failed frames, and renders again shortly in case the failure passes.
+    :attr:`~mln.maps.MapMode.CONTINUOUS` raises it once for a run of failed
+    frames, and renders again shortly in case the failure passes.
     """
     MAP_RENDER_FRAME_STARTED = 10
     MAP_RENDER_FRAME_FINISHED = 11
@@ -6637,8 +6617,8 @@ class RuntimeEvents(enum.IntFlag):
     MAP_RENDER_ERROR = 512
     """Rendering a frame failed on the GPU, as when the device runs out of memory or
     the driver rejects a shader. The frame shows what did render. A map in
-    :attr:``MapMode::Continuous` <mln.maps.MapMode.CONTINUOUS>` raises it once for
-    a run of failed frames, and renders again shortly in case the failure passes.
+    :attr:`~mln.maps.MapMode.CONTINUOUS` raises it once for a run of failed
+    frames, and renders again shortly in case the failure passes.
     """
     MAP_RENDER_FRAME_STARTED = 1024
     MAP_RENDER_FRAME_FINISHED = 2048

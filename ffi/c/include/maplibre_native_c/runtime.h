@@ -144,11 +144,11 @@ typedef struct mln_runtime_event_source_changed {
 /**
  * The ID of a tile.
  *
- * `canonical_x` and `canonical_y` place the tile in the source's grid at zoom
- * `canonical_z`. `overscaled_z` is the zoom that the map draws the tile at, and
- * is greater when the source has no tiles that deep. `wrap` says which copy of
- * the world holds the tile: zero for the main one, negative to the west, and
- * positive to the east.
+ * mln_tile_id.canonical_x and mln_tile_id.canonical_y place the tile in the
+ * source's grid at zoom mln_tile_id.canonical_z. mln_tile_id.overscaled_z is
+ * the zoom that the map draws the tile at, and is greater when the source has
+ * no tiles that deep. mln_tile_id.wrap says which copy of the world holds the
+ * tile: zero for the main one, negative to the west, and positive to the east.
  */
 typedef struct mln_tile_id {
   uint32_t overscaled_z;
@@ -169,7 +169,8 @@ typedef struct mln_runtime_event_tile_action {
 /**
  * The details of a glyph event.
  *
- * The event covers the glyphs from `first` to `last`, both included.
+ * The event covers the glyphs from mln_runtime_event_glyphs.first to
+ * mln_runtime_event_glyphs.last, both included.
  */
 typedef struct mln_runtime_event_glyphs {
   /** The fonts that the glyphs come from, in order of preference. */
@@ -183,7 +184,8 @@ typedef struct mln_runtime_event_glyphs {
 /**
  * The details of a sprite event.
  *
- * `id` and `url` are both empty when the style has no sprite.
+ * mln_runtime_event_sprite.id and mln_runtime_event_sprite.url are both empty
+ * when the style has no sprite.
  */
 typedef struct mln_runtime_event_sprite {
   mln_buffer_view id;
@@ -284,9 +286,10 @@ typedef struct mln_runtime_event_payload {
 /**
  * The kind of an event.
  *
- * Only maps in `MapMode::Continuous` raise `MapLoadingFinished`, `MapIdle`, and
- * the render frame and render map events. Offline region events come only for
- * the regions and types that the runtime observes.
+ * Only maps in MLN_MAP_MODE_CONTINUOUS raise
+ * MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FINISHED, MLN_RUNTIME_EVENT_TYPE_MAP_IDLE,
+ * and the render frame and render map events. Offline region events come only
+ * for the regions and types that the runtime observes.
  */
 typedef enum mln_runtime_event_type : uint32_t {
   MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_WILL_CHANGE = 1,
@@ -310,7 +313,7 @@ typedef enum mln_runtime_event_type : uint32_t {
   /**
    * Rendering a frame failed on the GPU, as when the device runs out of memory
    * or the driver rejects a shader. The frame shows what did render. A map in
-   * `MapMode::Continuous` raises it once for a run of failed frames, and
+   * MLN_MAP_MODE_CONTINUOUS raises it once for a run of failed frames, and
    * renders again shortly in case the failure passes.
    */
   MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_ERROR = 9,
@@ -488,7 +491,10 @@ typedef enum mln_resource_response_status : uint32_t {
   MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED = 3,
 } mln_resource_response_status;
 
-/** The bytes from `start` to `end` of a resource, both included. */
+/**
+ * The bytes from mln_resource_range.start to mln_resource_range.end of a
+ * resource, both included.
+ */
 typedef struct mln_resource_range {
   uint64_t start;
   uint64_t end;
@@ -636,9 +642,9 @@ typedef struct mln_resource_provider {
 /**
  * A query parameter that a mln_resource_transform_rule adds to a URL.
  *
- * Give `name` and `value` unencoded. The library percent-encodes every byte of
- * them except the letters, digits, `-`, `.`, `_`, and `~`, and adds them as
- * `name=value`.
+ * Give mln_url_query_parameter.name and mln_url_query_parameter.value
+ * unencoded. The library percent-encodes every byte of them except the letters,
+ * digits, `-`, `.`, `_`, and `~`, and adds them as `name=value`.
  */
 typedef struct mln_url_query_parameter {
   mln_buffer_view name;
@@ -721,8 +727,8 @@ typedef struct mln_resource_transform {
  * An HTTP header.
  *
  * `Accept` and `User-Agent` replace the defaults the library sends for the
- * request. `name` can't be a header that the library or the platform manages:
- * `Accept-Encoding`, `Connection`, `Content-Length`, `Host`,
+ * request. mln_http_header.name can't be a header that the library or the
+ * platform manages: `Accept-Encoding`, `Connection`, `Content-Length`, `Host`,
  * `If-Modified-Since`, `If-None-Match`, `Keep-Alive`, `Proxy-Authorization`,
  * `Proxy-Connection`, `Range`, `TE`, `Trailer`, `Transfer-Encoding`, or
  * `Upgrade`. Header names ignore letter case, and a later header of a name
@@ -831,7 +837,7 @@ typedef enum mln_runtime_event_flag : uint32_t {
   /**
    * Rendering a frame failed on the GPU, as when the device runs out of memory
    * or the driver rejects a shader. The frame shows what did render. A map in
-   * `MapMode::Continuous` raises it once for a run of failed frames, and
+   * MLN_MAP_MODE_CONTINUOUS raises it once for a run of failed frames, and
    * renders again shortly in case the failure passes.
    */
   MLN_RUNTIME_EVENT_FLAG_MAP_RENDER_ERROR = 1U

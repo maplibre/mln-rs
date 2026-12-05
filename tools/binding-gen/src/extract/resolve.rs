@@ -805,7 +805,11 @@ impl Resolver {
                 | TypeKind::Options { fields, .. }
                 | TypeKind::Registration { fields, .. } => fields.iter().map(|field| field.name.as_str()).collect(),
                 TypeKind::Enum { values, .. } => values.iter().map(|value| value.name.as_str()).collect(),
-                TypeKind::Flags { constants, .. } => constants.iter().map(|constant| constant.name.as_str()).collect(),
+                TypeKind::Flags { constants, bits, .. } => constants
+                    .iter()
+                    .map(|constant| constant.name.as_str())
+                    .chain(bits.iter().map(|bit| bit.name.as_str()))
+                    .collect(),
                 TypeKind::Union { variants, .. } => variants.iter().map(|variant| variant.name.as_str()).collect(),
                 TypeKind::Object { .. } | TypeKind::Newtype { .. } | TypeKind::Callback { .. } => Vec::new(),
             };
@@ -846,9 +850,12 @@ impl Resolver {
                     self.doc(&mut value.doc, &module, at, errors);
                 }
             }
-            TypeKind::Flags { constants, .. } => {
+            TypeKind::Flags { constants, bits, .. } => {
                 for constant in constants {
                     self.doc(&mut constant.doc, &module, at, errors);
+                }
+                for bit in bits {
+                    self.doc(&mut bit.doc, &module, at, errors);
                 }
             }
             TypeKind::Union { variants, .. } => {
@@ -867,6 +874,9 @@ impl Resolver {
         doc.body = self.text(&doc.body, module, at, errors);
         if let Some(threads) = &mut doc.sections.threads {
             *threads = self.text(threads, module, at, errors);
+        }
+        if let Some(web) = &mut doc.sections.web {
+            *web = self.text(web, module, at, errors);
         }
     }
 

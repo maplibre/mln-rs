@@ -54,9 +54,10 @@ typedef uint32_t mln_gpu_device_option_fields;
 /**
  * Options for mln_gpu_device_create().
  *
- * Name the GPU by at most one of `adapter_index`, `adapter_uuid`, and
- * `adapter_luid`. Without one, the device prefers a discrete GPU. An OpenGL
- * device takes none of them: it renders on the GPU that the platform picks.
+ * Name the GPU by at most one of mln_gpu_device_options.adapter_index,
+ * mln_gpu_device_options.adapter_uuid, and mln_gpu_device_options.adapter_luid.
+ * Without one, the device prefers a discrete GPU. An OpenGL device takes none
+ * of them: it renders on the GPU that the platform picks.
  */
 typedef struct mln_gpu_device_options {
   uint32_t size;
@@ -225,8 +226,8 @@ MLN_API mln_status mln_gpu_device_create(
  * `VK_KHR_external_memory_fd` for MLN_GPU_EXPORT_KIND_OPAQUE_FD, and that with
  * `VK_EXT_external_memory_dma_buf` and `VK_EXT_image_drm_format_modifier` for
  * MLN_GPU_EXPORT_KIND_DMA_BUF. List the ones you enabled in
- * `enabled_extensions`. When the GPU supports timeline semaphores, also enable
- * the `timelineSemaphore` feature, of Vulkan 1.2 or
+ * mln_vulkan_device_options.enabled_extensions. When the GPU supports timeline
+ * semaphores, also enable the `timelineSemaphore` feature, of Vulkan 1.2 or
  * `VK_KHR_timeline_semaphore`: the device offers
  * MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE wherever the GPU supports it.
  *
@@ -330,8 +331,8 @@ MLN_API void mln_gpu_device_release(mln_gpu_device device) MLN_NOEXCEPT;
 /**
  * Reads what the device can do.
  *
- * Check `export_kinds` before you attach an exported ring, to choose between
- * the ring and a way of your own to show the map.
+ * Check mln_gpu_device_capabilities.export_kinds before you attach an exported
+ * ring, to choose between the ring and a way of your own to show the map.
  */
 MLN_API mln_status mln_gpu_device_get_capabilities(
   mln_gpu_device device, mln_gpu_device_capabilities* out_capabilities,

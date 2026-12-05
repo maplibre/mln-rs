@@ -1088,8 +1088,8 @@ impl PyMap {
 
     /// Releases a map in any state, and finishes in the background.
     ///
-    /// Use it from destructors and finalizers, and :meth:``release` <mln.maps.Map.release>` elsewhere.
-    /// A map that was released or disposed already is left as it is.
+    /// Use it from destructors and finalizers, and :meth:`~mln.maps.Map.release` elsewhere. A map that
+    /// was released or disposed already is left as it is.
     #[pyo3(signature = ())]
     fn dispose(&self, py: Python<'_>) -> PyResult<()> {
         let Some(object) = self.0.live() else { return Ok(()) };
@@ -1101,7 +1101,7 @@ impl PyMap {
     /// Copies the map's state.
     ///
     /// The copy doesn't wait for pending commands. To read the camera after they apply, use
-    /// :meth:``get_camera` <mln.maps.Map.get_camera>`.
+    /// :meth:`~mln.maps.Map.get_camera`.
     ///
     /// :raises ~mln.errors.StateError: until the map is ready, or when it was released.
     #[pyo3(signature = ())]
@@ -1149,8 +1149,8 @@ impl PyMap {
         runtime::completion::sent(py, started, encode_map_update)
     }
 
-    /// Holds back the map's changes from rendering until
-    /// :meth:``end_command_group` <mln.maps.Map.end_command_group>`, so they show in the same frame.
+    /// Holds back the map's changes from rendering until :meth:`~mln.maps.Map.end_command_group`, so
+    /// they show in the same frame.
     ///
     /// Groups nest, and the changes render when the outermost group ends.
     ///
@@ -1165,7 +1165,7 @@ impl PyMap {
         runtime::completion::sent(py, started, encode_map_update)
     }
 
-    /// Ends the group that :meth:``begin_command_group` <mln.maps.Map.begin_command_group>` began.
+    /// Ends the group that :meth:`~mln.maps.Map.begin_command_group` began.
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
@@ -1186,10 +1186,8 @@ impl PyMap {
     /// The map keeps the state until it is removed, its source leaves the style, or a style loads.
     /// Removing a source from the style removes the state of its features, and a style that loads
     /// removes the state of every source, so a later source with the same ID starts with no state. To
-    /// set state for a new style's sources, wait until
-    /// :meth:``set_style_url` <mln.maps.Map.set_style_url>` or
-    /// :meth:``set_style_json` <mln.maps.Map.set_style_json>` completes. The style load removes state
-    /// set before then.
+    /// set state for a new style's sources, wait until :meth:`~mln.maps.Map.set_style_url` or
+    /// :meth:`~mln.maps.Map.set_style_json` completes. The style load removes state set before then.
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
@@ -1217,7 +1215,7 @@ impl PyMap {
     /// Reads the state of a feature, as a JSON object.
     ///
     /// The object is empty when the feature has no state, including after its source leaves the style
-    /// or a style loads, as :meth:``set_feature_state` <mln.maps.Map.set_feature_state>` describes.
+    /// or a style loads, as :meth:`~mln.maps.Map.set_feature_state` describes.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when the selector has no source ID or feature ID.
     /// :raises ~mln.errors.StateError: when the map was released.
@@ -1328,8 +1326,8 @@ impl PyMap {
     /// Loads the map's style from ``json``.
     ///
     /// The command completes once the style has parsed, and the map's style is then loaded, as
-    /// :meth:``set_style_url` <mln.maps.Map.set_style_url>` describes. The style's sources, sprites,
-    /// and glyphs load in the background.
+    /// :meth:`~mln.maps.Map.set_style_url` describes. The style's sources, sprites, and glyphs load in
+    /// the background.
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
@@ -1368,7 +1366,7 @@ impl PyMap {
     }
 
     /// Reads the URL of the map's style, which is empty when the style came from
-    /// :meth:``set_style_json` <mln.maps.Map.set_style_json>`.
+    /// :meth:`~mln.maps.Map.set_style_json`.
     ///
     /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = ())]
@@ -1499,8 +1497,8 @@ impl PyMap {
     /// :param lod_scale: Scales the distance to the view point. Above 1 lowers the detail.
     /// :param lod_pitch_threshold: The pitch, in degrees, above which the map lowers the detail.
     /// :param lod_zoom_shift: Zoom levels to add for picking the detail. Below 0 loads fewer tiles.
-    /// :param lod_mode: :attr:``TileLodMode::Distance` <mln.maps.TileLodMode.DISTANCE>` ignores the
-    ///     :meth:`minimum radius <mln.maps.Map.set_tile_options>`.
+    /// :param lod_mode: :attr:`~mln.maps.TileLodMode.DISTANCE` ignores the :meth:`minimum radius
+    ///     <mln.maps.Map.set_tile_options>`.
     /// :raises ~mln.errors.InvalidArgumentError: when the :meth:`prefetch zoom delta
     ///     <mln.maps.Map.set_tile_options>` is above 255, or a number isn't finite.
     /// :raises ~mln.errors.StateError: when the map was released.
@@ -1742,7 +1740,7 @@ impl PyMap {
     ///
     /// A delta that replaces an animated one starts from where that animation left the camera, so the
     /// rest of the replaced change never happens. To reach an exact camera, use
-    /// :meth:``update_camera` <mln.maps.Map.update_camera>`.
+    /// :meth:`~mln.maps.Map.update_camera`.
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
@@ -2025,7 +2023,7 @@ impl PyMap {
     }
 
     /// Computes a camera that fits ``coordinates`` in the map's view, as
-    /// :meth:``camera_for_lat_lng_bounds` <mln.maps.Map.camera_for_lat_lng_bounds>` does.
+    /// :meth:`~mln.maps.Map.camera_for_lat_lng_bounds` does.
     ///
     /// :param margin: Space to leave between the area and each edge of the padded view. Without it,
     ///     none. An uneven margin moves the area off the camera's center.
@@ -2113,7 +2111,7 @@ impl PyMap {
     }
 
     /// Computes a camera that fits a GeoJSON geometry in the map's view, as
-    /// :meth:``camera_for_lat_lng_bounds` <mln.maps.Map.camera_for_lat_lng_bounds>` does.
+    /// :meth:`~mln.maps.Map.camera_for_lat_lng_bounds` does.
     ///
     /// The geometry is a GeoJSON geometry object with at least one coordinate, not a feature.
     ///
@@ -2201,8 +2199,7 @@ impl PyMap {
     /// Moves the camera to fit ``bounds`` in the map's view, at once or with an animation, and
     /// completes once the change ends.
     ///
-    /// The camera is the one that
-    /// :meth:``camera_for_lat_lng_bounds` <mln.maps.Map.camera_for_lat_lng_bounds>` computes after the
+    /// The camera is the one that :meth:`~mln.maps.Map.camera_for_lat_lng_bounds` computes after the
     /// commands sent before this one apply. Animations of the padding, bearing, and pitch that the fit
     /// leaves out keep running, unless the change's center stops them, as
     /// :attr:`~mln.camera.CameraTransitionOutcome.REPLACED` describes.
@@ -3171,7 +3168,7 @@ impl PyMap {
     /// Reads a source of the map's style, or none when the style has no source named ``source_id``.
     ///
     /// A tile source with a URL has no attribution until its TileJSON loads, which raises a
-    /// :attr:``MapSourceChanged` <mln.runtime.RuntimeEventType.MAP_SOURCE_CHANGED>` event.
+    /// :attr:`~mln.runtime.RuntimeEventType.MAP_SOURCE_CHANGED` event.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
     /// :raises ~mln.errors.StateError: when the map was released.
@@ -3256,9 +3253,9 @@ impl PyMap {
 
     /// Adds a GeoJSON source with no data.
     ///
-    /// Give it data with :meth:``set_geo_json_source_data` <mln.maps.Map.set_geo_json_source_data>` or
-    /// :meth:``set_geo_json_source_url` <mln.maps.Map.set_geo_json_source_url>`. Its options stay fixed
-    /// for as long as the style holds it.
+    /// Give it data with :meth:`~mln.maps.Map.set_geo_json_source_data` or
+    /// :meth:`~mln.maps.Map.set_geo_json_source_url`. Its options stay fixed for as long as the style
+    /// holds it.
     ///
     /// ``attribution`` is the source's
     /// `attribution <https://maplibre.org/maplibre-style-spec/sources/#attribution>`_, or none.
@@ -3501,8 +3498,8 @@ impl PyMap {
     /// :param pixel_ratio: The image's pixels in each logical pixel. Without it, 1.
     /// :param sdf: Whether the image is a signed distance field, which icons can color.
     /// :param keep_unused: Keeps the image after no layer uses it. Without it, the map can remove an
-    ///     image that it asked for with a :attr:``MapStyleImageMissing`
-    ///     <mln.runtime.RuntimeEventType.MAP_STYLE_IMAGE_MISSING>` event.
+    ///     image that it asked for with a :attr:`~mln.runtime.RuntimeEventType.MAP_STYLE_IMAGE_MISSING`
+    ///     event.
     /// :raises ~mln.errors.InvalidArgumentError: when ``image_id`` is empty, the image has no pixels, a
     ///     stride shorter than its rows or fewer pixels than its rows need, or an option is invalid: a
     ///     pixel ratio that isn't finite and positive, stretches that aren't finite, increasing and

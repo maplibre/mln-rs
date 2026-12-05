@@ -323,6 +323,15 @@ fn link(plan: &Plan<'_>, target: Target<'_>, label: Option<&str>) -> String {
                 names::constant(&constant.name)
             ),
         )),
+        Target::FlagBit { owner, bit } => Some((
+            "attr",
+            format!(
+                "{PACKAGE}.{}.{}.{}",
+                names::module(&owner.module),
+                names::pascal(&owner.id),
+                names::constant(&bit.name)
+            ),
+        )),
         Target::Variant { owner, variant } => plan
             .variant_class(owner, variant)
             .ok()

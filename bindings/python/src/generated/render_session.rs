@@ -67,11 +67,11 @@ impl PyRenderSession {
 
     /// Releases the session in any state, and finishes in the background.
     ///
-    /// Use it from destructors and finalizers, and
-    /// :meth:``release` <mln.render_session.RenderSession.release>` elsewhere. It ends the session as a
-    /// release does, except that it abandons a session whose frames you hold, which ends those frames.
-    /// Keep servicing a session that your graphics thread drives until its driver work no longer
-    /// accepts it. A session that was released or disposed already is left as it is.
+    /// Use it from destructors and finalizers, and :meth:`~mln.render_session.RenderSession.release`
+    /// elsewhere. It ends the session as a release does, except that it abandons a session whose frames
+    /// you hold, which ends those frames. Keep servicing a session that your graphics thread drives
+    /// until its driver work no longer accepts it. A session that was released or disposed already is
+    /// left as it is.
     #[pyo3(signature = ())]
     fn dispose(&self, py: Python<'_>) -> PyResult<()> {
         let Some(object) = self.0.live() else { return Ok(()) };
@@ -171,9 +171,8 @@ impl PyRenderSession {
     ///
     /// At the first display refresh after the session has something new to draw, the library demands a
     /// frame without flags and with token 0, unless you demanded one first. Each call replaces the
-    /// session's pacing, which
-    /// :meth:``stop_frame_pacing` <mln.render_session.RenderSession.stop_frame_pacing>` stops. You can
-    /// call it once the attach call returns.
+    /// session's pacing, which :meth:`~mln.render_session.RenderSession.stop_frame_pacing` stops. You
+    /// can call it once the attach call returns.
     ///
     /// On iOS, macOS, and tvOS, the library uses a ``CADisplayLink`` on a thread of its own. With a
     /// :meth:`view <mln.render_session.RenderSession.set_frame_pacing>`, call it on the main thread.

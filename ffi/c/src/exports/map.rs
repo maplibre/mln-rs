@@ -1128,8 +1128,8 @@ pub(crate) unsafe extern "C" fn mln_map_release(
 
 /// Releases a map in any state, and finishes in the background.
 ///
-/// Use it from destructors and finalizers, and `release` elsewhere. A map that was released or
-/// disposed already is left as it is.
+/// Use it from destructors and finalizers, and `mln_map_release()` elsewhere. A map that was
+/// released or disposed already is left as it is.
 ///
 /// # Safety
 ///
@@ -1151,7 +1151,7 @@ pub(crate) unsafe extern "C" fn mln_map_dispose(
 /// Copies the map's state.
 ///
 /// The copy doesn't wait for pending commands. To read the camera after they apply, use
-/// `get_camera`.
+/// `mln_map_get_camera()`.
 ///
 /// # Safety
 ///
@@ -1242,8 +1242,8 @@ pub(crate) unsafe extern "C" fn mln_map_request_repaint(
     })
 }
 
-/// Holds back the map's changes from rendering until `end_command_group`, so they show in the same
-/// frame.
+/// Holds back the map's changes from rendering until `mln_map_end_command_group()`, so they show in
+/// the same frame.
 ///
 /// Groups nest, and the changes render when the outermost group ends.
 ///
@@ -1277,7 +1277,7 @@ pub(crate) unsafe extern "C" fn mln_map_begin_command_group(
     })
 }
 
-/// Ends the group that `begin_command_group` began.
+/// Ends the group that `mln_map_begin_command_group()` began.
 ///
 /// # Safety
 ///
@@ -1317,8 +1317,8 @@ pub(crate) unsafe extern "C" fn mln_map_end_command_group(
 /// The map keeps the state until it is removed, its source leaves the style, or a style loads.
 /// Removing a source from the style removes the state of its features, and a style that loads
 /// removes the state of every source, so a later source with the same ID starts with no state. To
-/// set state for a new style's sources, wait until `set_style_url` or `set_style_json` completes.
-/// The style load removes state set before then.
+/// set state for a new style's sources, wait until `mln_map_set_style_url()` or
+/// `mln_map_set_style_json()` completes. The style load removes state set before then.
 ///
 /// # Safety
 ///
@@ -1362,7 +1362,7 @@ pub(crate) unsafe extern "C" fn mln_map_set_feature_state(
 /// Reads the state of a feature, as a JSON object.
 ///
 /// The object is empty when the feature has no state, including after its source leaves the style
-/// or a style loads, as `set_feature_state` describes.
+/// or a style loads, as `mln_map_set_feature_state()` describes.
 ///
 /// # Safety
 ///
@@ -1521,7 +1521,8 @@ pub(crate) unsafe extern "C" fn mln_map_set_style_url(
 /// Loads the map's style from `json`.
 ///
 /// The command completes once the style has parsed, and the map's style is then loaded, as
-/// `set_style_url` describes. The style's sources, sprites, and glyphs load in the background.
+/// `mln_map_set_style_url()` describes. The style's sources, sprites, and glyphs load in the
+/// background.
 ///
 /// # Safety
 ///
@@ -1590,7 +1591,8 @@ pub(crate) unsafe extern "C" fn mln_map_get_loaded_style_json(
     })
 }
 
-/// Reads the URL of the map's style, which is empty when the style came from `set_style_json`.
+/// Reads the URL of the map's style, which is empty when the style came from
+/// `mln_map_set_style_json()`.
 ///
 /// # Safety
 ///

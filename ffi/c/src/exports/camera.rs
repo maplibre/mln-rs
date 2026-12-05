@@ -1000,7 +1000,8 @@ pub(crate) unsafe extern "C" fn mln_map_update_camera(
 /// changes.
 ///
 /// A delta that replaces an animated one starts from where that animation left the camera, so the
-/// rest of the replaced change never happens. To reach an exact camera, use `update_camera`.
+/// rest of the replaced change never happens. To reach an exact camera, use
+/// `mln_map_update_camera()`.
 ///
 /// # Safety
 ///
@@ -1188,8 +1189,8 @@ pub(crate) unsafe extern "C" fn mln_map_camera_for_lat_lng_bounds(
     })
 }
 
-/// Computes a camera that fits `coordinates` in the map's view, as `camera_for_lat_lng_bounds`
-/// does.
+/// Computes a camera that fits `coordinates` in the map's view, as
+/// `mln_map_camera_for_lat_lng_bounds()` does.
 ///
 /// # Safety
 ///
@@ -1247,8 +1248,8 @@ pub(crate) unsafe extern "C" fn mln_map_camera_for_lat_lngs(
     })
 }
 
-/// Computes a camera that fits a GeoJSON geometry in the map's view, as `camera_for_lat_lng_bounds`
-/// does.
+/// Computes a camera that fits a GeoJSON geometry in the map's view, as
+/// `mln_map_camera_for_lat_lng_bounds()` does.
 ///
 /// The geometry is a GeoJSON geometry object with at least one coordinate, not a feature.
 ///
@@ -1296,10 +1297,10 @@ pub(crate) unsafe extern "C" fn mln_map_camera_for_geometry(
 /// Moves the camera to fit `bounds` in the map's view, at once or with an animation, and completes
 /// once the change ends.
 ///
-/// The camera is the one that `camera_for_lat_lng_bounds` computes after the commands sent before
-/// this one apply. Animations of the padding, bearing, and pitch that the fit leaves out keep
-/// running, unless the change's center stops them, as `MLN_CAMERA_TRANSITION_OUTCOME_REPLACED`
-/// describes.
+/// The camera is the one that `mln_map_camera_for_lat_lng_bounds()` computes after the commands
+/// sent before this one apply. Animations of the padding, bearing, and pitch that the fit leaves
+/// out keep running, unless the change's center stops them, as
+/// `MLN_CAMERA_TRANSITION_OUTCOME_REPLACED` describes.
 ///
 /// # Safety
 ///
@@ -1618,7 +1619,7 @@ pub(crate) unsafe extern "C" fn mln_map_set_projection_mode(
 
 /// Computes the camera that shows exactly one tile on a square map.
 ///
-/// Jump a map in `MapMode::Tile` to the camera to render the tile, where `logical_size` is the
+/// Jump a map in `MLN_MAP_MODE_TILE` to the camera to render the tile, where `logical_size` is the
 /// map's size. The camera centers the tile, zooms until the tile fills the map, and looks straight
 /// down with north up and no padding. The map keeps its camera within its zoom limits, so for a
 /// deep tile, raise the maximum zoom past the camera's with `mln_map_set_bounds()`.

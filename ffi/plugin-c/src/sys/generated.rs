@@ -136,11 +136,11 @@ pub struct mln_completion {
 }
 /** The ID of a tile.
 
- `canonical_x` and `canonical_y` place the tile in the source's grid at zoom
- `canonical_z`. `overscaled_z` is the zoom that the map draws the tile at, and
- is greater when the source has no tiles that deep. `wrap` says which copy of
- the world holds the tile: zero for the main one, negative to the west, and
- positive to the east.*/
+ mln_tile_id.canonical_x and mln_tile_id.canonical_y place the tile in the
+ source's grid at zoom mln_tile_id.canonical_z. mln_tile_id.overscaled_z is
+ the zoom that the map draws the tile at, and is greater when the source has
+ no tiles that deep. mln_tile_id.wrap says which copy of the world holds the
+ tile: zero for the main one, negative to the west, and positive to the east.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_tile_id {
@@ -605,7 +605,8 @@ pub const MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO: mln_style_image_option_field = 1;
 /// Whether the image is a signed distance field, which icons can color.
 pub const MLN_STYLE_IMAGE_OPTION_SDF: mln_style_image_option_field = 2;
 /** Keeps the image after no layer uses it. Without it, the map can remove an
- image that it asked for with a `MapStyleImageMissing` event.*/
+ image that it asked for with a
+ MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_IMAGE_MISSING event.*/
 pub const MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED: mln_style_image_option_field = 128;
 /// The fields that mln_style_image_options sets.
 pub type mln_style_image_option_field = u32;
@@ -633,7 +634,8 @@ pub struct mln_style_image_options {
     /// Whether the image is a signed distance field, which icons can color.
     pub sdf: bool,
     /** Keeps the image after no layer uses it. Without it, the map can remove an
- image that it asked for with a `MapStyleImageMissing` event.*/
+ image that it asked for with a
+ MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_IMAGE_MISSING event.*/
     pub keep_unused: bool,
 }
 pub const MLN_STYLE_IMAGE_INFO_CONTENT: mln_style_image_info_field = 1;
@@ -3017,7 +3019,7 @@ unsafe extern "C" {
  `source_id`.
 
  A tile source with a URL has no attribution until its TileJSON loads, which
- raises a `MapSourceChanged` event.
+ raises a MLN_RUNTIME_EVENT_TYPE_MAP_SOURCE_CHANGED event.
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
@@ -3077,8 +3079,9 @@ unsafe extern "C" {
     ) -> mln_status;
     /** Adds a GeoJSON source with no data.
 
- Give it data with `set_geo_json_source_data` or `set_geo_json_source_url`.
- Its options stay fixed for as long as the style holds it.
+ Give it data with mln_map_set_geo_json_source_data() or
+ mln_map_set_geo_json_source_url(). Its options stay fixed for as long as the
+ style holds it.
 
  `attribution` is the source's
  [attribution](https://maplibre.org/maplibre-style-spec/sources/#attribution),

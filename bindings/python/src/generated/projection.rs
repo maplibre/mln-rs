@@ -330,7 +330,7 @@ impl PyMapProjection {
     }
 
     /// Finds the screen points of several coordinates, as
-    /// :meth:``pixel_for_lat_lng` <mln.projection.MapProjection.pixel_for_lat_lng>` does.
+    /// :meth:`~mln.projection.MapProjection.pixel_for_lat_lng` does.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when a coordinate isn't on the globe.
     #[pyo3(signature = (coordinates))]
@@ -357,7 +357,7 @@ impl PyMapProjection {
     }
 
     /// Finds the coordinates at several screen points, as
-    /// :meth:``lat_lng_for_pixel` <mln.projection.MapProjection.lat_lng_for_pixel>` does.
+    /// :meth:`~mln.projection.MapProjection.lat_lng_for_pixel` does.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when a point isn't finite.
     #[pyo3(signature = (points))]

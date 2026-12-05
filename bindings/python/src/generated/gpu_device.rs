@@ -148,7 +148,7 @@ impl PyGpuDevice {
     /// :attr:`~mln.render_target.GpuExportKind.OPAQUE_FD`, and that with
     /// ``VK_EXT_external_memory_dma_buf`` and ``VK_EXT_image_drm_format_modifier`` for
     /// :attr:`~mln.render_target.GpuExportKind.DMA_BUF`. List the ones you enabled in
-    /// :meth:``enabled_extensions` <mln.gpu_device.GpuDevice.wrap_vulkan>`. When the GPU supports
+    /// :meth:`enabled_extensions <mln.gpu_device.GpuDevice.wrap_vulkan>`. When the GPU supports
     /// timeline semaphores, also enable the ``timelineSemaphore`` feature, of Vulkan 1.2 or
     /// ``VK_KHR_timeline_semaphore``: the device offers
     /// :attr:`~mln.render_target.GpuSyncKind.VULKAN_TIMELINE_SEMAPHORE` wherever the GPU supports it.
@@ -317,8 +317,8 @@ impl PyGpuDevice {
 
     /// Reads what the device can do.
     ///
-    /// Check :attr:``export_kinds` <mln.gpu_device.GpuDeviceCapabilities.export_kinds>` before you
-    /// attach an exported ring, to choose between the ring and a way of your own to show the map.
+    /// Check :attr:`~mln.gpu_device.GpuDeviceCapabilities.export_kinds` before you attach an exported
+    /// ring, to choose between the ring and a way of your own to show the map.
     #[pyo3(signature = ())]
     fn get_capabilities<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;

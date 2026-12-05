@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 use mln_ffi_model::c;
 use mln_ffi_model::frontend::{self, Lowered};
+use mln_ffi_model::index::{Index, Segment};
 use mln_ffi_model::schema::{Api, FORMAT, Module};
 use syn::spanned::Spanned;
 use syn::{Item, UseTree};
@@ -113,7 +114,27 @@ pub fn extract(api_dir: &Path, display_root: &Path) -> Result<Api, Errors> {
             }
         }
     }
+    // Each link that the resolver rejects stays as it was, which this would
+    // report again.
+    if errors.is_empty() {
+        dangling_links(&api, &mut errors);
+    }
     if errors.is_empty() { Ok(api) } else { Err(Errors(errors)) }
+}
+
+/// Adds an error for each intra-doc link of `api`'s docs that names no item
+/// of the model, which no emitter could render as its own name for it.
+fn dangling_links(api: &Api, errors: &mut Vec<String>) {
+    let Ok(json) = serde_json::to_string(api) else {
+        errors.push("the binding model doesn't serialize".to_owned());
+        return;
+    };
+    let index = Index::new(api);
+    for segment in index.segments(&json) {
+        if let Segment::Link { id, target: None, .. } = segment {
+            errors.push(format!("the intra-doc link `{id}` names no item of the binding model"));
+        }
+    }
 }
 
 /// The file of module `name` of the directory `dir`.

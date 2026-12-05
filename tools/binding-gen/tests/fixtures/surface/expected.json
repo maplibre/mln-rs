@@ -1216,7 +1216,10 @@
         },
         {
           "name": "collision",
-          "bit": 40
+          "bit": 40,
+          "doc": {
+            "summary": "The boxes that keep labels apart, which [[debug_overlays.tile_borders]] and [[debug_overlays.tile_borders]] draw beside."
+          }
         }
       ],
       "constants": [

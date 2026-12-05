@@ -461,7 +461,8 @@ pub(crate) unsafe extern "C" fn mln_map_projection_lat_lng_for_pixel_unwrapped(
     })
 }
 
-/// Finds the screen points of several coordinates, as `pixel_for_lat_lng` does.
+/// Finds the screen points of several coordinates, as `mln_map_projection_pixel_for_lat_lng()`
+/// does.
 ///
 /// # Safety
 ///
@@ -518,7 +519,8 @@ pub(crate) unsafe extern "C" fn mln_map_projection_pixels_for_lat_lngs(
     })
 }
 
-/// Finds the coordinates at several screen points, as `lat_lng_for_pixel` does.
+/// Finds the coordinates at several screen points, as `mln_map_projection_lat_lng_for_pixel()`
+/// does.
 ///
 /// # Safety
 ///

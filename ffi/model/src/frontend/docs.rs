@@ -328,7 +328,14 @@ pub(crate) fn rewrite_links(text: &str, owner: Option<&str>) -> String {
         {
             let path = &target[..end];
             if is_path(path) {
-                let _ = write!(out, "[[{}|{inner}]]", own(path, owner));
+                let path = own(path, owner);
+                // A label that only names the target in code is Rust's name
+                // for it, which each binding replaces with its own.
+                if names_target(inner, &path, owner) {
+                    let _ = write!(out, "[[{path}]]");
+                } else {
+                    let _ = write!(out, "[[{path}|{inner}]]");
+                }
             } else {
                 out.push_str(&rest[..=(close + 2 + end)]);
             }
@@ -353,6 +360,21 @@ pub(crate) fn rewrite_links(text: &str, owner: Option<&str>) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Whether link text `label` is one code span of a path that `path` ends
+/// with, such as `` `release` `` or `` `release()` `` for
+/// `RenderSession::release`.
+fn names_target(label: &str, path: &str, owner: Option<&str>) -> bool {
+    let Some(code) = label.strip_prefix('`').and_then(|code| code.strip_suffix('`')) else {
+        return false;
+    };
+    let code = code.strip_suffix("()").unwrap_or(code);
+    if !is_path(code) {
+        return false;
+    }
+    let code = own(code, owner);
+    path == code || path.strip_suffix(code.as_str()).is_some_and(|rest| rest.ends_with("::"))
 }
 
 /// `path` with a leading `Self` as `owner`.
@@ -481,6 +503,10 @@ mod tests {
             ("See [`LogSeverities::DEFAULT`] and [Info].", "See [[LogSeverities::DEFAULT]] and [[Info]]."),
             ("Call [`Self::evaluate()`].", "Call [[StyleExpression::evaluate]]."),
             ("The [default set](LogSeverities::DEFAULT).", "The [[LogSeverities::DEFAULT|default set]]."),
+            ("Call [`evaluate()`](Self::evaluate).", "Call [[StyleExpression::evaluate]]."),
+            ("A [`Severity::Info`](crate::Severity::Info).", "A [[crate::Severity::Info]]."),
+            ("A [`level`](crate::Severity::Info).", "A [[crate::Severity::Info|`level`]]."),
+            ("[`Info`](Severity::Info) as [`fo`](Severity::Info).", "[[Severity::Info]] as [[Severity::Info|`fo`]]."),
             ("An [expression](https://maplibre.org/x).", "An [expression](https://maplibre.org/x)."),
             ("A `[code]` span and [a][ref].", "A `[code]` span and [a][ref]."),
             ("`[\"rgba\", r]` and [0, 1].", "`[\"rgba\", r]` and [0, 1]."),

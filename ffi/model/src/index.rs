@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::schema::{Api, Constant, Doc, EnumValue, Field, FlagConstant, Function, TypeDef, TypeKind, Variant};
+use crate::schema::{Api, Constant, Doc, EnumValue, Field, FlagBit, FlagConstant, Function, TypeDef, TypeKind, Variant};
 
 /// The items of a model, by id.
 pub struct Index<'a> {
@@ -33,6 +33,11 @@ pub enum Target<'a> {
     FlagConstant {
         owner: &'a TypeDef,
         constant: &'a FlagConstant,
+    },
+    /// A bit of a flags type that names its own bits.
+    FlagBit {
+        owner: &'a TypeDef,
+        bit: &'a FlagBit,
     },
     /// A variant of a union.
     Variant {
@@ -155,10 +160,11 @@ impl<'a> Index<'a> {
             TypeKind::Enum { values, .. } => {
                 values.iter().find(|value| value.name == member).map(|value| Target::EnumValue { owner, value })
             }
-            TypeKind::Flags { constants, .. } => constants
+            TypeKind::Flags { constants, bits, .. } => constants
                 .iter()
                 .find(|constant| constant.name == member)
-                .map(|constant| Target::FlagConstant { owner, constant }),
+                .map(|constant| Target::FlagConstant { owner, constant })
+                .or_else(|| bits.iter().find(|bit| bit.name == member).map(|bit| Target::FlagBit { owner, bit })),
             TypeKind::Union { variants, .. } => {
                 variants.iter().find(|variant| variant.name == member).map(|variant| Target::Variant { owner, variant })
             }

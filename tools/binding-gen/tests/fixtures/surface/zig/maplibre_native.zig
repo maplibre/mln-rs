@@ -1433,6 +1433,8 @@ pub const DebugOverlays = packed struct(u64) {
     /// The borders of each tile.
     tile_borders: bool = false,
     _1: u39 = 0,
+    /// The boxes that keep labels apart, which `DebugOverlays.tile_borders` and
+    /// `DebugOverlays.tile_borders` draw beside.
     collision: bool = false,
     _41: u23 = 0,
 

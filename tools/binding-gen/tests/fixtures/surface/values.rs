@@ -20,6 +20,8 @@ pub struct LatLng {
     bits(
         /// The borders of each tile.
         TILE_BORDERS = 0,
+        /// The boxes that keep labels apart, which [`DebugOverlays::TILE_BORDERS`]
+        /// and [`TILE_BORDERS`](DebugOverlays::TILE_BORDERS) draw beside.
         COLLISION = 40,
     ),
     constants(

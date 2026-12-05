@@ -53,8 +53,8 @@ typedef struct mln_offline_tile_pyramid_region_definition {
 /**
  * An offline region that covers a GeoJSON geometry.
  *
- * The fields other than `geometry` mean the same as those of
- * mln_offline_tile_pyramid_region_definition.
+ * The fields other than mln_offline_geometry_region_definition.geometry mean
+ * the same as those of mln_offline_tile_pyramid_region_definition.
  */
 typedef struct mln_offline_geometry_region_definition {
   mln_buffer_view style_url;
@@ -585,8 +585,8 @@ typedef enum mln_tile_lod_mode : uint32_t {
 } mln_tile_lod_mode;
 
 /**
- * All the settings for how a map picks the tiles to load, as `MapTileOptions`
- * sets them.
+ * All the settings for how a map picks the tiles to load, as
+ * mln_map_tile_options sets them.
  */
 typedef struct mln_map_tile_settings {
   /** How many zoom levels lower the map also loads tiles for. */
@@ -602,7 +602,7 @@ typedef struct mln_map_tile_settings {
   mln_tile_lod_mode lod_mode;
 } mln_map_tile_settings;
 
-/** All the limits on a map's camera, as `BoundOptions` sets them. */
+/** All the limits on a map's camera, as mln_bound_options sets them. */
 typedef struct mln_camera_bounds {
   /**
    * The area that the camera's center stays within, which covers the whole
@@ -621,7 +621,7 @@ typedef struct mln_camera_bounds {
 
 /**
  * A map camera's whole position and orientation in three dimensions, as
- * `FreeCameraOptions` sets them.
+ * mln_free_camera_options sets them.
  */
 typedef struct mln_free_camera {
   mln_vec3 position;
@@ -988,8 +988,8 @@ MLN_API mln_status mln_map_release(
 /**
  * Releases a map in any state, and finishes in the background.
  *
- * Use it from destructors and finalizers, and `release` elsewhere. A map that
- * was released or disposed already is left as it is.
+ * Use it from destructors and finalizers, and mln_map_release() elsewhere. A
+ * map that was released or disposed already is left as it is.
  */
 MLN_API mln_status
 mln_map_dispose(mln_map map, mln_diagnostic* out_diagnostic) MLN_NOEXCEPT;
@@ -998,7 +998,7 @@ mln_map_dispose(mln_map map, mln_diagnostic* out_diagnostic) MLN_NOEXCEPT;
  * Copies the map's state.
  *
  * The copy doesn't wait for pending commands. To read the camera after they
- * apply, use `get_camera`.
+ * apply, use mln_map_get_camera().
  *
  * Returns:
  * - MLN_STATUS_INVALID_STATE until the map is ready, or when it was released.
@@ -1051,8 +1051,8 @@ MLN_API mln_status mln_map_request_repaint(
 ) MLN_NOEXCEPT;
 
 /**
- * Holds back the map's changes from rendering until `end_command_group`, so
- * they show in the same frame.
+ * Holds back the map's changes from rendering until
+ * mln_map_end_command_group(), so they show in the same frame.
  *
  * Groups nest, and the changes render when the outermost group ends.
  *
@@ -1070,7 +1070,7 @@ MLN_API mln_status mln_map_begin_command_group(
 ) MLN_NOEXCEPT;
 
 /**
- * Ends the group that `begin_command_group` began.
+ * Ends the group that mln_map_begin_command_group() began.
  *
  * Returns:
  * - MLN_STATUS_INVALID_STATE when the map was released.
@@ -1095,8 +1095,9 @@ MLN_API mln_status mln_map_end_command_group(
  * a style loads. Removing a source from the style removes the state of its
  * features, and a style that loads removes the state of every source, so a
  * later source with the same ID starts with no state. To set state for a new
- * style's sources, wait until `set_style_url` or `set_style_json` completes.
- * The style load removes state set before then.
+ * style's sources, wait until mln_map_set_style_url() or
+ * mln_map_set_style_json() completes. The style load removes state set before
+ * then.
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the selector has no source ID or feature
@@ -1119,7 +1120,7 @@ MLN_API mln_status mln_map_set_feature_state(
  * Reads the state of a feature, as a JSON object.
  *
  * The object is empty when the feature has no state, including after its source
- * leaves the style or a style loads, as `set_feature_state` describes.
+ * leaves the style or a style loads, as mln_map_set_feature_state() describes.
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the selector has no source ID or feature
@@ -1224,8 +1225,8 @@ MLN_API mln_status mln_map_set_style_url(
  * Loads the map's style from `json`.
  *
  * The command completes once the style has parsed, and the map's style is then
- * loaded, as `set_style_url` describes. The style's sources, sprites, and
- * glyphs load in the background.
+ * loaded, as mln_map_set_style_url() describes. The style's sources, sprites,
+ * and glyphs load in the background.
  *
  * Returns:
  * - MLN_STATUS_INVALID_STATE when the map was released.
@@ -1263,7 +1264,7 @@ MLN_API mln_status mln_map_get_loaded_style_json(
 
 /**
  * Reads the URL of the map's style, which is empty when the style came from
- * `set_style_json`.
+ * mln_map_set_style_json().
  *
  * Returns:
  * - MLN_STATUS_INVALID_STATE when the map was released.

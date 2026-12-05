@@ -101,6 +101,9 @@ fn link(target: Target<'_>) -> String {
         Target::Field { owner, field } => format!("{}.{}", owner.c.name, field.name),
         Target::EnumValue { value, .. } => value.c.clone(),
         Target::FlagConstant { constant, .. } => constant.c.clone(),
+        Target::FlagBit { owner, bit } => {
+            owner.c.bits.as_ref().and_then(|bits| bits.get(&bit.name)).map_or_else(|| bit.name.clone(), str::to_owned)
+        }
         Target::Variant { variant, .. } => variant.c.clone(),
     }
 }

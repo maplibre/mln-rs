@@ -428,10 +428,10 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_create(
 /// windows and Vulkan surfaces, `VK_KHR_external_semaphore_fd` for `MLN_GPU_SYNC_KIND_SYNC_FD`,
 /// `VK_KHR_external_memory_fd` for `MLN_GPU_EXPORT_KIND_OPAQUE_FD`, and that with
 /// `VK_EXT_external_memory_dma_buf` and `VK_EXT_image_drm_format_modifier` for
-/// `MLN_GPU_EXPORT_KIND_DMA_BUF`. List the ones you enabled in `enabled_extensions`. When the GPU
-/// supports timeline semaphores, also enable the `timelineSemaphore` feature, of Vulkan 1.2 or
-/// `VK_KHR_timeline_semaphore`: the device offers `MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE`
-/// wherever the GPU supports it.
+/// `MLN_GPU_EXPORT_KIND_DMA_BUF`. List the ones you enabled in
+/// `mln_vulkan_device_options.enabled_extensions`. When the GPU supports timeline semaphores, also
+/// enable the `timelineSemaphore` feature, of Vulkan 1.2 or `VK_KHR_timeline_semaphore`: the device
+/// offers `MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE` wherever the GPU supports it.
 ///
 /// Keep the objects that the descriptor names alive until every session on the device detaches or
 /// is released, or is abandoned, and the device is released.
@@ -581,8 +581,8 @@ pub(crate) extern "C" fn mln_gpu_device_release(device: mln_gpu_device) {
 
 /// Reads what the device can do.
 ///
-/// Check `export_kinds` before you attach an exported ring, to choose between the ring and a way of
-/// your own to show the map.
+/// Check `mln_gpu_device_capabilities.export_kinds` before you attach an exported ring, to choose
+/// between the ring and a way of your own to show the map.
 ///
 /// # Safety
 ///

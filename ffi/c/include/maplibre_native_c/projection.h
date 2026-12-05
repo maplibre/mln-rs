@@ -144,7 +144,8 @@ MLN_API mln_status mln_map_projection_lat_lng_for_pixel_unwrapped(
 ) MLN_NOEXCEPT;
 
 /**
- * Finds the screen points of several coordinates, as `pixel_for_lat_lng` does.
+ * Finds the screen points of several coordinates, as
+ * mln_map_projection_pixel_for_lat_lng() does.
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when a coordinate isn't on the globe.
@@ -162,7 +163,8 @@ MLN_API mln_status mln_map_projection_pixels_for_lat_lngs(
 ) MLN_NOEXCEPT;
 
 /**
- * Finds the coordinates at several screen points, as `lat_lng_for_pixel` does.
+ * Finds the coordinates at several screen points, as
+ * mln_map_projection_lat_lng_for_pixel() does.
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when a point isn't finite.

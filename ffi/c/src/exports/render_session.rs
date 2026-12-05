@@ -394,10 +394,10 @@ pub(crate) unsafe extern "C" fn mln_render_session_release(
 
 /// Releases the session in any state, and finishes in the background.
 ///
-/// Use it from destructors and finalizers, and `release` elsewhere. It ends the session as a
-/// release does, except that it abandons a session whose frames you hold, which ends those frames.
-/// Keep servicing a session that your graphics thread drives until its driver work no longer
-/// accepts it. A session that was released or disposed already is left as it is.
+/// Use it from destructors and finalizers, and `mln_render_session_release()` elsewhere. It ends
+/// the session as a release does, except that it abandons a session whose frames you hold, which
+/// ends those frames. Keep servicing a session that your graphics thread drives until its driver
+/// work no longer accepts it. A session that was released or disposed already is left as it is.
 ///
 /// # Safety
 ///
@@ -576,7 +576,8 @@ pub(crate) unsafe extern "C" fn mln_render_session_demand_frame(
 ///
 /// At the first display refresh after the session has something new to draw, the library demands a
 /// frame without flags and with token 0, unless you demanded one first. Each call replaces the
-/// session's pacing, which `stop_frame_pacing` stops. You can call it once the attach call returns.
+/// session's pacing, which `mln_render_session_stop_frame_pacing()` stops. You can call it once the
+/// attach call returns.
 ///
 /// On iOS, macOS, and tvOS, the library uses a `CADisplayLink` on a thread of its own. With a view,
 /// call it on the main thread. The library asks the system for the frame rate limit's refresh rate.

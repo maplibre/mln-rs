@@ -60,10 +60,10 @@ pub(crate) fn encode_camera_query_result(
 
 /// Computes the camera that shows exactly one tile on a square map.
 ///
-/// Jump a map in :attr:``MapMode::Tile` <mln.maps.MapMode.TILE>` to the camera to render the tile,
-/// where ``logical_size`` is the map's size. The camera centers the tile, zooms until the tile
-/// fills the map, and looks straight down with north up and no padding. The map keeps its camera
-/// within its zoom limits, so for a deep tile, raise the maximum zoom past the camera's with
+/// Jump a map in :attr:`~mln.maps.MapMode.TILE` to the camera to render the tile, where
+/// ``logical_size`` is the map's size. The camera centers the tile, zooms until the tile fills the
+/// map, and looks straight down with north up and no padding. The map keeps its camera within its
+/// zoom limits, so for a deep tile, raise the maximum zoom past the camera's with
 /// :meth:`~mln.maps.Map.set_bounds`.
 ///
 /// :raises ~mln.errors.InvalidArgumentError: when ``logical_size`` isn't square, or is wider than

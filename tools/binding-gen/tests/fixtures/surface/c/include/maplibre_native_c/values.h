@@ -31,6 +31,10 @@ typedef struct mln_lat_lng {
 typedef enum mln_debug_overlay_flag : uint64_t {
   /** The borders of each tile. */
   MLN_DEBUG_OVERLAY_FLAG_TILE_BORDERS = 1ULL << 0,
+  /**
+   * The boxes that keep labels apart, which MLN_DEBUG_OVERLAY_FLAG_TILE_BORDERS
+   * and MLN_DEBUG_OVERLAY_FLAG_TILE_BORDERS draw beside.
+   */
   MLN_DEBUG_OVERLAY_FLAG_COLLISION = 1ULL << 40,
   /** Every overlay. */
   MLN_DEBUG_OVERLAY_FLAG_ALL = MLN_DEBUG_OVERLAY_FLAG_TILE_BORDERS |

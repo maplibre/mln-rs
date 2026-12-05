@@ -92,8 +92,9 @@ typedef enum mln_camera_update_mode : uint32_t {
 /**
  * How a camera change ended.
  *
- * A change that ends in more than one way reports `Cancelled` if any of it was
- * cancelled, and otherwise `Replaced` if any of it was replaced.
+ * A change that ends in more than one way reports
+ * MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED if any of it was cancelled, and
+ * otherwise MLN_CAMERA_TRANSITION_OUTCOME_REPLACED if any of it was replaced.
  */
 typedef enum mln_camera_transition_outcome : uint32_t {
   /** The camera finished the change. */
@@ -390,7 +391,7 @@ typedef enum mln_map_tile_option_field : uint32_t {
   MLN_MAP_TILE_OPTION_LOD_PITCH_THRESHOLD = 1U << 3,
   /** Zoom levels to add for picking the detail. Below 0 loads fewer tiles. */
   MLN_MAP_TILE_OPTION_LOD_ZOOM_SHIFT = 1U << 4,
-  /** `TileLodMode::Distance` ignores the minimum radius. */
+  /** MLN_TILE_LOD_MODE_DISTANCE ignores the minimum radius. */
   MLN_MAP_TILE_OPTION_LOD_MODE = 1U << 5,
 } mln_map_tile_option_field;
 
@@ -420,7 +421,7 @@ typedef struct mln_map_tile_options {
   double lod_pitch_threshold;
   /** Zoom levels to add for picking the detail. Below 0 loads fewer tiles. */
   double lod_zoom_shift;
-  /** `TileLodMode::Distance` ignores the minimum radius. */
+  /** MLN_TILE_LOD_MODE_DISTANCE ignores the minimum radius. */
   mln_tile_lod_mode lod_mode;
 } mln_map_tile_options;
 
@@ -522,7 +523,7 @@ MLN_API mln_status mln_map_update_camera(
  *
  * A delta that replaces an animated one starts from where that animation left
  * the camera, so the rest of the replaced change never happens. To reach an
- * exact camera, use `update_camera`.
+ * exact camera, use mln_map_update_camera().
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when a part of the delta or the animation is
@@ -621,7 +622,7 @@ MLN_API mln_status mln_map_camera_for_lat_lng_bounds(
 
 /**
  * Computes a camera that fits `coordinates` in the map's view, as
- * `camera_for_lat_lng_bounds` does.
+ * mln_map_camera_for_lat_lng_bounds() does.
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when there are no coordinates, one isn't on the
@@ -646,7 +647,7 @@ MLN_API mln_status mln_map_camera_for_lat_lngs(
 
 /**
  * Computes a camera that fits a GeoJSON geometry in the map's view, as
- * `camera_for_lat_lng_bounds` does.
+ * mln_map_camera_for_lat_lng_bounds() does.
  *
  * The geometry is a GeoJSON geometry object with at least one coordinate, not a
  * feature.
@@ -674,10 +675,10 @@ MLN_API mln_status mln_map_camera_for_geometry(
  * Moves the camera to fit `bounds` in the map's view, at once or with an
  * animation, and completes once the change ends.
  *
- * The camera is the one that `camera_for_lat_lng_bounds` computes after the
- * commands sent before this one apply. Animations of the padding, bearing, and
- * pitch that the fit leaves out keep running, unless the change's center stops
- * them, as MLN_CAMERA_TRANSITION_OUTCOME_REPLACED describes.
+ * The camera is the one that mln_map_camera_for_lat_lng_bounds() computes after
+ * the commands sent before this one apply. Animations of the padding, bearing,
+ * and pitch that the fit leaves out keep running, unless the change's center
+ * stops them, as MLN_CAMERA_TRANSITION_OUTCOME_REPLACED describes.
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the bounds aren't on the globe or their
@@ -852,7 +853,7 @@ MLN_API mln_status mln_map_set_projection_mode(
 /**
  * Computes the camera that shows exactly one tile on a square map.
  *
- * Jump a map in `MapMode::Tile` to the camera to render the tile, where
+ * Jump a map in MLN_MAP_MODE_TILE to the camera to render the tile, where
  * `logical_size` is the map's size. The camera centers the tile, zooms until
  * the tile fills the map, and looks straight down with north up and no padding.
  * The map keeps its camera within its zoom limits, so for a deep tile, raise

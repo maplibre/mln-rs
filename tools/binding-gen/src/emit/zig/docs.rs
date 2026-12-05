@@ -41,6 +41,7 @@ fn link(target: Target<'_>) -> String {
         Target::FlagConstant { owner, constant } => {
             format!("{}.{}", names::ty(&owner.id), names::ident(&constant.name))
         }
+        Target::FlagBit { owner, bit } => format!("{}.{}", names::ty(&owner.id), names::ident(&bit.name)),
         Target::Variant { owner, variant } => format!("{}.{}", names::ty(&owner.id), names::ident(&variant.name)),
     }
 }

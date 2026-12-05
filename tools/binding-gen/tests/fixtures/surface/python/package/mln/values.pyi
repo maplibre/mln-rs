@@ -36,6 +36,10 @@ class DebugOverlays(enum.IntFlag):
     TILE_BORDERS = 1
     """The borders of each tile."""
     COLLISION = 1099511627776
+    """The boxes that keep labels apart, which
+    :attr:`~mln.values.DebugOverlays.TILE_BORDERS` and
+    :attr:`~mln.values.DebugOverlays.TILE_BORDERS` draw beside.
+    """
     ALL = 1099511627777
     """Every overlay."""
 
