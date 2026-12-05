@@ -117,7 +117,7 @@ pub(crate) fn file(items: &[RustItem]) -> Result<String, String> {
 }
 
 /// `ty` as Rust names it.
-fn rust(ty: &CType) -> String {
+pub(crate) fn rust(ty: &CType) -> String {
     ty.rust().to_string().replace(" :: ", "::").replace("* const", "*const").replace("* mut", "*mut")
 }
 

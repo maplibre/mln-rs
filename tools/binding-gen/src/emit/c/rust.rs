@@ -105,6 +105,7 @@ pub(crate) fn mod_rs(modules: &[&str]) -> String {
     for module in modules {
         let _ = writeln!(out, "pub(crate) mod {module};");
     }
+    let _ = writeln!(out, "\nmod signatures;\n#[cfg(target_family = \"wasm\")]\npub(crate) mod trampolines;");
     out
 }
 
@@ -3434,9 +3435,8 @@ fn doc_attrs(text: &str) -> TokenStream {
     quote!(#(#[doc = #lines])*)
 }
 
-/// The file: the banner, the module's doc, its imports, and its items,
-/// formatted, with their comments and `export!` bodies.
-fn finish(doc: &str, uses: &Uses, items: &[TokenStream], comments: &[String]) -> Result<String, String> {
+/// A generated file's beginning: the banner and the module's doc.
+pub(crate) fn head(doc: &str) -> String {
     let mut out = format!("{BANNER}\n");
     for (index, paragraph) in reflow(doc, WIDTH - 4).into_iter().enumerate() {
         if index > 0 {
@@ -3447,6 +3447,22 @@ fn finish(doc: &str, uses: &Uses, items: &[TokenStream], comments: &[String]) ->
         }
     }
     out.push('\n');
+    out
+}
+
+/// `items`, printed one after another with a blank line between them.
+pub(crate) fn items(file: syn::File) -> String {
+    file.items
+        .into_iter()
+        .map(|item| prettyplease::unparse(&syn::File { shebang: None, attrs: Vec::new(), items: vec![item] }))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The file: the banner, the module's doc, its imports, and its items,
+/// formatted, with their comments and `export!` bodies.
+fn finish(doc: &str, uses: &Uses, items: &[TokenStream], comments: &[String]) -> Result<String, String> {
+    let mut out = head(doc);
     out.push_str(&uses.text());
     let file: syn::File =
         syn::parse2(quote!(#(#items)*)).map_err(|error| format!("generated Rust doesn't parse: {error}"))?;

@@ -13,12 +13,17 @@
 //!   primitives.
 //! - `types`: the Rust form of the headers' types, which the exports and
 //!   ffi/c's handwritten modules name.
+//! - `signatures`: a check that each export has its header's signature.
+//! - `trampolines`: for the browser build, a trampoline for each callback
+//!   typedef, which forwards its calls to the JavaScript host.
 //!
 //! Every rule applies to every item alike: nothing here names an item of the
 //! surface.
 
 pub(crate) mod header;
 pub(crate) mod rust;
+pub(crate) mod signatures;
+pub(crate) mod trampolines;
 pub(crate) mod types;
 
 use std::path::PathBuf;
@@ -34,7 +39,9 @@ use crate::emit::c_abi;
 pub const EXPORTS_DIR: &str = "ffi/c/src/exports";
 
 /// The exports of every module that has functions, the types of every
-/// module's header (`types.rs`), and their `mod.rs`.
+/// module's header (`types.rs`), the check of the exports' signatures
+/// (`signatures.rs`), the browser build's trampolines of the headers'
+/// callbacks (`trampolines.rs`), and their `mod.rs`.
 ///
 /// # Errors
 ///
@@ -50,10 +57,25 @@ pub fn exports(api: &Api) -> Result<Vec<Output>, String> {
         }
     }
     let mut items = Vec::new();
+    let mut declared = Vec::new();
     for module in &api.modules {
-        items.extend(header::module(&model, module)?.rust);
+        let header = header::module(&model, module)?;
+        items.extend(header.rust);
+        declared.push((module.name.as_str(), header.functions));
     }
+    let functions: Vec<_> = declared
+        .iter()
+        .flat_map(|(module, functions)| functions.iter().map(move |function| (*module, function)))
+        .collect();
     outputs.push(Output { path: PathBuf::from(EXPORTS_DIR).join("types.rs"), contents: types::file(&items)? });
+    outputs.push(Output {
+        path: PathBuf::from(EXPORTS_DIR).join("signatures.rs"),
+        contents: signatures::file(&functions)?,
+    });
+    outputs.push(Output {
+        path: PathBuf::from(EXPORTS_DIR).join("trampolines.rs"),
+        contents: trampolines::file(&model, &items)?,
+    });
     outputs.push(Output { path: PathBuf::from(EXPORTS_DIR).join("mod.rs"), contents: rust::mod_rs(&modules) });
     Ok(outputs)
 }

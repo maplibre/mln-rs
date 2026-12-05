@@ -75,7 +75,9 @@ mod upcalls {
     #[wasm_bindgen(js_name = mlnWebUpcallPointer)]
     #[must_use]
     pub fn pointer(name: &str) -> u32 {
-        crate::generated::trampolines::pointer(name).map_or(0, |pointer| pointer as u32)
+        crate::exports::trampolines::pointer(name)
+            .or_else(|| crate::generated::trampolines::pointer(name))
+            .map_or(0, |pointer| pointer as u32)
     }
 
     /// Calls the host's dispatcher. A dispatcher that throws, or none, gives

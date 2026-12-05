@@ -58,13 +58,23 @@ pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<Declared, Str
         }
     }
     let rust = core::mem::take(&mut header.rust);
-    Ok(Declared { header: header.finish(&module.doc), rust })
+    let functions = core::mem::take(&mut header.functions);
+    Ok(Declared { header: header.finish(&module.doc), rust, functions })
 }
 
 /// A module's header, and the Rust items of its declarations.
 pub(crate) struct Declared {
     pub(crate) header: String,
     pub(crate) rust: Vec<RustItem>,
+    /// Its functions, as it declares them, in order.
+    pub(crate) functions: Vec<Declaration>,
+}
+
+/// A function as a header declares it.
+pub(crate) struct Declaration {
+    pub(crate) name: String,
+    pub(crate) returns: Returns,
+    pub(crate) params: Vec<Member>,
 }
 
 /// The marker that begins every generated header, which tells it from a
@@ -179,6 +189,8 @@ struct Header<'a> {
     body: String,
     /// The Rust items of the declarations, as the C library declares them.
     rust: Vec<RustItem>,
+    /// The functions that the header declares.
+    functions: Vec<Declaration>,
     /// The C types that the declarations name.
     used: BTreeSet<String>,
     /// The types and functions left out, by C name, with the reason.
@@ -220,7 +232,15 @@ fn release_of(model: &Model<'_>, ty: &TypeRef) -> Result<Option<String>, String>
 
 impl<'a> Header<'a> {
     fn new(model: &'a Model<'a>, module: &'a str) -> Self {
-        Self { model, module, body: String::new(), rust: Vec::new(), used: BTreeSet::new(), left_out: Vec::new() }
+        Self {
+            model,
+            module,
+            body: String::new(),
+            rust: Vec::new(),
+            functions: Vec::new(),
+            used: BTreeSet::new(),
+            left_out: Vec::new(),
+        }
     }
 
     /// `#define NAME value`, with the suffix of the value's C type. A 64-bit
@@ -630,6 +650,11 @@ impl<'a> Header<'a> {
         let params = if params.is_empty() { vec!["void".to_owned()] } else { params };
         let declaration = function_like(&returns, name, &params);
         let _ = writeln!(self.body, "{declaration}\n");
+        self.functions.push(Declaration {
+            name: name.to_owned(),
+            returns: signature.returns.clone(),
+            params: signature.params.clone(),
+        });
     }
 
     /// Each member's declaration, noting the types it names.
