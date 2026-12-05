@@ -732,6 +732,9 @@ fn wrap_plain(text: &str, width: usize) -> Vec<String> {
 
 /// `__all__`, a name on each line.
 fn all_list(names: &[String]) -> String {
+    if names.is_empty() {
+        return "__all__ = []\n".to_owned();
+    }
     let mut out = String::from("__all__ = [\n");
     for name in names {
         let _ = writeln!(out, "    \"{name}\",");
