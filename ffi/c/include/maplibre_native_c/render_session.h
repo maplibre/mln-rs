@@ -90,7 +90,8 @@ typedef struct mln_render_session_attach_options {
    * mln_gpu_device_capabilities.depth_export_kinds has the ring's kind. Keeping
    * depth costs memory bandwidth, most on tile-based GPUs. A borrowed ring
    * keeps depth in the textures that you give it instead, and the other targets
-   * keep none, so an attach to them with `keep_depth` fails as unsupported.
+   * keep none, so an attach to them with
+   * mln_render_session_attach_options.keep_depth fails as unsupported.
    */
   bool keep_depth;
 } mln_render_session_attach_options;

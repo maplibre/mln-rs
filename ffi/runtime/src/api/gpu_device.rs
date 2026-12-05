@@ -103,8 +103,9 @@ pub struct VulkanDeviceDescriptor {
     pub physical_device: NativePointer,
     /// A `VkDevice`.
     pub device: NativePointer,
-    /// A `VkQueue` from `graphics_queue_family_index`
-    /// that supports graphics. If you submit to it too, give the device your
+    /// A `VkQueue` from
+    /// [`graphics_queue_family_index`](Self::graphics_queue_family_index) that
+    /// supports graphics. If you submit to it too, give the device your
     /// [`QueueLock`].
     pub graphics_queue: NativePointer,
     pub graphics_queue_family_index: u32,
@@ -165,10 +166,10 @@ pub struct GpuDeviceCapabilities {
     pub sync_kinds: GpuSyncKinds,
     /// The formats of the depth textures that a borrowed ring takes.
     pub depth_stencil_formats: DepthStencilFormats,
-    /// The kinds of `export_kinds` whose rings also
-    /// share each frame's depth texture, when the session keeps it. An
-    /// IOSurface or a dmabuf holds no depth format, so only
-    /// [`GpuExportKind::OpaqueFd`] can be here.
+    /// The kinds of [`export_kinds`](Self::export_kinds) whose rings also share
+    /// each frame's depth texture, when the session keeps it. An IOSurface or a
+    /// dmabuf holds no depth format, so only [`GpuExportKind::OpaqueFd`] can be
+    /// here.
     pub depth_export_kinds: GpuExportKinds,
 }
 

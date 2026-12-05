@@ -46,7 +46,7 @@ pub(super) fn callback(cx: &Context<'_>, args: TokenStream, item: &Item, errors:
         return None;
     };
     forbid_cfg(&method.attrs, errors);
-    let method_doc = docs::member(&method.attrs, &method.sig.ident, errors);
+    let method_doc = docs::member(&method.attrs, &method.sig.ident, None, errors);
     attrs::helpers(&method.attrs, &[], "a callback's method", errors);
     no_generics(&method.sig.generics, errors);
     let mut receiver = false;

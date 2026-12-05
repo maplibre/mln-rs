@@ -20,6 +20,9 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
                 "items.rs:9:5: each value has an explicit discriminant",
                 "items.rs:15:15: an `Option` field has `#[ffi(bit = n)]` unless its type can hold none itself",
                 "items.rs:19:12: an item of the binding surface has a doc comment",
+                "items.rs:26:12: `logical_size` names a field in Rust's case, which each binding names in its own: \
+                 link it, [`logical_size`](Self::logical_size)",
+                "items.rs:29:9: `logical_size` names a field in Rust's case",
                 "mod.rs:7:1: a module of the binding surface exists on every platform",
             ]),
         ),

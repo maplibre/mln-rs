@@ -273,7 +273,7 @@ pub struct QueueLock {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WglContextDescriptor {
     /// An `HDC` with the pixel format of
-    /// `share_context`.
+    /// [`share_context`](Self::share_context).
     pub device_context: NativePointer,
     /// Your `HGLRC`.
     pub share_context: NativePointer,
@@ -283,15 +283,14 @@ pub struct WglContextDescriptor {
 
 /// Your EGL context, which each session's context shares objects with.
 ///
-/// Each session makes its context on `display` with
-/// `config` and the client API and version of
-/// `share_context`.
+/// Each session makes its context on `display` with `config` and the client API
+/// and version of [`share_context`](Self::share_context).
 #[ffi::record]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EglContextDescriptor {
     /// An `EGLDisplay`, which you initialized.
     pub display: NativePointer,
-    /// The `EGLConfig` of `share_context`.
+    /// The `EGLConfig` of [`share_context`](Self::share_context).
     pub config: NativePointer,
     /// Your `EGLContext`.
     pub share_context: NativePointer,
@@ -512,11 +511,11 @@ pub struct OhosWindowTarget {
 /// A canvas to present to.
 ///
 /// The session makes the canvas's "webgpu" or "webgl2" context with the
-/// device's backend, and sets the canvas's size to `logical_size` at the map's
-/// scale factor. Attached without a device, it renders with the build's
-/// backend: a WebGPU build asks the browser for a device, and attaches once it
-/// has one. For an OpenGL device that wraps your WebGL2 context, the canvas must
-/// be the context's own.
+/// device's backend, and sets the canvas's size to
+/// [`logical_size`](Self::logical_size) at the map's scale factor. Attached
+/// without a device, it renders with the build's backend: a WebGPU build asks
+/// the browser for a device, and attaches once it has one. For an OpenGL device
+/// that wraps your WebGL2 context, the canvas must be the context's own.
 ///
 /// When the browser loses a WebGPU session's device, the session fails as its
 /// target is lost, and once you release it, you can attach a new session to the
@@ -576,19 +575,22 @@ pub struct MetalBorrowedTexture {
 /// A ring of your Metal textures to render into, on the Metal device that you
 /// attach on.
 ///
-/// `physical_width` and `physical_height` give the textures' size in pixels,
-/// which is usually `logical_size` times the map's scale factor. The textures
-/// must all have that size, the device's `MTLDevice`, one pixel format, one
-/// sample, and `MTLTextureUsageRenderTarget`. The ring holds up to
+/// [`physical_width`](Self::physical_width) and
+/// [`physical_height`](Self::physical_height) give the textures' size in
+/// pixels, which is usually [`logical_size`](Self::logical_size) times the
+/// map's scale factor. The textures must all have that size, the device's
+/// `MTLDevice`, one pixel format, one sample, and
+/// `MTLTextureUsageRenderTarget`. The ring holds up to
 /// [`TEXTURE_RING_MAX_DEPTH`] distinct textures.
 ///
-/// Give the ring `depth_textures` to draw into each frame depth-tested against
-/// the map, as a frame's projection says: one for each of `textures`, at the
-/// same index, or none. Each frame clears the one at its slot, renders the
-/// map's depth and stencil into it, and stores them. They must have the size of
-/// `textures`, one of the depth and stencil pixel formats that the device's
-/// capabilities report, one sample, `MTLTextureUsageRenderTarget`, and a
-/// storage mode other than `MTLStorageModeMemoryless`.
+/// Give the ring [`depth_textures`](Self::depth_textures) to draw into each
+/// frame depth-tested against the map, as a frame's projection says: one for
+/// each of `textures`, at the same index, or none. Each frame clears the one at
+/// its slot, renders the map's depth and stencil into it, and stores them. They
+/// must have the size of `textures`, one of the depth and stencil pixel formats
+/// that the device's capabilities report, one sample,
+/// `MTLTextureUsageRenderTarget`, and a storage mode other than
+/// `MTLStorageModeMemoryless`.
 #[ffi::record]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MetalBorrowedTexturesTarget {
@@ -629,18 +631,20 @@ pub enum VulkanImageOwner {
 /// A ring of your Vulkan images to render into, on the Vulkan device that you
 /// attach on.
 ///
-/// `physical_width` and `physical_height` give the images' size in pixels,
-/// which is usually `logical_size` times the map's scale factor. Each image must
-/// have that size, `format`, and `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT`, and
-/// belong to the device's `VkDevice`. The ring holds up to
-/// [`TEXTURE_RING_MAX_DEPTH`] distinct images.
+/// [`physical_width`](Self::physical_width) and
+/// [`physical_height`](Self::physical_height) give the images' size in pixels,
+/// which is usually [`logical_size`](Self::logical_size) times the map's scale
+/// factor. Each image must have that size, `format`, and
+/// `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT`, and belong to the device's
+/// `VkDevice`. The ring holds up to [`TEXTURE_RING_MAX_DEPTH`] distinct images.
 ///
-/// Give the ring `depth_textures` to draw into each frame depth-tested against
-/// the map, as a frame's projection says: one for each of `textures`, at the
-/// same index, or none. Each frame clears the one at its slot, renders the
-/// map's depth and stencil into it, stores them, and leaves it in
-/// `depth_final_layout`, with `owner` as for the color image. They must have the
-/// size of `textures`, `depth_format`, one sample, and
+/// Give the ring [`depth_textures`](Self::depth_textures) to draw into each
+/// frame depth-tested against the map, as a frame's projection says: one for
+/// each of `textures`, at the same index, or none. Each frame clears the one at
+/// its slot, renders the map's depth and stencil into it, stores them, and
+/// leaves it in [`depth_final_layout`](Self::depth_final_layout), with `owner`
+/// as for the color image. They must have the size of `textures`,
+/// [`depth_format`](Self::depth_format), one sample, and
 /// `VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`, and their views both the
 /// depth and the stencil aspect.
 #[ffi::record]
@@ -674,17 +678,20 @@ pub struct OpenGlBorrowedTexture {
 /// A ring of your OpenGL textures to render into, on an OpenGL device that
 /// wraps your context.
 ///
-/// `physical_width` and `physical_height` give the textures' size in pixels,
-/// which is usually `logical_size` times the map's scale factor. Each texture
-/// must be in your context's share group, with RGBA8 storage of that size. The
-/// ring holds up to [`TEXTURE_RING_MAX_DEPTH`] distinct textures.
+/// [`physical_width`](Self::physical_width) and
+/// [`physical_height`](Self::physical_height) give the textures' size in
+/// pixels, which is usually [`logical_size`](Self::logical_size) times the
+/// map's scale factor. Each texture must be in your context's share group, with
+/// RGBA8 storage of that size. The ring holds up to [`TEXTURE_RING_MAX_DEPTH`]
+/// distinct textures.
 ///
-/// Give the ring `depth_textures` to draw into each frame depth-tested against
-/// the map, as a frame's projection says: one for each of `textures`, at the
-/// same index, or none. Each frame clears the one at its slot, and renders the
-/// map's depth and stencil into it. They must be `GL_TEXTURE_2D` textures in the
-/// share group, with storage of the size of `textures` in one of the depth and
-/// stencil formats that the device's capabilities report.
+/// Give the ring [`depth_textures`](Self::depth_textures) to draw into each
+/// frame depth-tested against the map, as a frame's projection says: one for
+/// each of `textures`, at the same index, or none. Each frame clears the one at
+/// its slot, and renders the map's depth and stencil into it. They must be
+/// `GL_TEXTURE_2D` textures in the share group, with storage of the size of
+/// `textures` in one of the depth and stencil formats that the device's
+/// capabilities report.
 #[ffi::record]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenGlBorrowedTexturesTarget {
@@ -708,17 +715,20 @@ pub struct WebGlBorrowedTexture {
 /// A ring of your WebGL2 textures to render into, on an OpenGL device that
 /// wraps your `WebGL2RenderingContext`.
 ///
-/// `physical_width` and `physical_height` give the textures' size in pixels,
-/// which is usually `logical_size` times the map's scale factor. Each texture
-/// must be a `GL_TEXTURE_2D` texture of your context with `RGBA8` storage of
-/// that size. The ring holds up to [`TEXTURE_RING_MAX_DEPTH`] distinct textures.
+/// [`physical_width`](Self::physical_width) and
+/// [`physical_height`](Self::physical_height) give the textures' size in
+/// pixels, which is usually [`logical_size`](Self::logical_size) times the
+/// map's scale factor. Each texture must be a `GL_TEXTURE_2D` texture of your
+/// context with `RGBA8` storage of that size. The ring holds up to
+/// [`TEXTURE_RING_MAX_DEPTH`] distinct textures.
 ///
-/// Give the ring `depth_textures` to draw into each frame depth-tested against
-/// the map, as a frame's projection says: one for each of `textures`, at the
-/// same index, or none. Each frame clears the one at its slot, and renders the
-/// map's depth and stencil into it. They must be distinct `GL_TEXTURE_2D`
-/// textures of your context, with storage of the size of `textures` in one of
-/// the depth and stencil formats that the device's capabilities report.
+/// Give the ring [`depth_textures`](Self::depth_textures) to draw into each
+/// frame depth-tested against the map, as a frame's projection says: one for
+/// each of `textures`, at the same index, or none. Each frame clears the one at
+/// its slot, and renders the map's depth and stencil into it. They must be
+/// distinct `GL_TEXTURE_2D` textures of your context, with storage of the size
+/// of `textures` in one of the depth and stencil formats that the device's
+/// capabilities report.
 #[ffi::record]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WebGlBorrowedTexturesTarget {
@@ -740,18 +750,20 @@ pub struct WebGpuBorrowedTexture {
 /// A ring of your WebGPU textures to render into, on a WebGPU device that wraps
 /// yours.
 ///
-/// `physical_width` and `physical_height` give the textures' size in pixels,
-/// which is usually `logical_size` times the map's scale factor. Each texture
-/// must be 2D with that size, `format`, one layer, one mip level, one sample,
-/// and `GPUTextureUsage.RENDER_ATTACHMENT`. The ring holds up to
-/// [`TEXTURE_RING_MAX_DEPTH`] distinct textures.
+/// [`physical_width`](Self::physical_width) and
+/// [`physical_height`](Self::physical_height) give the textures' size in
+/// pixels, which is usually [`logical_size`](Self::logical_size) times the
+/// map's scale factor. Each texture must be 2D with that size, `format`, one
+/// layer, one mip level, one sample, and `GPUTextureUsage.RENDER_ATTACHMENT`.
+/// The ring holds up to [`TEXTURE_RING_MAX_DEPTH`] distinct textures.
 ///
-/// Give the ring `depth_textures` to draw into each frame depth-tested against
-/// the map, as a frame's projection says: one for each of `textures`, at the
-/// same index, or none. Each frame clears the one at its slot, renders the
-/// map's depth and stencil into it, and stores them. They must be 2D with the
-/// size of `textures`, `depth_format`, one layer, one mip level, one sample, and
-/// `GPUTextureUsage.RENDER_ATTACHMENT`.
+/// Give the ring [`depth_textures`](Self::depth_textures) to draw into each
+/// frame depth-tested against the map, as a frame's projection says: one for
+/// each of `textures`, at the same index, or none. Each frame clears the one at
+/// its slot, renders the map's depth and stencil into it, and stores them. They
+/// must be 2D with the size of `textures`,
+/// [`depth_format`](Self::depth_format), one layer, one mip level, one sample,
+/// and `GPUTextureUsage.RENDER_ATTACHMENT`.
 ///
 /// The ring renders on a device that wraps your `GPUDevice`, which no build
 /// makes yet: an attach with the ring fails as unsupported.
@@ -781,25 +793,28 @@ pub struct D3d12BorrowedTexture {
 /// A ring of your D3D12 textures to render into, on the D3D12 device that you
 /// attach on.
 ///
-/// `physical_width` and `physical_height` give the textures' size in pixels,
-/// which is usually `logical_size` times the map's scale factor. Each texture
-/// must be a 2D resource of the device with that size, one mip level, one array
-/// slice, one sample, `D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET`, and one typed
-/// color format that the device renders into, such as
-/// `DXGI_FORMAT_R8G8B8A8_UNORM` or `DXGI_FORMAT_B8G8R8A8_UNORM`. The ring holds up
-/// to [`TEXTURE_RING_MAX_DEPTH`] distinct textures, and references each.
+/// [`physical_width`](Self::physical_width) and
+/// [`physical_height`](Self::physical_height) give the textures' size in
+/// pixels, which is usually [`logical_size`](Self::logical_size) times the
+/// map's scale factor. Each texture must be a 2D resource of the device with
+/// that size, one mip level, one array slice, one sample,
+/// `D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET`, and one typed color format that
+/// the device renders into, such as `DXGI_FORMAT_R8G8B8A8_UNORM` or
+/// `DXGI_FORMAT_B8G8R8A8_UNORM`. The ring holds up to
+/// [`TEXTURE_RING_MAX_DEPTH`] distinct textures, and references each.
 ///
 /// Each texture is in `state` when the session has it, and each frame leaves it
 /// there.
 ///
-/// Give the ring `depth_textures` to draw into each frame depth-tested against
-/// the map, as a frame's projection says: one for each of `textures`, at the
-/// same index, or none. Each frame clears the one at its slot, renders the
-/// map's depth and stencil into it, stores them, and leaves it in
-/// `depth_state`. They must have the size of `textures`, one of the depth and
-/// stencil formats that the device's capabilities report
-/// (`DXGI_FORMAT_D24_UNORM_S8_UINT` or `DXGI_FORMAT_D32_FLOAT_S8X24_UINT`), one
-/// sample, and `D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL`.
+/// Give the ring [`depth_textures`](Self::depth_textures) to draw into each
+/// frame depth-tested against the map, as a frame's projection says: one for
+/// each of `textures`, at the same index, or none. Each frame clears the one at
+/// its slot, renders the map's depth and stencil into it, stores them, and
+/// leaves it in [`depth_state`](Self::depth_state). They must have the size of
+/// `textures`, one of the depth and stencil formats that the device's
+/// capabilities report (`DXGI_FORMAT_D24_UNORM_S8_UINT` or
+/// `DXGI_FORMAT_D32_FLOAT_S8X24_UINT`), one sample, and
+/// `D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL`.
 #[ffi::record]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct D3d12BorrowedTexturesTarget {
@@ -832,14 +847,14 @@ pub enum D3d12CompositionKind {
 ///
 /// The session renders on D3D12: on the D3D12 device that you attach on, or on
 /// one that it makes without a device. It makes a flip-model swap chain for
-/// composition of `logical_size` at the map's scale factor, with premultiplied
-/// alpha, and sets it as the visual's content or the panel's swap chain. Commit
-/// your DirectComposition device once the attach completes. A panel takes its
-/// swap chain only on its UI thread: attach it there, with the session driven
-/// from the caller's graphics thread, and service the session there.
-/// Scale the visual or the panel to show the swap chain at the display's scale.
-/// The session references `object` until a replacement or release of the target
-/// completes, or the session ends.
+/// composition of [`logical_size`](Self::logical_size) at the map's scale
+/// factor, with premultiplied alpha, and sets it as the visual's content or the
+/// panel's swap chain. Commit your DirectComposition device once the attach
+/// completes. A panel takes its swap chain only on its UI thread: attach it
+/// there, with the session driven from the caller's graphics thread, and
+/// service the session there. Scale the visual or the panel to show the swap
+/// chain at the display's scale. The session references `object` until a
+/// replacement or release of the target completes, or the session ends.
 #[ffi::record]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct D3d12CompositionTarget {
@@ -862,13 +877,14 @@ pub struct DmaBufFormat {
 /// A ring of textures that the session allocates on its device and shares with
 /// you, in one of the ways that you can import.
 ///
-/// Each texture has the size in pixels of `logical_size` at the map's scale
-/// factor. A resize of the session gives the ring textures of the new size, and
-/// a frame that you hold keeps its texture of the old size until you release or
-/// discard it.
+/// Each texture has the size in pixels of [`logical_size`](Self::logical_size)
+/// at the map's scale factor. A resize of the session gives the ring textures
+/// of the new size, and a frame that you hold keeps its texture of the old size
+/// until you release or discard it.
 ///
-/// The ring shares its textures in the first kind of `export_kinds` that the
-/// device exports, in this order, and the session's capabilities report it:
+/// The ring shares its textures in the first kind of
+/// [`export_kinds`](Self::export_kinds) that the device exports, in this order,
+/// and the session's capabilities report it:
 ///
 /// - [`GpuExportKind::IoSurface`]: IOSurfaces of the pixel format
 ///   `kCVPixelFormatType_32BGRA`, which Metal names `MTLPixelFormatBGRA8Unorm`.
@@ -877,7 +893,8 @@ pub struct DmaBufFormat {
 ///   format `AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM`, with the usage
 ///   `AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT`,
 ///   `AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE`, and the bits of
-///   `android_hardware_buffer_usage`. An acquired frame gives its buffer.
+///   [`android_hardware_buffer_usage`](Self::android_hardware_buffer_usage). An
+///   acquired frame gives its buffer.
 /// - [`GpuExportKind::DxgiSharedHandle`]: textures of the format
 ///   `DXGI_FORMAT_B8G8R8A8_UNORM` on the device's GPU, which bind as shader
 ///   resources and render targets: D3D11 textures on a Vulkan device, and
@@ -887,7 +904,8 @@ pub struct DmaBufFormat {
 ///   adapter LUID. An acquired frame gives its texture, and on a D3D12 device
 ///   its resource.
 /// - [`GpuExportKind::DmaBuf`]: dmabufs of a format and modifier from
-///   `dma_buf_formats`. An acquired frame gives its buffer.
+///   [`dma_buf_formats`](Self::dma_buf_formats). An acquired frame gives its
+///   buffer.
 /// - [`GpuExportKind::OpaqueFd`]: the memory of Vulkan images, which only a
 ///   Vulkan device or an OpenGL context with `GL_EXT_memory_object_fd` on the
 ///   same GPU and driver imports. To pick the GPU, create the device with the
@@ -897,7 +915,7 @@ pub struct DmaBufFormat {
 /// A device's capabilities report the kinds that it exports. Attach with the
 /// session driven by a core worker. Without a device, the session renders on
 /// the first of the platform's backends whose device exports one of
-/// `export_kinds`.
+/// [`export_kinds`](Self::export_kinds).
 ///
 /// Each frame hands over finished on the CPU, or with the GPU synchronization
 /// that crosses APIs on its platform: a Metal shared event for an IOSurface, a

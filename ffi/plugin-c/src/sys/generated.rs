@@ -341,21 +341,23 @@ pub type mln_clip_depth_range = u32;
  apart: subtract an origin near your geometry from its coordinates in double
  precision, and fold the origin into the matrix, before you convert to float.
 
- Clip z follows `clip_depth_range`, the convention of the device's graphics
- API. With the API's default depth range of 0 to 1, a fragment that you draw
- through `matrix` gets the depth that the map's 3D layers, such as fill
- extrusions, wrote at the same place: 0 at `near_distance` from the camera, up
- to `far_depth` at `far_distance`. Depth-tested against the frame's depth,
- your fragments hide behind the map's 3D layers where those stand in front of
- them.
+ Clip z follows mln_frame_projection.clip_depth_range, the convention of the
+ device's graphics API. With the API's default depth range of 0 to 1, a
+ fragment that you draw through `matrix` gets the depth that the map's 3D
+ layers, such as fill extrusions, wrote at the same place: 0 at
+ mln_frame_projection.near_distance from the camera, up to
+ mln_frame_projection.far_depth at mln_frame_projection.far_distance.
+ Depth-tested against the frame's depth, your fragments hide behind the map's
+ 3D layers where those stand in front of them.
 
  The frame's depth starts at 1. The map's 3D layers write the depth of each of
  their fragments. A 2D layer below every 3D layer of the style that draws
  opaque fragments, such as an opaque fill, writes one depth over all of them,
  wherever they are: the higher the layer, the lower its depth, and every one
- between `far_depth` and 1. Backgrounds, translucent fragments, and the 2D
- layers above a 3D layer, such as labels, write no depth. So what you draw
- through `matrix`, even on the ground, lies in front of every 2D layer.
+ between mln_frame_projection.far_depth and 1. Backgrounds, translucent
+ fragments, and the 2D layers above a 3D layer, such as labels, write no
+ depth. So what you draw through `matrix`, even on the ground, lies in front
+ of every 2D layer.
 
  While `globe` is true, the frame drew the map onto a globe, and its 2D layers
  wrote no depth. `matrix` then is the map's Mercator one, which doesn't place
@@ -366,13 +368,14 @@ pub struct mln_frame_projection {
     pub matrix: mln_mat4,
     pub clip_depth_range: mln_clip_depth_range,
     /** The distance from the camera to the plane where the depth that you get
- through `matrix` is 0, along the camera's view. Like `far_distance`, it is
- in pixels of the map at the camera's zoom, where the world is 512 × 2^zoom
- pixels wide.*/
+ through `matrix` is 0, along the camera's view. Like
+ mln_frame_projection.far_distance, it is in pixels of the map at the
+ camera's zoom, where the world is 512 × 2^zoom pixels wide.*/
     pub near_distance: f64,
-    /// The distance to the plane where the depth is `far_depth`.
+    /** The distance to the plane where the depth is
+ mln_frame_projection.far_depth.*/
     pub far_distance: f64,
-    /// The depth at `far_distance`, below 1.
+    /// The depth at mln_frame_projection.far_distance, below 1.
     pub far_depth: f64,
     /// Whether the frame drew the map as a globe, alone or blending into Mercator.
     pub globe: bool,

@@ -27,8 +27,9 @@ extern "C" {
  * The Metal texture of an acquired frame.
  *
  * The depth members are set when the frame has a depth texture: one of a
- * borrowed ring's `depth_textures`, or an exported ring's with
- * mln_render_session_attach_options.keep_depth. Otherwise they are zero.
+ * borrowed ring's mln_metal_borrowed_textures_target.depth_textures, or an
+ * exported ring's with mln_render_session_attach_options.keep_depth. Otherwise
+ * they are zero.
  */
 typedef struct mln_metal_texture_frame {
   uint32_t size;
@@ -135,7 +136,7 @@ typedef struct mln_open_gl_texture_frame {
  * The WebGL2 texture of an acquired frame.
  *
  * The depth member is set when the frame has a depth texture: one of a borrowed
- * ring's `depth_textures`.
+ * ring's mln_web_gl_borrowed_textures_target.depth_textures.
  */
 typedef struct mln_web_gl_texture_frame {
   uint32_t size;

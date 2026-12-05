@@ -69,8 +69,8 @@ pub struct RenderSessionAttachOptions {
     /// APIs when [`GpuDeviceCapabilities::depth_export_kinds`] has the ring's
     /// kind. Keeping depth costs memory bandwidth, most on tile-based GPUs. A
     /// borrowed ring keeps depth in the textures that you give it instead, and
-    /// the other targets keep none, so an attach to them with `keep_depth`
-    /// fails as unsupported.
+    /// the other targets keep none, so an attach to them with
+    /// [`keep_depth`](Self::keep_depth) fails as unsupported.
     pub keep_depth: bool,
 }
 

@@ -10,6 +10,8 @@ use mln_style::error::ErrorKind;
 use crate::api::gpu_device::GpuDeviceCapabilities;
 #[cfg(doc)]
 use crate::api::render_session::RenderSessionAttachOptions;
+#[cfg(doc)]
+use crate::api::render_target::{MetalBorrowedTexturesTarget, WebGlBorrowedTexturesTarget};
 use crate::api::render_session::{AcquiredFrame, RenderSession};
 use crate::api::render_target::VulkanNonDispatchableHandle;
 #[cfg(doc)]
@@ -51,8 +53,10 @@ fn packed_image(image: PremultipliedImage) -> PremultipliedRgba8Image {
 /// The Metal texture of an acquired frame.
 ///
 /// The depth members are set when the frame has a depth texture: one of a
-/// borrowed ring's `depth_textures`, or an exported ring's with
-/// [`RenderSessionAttachOptions::keep_depth`]. Otherwise they are zero.
+/// borrowed ring's
+/// [`depth_textures`](MetalBorrowedTexturesTarget::depth_textures), or an
+/// exported ring's with [`RenderSessionAttachOptions::keep_depth`]. Otherwise
+/// they are zero.
 #[ffi::record(sized)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MetalTextureFrame {
@@ -153,7 +157,8 @@ pub struct OpenGlTextureFrame {
 /// The WebGL2 texture of an acquired frame.
 ///
 /// The depth member is set when the frame has a depth texture: one of a
-/// borrowed ring's `depth_textures`.
+/// borrowed ring's
+/// [`depth_textures`](WebGlBorrowedTexturesTarget::depth_textures).
 #[ffi::record(sized)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WebGlTextureFrame {

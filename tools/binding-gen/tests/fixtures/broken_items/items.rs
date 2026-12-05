@@ -19,3 +19,12 @@ pub struct Settings {
 pub struct Undocumented {
     pub a: u32,
 }
+
+/// A size, as `logical_size` gives it, unlike
+/// [`physical_size`](Self::physical_size).
+#[ffi::record]
+pub struct Sizes {
+    pub logical_size: u32,
+    /// Twice `logical_size`.
+    pub physical_size: u32,
+}

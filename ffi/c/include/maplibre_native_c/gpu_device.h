@@ -145,8 +145,9 @@ typedef struct mln_vulkan_device_descriptor {
   /** A `VkDevice`. */
   void* device;
   /**
-   * A `VkQueue` from `graphics_queue_family_index` that supports graphics. If
-   * you submit to it too, give the device your mln_queue_lock.
+   * A `VkQueue` from mln_vulkan_device_descriptor.graphics_queue_family_index
+   * that supports graphics. If you submit to it too, give the device your
+   * mln_queue_lock.
    */
   void* graphics_queue;
   uint32_t graphics_queue_family_index;
@@ -208,9 +209,10 @@ typedef struct mln_gpu_device_capabilities {
   /** The formats of the depth textures that a borrowed ring takes. */
   mln_depth_stencil_format_flags depth_stencil_formats;
   /**
-   * The kinds of `export_kinds` whose rings also share each frame's depth
-   * texture, when the session keeps it. An IOSurface or a dmabuf holds no depth
-   * format, so only MLN_GPU_EXPORT_KIND_OPAQUE_FD can be here.
+   * The kinds of mln_gpu_device_capabilities.export_kinds whose rings also
+   * share each frame's depth texture, when the session keeps it. An IOSurface
+   * or a dmabuf holds no depth format, so only MLN_GPU_EXPORT_KIND_OPAQUE_FD
+   * can be here.
    */
   mln_gpu_export_kind_flags depth_export_kinds;
 } mln_gpu_device_capabilities;

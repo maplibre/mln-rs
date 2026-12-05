@@ -1385,8 +1385,10 @@ class VulkanDeviceDescriptor:
     device: int
     """A ``VkDevice``."""
     graphics_queue: int
-    """A ``VkQueue`` from ``graphics_queue_family_index`` that supports graphics. If
-    you submit to it too, give the device your ``QueueLock``.
+    """A ``VkQueue`` from
+    :attr:`~mln.gpu_device.VulkanDeviceDescriptor.graphics_queue_family_index`
+    that supports graphics. If you submit to it too, give the device your
+    ``QueueLock``.
     """
     graphics_queue_family_index: int
     get_instance_proc_addr: int | None
@@ -1448,10 +1450,10 @@ class GpuDeviceCapabilities:
     depth_stencil_formats: DepthStencilFormats
     """The formats of the depth textures that a borrowed ring takes."""
     depth_export_kinds: GpuExportKinds
-    """The kinds of ``export_kinds`` whose rings also share each frame's depth
-    texture, when the session keeps it. An IOSurface or a dmabuf holds no depth
-    format, so only :attr:`~mln.render_target.GpuExportKind.OPAQUE_FD` can be
-    here.
+    """The kinds of :attr:`~mln.gpu_device.GpuDeviceCapabilities.export_kinds` whose
+    rings also share each frame's depth texture, when the session keeps it. An
+    IOSurface or a dmabuf holds no depth format, so only
+    :attr:`~mln.render_target.GpuExportKind.OPAQUE_FD` can be here.
     """
 
 # ---- mln.log ----
@@ -1968,21 +1970,24 @@ class FrameProjection:
     apart: subtract an origin near your geometry from its coordinates in double
     precision, and fold the origin into the matrix, before you convert to float.
 
-    Clip z follows ``clip_depth_range``, the convention of the device's graphics
-    API. With the API's default depth range of 0 to 1, a fragment that you draw
-    through ``matrix`` gets the depth that the map's 3D layers, such as fill
-    extrusions, wrote at the same place: 0 at ``near_distance`` from the camera,
-    up to ``far_depth`` at ``far_distance``. Depth-tested against the frame's
-    depth, your fragments hide behind the map's 3D layers where those stand in
-    front of them.
+    Clip z follows :attr:`~mln.maps.FrameProjection.clip_depth_range`, the
+    convention of the device's graphics API. With the API's default depth range of
+    0 to 1, a fragment that you draw through ``matrix`` gets the depth that the
+    map's 3D layers, such as fill extrusions, wrote at the same place: 0 at
+    :attr:`~mln.maps.FrameProjection.near_distance` from the camera, up to
+    :attr:`~mln.maps.FrameProjection.far_depth` at
+    :attr:`~mln.maps.FrameProjection.far_distance`. Depth-tested against the
+    frame's depth, your fragments hide behind the map's 3D layers where those
+    stand in front of them.
 
     The frame's depth starts at 1. The map's 3D layers write the depth of each of
     their fragments. A 2D layer below every 3D layer of the style that draws
     opaque fragments, such as an opaque fill, writes one depth over all of them,
     wherever they are: the higher the layer, the lower its depth, and every one
-    between ``far_depth`` and 1. Backgrounds, translucent fragments, and the 2D
-    layers above a 3D layer, such as labels, write no depth. So what you draw
-    through ``matrix``, even on the ground, lies in front of every 2D layer.
+    between :attr:`~mln.maps.FrameProjection.far_depth` and 1. Backgrounds,
+    translucent fragments, and the 2D layers above a 3D layer, such as labels,
+    write no depth. So what you draw through ``matrix``, even on the ground, lies
+    in front of every 2D layer.
 
     While ``globe`` is true, the frame drew the map onto a globe, and its 2D
     layers wrote no depth. ``matrix`` then is the map's Mercator one, which
@@ -1993,14 +1998,16 @@ class FrameProjection:
     clip_depth_range: ClipDepthRange
     near_distance: float
     """The distance from the camera to the plane where the depth that you get through
-    ``matrix`` is 0, along the camera's view. Like ``far_distance``, it is in
-    pixels of the map at the camera's zoom, where the world is 512 × 2^zoom
-    pixels wide.
+    ``matrix`` is 0, along the camera's view. Like
+    :attr:`~mln.maps.FrameProjection.far_distance`, it is in pixels of the map at
+    the camera's zoom, where the world is 512 × 2^zoom pixels wide.
     """
     far_distance: float
-    """The distance to the plane where the depth is ``far_depth``."""
+    """The distance to the plane where the depth is
+    :attr:`~mln.maps.FrameProjection.far_depth`.
+    """
     far_depth: float
-    """The depth at ``far_distance``, below 1."""
+    """The depth at :attr:`~mln.maps.FrameProjection.far_distance`, below 1."""
     globe: bool
     """Whether the frame drew the map as a globe, alone or blending into Mercator."""
 
@@ -2991,7 +2998,7 @@ class Map:
             the ring's kind. Keeping depth costs memory bandwidth, most on
             tile-based GPUs. A borrowed ring keeps depth in the textures that you
             give it instead, and the other targets keep none, so an attach to them
-            with ``keep_depth`` fails as unsupported.
+            with :meth:`keep_depth <mln.maps.Map.attach>` fails as unsupported.
         :raises ~mln.errors.InvalidArgumentError: when the target breaks a rule of
             its kind, such as a borrowed ring with depth textures, but not one for
             each of its textures, or when its size at the map's scale factor is
@@ -5698,7 +5705,9 @@ class WglContextDescriptor:
     """Your WGL context, which each session's context shares objects with."""
 
     device_context: int
-    """An ``HDC`` with the pixel format of ``share_context``."""
+    """An ``HDC`` with the pixel format of
+    :attr:`~mln.render_target.WglContextDescriptor.share_context`.
+    """
     share_context: int
     """Your ``HGLRC``."""
     get_proc_address: int | None
@@ -5709,13 +5718,16 @@ class EglContextDescriptor:
     """Your EGL context, which each session's context shares objects with.
 
     Each session makes its context on ``display`` with ``config`` and the client
-    API and version of ``share_context``.
+    API and version of
+    :attr:`~mln.render_target.EglContextDescriptor.share_context`.
     """
 
     display: int
     """An ``EGLDisplay``, which you initialized."""
     config: int
-    """The ``EGLConfig`` of ``share_context``."""
+    """The ``EGLConfig`` of
+    :attr:`~mln.render_target.EglContextDescriptor.share_context`.
+    """
     share_context: int
     """Your ``EGLContext``."""
     get_proc_address: int | None
@@ -5933,7 +5945,8 @@ class WebCanvasTarget:
     """A canvas to present to.
 
     The session makes the canvas's "webgpu" or "webgl2" context with the device's
-    backend, and sets the canvas's size to ``logical_size`` at the map's scale
+    backend, and sets the canvas's size to
+    :attr:`~mln.render_target.WebCanvasTarget.logical_size` at the map's scale
     factor. Attached without a device, it renders with the build's backend: a
     WebGPU build asks the browser for a device, and attaches once it has one. For
     an OpenGL device that wraps your WebGL2 context, the canvas must be the
@@ -5999,19 +6012,24 @@ class MetalBorrowedTexturesTarget:
     """A ring of your Metal textures to render into, on the Metal device that you
     attach on.
 
-    ``physical_width`` and ``physical_height`` give the textures' size in pixels,
-    which is usually ``logical_size`` times the map's scale factor. The textures
-    must all have that size, the device's ``MTLDevice``, one pixel format, one
-    sample, and ``MTLTextureUsageRenderTarget``. The ring holds up to
+    :attr:`~mln.render_target.MetalBorrowedTexturesTarget.physical_width` and
+    :attr:`~mln.render_target.MetalBorrowedTexturesTarget.physical_height` give
+    the textures' size in pixels, which is usually
+    :attr:`~mln.render_target.MetalBorrowedTexturesTarget.logical_size` times the
+    map's scale factor. The textures must all have that size, the device's
+    ``MTLDevice``, one pixel format, one sample, and
+    ``MTLTextureUsageRenderTarget``. The ring holds up to
     :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH` distinct textures.
 
-    Give the ring ``depth_textures`` to draw into each frame depth-tested against
-    the map, as a frame's projection says: one for each of ``textures``, at the
-    same index, or none. Each frame clears the one at its slot, renders the map's
-    depth and stencil into it, and stores them. They must have the size of
-    ``textures``, one of the depth and stencil pixel formats that the device's
-    capabilities report, one sample, ``MTLTextureUsageRenderTarget``, and a
-    storage mode other than ``MTLStorageModeMemoryless``.
+    Give the ring
+    :attr:`~mln.render_target.MetalBorrowedTexturesTarget.depth_textures` to draw
+    into each frame depth-tested against the map, as a frame's projection says:
+    one for each of ``textures``, at the same index, or none. Each frame clears
+    the one at its slot, renders the map's depth and stencil into it, and stores
+    them. They must have the size of ``textures``, one of the depth and stencil
+    pixel formats that the device's capabilities report, one sample,
+    ``MTLTextureUsageRenderTarget``, and a storage mode other than
+    ``MTLStorageModeMemoryless``.
     """
 
     logical_size: LogicalSize
@@ -6049,20 +6067,27 @@ class VulkanBorrowedTexturesTarget:
     """A ring of your Vulkan images to render into, on the Vulkan device that you
     attach on.
 
-    ``physical_width`` and ``physical_height`` give the images' size in pixels,
-    which is usually ``logical_size`` times the map's scale factor. Each image
-    must have that size, ``format``, and ``VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT``,
-    and belong to the device's ``VkDevice``. The ring holds up to
+    :attr:`~mln.render_target.VulkanBorrowedTexturesTarget.physical_width` and
+    :attr:`~mln.render_target.VulkanBorrowedTexturesTarget.physical_height` give
+    the images' size in pixels, which is usually
+    :attr:`~mln.render_target.VulkanBorrowedTexturesTarget.logical_size` times the
+    map's scale factor. Each image must have that size, ``format``, and
+    ``VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT``, and belong to the device's
+    ``VkDevice``. The ring holds up to
     :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH` distinct images.
 
-    Give the ring ``depth_textures`` to draw into each frame depth-tested against
-    the map, as a frame's projection says: one for each of ``textures``, at the
-    same index, or none. Each frame clears the one at its slot, renders the map's
-    depth and stencil into it, stores them, and leaves it in
-    ``depth_final_layout``, with ``owner`` as for the color image. They must have
-    the size of ``textures``, ``depth_format``, one sample, and
-    ``VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT``, and their views both the
-    depth and the stencil aspect.
+    Give the ring
+    :attr:`~mln.render_target.VulkanBorrowedTexturesTarget.depth_textures` to draw
+    into each frame depth-tested against the map, as a frame's projection says:
+    one for each of ``textures``, at the same index, or none. Each frame clears
+    the one at its slot, renders the map's depth and stencil into it, stores them,
+    and leaves it in
+    :attr:`~mln.render_target.VulkanBorrowedTexturesTarget.depth_final_layout`,
+    with ``owner`` as for the color image. They must have the size of
+    ``textures``,
+    :attr:`~mln.render_target.VulkanBorrowedTexturesTarget.depth_format`, one
+    sample, and ``VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT``, and their views
+    both the depth and the stencil aspect.
     """
 
     logical_size: LogicalSize
@@ -6094,18 +6119,22 @@ class OpenGlBorrowedTexturesTarget:
     """A ring of your OpenGL textures to render into, on an OpenGL device that wraps
     your context.
 
-    ``physical_width`` and ``physical_height`` give the textures' size in pixels,
-    which is usually ``logical_size`` times the map's scale factor. Each texture
-    must be in your context's share group, with RGBA8 storage of that size. The
-    ring holds up to :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH` distinct
-    textures.
+    :attr:`~mln.render_target.OpenGlBorrowedTexturesTarget.physical_width` and
+    :attr:`~mln.render_target.OpenGlBorrowedTexturesTarget.physical_height` give
+    the textures' size in pixels, which is usually
+    :attr:`~mln.render_target.OpenGlBorrowedTexturesTarget.logical_size` times the
+    map's scale factor. Each texture must be in your context's share group, with
+    RGBA8 storage of that size. The ring holds up to
+    :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH` distinct textures.
 
-    Give the ring ``depth_textures`` to draw into each frame depth-tested against
-    the map, as a frame's projection says: one for each of ``textures``, at the
-    same index, or none. Each frame clears the one at its slot, and renders the
-    map's depth and stencil into it. They must be ``GL_TEXTURE_2D`` textures in
-    the share group, with storage of the size of ``textures`` in one of the depth
-    and stencil formats that the device's capabilities report.
+    Give the ring
+    :attr:`~mln.render_target.OpenGlBorrowedTexturesTarget.depth_textures` to draw
+    into each frame depth-tested against the map, as a frame's projection says:
+    one for each of ``textures``, at the same index, or none. Each frame clears
+    the one at its slot, and renders the map's depth and stencil into it. They
+    must be ``GL_TEXTURE_2D`` textures in the share group, with storage of the
+    size of ``textures`` in one of the depth and stencil formats that the device's
+    capabilities report.
     """
 
     logical_size: LogicalSize
@@ -6128,18 +6157,22 @@ class WebGlBorrowedTexturesTarget:
     """A ring of your WebGL2 textures to render into, on an OpenGL device that wraps
     your ``WebGL2RenderingContext``.
 
-    ``physical_width`` and ``physical_height`` give the textures' size in pixels,
-    which is usually ``logical_size`` times the map's scale factor. Each texture
-    must be a ``GL_TEXTURE_2D`` texture of your context with ``RGBA8`` storage of
-    that size. The ring holds up to
+    :attr:`~mln.render_target.WebGlBorrowedTexturesTarget.physical_width` and
+    :attr:`~mln.render_target.WebGlBorrowedTexturesTarget.physical_height` give
+    the textures' size in pixels, which is usually
+    :attr:`~mln.render_target.WebGlBorrowedTexturesTarget.logical_size` times the
+    map's scale factor. Each texture must be a ``GL_TEXTURE_2D`` texture of your
+    context with ``RGBA8`` storage of that size. The ring holds up to
     :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH` distinct textures.
 
-    Give the ring ``depth_textures`` to draw into each frame depth-tested against
-    the map, as a frame's projection says: one for each of ``textures``, at the
-    same index, or none. Each frame clears the one at its slot, and renders the
-    map's depth and stencil into it. They must be distinct ``GL_TEXTURE_2D``
-    textures of your context, with storage of the size of ``textures`` in one of
-    the depth and stencil formats that the device's capabilities report.
+    Give the ring
+    :attr:`~mln.render_target.WebGlBorrowedTexturesTarget.depth_textures` to draw
+    into each frame depth-tested against the map, as a frame's projection says:
+    one for each of ``textures``, at the same index, or none. Each frame clears
+    the one at its slot, and renders the map's depth and stencil into it. They
+    must be distinct ``GL_TEXTURE_2D`` textures of your context, with storage of
+    the size of ``textures`` in one of the depth and stencil formats that the
+    device's capabilities report.
     """
 
     logical_size: LogicalSize
@@ -6160,18 +6193,23 @@ class WebGpuBorrowedTexturesTarget:
     """A ring of your WebGPU textures to render into, on a WebGPU device that wraps
     yours.
 
-    ``physical_width`` and ``physical_height`` give the textures' size in pixels,
-    which is usually ``logical_size`` times the map's scale factor. Each texture
-    must be 2D with that size, ``format``, one layer, one mip level, one sample,
-    and ``GPUTextureUsage.RENDER_ATTACHMENT``. The ring holds up to
-    :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH` distinct textures.
+    :attr:`~mln.render_target.WebGpuBorrowedTexturesTarget.physical_width` and
+    :attr:`~mln.render_target.WebGpuBorrowedTexturesTarget.physical_height` give
+    the textures' size in pixels, which is usually
+    :attr:`~mln.render_target.WebGpuBorrowedTexturesTarget.logical_size` times the
+    map's scale factor. Each texture must be 2D with that size, ``format``, one
+    layer, one mip level, one sample, and ``GPUTextureUsage.RENDER_ATTACHMENT``.
+    The ring holds up to :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH`
+    distinct textures.
 
-    Give the ring ``depth_textures`` to draw into each frame depth-tested against
-    the map, as a frame's projection says: one for each of ``textures``, at the
-    same index, or none. Each frame clears the one at its slot, renders the map's
-    depth and stencil into it, and stores them. They must be 2D with the size of
-    ``textures``, ``depth_format``, one layer, one mip level, one sample, and
-    ``GPUTextureUsage.RENDER_ATTACHMENT``.
+    Give the ring
+    :attr:`~mln.render_target.WebGpuBorrowedTexturesTarget.depth_textures` to draw
+    into each frame depth-tested against the map, as a frame's projection says:
+    one for each of ``textures``, at the same index, or none. Each frame clears
+    the one at its slot, renders the map's depth and stencil into it, and stores
+    them. They must be 2D with the size of ``textures``,
+    :attr:`~mln.render_target.WebGpuBorrowedTexturesTarget.depth_format`, one
+    layer, one mip level, one sample, and ``GPUTextureUsage.RENDER_ATTACHMENT``.
 
     The ring renders on a device that wraps your ``GPUDevice``, which no build
     makes yet: an attach with the ring fails as unsupported.
@@ -6201,24 +6239,30 @@ class D3d12BorrowedTexturesTarget:
     """A ring of your D3D12 textures to render into, on the D3D12 device that you
     attach on.
 
-    ``physical_width`` and ``physical_height`` give the textures' size in pixels,
-    which is usually ``logical_size`` times the map's scale factor. Each texture
-    must be a 2D resource of the device with that size, one mip level, one array
-    slice, one sample, ``D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET``, and one typed
-    color format that the device renders into, such as
-    ``DXGI_FORMAT_R8G8B8A8_UNORM`` or ``DXGI_FORMAT_B8G8R8A8_UNORM``. The ring
-    holds up to :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH` distinct
-    textures, and references each.
+    :attr:`~mln.render_target.D3d12BorrowedTexturesTarget.physical_width` and
+    :attr:`~mln.render_target.D3d12BorrowedTexturesTarget.physical_height` give
+    the textures' size in pixels, which is usually
+    :attr:`~mln.render_target.D3d12BorrowedTexturesTarget.logical_size` times the
+    map's scale factor. Each texture must be a 2D resource of the device with that
+    size, one mip level, one array slice, one sample,
+    ``D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET``, and one typed color format that
+    the device renders into, such as ``DXGI_FORMAT_R8G8B8A8_UNORM`` or
+    ``DXGI_FORMAT_B8G8R8A8_UNORM``. The ring holds up to
+    :data:`~mln.render_target.TEXTURE_RING_MAX_DEPTH` distinct textures, and
+    references each.
 
     Each texture is in ``state`` when the session has it, and each frame leaves it
     there.
 
-    Give the ring ``depth_textures`` to draw into each frame depth-tested against
-    the map, as a frame's projection says: one for each of ``textures``, at the
-    same index, or none. Each frame clears the one at its slot, renders the map's
-    depth and stencil into it, stores them, and leaves it in ``depth_state``. They
-    must have the size of ``textures``, one of the depth and stencil formats that
-    the device's capabilities report (``DXGI_FORMAT_D24_UNORM_S8_UINT`` or
+    Give the ring
+    :attr:`~mln.render_target.D3d12BorrowedTexturesTarget.depth_textures` to draw
+    into each frame depth-tested against the map, as a frame's projection says:
+    one for each of ``textures``, at the same index, or none. Each frame clears
+    the one at its slot, renders the map's depth and stencil into it, stores them,
+    and leaves it in
+    :attr:`~mln.render_target.D3d12BorrowedTexturesTarget.depth_state`. They must
+    have the size of ``textures``, one of the depth and stencil formats that the
+    device's capabilities report (``DXGI_FORMAT_D24_UNORM_S8_UINT`` or
     ``DXGI_FORMAT_D32_FLOAT_S8X24_UINT``), one sample, and
     ``D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL``.
     """
@@ -6250,14 +6294,14 @@ class D3d12CompositionTarget:
 
     The session renders on D3D12: on the D3D12 device that you attach on, or on
     one that it makes without a device. It makes a flip-model swap chain for
-    composition of ``logical_size`` at the map's scale factor, with premultiplied
-    alpha, and sets it as the visual's content or the panel's swap chain. Commit
-    your DirectComposition device once the attach completes. A panel takes its
-    swap chain only on its UI thread: attach it there, with the session driven
-    from the caller's graphics thread, and service the session there. Scale the
-    visual or the panel to show the swap chain at the display's scale. The session
-    references ``object`` until a replacement or release of the target completes,
-    or the session ends.
+    composition of :attr:`~mln.render_target.D3d12CompositionTarget.logical_size`
+    at the map's scale factor, with premultiplied alpha, and sets it as the
+    visual's content or the panel's swap chain. Commit your DirectComposition
+    device once the attach completes. A panel takes its swap chain only on its UI
+    thread: attach it there, with the session driven from the caller's graphics
+    thread, and service the session there. Scale the visual or the panel to show
+    the swap chain at the display's scale. The session references ``object`` until
+    a replacement or release of the target completes, or the session ends.
     """
 
     logical_size: LogicalSize
@@ -6279,13 +6323,15 @@ class ExportedRingTarget:
     """A ring of textures that the session allocates on its device and shares with
     you, in one of the ways that you can import.
 
-    Each texture has the size in pixels of ``logical_size`` at the map's scale
+    Each texture has the size in pixels of
+    :attr:`~mln.render_target.ExportedRingTarget.logical_size` at the map's scale
     factor. A resize of the session gives the ring textures of the new size, and a
     frame that you hold keeps its texture of the old size until you release or
     discard it.
 
-    The ring shares its textures in the first kind of ``export_kinds`` that the
-    device exports, in this order, and the session's capabilities report it:
+    The ring shares its textures in the first kind of
+    :attr:`~mln.render_target.ExportedRingTarget.export_kinds` that the device
+    exports, in this order, and the session's capabilities report it:
 
     - :attr:`~mln.render_target.GpuExportKind.IO_SURFACE`: IOSurfaces of the pixel
       format ``kCVPixelFormatType_32BGRA``, which Metal names
@@ -6294,7 +6340,8 @@ class ExportedRingTarget:
       buffers of the format ``AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM``, with the
       usage ``AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT``,
       ``AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE``, and the bits of
-      ``android_hardware_buffer_usage``. An acquired frame gives its buffer.
+      :attr:`~mln.render_target.ExportedRingTarget.android_hardware_buffer_usage`.
+      An acquired frame gives its buffer.
     - :attr:`~mln.render_target.GpuExportKind.DXGI_SHARED_HANDLE`: textures of the
       format ``DXGI_FORMAT_B8G8R8A8_UNORM`` on the device's GPU, which bind as
       shader resources and render targets: D3D11 textures on a Vulkan device, and
@@ -6304,7 +6351,8 @@ class ExportedRingTarget:
       adapter LUID. An acquired frame gives its texture, and on a D3D12 device its
       resource.
     - :attr:`~mln.render_target.GpuExportKind.DMA_BUF`: dmabufs of a format and
-      modifier from ``dma_buf_formats``. An acquired frame gives its buffer.
+      modifier from :attr:`~mln.render_target.ExportedRingTarget.dma_buf_formats`.
+      An acquired frame gives its buffer.
     - :attr:`~mln.render_target.GpuExportKind.OPAQUE_FD`: the memory of Vulkan
       images, which only a Vulkan device or an OpenGL context with
       ``GL_EXT_memory_object_fd`` on the same GPU and driver imports. To pick the
@@ -6313,7 +6361,8 @@ class ExportedRingTarget:
 
     A device's capabilities report the kinds that it exports. Attach with the
     session driven by a core worker. Without a device, the session renders on the
-    first of the platform's backends whose device exports one of ``export_kinds``.
+    first of the platform's backends whose device exports one of
+    :attr:`~mln.render_target.ExportedRingTarget.export_kinds`.
 
     Each frame hands over finished on the CPU, or with the GPU synchronization
     that crosses APIs on its platform: a Metal shared event for an IOSurface, a
@@ -8005,8 +8054,10 @@ class MetalTextureFrame:
     """The Metal texture of an acquired frame.
 
     The depth members are set when the frame has a depth texture: one of a
-    borrowed ring's ``depth_textures``, or an exported ring's with
-    :meth:`keep_depth <mln.maps.Map.attach>`. Otherwise they are zero.
+    borrowed ring's
+    :attr:`~mln.render_target.MetalBorrowedTexturesTarget.depth_textures`, or an
+    exported ring's with :meth:`keep_depth <mln.maps.Map.attach>`. Otherwise they
+    are zero.
     """
 
     width: int
@@ -8108,7 +8159,7 @@ class WebGlTextureFrame:
     """The WebGL2 texture of an acquired frame.
 
     The depth member is set when the frame has a depth texture: one of a borrowed
-    ring's ``depth_textures``.
+    ring's :attr:`~mln.render_target.WebGlBorrowedTexturesTarget.depth_textures`.
     """
 
     width: int

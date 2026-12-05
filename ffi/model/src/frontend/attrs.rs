@@ -444,7 +444,7 @@ pub struct FlagBitArg {
 
 impl FlagBitArg {
     pub(crate) fn doc(&self, errors: &mut Errors) -> Doc {
-        docs::member(&self.attrs, &self.name, errors)
+        docs::member(&self.attrs, &self.name, None, errors)
     }
 }
 
@@ -460,7 +460,7 @@ pub struct FlagConstantArg {
 
 impl FlagConstantArg {
     pub(crate) fn doc(&self, errors: &mut Errors) -> Doc {
-        docs::member(&self.attrs, &self.name, errors)
+        docs::member(&self.attrs, &self.name, None, errors)
     }
 }
 

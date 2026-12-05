@@ -3358,7 +3358,7 @@
           "name": "graphics_queue",
           "type": "native_pointer",
           "doc": {
-            "summary": "A `VkQueue` from `graphics_queue_family_index` that supports graphics. If you submit to it too, give the device your [[queue_lock]]."
+            "summary": "A `VkQueue` from [[vulkan_device_descriptor.graphics_queue_family_index]] that supports graphics. If you submit to it too, give the device your [[queue_lock]]."
           }
         },
         {
@@ -3534,7 +3534,7 @@
             "ref": "gpu_export_kinds"
           },
           "doc": {
-            "summary": "The kinds of `export_kinds` whose rings also share each frame's depth texture, when the session keeps it. An IOSurface or a dmabuf holds no depth format, so only [[gpu_export_kind.opaque_fd]] can be here."
+            "summary": "The kinds of [[gpu_device_capabilities.export_kinds]] whose rings also share each frame's depth texture, when the session keeps it. An IOSurface or a dmabuf holds no depth format, so only [[gpu_export_kind.opaque_fd]] can be here."
           }
         }
       ]
@@ -5059,7 +5059,7 @@
       },
       "doc": {
         "summary": "Where a frame drew the map, and the depth that it wrote there.",
-        "body": "World coordinates are Web Mercator's. x runs from 0 at 180° west to 1 at\n180° east, and on past both into the copies of the world beside the\nfirst. y runs from 0 at the north edge of the Mercator world, about 85.05°\nnorth, to 1 at its south edge. z is the altitude in meters above sea level,\nat the scale of the heights of the map's 3D layers, and the map draws its\nground at 0.\n\nWhen the frame drew the map in a registered projection, such as\n`identity`, x and y are that projection's instead, and the world has no\ncopies: (0, 0) is the top-left corner of the projection's tile 0/0/0, and\n(1, 1) its bottom-right corner. For `identity`, the tile spans -90° to 90°\nof longitude and of latitude.\n\n`matrix` takes a world point to the clip coordinates where the frame drew\nit, with the camera's padding, roll, field of view, and center altitude,\nand the map's viewport and projection mode. Clip y points up, as the map\ndraws with OpenGL, Metal, and WebGPU. The map negates clip y with Vulkan,\nso negate it there too. At high zooms, single precision can't tell nearby\nworld points apart: subtract an origin near your geometry from its\ncoordinates in double precision, and fold the origin into the matrix,\nbefore you convert to float.\n\nClip z follows `clip_depth_range`, the convention of the device's graphics\nAPI. With the API's default depth range of 0 to 1, a fragment that you\ndraw through `matrix` gets the depth that the map's 3D layers, such as fill\nextrusions, wrote at the same place: 0 at `near_distance` from the camera,\nup to `far_depth` at `far_distance`. Depth-tested against the frame's\ndepth, your fragments hide behind the map's 3D layers where those stand in\nfront of them.\n\nThe frame's depth starts at 1. The map's 3D layers write the depth of each\nof their fragments. A 2D layer below every 3D layer of the style that\ndraws opaque fragments, such as an opaque fill, writes one depth over all\nof them, wherever they are: the higher the layer, the lower its depth, and\nevery one between `far_depth` and 1. Backgrounds, translucent fragments,\nand the 2D layers above a 3D layer, such as labels, write no depth. So\nwhat you draw through `matrix`, even on the ground, lies in front of every\n2D layer.\n\nWhile `globe` is true, the frame drew the map onto a globe, and its 2D\nlayers wrote no depth. `matrix` then is the map's Mercator one, which\ndoesn't place points on the globe."
+        "body": "World coordinates are Web Mercator's. x runs from 0 at 180° west to 1 at\n180° east, and on past both into the copies of the world beside the\nfirst. y runs from 0 at the north edge of the Mercator world, about 85.05°\nnorth, to 1 at its south edge. z is the altitude in meters above sea level,\nat the scale of the heights of the map's 3D layers, and the map draws its\nground at 0.\n\nWhen the frame drew the map in a registered projection, such as\n`identity`, x and y are that projection's instead, and the world has no\ncopies: (0, 0) is the top-left corner of the projection's tile 0/0/0, and\n(1, 1) its bottom-right corner. For `identity`, the tile spans -90° to 90°\nof longitude and of latitude.\n\n`matrix` takes a world point to the clip coordinates where the frame drew\nit, with the camera's padding, roll, field of view, and center altitude,\nand the map's viewport and projection mode. Clip y points up, as the map\ndraws with OpenGL, Metal, and WebGPU. The map negates clip y with Vulkan,\nso negate it there too. At high zooms, single precision can't tell nearby\nworld points apart: subtract an origin near your geometry from its\ncoordinates in double precision, and fold the origin into the matrix,\nbefore you convert to float.\n\nClip z follows [[frame_projection.clip_depth_range]], the convention\nof the device's graphics API. With the API's default depth range of 0 to 1,\na fragment that you draw through `matrix` gets the depth that the map's 3D\nlayers, such as fill extrusions, wrote at the same place: 0 at\n[[frame_projection.near_distance]] from the camera, up to\n[[frame_projection.far_depth]] at [[frame_projection.far_distance]].\nDepth-tested against the frame's depth, your fragments hide behind the map's\n3D layers where those stand in front of them.\n\nThe frame's depth starts at 1. The map's 3D layers write the depth of each\nof their fragments. A 2D layer below every 3D layer of the style that draws\nopaque fragments, such as an opaque fill, writes one depth over all of them,\nwherever they are: the higher the layer, the lower its depth, and every one\nbetween [[frame_projection.far_depth]] and 1. Backgrounds, translucent\nfragments, and the 2D layers above a 3D layer, such as labels, write no\ndepth. So what you draw through `matrix`, even on the ground, lies in front\nof every 2D layer.\n\nWhile `globe` is true, the frame drew the map onto a globe, and its 2D\nlayers wrote no depth. `matrix` then is the map's Mercator one, which\ndoesn't place points on the globe."
       },
       "kind": "record",
       "sized": false,
@@ -5082,7 +5082,7 @@
             "prim": "f64"
           },
           "doc": {
-            "summary": "The distance from the camera to the plane where the depth that you get through `matrix` is 0, along the camera's view. Like `far_distance`, it is in pixels of the map at the camera's zoom, where the world is 512 × 2^zoom pixels wide."
+            "summary": "The distance from the camera to the plane where the depth that you get through `matrix` is 0, along the camera's view. Like [[frame_projection.far_distance]], it is in pixels of the map at the camera's zoom, where the world is 512 × 2^zoom pixels wide."
           }
         },
         {
@@ -5091,7 +5091,7 @@
             "prim": "f64"
           },
           "doc": {
-            "summary": "The distance to the plane where the depth is `far_depth`."
+            "summary": "The distance to the plane where the depth is [[frame_projection.far_depth]]."
           }
         },
         {
@@ -5100,7 +5100,7 @@
             "prim": "f64"
           },
           "doc": {
-            "summary": "The depth at `far_distance`, below 1."
+            "summary": "The depth at [[frame_projection.far_distance]], below 1."
           }
         },
         {
@@ -6941,7 +6941,7 @@
           },
           "bit": null,
           "doc": {
-            "summary": "Whether an exported ring keeps the depth and stencil of each frame for you, so that you can draw into the frame depth-tested against the map, as its [[frame_projection]] says. An acquired frame's getter of the device's API, such as its Vulkan texture's, gets the frame's depth texture on the device, and its opaque file descriptor shares it across APIs when [[gpu_device_capabilities.depth_export_kinds]] has the ring's kind. Keeping depth costs memory bandwidth, most on tile-based GPUs. A borrowed ring keeps depth in the textures that you give it instead, and the other targets keep none, so an attach to them with `keep_depth` fails as unsupported."
+            "summary": "Whether an exported ring keeps the depth and stencil of each frame for you, so that you can draw into the frame depth-tested against the map, as its [[frame_projection]] says. An acquired frame's getter of the device's API, such as its Vulkan texture's, gets the frame's depth texture on the device, and its opaque file descriptor shares it across APIs when [[gpu_device_capabilities.depth_export_kinds]] has the ring's kind. Keeping depth costs memory bandwidth, most on tile-based GPUs. A borrowed ring keeps depth in the textures that you give it instead, and the other targets keep none, so an attach to them with [[render_session_attach_options.keep_depth]] fails as unsupported."
           }
         }
       ]
@@ -8074,7 +8074,7 @@
           "name": "device_context",
           "type": "native_pointer",
           "doc": {
-            "summary": "An `HDC` with the pixel format of `share_context`."
+            "summary": "An `HDC` with the pixel format of [[wgl_context_descriptor.share_context]]."
           }
         },
         {
@@ -8105,7 +8105,7 @@
       },
       "doc": {
         "summary": "Your EGL context, which each session's context shares objects with.",
-        "body": "Each session makes its context on `display` with\n`config` and the client API and version of\n`share_context`."
+        "body": "Each session makes its context on `display` with `config` and the client API\nand version of [[egl_context_descriptor.share_context]]."
       },
       "kind": "record",
       "sized": false,
@@ -8121,7 +8121,7 @@
           "name": "config",
           "type": "native_pointer",
           "doc": {
-            "summary": "The `EGLConfig` of `share_context`."
+            "summary": "The `EGLConfig` of [[egl_context_descriptor.share_context]]."
           }
         },
         {
@@ -8823,7 +8823,7 @@
       },
       "doc": {
         "summary": "A canvas to present to.",
-        "body": "The session makes the canvas's \"webgpu\" or \"webgl2\" context with the\ndevice's backend, and sets the canvas's size to `logical_size` at the map's\nscale factor. Attached without a device, it renders with the build's\nbackend: a WebGPU build asks the browser for a device, and attaches once it\nhas one. For an OpenGL device that wraps your WebGL2 context, the canvas must\nbe the context's own.\n\nWhen the browser loses a WebGPU session's device, the session fails as its\ntarget is lost, and once you release it, you can attach a new session to the\ncanvas. After Chromium's GPU process restarts, though, an\n`OffscreenCanvas` in a Web Worker shows no new frames, and the worker gets no\nmore animation frames: the page has to load again."
+        "body": "The session makes the canvas's \"webgpu\" or \"webgl2\" context with the\ndevice's backend, and sets the canvas's size to\n[[web_canvas_target.logical_size]] at the map's scale factor. Attached\nwithout a device, it renders with the build's backend: a WebGPU build asks\nthe browser for a device, and attaches once it has one. For an OpenGL device\nthat wraps your WebGL2 context, the canvas must be the context's own.\n\nWhen the browser loses a WebGPU session's device, the session fails as its\ntarget is lost, and once you release it, you can attach a new session to the\ncanvas. After Chromium's GPU process restarts, though, an\n`OffscreenCanvas` in a Web Worker shows no new frames, and the worker gets no\nmore animation frames: the page has to load again."
       },
       "kind": "record",
       "sized": false,
@@ -8947,7 +8947,7 @@
       },
       "doc": {
         "summary": "A ring of your Metal textures to render into, on the Metal device that you attach on.",
-        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. The textures\nmust all have that size, the device's `MTLDevice`, one pixel format, one\nsample, and `MTLTextureUsageRenderTarget`. The ring holds up to\n[[texture_ring_max_depth]] distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, and stores them. They must have the size of\n`textures`, one of the depth and stencil pixel formats that the device's\ncapabilities report, one sample, `MTLTextureUsageRenderTarget`, and a\nstorage mode other than `MTLStorageModeMemoryless`."
+        "body": "[[metal_borrowed_textures_target.physical_width]] and\n[[metal_borrowed_textures_target.physical_height]] give the textures' size in\npixels, which is usually [[metal_borrowed_textures_target.logical_size]] times the\nmap's scale factor. The textures must all have that size, the device's\n`MTLDevice`, one pixel format, one sample, and\n`MTLTextureUsageRenderTarget`. The ring holds up to\n[[texture_ring_max_depth]] distinct textures.\n\nGive the ring [[metal_borrowed_textures_target.depth_textures]] to draw into each\nframe depth-tested against the map, as a frame's projection says: one for\neach of `textures`, at the same index, or none. Each frame clears the one at\nits slot, renders the map's depth and stencil into it, and stores them. They\nmust have the size of `textures`, one of the depth and stencil pixel formats\nthat the device's capabilities report, one sample,\n`MTLTextureUsageRenderTarget`, and a storage mode other than\n`MTLStorageModeMemoryless`."
       },
       "kind": "record",
       "sized": false,
@@ -9078,7 +9078,7 @@
       },
       "doc": {
         "summary": "A ring of your Vulkan images to render into, on the Vulkan device that you attach on.",
-        "body": "`physical_width` and `physical_height` give the images' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each image must\nhave that size, `format`, and `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT`, and\nbelong to the device's `VkDevice`. The ring holds up to\n[[texture_ring_max_depth]] distinct images.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, stores them, and leaves it in\n`depth_final_layout`, with `owner` as for the color image. They must have the\nsize of `textures`, `depth_format`, one sample, and\n`VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`, and their views both the\ndepth and the stencil aspect."
+        "body": "[[vulkan_borrowed_textures_target.physical_width]] and\n[[vulkan_borrowed_textures_target.physical_height]] give the images' size in pixels,\nwhich is usually [[vulkan_borrowed_textures_target.logical_size]] times the map's scale\nfactor. Each image must have that size, `format`, and\n`VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT`, and belong to the device's\n`VkDevice`. The ring holds up to [[texture_ring_max_depth]] distinct images.\n\nGive the ring [[vulkan_borrowed_textures_target.depth_textures]] to draw into each\nframe depth-tested against the map, as a frame's projection says: one for\neach of `textures`, at the same index, or none. Each frame clears the one at\nits slot, renders the map's depth and stencil into it, stores them, and\nleaves it in [[vulkan_borrowed_textures_target.depth_final_layout]], with `owner`\nas for the color image. They must have the size of `textures`,\n[[vulkan_borrowed_textures_target.depth_format]], one sample, and\n`VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`, and their views both the\ndepth and the stencil aspect."
       },
       "kind": "record",
       "sized": false,
@@ -9202,7 +9202,7 @@
       },
       "doc": {
         "summary": "A ring of your OpenGL textures to render into, on an OpenGL device that wraps your context.",
-        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be in your context's share group, with RGBA8 storage of that size. The\nring holds up to [[texture_ring_max_depth]] distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, and renders the\nmap's depth and stencil into it. They must be `GL_TEXTURE_2D` textures in the\nshare group, with storage of the size of `textures` in one of the depth and\nstencil formats that the device's capabilities report."
+        "body": "[[open_gl_borrowed_textures_target.physical_width]] and\n[[open_gl_borrowed_textures_target.physical_height]] give the textures' size in\npixels, which is usually [[open_gl_borrowed_textures_target.logical_size]] times the\nmap's scale factor. Each texture must be in your context's share group, with\nRGBA8 storage of that size. The ring holds up to [[texture_ring_max_depth]]\ndistinct textures.\n\nGive the ring [[open_gl_borrowed_textures_target.depth_textures]] to draw into each\nframe depth-tested against the map, as a frame's projection says: one for\neach of `textures`, at the same index, or none. Each frame clears the one at\nits slot, and renders the map's depth and stencil into it. They must be\n`GL_TEXTURE_2D` textures in the share group, with storage of the size of\n`textures` in one of the depth and stencil formats that the device's\ncapabilities report."
       },
       "kind": "record",
       "sized": false,
@@ -9291,7 +9291,7 @@
       },
       "doc": {
         "summary": "A ring of your WebGL2 textures to render into, on an OpenGL device that wraps your `WebGL2RenderingContext`.",
-        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be a `GL_TEXTURE_2D` texture of your context with `RGBA8` storage of\nthat size. The ring holds up to [[texture_ring_max_depth]] distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, and renders the\nmap's depth and stencil into it. They must be distinct `GL_TEXTURE_2D`\ntextures of your context, with storage of the size of `textures` in one of\nthe depth and stencil formats that the device's capabilities report."
+        "body": "[[web_gl_borrowed_textures_target.physical_width]] and\n[[web_gl_borrowed_textures_target.physical_height]] give the textures' size in\npixels, which is usually [[web_gl_borrowed_textures_target.logical_size]] times the\nmap's scale factor. Each texture must be a `GL_TEXTURE_2D` texture of your\ncontext with `RGBA8` storage of that size. The ring holds up to\n[[texture_ring_max_depth]] distinct textures.\n\nGive the ring [[web_gl_borrowed_textures_target.depth_textures]] to draw into each\nframe depth-tested against the map, as a frame's projection says: one for\neach of `textures`, at the same index, or none. Each frame clears the one at\nits slot, and renders the map's depth and stencil into it. They must be\ndistinct `GL_TEXTURE_2D` textures of your context, with storage of the size\nof `textures` in one of the depth and stencil formats that the device's\ncapabilities report."
       },
       "kind": "record",
       "sized": false,
@@ -9371,7 +9371,7 @@
       },
       "doc": {
         "summary": "A ring of your WebGPU textures to render into, on a WebGPU device that wraps yours.",
-        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be 2D with that size, `format`, one layer, one mip level, one sample,\nand `GPUTextureUsage.RENDER_ATTACHMENT`. The ring holds up to\n[[texture_ring_max_depth]] distinct textures.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, and stores them. They must be 2D with the\nsize of `textures`, `depth_format`, one layer, one mip level, one sample, and\n`GPUTextureUsage.RENDER_ATTACHMENT`.\n\nThe ring renders on a device that wraps your `GPUDevice`, which no build\nmakes yet: an attach with the ring fails as unsupported."
+        "body": "[[web_gpu_borrowed_textures_target.physical_width]] and\n[[web_gpu_borrowed_textures_target.physical_height]] give the textures' size in\npixels, which is usually [[web_gpu_borrowed_textures_target.logical_size]] times the\nmap's scale factor. Each texture must be 2D with that size, `format`, one\nlayer, one mip level, one sample, and `GPUTextureUsage.RENDER_ATTACHMENT`.\nThe ring holds up to [[texture_ring_max_depth]] distinct textures.\n\nGive the ring [[web_gpu_borrowed_textures_target.depth_textures]] to draw into each\nframe depth-tested against the map, as a frame's projection says: one for\neach of `textures`, at the same index, or none. Each frame clears the one at\nits slot, renders the map's depth and stencil into it, and stores them. They\nmust be 2D with the size of `textures`,\n[[web_gpu_borrowed_textures_target.depth_format]], one layer, one mip level, one sample,\nand `GPUTextureUsage.RENDER_ATTACHMENT`.\n\nThe ring renders on a device that wraps your `GPUDevice`, which no build\nmakes yet: an attach with the ring fails as unsupported."
       },
       "kind": "record",
       "sized": false,
@@ -9467,7 +9467,7 @@
       },
       "doc": {
         "summary": "A ring of your D3D12 textures to render into, on the D3D12 device that you attach on.",
-        "body": "`physical_width` and `physical_height` give the textures' size in pixels,\nwhich is usually `logical_size` times the map's scale factor. Each texture\nmust be a 2D resource of the device with that size, one mip level, one array\nslice, one sample, `D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET`, and one typed\ncolor format that the device renders into, such as\n`DXGI_FORMAT_R8G8B8A8_UNORM` or `DXGI_FORMAT_B8G8R8A8_UNORM`. The ring holds up\nto [[texture_ring_max_depth]] distinct textures, and references each.\n\nEach texture is in `state` when the session has it, and each frame leaves it\nthere.\n\nGive the ring `depth_textures` to draw into each frame depth-tested against\nthe map, as a frame's projection says: one for each of `textures`, at the\nsame index, or none. Each frame clears the one at its slot, renders the\nmap's depth and stencil into it, stores them, and leaves it in\n`depth_state`. They must have the size of `textures`, one of the depth and\nstencil formats that the device's capabilities report\n(`DXGI_FORMAT_D24_UNORM_S8_UINT` or `DXGI_FORMAT_D32_FLOAT_S8X24_UINT`), one\nsample, and `D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL`."
+        "body": "[[d3d12_borrowed_textures_target.physical_width]] and\n[[d3d12_borrowed_textures_target.physical_height]] give the textures' size in\npixels, which is usually [[d3d12_borrowed_textures_target.logical_size]] times the\nmap's scale factor. Each texture must be a 2D resource of the device with\nthat size, one mip level, one array slice, one sample,\n`D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET`, and one typed color format that\nthe device renders into, such as `DXGI_FORMAT_R8G8B8A8_UNORM` or\n`DXGI_FORMAT_B8G8R8A8_UNORM`. The ring holds up to\n[[texture_ring_max_depth]] distinct textures, and references each.\n\nEach texture is in `state` when the session has it, and each frame leaves it\nthere.\n\nGive the ring [[d3d12_borrowed_textures_target.depth_textures]] to draw into each\nframe depth-tested against the map, as a frame's projection says: one for\neach of `textures`, at the same index, or none. Each frame clears the one at\nits slot, renders the map's depth and stencil into it, stores them, and\nleaves it in [[d3d12_borrowed_textures_target.depth_state]]. They must have the size of\n`textures`, one of the depth and stencil formats that the device's\ncapabilities report (`DXGI_FORMAT_D24_UNORM_S8_UINT` or\n`DXGI_FORMAT_D32_FLOAT_S8X24_UINT`), one sample, and\n`D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL`."
       },
       "kind": "record",
       "sized": false,
@@ -9573,7 +9573,7 @@
       },
       "doc": {
         "summary": "A composition swap chain to present to, which your DirectComposition visual or XAML `SwapChainPanel` shows.",
-        "body": "The session renders on D3D12: on the D3D12 device that you attach on, or on\none that it makes without a device. It makes a flip-model swap chain for\ncomposition of `logical_size` at the map's scale factor, with premultiplied\nalpha, and sets it as the visual's content or the panel's swap chain. Commit\nyour DirectComposition device once the attach completes. A panel takes its\nswap chain only on its UI thread: attach it there, with the session driven\nfrom the caller's graphics thread, and service the session there.\nScale the visual or the panel to show the swap chain at the display's scale.\nThe session references `object` until a replacement or release of the target\ncompletes, or the session ends."
+        "body": "The session renders on D3D12: on the D3D12 device that you attach on, or on\none that it makes without a device. It makes a flip-model swap chain for\ncomposition of [[d3d12_composition_target.logical_size]] at the map's scale\nfactor, with premultiplied alpha, and sets it as the visual's content or the\npanel's swap chain. Commit your DirectComposition device once the attach\ncompletes. A panel takes its swap chain only on its UI thread: attach it\nthere, with the session driven from the caller's graphics thread, and\nservice the session there. Scale the visual or the panel to show the swap\nchain at the display's scale. The session references `object` until a\nreplacement or release of the target completes, or the session ends."
       },
       "kind": "record",
       "sized": false,
@@ -9643,7 +9643,7 @@
       },
       "doc": {
         "summary": "A ring of textures that the session allocates on its device and shares with you, in one of the ways that you can import.",
-        "body": "Each texture has the size in pixels of `logical_size` at the map's scale\nfactor. A resize of the session gives the ring textures of the new size, and\na frame that you hold keeps its texture of the old size until you release or\ndiscard it.\n\nThe ring shares its textures in the first kind of `export_kinds` that the\ndevice exports, in this order, and the session's capabilities report it:\n\n- [[gpu_export_kind.io_surface]]: IOSurfaces of the pixel format\n  `kCVPixelFormatType_32BGRA`, which Metal names `MTLPixelFormatBGRA8Unorm`.\n  An acquired frame gives its surface.\n- [[gpu_export_kind.android_hardware_buffer]]: hardware buffers of the\n  format `AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM`, with the usage\n  `AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT`,\n  `AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE`, and the bits of\n  `android_hardware_buffer_usage`. An acquired frame gives its buffer.\n- [[gpu_export_kind.dxgi_shared_handle]]: textures of the format\n  `DXGI_FORMAT_B8G8R8A8_UNORM` on the device's GPU, which bind as shader\n  resources and render targets: D3D11 textures on a Vulkan device, and\n  committed D3D12 resources in a shared heap on a D3D12 device, which each\n  frame leaves in `D3D12_RESOURCE_STATE_COMMON`. Open them on a D3D11 or D3D12\n  device of the same adapter, which you pick with the device options'\n  adapter LUID. An acquired frame gives its texture, and on a D3D12 device\n  its resource.\n- [[gpu_export_kind.dma_buf]]: dmabufs of a format and modifier from\n  `dma_buf_formats`. An acquired frame gives its buffer.\n- [[gpu_export_kind.opaque_fd]]: the memory of Vulkan images, which only a\n  Vulkan device or an OpenGL context with `GL_EXT_memory_object_fd` on the\n  same GPU and driver imports. To pick the GPU, create the device with the\n  device options' adapter UUID set to your context's `GL_DEVICE_UUID_EXT`.\n  An acquired frame gives its memory.\n\nA device's capabilities report the kinds that it exports. Attach with the\nsession driven by a core worker. Without a device, the session renders on\nthe first of the platform's backends whose device exports one of\n`export_kinds`.\n\nEach frame hands over finished on the CPU, or with the GPU synchronization\nthat crosses APIs on its platform: a Metal shared event for an IOSurface, a\nD3D12 fence for a DXGI shared texture, and a sync file descriptor for the\nothers, where the device has them. For a reader that waits on neither, such\nas a Wayland compositor without explicit synchronization or Flutter's\n`copyPixelBuffer`, leave them out of the producer sync kinds of the attach\noptions, so that each frame finishes before you acquire it, and release each frame only once the\nreader is done with its texture. Give the ring 3 textures, so the session\ncan render while you hold two frames."
+        "body": "Each texture has the size in pixels of [[exported_ring_target.logical_size]]\nat the map's scale factor. A resize of the session gives the ring textures\nof the new size, and a frame that you hold keeps its texture of the old size\nuntil you release or discard it.\n\nThe ring shares its textures in the first kind of\n[[exported_ring_target.export_kinds]] that the device exports, in this order,\nand the session's capabilities report it:\n\n- [[gpu_export_kind.io_surface]]: IOSurfaces of the pixel format\n  `kCVPixelFormatType_32BGRA`, which Metal names `MTLPixelFormatBGRA8Unorm`.\n  An acquired frame gives its surface.\n- [[gpu_export_kind.android_hardware_buffer]]: hardware buffers of the\n  format `AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM`, with the usage\n  `AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT`,\n  `AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE`, and the bits of\n  [[exported_ring_target.android_hardware_buffer_usage]]. An\n  acquired frame gives its buffer.\n- [[gpu_export_kind.dxgi_shared_handle]]: textures of the format\n  `DXGI_FORMAT_B8G8R8A8_UNORM` on the device's GPU, which bind as shader\n  resources and render targets: D3D11 textures on a Vulkan device, and\n  committed D3D12 resources in a shared heap on a D3D12 device, which each\n  frame leaves in `D3D12_RESOURCE_STATE_COMMON`. Open them on a D3D11 or D3D12\n  device of the same adapter, which you pick with the device options'\n  adapter LUID. An acquired frame gives its texture, and on a D3D12 device\n  its resource.\n- [[gpu_export_kind.dma_buf]]: dmabufs of a format and modifier from\n  [[exported_ring_target.dma_buf_formats]]. An acquired frame gives its\n  buffer.\n- [[gpu_export_kind.opaque_fd]]: the memory of Vulkan images, which only a\n  Vulkan device or an OpenGL context with `GL_EXT_memory_object_fd` on the\n  same GPU and driver imports. To pick the GPU, create the device with the\n  device options' adapter UUID set to your context's `GL_DEVICE_UUID_EXT`.\n  An acquired frame gives its memory.\n\nA device's capabilities report the kinds that it exports. Attach with the\nsession driven by a core worker. Without a device, the session renders on\nthe first of the platform's backends whose device exports one of\n[[exported_ring_target.export_kinds]].\n\nEach frame hands over finished on the CPU, or with the GPU synchronization\nthat crosses APIs on its platform: a Metal shared event for an IOSurface, a\nD3D12 fence for a DXGI shared texture, and a sync file descriptor for the\nothers, where the device has them. For a reader that waits on neither, such\nas a Wayland compositor without explicit synchronization or Flutter's\n`copyPixelBuffer`, leave them out of the producer sync kinds of the attach\noptions, so that each frame finishes before you acquire it, and release each frame only once the\nreader is done with its texture. Give the ring 3 textures, so the session\ncan render while you hold two frames."
       },
       "kind": "record",
       "sized": false,
@@ -13771,7 +13771,7 @@
       },
       "doc": {
         "summary": "The Metal texture of an acquired frame.",
-        "body": "The depth members are set when the frame has a depth texture: one of a\nborrowed ring's `depth_textures`, or an exported ring's with\n[[render_session_attach_options.keep_depth]]. Otherwise they are zero."
+        "body": "The depth members are set when the frame has a depth texture: one of a\nborrowed ring's\n[[metal_borrowed_textures_target.depth_textures]], or an\nexported ring's with [[render_session_attach_options.keep_depth]]. Otherwise\nthey are zero."
       },
       "kind": "record",
       "sized": true,
@@ -14142,7 +14142,7 @@
       },
       "doc": {
         "summary": "The WebGL2 texture of an acquired frame.",
-        "body": "The depth member is set when the frame has a depth texture: one of a\nborrowed ring's `depth_textures`."
+        "body": "The depth member is set when the frame has a depth texture: one of a\nborrowed ring's\n[[web_gl_borrowed_textures_target.depth_textures]]."
       },
       "kind": "record",
       "sized": true,

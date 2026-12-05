@@ -53,6 +53,7 @@ pub(super) fn record(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &
     let item = expect_struct(item, ItemKind::Record, errors)?;
     let doc = type_doc(&item.attrs, &item.ident, errors);
     let (fields, counts) = fields(item, FieldsOf::Record, errors);
+    linked_fields(item, &fields, errors);
     let mut lowered = counted(cx.type_def(&item.ident, doc, TypeKind::Record { sized: args.sized, fields }), counts);
     let id = lowered.types[0].id.clone();
     if let Some(mask) = args.c_mask {
@@ -69,6 +70,7 @@ pub(super) fn options(cx: &Context<'_>, args: TokenStream, item: &Item, errors: 
     let item = expect_struct(item, ItemKind::Options, errors)?;
     let doc = type_doc(&item.attrs, &item.ident, errors);
     let (fields, counts) = fields(item, FieldsOf::Options, errors);
+    linked_fields(item, &fields, errors);
     let mut lowered = counted(cx.type_def(&item.ident, doc, TypeKind::Options { sized: args.sized, fields }), counts);
     if let Some(mask) = args.c_mask {
         lowered.overrides.masks.insert(lowered.types[0].id.clone(), mask);
@@ -260,7 +262,7 @@ pub(super) fn union(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &m
                 c: String::new(),
                 payload,
                 platforms: helpers.platforms,
-                doc: docs::member(&variant.attrs, &variant.ident, errors),
+                doc: docs::member(&variant.attrs, &variant.ident, Some(&item.ident.to_string()), errors),
             });
         }
     }
@@ -333,7 +335,7 @@ fn enum_def(cx: &Context<'_>, item: &ItemEnum, errors: &mut Errors) -> TypeDef {
             errors.at(variant, "an enumeration's values hold no data: a union's variants do");
         }
         if let Some(value) = values.discriminant(variant, errors) {
-            let doc = docs::member(&variant.attrs, &variant.ident, errors);
+            let doc = docs::member(&variant.attrs, &variant.ident, Some(&item.ident.to_string()), errors);
             list.push(EnumValue { name: snake(&variant.ident.to_string()), value, c: String::new(), doc });
         }
     }
@@ -395,7 +397,7 @@ pub(super) fn fields(item: &ItemStruct, of: FieldsOf, errors: &mut Errors) -> (V
         if of == FieldsOf::Registration && types::registration_callback(&field.ty).is_some() {
             continue;
         }
-        let doc = docs::member(&field.attrs, ident, errors);
+        let doc = docs::member(&field.attrs, ident, Some(&item.ident.to_string()), errors);
         let Some(ty) = types::lower(&field.ty, TypeCx::default(), errors) else { continue };
         if let Some(count) = count(&ty, helpers.c_count, errors) {
             counts.push((ident.to_string(), count));
@@ -515,6 +517,18 @@ fn has_repr_u32(attrs: &[Attribute]) -> bool {
         .iter()
         .filter(|attr| attr.path().is_ident("repr"))
         .any(|attr| attr.parse_args::<syn::Ident>().is_ok_and(|repr| repr == "u32"))
+}
+
+/// Checks that the docs of `item` and its fields link each of `fields` that
+/// they name.
+fn linked_fields(item: &ItemStruct, fields: &[Field], errors: &mut Errors) {
+    let names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
+    docs::unlinked_fields(&item.attrs, &item.ident, &names, errors);
+    for field in &item.fields {
+        if let Some(ident) = &field.ident {
+            docs::unlinked_fields(&field.attrs, ident, &names, errors);
+        }
+    }
 }
 
 pub(super) fn type_doc(attrs: &[Attribute], ident: &syn::Ident, errors: &mut Errors) -> Doc {

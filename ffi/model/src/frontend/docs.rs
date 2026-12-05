@@ -97,15 +97,16 @@ pub(crate) fn item(
 }
 
 /// The doc of a field, variant or constant, which is optional and has no
-/// sections.
-pub(crate) fn member(attrs: &[Attribute], at: impl ToTokens, errors: &mut Errors) -> Doc {
+/// sections. `owner`, the item that declares the member, is what `Self` in
+/// its links names.
+pub(crate) fn member(attrs: &[Attribute], at: impl ToTokens, owner: Option<&str>, errors: &mut Errors) -> Doc {
     let lines = lines(attrs);
     lint(&lines, &at, errors);
     let (pre, sections) = split(&lines);
     if !sections.is_empty() {
         errors.at(&at, "a member's doc comment has no sections");
     }
-    let (summary, body) = summary_and_body(&pre, None);
+    let (summary, body) = summary_and_body(&pre, owner);
     Doc { summary, body, sections: Sections::default() }
 }
 
@@ -147,6 +148,38 @@ fn lint(lines: &[String], at: &impl ToTokens, errors: &mut Errors) {
             format!(
                 "`{word}` is how some bindings write none: say what the value means instead, such as \"none\", \
                  \"empty\" or \"without one\""
+            ),
+        );
+    }
+}
+
+/// Reports each code span in the doc of `attrs` that names one of `fields`
+/// whose name has more than one word, such as `` `logical_size` ``: each
+/// binding would show it in Rust's case, where an intra-doc link,
+/// [`logical_size`](Self::logical_size), takes the binding's own name for
+/// the field.
+pub(crate) fn unlinked_fields(attrs: &[Attribute], at: &impl ToTokens, fields: &[&str], errors: &mut Errors) {
+    let lines = lines(attrs);
+    let mut named: Vec<&str> = Vec::new();
+    for line in &lines {
+        for field in fields.iter().filter(|field| field.contains('_')) {
+            let span = format!("`{field}`");
+            let mut search = 0;
+            while let Some(found) = line[search..].find(&span).map(|found| search + found) {
+                search = found + span.len();
+                let label = line[..found].ends_with('[') && line[search..].starts_with(']');
+                if !label && !named.contains(field) {
+                    named.push(field);
+                }
+            }
+        }
+    }
+    for field in named {
+        errors.at(
+            at,
+            format!(
+                "`{field}` names a field in Rust's case, which each binding names in its own: link it, \
+                 [`{field}`](Self::{field})"
             ),
         );
     }
