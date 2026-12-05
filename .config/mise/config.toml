@@ -156,13 +156,19 @@ run = "hk fix --all"
 # assumes a 64-bit usize, fails here. ring's and SQLite's C build with Zig's
 # clang (tools/zig-cc.sh), unless CC_i686_unknown_linux_gnu and
 # AR_i686_unknown_linux_gnu name another compiler and archiver.
+# The C library, the binding surface it and the bindings are built from, the
+# binding generator and its fixtures, the Python adapter and the packager, with
+# their tests.
 [tasks."check:32bit"]
-description = "Lint the C library for 32-bit Linux"
+description = "Lint the C library, the binding surface and the bindings for 32-bit Linux"
 tools = { "core:zig" = "0.17.1" }
 env = { CC_i686_unknown_linux_gnu = "{{ get_env(name='CC_i686_unknown_linux_gnu', default=config_root ~ '/tools/zig-cc.sh') }}", AR_i686_unknown_linux_gnu = "{{ get_env(name='AR_i686_unknown_linux_gnu', default='zig ar') }}", MLN_ZIG_CC_TARGET = "x86-linux-gnu" }
 run = [
   "rustup target add i686-unknown-linux-gnu",
-  "cargo clippy --target i686-unknown-linux-gnu -p mln-rs-c",
+  """cargo clippy --target i686-unknown-linux-gnu --all-targets \
+    -p mln-rs-c -p mln-rs-ffi-model -p mln-rs-ffi-macros -p mln-rs-ffi-runtime \
+    -p mln-rs-binding-gen -p mln-rs-binding-fixture -p mln-rs-binding-fixture-python \
+    -p mln-rs-python -p mln-rs-package""",
 ]
 
 [tasks."ci:test-scripts"]
