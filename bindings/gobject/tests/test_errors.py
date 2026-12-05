@@ -59,7 +59,7 @@ def test_a_failed_call_raises_the_error_of_its_kind() -> None:
 def test_a_synchronous_call_sets_its_error() -> None:
     cases = [
         (
-            lambda: MapLibre.StyleExpression.create(json(["nope"]), None),
+            lambda: MapLibre.StyleExpression.new(json(["nope"]), None),
             "Unknown expression",
         ),
         (

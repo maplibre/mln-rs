@@ -1093,7 +1093,7 @@ pub(crate) unsafe extern "C" fn maplibre_render_session_release_finish(
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_render_session_dispose(
+pub(crate) unsafe extern "C" fn maplibre_render_session_release_in_background(
     this: crate::runtime::object::Ptr<RenderSession>,
     error: crate::runtime::ErrorOut,
 ) -> glib::ffi::gboolean {

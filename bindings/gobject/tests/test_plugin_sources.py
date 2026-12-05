@@ -62,7 +62,7 @@ def geometry(buffer: int | None = None) -> MapLibre.PluginSourceKindOptions:
 
 
 def test_a_source_type_serves_the_tiles_that_a_map_draws() -> None:
-    builder = MapLibre.RegistryBuilder.create()
+    builder = MapLibre.RegistryBuilder.new()
     assert builder.register_builtins()
     requests = builder.tile_requests(source_type(geometry()))
     registry = builder.build()
@@ -84,7 +84,7 @@ def test_a_source_type_serves_the_tiles_that_a_map_draws() -> None:
     async def draws() -> None:
         options = MapLibre.RuntimeOptions.new()
         options.props.registry = registry
-        rt = MapLibre.Runtime.create(options)
+        rt = MapLibre.Runtime.new(options)
         map_opts = map_options()
         map_opts.props.map_mode = MapLibre.MapMode.STATIC
         the_map = await rt.create_map_async(map_opts, None)
@@ -111,7 +111,7 @@ def test_a_source_type_serves_the_tiles_that_a_map_draws() -> None:
 
 def test_a_source_types_stream_closes_once_its_builder_is_dropped() -> None:
     async def closes() -> None:
-        builder = MapLibre.RegistryBuilder.create()
+        builder = MapLibre.RegistryBuilder.new()
         requests = builder.tile_requests(
             source_type(MapLibre.PluginSourceKindOptions.new_raster())
         )
@@ -132,7 +132,7 @@ def test_a_source_types_stream_closes_once_its_builder_is_dropped() -> None:
 
 
 def test_a_kinds_options_reach_the_library() -> None:
-    builder = MapLibre.RegistryBuilder.create()
+    builder = MapLibre.RegistryBuilder.new()
     # A buffer this wide overflows a 512 pixel tile's coordinates.
     with pytest.raises(GLib.Error) as raised:
         builder.tile_requests(source_type(geometry(70000)))

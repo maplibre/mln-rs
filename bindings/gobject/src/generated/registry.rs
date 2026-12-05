@@ -113,7 +113,7 @@ pub(crate) extern "C" fn maplibre_registry_builder_get_type() -> glib::ffi::GTyp
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_registry_builder_create(
+pub(crate) unsafe extern "C" fn maplibre_registry_builder_new(
     error: crate::runtime::ErrorOut,
 ) -> crate::runtime::object::Ptr<RegistryBuilder> {
     let call = || {

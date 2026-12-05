@@ -1129,7 +1129,7 @@ gboolean maplibre_runtime_release_finish(
 );
 
 /**
- * maplibre_runtime_dispose:
+ * maplibre_runtime_release_in_background:
  * @self: a runtime
  * @error: return location for a #GError, or %NULL
  *
@@ -1137,7 +1137,9 @@ gboolean maplibre_runtime_release_finish(
  *
  * Returns: %TRUE when the call succeeded
  */
-gboolean maplibre_runtime_dispose(MapLibreRuntime* self, GError** error);
+gboolean maplibre_runtime_release_in_background(
+  MapLibreRuntime* self, GError** error
+);
 
 /**
  * maplibre_runtime_run_cache_database_operation_async:
@@ -1218,7 +1220,7 @@ guint64 maplibre_runtime_get_cache_size_finish(
  * @error: return location for a #GError, or %NULL
  *
  * Reads the runtime's info ([struct@MapLibre.RuntimeInfo]); see
- * [method@MapLibre.Runtime.dispose].
+ * [method@MapLibre.Runtime.release_in_background].
  *
  * Returns: (transfer full): the result
  */
@@ -2334,7 +2336,7 @@ gboolean maplibre_host_work_release_finish(
 );
 
 /**
- * maplibre_host_work_dispose:
+ * maplibre_host_work_release_in_background:
  * @self: a host work
  * @error: return location for a #GError, or %NULL
  *
@@ -2342,7 +2344,9 @@ gboolean maplibre_host_work_release_finish(
  *
  * Returns: %TRUE when the call succeeded
  */
-gboolean maplibre_host_work_dispose(MapLibreHostWork* self, GError** error);
+gboolean maplibre_host_work_release_in_background(
+  MapLibreHostWork* self, GError** error
+);
 
 /**
  * maplibre_host_work_service:

@@ -63,7 +63,7 @@ def runtime(cache_path: Path | None = None) -> MapLibre.Runtime:
     options = MapLibre.RuntimeOptions.new()
     if cache_path is not None:
         options.props.cache_path = str(cache_path)
-    return MapLibre.Runtime.create(options)
+    return MapLibre.Runtime.new(options)
 
 
 def drain(context: GLib.MainContext) -> None:

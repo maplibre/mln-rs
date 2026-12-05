@@ -3590,7 +3590,7 @@ pub(crate) unsafe extern "C" fn maplibre_runtime_clear_http_header_transform_fin
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_runtime_create(
+pub(crate) unsafe extern "C" fn maplibre_runtime_new(
     options: crate::runtime::object::Ptr<RuntimeOptions>,
     error: crate::runtime::ErrorOut,
 ) -> crate::runtime::object::Ptr<Runtime> {
@@ -3802,7 +3802,7 @@ pub(crate) unsafe extern "C" fn maplibre_runtime_release_finish(
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_runtime_dispose(
+pub(crate) unsafe extern "C" fn maplibre_runtime_release_in_background(
     this: crate::runtime::object::Ptr<Runtime>,
     error: crate::runtime::ErrorOut,
 ) -> glib::ffi::gboolean {

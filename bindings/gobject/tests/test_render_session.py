@@ -164,7 +164,7 @@ def test_a_thread_bound_call_from_another_thread_fails() -> None:
             MapLibre.Error.INVALID_STATE,
         ]
         assert errors[1].domain == "maplibre-error-quark"
-        assert session.dispose()
+        assert session.release_in_background()
 
     run(services())
 

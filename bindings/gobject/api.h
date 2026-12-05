@@ -6250,7 +6250,7 @@ G_DECLARE_FINAL_TYPE(
 /**
  * MapLibreGpuDeviceOptions:
  *
- * Options for [ctor@MapLibre.GpuDevice.create].
+ * Options for [ctor@MapLibre.GpuDevice.new].
  *
  * Name the GPU by at most one of
  * [property@MapLibre.GpuDeviceOptions:adapter-index],
@@ -7128,7 +7128,7 @@ G_DECLARE_FINAL_TYPE(
 /**
  * MapLibreRuntimeOptions:
  *
- * Options for [ctor@MapLibre.Runtime.create].
+ * Options for [ctor@MapLibre.Runtime.new].
  */
 #define MAPLIBRE_TYPE_RUNTIME_OPTIONS (maplibre_runtime_options_get_type())
 G_DECLARE_FINAL_TYPE(
@@ -9125,7 +9125,7 @@ MapLibreGestureResult* maplibre_gesture_recognizer_tick(
 );
 
 /**
- * maplibre_gpu_device_create:
+ * maplibre_gpu_device_new:
  * @options: (nullable): the GPU device options, or %NULL for their defaults
  * @error: return location for a #GError, or %NULL
  *
@@ -9159,7 +9159,7 @@ MapLibreGestureResult* maplibre_gesture_recognizer_tick(
  *
  * Returns: (transfer full): a new GPU device
  */
-MapLibreGpuDevice* maplibre_gpu_device_create(
+MapLibreGpuDevice* maplibre_gpu_device_new(
   MapLibreGpuDeviceOptions* options, GError** error
 );
 
@@ -11572,7 +11572,7 @@ gboolean maplibre_map_release_finish(
 );
 
 /**
- * maplibre_map_dispose:
+ * maplibre_map_release_in_background:
  * @self: a map
  * @error: return location for a #GError, or %NULL
  *
@@ -11584,7 +11584,7 @@ gboolean maplibre_map_release_finish(
  *
  * Returns: %TRUE when the call succeeded
  */
-gboolean maplibre_map_dispose(MapLibreMap* self, GError** error);
+gboolean maplibre_map_release_in_background(MapLibreMap* self, GError** error);
 
 /**
  * maplibre_map_get_snapshot:
@@ -15162,7 +15162,7 @@ MapLibreCrsBounds* maplibre_crs_bounds_copy(const MapLibreCrsBounds* self);
 void maplibre_crs_bounds_free(MapLibreCrsBounds* self);
 
 /**
- * maplibre_map_projection_create:
+ * maplibre_map_projection_new:
  * @for_map: the for map
  * @view: (nullable): the view
  * @error: return location for a #GError, or %NULL
@@ -15183,7 +15183,7 @@ void maplibre_crs_bounds_free(MapLibreCrsBounds* self);
  *
  * Returns: (transfer full): a new map projection
  */
-MapLibreMapProjection* maplibre_map_projection_create(
+MapLibreMapProjection* maplibre_map_projection_new(
   MapLibreMap* for_map, const MapLibreMapView* view, GError** error
 );
 
@@ -15793,7 +15793,7 @@ MapLibreTileRequestedStream* maplibre_registry_builder_tile_requests(
 );
 
 /**
- * maplibre_registry_builder_create:
+ * maplibre_registry_builder_new:
  * @error: return location for a #GError, or %NULL
  *
  * Creates an empty registry builder.
@@ -15804,7 +15804,7 @@ MapLibreTileRequestedStream* maplibre_registry_builder_tile_requests(
  *
  * Returns: (transfer full): a new registry builder
  */
-MapLibreRegistryBuilder* maplibre_registry_builder_create(GError** error);
+MapLibreRegistryBuilder* maplibre_registry_builder_new(GError** error);
 
 /**
  * maplibre_registry_builder_register_builtins:
@@ -16224,7 +16224,7 @@ gboolean maplibre_render_session_release_finish(
 );
 
 /**
- * maplibre_render_session_dispose:
+ * maplibre_render_session_release_in_background:
  * @self: a render session
  * @error: return location for a #GError, or %NULL
  *
@@ -16239,7 +16239,7 @@ gboolean maplibre_render_session_release_finish(
  *
  * Returns: %TRUE when the call succeeded
  */
-gboolean maplibre_render_session_dispose(
+gboolean maplibre_render_session_release_in_background(
   MapLibreRenderSession* self, GError** error
 );
 
@@ -22930,7 +22930,7 @@ gboolean maplibre_runtime_clear_http_header_transform_finish(
 );
 
 /**
- * maplibre_runtime_create:
+ * maplibre_runtime_new:
  * @options: (nullable): the runtime options, or %NULL for their defaults
  * @error: return location for a #GError, or %NULL
  *
@@ -22950,7 +22950,7 @@ gboolean maplibre_runtime_clear_http_header_transform_finish(
  *
  * Returns: (transfer full): a new runtime
  */
-MapLibreRuntime* maplibre_runtime_create(
+MapLibreRuntime* maplibre_runtime_new(
   MapLibreRuntimeOptions* options, GError** error
 );
 
@@ -23113,7 +23113,7 @@ gboolean maplibre_runtime_release_finish(
 );
 
 /**
- * maplibre_runtime_dispose:
+ * maplibre_runtime_release_in_background:
  * @self: a runtime
  * @error: return location for a #GError, or %NULL
  *
@@ -23124,7 +23124,9 @@ gboolean maplibre_runtime_release_finish(
  *
  * Returns: %TRUE when the call succeeded
  */
-gboolean maplibre_runtime_dispose(MapLibreRuntime* self, GError** error);
+gboolean maplibre_runtime_release_in_background(
+  MapLibreRuntime* self, GError** error
+);
 
 /**
  * maplibre_canonical_tile_id_copy:
@@ -24063,7 +24065,7 @@ MapLibreStyleExpressionInfo* maplibre_style_expression_info_copy(
 void maplibre_style_expression_info_free(MapLibreStyleExpressionInfo* self);
 
 /**
- * maplibre_style_expression_create:
+ * maplibre_style_expression_new:
  * @expression: the expression
  * @options: (nullable): the style expression options, or %NULL for their
  *   defaults
@@ -24080,7 +24082,7 @@ void maplibre_style_expression_info_free(MapLibreStyleExpressionInfo* self);
  *
  * Returns: (transfer full): a new style expression
  */
-MapLibreStyleExpression* maplibre_style_expression_create(
+MapLibreStyleExpression* maplibre_style_expression_new(
   GVariant* expression, MapLibreStyleExpressionOptions* options, GError** error
 );
 

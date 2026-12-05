@@ -546,7 +546,7 @@ pub(crate) extern "C" fn maplibre_style_expression_get_type() -> glib::ffi::GTyp
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_style_expression_create(
+pub(crate) unsafe extern "C" fn maplibre_style_expression_new(
     expression: *mut glib::ffi::GVariant,
     options: crate::runtime::object::Ptr<StyleExpressionOptions>,
     error: crate::runtime::ErrorOut,

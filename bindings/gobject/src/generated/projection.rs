@@ -178,7 +178,7 @@ pub(crate) extern "C" fn maplibre_map_projection_get_type() -> glib::ffi::GType 
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_map_projection_create(
+pub(crate) unsafe extern "C" fn maplibre_map_projection_new(
     for_map: crate::runtime::object::Ptr<crate::generated::map::Map>,
     view: *const crate::generated::map::MapView,
     error: crate::runtime::ErrorOut,

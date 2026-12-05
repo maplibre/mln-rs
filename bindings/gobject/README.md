@@ -17,7 +17,7 @@ from gi.repository import MapLibre
 async def main() -> None:
     messages = MapLibre.logging_messages(MapLibre.LogSeverities(0))
     messages.connect("item", lambda _stream, message: print(message.get_message()))
-    rt = MapLibre.Runtime.create(None)
+    rt = MapLibre.Runtime.new(None)
     await rt.run_cache_database_operation_async(
         MapLibre.CacheDatabaseOperation.CLEAR, None
     )
@@ -81,8 +81,14 @@ pytest-asyncio makes one per test.
   takes as a nullable argument, where none means the defaults, or returns; a
   field that is optional by its bit has a `<name>-set` property, as
   `GtkTextTag`'s do.
-- A two-phase object has `release_async`/`_finish`, and a `dispose()`. Its last
-  reference disposes it unless it was released, and never blocks.
+- An object's constructor is its class's `_new`, which introspection hosts call
+  as one, as `MapLibre.Runtime.new()` in PyGObject; `g_object_new()` makes no
+  object of the library's.
+- A two-phase object has `release_async`/`_finish`, and
+  `release_in_background()`, which ends it at once and lets its teardown finish
+  without waiting, as the model's dispose does: `dispose` is the name of
+  GObject's own vfunc, which Vala's classes inherit. Its last reference does the
+  same unless it was released, and never blocks.
 - A record of plain values that never grows is a boxed struct with public
   fields; any other record is an opaque boxed type with a getter of each field,
   and a constructor where a host passes one in. A union is an opaque boxed type

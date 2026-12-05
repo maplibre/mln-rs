@@ -1656,7 +1656,7 @@ pub(crate) unsafe extern "C" fn maplibre_runtime_release_finish(
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_runtime_dispose(
+pub(crate) unsafe extern "C" fn maplibre_runtime_release_in_background(
     this: crate::runtime::object::Ptr<Runtime>,
     error: crate::runtime::ErrorOut,
 ) -> glib::ffi::gboolean {
@@ -2658,7 +2658,7 @@ pub(crate) unsafe extern "C" fn maplibre_host_work_release_finish(
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_host_work_dispose(
+pub(crate) unsafe extern "C" fn maplibre_host_work_release_in_background(
     this: crate::runtime::object::Ptr<HostWork>,
     error: crate::runtime::ErrorOut,
 ) -> glib::ffi::gboolean {

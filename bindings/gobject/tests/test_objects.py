@@ -12,9 +12,9 @@ from gi.repository import GLib, GObject, MapLibre
 
 def test_creates_an_object_with_or_without_its_options() -> None:
     for options in (None, MapLibre.RuntimeOptions.new()):
-        created = MapLibre.Runtime.create(options)
+        created = MapLibre.Runtime.new(options)
         assert isinstance(created, MapLibre.Runtime)
-        assert created.dispose()
+        assert created.release_in_background()
 
 
 def test_each_object_has_its_own_gobject() -> None:
@@ -61,7 +61,7 @@ def test_a_second_release_fails_and_a_second_dispose_does_nothing() -> None:
         assert await rt.release_async(None)
 
     async def dispose(rt: MapLibre.Runtime) -> None:
-        assert rt.dispose()
+        assert rt.release_in_background()
 
     async def teardowns() -> None:
         for first in (release, dispose):
@@ -70,7 +70,7 @@ def test_a_second_release_fails_and_a_second_dispose_does_nothing() -> None:
             with pytest.raises(GLib.Error) as raised:
                 await rt.release_async(None)
             assert raised.value.code == MapLibre.Error.INVALID_STATE
-            assert rt.dispose()
+            assert rt.release_in_background()
 
     run(teardowns())
 
@@ -98,7 +98,7 @@ def test_a_torn_down_object_fails_every_call_with_invalid_state() -> None:
             await the_map.get_camera_async(None)
         assert raised.value.domain == "maplibre-error-quark"
         assert raised.value.code == MapLibre.Error.INVALID_STATE
-        assert rt.dispose()
+        assert rt.release_in_background()
         with pytest.raises(GLib.Error) as raised:
             rt.events()
         assert raised.value.code == MapLibre.Error.INVALID_STATE
@@ -126,7 +126,7 @@ def test_dropping_objects_on_any_thread_returns() -> None:
 
 def test_a_gobject_that_the_library_didnt_make_fails_its_calls() -> None:
     empty = MapLibre.Map()
-    for call in (empty.get_snapshot, empty.dispose):
+    for call in (empty.get_snapshot, empty.release_in_background):
         with pytest.raises(GLib.Error) as raised:
             call()
         assert raised.value.domain == "maplibre-error-quark"

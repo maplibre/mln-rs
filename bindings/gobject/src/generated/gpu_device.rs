@@ -744,7 +744,7 @@ pub(crate) extern "C" fn maplibre_gpu_device_capabilities_get_type() -> glib::ff
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_gpu_device_create(
+pub(crate) unsafe extern "C" fn maplibre_gpu_device_new(
     options: crate::runtime::object::Ptr<GpuDeviceOptions>,
     error: crate::runtime::ErrorOut,
 ) -> crate::runtime::object::Ptr<GpuDevice> {

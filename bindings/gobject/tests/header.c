@@ -8,17 +8,17 @@
 
 int main(void) {
   g_autoptr(GError) error = NULL;
-  g_autoptr(MapLibreRuntime) runtime = maplibre_runtime_create(NULL, &error);
+  g_autoptr(MapLibreRuntime) runtime = maplibre_runtime_new(NULL, &error);
   if (runtime == NULL) {
-    fprintf(stderr, "maplibre_runtime_create: %s\n", error->message);
+    fprintf(stderr, "maplibre_runtime_new: %s\n", error->message);
     return 1;
   }
   g_autoptr(GVariant) expression =
     g_variant_ref_sink(g_variant_new_parsed("[<'+'>, <int64 1>, <int64 2>]"));
   g_autoptr(MapLibreStyleExpression) sum =
-    maplibre_style_expression_create(expression, NULL, &error);
+    maplibre_style_expression_new(expression, NULL, &error);
   if (sum == NULL) {
-    fprintf(stderr, "maplibre_style_expression_create: %s\n", error->message);
+    fprintf(stderr, "maplibre_style_expression_new: %s\n", error->message);
     return 1;
   }
   g_autoptr(GVariant) value =
@@ -30,16 +30,16 @@ int main(void) {
   g_autoptr(GVariant) unknown =
     g_variant_ref_sink(g_variant_new_parsed("[<'nope'>]"));
   g_autoptr(MapLibreStyleExpression) failed =
-    maplibre_style_expression_create(unknown, NULL, &error);
+    maplibre_style_expression_new(unknown, NULL, &error);
   if (
     failed != NULL ||
     !g_error_matches(error, MAPLIBRE_ERROR, MAPLIBRE_ERROR_INVALID_ARGUMENT)
   ) {
-    fprintf(stderr, "maplibre_style_expression_create: no error\n");
+    fprintf(stderr, "maplibre_style_expression_new: no error\n");
     return 1;
   }
-  if (!maplibre_runtime_dispose(runtime, NULL)) {
-    fprintf(stderr, "maplibre_runtime_dispose: failed\n");
+  if (!maplibre_runtime_release_in_background(runtime, NULL)) {
+    fprintf(stderr, "maplibre_runtime_release_in_background: failed\n");
     return 1;
   }
   return 0;

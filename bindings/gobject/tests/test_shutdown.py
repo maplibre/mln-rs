@@ -15,7 +15,7 @@ from gi.repository import GLib, MapLibre
 def runtime():
     options = MapLibre.RuntimeOptions.new()
     options.props.cache_path = cache
-    return MapLibre.Runtime.create(options)
+    return MapLibre.Runtime.new(options)
 """
 
 EXITS = {
@@ -45,7 +45,7 @@ EXITS = {
         messages = MapLibre.logging_messages(MapLibre.LogSeverities(0))
         runtimes = [runtime() for _ in range(8)]
         for rt in runtimes:
-            rt.dispose()
+            rt.release_in_background()
     """,
 }
 

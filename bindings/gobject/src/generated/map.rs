@@ -3424,7 +3424,7 @@ pub(crate) unsafe extern "C" fn maplibre_map_release_finish(
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_map_dispose(
+pub(crate) unsafe extern "C" fn maplibre_map_release_in_background(
     this: crate::runtime::object::Ptr<Map>,
     error: crate::runtime::ErrorOut,
 ) -> glib::ffi::gboolean {
