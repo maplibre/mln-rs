@@ -20,7 +20,7 @@ use parking_lot::Mutex;
 use crate::callback::Wake;
 use crate::completion::{self, CompletionValue, PendingCompletion};
 use crate::error::Error;
-use crate::generated::abi::KNOWN_GPU_SYNC_KIND_FLAGS;
+use crate::exports::types::KNOWN_GPU_SYNC_KIND_FLAGS;
 use crate::generated::types::{
     MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE, MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE,
     MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_KIND_CORE_WORKER,

@@ -6,17 +6,15 @@
 //! The crate is its own `mln_ffi_runtime`: `api` is the fixture surface, and
 //! `vocab` ffi/runtime's binding vocabulary, which the attribute macros name
 //! as `crate::vocab`. Beside them it compiles the fixture's generated C
-//! exports (`tests/fixtures/surface/c/exports`) over the C library's own
-//! modules (ffi/c/src) that the exports use, and the types of the fixture's
-//! headers that tools/c-abi-gen generates (`src/generated`, `mise run
-//! generate:c-abi`), with a check of each export's signature against its
-//! header. `tests/c_exports.rs` calls the exports as a C host would, and the
-//! Zig binding's build compiles the fixture's Zig binding against the
-//! fixture's headers.
+//! exports and their types (`tests/fixtures/surface/c/exports`) over the C
+//! library's own modules (ffi/c/src) that the exports use, and the types of
+//! the handwritten headers that those use, which tools/c-abi-gen generates
+//! (`src/generated`, `mise run generate:c-abi`). `tests/c_exports.rs` calls
+//! the exports as a C host would, and the Zig binding's build compiles the
+//! fixture's Zig binding against the fixture's headers.
 //!
 //! A change to an emitter changes the fixture's snapshots
-//! (`BINDING_GEN_BLESS=1`), and then the generated types here, which
-//! `mise run generate:c-abi` rewrites.
+//! (`BINDING_GEN_BLESS=1`).
 
 // The library's own test build holds nothing: the C library's modules carry
 // unit tests that need the rest of that library.
@@ -96,8 +94,9 @@ mod log_target {
     pub(crate) const CRASH: &str = "mln_binding_fixture::crash";
 }
 
-/// The types of the fixture's headers, and the checks of the exports'
-/// signatures.
+/// The types of the C library's handwritten headers that its modules use,
+/// after the fixture's own, which tools/binding-gen generates beside its
+/// exports.
 #[rustfmt::skip]
 pub mod generated {
     #![allow(
@@ -115,10 +114,10 @@ pub mod generated {
     #[path = "types.rs"]
     mod header_types;
 
-    /// The headers' types, and those of the C library's other headers that
-    /// its modules use.
+    /// The headers' types.
     pub mod types {
         pub use super::header_types::*;
+        pub use crate::exports::types::*;
 
         /// `mln_unit_bezier`, which the C library's `abi` decodes, from
         /// `map.h`, whose other items the fixture's own would clash with.
@@ -133,7 +132,6 @@ pub mod generated {
     }
 
     mod abi;
-    mod signatures;
 }
 
 /// What the tests reach beside the exports.

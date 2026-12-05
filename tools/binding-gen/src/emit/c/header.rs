@@ -23,6 +23,7 @@ use mln_ffi_model::schema::{
 };
 
 use super::text;
+use super::types::RustItem;
 use crate::emit::c_abi::{self, CType, Member, Place, Returns, Signature, status};
 use crate::emit::text::reflow;
 
@@ -34,9 +35,12 @@ const WIDTH: usize = 80;
 /// # Errors
 ///
 /// When an item has no C form.
-pub(crate) fn module(model: &Model<'_>, module: &Module, handwritten: Option<&Handwritten>) -> Result<String, String> {
-    let mut header =
-        Header { model, module: &module.name, body: String::new(), used: BTreeSet::new(), left_out: Vec::new() };
+pub(crate) fn module(
+    model: &Model<'_>,
+    module: &Module,
+    handwritten: Option<&Handwritten>,
+) -> Result<Declared, String> {
+    let mut header = Header::new(model, &module.name);
     for constant in model.api.constants.iter().filter(|constant| constant.module == module.name) {
         header.constant(constant);
     }
@@ -57,7 +61,14 @@ pub(crate) fn module(model: &Model<'_>, module: &Module, handwritten: Option<&Ha
             c_abi::ModuleFunction::Release(owner) => header.single_phase_release(owner)?,
         }
     }
-    Ok(header.finish(&module.doc, handwritten))
+    let rust = core::mem::take(&mut header.rust);
+    Ok(Declared { header: header.finish(&module.doc, handwritten), rust })
+}
+
+/// A module's header, and the Rust items of its declarations.
+pub(crate) struct Declared {
+    pub(crate) header: String,
+    pub(crate) rust: Vec<RustItem>,
 }
 
 /// The marker that begins every generated header, which tells it from a
@@ -104,8 +115,7 @@ impl Handwritten {
 fn left_out_types(model: &Model<'_>) -> BTreeMap<String, String> {
     let mut left_out = BTreeMap::new();
     for module in &model.api.modules {
-        let mut scratch =
-            Header { model, module: &module.name, body: String::new(), used: BTreeSet::new(), left_out: Vec::new() };
+        let mut scratch = Header::new(model, &module.name);
         for def in ordered_types(model, &module.name) {
             let named = dependencies(def).into_iter().find(|id| left_out.contains_key(id));
             let declared = match named {
@@ -206,6 +216,8 @@ struct Header<'a> {
     model: &'a Model<'a>,
     module: &'a str,
     body: String,
+    /// The Rust items of the declarations, as the C library declares them.
+    rust: Vec<RustItem>,
     /// The C types that the declarations name.
     used: BTreeSet<String>,
     /// The types and functions left out, by C name, with the reason.
@@ -235,7 +247,11 @@ fn release_of(model: &Model<'_>, ty: &TypeRef) -> Result<Option<String>, String>
     })
 }
 
-impl Header<'_> {
+impl<'a> Header<'a> {
+    fn new(model: &'a Model<'a>, module: &'a str) -> Self {
+        Self { model, module, body: String::new(), rust: Vec::new(), used: BTreeSet::new(), left_out: Vec::new() }
+    }
+
     /// `#define NAME value`, with the suffix of the value's C type.
     fn constant(&mut self, constant: &Constant) {
         let suffix = match constant.ty {
@@ -245,6 +261,11 @@ impl Header<'_> {
         };
         self.doc(&constant.doc, "");
         let _ = writeln!(self.body, "#define {} {}{suffix}\n", constant.c, constant.value);
+        self.rust.push(RustItem::Const {
+            name: constant.c.clone(),
+            ty: c_abi::scalar(constant.ty),
+            value: constant.value,
+        });
     }
 
     fn type_def(&mut self, def: &TypeDef) -> Result<(), String> {
@@ -270,7 +291,7 @@ impl Header<'_> {
             TypeKind::Enum { values, .. } => {
                 let constants = values
                     .iter()
-                    .map(|value| (&value.doc, format!("{} = {}", value.c, value.value)))
+                    .map(|value| (&value.doc, format!("{} = {}", value.c, value.value), i128::from(value.value)))
                     .collect::<Vec<_>>();
                 self.doc(&def.doc, "");
                 self.enumeration(name, "uint32_t", &constants);
@@ -284,7 +305,8 @@ impl Header<'_> {
                     Repr::U32 => ("uint32_t", "1U"),
                     Repr::U64 => ("uint64_t", "1ULL"),
                 };
-                let mut items: Vec<(&Doc, String)> = Vec::new();
+                let mut items: Vec<(&Doc, String, i128)> = Vec::new();
+                let mut values_of_flags: BTreeMap<String, i128> = BTreeMap::new();
                 let summary = if let Some(of) = of {
                     let of_def = self.model.ty(of)?;
                     let TypeKind::Enum { values, .. } = &of_def.kind else {
@@ -296,24 +318,43 @@ impl Header<'_> {
                     };
                     // A value below the offset has no bit.
                     for value in values.iter().filter(|value| value.value >= *offset) {
-                        items.push((&value.doc, format!("{} = {}", flag(&value.name)?, bit(&value.c))));
+                        let set = 1i128 << (value.value - offset);
+                        items.push((&value.doc, format!("{} = {}", flag(&value.name)?, bit(&value.c)), set));
+                        values_of_flags.insert(value.name.clone(), set);
                     }
                     format!("A bit of {name}: one {}.", of_def.c.name)
                 } else {
                     for bit in own {
-                        items.push((&bit.doc, format!("{} = {one} << {}", flag(&bit.name)?, bit.bit)));
+                        let set = 1i128 << bit.bit;
+                        items.push((&bit.doc, format!("{} = {one} << {}", flag(&bit.name)?, bit.bit), set));
+                        values_of_flags.insert(bit.name.clone(), set);
                     }
                     format!("A bit of {name}.")
                 };
+                let bit_values: Vec<i128> = items.iter().map(|(_, _, value)| *value).collect();
                 for constant in constants {
                     let terms = constant.values.iter().map(|value| flag(value)).collect::<Result<Vec<_>, _>>()?;
-                    items.push((&constant.doc, format!("{} = {}", constant.c, terms.join(" | "))));
+                    let set = constant
+                        .values
+                        .iter()
+                        .filter_map(|value| values_of_flags.get(value))
+                        .fold(0, |set, bit| set | bit);
+                    items.push((&constant.doc, format!("{} = {}", constant.c, terms.join(" | ")), set));
                 }
                 let flag_type = c_name(def.c.flag.as_ref(), def, "bit enum")?;
                 self.doc(&Doc { summary, ..Doc::default() }, "");
                 self.enumeration(flag_type, int, &items);
                 self.doc(&def.doc, "");
                 let _ = writeln!(self.body, "typedef {int} {name};\n");
+                let rust_int = match repr {
+                    Repr::U32 => c_abi::scalar(Prim::U32),
+                    Repr::U64 => c_abi::scalar(Prim::U64),
+                };
+                self.rust.push(RustItem::Alias { name: name.to_owned(), ty: rust_int });
+                self.rust.push(RustItem::Known {
+                    set: name.to_owned(),
+                    value: bit_values.into_iter().fold(0, |set, bit| set | bit),
+                });
             }
             TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } => {
                 self.mask(def, fields)?;
@@ -324,7 +365,9 @@ impl Header<'_> {
             TypeKind::Union { variants, .. } => {
                 let kinds = variants
                     .iter()
-                    .map(|variant| (&variant.doc, format!("{} = {}", variant.c, variant.value)))
+                    .map(|variant| {
+                        (&variant.doc, format!("{} = {}", variant.c, variant.value), i128::from(variant.value))
+                    })
                     .collect::<Vec<_>>();
                 let kind = c_name(def.c.kind.as_ref(), def, "kind enum")?;
                 let summary = format!("The kind of a {name}.");
@@ -343,6 +386,7 @@ impl Header<'_> {
                 let inner = c_abi::value(self.model, inner, Place::Field)?;
                 self.doc(&def.doc, "");
                 let _ = writeln!(self.body, "typedef {};\n", inner.declare(name));
+                self.rust.push(RustItem::Alias { name: name.to_owned(), ty: inner });
             }
             TypeKind::Callback { params, returns, synchronous, .. } => {
                 let out = c_abi::callback_out(self.model, def)?;
@@ -412,6 +456,11 @@ impl Header<'_> {
                     "void".to_owned()
                 };
                 self.doc_with(&doc, &[], &[], &lifetimes, "");
+                self.rust.push(RustItem::Callback {
+                    name: name.to_owned(),
+                    params: params.clone(),
+                    status: *synchronous,
+                });
                 let params = self.declare_all(&params);
                 let declaration = call_like(&format!("typedef {returns} (*{name})"), &params, ";");
                 let _ = writeln!(self.body, "{declaration}\n");
@@ -457,7 +506,7 @@ impl Header<'_> {
         for (field, bit) in &bits {
             let constant = field.c.as_ref().and_then(|c| c.bit.as_ref());
             let constant = constant.ok_or_else(|| format!("`{}.{}` has no C bit", def.id, field.name))?;
-            constants.push((&field.doc, format!("{constant} = 1U << {bit}")));
+            constants.push((&field.doc, format!("{constant} = 1U << {bit}"), 1i128 << bit));
         }
         let field_type = c_name(def.c.field.as_ref(), def, "mask bit enum")?;
         let fields_type = c_name(def.c.fields.as_ref(), def, "mask")?;
@@ -467,6 +516,7 @@ impl Header<'_> {
         let summary = format!("A set of {field_type} bits.");
         self.doc(&Doc { summary, ..Doc::default() }, "");
         let _ = writeln!(self.body, "typedef uint32_t {fields_type};\n");
+        self.rust.push(RustItem::Alias { name: fields_type.to_owned(), ty: c_abi::scalar(Prim::U32) });
         Ok(())
     }
 
@@ -566,11 +616,9 @@ impl Header<'_> {
         let body = "The library makes each one, for one call of the callback.".to_owned();
         self.doc(&Doc { summary, body, ..Doc::default() }, "");
         let declaration = format!("typedef struct {response} {response};");
-        let declaration = if declaration.len() <= WIDTH {
-            declaration
-        } else {
-            format!("typedef struct {response}\n  {response};")
-        };
+        let declaration =
+            if declaration.len() <= WIDTH { declaration } else { format!("typedef struct {response}\n  {response};") };
+        self.rust.push(RustItem::Opaque { name: response });
         let _ = writeln!(self.body, "{declaration}\n");
         let summary = match answering {
             c_abi::Answering::Push => {
@@ -636,9 +684,18 @@ impl Header<'_> {
     }
 
     /// `typedef enum name : int { .. } name;`, of the integer `int`.
-    fn enumeration(&mut self, name: &str, int: &str, constants: &[(&Doc, String)]) {
+    fn enumeration(&mut self, name: &str, int: &str, constants: &[(&Doc, String, i128)]) {
+        let rust_int = if int == "uint64_t" { c_abi::scalar(Prim::U64) } else { c_abi::scalar(Prim::U32) };
+        self.rust.push(RustItem::Alias { name: name.to_owned(), ty: rust_int });
         let _ = writeln!(self.body, "typedef enum {name} : {int} {{");
-        for (doc, constant) in constants {
+        for (doc, constant, value) in constants {
+            if let Some((constant_name, _)) = constant.split_once(" = ") {
+                self.rust.push(RustItem::Const {
+                    name: constant_name.to_owned(),
+                    ty: CType::named(name),
+                    value: *value,
+                });
+            }
             self.doc(doc, "  ");
             let _ = writeln!(self.body, "{},", wrap_constant(constant));
         }
@@ -674,6 +731,11 @@ impl Header<'_> {
     }
 
     fn aggregate(&mut self, keyword: &str, name: &str, members: &[Member], docs: &[Option<&Doc>]) {
+        self.rust.push(RustItem::Struct {
+            name: name.to_owned(),
+            members: members.to_vec(),
+            union: keyword == "union",
+        });
         let _ = writeln!(self.body, "typedef {keyword} {name} {{");
         for (index, member) in members.iter().enumerate() {
             if let Some(Some(doc)) = docs.get(index) {

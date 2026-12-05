@@ -88,9 +88,10 @@ fn handwritten_headers(repo: &Path) -> Result<BTreeMap<String, emit::c::Handwrit
     let Ok(entries) = std::fs::read_dir(repo.join(emit::c::HANDWRITTEN_DIR)) else { return Ok(fragments) };
     for entry in entries {
         let path = entry.map_err(|error| format!("{}: {error}", emit::c::HANDWRITTEN_DIR))?.path();
-        let (Some(module), Some("h")) =
-            (path.file_stem().and_then(|stem| stem.to_str()), path.extension().and_then(|extension| extension.to_str()))
-        else {
+        let (Some(module), Some("h")) = (
+            path.file_stem().and_then(|stem| stem.to_str()),
+            path.extension().and_then(|extension| extension.to_str()),
+        ) else {
             continue;
         };
         let name = format!("{}/{module}.h", emit::c::HANDWRITTEN_DIR);
@@ -118,9 +119,7 @@ pub fn orphans(repo: &Path, outputs: &[Output]) -> Vec<PathBuf> {
         .flatten()
         .flatten()
         .map(|entry| headers.join(entry.file_name()))
-        .filter(|path| {
-            std::fs::read_to_string(repo.join(path)).is_ok_and(|text| text.starts_with(emit::c::MARKER))
-        });
+        .filter(|path| std::fs::read_to_string(repo.join(path)).is_ok_and(|text| text.starts_with(emit::c::MARKER)));
     OWNED_DIRS
         .iter()
         .flat_map(|dir| files(dir))

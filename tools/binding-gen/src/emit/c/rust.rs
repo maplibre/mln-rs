@@ -54,7 +54,7 @@
 //! succeeds, and its table entry lives until the completion runs. Its
 //! dispose retires the handle first, so the handle is gone even when the
 //! object's dispose fails, and succeeds on a handle retired already. The exports name the
-//! header's types as tools/c-abi-gen generates them, and each item of the
+//! header's types as `super::types` declares them, and each item of the
 //! surface by its path, so rustc checks both.
 //!
 //! The code is formatted with prettyplease, which neither keeps comments nor
@@ -95,6 +95,7 @@ pub(crate) fn mod_rs(modules: &[&str]) -> String {
     for module in modules {
         let _ = writeln!(out, "pub(crate) mod {module};");
     }
+    out.push_str("pub(crate) mod types;\n");
     out
 }
 
@@ -3254,9 +3255,9 @@ fn callback_struct(def: &TypeDef) -> TokenStream {
     quote!(#ident)
 }
 
-/// The name that bindgen gives the C member `name` in Rust: a Rust keyword,
-/// such as a union's `box`, gains a trailing underscore.
-fn member_ident(name: &str) -> syn::Ident {
+/// The Rust name of the C member `name`, as bindgen gives it too: a Rust
+/// keyword, such as a union's `box`, gains a trailing underscore.
+pub(crate) fn member_ident(name: &str) -> syn::Ident {
     if syn::parse_str::<syn::Ident>(name).is_ok() { format_ident!("{name}") } else { format_ident!("{name}_") }
 }
 

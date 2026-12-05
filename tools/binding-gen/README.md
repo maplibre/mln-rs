@@ -7,8 +7,8 @@ from that model:
 
 - C: the C library's headers of the model's modules
   (`ffi/c/include/maplibre_native_c`), which end with the handwritten
-  declarations of `ffi/c/handwritten`, and its exports (`ffi/c/src/exports`),
-  committed.
+  declarations of `ffi/c/handwritten`, and its exports and the Rust form of the
+  headers' types (`ffi/c/src/exports`), committed.
 - Python: the `mln` package's extension module (`bindings/python/src/generated`)
   and its public API dump (`bindings/python/api.pyi`), committed, and its Python
   modules and stubs (`emit python --out <dir>`), which each build writes.
@@ -28,12 +28,12 @@ emitter's output for it with snapshots; `BINDING_GEN_BLESS=1` rewrites them.
 
 The fixture surface holds every shape of the model, which ffi/runtime's surface
 may not use yet, and it compiles: `fixture` builds it as the binding surface,
-with its generated C exports over ffi/c's own modules and the types of its
-headers (`mise run generate:c-abi` writes them), and its tests call the exports
-as a C host does; `fixture-python` builds its Python adapter over the Python
-binding's runtime; and the Zig binding's build (`mise run zig:test`) compiles
-its Zig binding against its headers. A change to an emitter shows in the
-snapshots' diff, and in these builds before any surface relies on it.
+with its generated C exports and their types over ffi/c's own modules, and its
+tests call the exports as a C host does; `fixture-python` builds its Python
+adapter over the Python binding's runtime; and the Zig binding's build
+(`mise run zig:test`) compiles its Zig binding against its headers. A change to
+an emitter shows in the snapshots' diff, and in these builds before any surface
+relies on it.
 
 Part of [mln-rs](https://github.com/maplibre/mln-rs), a MapLibre map renderer
 written in Rust.

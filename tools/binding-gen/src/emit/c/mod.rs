@@ -11,18 +11,20 @@
 //! - `rust`: a module's exports, which decode their C arguments, call the
 //!   binding surface and encode its results, over ffi/c's handwritten
 //!   primitives.
+//! - `types`: the Rust form of the headers' types, which the exports and
+//!   ffi/c's handwritten modules name.
 //!
 //! Every rule applies to every item alike: nothing here names an item of the
 //! surface.
 
 pub(crate) mod header;
 pub(crate) mod rust;
+pub(crate) mod types;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 pub use header::{Handwritten, MARKER};
-
 use mln_ffi_model::index::{Index, Segment, Target};
 use mln_ffi_model::schema::Api;
 
@@ -31,7 +33,8 @@ use crate::Output;
 /// The directory of the exports, relative to the repository.
 pub const EXPORTS_DIR: &str = "ffi/c/src/exports";
 
-/// The exports of every module that has functions, and their `mod.rs`.
+/// The exports of every module that has functions, the types of every
+/// module's header (`types.rs`), and their `mod.rs`.
 ///
 /// # Errors
 ///
@@ -46,6 +49,11 @@ pub fn exports(api: &Api) -> Result<Vec<Output>, String> {
             modules.push(module.name.as_str());
         }
     }
+    let mut items = Vec::new();
+    for module in &api.modules {
+        items.extend(header::module(&model, module, None)?.rust);
+    }
+    outputs.push(Output { path: PathBuf::from(EXPORTS_DIR).join("types.rs"), contents: types::file(&items)? });
     outputs.push(Output { path: PathBuf::from(EXPORTS_DIR).join("mod.rs"), contents: rust::mod_rs(&modules) });
     Ok(outputs)
 }
@@ -77,7 +85,7 @@ pub fn headers(api: &Api, handwritten: &BTreeMap<String, Handwritten>) -> Result
         .map(|module| {
             Ok(Output {
                 path: PathBuf::from("maplibre_native_c").join(format!("{}.h", module.name)),
-                contents: header::module(&model, module, handwritten.get(&module.name))?,
+                contents: header::module(&model, module, handwritten.get(&module.name))?.header,
             })
         })
         .collect()

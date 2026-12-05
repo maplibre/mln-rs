@@ -17,3 +17,4 @@ pub(crate) mod runtime;
 pub(crate) mod style;
 pub(crate) mod style_expression;
 pub(crate) mod texture;
+pub(crate) mod types;

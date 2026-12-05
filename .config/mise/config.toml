@@ -229,7 +229,7 @@ run_windows = "cargo doc --no-deps --workspace {{ usage.args | default(value=[])
 
 # binding-gen's generated_code_test checks that the outputs are up to date.
 [tasks."generate:bindings"]
-description = "Regenerate the binding model (ffi/runtime/api.json) from the FFI runtime's binding surface"
+description = "Regenerate the binding model (ffi/runtime/api.json) from the FFI runtime's binding surface, and the C headers, exports and binding adapters that come from it"
 run = "cargo run -q -p mln-rs-binding-gen -- generate"
 
 # The Python binding (bindings/python/README.md): its Python modules, which
@@ -264,7 +264,7 @@ run = [
 # Needs libclang, which bindgen loads at run time (LIBCLANG_PATH names its
 # directory if it isn't found).
 [tasks."generate:c-abi"]
-description = "Regenerate the C library's bindings (ffi/c/src/generated) and the C plugin adapter's (ffi/plugin-c/src/sys/generated.rs) from its headers"
+description = "Regenerate the Rust form of the C API's handwritten declarations (ffi/c/src/generated) and the C plugin adapter's bindings (ffi/plugin-c/src/sys/generated.rs) from the headers"
 run = "cargo run -q -p mln-rs-c-abi-gen"
 
 # From the files of deps.ucd, which it downloads first if `mise deps` hasn't.

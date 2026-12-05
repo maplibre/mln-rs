@@ -1,27 +1,28 @@
 //! The MapLibre Native C API, as a C library (`libmaplibre_native_c`, shared
 //! and static). The README says who uses it and how to change it.
 //!
-//! The headers in `include/` define the API. `src/generated` comes
-//! from them (`mise run generate:c-abi`): their types, and a stub for each
-//! function this crate doesn't define, which fails with
-//! `MLN_STATUS_UNSUPPORTED`. To implement a function, define it outside
-//! `generated/` as `#[unsafe(no_mangle)] pub unsafe extern "C" fn` with the
+//! The headers in `include/` define the API. Most of them, and the functions
+//! that they declare, tools/binding-gen generates from the binding surface
+//! (ffi/runtime/src/api, `mise run generate:bindings`), in `exports`: each
+//! export decodes its C arguments, calls the surface and encodes its results,
+//! over this crate's primitives, and `exports::types` declares the headers'
+//! types in Rust. The rest of the API is handwritten: the plugin headers, C's
+//! own primitives, and the ends of generated headers that the surface doesn't
+//! hold yet (`handwritten/`). `src/generated` comes from those
+//! (`mise run generate:c-abi`): their types, and a stub for each of their
+//! functions that this crate doesn't define, which fails with
+//! `MLN_STATUS_UNSUPPORTED`. To implement one, define it outside `generated/`
+//! and `exports/` as `#[unsafe(no_mangle)] pub unsafe extern "C" fn` with the
 //! header's signature and regenerate; the generated code then checks that
-//! signature. Tests of the API go in this crate, and maplibre-native-ffi's
-//! ABI suite also runs against the library (`mise run test:c-abi`).
-//!
-//! The functions of the binding surface (ffi/runtime/src/api) live in
-//! `exports`, which tools/binding-gen generates from ffi/runtime/api.json
-//! (`mise run generate:bindings`): each decodes its C arguments, calls the
-//! surface and encodes its results, over this crate's primitives. Each other
-//! header's functions live in the module of its name, which reads the
-//! caller's structs, checks their fields and views, and owns the handles. The
-//! modules the headers share hold the C-only rules: `export!` bodies,
-//! `handles`, struct versioning (`abi`), `buffer`s, the memory that a returned
-//! value points to (`lend`), `callback` registrations,
+//! signature. Each handwritten function lives in the module of its header's
+//! name, which reads the caller's structs, checks their fields and views,
+//! and owns the handles. The modules the headers share hold the C-only rules:
+//! `export!` bodies, `handles`, struct versioning (`abi`), `buffer`s, the
+//! memory that a returned value points to (`lend`), `callback` registrations,
 //! `delivery` queues and `completion`s, the event masks and render modes of
 //! the handwritten exports (`events`), and the headers' geometry values
-//! (`geo`).
+//! (`geo`). Tests of the API go in this crate, and maplibre-native-ffi's ABI
+//! suite also runs against the library (`mise run test:c-abi`).
 //!
 //! The rules that every language binding shares live in `mln_ffi_runtime`
 //! (ffi/runtime): resource routes' and transforms' URL rules, the log bridge,
@@ -156,7 +157,7 @@ mod generated {
         unused_variables,
         clippy::all,
         clippy::pedantic,
-        reason = "tools/c-abi-gen declares every item of the C headers, with C's names"
+        reason = "tools/c-abi-gen declares every handwritten item of the C headers, with C's names"
     )]
     pub(crate) mod abi;
     pub(crate) mod types;
