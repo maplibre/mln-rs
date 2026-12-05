@@ -34,9 +34,4 @@ impl Context {
         });
         source.attach(Some(&self.0));
     }
-
-    /// The context's `GMainContext`.
-    pub(crate) fn main_context(&self) -> &MainContext {
-        &self.0
-    }
 }

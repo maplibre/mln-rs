@@ -9,7 +9,14 @@
 //! `hooks` adds what the fixture's tests drive the fixture surface with,
 //! which include/maplibre-gobject-fixture.h declares.
 
-#![expect(unsafe_code, reason = "the library's exports are C functions over GLib's C API")]
+//!
+//! It builds only with the `system-glib` feature, which links the system's
+//! `GLib`: without it the library is empty.
+
+#![cfg_attr(
+    feature = "system-glib",
+    expect(unsafe_code, reason = "the library's exports are C functions over GLib's C API")
+)]
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(
     dead_code,
@@ -17,11 +24,14 @@
     reason = "the GObject binding's runtime expects lints of that binding, whose surface uses other parts of it"
 )]
 
+#[cfg(feature = "system-glib")]
 #[path = "../../tests/fixtures/surface/gobject/adapter/mod.rs"]
 mod generated;
+#[cfg(feature = "system-glib")]
 #[path = "../../../../bindings/gobject/src/runtime/mod.rs"]
 mod runtime;
 
+#[cfg(feature = "system-glib")]
 mod hooks {
     use glib::subclass::prelude::*;
     use mln_ffi_runtime::api;

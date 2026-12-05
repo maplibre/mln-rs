@@ -12,11 +12,13 @@
 //!   `MapLibreStream`.
 //! - [`object`]: an object's handle, and the one `GObject` of each.
 //! - [`options`]: options as a `GObject`'s properties.
+//! - [`signal`]: a host's wake as the `wake` signal of a `MapLibreSignal`.
 //! - [`value`]: the binding vocabulary's values in `GLib`'s types.
 
 pub(crate) mod dispatch;
 pub(crate) mod object;
 pub(crate) mod options;
+pub(crate) mod signal;
 pub(crate) mod stream;
 pub(crate) mod task;
 pub(crate) mod value;

@@ -14,8 +14,8 @@ use core::ffi::{CStr, c_char};
 
 use glib::translate::{FromGlibPtrNone as _, IntoGlibPtr as _};
 use glib::{Variant, VariantClass, VariantTy};
-use mln_ffi_runtime::vocab::{Enumeration, Json};
-use mln_style::error::Error;
+use mln_ffi_runtime::vocab::{Enumeration, Json, NativeId, NativePointer};
+use mln_style::error::{Error, ErrorKind};
 use serde_json::{Map, Number, Value};
 
 use super::Name;
@@ -65,6 +65,7 @@ pub(crate) unsafe fn bytes(bytes: *mut glib::ffi::GBytes, name: Name<'_>) -> Res
 }
 
 /// `bytes` as a `GBytes` that the caller unrefs.
+#[expect(dead_code, reason = "the library returns no bytes yet")]
 pub(crate) fn bytes_out(bytes: Vec<u8>) -> *mut glib::ffi::GBytes {
     glib::Bytes::from_owned(bytes).into_glib_ptr()
 }
@@ -145,6 +146,7 @@ pub(crate) fn json_variant(json: &Json) -> Result<Variant, Error> {
 /// # Safety
 ///
 /// As for [`json`].
+#[expect(dead_code, reason = "the surface takes no optional JSON yet")]
 pub(crate) unsafe fn optional_json(variant: *mut glib::ffi::GVariant, name: Name<'_>) -> Result<Option<Json>, Error> {
     if variant.is_null() {
         return Ok(None);
@@ -232,6 +234,7 @@ pub(crate) unsafe fn lend_list<T>(values: &[T], count: *mut usize) -> *const T {
 
 /// `texts` as a `NULL`-terminated array that the caller frees with
 /// `g_strfreev()`.
+#[expect(dead_code, reason = "the library returns no list of strings yet")]
 pub(crate) fn text_list_out(texts: Vec<String>) -> *mut *mut c_char {
     glib::StrV::from(texts).into_raw()
 }
@@ -280,6 +283,7 @@ pub(crate) unsafe fn optional_boxed<'a, T>(pointer: *const T) -> Option<&'a T> {
 }
 
 /// Checks that a record's list of `len` items fits its `capacity`.
+#[expect(dead_code, reason = "the surface's records take no list with a capacity yet")]
 pub(crate) fn fits_capacity(len: usize, capacity: impl TryInto<usize>, name: Name<'_>) -> Result<(), Error> {
     let capacity = capacity.try_into().unwrap_or(usize::MAX);
     if len > capacity {
@@ -366,4 +370,75 @@ fn decode(variant: &Variant, name: Name<'_>) -> Result<Value, Error> {
             return Err(Error::invalid_argument(format!("{name} holds a {} with no JSON value", variant.type_())));
         }
     })
+}
+
+/// The platform object's pointer `pointer`, which may not be null.
+pub(crate) fn native_pointer(pointer: glib::ffi::gpointer, name: Name<'_>) -> Result<NativePointer, Error> {
+    NativePointer::new(pointer).ok_or_else(|| Error::invalid_argument(format!("{name} must not be NULL")))
+}
+
+/// The platform object's ID `id`, which may not be 0.
+pub(crate) fn native_id<T: Copy + Default + PartialEq>(id: T, name: Name<'_>) -> Result<NativeId<T>, Error> {
+    NativeId::new(id).ok_or_else(|| Error::invalid_argument(format!("{name} must not be 0")))
+}
+
+/// The code of `MAPLIBRE_ERROR` of `kind`.
+pub(crate) fn error_kind_out(kind: ErrorKind) -> i32 {
+    crate::generated::errors::code(kind) as i32
+}
+
+/// The surface's values of a mirror's list `items`, named `name`, each
+/// decoded by `decode` with its own name.
+pub(crate) fn decode_list<T, U>(
+    items: &[T],
+    name: Name<'_>,
+    mut decode: impl FnMut(&T, Name<'_>) -> Result<U, Error>,
+) -> Result<Vec<U>, Error> {
+    items.iter().enumerate().map(|(index, item)| decode(item, Name::Item(&name, index))).collect()
+}
+
+/// Copies of the `count` boxed values that the pointers at `pointer` point
+/// to, which the caller lends.
+///
+/// # Safety
+///
+/// `pointer` is null or points to `count` pointers, each null or to a live
+/// `T`.
+pub(crate) unsafe fn boxed_list<T: Clone>(
+    pointer: *const *const T,
+    count: usize,
+    name: Name<'_>,
+) -> Result<Vec<T>, Error> {
+    // SAFETY: as the caller vouches.
+    let pointers = unsafe { list(pointer, count, name) }?;
+    pointers
+        .into_iter()
+        .enumerate()
+        // SAFETY: as the caller vouches.
+        .map(|(index, item)| unsafe { boxed(item, Name::Item(&name, index)) }.cloned())
+        .collect()
+}
+
+/// Pointers to the values of a record's list, which the caller borrows, in
+/// an array that the caller frees with `g_free()`, with their length in
+/// `count`.
+///
+/// # Safety
+///
+/// `count` is null or writable.
+pub(crate) unsafe fn lend_pointers<T>(values: &[T], count: *mut usize) -> *mut *const T {
+    let pointers: Vec<*const T> = values.iter().map(core::ptr::from_ref).collect();
+    // SAFETY: as the caller vouches.
+    unsafe { list_out(&pointers, count) }
+}
+
+/// `pointers`, which the caller owns, as an array that the caller frees with
+/// `g_free()`, with their length in `count`.
+///
+/// # Safety
+///
+/// `count` is null or writable.
+pub(crate) unsafe fn pointers_out<T>(pointers: &[*mut T], count: *mut usize) -> *mut *mut T {
+    // SAFETY: as the caller vouches.
+    unsafe { list_out(pointers, count) }
 }

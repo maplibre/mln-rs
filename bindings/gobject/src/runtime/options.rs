@@ -77,6 +77,7 @@ pub(crate) fn get<'a, T: glib::value::FromValue<'a>>(value: &'a glib::Value, nam
 }
 
 /// The number of a property that holds a wider integer than its field.
+#[expect(dead_code, reason = "the surface's options hold no 16-bit or `usize` number yet")]
 pub(crate) fn number<T: TryFrom<i128>>(value: &glib::Value, name: Name<'_>) -> Result<T, Error> {
     let wide = if let Ok(number) = value.get::<u32>() {
         i128::from(number)
@@ -100,6 +101,7 @@ pub(crate) fn text_list(value: &glib::Value, name: Name<'_>) -> Result<Vec<Strin
 }
 
 /// The JSON value of a `GVariant` property that may not be `NULL`.
+#[expect(dead_code, reason = "the surface's options hold no JSON yet")]
 pub(crate) fn json(value: &glib::Value, name: Name<'_>) -> Result<Json, Error> {
     optional_json(value, name)?.ok_or_else(|| Error::invalid_argument(format!("{name} must not be NULL")))
 }
@@ -110,6 +112,7 @@ pub(crate) fn optional_json(value: &glib::Value, name: Name<'_>) -> Result<Optio
 }
 
 /// The numbers of an array `GVariant` property: none for `NULL`.
+#[expect(dead_code, reason = "the surface's options hold no list of numbers yet")]
 pub(crate) fn list<T: FromVariant>(value: &glib::Value, name: Name<'_>) -> Result<Vec<T>, Error> {
     let Some(variant) = get::<Option<glib::Variant>>(value, name)? else { return Ok(Vec::new()) };
     variant.get::<Vec<T>>().ok_or_else(|| {
@@ -118,6 +121,68 @@ pub(crate) fn list<T: FromVariant>(value: &glib::Value, name: Name<'_>) -> Resul
 }
 
 /// The numbers of an `ad` property, as `f32`s.
+#[expect(dead_code, reason = "the surface's options hold no list of numbers yet")]
 pub(crate) fn float_list(value: &glib::Value, name: Name<'_>) -> Result<Vec<f32>, Error> {
     Ok(list::<f64>(value, name)?.into_iter().map(|number| number as f32).collect())
+}
+
+/// The bytes of a `GBytes` property: none for `NULL`.
+pub(crate) fn bytes(value: &glib::Value, name: Name<'_>) -> Result<Vec<u8>, Error> {
+    Ok(get::<Option<glib::Bytes>>(value, name)?.map(|bytes| bytes.to_vec()).unwrap_or_default())
+}
+
+/// The `ParamSpec` of a property of the enum type `ty`, whose default is
+/// `default`, or the type's first value when it has none.
+pub(crate) fn enum_spec(name: &str, ty: glib::Type, default: Option<i32>) -> glib::ParamSpec {
+    let class = glib::EnumClass::with_type(ty);
+    let first = class.as_ref().and_then(|class| class.values().first().map(glib::EnumValue::value));
+    let default = default
+        .filter(|default| class.as_ref().is_some_and(|class| class.value(*default).is_some()))
+        .or(first)
+        .unwrap_or_default();
+    // SAFETY: `ty` is an enum type, one of whose values `default` is, and
+    // the spec's name and flags are valid; the spec is sunk as it's wrapped.
+    unsafe {
+        glib::translate::from_glib_none(glib::gobject_ffi::g_param_spec_enum(
+            glib::translate::ToGlibPtr::to_glib_none(name).0,
+            core::ptr::null(),
+            core::ptr::null(),
+            glib::translate::IntoGlib::into_glib(ty),
+            default,
+            glib::ParamFlags::READWRITE.bits(),
+        ))
+    }
+}
+
+/// The `ParamSpec` of a property of the flags type `ty`, whose default is
+/// `default`.
+pub(crate) fn flags_spec(name: &str, ty: glib::Type, default: u32) -> glib::ParamSpec {
+    // SAFETY: `ty` is a flags type, and the spec's name and flags are valid;
+    // the spec is sunk as it's wrapped.
+    unsafe {
+        glib::translate::from_glib_none(glib::gobject_ffi::g_param_spec_flags(
+            glib::translate::ToGlibPtr::to_glib_none(name).0,
+            core::ptr::null(),
+            core::ptr::null(),
+            glib::translate::IntoGlib::into_glib(ty),
+            default,
+            glib::ParamFlags::READWRITE.bits(),
+        ))
+    }
+}
+
+/// The integer of an enum property's value.
+pub(crate) fn enum_value(value: &glib::Value, name: Name<'_>) -> Result<i32, Error> {
+    glib::EnumValue::from_value(value)
+        .map(|(_, value)| value.value())
+        .ok_or_else(|| Error::invalid_argument(format!("{name} holds a value of the wrong type")))
+}
+
+/// The bits of a flags property's value.
+pub(crate) fn flags_value(value: &glib::Value, name: Name<'_>) -> Result<u32, Error> {
+    if !value.type_().is_a(glib::Type::FLAGS) {
+        return Err(Error::invalid_argument(format!("{name} holds a value of the wrong type")));
+    }
+    // SAFETY: the value holds flags.
+    Ok(unsafe { glib::gobject_ffi::g_value_get_flags(glib::translate::ToGlibPtr::to_glib_none(value).0) })
 }

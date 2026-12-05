@@ -17,7 +17,7 @@ fixture="$PWD/tools/binding-gen/fixture-gobject"
 # The C compiler of GLib's own builds; sccache doesn't wrap g-ir-scanner's.
 export CC="${GOBJECT_CC:-$(command -v clang || command -v cc)}"
 
-cargo build -q --locked -p mln-rs-binding-fixture-gobject
+cargo build -q --locked -p mln-rs-binding-fixture-gobject --features system-glib
 rm -rf "$out"
 mkdir -p "$out"
 cargo run -q --locked -p mln-rs-binding-gen -- emit gobject --out "$out" \

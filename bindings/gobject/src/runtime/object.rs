@@ -93,11 +93,6 @@ impl<T: Clone> Holder<T> {
         self.handle()?.get()
     }
 
-    /// The object, for a call that needs `access`.
-    pub(crate) fn get_as(&self, access: Access) -> Result<T, Error> {
-        self.handle()?.get_as(access)
-    }
-
     /// The object that the `GObject` stands for, whatever happened to it
     /// since: the key of its class's [`Identity`].
     pub(crate) fn identity(&self) -> Option<&T> {
@@ -116,16 +111,6 @@ pub(crate) struct Handle<T> {
     what: &'static str,
     /// The thread that the first thread-bound call came from.
     thread: Mutex<Option<ThreadId>>,
-}
-
-/// What a call needs of the handle that it takes its object from.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Access {
-    /// The call belongs to the thread that made the first such call on the
-    /// object, and fails with `MAPLIBRE_ERROR_WRONG_THREAD` on any other.
-    pub(crate) thread_bound: bool,
-    /// The call takes an object whose release is pending.
-    pub(crate) after_release: bool,
 }
 
 enum Slot<T> {
@@ -161,14 +146,13 @@ impl<T: Clone> Handle<T> {
         }
     }
 
-    /// The object, for a call that needs `access`.
-    pub(crate) fn get_as(&self, access: Access) -> Result<T, Error> {
-        let object = match &*self.object.lock() {
-            Slot::Live(object) => object.clone(),
-            Slot::Releasing(object) if access.after_release => object.clone(),
-            retired => return Err(self.retired(retired)),
-        };
-        Ok(object)
+    /// The object, for a call that also takes it while its release is
+    /// pending.
+    pub(crate) fn get_after_release(&self) -> Result<T, Error> {
+        match &*self.object.lock() {
+            Slot::Live(object) | Slot::Releasing(object) => Ok(object.clone()),
+            retired => Err(self.retired(retired)),
+        }
     }
 
     /// The object while it's live or its release is pending, as a dispose
@@ -203,19 +187,6 @@ impl<T: Clone> Handle<T> {
         }
     }
 
-    /// Retires the handle once `ended`, a teardown, ends.
-    pub(crate) fn release_when(&self, ended: Completion<()>)
-    where
-        T: Send + 'static,
-    {
-        let slot = Arc::clone(&self.object);
-        ended.on_complete(move |_| {
-            let released = core::mem::replace(&mut *slot.lock(), Slot::Released);
-            // Outside the lock: the object's drop may run its teardown.
-            drop(released);
-        });
-    }
-
     /// The object, for a call that consumes it: the handle is retired
     /// whatever the call returns.
     pub(crate) fn take(&self) -> Result<T, Error> {
@@ -228,6 +199,31 @@ impl<T: Clone> Handle<T> {
                 Err(error)
             }
         }
+    }
+
+    /// The completion of `ended`, a release that retires the handle once it
+    /// ends, whatever its result.
+    pub(crate) fn released_by(&self, ended: Completion<()>) -> Completion<()>
+    where
+        T: Send + 'static,
+    {
+        let slot = Arc::clone(&self.object);
+        let (completion, resolve) = Completion::channel();
+        ended.on_complete(move |result| {
+            let released = core::mem::replace(&mut *slot.lock(), Slot::Released);
+            // Outside the lock: the object's drop may run its teardown.
+            drop(released);
+            resolve(result);
+        });
+        completion
+    }
+
+    /// Retires the handle once a call that retires its object succeeds, so
+    /// that later calls fail.
+    pub(crate) fn consume(&self) {
+        let consumed = core::mem::replace(&mut *self.object.lock(), Slot::Consumed);
+        // Outside the lock: the object's drop may run its teardown.
+        drop(consumed);
     }
 
     /// Retires the handle once a release or dispose of its object succeeds,
@@ -245,6 +241,41 @@ impl<T: Clone> Handle<T> {
         };
         Error::invalid_state(message)
     }
+}
+
+/// Clones of the class `T`'s `count` instances at `pointer`, which the
+/// caller lends.
+///
+/// # Safety
+///
+/// `pointer` is null or points to `count` pointers, each null or a live
+/// `GTypeInstance`.
+#[expect(dead_code, reason = "the surface's records take no list of objects from a host yet")]
+pub(crate) unsafe fn borrow_list<T>(pointer: *const Ptr<T>, count: usize, name: Name<'_>) -> Result<Vec<T>, Error>
+where
+    T: ObjectType + StaticType + glib::translate::FromGlibPtrBorrow<Ptr<T>>,
+{
+    // SAFETY: as the caller vouches.
+    let pointers = unsafe { super::value::list(pointer, count, name) }?;
+    pointers
+        .into_iter()
+        .enumerate()
+        // SAFETY: as the caller vouches.
+        .map(|(index, item)| unsafe { borrow::<T>(item, Name::Item(&name, index)) }.map(|object| (*object).clone()))
+        .collect()
+}
+
+/// The `GObject`s of a record's list, which the caller borrows, in an array
+/// that the caller frees with `g_free()`, with their length in `count`.
+///
+/// # Safety
+///
+/// `count` is null or writable.
+#[expect(dead_code, reason = "the surface's records return no list of objects yet")]
+pub(crate) unsafe fn lend_list<T: ObjectType>(objects: &[T], count: *mut usize) -> *mut Ptr<T> {
+    let pointers: Vec<Ptr<T>> = objects.iter().map(ObjectType::as_ptr).collect();
+    // SAFETY: as the caller vouches.
+    unsafe { super::value::list_out(&pointers, count) }
 }
 
 /// The object of a record's field, which a record that crosses into the
