@@ -243,6 +243,7 @@
     "runner": "blacksmith-6vcpu-macos-26"
   },
   { "job": "zig", "unit": "zig" },
+  { "job": "cpp", "unit": "cpp" },
   { "job": "python", "unit": "python" },
   { "job": "web", "unit": "web" },
   { "job": "bench", "unit": "bench" }

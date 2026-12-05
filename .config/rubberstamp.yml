@@ -276,6 +276,25 @@ ci:
               - ffi/c/include/**
               - .config/mise/tasks/zig/**
           then: apply
+    cpp:
+      covers: >-
+        Builds the C++ binding (bindings/cpp), whose headers binding-gen
+        generates from the binding model at build time, with CMake against the C
+        library packed with Cargo's dev profile on Linux x64, and runs its
+        doctest suite and the projects that consume it (`mise run cpp:test`).
+        Catches changes to the binding model, its C names, the C++ emitter, the
+        binding's handwritten runtime or the C headers that break the C++
+        binding.
+      rules:
+        - if:
+            files:
+              - bindings/cpp/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/include/**
+              - .config/mise/tasks/cpp/**
+          then: apply
     python:
       covers: >-
         Builds the Python binding (bindings/python) from the binding model with

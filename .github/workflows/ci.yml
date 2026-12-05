@@ -539,6 +539,31 @@ jobs:
       - name: Test the Zig binding
         run: mise run zig:test
 
+  # The C++ binding (`mise run cpp:test`, bindings/cpp/README.md): its headers,
+  # generated from the binding model as CMake builds it against the C library's
+  # archive with Cargo's dev profile, its doctest suite, and the projects that
+  # consume it through add_subdirectory() and find_package(). Its tests render
+  # offscreen with Vulkan, on lavapipe.
+  cpp:
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'cpp') }}
+    name: cpp
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          llvm-tools: "true"
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test the C++ binding
+        run: mise run cpp:test
+
   # The Python binding (`mise run python:test`, bindings/python/README.md): its
   # package generated from the binding model, built with maturin into the uv
   # environment of its lockfile, and its pytest suite, which includes the
@@ -913,6 +938,7 @@ jobs:
         prepare-device-tests,
         native-package,
         zig,
+        cpp,
         python,
         web,
         web-preview,

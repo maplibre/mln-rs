@@ -105,6 +105,7 @@ class PlanTest(unittest.TestCase):
             ["bench"],
             ["native-package"],
             ["zig"],
+            ["cpp"],
             ["python"],
             ["linux-x64"],
         ):
