@@ -18,6 +18,7 @@ import java.lang.foreign.ValueLayout
 import java.lang.ref.Reference
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * A call's memory, which ends with the call: its arguments, its diagnostic, and the user data
@@ -179,16 +180,19 @@ internal class Call : AutoCloseable {
 /** Runs [block] with a new call's memory, which ends with it. */
 internal inline fun <T> call(block: (Call) -> T): T = Call().use(block)
 
-/** A call that the library completes later, whose `mln_completion` carries it as user data. */
+/**
+ * A call that the library completes later, whose `mln_completion` carries it as user data. It
+ * lets go of its completion once it ends, as the library may hold its user data for longer, and
+ * the completion holds the waiting coroutine and what it holds.
+ */
 private class PendingCall<T>(
-    private val completion: Completion<T>,
+    completion: Completion<T>,
     private val decode: (MemorySegment) -> T,
 ) : Released {
-    @Volatile
-    private var ended = false
+    private val pending = AtomicReference<Completion<T>?>(completion)
 
     fun complete(result: MemorySegment) {
-        ended = true
+        val completion = pending.getAndSet(null) ?: return
         val status = mln_completion_result.status(result)
         if (status != 0) {
             completion.fail(errorOf(status, readText(mln_completion_result.diagnostic(result))))
@@ -205,7 +209,7 @@ private class PendingCall<T>(
     }
 
     override fun released() {
-        if (!ended) completion.fail(FailedException("The library dropped the call before it completed."))
+        pending.getAndSet(null)?.fail(FailedException("The library dropped the call before it completed."))
     }
 }
 

@@ -63,12 +63,13 @@ public abstract class GenerateBindingTask : DefaultTask() {
             args("emit", "kotlin", "--out", output.absolutePath, "--model", model.get().asFile.absolutePath)
         }
         // A format can leave a line that a second one wraps, as a long argument that the first
-        // moved to a line of its own.
-        repeat(2) {
+        // moved to a line of its own, so the first's report is moot and the second's stands.
+        for (final in listOf(false, true)) {
             exec.exec {
                 workingDir = output
                 commandLine(formatter, "--format", "--log-level=none", "**/*.kt")
-                isIgnoreExitValue = true
+                if (!final) standardOutput = java.io.OutputStream.nullOutputStream()
+                isIgnoreExitValue = !final
             }
         }
     }

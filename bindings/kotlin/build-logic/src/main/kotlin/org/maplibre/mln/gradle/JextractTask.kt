@@ -62,8 +62,9 @@ public abstract class JextractTask : DefaultTask() {
         output.mkdirs()
         val tool = executable.get()
         val includes = includeDirs.files.flatMap { listOf("-I", it.absolutePath) }
-        // jextract lists every declaration that the header reaches; the bindings keep the
-        // library's own, which its headers' directories hold.
+        // jextract lists every declaration that the header reaches, an option each; the bindings
+        // keep the library's own, which its headers' directories hold. Its list can hold stray
+        // lines, such as the tail of a long name on a line of its own, which aren't options.
         val dump = temporaryDir.resolve("includes.txt")
         exec.exec {
             commandLine(listOf(tool, "--dump-includes", dump.absolutePath) + includes + header.get().asFile.absolutePath)
@@ -72,13 +73,8 @@ public abstract class JextractTask : DefaultTask() {
         val kept =
             dump.readLines().filter { line ->
                 val file = line.substringAfterLast("# header: ", "").trim()
-                roots.any { root ->
-                    file.isNotEmpty() &&
-                        java.io
-                            .File(file)
-                            .canonicalPath
-                            .startsWith(root)
-                }
+                val canonical = if (file.isEmpty()) null else java.io.File(file).canonicalPath
+                line.startsWith("--include-") && canonical != null && roots.any { canonical.startsWith(it) }
             }
         val arguments = temporaryDir.resolve("includes.args")
         arguments.writeText(kept.joinToString("\n", postfix = "\n") { it.substringBefore("#").trim() })
