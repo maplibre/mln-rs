@@ -106,6 +106,7 @@ class PlanTest(unittest.TestCase):
             ["native-package"],
             ["zig"],
             ["cpp"],
+            ["swift"],
             ["python"],
             ["go"],
             ["linux-x64"],

@@ -295,6 +295,25 @@ ci:
               - ffi/c/include/**
               - .config/mise/tasks/cpp/**
           then: apply
+    swift:
+      covers: >-
+        Builds the Swift binding (bindings/swift), whose sources binding-gen
+        generates from the binding model at build time, against the C library
+        packed with Cargo's dev profile on Linux x64, runs its Swift Testing
+        suite and swift-format's lint, and type-checks binding-gen's fixture
+        Swift binding (`mise run swift:test`). Catches changes to the binding
+        model, its C names, the Swift emitter, the binding's handwritten runtime
+        or the C headers that break the Swift binding.
+      rules:
+        - if:
+            files:
+              - bindings/swift/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/include/**
+              - .config/mise/tasks/swift/**
+          then: apply
     python:
       covers: >-
         Builds the Python binding (bindings/python) from the binding model with

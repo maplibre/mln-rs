@@ -564,6 +564,31 @@ jobs:
       - name: Test the C++ binding
         run: mise run cpp:test
 
+  # The Swift binding (`mise run swift:test`, bindings/swift/README.md): its
+  # sources, generated from the binding model, built with SwiftPM against the C
+  # library's archive with Cargo's dev profile, its Swift Testing suite,
+  # swift-format's lint, and binding-gen's fixture binding type-checked. Its
+  # tests render offscreen with Vulkan, on lavapipe.
+  swift:
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'swift') }}
+    name: swift
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          llvm-tools: "true"
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test the Swift binding
+        run: mise run swift:test
+
   # The Python binding (`mise run python:test`, bindings/python/README.md): its
   # package generated from the binding model, built with maturin into the uv
   # environment of its lockfile, and its pytest suite, which includes the
@@ -965,6 +990,7 @@ jobs:
         native-package,
         zig,
         cpp,
+        swift,
         python,
         go,
         web,
