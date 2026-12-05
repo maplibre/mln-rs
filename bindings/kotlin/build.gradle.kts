@@ -1,5 +1,6 @@
 import org.maplibre.mln.gradle.GenerateBindingTask
 import org.maplibre.mln.gradle.LibraryArgument
+import java.time.Duration
 
 plugins {
     id("org.maplibre.mln.binding")
@@ -49,6 +50,8 @@ val library: Provider<String> =
     )
 
 tasks.named<Test>("jvmTest") {
+    // A test that hangs fails the run rather than holding it.
+    timeout.set(Duration.ofMinutes(10))
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     jvmArgumentProviders.add(LibraryArgument(library))
 }
