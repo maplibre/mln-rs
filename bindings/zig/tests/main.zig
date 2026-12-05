@@ -562,6 +562,75 @@ fn release(runtime: mln.Runtime, map: mln.Map) !void {
     try runtime_released.wait();
 }
 
+/// A red background with the western hemisphere filled blue, from inline
+/// GeoJSON, so the map loads nothing over the network.
+const west_blue_style =
+    \\{"version":8,
+    \\ "sources":{"west":{"type":"geojson","data":{"type":"Polygon",
+    \\   "coordinates":[[[-180,-85],[0,-85],[0,85],[-180,85],[-180,-85]]]}}},
+    \\ "layers":[{"id":"bg","type":"background","paint":{"background-color":"red"}},
+    \\   {"id":"west","type":"fill","source":"west","paint":{"fill-color":"blue","fill-antialias":false}}]}
+;
+
+test "a map renders offscreen and reads back" {
+    // Each object is disposed when the test ends, however it ends.
+    const runtime = try mln.Runtime.create(.{}, null);
+    defer runtime.dispose(null) catch unreachable;
+    var created: Awaited(void) = .{};
+    const map = try runtime.createMap(.{
+        .initial_extent = .{ .width = 64, .height = 32, .scale_factor = 1 },
+        .map_mode = .static,
+    }, created.completion(), null);
+    defer map.dispose(null) catch unreachable;
+    try created.wait();
+    var styled: Awaited(mln.MapUpdate) = .{};
+    try map.setStyleJson(west_blue_style, styled.completion(), null);
+    try styled.wait();
+
+    var attached: Awaited(void) = .{};
+    const session = try map.attach(testing.allocator, .{ .offscreen = .{ .logical_size = .{ .width = 64, .height = 32 } } }, null, .{
+        .driver = .core_worker,
+        .producer_sync_kinds = .{},
+        .keep_depth = false,
+    }, attached.completion(), null);
+    defer session.dispose(null) catch unreachable;
+    try attached.wait();
+
+    // The image waits for the GeoJSON source's tiles, which the library's
+    // threads make while this one waits.
+    var still: Awaited(void) = .{};
+    try map.requestStillImage(still.completion(), null);
+    try still.wait();
+
+    const Readback = struct {
+        event: std.Io.Event = .unset,
+        status: ?mln.Error = null,
+        size: [2]u32 = .{ 0, 0 },
+        west: [4]u8 = .{ 0, 0, 0, 0 },
+        east: [4]u8 = .{ 0, 0, 0, 0 },
+
+        fn complete(self: *@This(), read: mln.Completion(mln.PremultipliedRgba8Image).Result) void {
+            // The image is lent until the callback returns.
+            if (read.value) |image| {
+                self.size = .{ image.width, image.height };
+                const row = 16 * image.stride;
+                @memcpy(&self.west, image.pixels[row + 16 * 4 ..][0..4]);
+                @memcpy(&self.east, image.pixels[row + 48 * 4 ..][0..4]);
+            } else |err| {
+                self.status = err;
+            }
+            self.event.set(testing.io);
+        }
+    };
+    var readback: Readback = .{};
+    try session.readTexture(.init(&readback, Readback.complete, null), null);
+    try readback.event.wait(testing.io);
+    try testing.expectEqual(@as(?mln.Error, null), readback.status);
+    try testing.expectEqual([2]u32{ 64, 32 }, readback.size);
+    try testing.expectEqual([4]u8{ 0, 0, 255, 255 }, readback.west);
+    try testing.expectEqual([4]u8{ 255, 0, 0, 255 }, readback.east);
+}
+
 test "an offscreen session renders a frame that reads back" {
     const runtime, const map = try redMap();
     var frames: Wakes = .{};

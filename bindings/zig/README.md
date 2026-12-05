@@ -64,7 +64,9 @@ defer allocator.free(json);
 `mise run zig:test` packs the C library with Cargo's dev profile, as
 `mise run package:native` packs a release, and runs `zig build test` against it:
 the binding's tests, and `zig fmt --check` of its generated and handwritten
-source. `mise run zig:build` passes its arguments to `zig build`.
+source. `mise run zig:build` passes its arguments to `zig build`. The tests
+render offscreen, on Metal on macOS and on Vulkan elsewhere, such as Mesa's
+lavapipe on a machine without a GPU.
 
 `zig build` takes `-Dnative=<dir>`, the absolute path of an extracted native
 archive, whose headers and shared library it builds and links against. It

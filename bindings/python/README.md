@@ -68,3 +68,6 @@ that releases it unless it was released already; dropping one never blocks.
 mise run python:build  # the package, into bindings/python/.venv
 mise run python:test   # ruff and mypy on the package, then pytest
 ```
+
+The tests render offscreen, on Metal on macOS and on Vulkan elsewhere, such as
+Mesa's lavapipe on a machine without a GPU.

@@ -517,7 +517,8 @@ jobs:
 
   # The Zig binding (`mise run zig:test`, bindings/zig/README.md): its source,
   # generated from the binding model, built against the C library's archive with
-  # Cargo's dev profile, its tests, and `zig fmt --check`.
+  # Cargo's dev profile, its tests, and `zig fmt --check`. Its tests render
+  # offscreen with Vulkan, on lavapipe.
   zig:
     needs: plan
     if:
@@ -532,6 +533,7 @@ jobs:
       - uses: $/.github/actions/setup-ci-deps
         with:
           llvm-tools: "true"
+          lavapipe: "true"
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Test the Zig binding
@@ -540,7 +542,8 @@ jobs:
   # The Python binding (`mise run python:test`, bindings/python/README.md): its
   # package generated from the binding model, built with maturin into the uv
   # environment of its lockfile, and its pytest suite, which includes the
-  # interpreter's exit with the library live.
+  # interpreter's exit with the library live. Its tests render offscreen with
+  # Vulkan, on lavapipe.
   python:
     name: python
     needs: plan
@@ -554,6 +557,7 @@ jobs:
 
       - uses: $/.github/actions/setup-ci-deps
         with:
+          lavapipe: "true"
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Test
