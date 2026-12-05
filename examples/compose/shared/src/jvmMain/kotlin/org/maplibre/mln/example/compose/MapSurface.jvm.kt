@@ -24,10 +24,12 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import org.maplibre.mln.GpuSyncKinds
+import org.maplibre.mln.InvalidStateException
 import org.maplibre.mln.MapLibreMap
 import org.maplibre.mln.OffscreenTarget
 import org.maplibre.mln.PremultipliedRgba8Image
 import org.maplibre.mln.RenderDriverKind
+import org.maplibre.mln.RenderSession
 import org.maplibre.mln.RenderTarget
 import org.maplibre.mln.Wake
 import kotlin.coroutines.cancellation.CancellationException
@@ -70,7 +72,7 @@ internal actual fun MapSurface(
                     }
                 }
                 frames.signals.collect {
-                    if (session.takeFrameResults()) frame = session.readTexture().toImageBitmap()
+                    if (session.takeFrameResults()) session.readFrame()?.let { frame = it }
                 }
             }
         } catch (error: CancellationException) {
@@ -85,6 +87,17 @@ internal actual fun MapSurface(
         frame?.let { drawImage(it, dstSize = IntSize(this.size.width.toInt(), this.size.height.toInt())) }
     }
 }
+
+/**
+ * The session's last frame, or null when the session resized after it rendered the frame, which
+ * leaves it nothing to read until it renders the new size.
+ */
+private suspend fun RenderSession.readFrame(): ImageBitmap? =
+    try {
+        readTexture().toImageBitmap()
+    } catch (_: InvalidStateException) {
+        null
+    }
 
 private fun PremultipliedRgba8Image.toImageBitmap(): ImageBitmap {
     val info = ImageInfo(width.toInt(), height.toInt(), ColorType.RGBA_8888, ColorAlphaType.PREMUL)

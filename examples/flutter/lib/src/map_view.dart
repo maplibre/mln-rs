@@ -101,7 +101,14 @@ class _MapViewState extends State<MapView> {
   Future<void> _read(RenderSession session) async {
     _reading = true;
     try {
-      final frame = await session.readTexture();
+      final PremultipliedRgba8Image frame;
+      try {
+        frame = await session.readTexture();
+      } on InvalidStateException {
+        // The session resized after it rendered the frame, which leaves it
+        // nothing to read until it renders the new size.
+        return;
+      }
       final image = await _decode(frame);
       if (!mounted) {
         image.dispose();
