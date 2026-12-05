@@ -119,9 +119,11 @@ pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<Option<String
     }
     let mut generator = Generator::new(model);
     // A union's reader is the crate's, for the handwritten exports that take
-    // one too.
+    // one too, but a union that only C's callers receive has no reader.
     for id in unions {
-        generator.request(Helper::Union(id.to_owned()));
+        if !only_received(model, id) {
+            generator.request(Helper::Union(id.to_owned()));
+        }
     }
     let mut exports = Vec::new();
     for function in functions {
@@ -156,6 +158,51 @@ pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<Option<String
         doc.push_str(&text(model, &module.doc.body));
     }
     Ok(Some(finish(&doc, &generator.uses, &items, &generator.comments)?))
+}
+
+/// Whether values of union `id` only cross to C's callers, in what a function
+/// returns or a callback receives, and never come from them.
+fn only_received(model: &Model<'_>, id: &str) -> bool {
+    fn reaches(model: &Model<'_>, ty: &TypeRef, id: &str, seen: &mut Vec<String>) -> bool {
+        match ty {
+            TypeRef::Optional(inner)
+            | TypeRef::List(inner)
+            | TypeRef::Started(inner)
+            | TypeRef::Completion(Some(inner)) => reaches(model, inner, id, seen),
+            TypeRef::Ref(other) => {
+                if other == id {
+                    return true;
+                }
+                if seen.contains(other) {
+                    return false;
+                }
+                seen.push(other.clone());
+                match model.ty(other).map(|def| &def.kind) {
+                    Ok(
+                        TypeKind::Record { fields, .. }
+                        | TypeKind::Options { fields, .. }
+                        | TypeKind::Registration { fields, .. },
+                    ) => fields.iter().any(|field| reaches(model, &field.ty, id, seen)),
+                    Ok(TypeKind::Union { variants, .. }) => variants
+                        .iter()
+                        .filter_map(|variant| variant.payload.as_ref())
+                        .any(|payload| reaches(model, payload, id, seen)),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+    let reached = |ty: &TypeRef| reaches(model, ty, id, &mut Vec::new());
+    let functions = &model.api.functions;
+    let given = functions.iter().flat_map(|function| &function.params).any(|param| reached(&param.ty));
+    let callbacks = model.api.types.iter().filter_map(|def| match &def.kind {
+        TypeKind::Callback { params, .. } => Some(params),
+        _ => None,
+    });
+    let received = functions.iter().filter_map(|function| function.result.as_ref()).any(reached)
+        || callbacks.flatten().any(|param| reached(&param.ty));
+    received && !given
 }
 
 /// Why `function` has no export, which the header then leaves out too: it
