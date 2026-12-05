@@ -34,6 +34,10 @@ const _: () = assert!(core::mem::offset_of!(mln_map_status, size) == 0);
 unsafe impl crate::abi::Versioned for mln_map_status {
     const NAME: &'static str = "mln_map_status";
 }
+const _: () = assert!(core::mem::offset_of!(mln_native_window, size) == 0);
+unsafe impl crate::abi::Versioned for mln_native_window {
+    const NAME: &'static str = "mln_native_window";
+}
 const _: () = assert!(core::mem::offset_of!(mln_padding_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_padding_options {
     const NAME: &'static str = "mln_padding_options";

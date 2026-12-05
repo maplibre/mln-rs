@@ -5,7 +5,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 
 use crate::ffi;
-use crate::vocab::{Completion, Error, ErrorKind};
+use crate::vocab::{Completion, Error, ErrorKind, NativeId, NativePointer, WebObject};
 
 /// A point on the map.
 #[ffi::record(c_receiver = "coordinate")]
@@ -98,6 +98,20 @@ pub struct MapStatus {
     pub leader: Option<Map>,
 }
 
+/// A window of the host's that a map draws into, by its platform's objects.
+#[ffi::record(sized)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeWindow {
+    /// The window.
+    pub window: NativePointer,
+    /// The window's display, or none for the platform's default one.
+    pub display: Option<NativePointer>,
+    /// The texture that the window shows, or none.
+    pub texture: Option<NativeId<u32>>,
+    /// The canvas of the window's page, or none.
+    pub canvas: Option<WebObject>,
+}
+
 /// A map.
 #[ffi::object]
 #[derive(Clone)]
@@ -112,6 +126,7 @@ pub struct MapState {
     debug: Mutex<u64>,
     padding: Mutex<(Option<f64>, Option<f64>)>,
     leader: Mutex<Option<Map>>,
+    window: Mutex<Option<NativeWindow>>,
 }
 
 #[ffi::export]
@@ -233,6 +248,21 @@ impl Map {
         }
         *self.0.leader.lock() = leader.cloned();
         Ok(())
+    }
+
+    /// Draws into a window from now on.
+    pub fn set_window(&self, window: NativeWindow) -> Result<(), Error> {
+        *self.0.window.lock() = Some(window);
+        Ok(())
+    }
+
+    /// Reads the window that the map draws into.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::NotFound`] when the map has no window.
+    pub fn get_window(&self) -> Result<NativeWindow, Error> {
+        self.0.window.lock().ok_or_else(|| Error::new(ErrorKind::NotFound, "the map has no window"))
     }
 }
 

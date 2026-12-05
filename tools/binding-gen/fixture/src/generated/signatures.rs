@@ -248,6 +248,11 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::exports::values::mln_map_get_surface;
 const _: unsafe extern "C" fn(
     mln_map,
+    *mut mln_native_window,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::values::mln_map_get_window;
+const _: unsafe extern "C" fn(
+    mln_map,
     *mut f64,
     *mut bool,
     *mut mln_diagnostic,
@@ -280,4 +285,9 @@ const _: unsafe extern "C" fn(
     *const mln_debug_overlay_flags,
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::values::mln_map_set_center;
+const _: unsafe extern "C" fn(
+    mln_map,
+    *const mln_native_window,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::values::mln_map_set_window;
 const _: unsafe extern "C" fn() -> u32 = crate::exports::values::mln_values_max_maps;

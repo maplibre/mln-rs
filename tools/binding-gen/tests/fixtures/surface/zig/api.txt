@@ -381,6 +381,14 @@ pub const MapStatus = struct {
     pub fn toC(self: MapStatus) c.mln_map_status;
     pub fn fromC(raw: c.mln_map_status) error{Failed}!MapStatus;
 };
+pub const NativeWindow = struct {
+    window: *anyopaque,
+    display: ?*anyopaque = null,
+    texture: ?u32 = null,
+    canvas: ?WebObject = null,
+    pub fn toC(self: NativeWindow) c.mln_native_window;
+    pub fn fromC(raw: c.mln_native_window) NativeWindow;
+};
 pub const Map = struct {
     handle: c.mln_map,
     pub fn new(surface: Surface, diagnostic: ?*Diagnostic) Error!Map;
@@ -398,6 +406,8 @@ pub const Map = struct {
     pub fn getStatus(self: Map, diagnostic: ?*Diagnostic) Error!MapStatus;
     pub fn getLeader(self: Map, diagnostic: ?*Diagnostic) Error!?Map;
     pub fn follow(self: Map, leader: ?Map, diagnostic: ?*Diagnostic) Error!void;
+    pub fn setWindow(self: Map, window: NativeWindow, diagnostic: ?*Diagnostic) Error!void;
+    pub fn getWindow(self: Map, diagnostic: ?*Diagnostic) Error!NativeWindow;
 };
 pub const values = struct {
     pub fn maxMaps() u32;

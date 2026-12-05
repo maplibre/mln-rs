@@ -47,7 +47,7 @@ pub struct Started<T> {
 pub struct Json(pub String);
 
 /// A pointer to a platform object of the host's, such as a window or a
-/// texture, which is never null.
+/// texture, which is never null: null is an `Option<NativePointer>`'s none.
 ///
 /// The surface only carries it: the adapter that makes one vouches that it
 /// points to an object of the type that its field names, which the host
@@ -85,7 +85,8 @@ impl NativePointer {
 }
 
 /// An integer that names a platform object, such as an X11 `Window` or an
-/// OpenGL texture name: a `u32` or a `u64`, and never 0, which names none.
+/// OpenGL texture name: a `u32` or a `u64`, and never 0, which names none and
+/// is an `Option<NativeId>`'s none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NativeId<T>(T);
 
@@ -104,7 +105,8 @@ impl<T: Copy + Default + PartialEq> NativeId<T> {
 }
 
 /// A JavaScript object of the web host's, by the nonzero ID that the host
-/// gave it, which C calls `mln_web_object`.
+/// gave it, which C calls `mln_web_object`. 0 names none, and is an
+/// `Option<WebObject>`'s none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WebObject(NonZeroU32);
 
@@ -196,7 +198,9 @@ macro_rules! ffi_types {
 
 ffi_types!(false: (), bool, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, usize);
 ffi_types!(true: String, &str, Json, ErrorKind);
-ffi_types!(false: NativePointer, NativeId<u32>, NativeId<u64>, WebObject, Wake);
+// A platform object's none is null or 0, which names no object.
+ffi_types!(true: NativePointer, NativeId<u32>, NativeId<u64>, WebObject);
+ffi_types!(false: Wake);
 
 impl<T: FfiType> sealed::Sealed for Option<T> {}
 impl<T: FfiType> FfiType for Option<T> {

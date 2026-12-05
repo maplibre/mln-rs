@@ -106,6 +106,8 @@ unsafe extern "C" {
     ) -> mln_status;
     fn mln_map_get_center(map: mln_map, out: *mut mln_lat_lng, d: *mut mln_diagnostic) -> mln_status;
     fn mln_map_follow(map: mln_map, leader: mln_map, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_map_set_window(map: mln_map, window: *const mln_native_window, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_map_get_window(map: mln_map, out: *mut mln_native_window, d: *mut mln_diagnostic) -> mln_status;
     fn mln_map_get_leader(map: mln_map, out: *mut mln_map, d: *mut mln_diagnostic) -> mln_status;
     fn mln_map_release(map: mln_map);
     fn mln_map_get_surface(map: mln_map, out: *mut mln_surface, d: *mut mln_diagnostic) -> mln_status;
@@ -681,6 +683,37 @@ fn an_object_result_is_a_new_handle_that_the_caller_releases() {
         mln_map_release(leader);
         mln_map_release(map);
     }
+}
+
+#[test]
+fn a_platform_objects_none_is_null_or_zero_and_a_required_one_is_never() {
+    let map = new_map(None);
+    let mut object = 0u8;
+    let pointer: *mut c_void = (&raw mut object).cast();
+    let window = |window, display, texture, canvas| mln_native_window {
+        size: size_of::<mln_native_window>() as u32,
+        window,
+        display,
+        texture,
+        canvas,
+    };
+    let read = || {
+        let mut out = window(null_mut(), null_mut(), 0, 0);
+        // SAFETY: valid arguments.
+        assert_eq!(unsafe { mln_map_get_window(map, &raw mut out, null_mut()) }, MLN_STATUS_OK);
+        (out.window, out.display, out.texture, out.canvas)
+    };
+    for (display, texture, canvas) in [(null_mut(), 0, 0), (pointer, 7, 9)] {
+        let given = window(pointer, display, texture, canvas);
+        // SAFETY: valid arguments.
+        assert_eq!(unsafe { mln_map_set_window(map, &raw const given, null_mut()) }, MLN_STATUS_OK);
+        assert_eq!(read(), (pointer, display, texture, canvas));
+    }
+    let without = window(null_mut(), pointer, 7, 9);
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_map_set_window(map, &raw const without, null_mut()) }, MLN_STATUS_INVALID_ARGUMENT);
+    // SAFETY: the host's handle.
+    unsafe { mln_map_release(map) };
 }
 
 fn new_map(anchor: Option<mln_lat_lng>) -> mln_map {

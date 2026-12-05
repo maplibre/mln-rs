@@ -99,8 +99,8 @@ The rest comes from types and names:
   platform objects `NativePointer`, `NativeId<u32>`, `NativeId<u64>` and
   `WebObject`, `Option`, `Vec`, the surface's items, and `Result<_, Error>`,
   `Completion` and `Started` in a returned result. A platform object is never
-  null or 0: the adapter checks that as it decodes one, and vouches for what it
-  points to.
+  null or 0, which is an `Option`'s none of it: the adapter checks that as it
+  decodes one, and vouches for what it points to.
 - A `Wake` is what the library calls when it has work ready for the host, or
   off, and only an options field of its own. C reads it as an `mln_wake`, which
   the function that takes the options accepts or revokes as it does a
@@ -124,9 +124,9 @@ The rest comes from types and names:
   host's cleanup may dispose whatever happened before; a second release fails
   with `ErrorKind::InvalidState`. In C, disposing a retired handle succeeds too.
 - An options or record field of type `Option<T>` has a bit unless `T` can hold
-  "none" itself, as text, JSON, an object or an error kind can. A `Vec` field
-  defaults to empty, options inside options to their defaults, and any other
-  field is required.
+  "none" itself, as text, JSON, a platform object, an object or an error kind
+  can. A `Vec` field defaults to empty, options inside options to their
+  defaults, and any other field is required.
 - `ErrorKind` is a value only as a record's `Option<ErrorKind>`, such as why
   something failed; C holds it as a status, whose OK is none.
 - Rustdoc is the bindings' documentation. An item's doc starts with a summary,
@@ -166,16 +166,17 @@ own terms:
   says what that is. An object inside a record that a callback passes is lent,
   as a C callback finds the host's handle of an object, or lends one until it
   returns.
-- `Option` holds a primitive, an enum, flags, a record, a union, an object, text
-  or JSON, as a parameter, a result or a callback's parameter. An empty list is
-  a list's none, so `Option<Vec<_>>` is an error. In C, an object's none is the
-  null handle and text's or JSON's is empty; any other optional parameter is a
-  pointer to its value, null for none, and an optional result adds
-  `bool* out_has_<word>`. Zig takes `?T`, and Python `T | None`, as a
-  keyword-only argument that defaults to `None`. JSON's none is a binding's
-  null, which is also what JSON `null` decodes to, so `Option<Json>` is only for
-  a value whose `null` means none; a function whose `null` means something else
-  returns `Json` and fails with `ErrorKind::NotFound` when there is none.
+- `Option` holds a primitive, an enum, flags, a record, a union, a platform
+  object, an object, text or JSON, as a parameter, a result or a callback's
+  parameter. An empty list is a list's none, so `Option<Vec<_>>` is an error. In
+  C, an object's none is the null handle, a platform object's null or 0, and
+  text's or JSON's is empty; any other optional parameter is a pointer to its
+  value, null for none, and an optional result adds `bool* out_has_<word>`. Zig
+  takes `?T`, and Python `T | None`, as a keyword-only argument that defaults to
+  `None`. JSON's none is a binding's null, which is also what JSON `null`
+  decodes to, so `Option<Json>` is only for a value whose `null` means none; a
+  function whose `null` means something else returns `Json` and fails with
+  `ErrorKind::NotFound` when there is none.
 - C passes a record that has no size by value, and a sized record, options, a
   union and a registration by pointer. A record of plain values, such as
   numbers, enums and flags, derives `Copy`, as the bindings that encode it read

@@ -175,9 +175,9 @@ fn optional(item: TypeRef, at: &Type, errors: &mut Errors) -> Option<TypeRef> {
 }
 
 /// Checks that an optional parameter or result, `what`, holds a value that
-/// every binding can leave out: a primitive, text, JSON or a type of the
-/// surface, which the extractor checks. A list's none is the empty list,
-/// and a platform object is never none.
+/// every binding can leave out: a primitive, text, JSON, a platform object or
+/// a type of the surface, which the extractor checks. A list's none is the
+/// empty list, and a platform object's is null or 0.
 ///
 /// JSON's none is a binding's null, which is also what JSON `null` decodes
 /// to, so a binding can't tell the two apart: `Option<Json>` belongs where
@@ -187,7 +187,13 @@ fn optional(item: TypeRef, at: &Type, errors: &mut Errors) -> Option<TypeRef> {
 fn optional_rule(ty: &TypeRef, at: &Type, what: &str, errors: &mut Errors) -> bool {
     let TypeRef::Optional(inner) = ty else { return true };
     match &**inner {
-        TypeRef::Prim(_) | TypeRef::String | TypeRef::Json | TypeRef::Ref(_) => true,
+        TypeRef::Prim(_)
+        | TypeRef::String
+        | TypeRef::Json
+        | TypeRef::Ref(_)
+        | TypeRef::NativePointer
+        | TypeRef::NativeId(_)
+        | TypeRef::WebObject => true,
         TypeRef::List(_) | TypeRef::Bytes => {
             errors.at(at, format!("an empty list is none: take the list itself as the {what}, not `Option<Vec<_>>`"));
             false
@@ -195,9 +201,7 @@ fn optional_rule(ty: &TypeRef, at: &Type, what: &str, errors: &mut Errors) -> bo
         _ => {
             errors.at(
                 at,
-                format!(
-                    "an `Option` {what} holds a primitive, text, JSON or a type of the surface, not a platform object"
-                ),
+                format!("an `Option` {what} holds a primitive, text, JSON, a platform object or a type of the surface"),
             );
             false
         }
@@ -287,11 +291,17 @@ pub(crate) fn callback_box(ty: &Type) -> Option<&syn::Ident> {
 }
 
 /// Whether a reference's type can hold "none" itself, as empty text, no
-/// error or a null handle: `Some(true)` or `Some(false)` when the reference
-/// shows it, and `None` for a type of the surface, which only an object can.
+/// error, a platform object's null or 0, or a null handle: `Some(true)` or
+/// `Some(false)` when the reference shows it, and `None` for a type of the
+/// surface, which only an object can.
 pub(crate) fn encodes_none(ty: &TypeRef) -> Option<bool> {
     match ty {
-        TypeRef::String | TypeRef::Json | TypeRef::ErrorKind => Some(true),
+        TypeRef::String
+        | TypeRef::Json
+        | TypeRef::ErrorKind
+        | TypeRef::NativePointer
+        | TypeRef::NativeId(_)
+        | TypeRef::WebObject => Some(true),
         TypeRef::Ref(_) => None,
         _ => Some(false),
     }
@@ -375,7 +385,7 @@ mod tests {
         let cx = TypeCx { owner: Some(&owner) };
         let r = |id: &str| TypeRef::Ref(id.to_owned());
         let optional = |ty| TypeRef::Optional(Box::new(ty));
-        let cases: [(Type, TypeRef, Pass); 11] = [
+        let cases: [(Type, TypeRef, Pass); 12] = [
             (parse_quote!(u32), TypeRef::Prim(Prim::U32), Pass::Owned),
             (parse_quote!(String), TypeRef::String, Pass::Owned),
             (parse_quote!(&str), TypeRef::String, Pass::Lent),
@@ -387,6 +397,7 @@ mod tests {
             (parse_quote!(Option<Json>), optional(TypeRef::Json), Pass::Owned),
             (parse_quote!(Option<u32>), optional(TypeRef::Prim(Prim::U32)), Pass::Owned),
             (parse_quote!(Option<LatLng>), optional(r("lat_lng")), Pass::Owned),
+            (parse_quote!(Option<NativePointer>), optional(TypeRef::NativePointer), Pass::Owned),
         ];
         for (ty, expected, pass) in cases {
             let mut errors = Errors::default();
@@ -419,7 +430,7 @@ mod tests {
             (parse_quote!(Option<ErrorKind>), "only as a record's `Option<ErrorKind>` field"),
             (parse_quote!(Option<Vec<String>>), "an empty list is none"),
             (parse_quote!(Option<&[u8]>), "an empty list is none"),
-            (parse_quote!(Option<NativePointer>), "not a platform object"),
+            (parse_quote!(Option<Wake>), "a platform object or a type of the surface"),
             (parse_quote!(Option<&Option<Registry>>), "or an object's `&Object`"),
             (parse_quote!(Self), "names an impl's type"),
         ];

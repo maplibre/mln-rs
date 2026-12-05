@@ -21,6 +21,7 @@ __all__ = [
     "LatLng",
     "Map",
     "MapStatus",
+    "NativeWindow",
     "SourceState",
     "Surface",
     "max_maps",
@@ -95,6 +96,20 @@ class MapStatus:
     """Where the map draws."""
     leader: Map | None
     """The map that this one follows, if any."""
+
+
+@dataclass(frozen=True, slots=True)
+class NativeWindow:
+    """A window of the host's that a map draws into, by its platform's objects."""
+
+    window: int
+    """The window."""
+    display: int | None
+    """The window's display, or none for the platform's default one."""
+    texture: int | None
+    """The texture that the window shows, or none."""
+    canvas: int | None
+    """The canvas of the window's page, or none."""
 
 
 Map = _native.values.Map

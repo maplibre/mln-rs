@@ -1498,6 +1498,58 @@
       ]
     },
     {
+      "id": "native_window",
+      "module": "values",
+      "rust": "values::NativeWindow",
+      "c": {
+        "name": "mln_native_window",
+        "receiver": "window"
+      },
+      "doc": {
+        "summary": "A window of the host's that a map draws into, by its platform's objects."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "window",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "The window."
+          }
+        },
+        {
+          "name": "display",
+          "type": {
+            "optional": "native_pointer"
+          },
+          "doc": {
+            "summary": "The window's display, or none for the platform's default one."
+          }
+        },
+        {
+          "name": "texture",
+          "type": {
+            "optional": {
+              "native_id": "u32"
+            }
+          },
+          "doc": {
+            "summary": "The texture that the window shows, or none."
+          }
+        },
+        {
+          "name": "canvas",
+          "type": {
+            "optional": "web_object"
+          },
+          "doc": {
+            "summary": "The canvas of the window's page, or none."
+          }
+        }
+      ]
+    },
+    {
       "id": "map",
       "module": "values",
       "rust": "values::Map",
@@ -2764,6 +2816,54 @@
       "fallible": true,
       "doc": {
         "summary": "Follows another map, or stops following for none."
+      }
+    },
+    {
+      "id": "map.set_window",
+      "name": "set_window",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::set_window",
+      "c": "mln_map_set_window",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "window",
+          "type": {
+            "ref": "native_window"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Draws into a window from now on."
+      }
+    },
+    {
+      "id": "map.get_window",
+      "name": "get_window",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_window",
+      "c": "mln_map_get_window",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "native_window"
+      },
+      "fallible": true,
+      "c_result": "window",
+      "errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the map has no window."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the window that the map draws into."
       }
     },
     {

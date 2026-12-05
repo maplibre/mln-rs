@@ -1135,6 +1135,8 @@ impl<'a> Generator<'a> {
             }
             TypeRef::String => Ok(quote!(memory.text(&#value))),
             TypeRef::Json => Ok(quote!(memory.text(&#value.0))),
+            TypeRef::NativePointer => Ok(quote!(#value.as_ptr())),
+            TypeRef::NativeId(_) | TypeRef::WebObject => Ok(quote!(#value.get())),
             TypeRef::Ref(id) => match &self.model.ty(id)?.kind {
                 TypeKind::Enum { .. } => {
                     self.vocab("Enumeration");
@@ -1654,6 +1656,17 @@ impl<'a> Generator<'a> {
                         let raw = self.raw(var, &read, unsafe_read, member_comment, &mut statements);
                         statements.push(quote!(let #var = #handles::resolve_nullable::<#ty>(#raw)?;));
                         Ok(Binding::bound(statements))
+                    }
+                    // Null or 0 names no platform object.
+                    TypeRef::NativePointer | TypeRef::NativeId(_) | TypeRef::WebObject => {
+                        let ty = self.vocab(match &**inner {
+                            TypeRef::NativePointer => "NativePointer",
+                            TypeRef::NativeId(_) => "NativeId",
+                            _ => "WebObject",
+                        });
+                        let mut statements = Vec::new();
+                        let raw = self.raw(var, &read, unsafe_read, member_comment, &mut statements);
+                        Ok(Binding { statements, value: Some(quote!(#ty::new(#raw))) })
                     }
                     other => Err(format!("`{name}`: an optional {other:?} without a bit has no C form")),
                 }
@@ -2365,7 +2378,11 @@ impl<'a> Generator<'a> {
         match ty {
             TypeRef::Prim(Prim::Bool) => Ok(quote!(false)),
             TypeRef::Prim(Prim::F32 | Prim::F64) => Ok(quote!(0.0)),
-            TypeRef::Prim(_) => Ok(quote!(0)),
+            TypeRef::Prim(_) | TypeRef::NativeId(_) | TypeRef::WebObject => Ok(quote!(0)),
+            TypeRef::NativePointer => {
+                let null_mut = self.std("core::ptr", "null_mut");
+                Ok(quote!(#null_mut()))
+            }
             TypeRef::ErrorKind => Ok(self.c("MLN_STATUS_OK")),
             TypeRef::Ref(id) => match &self.model.ty(id)?.kind {
                 TypeKind::Enum { .. } | TypeKind::Flags { .. } => Ok(quote!(0)),

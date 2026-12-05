@@ -1625,6 +1625,41 @@ pub const MapStatus = struct {
     }
 };
 
+/// A window of the host's that a map draws into, by its platform's objects.
+///
+/// C: `mln_native_window`
+pub const NativeWindow = struct {
+    /// The window.
+    window: *anyopaque,
+    /// The window's display, or none for the platform's default one.
+    display: ?*anyopaque = null,
+    /// The texture that the window shows, or none.
+    texture: ?u32 = null,
+    /// The canvas of the window's page, or none.
+    canvas: ?WebObject = null,
+
+    /// The C value of `self`.
+    pub fn toC(self: NativeWindow) c.mln_native_window {
+        var raw = std.mem.zeroes(c.mln_native_window);
+        raw.size = @sizeOf(c.mln_native_window);
+        raw.window = self.window;
+        raw.display = self.display;
+        raw.texture = self.texture orelse 0;
+        raw.canvas = if (self.canvas) |value| @backingInt(value) else 0;
+        return raw;
+    }
+
+    /// The value of `raw`, whose text, lists and handles stay the library's.
+    pub fn fromC(raw: c.mln_native_window) NativeWindow {
+        return .{
+            .window = raw.window.?,
+            .display = raw.display,
+            .texture = if (raw.texture == 0) null else raw.texture,
+            .canvas = if (raw.canvas == 0) null else @as(WebObject, @fromBackingInt(raw.canvas)),
+        };
+    }
+};
+
 /// A map.
 ///
 /// C: `mln_map`
@@ -1786,6 +1821,27 @@ pub const Map = struct {
     /// C: `mln_map_follow`
     pub fn follow(self: Map, leader: ?Map, diagnostic: ?*Diagnostic) Error!void {
         try support.call(c.mln_map_follow, .{ self.handle, if (leader) |value| value.handle else 0 }, diagnostic);
+    }
+
+    /// Draws into a window from now on.
+    ///
+    /// C: `mln_map_set_window`
+    pub fn setWindow(self: Map, window: NativeWindow, diagnostic: ?*Diagnostic) Error!void {
+        const raw_window = window.toC();
+        try support.call(c.mln_map_set_window, .{ self.handle, &raw_window }, diagnostic);
+    }
+
+    /// Reads the window that the map draws into.
+    ///
+    /// Errors:
+    /// - `error.NotFound` when the map has no window.
+    ///
+    /// C: `mln_map_get_window`
+    pub fn getWindow(self: Map, diagnostic: ?*Diagnostic) Error!NativeWindow {
+        var out = std.mem.zeroes(c.mln_native_window);
+        out.size = @sizeOf(c.mln_native_window);
+        try support.call(c.mln_map_get_window, .{ self.handle, &out }, diagnostic);
+        return NativeWindow.fromC(out);
     }
 };
 

@@ -815,6 +815,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
                     TypeRef::Ref(id) if matches!(self.model.ty(id)?.kind, TypeKind::Object { .. }) => {
                         format!("if ({value}) |value| value.handle else 0")
                     }
+                    inner @ (TypeRef::NativePointer | TypeRef::NativeId(_) | TypeRef::WebObject) => {
+                        optional_platform_object_to_c(inner, &value)
+                    }
                     other => {
                         return Err(format!(
                             "`{}.{}`: the Zig emitter has no form for an optional {other:?} without a bit",
@@ -939,6 +942,10 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 TypeRef::Ref(id) if matches!(self.model.ty(id)?.kind, TypeKind::Object { .. }) => {
                     format!("if ({value} == 0) null else .{{ .handle = {value} }}")
                 }
+                // C's null pointer is Zig's null already.
+                TypeRef::NativePointer => value.to_owned(),
+                TypeRef::NativeId(_) => format!("if ({value} == 0) null else {value}"),
+                TypeRef::WebObject => format!("if ({value} == 0) null else @as(WebObject, @fromBackingInt({value}))"),
                 other => return Err(format!("the Zig emitter decodes no optional {other:?} without a bit")),
             },
             TypeRef::Ref(id) => {
@@ -1770,6 +1777,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
                     TypeRef::Ref(id) if matches!(self.model.ty(id)?.kind, TypeKind::Object { .. }) => {
                         args.push(format!("if ({ident}) |value| value.handle else 0"));
                     }
+                    inner @ (TypeRef::NativePointer | TypeRef::NativeId(_) | TypeRef::WebObject) => {
+                        args.push(optional_platform_object_to_c(inner, &ident));
+                    }
                     inner => {
                         // A pointer to the C value, null for none.
                         if self.needs_arena(inner) {
@@ -2046,6 +2056,17 @@ impl<'m, 'a> Emitter<'m, 'a> {
         }
         let _ = writeln!(source, "{pad}}}");
         Ok(Item { source, dump: vec![format!("{pad}{header};")] })
+    }
+}
+
+/// The C value of `value`, an optional Zig platform object of `inner`: null
+/// or 0 for none.
+fn optional_platform_object_to_c(inner: &TypeRef, value: &str) -> String {
+    match inner {
+        // Zig's null pointer is C's.
+        TypeRef::NativePointer => value.to_owned(),
+        TypeRef::WebObject => format!("if ({value}) |value| @backingInt(value) else 0"),
+        _ => format!("{value} orelse 0"),
     }
 }
 

@@ -564,6 +564,16 @@ pub struct mln_runtime_event_handler {
     pub release_user_data: mln_user_data_release,
     pub queue: mln_delivery_queue,
 }
+/** A handle to a JavaScript object in this module instance's object table.
+
+ `0` names no object. Create handles with `mlnWebObjectInsert(value)`.
+
+ Lifetimes:
+ Valid only in the instance that created it. Functions that take a handle
+ retain their own reference before returning, so you may release the handle
+ right after the call. Handles given by the library stay valid until their
+ owner is released or the callback returns; don't release them.*/
+pub type mln_web_object = u32;
 /// A point on the map.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -682,4 +692,18 @@ pub struct mln_map_status {
     pub surface: mln_surface,
     /// The map that this one follows, if any.
     pub leader: mln_map,
+}
+/// A window of the host's that a map draws into, by its platform's objects.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_native_window {
+    pub size: u32,
+    /// The window.
+    pub window: *mut ::core::ffi::c_void,
+    /// The window's display, or none for the platform's default one.
+    pub display: *mut ::core::ffi::c_void,
+    /// The texture that the window shows, or none.
+    pub texture: u32,
+    /// The canvas of the window's page, or none.
+    pub canvas: mln_web_object,
 }

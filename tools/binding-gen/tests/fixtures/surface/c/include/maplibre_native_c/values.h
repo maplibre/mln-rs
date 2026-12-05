@@ -12,6 +12,7 @@
 
 #include "base.h"
 #include "completion.h"
+#include "web.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -149,6 +150,19 @@ typedef struct mln_map_status {
   mln_map leader;
 } mln_map_status;
 
+/** A window of the host's that a map draws into, by its platform's objects. */
+typedef struct mln_native_window {
+  uint32_t size;
+  /** The window. */
+  void* window;
+  /** The window's display, or none for the platform's default one. */
+  void* display;
+  /** The texture that the window shows, or none. */
+  uint32_t texture;
+  /** The canvas of the window's page, or none. */
+  mln_web_object canvas;
+} mln_native_window;
+
 /** Creates a map. */
 MLN_API mln_status mln_map_new(
   const mln_surface* surface, mln_map* out_map, mln_diagnostic* out_diagnostic
@@ -259,6 +273,21 @@ MLN_API mln_status mln_map_get_leader(
  */
 MLN_API mln_status mln_map_follow(
   mln_map map, mln_map leader, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** Draws into a window from now on. */
+MLN_API mln_status mln_map_set_window(
+  mln_map map, const mln_native_window* window, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Reads the window that the map draws into.
+ *
+ * Returns:
+ * - MLN_STATUS_NOT_FOUND when the map has no window.
+ */
+MLN_API mln_status mln_map_get_window(
+  mln_map map, mln_native_window* out_window, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /** The most maps at once. */

@@ -259,14 +259,15 @@ pub(crate) fn value(model: &Model<'_>, ty: &TypeRef, place: Place) -> Result<CTy
 }
 
 /// Whether a value of `ty` can hold none itself in C: text and JSON as
-/// empty text, and an object as the null handle.
+/// empty text, a platform object as null or 0, and an object as the null
+/// handle.
 ///
 /// # Errors
 ///
 /// When `ty` names a type that the model lacks.
 pub(crate) fn holds_none(model: &Model<'_>, ty: &TypeRef) -> Result<bool, String> {
     Ok(match ty {
-        TypeRef::String | TypeRef::Json => true,
+        TypeRef::String | TypeRef::Json | TypeRef::NativePointer | TypeRef::NativeId(_) | TypeRef::WebObject => true,
         TypeRef::Ref(id) => matches!(model.ty(id)?.kind, TypeKind::Object { .. }),
         _ => false,
     })

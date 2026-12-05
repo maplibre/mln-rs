@@ -3,11 +3,13 @@
 //! `values.h`: values of every shape.
 
 use core::mem::zeroed;
+use core::ptr::null_mut;
 
 use mln_ffi_runtime::api::values::{
-    self, CameraOptions, DebugOverlays, Edges, LatLng, Map, MapStatus, PaddingOptions,
-    SourceState, Surface,
+    self, CameraOptions, DebugOverlays, Edges, LatLng, Map, MapStatus, NativeWindow,
+    PaddingOptions, SourceState, Surface,
 };
+use mln_ffi_runtime::vocab::{NativeId, NativePointer, WebObject};
 
 use crate::abi::{self, Fields};
 use crate::buffer;
@@ -20,8 +22,8 @@ use crate::generated::types::{
     MLN_STATUS_OK, MLN_SURFACE_KIND_ANCHORED, MLN_SURFACE_KIND_DETACHED, mln_buffer_view,
     mln_camera_option_fields, mln_camera_options, mln_completion,
     mln_debug_overlay_flags, mln_diagnostic, mln_edge_fields, mln_edges, mln_lat_lng,
-    mln_map, mln_map_status, mln_padding_option_fields, mln_padding_options,
-    mln_source_state, mln_status, mln_surface, mln_surface_data,
+    mln_map, mln_map_status, mln_native_window, mln_padding_option_fields,
+    mln_padding_options, mln_source_state, mln_status, mln_surface, mln_surface_data,
 };
 use crate::handles;
 use crate::lend::{self, Memory};
@@ -179,6 +181,17 @@ fn decode_lat_lng(value: mln_lat_lng) -> LatLng {
     }
 }
 
+/// Decodes a caller's `mln_native_window`.
+fn decode_native_window(value: mln_native_window) -> Result<NativeWindow, Error> {
+    let window = abi::native_pointer(value.window, "mln_native_window.window")?;
+    Ok(NativeWindow {
+        window,
+        display: NativePointer::new(value.display),
+        texture: NativeId::new(value.texture),
+        canvas: WebObject::new(value.canvas),
+    })
+}
+
 /// Encodes a `mln_lat_lng` for the caller.
 fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
     mln_lat_lng {
@@ -276,6 +289,22 @@ fn encode_map_status(value: MapStatus, memory: &mut Memory) -> mln_map_status {
         } else {
             handles::NULL
         },
+    }
+}
+
+/// Encodes a `mln_native_window` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+fn encode_native_window(value: NativeWindow) -> mln_native_window {
+    mln_native_window {
+        size: 0,
+        window: value.window.as_ptr(),
+        display: if let Some(value) = value.display {
+            value.as_ptr()
+        } else {
+            null_mut()
+        },
+        texture: if let Some(value) = value.texture { value.get() } else { 0 },
+        canvas: if let Some(value) = value.canvas { value.get() } else { 0 },
     }
 }
 
@@ -669,6 +698,49 @@ pub(crate) unsafe extern "C" fn mln_map_follow(
         let map = handles::resolve::<Map>(map)?;
         let leader = handles::resolve_nullable::<Map>(leader)?;
         map.follow(leader.as_ref())?;
+        Ok(())
+    })
+}
+
+/// Draws into a window from now on.
+///
+/// # Safety
+///
+/// `window` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_set_window(
+    map: mln_map,
+    window: *const mln_native_window,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let map = handles::resolve::<Map>(map)?;
+        // SAFETY: the caller's contract.
+        let window = unsafe { abi::read_sized(window) }?;
+        let window = decode_native_window(window)?;
+        map.set_window(window)?;
+        Ok(())
+    })
+}
+
+/// Reads the window that the map draws into.
+///
+/// # Safety
+///
+/// `out_window` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_get_window(
+    map: mln_map,
+    out_window: *mut mln_native_window,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_window) }?;
+        let map = handles::resolve::<Map>(map)?;
+        let window = map.get_window()?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_window, &encode_native_window(window)) }?;
         Ok(())
     })
 }

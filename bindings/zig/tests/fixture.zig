@@ -74,3 +74,22 @@ test "a record's list of sized records reads each item at the library's stride" 
     const batch = mln.RegionBatch.fromC(raw);
     try std.testing.expectEqual(2, batch.regions.at(1).id);
 }
+
+test "a platform object's none is null or 0 in C" {
+    var object: u8 = 0;
+    const window: mln.NativeWindow = .{ .window = &object };
+    const raw = window.toC();
+    try std.testing.expectEqual(null, raw.display);
+    try std.testing.expectEqual(0, raw.texture);
+    try std.testing.expectEqual(0, raw.canvas);
+    const back = mln.NativeWindow.fromC(raw);
+    try std.testing.expectEqual(null, back.display);
+    try std.testing.expectEqual(null, back.texture);
+    try std.testing.expectEqual(null, back.canvas);
+
+    const full: mln.NativeWindow = .{ .window = &object, .display = &object, .texture = 7, .canvas = @fromBackingInt(9) };
+    const round = mln.NativeWindow.fromC(full.toC());
+    try std.testing.expectEqual(@as(?*anyopaque, &object), round.display);
+    try std.testing.expectEqual(7, round.texture.?);
+    try std.testing.expectEqual(9, @backingInt(round.canvas.?));
+}

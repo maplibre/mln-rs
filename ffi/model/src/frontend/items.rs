@@ -416,7 +416,8 @@ pub(super) fn fields(item: &ItemStruct, of: FieldsOf, errors: &mut Errors) -> (V
                 {
                     errors.at(
                         &field.ty,
-                        "a registration's `Option` field holds text, JSON or an object, which can hold none itself",
+                        "a registration's `Option` field holds text, JSON, a platform object or an object, which \
+                         can hold none itself",
                     );
                 }
                 Bit::Absent

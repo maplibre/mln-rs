@@ -205,6 +205,64 @@ pub(crate) fn encode_map_status(
     map_status_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
+/// The class `mln.values.NativeWindow`.
+pub(crate) fn native_window_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.values", "NativeWindow")
+}
+
+/// `value`, an instance of `NativeWindow`.
+pub(crate) fn decode_native_window(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::values::NativeWindow> {
+    runtime::value::instance(value, native_window_class(value.py())?, name)?;
+    Ok(api::values::NativeWindow {
+        window: runtime::value::native_pointer(
+            &runtime::value::field(value, "window")?,
+            name.field("window"),
+        )?,
+        display: runtime::value::optional(
+            &runtime::value::field(value, "display")?,
+            |value| runtime::value::native_pointer(value, name.field("display")),
+        )?,
+        texture: runtime::value::optional(
+            &runtime::value::field(value, "texture")?,
+            |value| runtime::value::native_id(value, name.field("texture")),
+        )?,
+        canvas: runtime::value::optional(
+            &runtime::value::field(value, "canvas")?,
+            |value| runtime::value::web_object(value, name.field("canvas")),
+        )?,
+    })
+}
+
+/// `value` as an instance of `NativeWindow`.
+pub(crate) fn encode_native_window(
+    py: Python<'_>,
+    value: api::values::NativeWindow,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_native_pointer(py, value.window)?,
+        runtime::value::encode_optional(
+            py,
+            value.display,
+            runtime::value::encode_native_pointer,
+        )?,
+        runtime::value::encode_optional(
+            py,
+            value.texture,
+            runtime::value::encode_native_id,
+        )?,
+        runtime::value::encode_optional(
+            py,
+            value.canvas,
+            runtime::value::encode_web_object,
+        )?,
+    ];
+    native_window_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
 /// A map.
 ///
 /// Creates a map.
@@ -444,6 +502,28 @@ impl PyMap {
         )?;
         let object = self.0.get(py)?;
         runtime::call(py, move || object.follow(leader.as_ref()))
+    }
+
+    /// Draws into a window from now on.
+    #[pyo3(signature = (window))]
+    fn set_window<'py>(
+        &self,
+        py: Python<'py>,
+        window: &Bound<'py, PyAny>,
+    ) -> PyResult<()> {
+        let window = decode_native_window(window, Name::Arg("window"))?;
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.set_window(window))
+    }
+
+    /// Reads the window that the map draws into.
+    ///
+    /// :raises ~mln.errors.NotFoundError: when the map has no window.
+    #[pyo3(signature = ())]
+    fn get_window<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_window())?;
+        encode_native_window(py, result)
     }
 }
 
