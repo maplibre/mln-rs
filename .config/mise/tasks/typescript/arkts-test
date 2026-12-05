@@ -33,7 +33,8 @@ find "$work/ets/hypium" -type f ! -name '*.js' -delete
 perl -pi -e 's#from "\@ohos/hypium"#from "./hypium/index"#' "$work/ets/TestRunner.js"
 "$package/test/arkts/build-hap.sh" "$work" "$bundle"
 
-# The SDK's hdc, which mise doesn't put on the path.
+# The SDK's hdc, beside its native toolchain: the mise plugin's SDK puts it on
+# the path, but DevEco Studio's doesn't.
 hdc=("$(dirname "$MLN_OHOS_NATIVE")/toolchains/hdc" -t "$(devices-cli get ohos)")
 "${hdc[@]}" uninstall "$bundle" >/dev/null 2>&1 || true
 "${hdc[@]}" install -r "$work/entry_test.hap"
