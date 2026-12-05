@@ -2,7 +2,7 @@ package org.maplibre.mln
 
 /**
  * A server of [RED] at `/moved` on the loopback interface, which notes each request's path and its
- * `X-Test` header, and answers any other path with 404.
+ * `X-Test` header, and answers any other path with 404. A browser starts no server.
  */
 expect class StyleServer() : AutoCloseable {
     /** The requests that the server has had, in order: each one's path and `X-Test` header. */
@@ -14,14 +14,23 @@ expect class StyleServer() : AutoCloseable {
     override fun close()
 }
 
+/**
+ * Whether the library's threads call the callbacks that it waits for, as a resource transform: a
+ * browser's library has one thread, which can't run a callback while it waits.
+ */
+expect val callbacksRunOnLibraryThreads: Boolean
+
 /** The calling thread, which equals itself and no other thread. */
 expect fun currentThread(): Any?
 
 /** Collects garbage, so that the objects that nothing holds are found. */
 expect fun collectGarbage()
 
-/** A new file of [text] in the temporary directory, which the caller deletes with [deleteFile]. */
-expect fun temporaryFile(text: String): String
+/**
+ * A new file of [text] in the temporary directory, which the caller deletes with [deleteFile], or
+ * null where the platform has no files, as a browser hasn't.
+ */
+expect fun temporaryFile(text: String): String?
 
 /** Deletes the file at [path]. */
 expect fun deleteFile(path: String)
@@ -35,3 +44,16 @@ expect fun runExitProbe(
     name: String,
     cache: String,
 ): Pair<Int, String>?
+
+/** A canvas of [width] by [height] pixels that a session can draw into, or null where none is. */
+expect fun canvas(
+    width: UInt,
+    height: UInt,
+): WebObject?
+
+/** The pixels of [canvas], of [width] by [height] pixels, once a session drew into it. */
+expect fun readCanvas(
+    canvas: WebObject,
+    width: UInt,
+    height: UInt,
+): PremultipliedRgba8Image

@@ -13,7 +13,7 @@ import kotlin.native.ref.WeakReference
 import kotlin.native.ref.createCleaner
 
 internal actual class ObjectHandle private constructor(
-    actual val raw: Long,
+    val raw: Long,
     token: COpaquePointer?,
 ) : SynchronizedObject() {
     // The token's end: its destruction once the binding retires the handle, or else the

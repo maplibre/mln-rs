@@ -8,7 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal actual class ObjectHandle private constructor(
-    actual val raw: Long,
+    val raw: Long,
     token: MemorySegment?,
 ) {
     private val retired = AtomicBoolean(false)

@@ -15,7 +15,7 @@ import java.util.logging.Logger
  * can't.
  */
 internal actual class ObjectHandle private constructor(
-    actual val raw: Long,
+    val raw: Long,
     private val owning: Boolean,
 ) {
     private val retired = AtomicBoolean(false)

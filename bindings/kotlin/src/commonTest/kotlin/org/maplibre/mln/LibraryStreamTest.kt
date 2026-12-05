@@ -27,31 +27,31 @@ class LibraryStreamTest {
         Logging.setAsyncSeverityMask(LogSeverities.DEFAULT)
     }
 
-    /** Opens a cache database file that isn't a database, which the runtime logs about. */
-    private suspend fun openCorruptCache() {
-        val path = temporaryFile("not a database".repeat(100))
-        try {
-            MapLibreRuntime(cachePath = path).use { runtime ->
-                runtime.runCacheDatabaseOperation(CacheDatabaseOperation.PACK)
-                runtime.release()
-            }
-        } finally {
-            deleteFile(path)
+    /** Opens the cache database file at [path], which isn't a database, which the runtime logs about. */
+    private suspend fun openCorruptCache(path: String) {
+        MapLibreRuntime(cachePath = path).use { runtime ->
+            runtime.runCacheDatabaseOperation(CacheDatabaseOperation.PACK)
+            runtime.release()
         }
     }
 
     @Test
     fun endingAReplacedLogStreamKeepsItsReplacement() =
         runTest {
-            val replaced = async(start = CoroutineStart.UNDISPATCHED) { Logging.messages(LogSeverities.NONE).toList() }
-            val replacement =
-                async(start = CoroutineStart.UNDISPATCHED) {
-                    Logging.messages(LogSeverities.NONE).first { it.event == LogEvent.DATABASE }
-                }
-            // The replacement's registration ends the replaced stream, whose end revokes nothing.
-            assertEquals(emptyList(), replaced.await())
-            openCorruptCache()
-            assertEquals(LogSeverity.ERROR, replacement.await().severity)
+            val path = temporaryFile("not a database".repeat(100)) ?: return@runTest skip("this platform has no files")
+            try {
+                val replaced = async(start = CoroutineStart.UNDISPATCHED) { Logging.messages(LogSeverities.NONE).toList() }
+                val replacement =
+                    async(start = CoroutineStart.UNDISPATCHED) {
+                        Logging.messages(LogSeverities.NONE).first { it.event == LogEvent.DATABASE }
+                    }
+                // The replacement's registration ends the replaced stream, whose end revokes nothing.
+                assertEquals(emptyList(), replaced.await())
+                openCorruptCache(path)
+                assertEquals(LogSeverity.ERROR, replacement.await().severity)
+            } finally {
+                deleteFile(path)
+            }
         }
 
     @Test

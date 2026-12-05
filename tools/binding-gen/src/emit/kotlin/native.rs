@@ -244,7 +244,8 @@ impl Emitter<'_, '_> {
     /// The C value of scalar `value` of `ty`, as cinterop takes it.
     fn kn_c_value(&self, ty: &TypeRef, value: &str) -> Result<String, String> {
         Ok(match ty {
-            TypeRef::Prim(_) | TypeRef::NativeId(_) | TypeRef::WebObject => value.to_owned(),
+            TypeRef::Prim(_) | TypeRef::NativeId(_) => value.to_owned(),
+            TypeRef::WebObject => format!("webObjectId({value})"),
             TypeRef::NativePointer => format!("{value}.toCPointer<CPointed>()"),
             TypeRef::ErrorKind => format!("statusOf({value})"),
             TypeRef::Ref(id) => match &self.model.ty(id)?.kind {
@@ -262,7 +263,8 @@ impl Emitter<'_, '_> {
     /// lent unless `owned`.
     fn kn_kotlin_value(&self, ty: &TypeRef, raw: &str, owned: bool) -> Result<String, String> {
         Ok(match ty {
-            TypeRef::Prim(_) | TypeRef::NativeId(_) | TypeRef::WebObject => raw.to_owned(),
+            TypeRef::Prim(_) | TypeRef::NativeId(_) => raw.to_owned(),
+            TypeRef::WebObject => format!("webObjectOf({raw})"),
             TypeRef::NativePointer => format!("{raw}.toLong()"),
             TypeRef::ErrorKind => format!("(kindOf({raw}) ?: ErrorKind.FAILED)"),
             TypeRef::Ref(id) => {
@@ -566,9 +568,8 @@ impl Emitter<'_, '_> {
                 )
             }
             TypeRef::NativePointer => format!("segment.{member}.toLong().takeIf {{ it != 0L }}"),
-            TypeRef::NativeId(_) | TypeRef::WebObject => {
-                format!("segment.{member}.takeIf {{ it.toLong() != 0L }}")
-            }
+            TypeRef::NativeId(_) => format!("segment.{member}.takeIf {{ it.toLong() != 0L }}"),
+            TypeRef::WebObject => format!("segment.{member}.takeIf {{ it != 0u }}?.let {{ webObjectOf(it) }}"),
             TypeRef::Ref(id) if self.model.ty(id)?.kind.is_platform_newtype() => {
                 let TypeKind::Newtype { inner: raw } = &self.model.ty(id)?.kind else {
                     return Err(format!("`{id}` is no newtype"));

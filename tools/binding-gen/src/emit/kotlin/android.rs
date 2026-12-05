@@ -225,7 +225,8 @@ impl Emitter<'_, '_> {
                 }
             }
             TypeRef::NativePointer => format!("writeLong({value})"),
-            TypeRef::NativeId(IdWidth::U32) | TypeRef::WebObject => format!("writeUInt({value})"),
+            TypeRef::NativeId(IdWidth::U32) => format!("writeUInt({value})"),
+            TypeRef::WebObject => format!("writeUInt(webObjectId({value}))"),
             TypeRef::NativeId(IdWidth::U64) => format!("writeULong({value})"),
             TypeRef::ErrorKind => format!("writeInt(statusOf({value}))"),
             TypeRef::Wake => format!("writeWake({value})"),
@@ -263,7 +264,8 @@ impl Emitter<'_, '_> {
                 }
             }
             TypeRef::NativePointer => "readLong()".to_owned(),
-            TypeRef::NativeId(IdWidth::U32) | TypeRef::WebObject => "readUInt()".to_owned(),
+            TypeRef::NativeId(IdWidth::U32) => "readUInt()".to_owned(),
+            TypeRef::WebObject => "webObjectOf(readUInt())".to_owned(),
             TypeRef::NativeId(IdWidth::U64) => "readULong()".to_owned(),
             TypeRef::ErrorKind => "readErrorKind()".to_owned(),
             TypeRef::Wake | TypeRef::Completion(_) | TypeRef::Started(_) => {

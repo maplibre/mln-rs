@@ -17,8 +17,8 @@
 
 mod docs;
 mod dump;
-mod names;
-mod plan;
+pub(crate) mod names;
+pub(crate) mod plan;
 mod rust;
 mod ts;
 

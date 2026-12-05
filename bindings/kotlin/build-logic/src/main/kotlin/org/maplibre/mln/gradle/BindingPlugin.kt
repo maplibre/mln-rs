@@ -12,10 +12,16 @@ import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.kotlin.dsl.create
 import org.gradle.kotlin.dsl.getByType
 import org.gradle.kotlin.dsl.register
+import org.gradle.kotlin.dsl.the
 import org.gradle.kotlin.dsl.withType
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+import org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsEnvSpec
+import org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsPlugin
+import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsEnvSpec
+import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsPlugin
 
 /** Where a project of the binding finds its generated code. */
 public abstract class BindingExtension {
@@ -88,6 +94,14 @@ public class BindingPlugin : Plugin<Project> {
                     includeDirs(binding.includeDirs)
                 }
             }
+            // The browser's targets, which call the TypeScript binding's browser package, an ES
+            // module, whose loader and workers' scripts its bundler must leave as they are.
+            js {
+                browser()
+                useEsModules()
+            }
+            @OptIn(ExperimentalWasmDsl::class)
+            wasmJs { browser() }
             sourceSets.getByName("commonMain") {
                 kotlin.srcDir(binding.runtime.dir("commonMain/kotlin"))
                 kotlin.srcDir(binding.generated.dir("commonMain"))
@@ -107,14 +121,31 @@ public class BindingPlugin : Plugin<Project> {
                 kotlin.srcDir(binding.runtime.dir("nativeMain/kotlin"))
                 kotlin.srcDir(binding.generated.dir("nativeMain"))
             }
-            // Kotlin/Native's source sets: every one but the common and the JVM's.
-            sourceSets.matching { !it.name.startsWith("common") && !it.name.startsWith("jvm") }.configureEach {
-                // cinterop's API, and the native runtime's cleaners, weak references and GC.
-                languageSettings.optIn("kotlinx.cinterop.ExperimentalForeignApi")
-                languageSettings.optIn("kotlin.experimental.ExperimentalNativeApi")
-                languageSettings.optIn("kotlin.native.runtime.NativeRuntimeApi")
+            // The default hierarchy makes webMain, which Kotlin/JS and Kotlin/Wasm share.
+            sourceSets.matching { it.name == "webMain" }.configureEach {
+                kotlin.srcDir(binding.runtime.dir("webMain/kotlin"))
+                kotlin.srcDir(binding.generated.dir("webMain"))
+            }
+            sourceSets.getByName("jsMain") { kotlin.srcDir(binding.runtime.dir("jsMain/kotlin")) }
+            sourceSets.getByName("wasmJsMain") { kotlin.srcDir(binding.runtime.dir("wasmJsMain/kotlin")) }
+            val web = listOf("web", "js", "wasmJs")
+            sourceSets.configureEach {
+                if (web.any { name.startsWith(it) }) {
+                    // JavaScript's types, which Kotlin/JS and Kotlin/Wasm share.
+                    languageSettings.optIn("kotlin.js.ExperimentalWasmJsInterop")
+                } else if (!name.startsWith("common") && !name.startsWith("jvm")) {
+                    // Kotlin/Native's: cinterop's API, and the native runtime's cleaners, weak
+                    // references and GC.
+                    languageSettings.optIn("kotlinx.cinterop.ExperimentalForeignApi")
+                    languageSettings.optIn("kotlin.experimental.ExperimentalNativeApi")
+                    languageSettings.optIn("kotlin.native.runtime.NativeRuntimeApi")
+                }
             }
         }
+        // The browser's targets build and test on the Node.js that mise pins, whose npm installs
+        // their packages (gradle.properties' kotlin.js.yarn).
+        project.plugins.withType<NodeJsPlugin> { project.the<NodeJsEnvSpec>().download.set(false) }
+        project.plugins.withType<WasmNodeJsPlugin> { project.the<WasmNodeJsEnvSpec>().download.set(false) }
         project.tasks.withType<Test>().configureEach {
             testLogging {
                 exceptionFormat = TestExceptionFormat.FULL

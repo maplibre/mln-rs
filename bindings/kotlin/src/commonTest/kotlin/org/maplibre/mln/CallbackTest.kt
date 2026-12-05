@@ -4,14 +4,33 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestResult
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /** The library calls a runtime's callbacks on its own threads, and takes what they return. */
 class CallbackTest {
+    /** Runs [body] as a test where the library's threads call back, and skips it elsewhere. */
+    private fun withLibraryThreads(body: suspend TestScope.() -> Unit): TestResult =
+        runTest {
+            if (callbacksRunOnLibraryThreads) body() else skip("the library has no threads that call back here")
+        }
+
+    @Test
+    fun aCallbackThatTheLibraryWouldWaitForIsRefusedWhereNoThreadCanRunIt() =
+        runTest {
+            if (callbacksRunOnLibraryThreads) return@runTest skip("the library's threads call back here")
+            MapLibreRuntime().use { runtime ->
+                assertFailsWith<UnsupportedException> { runtime.setResourceTransform { _, url -> url } }
+                assertFailsWith<UnsupportedException> { runtime.setHttpHeaderTransform { _, _ -> emptyList() } }
+            }
+        }
+
     /** Loads [url] as a map's style, and returns whether it loaded. */
     private suspend fun MapLibreRuntime.loads(url: String): Boolean =
         coroutineScope {
@@ -33,7 +52,7 @@ class CallbackTest {
 
     @Test
     fun aResourceTransformRewritesARequestOnALibraryThread() =
-        runTest {
+        withLibraryThreads {
             val test = currentThread()
             val threads = Recorder<Any?>()
             StyleServer().use { server ->
@@ -52,7 +71,7 @@ class CallbackTest {
 
     @Test
     fun aHeaderTransformAddsHeadersToARequest() =
-        runTest {
+        withLibraryThreads {
             StyleServer().use { server ->
                 MapLibreRuntime().use { runtime ->
                     runtime.setHttpHeaderTransform { _, _ -> listOf(HttpHeader("X-Test", "added")) }
@@ -64,7 +83,7 @@ class CallbackTest {
 
     @Test
     fun aCallbackThatThrowsLeavesTheRequestAsItWas() =
-        runTest {
+        withLibraryThreads {
             StyleServer().use { server ->
                 MapLibreRuntime().use { runtime ->
                     runtime.setResourceTransform { _, _ -> throw IllegalStateException("a transform's own failure") }

@@ -1,7 +1,9 @@
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTargetWithHostTests
 import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
+import org.jetbrains.kotlin.gradle.targets.js.testing.KotlinJsTest
 import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeHostTest
 import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest
 import org.jetbrains.kotlin.konan.target.Family
@@ -134,6 +136,32 @@ kotlin {
             environment("MLN_KOTLIN_EXIT_PROBE", probe.outputFile.absolutePath)
         }
     }
+}
+
+// The browser's tests run in headless Chromium, against the TypeScript binding's browser package,
+// which `mise run typescript:web-build` builds, loaded with the backend that
+// -Pmaplibre.mln.web.backend names: webgpu, the default, or webgl2 (karma.config.d/maplibre.js).
+// -Pmaplibre.mln.chromium names the Chromium, as `mise run kotlin:js-test` and `kotlin:wasm-test`
+// name examples/web's.
+val webPackage: Provider<String> =
+    providers
+        .gradleProperty("maplibre.mln.web.package")
+        .orElse(repositoryDir.dir("bindings/typescript/build/web").asFile.path)
+val webBackend: Provider<String> = providers.gradleProperty("maplibre.mln.web.backend").orElse("webgpu")
+val chromium: Provider<String> = providers.gradleProperty("maplibre.mln.chromium")
+
+kotlin {
+    js { browser { testTask { useKarma { useChromeHeadless() } } } }
+    @OptIn(ExperimentalWasmDsl::class)
+    wasmJs { browser { testTask { useKarma { useChromeHeadless() } } } }
+}
+
+tasks.withType<KotlinJsTest>().configureEach {
+    inputs.dir(webPackage).withPropertyName("webPackage").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.property("webBackend", webBackend)
+    environment("MLN_KOTLIN_WEB_PACKAGE", webPackage.get())
+    environment("MLN_KOTLIN_WEB_BACKEND", webBackend.get())
+    chromium.orNull?.let { environment("CHROME_BIN", it) }
 }
 
 // The simulator that `mise run kotlin:ios-test` runs the tests on, which devices-cli starts for

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#MISE description="Run the Kotlin binding's tests (bindings/kotlin/src/commonTest) as Kotlin/JS in headless Chromium, over the TypeScript binding's browser package, with WebGPU and with WebGL2"
+#MISE tools={"core:java"="temurin-25.0.5.1+2.0.LTS"}
+#MISE depends=["typescript:web-build"]
+#USAGE flag "--backend <backend>" default="all" help="The package's backend: webgpu, webgl2, or all"
+#USAGE arg "[args]..." var=#true help="Arguments to the Gradle test task, such as `--tests '*StreamTest*'`"
+# Karma runs the suite in a page of the Chromium that examples/web's
+# playwright-core pins (`pnpm -C examples/web exec playwright-core install
+# --no-shell chromium`), with the browser package that typescript:web-build
+# builds served beside it, once per backend (bindings/kotlin/README.md).
+set -euo pipefail
+eval "set -- ${usage_args:-}"
+source tools/kotlin-web-test.sh
+kotlin_web_test jsBrowserTest "$usage_backend" "$@"

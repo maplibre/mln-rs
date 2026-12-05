@@ -134,7 +134,7 @@ public data class NativeWindow(
     val window: Long,
     val display: Long? = null,
     val texture: UInt? = null,
-    val canvas: UInt? = null,
+    val canvas: WebObject? = null,
 )
 
 /**

@@ -10,17 +10,18 @@ import kotlin.test.assertIs
 /** A render session attaches to a map, renders its frames, and reads them back. */
 class RenderSessionTest {
     @Test
-    fun aStaticMapRendersOffscreenAndReadsBack() =
+    fun aStaticMapRendersAStillImageAndReadsItBack() =
         runTest {
             MapLibreRuntime().use { runtime ->
                 runtime.map(MapMode.STATIC).use { map ->
                     map.setStyleJson(WEST_BLUE)
+                    val target = stillTarget()
                     val image =
-                        map.attachOffscreen().use { session ->
+                        map.attachTo(target).use { session ->
                             // The image waits for the GeoJSON source's tiles, which the library's
                             // threads make.
                             map.requestStillImage()
-                            session.readTexture()
+                            session.readBack(target)
                         }
                     assertEquals(64u to 32u, image.width to image.height)
                     assertEquals(listOf(0, 0, 255, 255), image.pixel(16, 16))
@@ -36,7 +37,8 @@ class RenderSessionTest {
                 runtime.map(MapMode.CONTINUOUS).use { map ->
                     map.setStyleJson(RED)
                     val frames = Wake()
-                    val session = map.attachOffscreen(frames = frames)
+                    val target = stillTarget()
+                    val session = map.attachTo(target, frames)
                     session.demandFrame(FrameDemand(FrameDemandFlags.FORCE, 7u))
                     var results = session.drainFrameResults()
                     while (results.isEmpty()) {
@@ -44,18 +46,18 @@ class RenderSessionTest {
                         results = session.drainFrameResults()
                     }
                     assertEquals(listOf(7uL to RenderResult.RENDERED), results.map { it.token to it.disposition })
-                    assertEquals(listOf(255, 0, 0, 255), session.readTexture().pixel(0, 0))
+                    assertEquals(listOf(255, 0, 0, 255), session.readBack(target).pixel(0, 0))
                     session.release()
                 }
             }
         }
 
     @Test
-    fun anOffscreenSessionHasNoFramesToAcquire() =
+    fun aStillImagesSessionHasNoFramesToAcquire() =
         runTest {
             MapLibreRuntime().use { runtime ->
                 runtime.map(MapMode.CONTINUOUS, 16u, 16u).use { map ->
-                    map.attachOffscreen(16u, 16u).use { session ->
+                    map.attachTo(stillTarget(16u, 16u)).use { session ->
                         assertFailsWith<UnsupportedException> { session.acquireFrame() }
                     }
                 }
@@ -86,7 +88,7 @@ class RenderSessionTest {
                                 keepDepth = false,
                             )
                         } catch (error: UnsupportedException) {
-                            println("Skipped: no device here exports an IOSurface or opaque memory.")
+                            skip("no device here exports an IOSurface or opaque memory")
                             return@use
                         }
                     session.use {

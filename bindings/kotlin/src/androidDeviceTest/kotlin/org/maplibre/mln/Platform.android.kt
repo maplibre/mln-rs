@@ -62,13 +62,15 @@ actual class StyleServer actual constructor() : AutoCloseable {
     }
 }
 
+actual val callbacksRunOnLibraryThreads: Boolean = true
+
 actual fun currentThread(): Any? = Thread.currentThread()
 
 actual fun collectGarbage() {
     System.gc()
 }
 
-actual fun temporaryFile(text: String): String =
+actual fun temporaryFile(text: String): String? =
     File
         .createTempFile("mln-kotlin", ".tmp")
         .also { it.writeText(text) }
@@ -83,3 +85,14 @@ actual fun runExitProbe(
     name: String,
     cache: String,
 ): Pair<Int, String>? = null
+
+actual fun canvas(
+    width: UInt,
+    height: UInt,
+): WebObject? = null
+
+actual fun readCanvas(
+    canvas: WebObject,
+    width: UInt,
+    height: UInt,
+): PremultipliedRgba8Image = throw UnsupportedOperationException("Only a browser has canvases.")

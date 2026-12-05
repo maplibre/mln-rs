@@ -50,19 +50,53 @@ suspend fun MapLibreRuntime.map(
     height: UInt = 32u,
 ): MapLibreMap = createMap(initialExtent = LogicalExtent(width, height, 1.0), mapMode = mode)
 
-/** Attaches an offscreen session of [map]'s, which the library's core worker drives. */
-suspend fun MapLibreMap.attachOffscreen(
+/**
+ * A target of [width] by [height] logical pixels that a session renders a still image into, which
+ * [readBack] reads: a canvas where the platform has one, as a browser has, or else offscreen.
+ */
+fun stillTarget(
     width: UInt = 64u,
     height: UInt = 32u,
+): RenderTarget =
+    canvas(width, height)?.let { RenderTarget.WebCanvas(WebCanvasTarget(LogicalSize(width, height), it)) }
+        ?: offscreen(width, height)
+
+/** Attaches a session of [map]'s that renders into [target], which the library's core worker drives. */
+suspend fun MapLibreMap.attachTo(
+    target: RenderTarget,
     frames: Wake? = null,
 ): RenderSession =
     attach(
-        target = offscreen(width, height),
+        target = target,
         driver = RenderDriverKind.CORE_WORKER,
         producerSyncKinds = GpuSyncKinds.NONE,
         frameWake = frames,
         keepDepth = false,
     )
+
+/** Attaches an offscreen session of [map]'s, which the library's core worker drives. */
+suspend fun MapLibreMap.attachOffscreen(
+    width: UInt = 64u,
+    height: UInt = 32u,
+    frames: Wake? = null,
+): RenderSession = attachTo(offscreen(width, height), frames)
+
+/** The image that the session rendered into [target], read back. */
+suspend fun RenderSession.readBack(target: RenderTarget): PremultipliedRgba8Image =
+    when (target) {
+        is RenderTarget.WebCanvas -> {
+            readCanvas(target.value.canvas, target.value.logicalSize.width, target.value.logicalSize.height)
+        }
+
+        else -> {
+            readTexture()
+        }
+    }
+
+/** Notes that a test skips what it checks, which this platform can't run, for [reason]. */
+fun skip(reason: String) {
+    println("Skipped: $reason.")
+}
 
 /** The RGBA bytes of [image]'s pixel at ([x], [y]). */
 fun PremultipliedRgba8Image.pixel(

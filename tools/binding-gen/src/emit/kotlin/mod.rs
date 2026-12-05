@@ -11,9 +11,11 @@
 //! the build generates, and Kotlin/Native's (`nativeMain`) through
 //! cinterop's bindings of the same headers, so that neither lays out a C
 //! struct itself; the model's C projection (`super::c_abi`) only names what
-//! they read and write. The handwritten runtime (bindings/kotlin/src) holds
-//! the protocol: handles, completions as suspensions, streams as flows,
-//! wakes, and on each backend a call's memory and the C callbacks.
+//! they read and write. The browser's (`webMain`), which Kotlin/JS
+//! and Kotlin/Wasm share, calls the TypeScript binding's native module. The
+//! handwritten runtime (bindings/kotlin/src) holds the protocol: handles,
+//! completions as suspensions, streams as flows, wakes, and on each backend a
+//! call's memory and the C callbacks.
 //!
 //! | Model | Kotlin |
 //! |---|---|
@@ -26,6 +28,7 @@
 //! | object | `class`: `AutoCloseable`, with `suspend fun release()` and the dispose as `close()` with two phases |
 //! | error kind | `ErrorKind`, and an exception of each kind, each its category's Kotlin exception too |
 //! | text, JSON, bytes | `String`, `JsonElement`, `ByteArray` |
+//! | web object | `WebObject`: in a browser, the JavaScript object |
 //! | list | `List<T>` |
 //! | optional | `T?`, which defaults to `null` |
 //! | completion | `suspend fun` |
@@ -46,6 +49,7 @@ mod jni;
 mod jvm;
 mod names;
 mod native;
+mod web;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -161,6 +165,7 @@ fn render(api: &Api, runtime: &[(String, String)]) -> Result<(Vec<Output>, Strin
     outputs.extend(emitter.jvm_files()?);
     outputs.extend(emitter.native_files()?);
     outputs.extend(emitter.android_files()?);
+    outputs.extend(emitter.web_files()?);
     outputs.push(Output { path: PathBuf::from(HEADER_FILE), contents: emitter.header() });
     outputs.push(Output { path: PathBuf::from(DEF_FILE), contents: emitter.definition() });
     let mut dump = String::from(DUMP_HEADER);
@@ -491,7 +496,8 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 }
             }
             TypeRef::NativePointer => "Long".to_owned(),
-            TypeRef::NativeId(IdWidth::U32) | TypeRef::WebObject => "UInt".to_owned(),
+            TypeRef::NativeId(IdWidth::U32) => "UInt".to_owned(),
+            TypeRef::WebObject => "WebObject".to_owned(),
             TypeRef::NativeId(IdWidth::U64) => "ULong".to_owned(),
             TypeRef::ErrorKind => "ErrorKind".to_owned(),
             TypeRef::Wake => "Wake?".to_owned(),

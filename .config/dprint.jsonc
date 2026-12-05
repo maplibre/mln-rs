@@ -61,6 +61,7 @@
     "../crates/core/engine/src/text/bidi_mirroring.rs",
     "../examples/web/pnpm-lock.yaml",
     "../bindings/dotnet/**/packages.lock.json",
+    "../bindings/kotlin/kotlin-js-store/**",
     // Copies of other projects' files, kept as they are there.
     "**/testdata/**",
     "../patches/**",

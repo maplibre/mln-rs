@@ -8,6 +8,10 @@
 public class Wake
     public val signals: Flow<Unit>
 
+// WebObject.kt
+
+public expect interface WebObject
+
 // Errors.kt
 
 public enum class ErrorKind
@@ -165,7 +169,7 @@ public sealed interface Surface
     public data object Detached : Surface
     public data class Anchored(val value: LatLng) : Surface
 public data class MapStatus(val surface: Surface, val leader: MapLibreMap? = null)
-public data class NativeWindow(val window: Long, val display: Long? = null, val texture: UInt? = null, val canvas: UInt? = null)
+public data class NativeWindow(val window: Long, val display: Long? = null, val texture: UInt? = null, val canvas: WebObject? = null)
 public value class ImageId(/** The value that the type names. */ public val value: ULong)
 public data class FrameImages(val color: ImageId, val depth: ImageId? = null)
 public class Frame internal constructor(internal val handle: ObjectHandle)

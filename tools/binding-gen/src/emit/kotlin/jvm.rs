@@ -197,7 +197,8 @@ impl Emitter<'_, '_> {
                 _ => value.to_owned(),
             },
             TypeRef::NativePointer => format!("MemorySegment.ofAddress({value})"),
-            TypeRef::NativeId(IdWidth::U32) | TypeRef::WebObject => format!("{value}.toInt()"),
+            TypeRef::NativeId(IdWidth::U32) => format!("{value}.toInt()"),
+            TypeRef::WebObject => format!("webObjectId({value}).toInt()"),
             TypeRef::NativeId(IdWidth::U64) => format!("{value}.toLong()"),
             TypeRef::ErrorKind => format!("statusOf({value})"),
             TypeRef::Ref(id) => match &self.model.ty(id)?.kind {
@@ -225,7 +226,8 @@ impl Emitter<'_, '_> {
                 _ => raw.to_owned(),
             },
             TypeRef::NativePointer => format!("{raw}.address()"),
-            TypeRef::NativeId(IdWidth::U32) | TypeRef::WebObject => format!("{raw}.toUInt()"),
+            TypeRef::NativeId(IdWidth::U32) => format!("{raw}.toUInt()"),
+            TypeRef::WebObject => format!("webObjectOf({raw}.toUInt())"),
             TypeRef::NativeId(IdWidth::U64) => format!("{raw}.toULong()"),
             TypeRef::ErrorKind => format!("(kindOf({raw}) ?: ErrorKind.FAILED)"),
             TypeRef::Ref(id) => {

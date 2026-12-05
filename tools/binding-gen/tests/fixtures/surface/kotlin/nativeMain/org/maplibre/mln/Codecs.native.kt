@@ -383,7 +383,7 @@ internal fun Call.encodeNativeWindow(
         segment.texture = value
     }
     value.canvas?.let { value ->
-        segment.canvas = value
+        segment.canvas = webObjectId(value)
     }
 }
 
@@ -394,7 +394,7 @@ internal fun decodeNativeWindow(segment: mln_native_window): NativeWindow {
         window = segment.window.toLong(),
         display = segment.display.toLong().takeIf { it != 0L },
         texture = segment.texture.takeIf { it.toLong() != 0L },
-        canvas = segment.canvas.takeIf { it.toLong() != 0L },
+        canvas = segment.canvas.takeIf { it != 0u }?.let { webObjectOf(it) },
     )
 }
 

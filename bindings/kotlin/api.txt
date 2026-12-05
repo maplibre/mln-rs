@@ -8,6 +8,10 @@
 public class Wake
     public val signals: Flow<Unit>
 
+// WebObject.kt
+
+public expect interface WebObject
+
 // Errors.kt
 
 public enum class ErrorKind
@@ -170,7 +174,7 @@ public class GpuDevice internal constructor(internal val handle: ObjectHandle) :
         public fun wrapOpenGL(descriptor: OpenGLContextDescriptor): GpuDevice
         public fun wrapWebGpu(descriptor: WebGpuDeviceDescriptor): GpuDevice
 public data class VulkanDeviceDescriptor(val instance: Long, val physicalDevice: Long, val device: Long, val graphicsQueue: Long, val graphicsQueueFamilyIndex: UInt, val getInstanceProcAddr: Long? = null, val getDeviceProcAddr: Long? = null)
-public data class WebGpuDeviceDescriptor(val device: UInt)
+public data class WebGpuDeviceDescriptor(val device: WebObject)
 public data class MetalDeviceDescriptor(val device: Long, val commandQueue: Long? = null)
 public data class D3d12DeviceDescriptor(val device: Long, val commandQueue: Long)
 public data class GpuDeviceCapabilities(val backend: RenderBackend, val targetKinds: RenderTargetKinds, val exportKinds: GpuExportKinds, val syncKinds: GpuSyncKinds, val depthStencilFormats: DepthStencilFormats, val depthExportKinds: GpuExportKinds)
@@ -613,7 +617,7 @@ public fun interface QueueLockCallback
     public fun setLocked(locked: Boolean): Unit
 public data class WglContextDescriptor(val deviceContext: Long, val shareContext: Long, val getProcAddress: Long? = null)
 public data class EglContextDescriptor(val display: Long, val config: Long, val shareContext: Long, val getProcAddress: Long? = null)
-public data class WebGLContextDescriptor(val context: UInt)
+public data class WebGLContextDescriptor(val context: WebObject)
 public sealed interface OpenGLContextDescriptor
     public data class Wgl(val value: WglContextDescriptor) : OpenGLContextDescriptor
     public data class Egl(val value: EglContextDescriptor) : OpenGLContextDescriptor
@@ -667,7 +671,7 @@ public data class XlibWindowTarget(val logicalSize: LogicalSize, val display: Lo
 public data class WaylandSurfaceTarget(val logicalSize: LogicalSize, val display: Long, val surface: Long)
 public data class AndroidWindowTarget(val logicalSize: LogicalSize, val window: Long)
 public data class OhosWindowTarget(val logicalSize: LogicalSize, val window: Long)
-public data class WebCanvasTarget(val logicalSize: LogicalSize, val canvas: UInt, val format: String? = null)
+public data class WebCanvasTarget(val logicalSize: LogicalSize, val canvas: WebObject, val format: String? = null)
 public data class VulkanSurfaceTarget(val logicalSize: LogicalSize, val surface: VulkanNonDispatchableHandle)
 public data class OpenGLSurfaceTarget(val logicalSize: LogicalSize, val surface: Long)
 public data class MetalBorrowedTexture(val texture: Long)
@@ -680,9 +684,9 @@ public enum class VulkanImageOwner(internal val value: UInt)
 public data class VulkanBorrowedTexturesTarget(val logicalSize: LogicalSize, val physicalWidth: UInt, val physicalHeight: UInt, val textures: List<VulkanBorrowedTexture>, val format: UInt, val finalLayout: UInt, val owner: VulkanImageOwner, val depthTextures: List<VulkanBorrowedTexture>, val depthFormat: UInt, val depthFinalLayout: UInt)
 public data class OpenGLBorrowedTexture(val texture: UInt)
 public data class OpenGLBorrowedTexturesTarget(val logicalSize: LogicalSize, val physicalWidth: UInt, val physicalHeight: UInt, val textures: List<OpenGLBorrowedTexture>, val target: UInt, val depthTextures: List<OpenGLBorrowedTexture>)
-public data class WebGLBorrowedTexture(val texture: UInt)
+public data class WebGLBorrowedTexture(val texture: WebObject)
 public data class WebGLBorrowedTexturesTarget(val logicalSize: LogicalSize, val physicalWidth: UInt, val physicalHeight: UInt, val textures: List<WebGLBorrowedTexture>, val depthTextures: List<WebGLBorrowedTexture>)
-public data class WebGpuBorrowedTexture(val texture: UInt)
+public data class WebGpuBorrowedTexture(val texture: WebObject)
 public data class WebGpuBorrowedTexturesTarget(val logicalSize: LogicalSize, val physicalWidth: UInt, val physicalHeight: UInt, val textures: List<WebGpuBorrowedTexture>, val format: String, val depthTextures: List<WebGpuBorrowedTexture>, val depthFormat: String? = null)
 public data class D3d12BorrowedTexture(val resource: Long)
 public data class D3d12BorrowedTexturesTarget(val logicalSize: LogicalSize, val physicalWidth: UInt, val physicalHeight: UInt, val textures: List<D3d12BorrowedTexture>, val state: UInt, val depthTextures: List<D3d12BorrowedTexture>, val depthState: UInt)
@@ -995,9 +999,9 @@ public class StyleExpression internal constructor(internal val handle: ObjectHan
 
 public data class MetalTextureFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val texture: Long, val device: Long, val pixelFormat: ULong, val depthTexture: Long? = null, val depthPixelFormat: ULong)
 public data class VulkanTextureFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val image: VulkanNonDispatchableHandle, val imageView: VulkanNonDispatchableHandle, val device: Long, val format: UInt, val layout: UInt, val depthImage: VulkanNonDispatchableHandle? = null, val depthImageView: VulkanNonDispatchableHandle? = null, val depthFormat: UInt, val depthLayout: UInt)
-public data class WebGpuTextureFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val texture: UInt, val device: UInt, val format: String, val depthTexture: UInt? = null, val depthFormat: String? = null)
+public data class WebGpuTextureFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val texture: WebObject, val device: WebObject, val format: String, val depthTexture: WebObject? = null, val depthFormat: String? = null)
 public data class OpenGLTextureFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val texture: UInt, val target: UInt, val depthTexture: UInt? = null, val depthInternalFormat: UInt)
-public data class WebGLTextureFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val texture: UInt, val target: UInt, val depthTexture: UInt? = null)
+public data class WebGLTextureFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val texture: WebObject, val target: UInt, val depthTexture: WebObject? = null)
 public data class IOSurfaceFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val surface: Long)
 public data class DmaBufPlane(val fd: Int, val offset: UInt, val stride: UInt)
 public data class DmaBufFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val fourcc: UInt, val modifier: ULong, val planes: List<DmaBufPlane>)

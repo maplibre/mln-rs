@@ -162,13 +162,15 @@ private fun loopback(
         }
     }
 
+actual val callbacksRunOnLibraryThreads: Boolean = true
+
 actual fun currentThread(): Any? = pthread_self()
 
 actual fun collectGarbage() {
     GC.collect()
 }
 
-actual fun temporaryFile(text: String): String =
+actual fun temporaryFile(text: String): String? =
     memScoped {
         val directory = getenv("TMPDIR")?.toKString()?.trimEnd('/') ?: "/tmp"
         val template = "$directory/mln-kotlin-XXXXXX".encodeToByteArray() + 0
@@ -203,3 +205,14 @@ fun readFile(path: String): String {
     }
     return text.toString()
 }
+
+actual fun canvas(
+    width: UInt,
+    height: UInt,
+): WebObject? = null
+
+actual fun readCanvas(
+    canvas: WebObject,
+    width: UInt,
+    height: UInt,
+): PremultipliedRgba8Image = throw UnsupportedOperationException("Only a browser has canvases.")

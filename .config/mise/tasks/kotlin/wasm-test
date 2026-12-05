@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Run the Kotlin binding's tests (bindings/kotlin/src/commonTest) as Kotlin/Wasm in headless Chromium, over the TypeScript binding's browser package, with WebGPU and with WebGL2"
+#MISE tools={"core:java"="temurin-25.0.5.1+2.0.LTS"}
+#MISE depends=["typescript:web-build"]
+#USAGE flag "--backend <backend>" default="all" help="The package's backend: webgpu, webgl2, or all"
+#USAGE arg "[args]..." var=#true help="Arguments to the Gradle test task, such as `--tests '*StreamTest*'`"
+# As kotlin:js-test, for Kotlin/Wasm.
+set -euo pipefail
+eval "set -- ${usage_args:-}"
+source tools/kotlin-web-test.sh
+kotlin_web_test wasmJsBrowserTest "$usage_backend" "$@"

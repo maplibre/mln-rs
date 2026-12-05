@@ -1,16 +1,13 @@
 package org.maplibre.mln
 
 /**
- * An object's C handle. A handle that the binding owns holds a finalizer token of the library's,
- * so that an object that its owner never closes is disposed once the garbage collector finds it.
- * A lent handle, which the library or another object owns, holds none.
+ * An object's handle: its C handle, or in a browser its JavaScript object. A handle that the
+ * binding owns disposes of its object once the garbage collector finds it, if its owner never
+ * closes it. A lent handle, which the library or another object owns, doesn't.
  *
  * The binding doesn't check a handle before a call: the library rejects one that it has released.
  */
 internal expect class ObjectHandle {
-    /** The C handle, which outlives the binding's ownership of it. */
-    val raw: Long
-
     /** Remembers [target] as the object of an owned handle, which a lent handle finds again. */
     fun bind(target: Any)
 

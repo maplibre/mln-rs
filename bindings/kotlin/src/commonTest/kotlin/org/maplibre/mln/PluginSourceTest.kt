@@ -55,10 +55,11 @@ class PluginSourceTest {
                 MapLibreRuntime(registry = registry).use { runtime ->
                     runtime.map(MapMode.STATIC).use { map ->
                         map.setStyleJson(style)
+                        val target = stillTarget()
                         val image =
-                            map.attachOffscreen().use { session ->
+                            map.attachTo(target).use { session ->
                                 map.requestStillImage()
-                                session.readTexture()
+                                session.readBack(target)
                             }
                         assertEquals(listOf(0, 0, 255, 255), image.pixel(32, 16))
                     }

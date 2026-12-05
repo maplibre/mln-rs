@@ -148,7 +148,7 @@ internal fun Encoder.writeNativeWindow(value: NativeWindow) {
     writeLong(value.window)
     writeOptional(value.display) { item -> writeLong(item) }
     writeOptional(value.texture) { item -> writeUInt(item) }
-    writeOptional(value.canvas) { item -> writeUInt(item) }
+    writeOptional(value.canvas) { item -> writeUInt(webObjectId(item)) }
 }
 
 internal fun Decoder.readNativeWindow(): NativeWindow =
@@ -156,7 +156,7 @@ internal fun Decoder.readNativeWindow(): NativeWindow =
         window = readLong(),
         display = readOptional { readLong() },
         texture = readOptional { readUInt() },
-        canvas = readOptional { readUInt() },
+        canvas = readOptional { webObjectOf(readUInt()) },
     )
 
 internal fun Encoder.writeFrameImages(value: FrameImages) {
