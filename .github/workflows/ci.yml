@@ -973,6 +973,37 @@ jobs:
       - name: Compile the fixture binding
         run: mise run kotlin:fixture
 
+  # The Compose example (`mise -E target-android run compose:build`,
+  # examples/compose/README.md): ktlint, its desktop app's jar and its Android
+  # app's debug APK for x86_64, over the Kotlin binding that it builds from
+  # this checkout, whose JNI library Gradle builds with Cargo and the NDK.
+  compose:
+    name: compose
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'compose') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 45
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          mise-env: target-android
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      # Kotlin/Native's compiler, which Gradle downloads for the binding's
+      # Kotlin/Native targets as it configures the binding's build.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.konan
+          key:
+            konan-${{ hashFiles('bindings/kotlin/gradle/libs.versions.toml') }}
+
+      - name: Build the Compose example
+        run: mise run compose:build -Pmaplibre.mln.abis=x86_64
+
   # The GObject binding (`mise run gobject:test`, bindings/gobject/README.md):
   # its library, generated from the binding model, introspected into a typelib
   # with g-ir-scanner's warnings as errors, its header compiled with every
@@ -1367,6 +1398,7 @@ jobs:
         kotlin-android,
         kotlin-web,
         react-native,
+        compose,
         gobject,
         web,
         web-preview,

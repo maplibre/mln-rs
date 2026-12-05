@@ -256,6 +256,7 @@
   { "job": "kotlin-android", "unit": "kotlin-android" },
   { "job": "kotlin-web", "unit": "kotlin-web" },
   { "job": "react-native", "unit": "react-native" },
+  { "job": "compose", "unit": "compose" },
   { "job": "gobject", "unit": "gobject" },
   { "job": "web", "unit": "web" },
   { "job": "bench", "unit": "bench" }

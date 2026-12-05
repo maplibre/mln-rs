@@ -562,6 +562,27 @@ ci:
               - .config/mise/tasks/kotlin/**
               - .config/mise/tasks/typescript/**
           then: apply
+    compose:
+      covers: >-
+        Lints the Compose Multiplatform example (examples/compose) with ktlint
+        and builds its desktop app's jar and its Android app's debug APK for
+        x86_64 on Linux x64 (`mise -E target-android run compose:build`), over
+        the Kotlin binding that it builds from this checkout. Catches breakage
+        in the example, its Gradle build, and the Kotlin binding's API or
+        packaging that the example uses, such as its Android target and
+        `NativeWindow`.
+      rules:
+        - if:
+            files:
+              - examples/compose/**
+              - examples/styles.json
+              - bindings/kotlin/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/**
+              - .config/mise/tasks/compose/**
+              - .config/mise/config.target-android.toml
+          then: apply
     gobject:
       covers: >-
         Builds the GObject binding (bindings/gobject) from the binding model on
