@@ -1216,7 +1216,7 @@ pub const RenderSessionState = enum(u32) {
 };
 pub const FrameDemandFlags = packed struct(u32) {
     force: bool = false, // bit 0
-    wait_for_update: bool = false, // bit 2
+    wait_for_update: bool = false, // bit 1
 };
 pub const FrameDemand = struct {
     flags: FrameDemandFlags,

@@ -252,15 +252,17 @@ impl<'a> Header<'a> {
         Self { model, module, body: String::new(), rust: Vec::new(), used: BTreeSet::new(), left_out: Vec::new() }
     }
 
-    /// `#define NAME value`, with the suffix of the value's C type.
+    /// `#define NAME value`, with the suffix of the value's C type. A 64-bit
+    /// value is hexadecimal in `UINT64_C`, which reads more plainly than its
+    /// decimal digits and names its type on every platform.
     fn constant(&mut self, constant: &Constant) {
-        let suffix = match constant.ty {
-            Prim::U64 => "ull",
-            Prim::U8 | Prim::U16 | Prim::U32 | Prim::Usize => "u",
-            _ => "",
+        let value = match constant.ty {
+            Prim::U64 => format!("UINT64_C(0x{:X})", constant.value),
+            Prim::U8 | Prim::U16 | Prim::U32 | Prim::Usize => format!("{}u", constant.value),
+            _ => constant.value.to_string(),
         };
         self.doc(&constant.doc, "");
-        let _ = writeln!(self.body, "#define {} {}{suffix}\n", constant.c, constant.value);
+        let _ = writeln!(self.body, "#define {} {value}\n", constant.c);
         self.rust.push(RustItem::Const {
             name: constant.c.clone(),
             ty: c_abi::scalar(constant.ty),
@@ -442,8 +444,11 @@ impl<'a> Header<'a> {
                 params.extend(out.clone());
                 let mut doc = def.doc.clone();
                 // What the trait's method says of its parameters and result.
-                let mut paragraphs: Vec<String> =
-                    [&method_doc.summary, &method_doc.body].into_iter().filter(|text| !text.is_empty()).cloned().collect();
+                let mut paragraphs: Vec<String> = [&method_doc.summary, &method_doc.body]
+                    .into_iter()
+                    .filter(|text| !text.is_empty())
+                    .cloned()
+                    .collect();
                 if *synchronous {
                     paragraphs.push(match (&out, returns) {
                         (Some(out), Some(returns)) => format!(

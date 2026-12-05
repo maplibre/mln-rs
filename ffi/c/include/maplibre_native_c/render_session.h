@@ -29,7 +29,7 @@ extern "C" {
  * image of its map, which says how that demand runs. Your own demands can't use
  * it.
  */
-#define MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE 18446744073709551615ull
+#define MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE UINT64_C(0xFFFFFFFFFFFFFFFF)
 
 /** What an abandon of a render session did with its graphics objects. */
 typedef enum mln_render_abandon_disposition : uint32_t {
@@ -69,7 +69,7 @@ typedef enum mln_frame_demand_flag : uint32_t {
    * When the map has nothing new to draw, waits for its next update instead of
    * finishing as having no update.
    */
-  MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE = 1U << 2,
+  MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE = 1U << 1,
 } mln_frame_demand_flag;
 
 /**

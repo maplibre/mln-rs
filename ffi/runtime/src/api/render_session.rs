@@ -227,7 +227,7 @@ impl From<mln_runtime::RenderSessionState> for RenderSessionState {
         FORCE = 0,
         /// When the map has nothing new to draw, waits for its next update
         /// instead of finishing as having no update.
-        WAIT_FOR_UPDATE = 2,
+        WAIT_FOR_UPDATE = 1,
     ),
     c_bit_prefix = "frame_demand",
 )]

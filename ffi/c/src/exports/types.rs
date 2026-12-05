@@ -1428,9 +1428,9 @@ pub const MLN_RENDER_SESSION_STATE_FAILED: mln_render_session_state = 5;
 pub const MLN_RENDER_SESSION_STATE_ABANDONED: mln_render_session_state = 6;
 pub type mln_frame_demand_flag = u32;
 pub const MLN_FRAME_DEMAND_FLAG_FORCE: mln_frame_demand_flag = 1;
-pub const MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE: mln_frame_demand_flag = 4;
+pub const MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE: mln_frame_demand_flag = 2;
 pub type mln_frame_demand_flags = u32;
-pub const KNOWN_FRAME_DEMAND_FLAGS: mln_frame_demand_flags = 5;
+pub const KNOWN_FRAME_DEMAND_FLAGS: mln_frame_demand_flags = 3;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_frame_demand {

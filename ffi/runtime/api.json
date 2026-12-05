@@ -7018,7 +7018,7 @@
         },
         {
           "name": "wait_for_update",
-          "bit": 2,
+          "bit": 1,
           "doc": {
             "summary": "When the map has nothing new to draw, waits for its next update instead of finishing as having no update."
           }

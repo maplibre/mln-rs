@@ -4742,7 +4742,7 @@ class FrameDemandFlags(enum.IntFlag):
     """Draws a frame even when nothing changed since the last one. It can't be
     combined with :attr:`~mln.render_session.FrameDemandFlags.WAIT_FOR_UPDATE`.
     """
-    WAIT_FOR_UPDATE = 4
+    WAIT_FOR_UPDATE = 2
     """When the map has nothing new to draw, waits for its next update instead of
     finishing as having no update.
     """
