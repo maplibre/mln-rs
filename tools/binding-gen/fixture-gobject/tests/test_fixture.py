@@ -1,11 +1,14 @@
 """The fixture's adapter through its typelib, as an introspection host calls
 it: construction, an `_async` call awaited on GLib's main loop, a GError of
-`MAPLIBRE_ERROR`, and a stream's ordered `item` signals on the main context.
+`MAPLIBRE_ERROR`, a stream's ordered `item` signals on the main context, and a
+`MapLibreSignal`'s coalesced wakes.
 
 `mise run gobject:fixture` builds the typelib and runs these with
 GI_TYPELIB_PATH naming it."""
 
 import asyncio
+import gc
+import threading
 from collections.abc import Coroutine
 from typing import Any
 
@@ -138,3 +141,84 @@ def test_a_full_stream_that_cant_drop_items_closes_with_an_overflow() -> None:
     while GLib.MainContext.default().iteration(False):
         pass
     assert items == list(range(64))
+
+
+def drain(context: GLib.MainContext) -> None:
+    """Dispatches what `context` has ready, without waiting."""
+    while context.iteration(False):
+        pass
+
+
+def watched(signal: MapLibre.Signal | None) -> MapLibre.Runtime:
+    """A runtime that wakes `signal` each time its cache is restored."""
+    runtime = new_runtime()
+    options = MapLibre.WatchOptions()
+    if signal is not None:
+        options.props.wake = signal
+    assert runtime.watch(options)
+    return runtime
+
+
+def test_a_signal_emits_once_for_the_wakes_since_its_last_emission() -> None:
+    signal = MapLibre.Signal.new()
+    threads: list[int] = []
+    signal.connect("wake", lambda _signal: threads.append(threading.get_ident()))
+    runtime = watched(signal)
+    snapshot = GLib.Bytes.new(b"")
+    for _ in range(3):
+        assert runtime.restore(snapshot)
+    # A wake never emits in the call that wakes it.
+    assert threads == []
+    drain(GLib.MainContext.default())
+    assert threads == [threading.get_ident()]
+    # A wake from another thread emits on the signal's main context.
+    waker = threading.Thread(target=runtime.restore, args=(snapshot,))
+    waker.start()
+    waker.join()
+    drain(GLib.MainContext.default())
+    assert threads == [threading.get_ident()] * 2
+
+
+def test_a_signal_emits_on_the_context_that_was_thread_default_where_it_was_made() -> (
+    None
+):
+    context = GLib.MainContext.new()
+    context.push_thread_default()
+    try:
+        signal = MapLibre.Signal.new()
+    finally:
+        context.pop_thread_default()
+    wakes: list[MapLibre.Signal] = []
+    signal.connect("wake", wakes.append)
+    assert watched(signal).restore(GLib.Bytes.new(b""))
+    drain(GLib.MainContext.default())
+    assert wakes == []
+    drain(context)
+    assert wakes == [signal]
+
+
+def test_an_ended_signal_emits_no_wake_even_one_that_waits() -> None:
+    for ended in ("closed", "dropped"):
+        for waiting in (False, True):
+            signal = MapLibre.Signal.new()
+            wakes: list[None] = []
+            signal.connect("wake", lambda _signal, wakes=wakes: wakes.append(None))
+            runtime = watched(signal)
+            if waiting:
+                assert runtime.restore(GLib.Bytes.new(b""))
+            kept = None
+            if ended == "closed":
+                signal.close()
+                kept = signal
+            # The wake holds no reference: a dropped signal is gone.
+            del signal
+            gc.collect()
+            assert runtime.restore(GLib.Bytes.new(b""))
+            drain(GLib.MainContext.default())
+            assert wakes == [], f"{ended}, waiting={waiting}"
+            del kept
+
+
+def test_watch_options_without_a_signal_turn_the_wake_off() -> None:
+    assert watched(None).restore(GLib.Bytes.new(b""))
+    drain(GLib.MainContext.default())
