@@ -1485,6 +1485,21 @@ impl<'a> Generator<'a> {
                     let value = match self.optional_decode(inner, name)? {
                         None => None,
                         Some(OptionalDecode::Map(map)) => Some(quote!(#var #map)),
+                        Some(OptionalDecode::Union(read_union)) => {
+                            let comment = self.comment(
+                                "SAFETY: the caller's contract: the kind names the member of the data that is initialized, with views that are valid.",
+                            );
+                            statements.push(quote! {
+                                let #var = match #var {
+                                    Some(value) => {
+                                        #comment
+                                        Some(unsafe { #read_union(&raw const value) }?)
+                                    }
+                                    None => None,
+                                };
+                            });
+                            None
+                        }
                         Some(OptionalDecode::Text { json }) => {
                             let buffer = self.krate_module("buffer");
                             let comment = self.comment("SAFETY: the caller's view.");
@@ -1638,6 +1653,12 @@ impl<'a> Generator<'a> {
     /// How an optional value whose bit is set decodes: not at all, by
     /// mapping the option, or as text.
     fn optional_decode(&mut self, inner: &TypeRef, name: &str) -> Result<Option<OptionalDecode>, String> {
+        if let TypeRef::Ref(id) = inner
+            && let TypeKind::Union { .. } = self.model.ty(id)?.kind
+        {
+            self.request(Helper::Union(id.clone()));
+            return Ok(Some(OptionalDecode::Union(format_ident!("read_{id}"))));
+        }
         if let TypeRef::Ref(id) = inner
             && let TypeKind::Object { .. } = self.model.ty(id)?.kind
         {
@@ -3041,6 +3062,8 @@ enum OptionalDecode {
     Map(TokenStream),
     /// As text or JSON in a view.
     Text { json: bool },
+    /// As a union, by its reader.
+    Union(syn::Ident),
 }
 
 /// The name of the struct that holds a host's callback of type `def`:
