@@ -96,6 +96,15 @@ test "a fixed list of unions converts each item, and fails on a kind it doesn't 
     try testing.expectError(error.Failed, mln.GestureResult.fromC(raw));
 }
 
+test "a union's variant that Zig reserves the name of converts to its C payload" {
+    const response: mln.PluginTileResponse = .{ .@"error" = .{ .message = "offline", .retrying = true } };
+    const raw = response.toC();
+    try testing.expectEqual(@as(u32, c.MLN_PLUGIN_TILE_RESPONSE_KIND_ERROR), raw.kind);
+    const message = raw.data.@"error".message;
+    try testing.expectEqualStrings("offline", @as([*]const u8, @ptrCast(message.data.?))[0..message.size]);
+    try testing.expect(raw.data.@"error".retrying);
+}
+
 test "inputs pass their text, JSON and lists" {
     const image = try mln.StyleExpression.create("[\"image\", \"marker\"]", .{}, null);
     defer image.deinit();
