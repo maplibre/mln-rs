@@ -1,15 +1,15 @@
-//! `map.h`: the handles of maps, and the helpers of the exports that send a
-//! map's commands and queries by hand. The binding surface's exports
-//! (`exports::map`, `exports::camera`) implement the rest.
+//! `map.h`: the handles of maps, and the helpers of the handwritten exports
+//! that take or report a map. The binding surface's exports (`exports::map`,
+//! `exports::camera`) implement the header's functions.
 
 use ::mln_runtime::Applied;
 use mln_ffi_runtime::api::map::{Camera, LatLng, Map, MapView};
 
-use crate::completion::{self, CompletionValue, PendingCompletion, Plain};
+use crate::completion::Plain;
 use crate::error::Error;
 use crate::generated::types::{
-    mln_camera, mln_completion, mln_edge_insets, mln_lat_lng, mln_logical_extent, mln_map, mln_map_update,
-    mln_map_view, mln_map_viewport, mln_projection_definition, mln_projection_mode,
+    mln_camera, mln_edge_insets, mln_lat_lng, mln_logical_extent, mln_map, mln_map_update, mln_map_view,
+    mln_map_viewport, mln_projection_definition, mln_projection_mode,
 };
 use crate::handles::{self, CObject, HandleKind, HandleTable};
 
@@ -47,47 +47,6 @@ pub(crate) fn resolve(map: mln_map) -> Result<Map, Error> {
 /// generations of the map's snapshot and render updates that include it.
 pub(crate) fn update(applied: Applied) -> Plain<mln_map_update> {
     Plain(mln_map_update { generation: applied.generation, render_update_generation: applied.render_update_generation })
-}
-
-/// Sends a map command, which takes an optional completion.
-///
-/// # Safety
-///
-/// `completion` is null or valid for the header's use of it.
-pub(crate) unsafe fn command(
-    map: mln_map,
-    completion: *const mln_completion,
-    send: impl FnOnce(&::mln_runtime::Map) -> Result<::mln_runtime::Completion<Applied>, mln_style::error::Error>,
-) -> Result<(), Error> {
-    let object = resolve(map)?;
-    // SAFETY: the caller's contract.
-    let pending = unsafe { PendingCompletion::optional(completion) }?;
-    let Some(pending) = pending else {
-        let _discarded = send(&object.inner().discarding_results(|error| completion::log_discarded(&error.into())))?;
-        return Ok(());
-    };
-    let sent = send(object.inner())?;
-    completion::forward(sent, Some(pending.accept()), |result| result.map(update).map_err(Error::from));
-    Ok(())
-}
-
-/// Sends a map query, which needs a completion for its result.
-///
-/// # Safety
-///
-/// `completion` is null or valid for the header's use of it.
-pub(crate) unsafe fn query<T: Send + 'static, V: CompletionValue>(
-    map: mln_map,
-    completion: *const mln_completion,
-    send: impl FnOnce(&::mln_runtime::Map) -> Result<::mln_runtime::Completion<T>, mln_style::error::Error>,
-    value: impl FnOnce(T) -> V + Send + 'static,
-) -> Result<(), Error> {
-    let object = resolve(map)?;
-    // SAFETY: the caller's contract.
-    let pending = unsafe { PendingCompletion::new(completion) }?;
-    let sent = send(object.inner())?;
-    completion::forward(sent, Some(pending.accept()), move |result| result.map(value).map_err(Error::from));
-    Ok(())
 }
 
 /// Releases `map` whatever its state, without waiting, as
