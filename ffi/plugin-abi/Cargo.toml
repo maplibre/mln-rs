@@ -18,7 +18,7 @@ publish = false
 name = "mln_plugin_abi"
 
 [dependencies]
-mln_wire = { workspace = true, default-features = false }
+mln_wire.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

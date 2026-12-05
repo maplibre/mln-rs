@@ -671,7 +671,6 @@ unsafe extern "C" fn d3d12_pass_invoke(
     };
     match GuestOp::from_u32(opcode) {
         Some(GuestOp::LayerCreateInstance) => write_reply(&encode_u64(1)),
-        Some(GuestOp::LayerDestroyInstance) => STATUS_OK,
         Some(GuestOp::LayerEvaluate) => {
             let result = EvaluationResultPod { passes: RENDER_PASS_TRANSLUCENT, ..EvaluationResultPod::default() };
             write_reply(&result.to_bytes())

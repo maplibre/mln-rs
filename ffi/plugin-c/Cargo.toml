@@ -27,7 +27,7 @@ crate-type = ["cdylib"]
 [dependencies]
 mln_plugin.workspace = true
 mln_plugin_abi.workspace = true
-mln_wire = { workspace = true, default-features = false }
+mln_wire.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
