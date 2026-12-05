@@ -75,29 +75,33 @@ func TestClosingAStreamDiscardsItsItemsAndRevokesARegistrationThatTheLibraryKeep
 	cases := []struct {
 		name string
 		// end is what ends the stream before it closes, if anything.
-		end    func(*Stream[int])
-		revoke bool
+		end       func(*Stream[int])
+		revoke    bool
+		discarded []int
 	}{
-		{"open", func(*Stream[int]) {}, true},
-		{"released by the library", func(s *Stream[int]) { s.sink.released() }, false},
-		{"refused by the library", func(s *Stream[int]) { s.cancel(errorOf(ErrInvalidArgument, "")) }, false},
-		{"abandoned by its context", func(s *Stream[int]) { s.cancel(context.Canceled) }, true},
+		{"open", func(*Stream[int]) {}, true, []int{1, 3}},
+		{"released by the library", func(s *Stream[int]) { s.sink.released() }, false, []int{1, 3}},
+		{"refused by the library", func(s *Stream[int]) { s.cancel(errorOf(ErrInvalidArgument, "")) }, false, []int{1, 3}},
+		{"abandoned by its context", func(s *Stream[int]) { s.cancel(context.Canceled) }, true, []int{1, 3}},
+		// A stream that ends itself leaves the library's registration.
+		{"overflowed", func(s *Stream[int]) { s.sink.push(2) }, true, []int{2, 1, 3}},
+		{"failed on an item", func(s *Stream[int]) { s.sink.fail(errorOf(ErrFailed, "")) }, true, []int{1, 3}},
 	}
 	for _, c := range cases {
 		var discarded []int
 		revoked := 0
-		stream, sink := newStream(4, dropNewest, func(item int) { discarded = append(discarded, item) })
+		stream, sink := newStream(1, failOnOverflow, func(item int) { discarded = append(discarded, item) })
 		stream.setRevoke(func() { revoked++ })
 		sink.push(1)
 		c.end(stream)
 		stream.Close()
 		stream.Close()
-		sink.push(2)
+		sink.push(3)
 		if _, err := stream.Next(t.Context()); !errors.Is(err, io.EOF) {
 			t.Errorf("%s: a closed stream's Next returned %v, not io.EOF", c.name, err)
 		}
-		if !slices.Equal(discarded, []int{1, 2}) {
-			t.Errorf("%s: the stream discarded %v, not its item and the one after", c.name, discarded)
+		if !slices.Equal(discarded, c.discarded) {
+			t.Errorf("%s: the stream discarded %v, not %v", c.name, discarded, c.discarded)
 		}
 		if want := map[bool]int{true: 1, false: 0}[c.revoke]; revoked != want {
 			t.Errorf("%s: the stream revoked its registration %d times, not %d", c.name, revoked, want)
@@ -126,6 +130,36 @@ func TestAWaitingConsumerWakesForTheNextItemOrTheEnd(t *testing.T) {
 		if err := <-got; !errors.Is(err, c.want) {
 			t.Errorf("%s: Next returned %v, not %v", c.name, err, c.want)
 		}
+	}
+}
+
+func TestEveryWaitingConsumerWakesForItsItemOrTheEnd(t *testing.T) {
+	const consumers = 4
+	stream, sink := newStream[int](consumers, dropNewest, nil)
+	got := make(chan error)
+	for range consumers * 2 {
+		go func() {
+			_, err := stream.Next(t.Context())
+			got <- err
+		}()
+	}
+	for item := range consumers {
+		sink.push(item)
+	}
+	sink.released()
+	var items, ends int
+	for range consumers * 2 {
+		switch err := <-got; {
+		case err == nil:
+			items++
+		case errors.Is(err, io.EOF):
+			ends++
+		default:
+			t.Fatalf("Next returned %v", err)
+		}
+	}
+	if items != consumers || ends != consumers {
+		t.Fatalf("the consumers took %d items and %d ends, not %d of each", items, ends, consumers)
 	}
 }
 

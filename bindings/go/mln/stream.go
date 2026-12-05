@@ -30,7 +30,8 @@ const (
 // A stream ends once the library delivers no more items, such as when a
 // later call replaces its registration, or once [Stream.Close] closes it.
 // A stream that becomes unreachable is closed. Its methods are safe to call
-// from several goroutines at once.
+// from several goroutines at once: each item goes to one of the goroutines
+// that wait in [Stream.Next], and the end to all of them.
 type Stream[T any] struct {
 	sink    *streamSink[T]
 	cleanup runtime.Cleanup
@@ -46,16 +47,18 @@ type streamSink[T any] struct {
 	// discard releases what an item holds, such as a request that the
 	// stream drops, so that the library answers it.
 	discard func(T)
-	// ready has a value when an item or the end may be waiting.
-	ready chan struct{}
-	// ended is set once the library delivers no more items.
+	// changed, once a consumer waits, is closed by the next change of the
+	// stream's state, which wakes every consumer that waits.
+	changed chan struct{}
+	// ended is set once the library delivers no more items, or the stream
+	// failed.
 	ended bool
 	// closed is set once the stream's consumer closed it.
 	closed bool
 	// err is the error that the stream ends with after its items.
 	err     error
 	dropped uint64
-	// revoke ends the registration, unless the library ended it.
+	// revoke ends the registration, until the library releases it.
 	revoke func()
 }
 
@@ -64,7 +67,7 @@ type streamSink[T any] struct {
 // overflow says when full, and calls discard, if it isn't nil, with each
 // item that it drops.
 func newStream[T any](capacity int, overflow overflow, discard func(T)) (*Stream[T], *streamSink[T]) {
-	sink := &streamSink[T]{capacity: capacity, overflow: overflow, discard: discard, ready: make(chan struct{}, 1)}
+	sink := &streamSink[T]{capacity: capacity, overflow: overflow, discard: discard}
 	stream := &Stream[T]{sink: sink}
 	stream.cleanup = runtime.AddCleanup(stream, (*streamSink[T]).close, sink)
 	return stream, sink
@@ -96,9 +99,13 @@ func (s *Stream[T]) Next(ctx context.Context) (T, error) {
 			var zero T
 			return zero, err
 		}
+		if sink.changed == nil {
+			sink.changed = make(chan struct{})
+		}
+		changed := sink.changed
 		sink.mu.Unlock()
 		select {
-		case <-sink.ready:
+		case <-changed:
 		case <-ctx.Done():
 			var zero T
 			return zero, ctx.Err()
@@ -132,9 +139,9 @@ func (s *Stream[T]) Dropped() uint64 {
 }
 
 // Close ends the stream: it drops the items that wait and those that come
-// after, and ends the registration that delivers them unless the library
-// ended it first. Next then returns io.EOF. Closing a closed stream does
-// nothing.
+// after, and the error that would end it, and ends the registration that
+// delivers them unless the library released it first. Next then returns
+// io.EOF. Closing a closed stream does nothing.
 func (s *Stream[T]) Close() {
 	s.cleanup.Stop()
 	s.sink.close()
@@ -188,11 +195,11 @@ func (s *streamSink[T]) push(item T) {
 	} else {
 		s.items = append(s.items, item)
 	}
+	s.signal()
 	s.mu.Unlock()
 	for _, item := range dropped {
 		s.drop(item)
 	}
-	s.signal()
 }
 
 // fail ends the stream with err after the items that wait, such as when an
@@ -203,8 +210,8 @@ func (s *streamSink[T]) fail(err error) {
 		s.ended = true
 		s.err = err
 	}
-	s.mu.Unlock()
 	s.signal()
+	s.mu.Unlock()
 }
 
 // released ends the stream once the library has released its
@@ -213,12 +220,13 @@ func (s *streamSink[T]) released() {
 	s.mu.Lock()
 	s.ended = true
 	s.revoke = nil
-	s.mu.Unlock()
 	s.signal()
+	s.mu.Unlock()
 }
 
 // close drops the items that wait, and ends the registration unless the
-// library ended it.
+// library released it. A stream that ended itself, as on an overflow, still
+// has a registration to end.
 func (s *streamSink[T]) close() {
 	s.mu.Lock()
 	if s.closed {
@@ -228,11 +236,10 @@ func (s *streamSink[T]) close() {
 	s.closed = true
 	items := s.items
 	s.items = nil
+	s.err = nil
 	revoke := s.revoke
 	s.revoke = nil
-	if s.ended {
-		revoke = nil
-	}
+	s.signal()
 	s.mu.Unlock()
 	for _, item := range items {
 		s.drop(item)
@@ -240,7 +247,6 @@ func (s *streamSink[T]) close() {
 	if revoke != nil {
 		revoke()
 	}
-	s.signal()
 }
 
 func (s *streamSink[T]) drop(item T) {
@@ -249,9 +255,10 @@ func (s *streamSink[T]) drop(item T) {
 	}
 }
 
+// signal wakes the consumers that wait. The caller holds s.mu.
 func (s *streamSink[T]) signal() {
-	select {
-	case s.ready <- struct{}{}:
-	default:
+	if s.changed != nil {
+		close(s.changed)
+		s.changed = nil
 	}
 }
