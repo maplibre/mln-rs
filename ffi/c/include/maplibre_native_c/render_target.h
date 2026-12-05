@@ -124,29 +124,29 @@ typedef struct mln_queue_lock {
  */
 typedef enum mln_gpu_sync_kind : uint32_t {
   /** The work has already finished, so there is nothing to wait for. */
-  MLN_GPU_SYNC_CPU_COMPLETE = 0U,
+  MLN_GPU_SYNC_KIND_CPU_COMPLETE = 0U,
   /** `handle` is a `GLsync` in the session's share group. */
-  MLN_GPU_SYNC_OPEN_GL_FENCE = 1U,
+  MLN_GPU_SYNC_KIND_OPEN_GL_FENCE = 1U,
   /**
    * The work was submitted to the queue that both sides share, so work
    * submitted to that queue later runs after it.
    */
-  MLN_GPU_SYNC_QUEUE_ORDER = 2U,
+  MLN_GPU_SYNC_KIND_QUEUE_ORDER = 2U,
   /** `handle` is a `VkSemaphore`. Wait until it reaches `value`. */
-  MLN_GPU_SYNC_VULKAN_TIMELINE_SEMAPHORE = 3U,
+  MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE = 3U,
   /**
    * `handle` is a sync file descriptor. A descriptor of -1, as Vulkan exports
    * for a semaphore that has already signaled, counts as
-   * MLN_GPU_SYNC_CPU_COMPLETE.
+   * MLN_GPU_SYNC_KIND_CPU_COMPLETE.
    */
-  MLN_GPU_SYNC_SYNC_FD = 4U,
+  MLN_GPU_SYNC_KIND_SYNC_FD = 4U,
   /** `handle` is an `MTLSharedEvent`. Wait until it reaches `value`. */
-  MLN_GPU_SYNC_METAL_SHARED_EVENT = 5U,
+  MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT = 5U,
   /**
    * `handle` is a shared Windows handle to an `ID3D12Fence`. Wait until it
    * reaches `value`.
    */
-  MLN_GPU_SYNC_D3D12_FENCE = 6U,
+  MLN_GPU_SYNC_KIND_D3D12_FENCE = 6U,
 } mln_gpu_sync_kind;
 
 /** A GPU sync kind, as a bit in a set. */
@@ -1007,11 +1007,11 @@ typedef struct mln_dma_buf_format {
  * session renders on the first of the platform's backends whose device exports
  * one of `export_kinds`.
  *
- * Each frame hands over with MLN_GPU_SYNC_CPU_COMPLETE or with the sync kind
- * that crosses APIs on its platform: MLN_GPU_SYNC_METAL_SHARED_EVENT for an
- * IOSurface, MLN_GPU_SYNC_D3D12_FENCE for a DXGI shared texture, and
- * MLN_GPU_SYNC_SYNC_FD for the others, where the device has them. For a reader
- * that waits on neither, such as a Wayland compositor without explicit
+ * Each frame hands over with MLN_GPU_SYNC_KIND_CPU_COMPLETE or with the sync
+ * kind that crosses APIs on its platform: MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT
+ * for an IOSurface, MLN_GPU_SYNC_KIND_D3D12_FENCE for a DXGI shared texture,
+ * and MLN_GPU_SYNC_KIND_SYNC_FD for the others, where the device has them. For
+ * a reader that waits on neither, such as a Wayland compositor without explicit
  * synchronization or Flutter's `copyPixelBuffer`, leave them out of
  * mln_render_session_attach_options.producer_sync_kinds, so that each frame
  * finishes before you acquire it, and release each frame only once the

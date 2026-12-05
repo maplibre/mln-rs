@@ -25,7 +25,7 @@ use crate::generated::abi::{KNOWN_FRAME_DEMAND_FLAGS, KNOWN_FRAME_PACING_OPTION_
 use crate::generated::types::{
     MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE, MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE, MLN_FRAME_DEMAND_FORCE,
     MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW,
-    MLN_GPU_SYNC_CPU_COMPLETE, MLN_RENDER_ABANDON_DISPOSITION_CLEAN, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED,
+    MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_RENDER_ABANDON_DISPOSITION_CLEAN, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED,
     MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_CORE_WORKER, MLN_RENDER_RESULT_FAILED,
     MLN_RENDER_RESULT_NO_UPDATE, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_SUPERSEDED,
     MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION,
@@ -243,7 +243,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_get_capabilities(
             // A session whose frames don't leave it has nothing to wait on.
             producer_sync_kind: capabilities
                 .producer_sync_kind
-                .map_or(MLN_GPU_SYNC_CPU_COMPLETE, crate::gpu_device::sync_kind_value),
+                .map_or(MLN_GPU_SYNC_KIND_CPU_COMPLETE, crate::gpu_device::sync_kind_value),
             consumer_sync_kinds: crate::gpu_device::sync_flags(capabilities.consumer_sync_kinds),
             export_kind: capabilities
                 .export_kind

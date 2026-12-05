@@ -128,14 +128,14 @@ typedef struct mln_gpu_device_capabilities {
  *
  * The device must have the extensions that its sessions use enabled:
  * `VK_KHR_swapchain` for windows and Vulkan surfaces,
- * `VK_KHR_external_semaphore_fd` for MLN_GPU_SYNC_SYNC_FD,
+ * `VK_KHR_external_semaphore_fd` for MLN_GPU_SYNC_KIND_SYNC_FD,
  * `VK_KHR_external_memory_fd` for MLN_GPU_EXPORT_KIND_OPAQUE_FD, and that with
  * `VK_EXT_external_memory_dma_buf` and `VK_EXT_image_drm_format_modifier` for
  * MLN_GPU_EXPORT_KIND_DMA_BUF. List the ones you enabled in
  * `enabled_extensions`. When the GPU supports timeline semaphores, also enable
  * the `timelineSemaphore` feature, of Vulkan 1.2 or
  * `VK_KHR_timeline_semaphore`: the device offers
- * MLN_GPU_SYNC_VULKAN_TIMELINE_SEMAPHORE wherever the GPU supports it.
+ * MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE wherever the GPU supports it.
  */
 typedef struct mln_vulkan_device_descriptor {
   uint32_t size;
@@ -149,8 +149,8 @@ typedef struct mln_vulkan_device_descriptor {
    * The names of the device extensions that you enabled on `context.device`,
    * such as "VK_KHR_external_semaphore_fd". Vulkan offers no way to ask a
    * device which extensions it has, so the device offers the export kinds and
-   * MLN_GPU_SYNC_SYNC_FD only when the extensions that they need are listed
-   * here, and none of them when the list is empty.
+   * MLN_GPU_SYNC_KIND_SYNC_FD only when the extensions that they need are
+   * listed here, and none of them when the list is empty.
    */
   const mln_buffer_view* enabled_extensions
     MLN_BINDING("length=enabled_extension_count");
@@ -164,7 +164,7 @@ typedef struct mln_metal_device_descriptor {
   void* device MLN_BINDING("required=true");
   /**
    * Your `MTLCommandQueue` on `device`, or null for a queue of the library's.
-   * With your queue, borrowed rings can use MLN_GPU_SYNC_QUEUE_ORDER.
+   * With your queue, borrowed rings can use MLN_GPU_SYNC_KIND_QUEUE_ORDER.
    */
   void* command_queue;
 } mln_metal_device_descriptor;
@@ -180,7 +180,7 @@ typedef struct mln_d3d12_device_descriptor {
   /**
    * Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
    * which sessions on the device submit to. Submit your reads of a borrowed
-   * ring's textures to it for MLN_GPU_SYNC_QUEUE_ORDER.
+   * ring's textures to it for MLN_GPU_SYNC_KIND_QUEUE_ORDER.
    */
   void* command_queue MLN_BINDING("required=true");
 } mln_d3d12_device_descriptor;

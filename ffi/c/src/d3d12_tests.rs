@@ -42,8 +42,8 @@ use crate::generated::types::{
     MLN_D3D12_COMPOSITION_KIND_SWAP_CHAIN_PANEL, MLN_D3D12_COMPOSITION_KIND_VISUAL,
     MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH24_STENCIL8, MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH32_FLOAT_STENCIL8,
     MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE,
-    MLN_GPU_SYNC_CPU_COMPLETE, MLN_GPU_SYNC_D3D12_FENCE, MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE,
-    MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER, MLN_GPU_SYNC_QUEUE_ORDER, MLN_PLUGIN_LAYER_INPUT_FRAME,
+    MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_GPU_SYNC_KIND_D3D12_FENCE, MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE,
+    MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER, MLN_GPU_SYNC_KIND_QUEUE_ORDER, MLN_PLUGIN_LAYER_INPUT_FRAME,
     MLN_PLUGIN_LEND_AT_PASS, MLN_PLUGIN_RENDER_PASS_TRANSLUCENT, MLN_PLUGIN_TERRAIN_FLAT, MLN_PLUGIN_TILE_ORDER_BY_ID,
     MLN_RENDER_BACKEND_D3D12, MLN_RENDER_BACKEND_FLAG_D3D12, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD,
     MLN_RENDER_RESULT_RENDERED, MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES,
@@ -406,18 +406,18 @@ fn a_d3d12_ring_hands_frames_to_the_host() {
             });
             let resource = &textures[texture.slot as usize];
             let pixel = if producer == MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE {
-                assert_eq!(MLN_GPU_SYNC_D3D12_FENCE, sync.kind);
+                assert_eq!(MLN_GPU_SYNC_KIND_D3D12_FENCE, sync.kind);
                 let mut fence: Option<ID3D12Fence> = None;
                 // SAFETY: the session's live NT handle, which the call
                 // doesn't take.
                 unsafe { d3d.OpenSharedHandle(HANDLE(sync.handle as usize as *mut c_void), &raw mut fence) }.unwrap();
                 center_pixel(&d3d, &queue, resource, Some((&fence.unwrap(), sync.value)))
             } else {
-                assert_eq!(MLN_GPU_SYNC_QUEUE_ORDER, sync.kind);
+                assert_eq!(MLN_GPU_SYNC_KIND_QUEUE_ORDER, sync.kind);
                 center_pixel(&d3d, &queue, resource, None)
             };
             assert_eq!(RED, pixel);
-            let done = mln_gpu_sync { kind: MLN_GPU_SYNC_CPU_COMPLETE, ..sized() };
+            let done = mln_gpu_sync { kind: MLN_GPU_SYNC_KIND_CPU_COMPLETE, ..sized() };
             // SAFETY: the live frame, and a local sync.
             assert_eq!(unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
         }
@@ -472,8 +472,8 @@ fn a_d3d12_exported_ring_frame_has_its_shared_texture_and_resource() {
         let mut sync = sized::<mln_gpu_sync>();
         // SAFETY: local outputs.
         unsafe { mln_acquired_frame_get_producer_sync(frame, &raw mut sync, NO_DIAGNOSTIC) };
-        assert_eq!(MLN_GPU_SYNC_D3D12_FENCE, sync.kind);
-        let done = mln_gpu_sync { kind: MLN_GPU_SYNC_CPU_COMPLETE, ..sized() };
+        assert_eq!(MLN_GPU_SYNC_KIND_D3D12_FENCE, sync.kind);
+        let done = mln_gpu_sync { kind: MLN_GPU_SYNC_KIND_CPU_COMPLETE, ..sized() };
         // SAFETY: the live frame, and a local sync.
         assert_eq!(unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
     }

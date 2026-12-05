@@ -156,7 +156,7 @@ static void a_frame_renders_into_memory_that_the_host_imports(void) {
         MLN_GPU_EXPORT_KIND_OPAQUE_FD, capabilities.export_kind
       );
       TEST_ASSERT_EQUAL_UINT32(
-        MLN_GPU_SYNC_CPU_COMPLETE, capabilities.producer_sync_kind
+        MLN_GPU_SYNC_KIND_CPU_COMPLETE, capabilities.producer_sync_kind
       );
 
       frame = mln_test_render_and_acquire(&fixture, 1);

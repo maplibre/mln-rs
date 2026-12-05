@@ -133,8 +133,8 @@ static void wait_for_producer(mln_acquired_frame frame) {
   MLN_TEST_OK(
     mln_acquired_frame_get_producer_sync(frame, &sync, MLN_TEST_DIAGNOSTIC)
   );
-  if (sync.kind == MLN_GPU_SYNC_CPU_COMPLETE) return;
-  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_SYNC_FD, sync.kind);
+  if (sync.kind == MLN_GPU_SYNC_KIND_CPU_COMPLETE) return;
+  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_KIND_SYNC_FD, sync.kind);
   const int fd = (int)(int64_t)sync.handle;
   if (fd < 0) return;
   struct pollfd waiting = {.fd = fd, .events = POLLIN};
@@ -241,8 +241,8 @@ static void a_frame_renders_into_a_dma_buf_that_the_host_reads(void) {
         MLN_GPU_EXPORT_KIND_DMA_BUF, capabilities.export_kind
       );
       TEST_ASSERT_TRUE(
-        capabilities.producer_sync_kind == MLN_GPU_SYNC_SYNC_FD ||
-        capabilities.producer_sync_kind == MLN_GPU_SYNC_CPU_COMPLETE
+        capabilities.producer_sync_kind == MLN_GPU_SYNC_KIND_SYNC_FD ||
+        capabilities.producer_sync_kind == MLN_GPU_SYNC_KIND_CPU_COMPLETE
       );
       TEST_ASSERT_TRUE(
         (capabilities.consumer_sync_kinds &
@@ -374,7 +374,7 @@ static void a_release_takes_the_hosts_sync_file(void) {
                                 MLN_GPU_SYNC_KIND_FLAG_SYNC_FD) != 0;
         const mln_gpu_sync consumer = {
           .size = sizeof(mln_gpu_sync),
-          .kind = sync_file ? MLN_GPU_SYNC_SYNC_FD : MLN_GPU_SYNC_CPU_COMPLETE,
+          .kind = sync_file ? MLN_GPU_SYNC_KIND_SYNC_FD : MLN_GPU_SYNC_KIND_CPU_COMPLETE,
           .handle = sync_file ? (uint64_t)(int64_t)-1 : 0,
         };
         MLN_TEST_OK(

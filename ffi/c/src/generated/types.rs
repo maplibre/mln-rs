@@ -2971,23 +2971,23 @@ pub struct mln_queue_lock {
     pub release_user_data: mln_user_data_release,
 }
 /// The work has already finished, so there is nothing to wait for.
-pub const MLN_GPU_SYNC_CPU_COMPLETE: mln_gpu_sync_kind = 0;
+pub const MLN_GPU_SYNC_KIND_CPU_COMPLETE: mln_gpu_sync_kind = 0;
 /// `handle` is a `GLsync` in the session's share group.
-pub const MLN_GPU_SYNC_OPEN_GL_FENCE: mln_gpu_sync_kind = 1;
+pub const MLN_GPU_SYNC_KIND_OPEN_GL_FENCE: mln_gpu_sync_kind = 1;
 /** The work was submitted to the queue that both sides share, so work
  submitted to that queue later runs after it.*/
-pub const MLN_GPU_SYNC_QUEUE_ORDER: mln_gpu_sync_kind = 2;
+pub const MLN_GPU_SYNC_KIND_QUEUE_ORDER: mln_gpu_sync_kind = 2;
 /// `handle` is a `VkSemaphore`. Wait until it reaches `value`.
-pub const MLN_GPU_SYNC_VULKAN_TIMELINE_SEMAPHORE: mln_gpu_sync_kind = 3;
+pub const MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE: mln_gpu_sync_kind = 3;
 /** `handle` is a sync file descriptor. A descriptor of -1, as Vulkan exports
  for a semaphore that has already signaled, counts as
- MLN_GPU_SYNC_CPU_COMPLETE.*/
-pub const MLN_GPU_SYNC_SYNC_FD: mln_gpu_sync_kind = 4;
+ MLN_GPU_SYNC_KIND_CPU_COMPLETE.*/
+pub const MLN_GPU_SYNC_KIND_SYNC_FD: mln_gpu_sync_kind = 4;
 /// `handle` is an `MTLSharedEvent`. Wait until it reaches `value`.
-pub const MLN_GPU_SYNC_METAL_SHARED_EVENT: mln_gpu_sync_kind = 5;
+pub const MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT: mln_gpu_sync_kind = 5;
 /** `handle` is a shared Windows handle to an `ID3D12Fence`. Wait until it
  reaches `value`.*/
-pub const MLN_GPU_SYNC_D3D12_FENCE: mln_gpu_sync_kind = 6;
+pub const MLN_GPU_SYNC_KIND_D3D12_FENCE: mln_gpu_sync_kind = 6;
 /** How one side waits for the other's GPU work on a shared texture.
 
  A sync file descriptor or an OpenGL fence signals once, so when
@@ -3758,10 +3758,10 @@ pub struct mln_dma_buf_format {
  session renders on the first of the platform's backends whose device exports
  one of `export_kinds`.
 
- Each frame hands over with MLN_GPU_SYNC_CPU_COMPLETE or with the sync kind
- that crosses APIs on its platform: MLN_GPU_SYNC_METAL_SHARED_EVENT for an
- IOSurface, MLN_GPU_SYNC_D3D12_FENCE for a DXGI shared texture, and
- MLN_GPU_SYNC_SYNC_FD for the others, where the device has them. For a reader
+ Each frame hands over with MLN_GPU_SYNC_KIND_CPU_COMPLETE or with the sync kind
+ that crosses APIs on its platform: MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT for an
+ IOSurface, MLN_GPU_SYNC_KIND_D3D12_FENCE for a DXGI shared texture, and
+ MLN_GPU_SYNC_KIND_SYNC_FD for the others, where the device has them. For a reader
  that waits on neither, such as a Wayland compositor without explicit
  synchronization or Flutter's `copyPixelBuffer`, leave them out of
  mln_render_session_attach_options.producer_sync_kinds, so that each frame
@@ -3910,14 +3910,14 @@ pub struct mln_gpu_device_capabilities {
 
  The device must have the extensions that its sessions use enabled:
  `VK_KHR_swapchain` for windows and Vulkan surfaces,
- `VK_KHR_external_semaphore_fd` for MLN_GPU_SYNC_SYNC_FD,
+ `VK_KHR_external_semaphore_fd` for MLN_GPU_SYNC_KIND_SYNC_FD,
  `VK_KHR_external_memory_fd` for MLN_GPU_EXPORT_KIND_OPAQUE_FD, and that with
  `VK_EXT_external_memory_dma_buf` and `VK_EXT_image_drm_format_modifier` for
  MLN_GPU_EXPORT_KIND_DMA_BUF. List the ones you enabled in
  `enabled_extensions`. When the GPU supports timeline semaphores, also enable
  the `timelineSemaphore` feature, of Vulkan 1.2 or
  `VK_KHR_timeline_semaphore`: the device offers
- MLN_GPU_SYNC_VULKAN_TIMELINE_SEMAPHORE wherever the GPU supports it.*/
+ MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE wherever the GPU supports it.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_vulkan_device_descriptor {
@@ -3929,7 +3929,7 @@ pub struct mln_vulkan_device_descriptor {
     /** The names of the device extensions that you enabled on `context.device`,
  such as "VK_KHR_external_semaphore_fd". Vulkan offers no way to ask a
  device which extensions it has, so the device offers the export kinds and
- MLN_GPU_SYNC_SYNC_FD only when the extensions that they need are listed
+ MLN_GPU_SYNC_KIND_SYNC_FD only when the extensions that they need are listed
  here, and none of them when the list is empty.*/
     pub enabled_extensions: *const mln_buffer_view,
     pub enabled_extension_count: usize,
@@ -3942,7 +3942,7 @@ pub struct mln_metal_device_descriptor {
     /// Your `MTLDevice`.
     pub device: *mut ::core::ffi::c_void,
     /** Your `MTLCommandQueue` on `device`, or null for a queue of the library's.
- With your queue, borrowed rings can use MLN_GPU_SYNC_QUEUE_ORDER.*/
+ With your queue, borrowed rings can use MLN_GPU_SYNC_KIND_QUEUE_ORDER.*/
     pub command_queue: *mut ::core::ffi::c_void,
 }
 /** Your D3D12 device and direct command queue, for
@@ -3955,7 +3955,7 @@ pub struct mln_d3d12_device_descriptor {
     pub device: *mut ::core::ffi::c_void,
     /** Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
  which sessions on the device submit to. Submit your reads of a borrowed
- ring's textures to it for MLN_GPU_SYNC_QUEUE_ORDER.*/
+ ring's textures to it for MLN_GPU_SYNC_KIND_QUEUE_ORDER.*/
     pub command_queue: *mut ::core::ffi::c_void,
 }
 /** The D3D12 objects of a device, as mln_gpu_device_get_d3d12_context()

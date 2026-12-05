@@ -312,21 +312,21 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_create(
 
 /// The `mln_gpu_sync_kind` of each kind.
 pub(crate) const SYNC_KINDS: &[(SyncKind, u32, mln_gpu_sync_kind_flags)] = &[
-    (SyncKind::CpuComplete, types::MLN_GPU_SYNC_CPU_COMPLETE, types::MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE),
-    (SyncKind::OpenGlFence, types::MLN_GPU_SYNC_OPEN_GL_FENCE, types::MLN_GPU_SYNC_KIND_FLAG_OPEN_GL_FENCE),
-    (SyncKind::QueueOrder, types::MLN_GPU_SYNC_QUEUE_ORDER, types::MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER),
+    (SyncKind::CpuComplete, types::MLN_GPU_SYNC_KIND_CPU_COMPLETE, types::MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE),
+    (SyncKind::OpenGlFence, types::MLN_GPU_SYNC_KIND_OPEN_GL_FENCE, types::MLN_GPU_SYNC_KIND_FLAG_OPEN_GL_FENCE),
+    (SyncKind::QueueOrder, types::MLN_GPU_SYNC_KIND_QUEUE_ORDER, types::MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER),
     (
         SyncKind::VulkanTimelineSemaphore,
-        types::MLN_GPU_SYNC_VULKAN_TIMELINE_SEMAPHORE,
+        types::MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE,
         types::MLN_GPU_SYNC_KIND_FLAG_VULKAN_TIMELINE_SEMAPHORE,
     ),
-    (SyncKind::SyncFd, types::MLN_GPU_SYNC_SYNC_FD, types::MLN_GPU_SYNC_KIND_FLAG_SYNC_FD),
+    (SyncKind::SyncFd, types::MLN_GPU_SYNC_KIND_SYNC_FD, types::MLN_GPU_SYNC_KIND_FLAG_SYNC_FD),
     (
         SyncKind::MetalSharedEvent,
-        types::MLN_GPU_SYNC_METAL_SHARED_EVENT,
+        types::MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT,
         types::MLN_GPU_SYNC_KIND_FLAG_METAL_SHARED_EVENT,
     ),
-    (SyncKind::D3d12Fence, types::MLN_GPU_SYNC_D3D12_FENCE, types::MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE),
+    (SyncKind::D3d12Fence, types::MLN_GPU_SYNC_KIND_D3D12_FENCE, types::MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE),
 ];
 
 /// The flags of `kinds`.

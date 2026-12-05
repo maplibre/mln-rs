@@ -1038,12 +1038,12 @@ static void attach_picks_a_producer_sync_kind(void) {
   // order.
 #if defined(MLN_FFI_TEST_BACKEND_VULKAN)
   const mln_gpu_sync_kind expected[] = {
-    MLN_GPU_SYNC_CPU_COMPLETE, MLN_GPU_SYNC_QUEUE_ORDER
+    MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_GPU_SYNC_KIND_QUEUE_ORDER
   };
   options.producer_sync_kinds = MLN_GPU_SYNC_KIND_FLAG_OPEN_GL_FENCE;
 #else
   const mln_gpu_sync_kind expected[] = {
-    MLN_GPU_SYNC_CPU_COMPLETE, MLN_GPU_SYNC_CPU_COMPLETE
+    MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_GPU_SYNC_KIND_CPU_COMPLETE
   };
   options.producer_sync_kinds = MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER;
 #endif

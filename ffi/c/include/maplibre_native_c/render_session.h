@@ -215,7 +215,8 @@ MLN_API mln_status mln_map_attach(
  * mln_gpu_sync: wait for it before you reuse or destroy the textures that the
  * new ring doesn't have, as mln_render_session_release_target() says. When it
  * lets go of no textures, such as after a release, the sync is
- * MLN_GPU_SYNC_CPU_COMPLETE. For another target, the completion has no value.
+ * MLN_GPU_SYNC_KIND_CPU_COMPLETE. For another target, the completion has no
+ * value.
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when a borrowed ring gets more or fewer
@@ -478,8 +479,8 @@ MLN_API mln_status mln_acquired_frame_get_producer_sync(
  * Gives an acquired frame back to the session once you're done reading it.
  *
  * `consumer_completion` says when your GPU work on the texture, and on its
- * depth texture, finishes. Pass MLN_GPU_SYNC_CPU_COMPLETE when that work has
- * already finished. The session waits for that point before it renders into
+ * depth texture, finishes. Pass MLN_GPU_SYNC_KIND_CPU_COMPLETE when that work
+ * has already finished. The session waits for that point before it renders into
  * the textures again. If that wait fails, such as for an OpenGL fence outside
  * the session's share group, the session fails.
  *
@@ -564,15 +565,16 @@ MLN_API mln_status mln_render_session_resize(
  *
  * For a borrowed ring, the release completes with an mln_gpu_sync of
  * mln_render_session_capabilities.producer_sync_kind, or
- * MLN_GPU_SYNC_CPU_COMPLETE when the session has no textures since an earlier
- * release. Wait for it before you reuse or destroy the textures, as you wait
- * for an acquired frame's producer sync: for MLN_GPU_SYNC_QUEUE_ORDER, destroy
- * them once work that you submit to the queue after the completion has
- * finished. The session's GPU work on the textures, and its waits for the
- * consumer syncs that you released its frames with, end there, so keep those
- * syncs until then too. The session keeps nothing of the released textures: a
- * texture that a later target gives it again is a new one, even one that you
- * discarded a frame of. For another target, the completion has no value.
+ * MLN_GPU_SYNC_KIND_CPU_COMPLETE when the session has no textures since an
+ * earlier release. Wait for it before you reuse or destroy the textures, as you
+ * wait for an acquired frame's producer sync: for
+ * MLN_GPU_SYNC_KIND_QUEUE_ORDER, destroy them once work that you submit to the
+ * queue after the completion has finished. The session's GPU work on the
+ * textures, and its waits for the consumer syncs that you released its frames
+ * with, end there, so keep those syncs until then too. The session keeps
+ * nothing of the released textures: a texture that a later target gives it
+ * again is a new one, even one that you discarded a frame of. For another
+ * target, the completion has no value.
  *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when the session renders offscreen or into an

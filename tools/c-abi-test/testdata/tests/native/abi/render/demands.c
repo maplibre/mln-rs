@@ -410,7 +410,7 @@ static bool still_completed_under_keepalive(void* context) {
     wait->failed = drained != MLN_STATUS_OK;
     wait->demand_pending = false;
     const mln_gpu_sync done = {
-      .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_CPU_COMPLETE
+      .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_KIND_CPU_COMPLETE
     };
     mln_acquired_frame frame = MLN_HANDLE_NULL;
     while (

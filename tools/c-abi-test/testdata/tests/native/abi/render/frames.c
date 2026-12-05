@@ -348,7 +348,7 @@ static void accessors_and_release_reject_a_broken_frame_or_record(void) {
   }
 
   const mln_gpu_sync sync = {
-    .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_CPU_COMPLETE
+    .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_KIND_CPU_COMPLETE
   };
   MLN_TEST_INVALID(mln_acquired_frame_release(MLN_HANDLE_NULL, &sync, NULL));
   mln_acquired_frame stale_copy = stale;
@@ -376,8 +376,8 @@ static void accessors_and_release_reject_a_broken_frame_or_record(void) {
   );
   refused.kind =
     (capabilities.consumer_sync_kinds & MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER) == 0
-      ? MLN_GPU_SYNC_QUEUE_ORDER
-      : MLN_GPU_SYNC_OPEN_GL_FENCE;
+      ? MLN_GPU_SYNC_KIND_QUEUE_ORDER
+      : MLN_GPU_SYNC_KIND_OPEN_GL_FENCE;
   refused.handle = 1;
   TEST_ASSERT_BITS_LOW(1U << refused.kind, capabilities.consumer_sync_kinds);
   MLN_TEST_STATUS(
@@ -478,7 +478,7 @@ static void borrowed_views_hold_a_frame_until_every_view_ends(void) {
     TEST_ASSERT_NOT_NULL(scopes[index]);
   }
   const mln_gpu_sync sync = {
-    .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_CPU_COMPLETE
+    .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_KIND_CPU_COMPLETE
   };
   for (size_t index = 0; index < 2; index += 1) {
     const mln_acquired_frame held = frame;

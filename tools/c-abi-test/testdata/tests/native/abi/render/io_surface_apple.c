@@ -82,8 +82,8 @@ static void wait_for_producer(mln_acquired_frame frame) {
   MLN_TEST_OK(
     mln_acquired_frame_get_producer_sync(frame, &sync, MLN_TEST_DIAGNOSTIC)
   );
-  if (sync.kind == MLN_GPU_SYNC_CPU_COMPLETE) return;
-  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_METAL_SHARED_EVENT, sync.kind);
+  if (sync.kind == MLN_GPU_SYNC_KIND_CPU_COMPLETE) return;
+  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT, sync.kind);
   TEST_ASSERT_TRUE(sync.handle != 0);
   const uint64_t timeout_ms = 10000U * (uint64_t)mln_test_timeout_scale();
   const bool signaled = ((bool (*)(id, SEL, uint64_t, uint64_t))objc_msgSend)(
@@ -185,7 +185,7 @@ static void a_frame_renders_into_a_surface_that_the_host_reads(void) {
       MLN_GPU_EXPORT_KIND_IO_SURFACE, capabilities.export_kind
     );
     TEST_ASSERT_EQUAL_UINT32(
-      MLN_GPU_SYNC_METAL_SHARED_EVENT, capabilities.producer_sync_kind
+      MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT, capabilities.producer_sync_kind
     );
     TEST_ASSERT_EQUAL_HEX32(
       MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE |

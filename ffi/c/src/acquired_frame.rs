@@ -845,10 +845,11 @@ mod windows_tests {
     use super::*;
     use crate::generated::types::{
         MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE,
-        MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE, MLN_GPU_EXPORT_KIND_FLAG_OPAQUE_FD, MLN_GPU_SYNC_CPU_COMPLETE,
-        MLN_RENDER_BACKEND_VULKAN, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_STATUS_OK,
-        MLN_STATUS_UNSUPPORTED, mln_exported_ring_target, mln_gpu_device_capabilities, mln_gpu_device_options,
-        mln_logical_size, mln_render_session_capabilities, mln_render_target, mln_render_target_data,
+        MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE, MLN_GPU_EXPORT_KIND_FLAG_OPAQUE_FD,
+        MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_RENDER_BACKEND_VULKAN, MLN_RENDER_RESULT_RENDERED,
+        MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED, mln_exported_ring_target,
+        mln_gpu_device_capabilities, mln_gpu_device_options, mln_logical_size, mln_render_session_capabilities,
+        mln_render_target, mln_render_target_data,
     };
     use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
     use crate::map::mln_map_set_style_json;
@@ -944,7 +945,7 @@ mod windows_tests {
             // SAFETY: local outputs.
             let status = unsafe { mln_acquired_frame_get_opaque_fd(frame, &raw mut opaque, NO_DIAGNOSTIC) };
             assert_eq!(status, MLN_STATUS_UNSUPPORTED);
-            let done = mln_gpu_sync { kind: MLN_GPU_SYNC_CPU_COMPLETE, ..sized() };
+            let done = mln_gpu_sync { kind: MLN_GPU_SYNC_KIND_CPU_COMPLETE, ..sized() };
             // SAFETY: the live frame, and a local sync.
             assert_eq!(unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
         }
