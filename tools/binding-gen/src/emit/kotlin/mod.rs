@@ -55,10 +55,9 @@ use mln_ffi_model::index::{Index as Model, Target};
 use mln_ffi_model::schema::{Api, Function, IdWidth, Prim, Role, TypeDef, TypeKind, TypeRef};
 
 use self::docs::Links;
+pub use self::jni::ADAPTER_DIR;
 use super::c_abi;
 use crate::Output;
-
-pub use self::jni::ADAPTER_DIR;
 
 /// The committed public API dump, relative to the repository.
 pub const API_DUMP: &str = "bindings/kotlin/api.txt";
