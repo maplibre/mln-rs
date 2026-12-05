@@ -204,8 +204,7 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::exports::logging::mln_log_set_callback;
 const _: unsafe extern "C" fn(
     mln_logical_extent,
-    *mut u32,
-    *mut u32,
+    *mut mln_physical_size,
     *mut mln_diagnostic,
 ) -> mln_status = crate::render_target::mln_logical_extent_physical_size;
 const _: unsafe extern "C" fn(

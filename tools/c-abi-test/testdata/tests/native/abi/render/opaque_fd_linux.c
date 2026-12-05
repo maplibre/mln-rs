@@ -90,16 +90,17 @@ static mln_opaque_fd_frame frame_memory(
   MLN_TEST_OK(
     mln_acquired_frame_get_opaque_fd(frame, &memory, MLN_TEST_DIAGNOSTIC)
   );
-  uint32_t width = 0;
-  uint32_t height = 0;
+  mln_physical_size size = {0};
   MLN_TEST_OK(mln_logical_extent_physical_size(
     (mln_logical_extent){
       .width = logical_width,
       .height = logical_height,
       .scale_factor = memory.scale_factor,
     },
-    &width, &height, MLN_TEST_DIAGNOSTIC
+    &size, MLN_TEST_DIAGNOSTIC
   ));
+  const uint32_t width = size.width;
+  const uint32_t height = size.height;
   TEST_ASSERT_EQUAL_UINT32(width, memory.width);
   TEST_ASSERT_EQUAL_UINT32(height, memory.height);
   TEST_ASSERT_EQUAL_UINT32(vulkan_rgba8, memory.format);

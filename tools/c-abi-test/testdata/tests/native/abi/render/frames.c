@@ -781,21 +781,20 @@ static void physical_sizes_round_and_reject_overflow(void) {
   };
   for (size_t index = 0; index < sizeof(rows) / sizeof(rows[0]); index += 1) {
     const physical_row* row = &rows[index];
-    uint32_t width = 7;
-    uint32_t height = 7;
+    mln_physical_size size = {.width = 7, .height = 7};
     TEST_ASSERT_EQUAL_INT_MESSAGE(
-      row->expected,
-      mln_logical_extent_physical_size(row->extent, &width, &height, NULL),
+      row->expected, mln_logical_extent_physical_size(row->extent, &size, NULL),
       row->label
     );
-    // A failed call leaves the outputs alone.
+    // A failed call leaves the output alone.
     const bool ok = row->expected == MLN_STATUS_OK;
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(ok ? row->width : 7, width, row->label);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(ok ? row->height : 7, height, row->label);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(ok ? row->width : 7, size.width, row->label);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(
+      ok ? row->height : 7, size.height, row->label
+    );
   }
-  uint32_t height = 0;
   MLN_TEST_INVALID(
-    mln_logical_extent_physical_size(EXTENT(1, 1, 1.0), NULL, &height, NULL)
+    mln_logical_extent_physical_size(EXTENT(1, 1, 1.0), NULL, NULL)
   );
 }
 

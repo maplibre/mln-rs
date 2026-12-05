@@ -213,16 +213,17 @@ static void expect_buffer_size(
   uint32_t logical_width, uint32_t logical_height
 ) {
   const mln_android_hardware_buffer_frame buffer = frame_buffer(frame);
-  uint32_t width = 0;
-  uint32_t height = 0;
+  mln_physical_size size = {0};
   MLN_TEST_OK(mln_logical_extent_physical_size(
     (mln_logical_extent){
       .width = logical_width,
       .height = logical_height,
       .scale_factor = buffer.scale_factor,
     },
-    &width, &height, MLN_TEST_DIAGNOSTIC
+    &size, MLN_TEST_DIAGNOSTIC
   ));
+  const uint32_t width = size.width;
+  const uint32_t height = size.height;
   TEST_ASSERT_EQUAL_UINT32(width, buffer.width);
   TEST_ASSERT_EQUAL_UINT32(height, buffer.height);
   AHardwareBuffer_Desc description = {0};

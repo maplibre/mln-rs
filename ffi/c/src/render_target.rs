@@ -17,7 +17,7 @@ use crate::error::Error;
 use crate::exports::render_target::read_render_target;
 use crate::generated::types::{
     mln_completion, mln_diagnostic, mln_gpu_device, mln_gpu_sync, mln_logical_extent, mln_map,
-    mln_open_gl_context_provider_flags, mln_render_session, mln_render_session_attach_options, mln_render_target,
+    mln_open_gl_context_provider_flags, mln_physical_size, mln_render_session, mln_render_session_attach_options, mln_render_target,
     mln_status,
 };
 use crate::{acquired_frame, gpu_device, handles, map, render_session};
@@ -898,17 +898,13 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_target(
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_logical_extent_physical_size(
     extent: mln_logical_extent,
-    out_width: *mut u32,
-    out_height: *mut u32,
+    out_size: *mut mln_physical_size,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, non_null(out_width, out_height), {
+    export!(out_diagnostic, non_null(out_size), {
         let (width, height) = physical_size(extent)?;
-        // SAFETY: both are non-null, and the caller's contract.
-        unsafe {
-            out_width.write(width);
-            out_height.write(height);
-        }
+        // SAFETY: non-null, and the caller's contract.
+        unsafe { out_size.write(mln_physical_size { width, height }) };
         Ok(())
     })
 }

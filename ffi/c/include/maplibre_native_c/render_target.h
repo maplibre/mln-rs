@@ -1137,19 +1137,26 @@ typedef struct mln_render_target {
  * the library draws no frames into.
  *
  * Returns:
- * - MLN_STATUS_INVALID_ARGUMENT when the scaled size doesn't fit in `uint32_t`.
+ * - MLN_STATUS_INVALID_ARGUMENT when the extent's size or scale factor isn't
+ *   positive, or when the scaled size doesn't fit in 32 bits.
  */
 MLN_API mln_status mln_logical_extent_physical_size(
-  mln_logical_extent extent, uint32_t* out_width MLN_BINDING("direction=out"),
-  uint32_t* out_height MLN_BINDING("direction=out"),
+  mln_logical_extent extent,
+  mln_physical_size* out_size MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
-/** Returns the render backends that this build of the library draws with. */
+/**
+ * Returns the render backends that this build of the library draws with, and
+ * that a GPU device can render with.
+ */
 MLN_API mln_render_backend_flags
 mln_supported_render_backend_mask(void) MLN_NOEXCEPT;
 
-/** Reports the OpenGL context platforms that this build of the library has. */
+/**
+ * Returns the platform APIs whose OpenGL contexts an OpenGL device of this
+ * build wraps.
+ */
 MLN_API mln_open_gl_context_provider_flags
 mln_open_gl_supported_context_provider_mask(void) MLN_NOEXCEPT;
 
