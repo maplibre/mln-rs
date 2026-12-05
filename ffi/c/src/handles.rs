@@ -248,16 +248,16 @@ impl<T> HandleTable<T> {
 
     /// Marks `handle`'s release as pending: from here on, it names its object
     /// only for the calls that take it after a release, until a
-    /// [`remove`](Self::remove) retires it.
+    /// [`remove`](Self::remove) retires it. A handle that a teardown retired
+    /// already is left as it is, since the release that the caller started
+    /// took effect before that teardown ended.
     pub(crate) fn begin_release(&self, handle: u64) -> Result<(), Error> {
         let mut table = self.slots.lock();
-        match table.live_mut(self.kind, handle) {
-            Some(slot) => {
-                slot.releasing = true;
-                Ok(())
-            }
-            None => Err(self.fault(&table, handle)),
+        if let Some(slot) = table.live_mut(self.kind, handle) {
+            slot.releasing = true;
+            return Ok(());
         }
+        if table.issued(self.kind, handle) { Ok(()) } else { Err(self.fault(&table, handle)) }
     }
 
     /// Starts a dispose of `handle`'s object, whose teardown ends later:
@@ -779,6 +779,11 @@ mod tests {
         let released = table.insert(Arc::new(())).unwrap();
         table.begin_release(released).unwrap();
         assert!(table.begin_dispose(released).unwrap().is_none());
+        // A release whose handle a dispose's teardown retired first still
+        // took effect.
+        table.remove(released).unwrap();
+        assert!(table.begin_release(released).is_ok());
+        assert_eq!(table.begin_release(0).unwrap_err().status(), MLN_STATUS_INVALID_ARGUMENT);
         assert_eq!(table.begin_dispose(0).unwrap_err().status(), MLN_STATUS_INVALID_ARGUMENT);
     }
 
