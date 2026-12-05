@@ -5,7 +5,7 @@
 //! platform's source.
 
 use core::ffi::c_void;
-use std::sync::{OnceLock, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Duration;
 
 use ::mln_runtime::frame_pacer::{FramePacer, VsyncSource, Vsyncs};
@@ -17,16 +17,16 @@ use super::tests::{
 use super::*;
 use crate::exports::map::mln_map_set_style_json;
 use crate::exports::render_session::{
-    mln_render_session_barrier, mln_render_session_drain_frame_results, mln_render_session_set_frame_pacing,
-    mln_render_session_stop_frame_pacing,
+    mln_map_attach, mln_render_session_barrier, mln_render_session_drain_frame_results,
+    mln_render_session_set_frame_pacing, mln_render_session_stop_frame_pacing,
 };
 use crate::generated::types::{
     MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW, MLN_RENDER_RESULT_RENDERED,
-    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED, mln_completion_result,
-    mln_frame_pacing_options, mln_map, mln_map_update, mln_render_frame_result_list, mln_runtime,
+    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED,
+    mln_completion_result, mln_diagnostic, mln_frame_pacing_options, mln_map, mln_map_update,
+    mln_render_frame_result_list, mln_runtime, mln_status,
 };
 use crate::map::tests::{create_map, options, release_map, view};
-use crate::render_target::mln_map_attach;
 use crate::runtime::tests::{Waiter, channel_completion, create as create_runtime, release as release_runtime};
 
 const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();

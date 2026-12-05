@@ -151,6 +151,12 @@ impl Wake {
         self.0.is_none()
     }
 
+    /// The runtime's form of the wake, or none for a wake that calls
+    /// nothing.
+    pub(crate) fn runtime(&self) -> Option<mln_runtime::Wake> {
+        self.0.clone()
+    }
+
     /// Tells the host that work is ready.
     pub fn notify(&self) {
         if let Some(wake) = &self.0 {

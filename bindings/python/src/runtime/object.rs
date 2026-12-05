@@ -30,13 +30,11 @@ pub(crate) struct Handle<T> {
     /// What errors call the object, such as "runtime".
     what: &'static str,
     /// The thread that the first thread-bound call came from.
-    #[expect(dead_code, reason = "no method of the surface is thread-bound or taken after a release yet")]
     thread: Mutex<Option<ThreadId>>,
 }
 
 /// What a call needs of the handle that it takes its object from.
 #[derive(Clone, Copy, Debug)]
-#[expect(dead_code, reason = "no method of the surface is thread-bound or taken after a release yet")]
 pub(crate) struct Access {
     /// The call belongs to the thread that made the first such call on the
     /// object, and raises `WrongThreadError` on any other.
@@ -51,7 +49,6 @@ enum Slot<T> {
     Consumed,
     /// A release of the object is pending, which only the calls that take
     /// it after a release still take it from.
-    #[expect(dead_code, reason = "no method of the surface is thread-bound or taken after a release yet")]
     Releasing(T),
     /// A release or dispose of the object succeeded.
     Released,
@@ -71,7 +68,6 @@ impl<T: Clone> Handle<T> {
     }
 
     /// The object, for a call that needs `access`.
-    #[expect(dead_code, reason = "no method of the surface is thread-bound or taken after a release yet")]
     pub(crate) fn get_as(&self, py: Python<'_>, access: Access) -> PyResult<T> {
         let object = match &*self.object.lock() {
             Slot::Live(object) => object.clone(),
@@ -105,7 +101,6 @@ impl<T: Clone> Handle<T> {
     /// Marks the object's release as pending, once its release starts: only
     /// the calls that take it after a release take it until
     /// [`release`](Self::release).
-    #[expect(dead_code, reason = "no method of the surface is thread-bound or taken after a release yet")]
     pub(crate) fn begin_release(&self) {
         let mut slot = self.object.lock();
         if let Slot::Live(object) = &*slot {
@@ -117,7 +112,6 @@ impl<T: Clone> Handle<T> {
     /// object's release as pending as [`begin_release`](Self::begin_release)
     /// does. `None` when a release or dispose is pending already, or a call
     /// retired the object, which leaves nothing to do.
-    #[expect(dead_code, reason = "no method of the surface is thread-bound or taken after a release yet")]
     pub(crate) fn begin_dispose(&self) -> Option<T> {
         let mut slot = self.object.lock();
         let Slot::Live(object) = &*slot else { return None };
@@ -129,7 +123,6 @@ impl<T: Clone> Handle<T> {
     /// Retires the handle once `ended`, the teardown that a dispose started,
     /// ends: until then, only the calls that take the object after a release
     /// take it.
-    #[expect(dead_code, reason = "no method of the surface is thread-bound or taken after a release yet")]
     pub(crate) fn release_when(&self, ended: Completion<()>)
     where
         T: Send + 'static,

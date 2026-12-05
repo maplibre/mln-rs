@@ -282,10 +282,6 @@ impl Held {
     /// # Errors
     ///
     /// As [`Wake::new`].
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the exports of options with wakes call it, and the surface has none yet")
-    )]
     pub(crate) fn wake(&mut self, wake: mln_wake) -> Result<mln_ffi_runtime::vocab::Wake, Error> {
         let wake = Wake::new(&wake)?;
         if wake.callback.is_none() {

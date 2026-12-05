@@ -32,7 +32,6 @@ typedef struct mln_test_target_call {
   mln_gpu_device device;
   mln_render_session_attach_options options;
   bool null_descriptor;
-  bool null_options;
   bool null_session;
   bool null_completion;
   union {
@@ -74,7 +73,7 @@ static inline mln_status mln_test_submit_target_attach(
   const mln_completion completion = mln_test_discard_completion();
   const mln_status status = mln_map_attach(
     call->map, call->null_descriptor ? NULL : &call->descriptor.target,
-    call->device, call->null_options ? NULL : &call->options,
+    call->device, &call->options,
     call->null_session ? NULL : &session,
     call->null_completion ? NULL : &completion, diagnostic
   );
@@ -105,9 +104,6 @@ static inline void mln_test_call_without_map(void* call) {
 static inline void mln_test_call_without_descriptor(void* call) {
   ((mln_test_target_call*)call)->null_descriptor = true;
 }
-static inline void mln_test_call_without_options(void* call) {
-  ((mln_test_target_call*)call)->null_options = true;
-}
 static inline void mln_test_call_with_zero_driver(void* call) {
   ((mln_test_target_call*)call)->options.driver = 0;
 }
@@ -136,8 +132,6 @@ static inline void mln_test_run_attach_table(
     {"null map", mln_test_call_without_map, MLN_STATUS_INVALID_ARGUMENT, NULL},
     {"null descriptor", mln_test_call_without_descriptor,
      MLN_STATUS_INVALID_ARGUMENT, NULL},
-    {"null options", mln_test_call_without_options, MLN_STATUS_INVALID_ARGUMENT,
-     NULL},
     {"undersized options", mln_test_call_with_undersized_options,
      MLN_STATUS_INVALID_ARGUMENT, NULL},
     {"null session output", mln_test_call_without_session,
@@ -167,13 +161,15 @@ static inline mln_render_session mln_test_create_disposed_session(mln_map map) {
   return session;
 }
 
-// Runs the row every set_target checks itself, then the backend's `rows`, then
-// the defaults in `call` unchanged. The defaults name a session from
-// mln_test_create_disposed_session() and a well-formed replacement. Every
-// build checks a replacement before the session and the completion, so each
-// row gets its edit's status whatever the session's state, and the defaults
-// reach the disposed session. A row that depends on the session's state names
-// a live one instead.
+// Runs the row every set_target checks itself, then the backend's `rows`,
+// then the defaults in `call` unchanged. set_target resolves its session
+// before it reads its replacement, so the rows run against a live offscreen
+// session that the runner attaches to the call's map, which must have none,
+// and releases after. Each row gets its edit's status from the replacement,
+// which a session of any kind checks first. The defaults name a session from
+// mln_test_create_disposed_session() and a well-formed replacement, which
+// reaches the stale session. A row that depends on the session's own target
+// names a session of that target instead.
 static inline void mln_test_run_set_target_table(
   mln_test_validation_call submit, const mln_test_target_call* call,
   const mln_test_validation_case* rows, size_t row_count
@@ -185,12 +181,18 @@ static inline void mln_test_run_set_target_table(
   static const mln_test_validation_case well_formed = {
     "a well-formed replacement", NULL, MLN_STATUS_INVALID_STATE, "stale"
   };
+  mln_test_render_fixture fixture = {0};
+  TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(call->map, &fixture)
+  );
+  mln_test_target_call live = *call;
+  live.session = fixture.session;
   mln_test_run_validation_table(
-    &null_replacement, 1, call, sizeof(*call), submit, NULL
+    &null_replacement, 1, &live, sizeof(live), submit, NULL
   );
   mln_test_run_validation_table(
-    rows, row_count, call, sizeof(*call), submit, NULL
+    rows, row_count, &live, sizeof(live), submit, NULL
   );
+  mln_test_render_fixture_destroy(&fixture);
   mln_test_run_validation_table(
     &well_formed, 1, call, sizeof(*call), submit, NULL
   );

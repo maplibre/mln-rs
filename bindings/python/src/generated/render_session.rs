@@ -13,6 +13,20 @@ use crate::runtime::{self, Name};
 #[pyclass(frozen, weakref, module = "mln.render_session", name = "RenderSession")]
 pub(crate) struct PyRenderSession(runtime::object::Handle<api::render_session::RenderSession>);
 
+/// The Python object of each render session.
+static RENDER_SESSION_OBJECTS: runtime::object::Identity<api::render_session::RenderSession> =
+    runtime::object::Identity::new();
+
+/// The Python object of `object`: the `RenderSession` that holds it, or a new one.
+pub(crate) fn encode_render_session(
+    py: Python<'_>,
+    object: api::render_session::RenderSession,
+) -> PyResult<Bound<'_, PyAny>> {
+    let python = RENDER_SESSION_OBJECTS
+        .wrap(py, object, |object| PyRenderSession(runtime::object::Handle::new(object, "render session")))?;
+    Ok(python.into_any())
+}
+
 #[pymethods]
 impl PyRenderSession {
     /// Detaches the session from its map and frees its graphics objects.
@@ -52,14 +66,19 @@ impl PyRenderSession {
         let started = Python::attach(|py| -> PyResult<_> {
             let object = self.0.get(py)?;
             let started = runtime::call(py, move || object.release())?;
-            self.0.release();
+            self.0.begin_release();
             Ok(started)
         })?;
-        let result = runtime::completion::settle(started).await;
-        Python::attach(|py| {
-            result.map_err(|error| runtime::raise(py, error))?;
-            Ok(py.None())
-        })
+        let settled: PyResult<Py<PyAny>> = async {
+            let result = runtime::completion::settle(started).await;
+            Python::attach(|py| {
+                result.map_err(|error| runtime::raise(py, error))?;
+                Ok(py.None())
+            })
+        }
+        .await;
+        self.0.release();
+        settled
     }
 
     /// Releases the session in any state, and finishes in the background.
@@ -69,12 +88,99 @@ impl PyRenderSession {
     /// you hold, which ends those frames. Keep servicing a session that your graphics thread drives
     /// until its driver work no longer accepts it. A session that was released or disposed already is
     /// left as it is.
+    ///
+    /// The methods that take the render session after a release take it until the teardown that this
+    /// starts ends. A dispose while a release or dispose is pending leaves the render session to that
+    /// teardown.
     #[pyo3(signature = ())]
     fn dispose(&self, py: Python<'_>) -> PyResult<()> {
-        let Some(object) = self.0.live() else { return Ok(()) };
-        runtime::call(py, move || object.dispose())?;
-        self.0.release();
-        Ok(())
+        let Some(object) = self.0.begin_dispose() else { return Ok(()) };
+        match runtime::call(py, move || object.dispose()) {
+            Ok(ended) => {
+                self.0.release_when(ended);
+                Ok(())
+            }
+
+            Err(error) => {
+                self.0.release();
+                Err(error)
+            }
+        }
+    }
+
+    /// Gives the session a window, surface, or borrowed ring to render to in place of its target, and
+    /// resizes the map to it.
+    ///
+    /// Use it to give the session a target again after
+    /// :meth:`~mln.render_session.RenderSession.release_target`, to move it to another window or
+    /// surface, or to give a borrowed ring new textures, such as of a new size. The session renders to
+    /// ``target`` with the device that it attached with. Once the replacement completes, the session no
+    /// longer uses the old target. A borrowed ring takes only a ring of the kind it attached with, with
+    /// as many textures, with depth textures only when it attached with them, and with the same
+    /// formats, final layouts, and owner. Release every acquired frame of a borrowed ring first.
+    ///
+    /// For a borrowed ring, the replacement completes with a :class:`~mln.render_target.GpuSync`: wait
+    /// for it before you reuse or destroy the textures that the new ring doesn't have, as
+    /// :meth:`~mln.render_session.RenderSession.release_target` says. When it lets go of no textures,
+    /// such as after a release, the sync is :attr:`~mln.render_target.GpuSyncKind.CPU_COMPLETE`. The
+    /// object that the sync names belongs to the session, as
+    /// :meth:`~mln.render_session.RenderSession.release_target` says. For another target, the
+    /// completion has no value.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when the target breaks a rule of its kind, when its
+    ///     size at the session's scale factor is too large, or when a borrowed ring gets more or fewer
+    ///     textures than it attached with, or depth textures but not one for each texture.
+    /// :raises ~mln.errors.StateError: when a window is minimized or has no client area, or while you
+    ///     hold one of a borrowed ring's acquired frames.
+    /// :raises ~mln.errors.UnsupportedError: when the session renders offscreen or into an exported
+    ///     ring, when ``target`` is offscreen or an exported ring, when a session that presents gets a
+    ///     borrowed ring or a borrowed ring gets anything else, or when no backend of this build
+    ///     renders to the target's kind. An exported ring takes a new size from
+    ///     :meth:`~mln.render_session.RenderSession.resize` instead.
+    /// :raises ~mln.errors.StateError: when a window was minimized or had no client area when the
+    ///     replacement ran.
+    /// :raises ~mln.errors.UnsupportedError: when the session's device can't render to ``target``, the
+    ///     new target needs a different color format or pre-rotation support than the old one, or a
+    ///     borrowed ring's new textures differ from the old ones in their formats, final layouts, or
+    ///     owner, or in having depth textures. Attach a new session instead.
+    /// :raises ~mln.errors.FailedError: when the library can't render to the new target.
+    #[pyo3(signature = (target))]
+    async fn set_target(&self, target: Py<PyAny>) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let target = target.bind(py);
+            let target = crate::generated::render_target::decode_render_target(target, Name::Arg("target"))?;
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.set_target(target))
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(runtime::value::encode_optional(py, value, crate::generated::render_target::encode_gpu_sync)?.unbind())
+        })
+    }
+
+    /// Runs the session's ready graphics work on your graphics thread.
+    ///
+    /// Use it for a session that :attr:`~mln.render_target.RenderDriverKind.CALLER_GRAPHICS_THREAD`
+    /// drives. Call it each time :meth:`driver_work_wake <mln.maps.Map.attach>` is called, even while
+    /// you demand no frames, until a detach, release, or disposal of the session finishes. It returns
+    /// once no work is ready.
+    ///
+    /// The render session belongs to the first thread that calls one of its thread-bound methods, until
+    /// it's released: a call from another thread raises :class:`~mln.errors.WrongThreadError`.
+    ///
+    /// It takes the render session while a release or dispose of it is pending, until the teardown that
+    /// it started ends.
+    ///
+    /// :raises ~mln.errors.BusyError: when called while a service of the session already runs on this
+    ///     thread, from a callback that the service runs.
+    /// :raises ~mln.errors.StateError: when a core worker drives the session.
+    /// :raises ~mln.errors.TargetLostError: once an abandon of the session took effect.
+    #[pyo3(signature = ())]
+    fn service_driver_work(&self, py: Python<'_>) -> PyResult<()> {
+        let access = runtime::object::Access { thread_bound: true, after_release: true };
+        let object = self.0.get_as(py, access)?;
+        runtime::call(py, move || object.service_driver_work())
     }
 
     /// Stops the session right away, without running its pending graphics work.

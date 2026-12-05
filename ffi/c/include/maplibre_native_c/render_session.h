@@ -19,6 +19,7 @@
 #include "map.h"
 #include "render_target.h"
 #include "runtime.h"
+#include "wake.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -30,6 +31,69 @@ extern "C" {
  * it.
  */
 #define MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE UINT64_C(0xFFFFFFFFFFFFFFFF)
+
+/** Options for attaching a render session to a map. */
+typedef struct mln_render_session_attach_options {
+  uint32_t size;
+  /**
+   * The thread that runs the session's graphics work, which depends on the
+   * target.
+   *
+   * A borrowed ring of WebGPU textures, and a XAML `SwapChainPanel` on the
+   * panel's UI thread, take MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD. An
+   * offscreen target, a window, a DirectComposition visual, and an exported
+   * ring take MLN_RENDER_DRIVER_KIND_CORE_WORKER. A web canvas and a borrowed
+   * ring of WebGL2 textures take either one: in a browser both run on the
+   * thread that loaded the library, MLN_RENDER_DRIVER_KIND_CORE_WORKER in the
+   * library's own tasks, and MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD when
+   * you service the session. A Metal layer, a Vulkan surface, an OpenGL
+   * surface, and a borrowed ring of Metal, Vulkan, D3D12, or OpenGL textures
+   * take either one too, but a build may drive these on
+   * MLN_RENDER_DRIVER_KIND_CORE_WORKER only, and fails an attach with
+   * MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD then. An attach with another
+   * driver fails as unsupported.
+   */
+  mln_render_driver_kind driver;
+  /**
+   * The kinds of mln_gpu_sync that you can wait on before you read an acquired
+   * frame. The session uses one of them that its target supports. With none,
+   * the session picks a kind that names no object to wait on.
+   */
+  mln_gpu_sync_kind_flags producer_sync_kinds;
+  /**
+   * Called when frame results are waiting for
+   * mln_render_session_drain_frame_results(). It isn't called again until a
+   * drain takes them.
+   */
+  mln_wake frame_wake;
+  /**
+   * Called when the session has something new to draw. Demand a frame at your
+   * next display refresh. It isn't called again until you demand a frame, or
+   * while the session has no target.
+   */
+  mln_wake redraw_wake;
+  /**
+   * Called when a session driven by
+   * MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD has work for
+   * mln_render_session_service_driver_work(). It isn't called again until a
+   * service runs. It's never called on your graphics thread during a service:
+   * the service runs the work that comes while it runs, so you can service the
+   * session from the wake.
+   */
+  mln_wake driver_work_wake;
+  /**
+   * Whether an exported ring keeps the depth and stencil of each frame for you,
+   * so that you can draw into the frame depth-tested against the map, as its
+   * mln_frame_projection says. An acquired frame's getter of the device's API,
+   * such as its Vulkan texture's, gets the frame's depth texture on the device,
+   * and its opaque file descriptor shares it across APIs when
+   * mln_gpu_device_capabilities.depth_export_kinds has the ring's kind. Keeping
+   * depth costs memory bandwidth, most on tile-based GPUs. A borrowed ring
+   * keeps depth in the textures that you give it instead, and the other targets
+   * keep none, so an attach to them with `keep_depth` fails as unsupported.
+   */
+  bool keep_depth;
+} mln_render_session_attach_options;
 
 /** What an abandon of a render session did with its graphics objects. */
 typedef enum mln_render_abandon_disposition : uint32_t {
@@ -230,6 +294,49 @@ typedef struct mln_render_session_snapshot {
 } mln_render_session_snapshot;
 
 /**
+ * Attaches a render session that renders the map into `target`.
+ *
+ * The session renders on `device`. Without a device, the session creates a
+ * device with the default options, and releases it when the session ends.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_ARGUMENT when the target breaks a rule of its kind, such
+ *   as a borrowed ring with depth textures, but not one for each of its
+ *   textures, or when its size at the map's scale factor is too large.
+ * - MLN_STATUS_INVALID_STATE when the map already has a render session, or a
+ *   window is minimized or has no client area.
+ * - MLN_STATUS_UNSUPPORTED when the device's
+ *   mln_gpu_device_capabilities.target_kinds lacks the target's kind, or,
+ *   without a device, when no backend of this build renders to it, when
+ *   mln_render_session_attach_options.driver doesn't run sessions of the
+ *   target's kind, when mln_render_session_attach_options.keep_depth is set for
+ *   a target other than an exported ring, or when a borrowed ring's depth
+ *   format isn't one of the device's
+ *   mln_gpu_device_capabilities.depth_stencil_formats.
+ *
+ * Completes with:
+ * - MLN_STATUS_INVALID_STATE when a window was minimized or had no client area
+ *   when the attach ran.
+ * - MLN_STATUS_UNSUPPORTED when the GPU or the graphics driver can't present to
+ *   the window.
+ * - MLN_STATUS_NATIVE_ERROR when the session has no device and the platform
+ *   can't create one, or when the library can't create its graphics context or
+ *   present to the window.
+ *
+ * Lifetimes:
+ * The library uses `device` only until the function returns.
+ *
+ * On success, `out_session` holds the new handle when the function returns, and
+ * the completion runs once the object is ready.
+ */
+MLN_API mln_status mln_map_attach(
+  mln_map map, const mln_render_target* target, mln_gpu_device device,
+  const mln_render_session_attach_options* options,
+  mln_render_session* out_session, const mln_completion* completion,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
  * Detaches the session from its map and frees its graphics objects.
  *
  * Release every acquired frame first. Pending frame demands finish as their
@@ -275,8 +382,93 @@ MLN_API mln_status mln_render_session_release(
  * session whose frames you hold, which ends those frames. Keep servicing a
  * session that your graphics thread drives until its driver work no longer
  * accepts it. A session that was released or disposed already is left as it is.
+ *
+ * Lifetimes:
+ * The functions that take `session` after a release take it until the teardown
+ * that this starts ends. A dispose while a release or dispose is pending leaves
+ * `session` to that teardown.
  */
 MLN_API mln_status mln_render_session_dispose(
+  mln_render_session session, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Gives the session a window, surface, or borrowed ring to render to in place
+ * of its target, and resizes the map to it.
+ *
+ * Use it to give the session a target again after
+ * mln_render_session_release_target(), to move it to another window or surface,
+ * or to give a borrowed ring new textures, such as of a new size. The session
+ * renders to `target` with the device that it attached with. Once the
+ * replacement completes, the session no longer uses the old target. A borrowed
+ * ring takes only a ring of the kind it attached with, with as many textures,
+ * with depth textures only when it attached with them, and with the same
+ * formats, final layouts, and owner. Release every acquired frame of a borrowed
+ * ring first.
+ *
+ * For a borrowed ring, the replacement completes with a mln_gpu_sync: wait for
+ * it before you reuse or destroy the textures that the new ring doesn't have,
+ * as mln_render_session_release_target() says. When it lets go of no textures,
+ * such as after a release, the sync is MLN_GPU_SYNC_KIND_CPU_COMPLETE. The
+ * object that the sync names belongs to the session, as
+ * mln_render_session_release_target() says. For another target, the completion
+ * has no value.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_ARGUMENT when the target breaks a rule of its kind, when
+ *   its size at the session's scale factor is too large, or when a borrowed
+ *   ring gets more or fewer textures than it attached with, or depth textures
+ *   but not one for each texture.
+ * - MLN_STATUS_INVALID_STATE when a window is minimized or has no client area,
+ *   or while you hold one of a borrowed ring's acquired frames.
+ * - MLN_STATUS_UNSUPPORTED when the session renders offscreen or into an
+ *   exported ring, when `target` is offscreen or an exported ring, when a
+ *   session that presents gets a borrowed ring or a borrowed ring gets anything
+ *   else, or when no backend of this build renders to the target's kind. An
+ *   exported ring takes a new size from mln_render_session_resize() instead.
+ *
+ * Completes with:
+ * - MLN_STATUS_INVALID_STATE when a window was minimized or had no client area
+ *   when the replacement ran.
+ * - MLN_STATUS_UNSUPPORTED when the session's device can't render to `target`,
+ *   the new target needs a different color format or pre-rotation support than
+ *   the old one, or a borrowed ring's new textures differ from the old ones in
+ *   their formats, final layouts, or owner, or in having depth textures. Attach
+ *   a new session instead.
+ * - MLN_STATUS_NATIVE_ERROR when the library can't render to the new target.
+ *
+ * Lifetimes:
+ * On success, the completion result's `value` points to one `mln_gpu_sync`, or
+ * none with a `value_count` of 0, which stays valid until the callback returns.
+ */
+MLN_API mln_status mln_render_session_set_target(
+  mln_render_session session, const mln_render_target* target,
+  const mln_completion* completion, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Runs the session's ready graphics work on your graphics thread.
+ *
+ * Use it for a session that MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD
+ * drives. Call it each time mln_render_session_attach_options.driver_work_wake
+ * is called, even while you demand no frames, until a detach, release, or
+ * disposal of the session finishes. It returns once no work is ready.
+ *
+ * Returns:
+ * - MLN_STATUS_BUSY when called while a service of the session already runs on
+ *   this thread, from a callback that the service runs.
+ * - MLN_STATUS_INVALID_STATE when a core worker drives the session.
+ * - MLN_STATUS_TARGET_LOST once an abandon of the session took effect.
+ *
+ * Lifetimes:
+ * `session` belongs to the first thread that calls one of its thread-bound
+ * functions, until it's released: a call of this function from another thread
+ * returns MLN_STATUS_WRONG_THREAD.
+ *
+ * It takes `session` while a release or dispose of it is pending, until the
+ * teardown that it started ends.
+ */
+MLN_API mln_status mln_render_session_service_driver_work(
   mln_render_session session, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
@@ -570,94 +762,6 @@ MLN_API mln_status mln_render_session_dump_debug_logs(
 // ffi/c/handwritten/render_session.h, until the binding model holds them.
 
 /**
- * Attaches a render session that renders the map into `target`.
- *
- * The session renders on `device`. When `device` is null, the session creates
- * a device with the default options, and releases it when the session ends.
- *
- * Returns:
- * - MLN_STATUS_INVALID_ARGUMENT when a borrowed ring has depth textures, but
- *   not one for each of its textures.
- * - MLN_STATUS_INVALID_STATE when the map already has a render session, or a
- *   window is minimized or has no client area.
- * - MLN_STATUS_UNSUPPORTED when the device's
- *   mln_gpu_device_capabilities.target_kinds lacks the target's kind, or, for
- *   a null `device`, when no backend of this build renders to it, when
- *   `options` sets `keep_depth` for a target other than an exported ring, or
- *   when a borrowed ring's depth format isn't one of the device's
- *   mln_gpu_device_capabilities.depth_stencil_formats.
- *
- * Completes with:
- * - MLN_STATUS_INVALID_STATE when a window was minimized or had no client
- *   area when the attach ran.
- * - MLN_STATUS_UNSUPPORTED when the GPU or the graphics driver can't present
- *   to the window.
- * - MLN_STATUS_NATIVE_ERROR when `device` is null and the platform can't
- *   create a device, or when the library can't create its graphics context or
- *   present to the window.
- */
-MLN_BINDING("execution=lifecycle")
-MLN_API mln_status mln_map_attach(
-  mln_map map, const mln_render_target* target,
-  mln_gpu_device device MLN_BINDING("nullable=true"),
-  const mln_render_session_attach_options* options,
-  mln_render_session* out_session MLN_BINDING("direction=out"),
-  const mln_completion* completion, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Replaces the window, surface, or borrowed ring that the session renders to,
- * and resizes the map to it.
- *
- * Use it to give the session a target again after
- * mln_render_session_release_target(), to move it to another window or
- * surface, or to give a borrowed ring new textures, such as of a new size. The
- * session renders to `target` with the device that it attached with. Once the
- * replacement completes, the session no longer uses the old target. A
- * borrowed ring takes only a ring of the kind it attached with, with as many
- * textures, with depth textures only when it attached with them, and with the
- * same formats, final layouts, and owner. Release every acquired frame of a
- * borrowed ring first. For a borrowed ring, the replacement completes with an
- * mln_gpu_sync: wait for it before you reuse or destroy the textures that the
- * new ring doesn't have, as mln_render_session_release_target() says. When it
- * lets go of no textures, such as after a release, the sync is
- * MLN_GPU_SYNC_KIND_CPU_COMPLETE. For another target, the completion has no
- * value.
- *
- * Returns:
- * - MLN_STATUS_INVALID_ARGUMENT when a borrowed ring gets more or fewer
- *   textures than it attached with, or depth textures but not one for each
- *   texture.
- * - MLN_STATUS_INVALID_STATE when a window is minimized or has no client
- *   area, or while you hold one of a borrowed ring's acquired frames.
- * - MLN_STATUS_UNSUPPORTED when the session renders offscreen or into an
- *   exported ring, when `target` is offscreen or an exported ring, when a
- *   session that presents gets a borrowed ring or a borrowed ring gets
- *   anything else, or when no backend of this build renders to the target's
- *   kind. An exported ring takes a new size from mln_render_session_resize()
- *   instead.
- *
- * Completes with:
- * - MLN_STATUS_INVALID_STATE when a window was minimized or had no client
- *   area when the replacement ran.
- * - MLN_STATUS_UNSUPPORTED when the session's device can't render to
- *   `target`, the new target needs a different color format or pre-rotation
- *   support than the old one, or a borrowed ring's new textures differ from
- *   the old ones in their formats, final layouts, or owner, or in having
- *   depth textures. Attach a new session instead.
- * - MLN_STATUS_NATIVE_ERROR when the library can't render to the new target.
- *
- * Lifetimes:
- * The object that the sync names belongs to the session, as
- * mln_render_session_release_target() says.
- */
-MLN_BINDING("execution=operation;result=mln_gpu_sync;nullable=true")
-MLN_API mln_status mln_render_session_set_target(
-  mln_render_session session, const mln_render_target* target,
-  const mln_completion* completion, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
  * Takes the newest rendered frame from the session's texture ring, if one is
  * ready.
  *
@@ -759,27 +863,6 @@ MLN_API mln_status mln_acquired_frame_view_begin(
 /** Ends a view that mln_acquired_frame_view_begin() began. */
 MLN_API void mln_acquired_frame_view_end(
   void* scope MLN_BINDING("kind=context")
-) MLN_NOEXCEPT;
-
-/**
- * Runs the session's ready graphics work on your graphics thread.
- *
- * Use it with MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, and call it from
- * the same thread every time. Call it each time
- * mln_render_session_attach_options.driver_work_wake is called, even while you
- * demand no frames, until a detach, release, or disposal of the session
- * finishes. It returns once no work is ready.
- *
- * It accepts a released or disposed session until that release or disposal
- * finishes.
- *
- * Returns:
- * - MLN_STATUS_BUSY when called while a service of the session already runs on
- *   this thread, from a callback that the service runs.
- */
-MLN_BINDING("after_release=true")
-MLN_API mln_status mln_render_session_service_driver_work(
-  mln_render_session session, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**

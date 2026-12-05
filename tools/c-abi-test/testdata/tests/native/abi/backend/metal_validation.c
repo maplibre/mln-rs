@@ -160,14 +160,25 @@ static void metal_attach_rejects_malformed_calls(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-// set_target checks its ring before the session, so these rows cover a row
-// for each pointer and handle it reads, and its own steps.
+// set_target's rows cover a row for each pointer and handle it reads, and its
+// own steps. The shared rows fail before they read a texture, so they name a
+// fake one.
 static void metal_set_target_rejects_malformed_replacements(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_test_target_call call =
     mln_test_target_call_default(map, MLN_RENDER_DRIVER_KIND_CORE_WORKER);
   call.session = mln_test_create_disposed_session(map);
+  describe_ring(&call, MLN_TEST_FAKE_HANDLE);
+  static const mln_test_validation_case ring_rows[] = {
+    MLN_TEST_BORROWED_CASES(metal_borrowed_textures),
+    {"null texture", ring_without_texture, MLN_STATUS_INVALID_ARGUMENT, NULL},
+  };
+  mln_test_run_set_target_table(
+    mln_test_submit_target_set_target, &call, ring_rows,
+    sizeof(ring_rows) / sizeof(ring_rows[0])
+  );
+
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
   // The ring-depth row needs a live ring, whose device makes the textures.
   mln_test_render_fixture fixture = {0};
@@ -191,19 +202,6 @@ static void metal_set_target_rejects_malformed_replacements(void) {
   mln_test_graphics_texture_info second_info = {0};
   TEST_ASSERT_TRUE(mln_test_graphics_texture_get_info(second, &second_info));
   second_texture = second_info.metal_texture;
-#else
-  describe_ring(&call, MLN_TEST_FAKE_HANDLE);
-#endif
-  static const mln_test_validation_case ring_rows[] = {
-    MLN_TEST_BORROWED_CASES(metal_borrowed_textures),
-    {"null texture", ring_without_texture, MLN_STATUS_INVALID_ARGUMENT, NULL},
-  };
-  mln_test_run_set_target_table(
-    mln_test_submit_target_set_target, &call, ring_rows,
-    sizeof(ring_rows) / sizeof(ring_rows[0])
-  );
-
-#if defined(MLN_FFI_TEST_BACKEND_METAL)
   call.session = fixture.session;
   static const mln_test_validation_case session_rows[] = {
     {"more textures than the session's ring has slots", ring_with_another_depth,

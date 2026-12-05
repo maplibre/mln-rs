@@ -1397,6 +1397,21 @@ pub struct mln_source_feature {
     pub source_layer_id: mln_buffer_view,
 }
 pub const MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE: u64 = 18446744073709551615;
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_render_session_attach_options {
+    pub size: u32,
+    pub driver: mln_render_driver_kind,
+    pub producer_sync_kinds: mln_gpu_sync_kind_flags,
+    pub frame_wake: mln_wake,
+    pub redraw_wake: mln_wake,
+    pub driver_work_wake: mln_wake,
+    pub keep_depth: bool,
+}
+const _: () = assert!(core::mem::offset_of!(mln_render_session_attach_options, size) == 0);
+unsafe impl crate::abi::Versioned for mln_render_session_attach_options {
+    const NAME: &'static str = "mln_render_session_attach_options";
+}
 pub type mln_render_abandon_disposition = u32;
 pub const MLN_RENDER_ABANDON_DISPOSITION_CLEAN: mln_render_abandon_disposition = 0;
 pub const MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED: mln_render_abandon_disposition = 1;

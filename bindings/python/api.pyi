@@ -1564,7 +1564,7 @@ from dataclasses import dataclass
 from types import TracebackType
 from typing import Self, final
 
-from mln import Json
+from mln import Json, Signal, Started
 from mln.camera import CameraQueryResult, CameraTransitionEnd, CameraUpdateMode
 from mln.gesture import (
     GestureAxes,
@@ -1572,6 +1572,9 @@ from mln.gesture import (
     GestureMetrics,
     GestureRecognizer,
 )
+from mln.gpu_device import GpuDevice
+from mln.render_session import RenderSession
+from mln.render_target import GpuSyncKinds, RenderDriverKind, RenderTarget
 from mln.runtime import OfflineRegionId, RuntimeEvents
 from mln.style import (
     CanonicalTileId,
@@ -2912,6 +2915,104 @@ class Map:
             ``source_id``.
         :raises ~mln.errors.InvalidArgumentError: when the source named
             ``source_id`` isn't a plugin source.
+        """
+
+    def attach(
+        self,
+        target: RenderTarget,
+        *,
+        device: GpuDevice | None = None,
+        driver: RenderDriverKind,
+        producer_sync_kinds: GpuSyncKinds,
+        frame_wake: Signal | None = None,
+        redraw_wake: Signal | None = None,
+        driver_work_wake: Signal | None = None,
+        keep_depth: bool,
+    ) -> Started[RenderSession]:
+        """Attaches a render session that renders the map into ``target``.
+
+        The session renders on ``device``. Without a device, the session creates a
+        device with the default options, and releases it when the session ends.
+
+        Returns a :class:`~mln.Started` at once: await it for the object once it's
+        ready, or take its :attr:`~mln.Started.object` before then, when your own
+        calls make it ready.
+
+        :param driver: The thread that runs the session's graphics work, which
+            depends on the target. A borrowed ring of WebGPU textures, and a XAML
+            ``SwapChainPanel`` on the panel's UI thread, take
+            :attr:`~mln.render_target.RenderDriverKind.CALLER_GRAPHICS_THREAD`. An
+            offscreen target, a window, a DirectComposition visual, and an
+            exported ring take
+            :attr:`~mln.render_target.RenderDriverKind.CORE_WORKER`. A web canvas
+            and a borrowed ring of WebGL2 textures take either one: in a browser
+            both run on the thread that loaded the library,
+            :attr:`~mln.render_target.RenderDriverKind.CORE_WORKER` in the
+            library's own tasks, and
+            :attr:`~mln.render_target.RenderDriverKind.CALLER_GRAPHICS_THREAD`
+            when you service the session. A Metal layer, a Vulkan surface, an
+            OpenGL surface, and a borrowed ring of Metal, Vulkan, D3D12, or OpenGL
+            textures take either one too, but a build may drive these on
+            :attr:`~mln.render_target.RenderDriverKind.CORE_WORKER` only, and
+            fails an attach with
+            :attr:`~mln.render_target.RenderDriverKind.CALLER_GRAPHICS_THREAD`
+            then. An attach with another driver fails as unsupported.
+        :param producer_sync_kinds: The kinds of
+            :class:`~mln.render_target.GpuSync` that you can wait on before you
+            read an acquired frame. The session uses one of them that its target
+            supports. With none, the session picks a kind that names no object to
+            wait on.
+        :param frame_wake: Called when frame results are waiting for
+            :meth:`~mln.render_session.RenderSession.drain_frame_results`. It
+            isn't called again until a drain takes them. The library feeds the
+            :class:`~mln.Signal` once it has work ready for you. ``None`` turns it
+            off.
+        :param redraw_wake: Called when the session has something new to draw.
+            Demand a frame at your next display refresh. It isn't called again
+            until you demand a frame, or while the session has no target. The
+            library feeds the :class:`~mln.Signal` once it has work ready for you.
+            ``None`` turns it off.
+        :param driver_work_wake: Called when a session driven by
+            :attr:`~mln.render_target.RenderDriverKind.CALLER_GRAPHICS_THREAD` has
+            work for
+            :meth:`~mln.render_session.RenderSession.service_driver_work`. It
+            isn't called again until a service runs. It's never called on your
+            graphics thread during a service: the service runs the work that comes
+            while it runs, so you can service the session from the wake. The
+            library feeds the :class:`~mln.Signal` once it has work ready for you.
+            ``None`` turns it off.
+        :param keep_depth: Whether an exported ring keeps the depth and stencil of
+            each frame for you, so that you can draw into the frame depth-tested
+            against the map, as its :class:`~mln.maps.FrameProjection` says. An
+            acquired frame's getter of the device's API, such as its Vulkan
+            texture's, gets the frame's depth texture on the device, and its
+            opaque file descriptor shares it across APIs when
+            :attr:`~mln.gpu_device.GpuDeviceCapabilities.depth_export_kinds` has
+            the ring's kind. Keeping depth costs memory bandwidth, most on
+            tile-based GPUs. A borrowed ring keeps depth in the textures that you
+            give it instead, and the other targets keep none, so an attach to them
+            with ``keep_depth`` fails as unsupported.
+        :raises ~mln.errors.InvalidArgumentError: when the target breaks a rule of
+            its kind, such as a borrowed ring with depth textures, but not one for
+            each of its textures, or when its size at the map's scale factor is
+            too large.
+        :raises ~mln.errors.StateError: when the map already has a render session,
+            or a window is minimized or has no client area.
+        :raises ~mln.errors.UnsupportedError: when the device's
+            :attr:`~mln.gpu_device.GpuDeviceCapabilities.target_kinds` lacks the
+            target's kind, or, without a device, when no backend of this build
+            renders to it, when :meth:`driver <mln.maps.Map.attach>` doesn't run
+            sessions of the target's kind, when :meth:`keep_depth
+            <mln.maps.Map.attach>` is set for a target other than an exported
+            ring, or when a borrowed ring's depth format isn't one of the device's
+            :attr:`~mln.gpu_device.GpuDeviceCapabilities.depth_stencil_formats`.
+        :raises ~mln.errors.StateError: when a window was minimized or had no
+            client area when the attach ran.
+        :raises ~mln.errors.UnsupportedError: when the GPU or the graphics driver
+            can't present to the window.
+        :raises ~mln.errors.FailedError: when the session has no device and the
+            platform can't create one, or when the library can't create its
+            graphics context or present to the window.
         """
 
     def set_global_state_property(
@@ -4267,7 +4368,7 @@ from mln import Json
 from mln.errors import ErrorKind
 from mln.maps import FrameProjection, LogicalExtent, MapUpdate, MapView
 from mln.query import RenderedFeature, RenderedQueryGeometry, SourceFeature
-from mln.render_target import GpuSync, RenderSessionCapabilities
+from mln.render_target import GpuSync, RenderSessionCapabilities, RenderTarget
 from mln.runtime import RenderMode
 from mln.style import PremultipliedRgba8Image
 
@@ -4326,6 +4427,81 @@ class RenderSession:
         you hold, which ends those frames. Keep servicing a session that your
         graphics thread drives until its driver work no longer accepts it. A
         session that was released or disposed already is left as it is.
+
+        The methods that take the render session after a release take it until the
+        teardown that this starts ends. A dispose while a release or dispose is
+        pending leaves the render session to that teardown.
+        """
+
+    async def set_target(self, target: RenderTarget) -> GpuSync | None:
+        """Gives the session a window, surface, or borrowed ring to render to in
+        place of its target, and resizes the map to it.
+
+        Use it to give the session a target again after
+        :meth:`~mln.render_session.RenderSession.release_target`, to move it to
+        another window or surface, or to give a borrowed ring new textures, such
+        as of a new size. The session renders to ``target`` with the device that
+        it attached with. Once the replacement completes, the session no longer
+        uses the old target. A borrowed ring takes only a ring of the kind it
+        attached with, with as many textures, with depth textures only when it
+        attached with them, and with the same formats, final layouts, and owner.
+        Release every acquired frame of a borrowed ring first.
+
+        For a borrowed ring, the replacement completes with a
+        :class:`~mln.render_target.GpuSync`: wait for it before you reuse or
+        destroy the textures that the new ring doesn't have, as
+        :meth:`~mln.render_session.RenderSession.release_target` says. When it
+        lets go of no textures, such as after a release, the sync is
+        :attr:`~mln.render_target.GpuSyncKind.CPU_COMPLETE`. The object that the
+        sync names belongs to the session, as
+        :meth:`~mln.render_session.RenderSession.release_target` says. For another
+        target, the completion has no value.
+
+        :raises ~mln.errors.InvalidArgumentError: when the target breaks a rule of
+            its kind, when its size at the session's scale factor is too large, or
+            when a borrowed ring gets more or fewer textures than it attached
+            with, or depth textures but not one for each texture.
+        :raises ~mln.errors.StateError: when a window is minimized or has no
+            client area, or while you hold one of a borrowed ring's acquired
+            frames.
+        :raises ~mln.errors.UnsupportedError: when the session renders offscreen
+            or into an exported ring, when ``target`` is offscreen or an exported
+            ring, when a session that presents gets a borrowed ring or a borrowed
+            ring gets anything else, or when no backend of this build renders to
+            the target's kind. An exported ring takes a new size from
+            :meth:`~mln.render_session.RenderSession.resize` instead.
+        :raises ~mln.errors.StateError: when a window was minimized or had no
+            client area when the replacement ran.
+        :raises ~mln.errors.UnsupportedError: when the session's device can't
+            render to ``target``, the new target needs a different color format or
+            pre-rotation support than the old one, or a borrowed ring's new
+            textures differ from the old ones in their formats, final layouts, or
+            owner, or in having depth textures. Attach a new session instead.
+        :raises ~mln.errors.FailedError: when the library can't render to the new
+            target.
+        """
+
+    def service_driver_work(self) -> None:
+        """Runs the session's ready graphics work on your graphics thread.
+
+        Use it for a session that
+        :attr:`~mln.render_target.RenderDriverKind.CALLER_GRAPHICS_THREAD` drives.
+        Call it each time :meth:`driver_work_wake <mln.maps.Map.attach>` is
+        called, even while you demand no frames, until a detach, release, or
+        disposal of the session finishes. It returns once no work is ready.
+
+        The render session belongs to the first thread that calls one of its
+        thread-bound methods, until it's released: a call from another thread
+        raises :class:`~mln.errors.WrongThreadError`.
+
+        It takes the render session while a release or dispose of it is pending,
+        until the teardown that it started ends.
+
+        :raises ~mln.errors.BusyError: when called while a service of the session
+            already runs on this thread, from a callback that the service runs.
+        :raises ~mln.errors.StateError: when a core worker drives the session.
+        :raises ~mln.errors.TargetLostError: once an abandon of the session took
+            effect.
         """
 
     def abandon(self) -> RenderAbandonResult:

@@ -172,6 +172,12 @@ pub struct GpuSync {
     pub value: u64,
 }
 
+impl From<mln_runtime::GpuSync> for GpuSync {
+    fn from(sync: mln_runtime::GpuSync) -> Self {
+        Self { kind: sync.kind.into(), handle: sync.handle, value: sync.value }
+    }
+}
+
 /// A set of formats of depth and stencil textures.
 #[ffi::flags(bits(
     /// 24-bit normalized depth and 8-bit stencil: `VK_FORMAT_D24_UNORM_S8_UINT`,

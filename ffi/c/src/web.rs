@@ -16,8 +16,6 @@ mod table {
     use mln_ffi_runtime::web;
     use wasm_bindgen::prelude::*;
 
-    use crate::error::Error;
-
     /// Puts `value` in the table, and returns its handle: an
     /// `mln_web_object`, which `mln_web_object_release()` releases.
     #[expect(unreachable_pub, reason = "wasm-bindgen exports only `pub` functions")]
@@ -35,21 +33,13 @@ mod table {
         web::get(handle).unwrap_or(JsValue::UNDEFINED)
     }
 
-    /// The object of a descriptor's `name`d handle, which must name one.
-    pub(crate) fn required(handle: u32, name: &str) -> Result<JsValue, Error> {
-        if handle == 0 {
-            return Err(Error::invalid_argument(format!("{name} must not be 0")));
-        }
-        web::get(handle).ok_or_else(|| Error::invalid_argument(format!("{name} names no object")))
-    }
-
     pub(crate) use web::release;
 }
 
 #[cfg(all(target_family = "wasm", feature = "gl"))]
 pub(crate) use table::insert;
 #[cfg(target_family = "wasm")]
-pub(crate) use table::{release, required};
+pub(crate) use table::release;
 
 /// The callback trampolines: the browser host can't put its own functions
 /// in the module's function table, so it puts a trampoline's address in a

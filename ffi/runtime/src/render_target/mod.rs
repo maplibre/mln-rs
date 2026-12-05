@@ -1,15 +1,19 @@
-//! The checks of the render targets that callers describe
-//! ([`crate::api::render_target`]), and their conversions to the runtime's
-//! types where those don't need a platform's objects.
+//! The render targets that callers describe ([`crate::api::render_target`]):
+//! their checks, and the runtime's targets of them.
 //!
-//! What every binding would check lives here: sizes, ring depths, distinct
-//! textures, and the values that a backend takes. An adapter makes the
-//! platform's objects that a target names, such as a window's surface or a
-//! ring of the host's textures, once the call's handles check out.
+//! The checks here need no platform's objects: sizes, ring depths, distinct
+//! textures, and the values that a backend takes. The private `realize`
+//! module makes the platform's objects that a target names, such as a
+//! window's surface or a ring of the host's textures, and `window` the
+//! windows among them.
+
+mod realize;
+mod window;
 
 use mln_runtime::{CanvasFormat, ExportKind, ExportKinds, ExportedRing, SyncKind, SyncKinds};
 use mln_style::error::Error;
 use mln_style::size::Size;
+pub(crate) use realize::{Realized, realize, window_kind};
 
 use crate::api::map::LogicalExtent;
 use crate::api::render_target::{
@@ -37,7 +41,7 @@ pub fn physical_size(extent: LogicalExtent) -> Result<PhysicalSize, Error> {
     let extent = mln_runtime::LogicalExtent::try_from(extent)?;
     let size = extent
         .physical_size()
-        .ok_or_else(|| Error::invalid_argument("the extent's scaled size doesn't fit in 32 bits"))?;
+        .ok_or_else(|| Error::invalid_argument("the extent's scaled size is too large for 32 bits"))?;
     Ok(PhysicalSize { width: size.width, height: size.height })
 }
 

@@ -262,10 +262,6 @@ impl<T> HandleTable<T> {
     /// does, and returns the object. Returns `None` when a release or dispose
     /// of the object is pending already, or retired the handle, which leaves
     /// the handle to that teardown.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the disposes of objects with methods taken after a release call it")
-    )]
     pub(crate) fn begin_dispose(&self, handle: u64) -> Result<Option<Arc<T>>, Error> {
         let mut table = self.slots.lock();
         if let Some(slot) = table.live_mut(self.kind, handle) {
@@ -449,21 +445,18 @@ pub(crate) fn resolve<T: CObject>(handle: u64) -> Result<T, Error> {
 }
 
 /// The object that `handle` names, for a call that needs `access`.
-#[expect(dead_code, reason = "the exports of thread-bound methods and methods taken after a release call it")]
 pub(crate) fn resolve_as<T: CObject>(handle: u64, access: Access) -> Result<T, Error> {
     T::table().get_as(handle, access).map(|entry| T::object(&entry))
 }
 
 /// Marks `handle`'s release as pending, as [`HandleTable::begin_release`]
 /// does.
-#[expect(dead_code, reason = "the releases of objects with methods taken after a release call it")]
 pub(crate) fn begin_release<T: CObject>(handle: u64) -> Result<(), Error> {
     T::table().begin_release(handle)
 }
 
 /// Starts a dispose of `handle`'s object, as [`HandleTable::begin_dispose`]
 /// does.
-#[expect(dead_code, reason = "the disposes of objects with methods taken after a release call it")]
 pub(crate) fn begin_dispose<T: CObject>(handle: u64) -> Result<Option<T>, Error> {
     Ok(T::table().begin_dispose(handle)?.map(|entry| T::object(&entry)))
 }

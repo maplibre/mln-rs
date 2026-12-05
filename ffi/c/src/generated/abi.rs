@@ -204,12 +204,6 @@ const _: () = assert!(core::mem::offset_of!(mln_plugin_wgsl_source, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_wgsl_source {
     const NAME: &'static str = "mln_plugin_wgsl_source";
 }
-const _: () = assert!(
-    core::mem::offset_of!(mln_render_session_attach_options, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_render_session_attach_options {
-    const NAME: &'static str = "mln_render_session_attach_options";
-}
 const _: () = assert!(core::mem::offset_of!(mln_vulkan_texture_frame, size) == 0);
 unsafe impl crate::abi::Versioned for mln_vulkan_texture_frame {
     const NAME: &'static str = "mln_vulkan_texture_frame";

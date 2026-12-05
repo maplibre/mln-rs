@@ -89,6 +89,8 @@ mod plugin_tests;
 mod projection;
 mod registry;
 mod render_session;
+#[cfg(test)]
+#[cfg(any(target_os = "linux", target_env = "ohos"))]
 mod render_target;
 mod resources;
 mod runtime;

@@ -180,8 +180,8 @@ static void opengl_attach_rejects_malformed_calls(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-// set_target checks its ring before the session, so these rows cover a row
-// for each pointer and handle it reads, and its own steps.
+// set_target's rows cover a row for each pointer and handle it reads, and its
+// own steps.
 static void opengl_set_target_rejects_malformed_replacements(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);

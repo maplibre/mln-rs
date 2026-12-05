@@ -48,6 +48,8 @@ mln_style.workspace = true
 # and the feature state and GeoJSON source options that callers pass.
 mln_runtime.workspace = true
 parking_lot.workspace = true
+# The windows that window targets name, as the runtime takes them.
+raw-window-handle.workspace = true
 # The log bridge: the library's events, and wgpu's and naga's `log` records.
 tracing.workspace = true
 tracing-log.workspace = true
@@ -68,6 +70,8 @@ mln_d3d12 = { workspace = true, optional = true }
 # The JavaScript objects that a browser host lends the library.
 [target.'cfg(target_family = "wasm")'.dependencies]
 wasm-bindgen.workspace = true
+# The WebGL2 textures of a borrowed ring.
+web-sys = { workspace = true, features = ["WebGlTexture"] }
 
 # The C runtime: its atexit, which marks the start of process exit.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]

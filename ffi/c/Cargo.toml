@@ -53,8 +53,6 @@ mln_engine.workspace = true
 mln_runtime.workspace = true
 mln_style.workspace = true
 parking_lot.workspace = true
-# The windows that window targets name, as the runtime takes them.
-raw-window-handle.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
@@ -73,7 +71,7 @@ mln_gl = { workspace = true, optional = true }
 [target.'cfg(target_family = "wasm")'.dependencies]
 js-sys.workspace = true
 wasm-bindgen.workspace = true
-web-sys = { workspace = true, features = ["MessagePort", "WebGlTexture"] }
+web-sys = { workspace = true, features = ["MessagePort"] }
 
 # The host's Vulkan devices, images and surfaces.
 [target.'cfg(not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm")))'.dependencies]
@@ -90,8 +88,9 @@ mln_d3d12 = { workspace = true, optional = true }
 mln_engine = { workspace = true, features = ["font-face-shaper"] }
 mln_runtime = { workspace = true, features = ["sqlite-cache"] }
 
-# The X11 windows of the window target test.
+# The X11 windows of the window target test, and their handles.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+raw-window-handle.workspace = true
 winit.workspace = true
 
 # The sync files of the exported ring test, whose hardware buffers it locks.

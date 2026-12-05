@@ -36,11 +36,6 @@ impl CObject for Map {
     }
 }
 
-/// The map that `map` names.
-pub(crate) fn resolve(map: mln_map) -> Result<Map, Error> {
-    handles::resolve(map)
-}
-
 /// Releases `map` whatever its state, without waiting, as
 /// `mln_map_dispose()` does.
 pub(crate) fn dispose(map: mln_map) -> Result<(), Error> {

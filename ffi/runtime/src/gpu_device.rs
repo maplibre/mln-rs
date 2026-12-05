@@ -195,7 +195,7 @@ pub(crate) fn create(options: GpuDeviceOptions) -> Result<Device, Error> {
 
 /// A graphics backend's `error` as the library's.
 #[cfg(any(backend_vulkan, backend_metal, backend_d3d12, backend_gl))]
-fn gfx_error(error: mln_gfx::Error) -> Error {
+pub(crate) fn gfx_error(error: mln_gfx::Error) -> Error {
     let kind = match error.kind {
         mln_gfx::ErrorKind::InvalidArgument => ErrorKind::InvalidArgument,
         mln_gfx::ErrorKind::InvalidState => ErrorKind::InvalidState,

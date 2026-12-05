@@ -244,7 +244,7 @@ const _: unsafe extern "C" fn(
     *mut mln_render_session,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::render_target::mln_map_attach;
+) -> mln_status = crate::exports::render_session::mln_map_attach;
 const _: unsafe extern "C" fn(
     mln_map,
     *const mln_completion,
@@ -1723,7 +1723,7 @@ const _: unsafe extern "C" fn(
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::render_session::mln_render_session_resize;
-const _: unsafe extern "C" fn(mln_render_session, *mut mln_diagnostic) -> mln_status = crate::render_session::mln_render_session_service_driver_work;
+const _: unsafe extern "C" fn(mln_render_session, *mut mln_diagnostic) -> mln_status = crate::exports::render_session::mln_render_session_service_driver_work;
 const _: unsafe extern "C" fn(
     mln_render_session,
     *const mln_frame_pacing_options,
@@ -1734,7 +1734,7 @@ const _: unsafe extern "C" fn(
     *const mln_render_target,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::render_target::mln_render_session_set_target;
+) -> mln_status = crate::exports::render_session::mln_render_session_set_target;
 const _: unsafe extern "C" fn(mln_render_session, *mut mln_diagnostic) -> mln_status = crate::exports::render_session::mln_render_session_stop_frame_pacing;
 const _: unsafe extern "C" fn(
     mln_logical_extent,

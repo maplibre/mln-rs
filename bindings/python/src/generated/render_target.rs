@@ -9,6 +9,14 @@ use pyo3::types::{PyTuple, PyType};
 
 use crate::runtime::{self, Name};
 
+/// `value` as a `VulkanNonDispatchableHandle`.
+pub(crate) fn decode_vulkan_non_dispatchable_handle(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::VulkanNonDispatchableHandle> {
+    runtime::value::extract(value, name).map(api::render_target::VulkanNonDispatchableHandle)
+}
+
 /// The class `mln.render_target.PhysicalSize`.
 pub(crate) fn physical_size_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -58,6 +66,16 @@ pub(crate) fn gpu_sync_kind_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>
 pub(crate) fn gpu_sync_kinds_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.render_target", "GpuSyncKinds")
+}
+
+/// `value`, an integer of `GpuSyncKinds`'s bits.
+pub(crate) fn decode_gpu_sync_kinds(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::GpuSyncKinds> {
+    let bits = runtime::value::extract::<u32>(value, name)?;
+    let known = api::render_target::GpuSyncKinds::from_bits_truncate(u32::MAX).bits();
+    runtime::value::flags(value.py(), bits, known, name).map(api::render_target::GpuSyncKinds::from_bits_truncate)
 }
 
 /// The class `mln.render_target.RenderSessionCapabilities`.
@@ -216,6 +234,758 @@ pub(crate) fn gpu_export_kind_class(py: Python<'_>) -> PyResult<&Bound<'_, PyTyp
 pub(crate) fn gpu_export_kinds_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.render_target", "GpuExportKinds")
+}
+
+/// `value`, an integer of `GpuExportKinds`'s bits.
+pub(crate) fn decode_gpu_export_kinds(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::GpuExportKinds> {
+    let bits = runtime::value::extract::<u32>(value, name)?;
+    let known = api::render_target::GpuExportKinds::from_bits_truncate(u32::MAX).bits();
+    runtime::value::flags(value.py(), bits, known, name).map(api::render_target::GpuExportKinds::from_bits_truncate)
+}
+
+/// `value`, an instance of one of `RenderTarget`'s classes.
+pub(crate) fn decode_render_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::RenderTarget> {
+    let py = value.py();
+    if value.is_instance(offscreen_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::Offscreen(decode_offscreen_target(value, name)?));
+    }
+
+    if value.is_instance(metal_layer_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::MetalLayer(decode_metal_layer_target(value, name)?));
+    }
+
+    if value.is_instance(win32_window_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::Win32Window(decode_win32_window_target(value, name)?));
+    }
+
+    if value.is_instance(xlib_window_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::XlibWindow(decode_xlib_window_target(value, name)?));
+    }
+
+    if value.is_instance(wayland_surface_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::WaylandSurface(decode_wayland_surface_target(value, name)?));
+    }
+
+    if value.is_instance(android_window_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::AndroidWindow(decode_android_window_target(value, name)?));
+    }
+
+    if value.is_instance(ohos_window_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::OhosWindow(decode_ohos_window_target(value, name)?));
+    }
+
+    if value.is_instance(vulkan_surface_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::VulkanSurface(decode_vulkan_surface_target(value, name)?));
+    }
+
+    if value.is_instance(open_gl_surface_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::OpenGlSurface(decode_open_gl_surface_target(value, name)?));
+    }
+
+    if value.is_instance(metal_borrowed_textures_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::MetalBorrowedTextures(decode_metal_borrowed_textures_target(
+            value, name,
+        )?));
+    }
+
+    if value.is_instance(vulkan_borrowed_textures_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::VulkanBorrowedTextures(decode_vulkan_borrowed_textures_target(
+            value, name,
+        )?));
+    }
+
+    if value.is_instance(open_gl_borrowed_textures_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::OpenGlBorrowedTextures(decode_open_gl_borrowed_textures_target(
+            value, name,
+        )?));
+    }
+
+    if value.is_instance(web_gpu_borrowed_textures_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::WebGpuBorrowedTextures(decode_web_gpu_borrowed_textures_target(
+            value, name,
+        )?));
+    }
+
+    if value.is_instance(exported_ring_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::ExportedRing(decode_exported_ring_target(value, name)?));
+    }
+
+    if value.is_instance(web_canvas_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::WebCanvas(decode_web_canvas_target(value, name)?));
+    }
+
+    if value.is_instance(d3d12_borrowed_textures_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::D3d12BorrowedTextures(decode_d3d12_borrowed_textures_target(
+            value, name,
+        )?));
+    }
+
+    if value.is_instance(d3d12_composition_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::D3d12Composition(decode_d3d12_composition_target(value, name)?));
+    }
+
+    if value.is_instance(web_gl_borrowed_textures_target_class(py)?)? {
+        return Ok(api::render_target::RenderTarget::WebGlBorrowedTextures(decode_web_gl_borrowed_textures_target(
+            value, name,
+        )?));
+    }
+
+    Err(runtime::value::type_error(value, name, "a RenderTarget"))
+}
+
+/// The class `mln.render_target.OffscreenTarget`.
+pub(crate) fn offscreen_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "OffscreenTarget")
+}
+
+/// `value`, an instance of `OffscreenTarget`.
+pub(crate) fn decode_offscreen_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::OffscreenTarget> {
+    runtime::value::instance(value, offscreen_target_class(value.py())?, name)?;
+    Ok(api::render_target::OffscreenTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+    })
+}
+
+/// The class `mln.render_target.MetalLayerTarget`.
+pub(crate) fn metal_layer_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "MetalLayerTarget")
+}
+
+/// `value`, an instance of `MetalLayerTarget`.
+pub(crate) fn decode_metal_layer_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::MetalLayerTarget> {
+    runtime::value::instance(value, metal_layer_target_class(value.py())?, name)?;
+    Ok(api::render_target::MetalLayerTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+        layer: runtime::value::native_pointer(&runtime::value::field(value, "layer")?, name.field("layer"))?,
+    })
+}
+
+/// The class `mln.render_target.Win32WindowTarget`.
+pub(crate) fn win32_window_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "Win32WindowTarget")
+}
+
+/// `value`, an instance of `Win32WindowTarget`.
+pub(crate) fn decode_win32_window_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::Win32WindowTarget> {
+    runtime::value::instance(value, win32_window_target_class(value.py())?, name)?;
+    Ok(api::render_target::Win32WindowTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+        window: runtime::value::native_pointer(&runtime::value::field(value, "window")?, name.field("window"))?,
+    })
+}
+
+/// The class `mln.render_target.XlibWindowTarget`.
+pub(crate) fn xlib_window_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "XlibWindowTarget")
+}
+
+/// `value`, an instance of `XlibWindowTarget`.
+pub(crate) fn decode_xlib_window_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::XlibWindowTarget> {
+    runtime::value::instance(value, xlib_window_target_class(value.py())?, name)?;
+    Ok(api::render_target::XlibWindowTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+        display: runtime::value::native_pointer(&runtime::value::field(value, "display")?, name.field("display"))?,
+        window: runtime::value::native_id(&runtime::value::field(value, "window")?, name.field("window"))?,
+    })
+}
+
+/// The class `mln.render_target.WaylandSurfaceTarget`.
+pub(crate) fn wayland_surface_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "WaylandSurfaceTarget")
+}
+
+/// `value`, an instance of `WaylandSurfaceTarget`.
+pub(crate) fn decode_wayland_surface_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::WaylandSurfaceTarget> {
+    runtime::value::instance(value, wayland_surface_target_class(value.py())?, name)?;
+    Ok(api::render_target::WaylandSurfaceTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+        display: runtime::value::native_pointer(&runtime::value::field(value, "display")?, name.field("display"))?,
+        surface: runtime::value::native_pointer(&runtime::value::field(value, "surface")?, name.field("surface"))?,
+    })
+}
+
+/// The class `mln.render_target.AndroidWindowTarget`.
+pub(crate) fn android_window_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "AndroidWindowTarget")
+}
+
+/// `value`, an instance of `AndroidWindowTarget`.
+pub(crate) fn decode_android_window_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::AndroidWindowTarget> {
+    runtime::value::instance(value, android_window_target_class(value.py())?, name)?;
+    Ok(api::render_target::AndroidWindowTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+        window: runtime::value::native_pointer(&runtime::value::field(value, "window")?, name.field("window"))?,
+    })
+}
+
+/// The class `mln.render_target.OhosWindowTarget`.
+pub(crate) fn ohos_window_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "OhosWindowTarget")
+}
+
+/// `value`, an instance of `OhosWindowTarget`.
+pub(crate) fn decode_ohos_window_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::OhosWindowTarget> {
+    runtime::value::instance(value, ohos_window_target_class(value.py())?, name)?;
+    Ok(api::render_target::OhosWindowTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+        window: runtime::value::native_pointer(&runtime::value::field(value, "window")?, name.field("window"))?,
+    })
+}
+
+/// The class `mln.render_target.WebCanvasTarget`.
+pub(crate) fn web_canvas_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "WebCanvasTarget")
+}
+
+/// `value`, an instance of `WebCanvasTarget`.
+pub(crate) fn decode_web_canvas_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::WebCanvasTarget> {
+    runtime::value::instance(value, web_canvas_target_class(value.py())?, name)?;
+    Ok(api::render_target::WebCanvasTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+        canvas: runtime::value::web_object(&runtime::value::field(value, "canvas")?, name.field("canvas"))?,
+        format: runtime::value::optional(&runtime::value::field(value, "format")?, |value| {
+            runtime::value::text(value, name.field("format"))
+        })?,
+    })
+}
+
+/// The class `mln.render_target.VulkanSurfaceTarget`.
+pub(crate) fn vulkan_surface_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "VulkanSurfaceTarget")
+}
+
+/// `value`, an instance of `VulkanSurfaceTarget`.
+pub(crate) fn decode_vulkan_surface_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::VulkanSurfaceTarget> {
+    runtime::value::instance(value, vulkan_surface_target_class(value.py())?, name)?;
+    Ok(api::render_target::VulkanSurfaceTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+        surface: decode_vulkan_non_dispatchable_handle(
+            &runtime::value::field(value, "surface")?,
+            name.field("surface"),
+        )?,
+    })
+}
+
+/// The class `mln.render_target.OpenGlSurfaceTarget`.
+pub(crate) fn open_gl_surface_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "OpenGlSurfaceTarget")
+}
+
+/// `value`, an instance of `OpenGlSurfaceTarget`.
+pub(crate) fn decode_open_gl_surface_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::OpenGlSurfaceTarget> {
+    runtime::value::instance(value, open_gl_surface_target_class(value.py())?, name)?;
+    Ok(api::render_target::OpenGlSurfaceTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+        surface: runtime::value::native_pointer(&runtime::value::field(value, "surface")?, name.field("surface"))?,
+    })
+}
+
+/// The class `mln.render_target.MetalBorrowedTexture`.
+pub(crate) fn metal_borrowed_texture_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "MetalBorrowedTexture")
+}
+
+/// `value`, an instance of `MetalBorrowedTexture`.
+pub(crate) fn decode_metal_borrowed_texture(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::MetalBorrowedTexture> {
+    runtime::value::instance(value, metal_borrowed_texture_class(value.py())?, name)?;
+    Ok(api::render_target::MetalBorrowedTexture {
+        texture: runtime::value::native_pointer(&runtime::value::field(value, "texture")?, name.field("texture"))?,
+    })
+}
+
+/// The class `mln.render_target.MetalBorrowedTexturesTarget`.
+pub(crate) fn metal_borrowed_textures_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "MetalBorrowedTexturesTarget")
+}
+
+/// `value`, an instance of `MetalBorrowedTexturesTarget`.
+pub(crate) fn decode_metal_borrowed_textures_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::MetalBorrowedTexturesTarget> {
+    runtime::value::instance(value, metal_borrowed_textures_target_class(value.py())?, name)?;
+    Ok(api::render_target::MetalBorrowedTexturesTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+        physical_width: runtime::value::extract(
+            &runtime::value::field(value, "physical_width")?,
+            name.field("physical_width"),
+        )?,
+        physical_height: runtime::value::extract(
+            &runtime::value::field(value, "physical_height")?,
+            name.field("physical_height"),
+        )?,
+        textures: runtime::value::list(
+            &runtime::value::field(value, "textures")?,
+            name.field("textures"),
+            decode_metal_borrowed_texture,
+        )?,
+        depth_textures: runtime::value::list(
+            &runtime::value::field(value, "depth_textures")?,
+            name.field("depth_textures"),
+            decode_metal_borrowed_texture,
+        )?,
+    })
+}
+
+/// The class `mln.render_target.VulkanBorrowedTexture`.
+pub(crate) fn vulkan_borrowed_texture_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "VulkanBorrowedTexture")
+}
+
+/// `value`, an instance of `VulkanBorrowedTexture`.
+pub(crate) fn decode_vulkan_borrowed_texture(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::VulkanBorrowedTexture> {
+    runtime::value::instance(value, vulkan_borrowed_texture_class(value.py())?, name)?;
+    Ok(api::render_target::VulkanBorrowedTexture {
+        image: decode_vulkan_non_dispatchable_handle(&runtime::value::field(value, "image")?, name.field("image"))?,
+        image_view: decode_vulkan_non_dispatchable_handle(
+            &runtime::value::field(value, "image_view")?,
+            name.field("image_view"),
+        )?,
+    })
+}
+
+/// The class `mln.render_target.VulkanBorrowedTexturesTarget`.
+pub(crate) fn vulkan_borrowed_textures_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "VulkanBorrowedTexturesTarget")
+}
+
+/// `value`, an instance of `VulkanBorrowedTexturesTarget`.
+pub(crate) fn decode_vulkan_borrowed_textures_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::VulkanBorrowedTexturesTarget> {
+    runtime::value::instance(value, vulkan_borrowed_textures_target_class(value.py())?, name)?;
+    Ok(api::render_target::VulkanBorrowedTexturesTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+        physical_width: runtime::value::extract(
+            &runtime::value::field(value, "physical_width")?,
+            name.field("physical_width"),
+        )?,
+        physical_height: runtime::value::extract(
+            &runtime::value::field(value, "physical_height")?,
+            name.field("physical_height"),
+        )?,
+        textures: runtime::value::list(
+            &runtime::value::field(value, "textures")?,
+            name.field("textures"),
+            decode_vulkan_borrowed_texture,
+        )?,
+        format: runtime::value::extract(&runtime::value::field(value, "format")?, name.field("format"))?,
+        final_layout: runtime::value::extract(
+            &runtime::value::field(value, "final_layout")?,
+            name.field("final_layout"),
+        )?,
+        owner: runtime::value::enumeration(&runtime::value::field(value, "owner")?, name.field("owner"))?,
+        depth_textures: runtime::value::list(
+            &runtime::value::field(value, "depth_textures")?,
+            name.field("depth_textures"),
+            decode_vulkan_borrowed_texture,
+        )?,
+        depth_format: runtime::value::extract(
+            &runtime::value::field(value, "depth_format")?,
+            name.field("depth_format"),
+        )?,
+        depth_final_layout: runtime::value::extract(
+            &runtime::value::field(value, "depth_final_layout")?,
+            name.field("depth_final_layout"),
+        )?,
+    })
+}
+
+/// The class `mln.render_target.OpenGlBorrowedTexture`.
+pub(crate) fn open_gl_borrowed_texture_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "OpenGlBorrowedTexture")
+}
+
+/// `value`, an instance of `OpenGlBorrowedTexture`.
+pub(crate) fn decode_open_gl_borrowed_texture(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::OpenGlBorrowedTexture> {
+    runtime::value::instance(value, open_gl_borrowed_texture_class(value.py())?, name)?;
+    Ok(api::render_target::OpenGlBorrowedTexture {
+        texture: runtime::value::native_id(&runtime::value::field(value, "texture")?, name.field("texture"))?,
+    })
+}
+
+/// The class `mln.render_target.OpenGlBorrowedTexturesTarget`.
+pub(crate) fn open_gl_borrowed_textures_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "OpenGlBorrowedTexturesTarget")
+}
+
+/// `value`, an instance of `OpenGlBorrowedTexturesTarget`.
+pub(crate) fn decode_open_gl_borrowed_textures_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::OpenGlBorrowedTexturesTarget> {
+    runtime::value::instance(value, open_gl_borrowed_textures_target_class(value.py())?, name)?;
+    Ok(api::render_target::OpenGlBorrowedTexturesTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+        physical_width: runtime::value::extract(
+            &runtime::value::field(value, "physical_width")?,
+            name.field("physical_width"),
+        )?,
+        physical_height: runtime::value::extract(
+            &runtime::value::field(value, "physical_height")?,
+            name.field("physical_height"),
+        )?,
+        textures: runtime::value::list(
+            &runtime::value::field(value, "textures")?,
+            name.field("textures"),
+            decode_open_gl_borrowed_texture,
+        )?,
+        target: runtime::value::extract(&runtime::value::field(value, "target")?, name.field("target"))?,
+        depth_textures: runtime::value::list(
+            &runtime::value::field(value, "depth_textures")?,
+            name.field("depth_textures"),
+            decode_open_gl_borrowed_texture,
+        )?,
+    })
+}
+
+/// The class `mln.render_target.WebGlBorrowedTexture`.
+pub(crate) fn web_gl_borrowed_texture_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "WebGlBorrowedTexture")
+}
+
+/// `value`, an instance of `WebGlBorrowedTexture`.
+pub(crate) fn decode_web_gl_borrowed_texture(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::WebGlBorrowedTexture> {
+    runtime::value::instance(value, web_gl_borrowed_texture_class(value.py())?, name)?;
+    Ok(api::render_target::WebGlBorrowedTexture {
+        texture: runtime::value::web_object(&runtime::value::field(value, "texture")?, name.field("texture"))?,
+    })
+}
+
+/// The class `mln.render_target.WebGlBorrowedTexturesTarget`.
+pub(crate) fn web_gl_borrowed_textures_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "WebGlBorrowedTexturesTarget")
+}
+
+/// `value`, an instance of `WebGlBorrowedTexturesTarget`.
+pub(crate) fn decode_web_gl_borrowed_textures_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::WebGlBorrowedTexturesTarget> {
+    runtime::value::instance(value, web_gl_borrowed_textures_target_class(value.py())?, name)?;
+    Ok(api::render_target::WebGlBorrowedTexturesTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+        physical_width: runtime::value::extract(
+            &runtime::value::field(value, "physical_width")?,
+            name.field("physical_width"),
+        )?,
+        physical_height: runtime::value::extract(
+            &runtime::value::field(value, "physical_height")?,
+            name.field("physical_height"),
+        )?,
+        textures: runtime::value::list(
+            &runtime::value::field(value, "textures")?,
+            name.field("textures"),
+            decode_web_gl_borrowed_texture,
+        )?,
+        depth_textures: runtime::value::list(
+            &runtime::value::field(value, "depth_textures")?,
+            name.field("depth_textures"),
+            decode_web_gl_borrowed_texture,
+        )?,
+    })
+}
+
+/// The class `mln.render_target.WebGpuBorrowedTexture`.
+pub(crate) fn web_gpu_borrowed_texture_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "WebGpuBorrowedTexture")
+}
+
+/// `value`, an instance of `WebGpuBorrowedTexture`.
+pub(crate) fn decode_web_gpu_borrowed_texture(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::WebGpuBorrowedTexture> {
+    runtime::value::instance(value, web_gpu_borrowed_texture_class(value.py())?, name)?;
+    Ok(api::render_target::WebGpuBorrowedTexture {
+        texture: runtime::value::web_object(&runtime::value::field(value, "texture")?, name.field("texture"))?,
+    })
+}
+
+/// The class `mln.render_target.WebGpuBorrowedTexturesTarget`.
+pub(crate) fn web_gpu_borrowed_textures_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "WebGpuBorrowedTexturesTarget")
+}
+
+/// `value`, an instance of `WebGpuBorrowedTexturesTarget`.
+pub(crate) fn decode_web_gpu_borrowed_textures_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::WebGpuBorrowedTexturesTarget> {
+    runtime::value::instance(value, web_gpu_borrowed_textures_target_class(value.py())?, name)?;
+    Ok(api::render_target::WebGpuBorrowedTexturesTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+        physical_width: runtime::value::extract(
+            &runtime::value::field(value, "physical_width")?,
+            name.field("physical_width"),
+        )?,
+        physical_height: runtime::value::extract(
+            &runtime::value::field(value, "physical_height")?,
+            name.field("physical_height"),
+        )?,
+        textures: runtime::value::list(
+            &runtime::value::field(value, "textures")?,
+            name.field("textures"),
+            decode_web_gpu_borrowed_texture,
+        )?,
+        format: runtime::value::text(&runtime::value::field(value, "format")?, name.field("format"))?,
+        depth_textures: runtime::value::list(
+            &runtime::value::field(value, "depth_textures")?,
+            name.field("depth_textures"),
+            decode_web_gpu_borrowed_texture,
+        )?,
+        depth_format: runtime::value::optional(&runtime::value::field(value, "depth_format")?, |value| {
+            runtime::value::text(value, name.field("depth_format"))
+        })?,
+    })
+}
+
+/// The class `mln.render_target.D3d12BorrowedTexture`.
+pub(crate) fn d3d12_borrowed_texture_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "D3d12BorrowedTexture")
+}
+
+/// `value`, an instance of `D3d12BorrowedTexture`.
+pub(crate) fn decode_d3d12_borrowed_texture(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::D3d12BorrowedTexture> {
+    runtime::value::instance(value, d3d12_borrowed_texture_class(value.py())?, name)?;
+    Ok(api::render_target::D3d12BorrowedTexture {
+        resource: runtime::value::native_pointer(&runtime::value::field(value, "resource")?, name.field("resource"))?,
+    })
+}
+
+/// The class `mln.render_target.D3d12BorrowedTexturesTarget`.
+pub(crate) fn d3d12_borrowed_textures_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "D3d12BorrowedTexturesTarget")
+}
+
+/// `value`, an instance of `D3d12BorrowedTexturesTarget`.
+pub(crate) fn decode_d3d12_borrowed_textures_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::D3d12BorrowedTexturesTarget> {
+    runtime::value::instance(value, d3d12_borrowed_textures_target_class(value.py())?, name)?;
+    Ok(api::render_target::D3d12BorrowedTexturesTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+        physical_width: runtime::value::extract(
+            &runtime::value::field(value, "physical_width")?,
+            name.field("physical_width"),
+        )?,
+        physical_height: runtime::value::extract(
+            &runtime::value::field(value, "physical_height")?,
+            name.field("physical_height"),
+        )?,
+        textures: runtime::value::list(
+            &runtime::value::field(value, "textures")?,
+            name.field("textures"),
+            decode_d3d12_borrowed_texture,
+        )?,
+        state: runtime::value::extract(&runtime::value::field(value, "state")?, name.field("state"))?,
+        depth_textures: runtime::value::list(
+            &runtime::value::field(value, "depth_textures")?,
+            name.field("depth_textures"),
+            decode_d3d12_borrowed_texture,
+        )?,
+        depth_state: runtime::value::extract(&runtime::value::field(value, "depth_state")?, name.field("depth_state"))?,
+    })
+}
+
+/// The class `mln.render_target.D3d12CompositionTarget`.
+pub(crate) fn d3d12_composition_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "D3d12CompositionTarget")
+}
+
+/// `value`, an instance of `D3d12CompositionTarget`.
+pub(crate) fn decode_d3d12_composition_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::D3d12CompositionTarget> {
+    runtime::value::instance(value, d3d12_composition_target_class(value.py())?, name)?;
+    Ok(api::render_target::D3d12CompositionTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+        kind: runtime::value::enumeration(&runtime::value::field(value, "kind")?, name.field("kind"))?,
+        object: runtime::value::native_pointer(&runtime::value::field(value, "object")?, name.field("object"))?,
+    })
+}
+
+/// The class `mln.render_target.DmaBufFormat`.
+pub(crate) fn dma_buf_format_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "DmaBufFormat")
+}
+
+/// `value`, an instance of `DmaBufFormat`.
+pub(crate) fn decode_dma_buf_format(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::DmaBufFormat> {
+    runtime::value::instance(value, dma_buf_format_class(value.py())?, name)?;
+    Ok(api::render_target::DmaBufFormat {
+        fourcc: runtime::value::extract(&runtime::value::field(value, "fourcc")?, name.field("fourcc"))?,
+        modifier: runtime::value::extract(&runtime::value::field(value, "modifier")?, name.field("modifier"))?,
+    })
+}
+
+/// The class `mln.render_target.ExportedRingTarget`.
+pub(crate) fn exported_ring_target_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "ExportedRingTarget")
+}
+
+/// `value`, an instance of `ExportedRingTarget`.
+pub(crate) fn decode_exported_ring_target(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_target::ExportedRingTarget> {
+    runtime::value::instance(value, exported_ring_target_class(value.py())?, name)?;
+    Ok(api::render_target::ExportedRingTarget {
+        logical_size: crate::generated::map::decode_logical_size(
+            &runtime::value::field(value, "logical_size")?,
+            name.field("logical_size"),
+        )?,
+        texture_count: runtime::value::extract(
+            &runtime::value::field(value, "texture_count")?,
+            name.field("texture_count"),
+        )?,
+        export_kinds: decode_gpu_export_kinds(
+            &runtime::value::field(value, "export_kinds")?,
+            name.field("export_kinds"),
+        )?,
+        dma_buf_formats: runtime::value::list(
+            &runtime::value::field(value, "dma_buf_formats")?,
+            name.field("dma_buf_formats"),
+            decode_dma_buf_format,
+        )?,
+        android_hardware_buffer_usage: runtime::value::extract(
+            &runtime::value::field(value, "android_hardware_buffer_usage")?,
+            name.field("android_hardware_buffer_usage"),
+        )?,
+    })
 }
 
 /// Computes the size in pixels of a target with a logical size and scale factor.

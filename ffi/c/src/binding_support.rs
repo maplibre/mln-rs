@@ -211,6 +211,7 @@ mod tests {
     use super::*;
     use crate::acquired_frame::{mln_acquired_frame_get_result, mln_render_session_acquire_frame};
     use crate::exports::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
+    use crate::exports::render_session::mln_map_attach;
     use crate::generated::types::{
         MLN_FRAME_DEMAND_FLAG_FORCE, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_RENDER_RESULT_RENDERED,
         MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK,
@@ -221,7 +222,6 @@ mod tests {
     use crate::map::tests::{create_map, options, release_map};
     use crate::render_session::abandon_result;
     use crate::render_session::tests::{attach_options, demand, release_session, sized, snapshot, wait_for_result};
-    use crate::render_target::mln_map_attach;
     use crate::runtime::tests::{Waiter, create, release};
 
     const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();

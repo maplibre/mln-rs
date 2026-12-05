@@ -1,35 +1,18 @@
 //! `render_session.h`: the life of a render session, its frame demands and
 //! results, and the work it runs on its driver.
 
-use std::collections::BTreeMap;
-use std::rc::Rc;
-use std::sync::Arc;
-use std::thread::ThreadId;
-
-use ::mln_runtime::{
-    AttachOptions, ClipDepthRange, Driver, DriverWork, FrameProjection, FrameResult, RenderSession, RenderSessionState,
-    RenderTarget,
-};
-use mln_ffi_runtime::api::map::Map;
+use ::mln_runtime::{ClipDepthRange, FrameProjection, FrameResult};
 use mln_ffi_runtime::api::render_session::{RenderFrameResult, RenderSession as Session};
 use mln_ffi_runtime::vocab::Enumeration as _;
-use mln_style::error::ErrorKind;
-use mln_style::hash::HashMap;
-use parking_lot::Mutex;
 
-use crate::callback::Wake;
-use crate::completion::{self, CompletionValue, PendingCompletion};
 use crate::error::Error;
-use crate::exports::types::KNOWN_GPU_SYNC_KIND_FLAGS;
 use crate::generated::types::{
     MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE, MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE,
-    MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_KIND_CORE_WORKER,
-    MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION, MLN_RENDER_FRAME_RESULT_VIEW, MLN_STATUS_INVALID_STATE, mln_diagnostic,
-    mln_frame_projection, mln_map_view, mln_mat4, mln_render_abandon_result, mln_render_frame_result,
-    mln_render_session, mln_render_session_attach_options, mln_status, mln_vec4,
+    MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION, MLN_RENDER_FRAME_RESULT_VIEW, mln_frame_projection, mln_map_view,
+    mln_mat4, mln_render_abandon_result, mln_render_frame_result, mln_render_session, mln_vec4,
 };
 use crate::handles::{self, CObject, HandleKind, HandleTable};
-use crate::{abi, events, map};
+use crate::{events, map};
 
 static SESSIONS: HandleTable<Session> = HandleTable::new(HandleKind::RenderSession);
 
@@ -52,113 +35,6 @@ impl CObject for Session {
 /// The session that `session` names.
 pub(crate) fn resolve(session: mln_render_session) -> Result<Session, Error> {
     handles::resolve(session)
-}
-
-// MARK: - Attach
-
-/// A caller's checked `mln_render_session_attach_options`.
-pub(crate) struct AttachRequest {
-    driver: Driver,
-    frame_wake: Arc<Wake>,
-    redraw_wake: Arc<Wake>,
-    has_redraw_wake: bool,
-    driver_work_wake: Arc<Wake>,
-    producer_sync_kinds: ::mln_runtime::SyncKinds,
-    pub(crate) keep_depth: bool,
-}
-
-/// Checks a caller's attach options.
-///
-/// # Safety
-///
-/// `options` is null or points to a readable struct of the size it declares.
-pub(crate) unsafe fn attach_options(options: *const mln_render_session_attach_options) -> Result<AttachRequest, Error> {
-    // SAFETY: the caller's contract.
-    let options = unsafe { abi::read_sized(options) }?;
-    let driver = match options.driver {
-        MLN_RENDER_DRIVER_KIND_CORE_WORKER => Driver::CoreWorker,
-        MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD => Driver::CallerThread,
-        _ => return Err(Error::invalid_argument("render driver kind is invalid")),
-    };
-    if options.producer_sync_kinds & !KNOWN_GPU_SYNC_KIND_FLAGS != 0 {
-        return Err(Error::invalid_argument("producer synchronization kinds are invalid"));
-    }
-    Ok(AttachRequest {
-        driver,
-        frame_wake: Arc::new(Wake::new(&options.frame_wake)?),
-        redraw_wake: Arc::new(Wake::new(&options.redraw_wake)?),
-        has_redraw_wake: options.redraw_wake.callback.is_some(),
-        driver_work_wake: Arc::new(Wake::new(&options.driver_work_wake)?),
-        producer_sync_kinds: crate::gpu_device::sync_kinds(options.producer_sync_kinds),
-        keep_depth: options.keep_depth,
-    })
-}
-
-impl AttachRequest {
-    /// Fails with `MLN_STATUS_UNSUPPORTED` unless the caller asked for a core
-    /// worker.
-    pub(crate) fn require_core_worker(&self, message: &'static str) -> Result<(), Error> {
-        if self.driver == Driver::CoreWorker { Ok(()) } else { Err(Error::new(ErrorKind::Unsupported, message)) }
-    }
-
-    /// Fails with `MLN_STATUS_UNSUPPORTED` unless the caller asked to drive
-    /// the session on its own graphics thread.
-    #[cfg(backend_d3d12)]
-    pub(crate) fn require_caller_thread(&self, message: &'static str) -> Result<(), Error> {
-        if self.driver == Driver::CallerThread { Ok(()) } else { Err(Error::new(ErrorKind::Unsupported, message)) }
-    }
-
-    fn wakes(&self) -> [&Wake; 3] {
-        [&self.frame_wake, &self.redraw_wake, &self.driver_work_wake]
-    }
-}
-
-/// The runtime's form of a caller's wake.
-fn runtime_wake(wake: &Arc<Wake>) -> ::mln_runtime::Wake {
-    let wake = Arc::clone(wake);
-    Arc::new(move || wake.notify())
-}
-
-/// Attaches a session to `map`, gives it a handle, and calls `attached`
-/// with the handle and the attach's completion before the session's thread
-/// may deliver that, so that a callback attached there runs inside the
-/// session's driver call. The request's references to the wakes go before
-/// `attached` runs, which leaves the session's as the last ones.
-pub(crate) fn attach(
-    map: &Map,
-    target: RenderTarget,
-    request: AttachRequest,
-    attached: impl FnOnce(mln_render_session, ::mln_runtime::Completion<()>),
-) -> Result<(), Error> {
-    let options = AttachOptions {
-        driver: request.driver,
-        frame_wake: Some(runtime_wake(&request.frame_wake)),
-        redraw_wake: request.has_redraw_wake.then(|| runtime_wake(&request.redraw_wake)),
-        driver_work_wake: Some(runtime_wake(&request.driver_work_wake)),
-        producer_sync_kinds: request.producer_sync_kinds,
-    };
-    // The handle's slot comes before the library owns the wakes' user data,
-    // so a full table fails the attach before then.
-    let reservation = handles::reserve::<Session>()?;
-    // Accepted first, so that a wake that the session runs as it starts
-    // reaches the caller.
-    request.wakes().iter().for_each(|wake| wake.accept());
-    let revoke = |request: &Option<AttachRequest>| {
-        request.iter().flat_map(AttachRequest::wakes).for_each(Wake::revoke);
-    };
-    let driver_work_wake = Arc::clone(&request.driver_work_wake);
-    let mut request = Some(request);
-    let sent = map.inner().attach_then(target, options, |session, completion| {
-        // The session's handle holds the driver work's wake, so that its user
-        // data lives as long as the handle: a core worker never runs it.
-        let object = Session::new(session.clone(), map.clone(), Box::new(driver_work_wake));
-        request = None;
-        attached(reservation.fill(object), completion);
-    });
-    sent.map_err(|error| {
-        revoke(&request);
-        error.into()
-    })
 }
 
 // MARK: - Frames
@@ -221,135 +97,6 @@ pub(crate) fn frame_projection(projection: &FrameProjection) -> mln_frame_projec
     }
 }
 
-// MARK: - Work
-
-/// Sends a command to `session` with `send`, and completes `pending` with
-/// its result, which `finish` turns into the completion's result. The
-/// session's driver delivers the completion inside the driver call that
-/// ran the command, even when the command runs before this returns. A send
-/// that fails leaves `pending` unaccepted. Without `pending`,
-/// a failure is logged, as [`completion::forward`] logs one.
-pub(crate) fn send_then<T: Send + 'static, V: CompletionValue>(
-    session: &RenderSession,
-    send: impl FnOnce(&RenderSession) -> Result<::mln_runtime::Completion<T>, mln_style::error::Error>,
-    pending: Option<PendingCompletion>,
-    finish: impl FnOnce(Result<T, mln_style::error::Error>) -> Result<V, Error> + Send + 'static,
-) -> Result<(), Error> {
-    // The callback runs once when the send succeeds, and is dropped unrun,
-    // with the completion unaccepted, when it fails.
-    session.send_then(send, move |result| {
-        completion::complete_or_log(pending.map(PendingCompletion::accept), finish(result));
-    })?;
-    Ok(())
-}
-
-// MARK: - Driver work
-
-thread_local! {
-    /// The driver work of the caller-driven sessions that this thread
-    /// services, from its first service of each until the work finishes.
-    static DRIVERS: Drivers = Drivers::default();
-}
-
-/// A thread's driver work, which stays on the thread: the sessions'
-/// renderers and graphics objects live there. A thread that ends with work
-/// it didn't finish leaks it, with the graphics objects, since freeing them
-/// needs the thread's other locals, which may be gone by then.
-#[derive(Default)]
-#[expect(clippy::disallowed_types, reason = "thread-local !Send driver work map")]
-struct Drivers(std::cell::RefCell<HashMap<mln_render_session, Rc<DriverWork>>>);
-
-impl Drop for Drivers {
-    fn drop(&mut self) {
-        for (_, work) in self.0.get_mut().drain() {
-            std::mem::forget(work);
-        }
-    }
-}
-
-/// The thread that services each caller-driven session, from its first
-/// service until its driver work finishes, which outlasts a release of the
-/// handle.
-static SERVICING: Mutex<BTreeMap<mln_render_session, ThreadId>> = Mutex::new(BTreeMap::new());
-
-/// Fails unless `session`'s driver work is this thread's, or no thread's yet.
-fn check_servicing_thread(
-    servicing: &BTreeMap<mln_render_session, ThreadId>,
-    session: mln_render_session,
-) -> Result<(), Error> {
-    match servicing.get(&session) {
-        Some(thread) if *thread != std::thread::current().id() => {
-            Err(Error::wrong_thread("render session driver work belongs to the thread that first serviced it"))
-        }
-        _ => Ok(()),
-    }
-}
-
-/// Takes `session`'s driver work for this thread, at its first service.
-fn take_driver_work(session: mln_render_session) -> Result<Rc<DriverWork>, Error> {
-    check_servicing_thread(&SERVICING.lock(), session)?;
-    let object = resolve(session)?;
-    if object.inner().capabilities()?.driver == Driver::CoreWorker {
-        return Err(Error::invalid_state("render session is driven by its own core worker"));
-    }
-    let mut servicing = SERVICING.lock();
-    // Another thread may have taken it meanwhile.
-    check_servicing_thread(&servicing, session)?;
-    let work = Rc::new(object.inner().take_driver_work()?);
-    servicing.insert(session, std::thread::current().id());
-    drop(servicing);
-    DRIVERS.with(|drivers| drivers.0.borrow_mut().insert(session, Rc::clone(&work)));
-    Ok(work)
-}
-
-/// `mln_render_session_service_driver_work()`: the first service on a
-/// thread takes the session's driver work, and the thread keeps it until it
-/// finishes, through a release of the handle.
-///
-/// # Safety
-///
-/// `out_diagnostic` is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_render_session_service_driver_work(
-    session: mln_render_session,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, { service(session).or_else(|error| ended_service(session, error)) })
-}
-
-fn service(session: mln_render_session) -> Result<(), Error> {
-    let work = match DRIVERS.with(|drivers| drivers.0.borrow().get(&session).cloned()) {
-        Some(work) => work,
-        None => take_driver_work(session)?,
-    };
-    // The service may run the host's callbacks, which may service sessions
-    // of this thread: nothing here is borrowed meanwhile.
-    let serviced = work.service();
-    if work.is_finished() {
-        DRIVERS.with(|drivers| drivers.0.borrow_mut().remove(&session));
-        SERVICING.lock().remove(&session);
-    }
-    Ok(serviced?)
-}
-
-/// What a service of `session` that failed with `error` reports instead
-/// when the session's driver work ended and its handle is live: nothing to
-/// do for a detached session, and a lost target for an abandoned one.
-fn ended_service(session: mln_render_session, error: Error) -> Result<(), Error> {
-    if error.status() != MLN_STATUS_INVALID_STATE {
-        return Err(error);
-    }
-    let Ok(object) = resolve(session) else { return Err(error) };
-    if object.inner().capabilities().map(|capabilities| capabilities.driver) != Ok(Driver::CallerThread) {
-        return Err(error);
-    }
-    match object.inner().snapshot().map(|snapshot| snapshot.state) {
-        Ok(RenderSessionState::Detached) => Ok(()),
-        Ok(RenderSessionState::Abandoned) => Err(Error::new(ErrorKind::TargetLost, "the render session was abandoned")),
-        _ => Err(error),
-    }
-}
-
 // MARK: - Lifecycle
 
 /// What an abandon reports when it kept `kept` graphics objects until the
@@ -383,28 +130,30 @@ pub(crate) mod tests {
     use core::ffi::c_void;
     use std::sync::mpsc;
 
-    use parking_lot::Condvar;
+    use parking_lot::{Condvar, Mutex};
 
     use super::*;
-    use crate::completion::tests::discard_warnings;
+    use crate::abi;
     use crate::diagnostic::tests::{diagnostic, message};
     use crate::exports::map::{mln_map_dispose, mln_map_get_snapshot, mln_map_release, mln_map_set_style_json};
     use crate::exports::render_session::{
-        mln_render_session_demand_frame, mln_render_session_drain_frame_results, mln_render_session_get_capabilities,
-        mln_render_session_get_snapshot, mln_render_session_release,
+        mln_map_attach, mln_render_session_demand_frame, mln_render_session_drain_frame_results,
+        mln_render_session_get_capabilities, mln_render_session_get_snapshot, mln_render_session_release,
+        mln_render_session_service_driver_work,
     };
     use crate::exports::runtime::mln_runtime_release;
     use crate::exports::texture::mln_render_session_read_texture;
     use crate::generated::types::{
-        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE, MLN_RENDER_RESULT_RENDERED,
+        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE,
+        MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_KIND_CORE_WORKER, MLN_RENDER_RESULT_RENDERED,
         MLN_RENDER_RESULT_SUPERSEDED, MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK, MLN_RENDER_SESSION_STATE_ATTACHED,
-        MLN_RENDER_TARGET_KIND_OFFSCREEN, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, MLN_STATUS_TARGET_LOST,
-        mln_completion_result, mln_frame_demand, mln_logical_size, mln_map, mln_map_snapshot, mln_offscreen_target,
-        mln_premultiplied_rgba8_image, mln_render_frame_result_list, mln_render_session_capabilities,
-        mln_render_session_snapshot, mln_render_target, mln_render_target_data, mln_runtime, mln_wake,
+        MLN_RENDER_TARGET_KIND_OFFSCREEN, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK,
+        MLN_STATUS_UNSUPPORTED, mln_completion_result, mln_diagnostic, mln_frame_demand, mln_logical_size, mln_map,
+        mln_map_snapshot, mln_offscreen_target, mln_premultiplied_rgba8_image, mln_render_frame_result_list,
+        mln_render_session_attach_options, mln_render_session_capabilities, mln_render_session_snapshot,
+        mln_render_target, mln_render_target_data, mln_runtime, mln_status, mln_wake,
     };
     use crate::map::tests::{create_map, options, release_map, view};
-    use crate::render_target::mln_map_attach;
     use crate::runtime::tests::{Waiter, channel_completion, create, release};
 
     const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
@@ -629,28 +378,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_session_command_without_a_completion_logs_its_failure_as_a_warning() {
-        let (runtime, map, session) = rendered_session();
-        let object = resolve(session).unwrap();
-        let finish = |result: Result<(), mln_style::error::Error>| result.map_err(Error::from);
-        // A command that fails without the session's thread completes on
-        // this one, whose warnings the test reads.
-        let fail = |_: &RenderSession| {
-            let lost = mln_style::error::Error::new(ErrorKind::TargetLost, "the target is gone");
-            Ok(::mln_runtime::Completion::ready(Err(lost)))
-        };
-        let warnings = discard_warnings(|| assert!(send_then(object.inner(), fail, None, finish).is_ok()));
-        assert_eq!(
-            [format!("discarded command failed status={MLN_STATUS_TARGET_LOST} error=the target is gone")],
-            warnings.as_slice()
-        );
-        drop(object);
-        release_session(session);
-        release_map(map);
-        release(runtime);
-    }
-
-    #[test]
     fn an_attached_session_holds_its_map_until_it_ends() {
         let (runtime, map, session) = rendered_session();
         let map_snapshot = |map| {
@@ -688,20 +415,65 @@ pub(crate) mod tests {
         release(runtime);
     }
 
+    /// The status of an attach of an offscreen session to a new map, with
+    /// `attach`'s options, or null for the defaults.
+    fn attach_offscreen(attach: Option<&mln_render_session_attach_options>) -> mln_status {
+        let runtime = create();
+        let map = create_map(runtime, &options(1.0));
+        let target = offscreen_target(16, 16);
+        let (mut session, attached) = (0, Waiter::new());
+        let attach = attach.map_or(core::ptr::null(), core::ptr::from_ref);
+        // SAFETY: local arguments.
+        let status = unsafe {
+            mln_map_attach(
+                map,
+                &raw const target,
+                0,
+                attach,
+                &raw mut session,
+                &raw const attached.descriptor,
+                NO_DIAGNOSTIC,
+            )
+        };
+        if status == MLN_STATUS_OK {
+            assert_eq!(attached.status(), MLN_STATUS_OK);
+            release_session(session);
+        } else {
+            attached.unused();
+        }
+        release_map(map);
+        release(runtime);
+        status
+    }
+
     #[test]
-    fn attach_options_check_their_driver_and_sync_kinds() {
-        // SAFETY: each pointer is to a local.
-        let check = |options: mln_render_session_attach_options| unsafe { super::attach_options(&raw const options) };
-        assert!(check(attach_options()).is_ok());
-        let driver = check(mln_render_session_attach_options { driver: 9, ..attach_options() });
-        assert!(driver.err().unwrap().message().contains("driver"));
-        let kinds = check(mln_render_session_attach_options { producer_sync_kinds: 1 << 20, ..attach_options() });
-        assert_eq!(kinds.err().unwrap().status(), MLN_STATUS_INVALID_ARGUMENT);
+    fn an_attach_checks_its_options_and_takes_null_for_the_defaults() {
         let queued = mln_wake { callback: None, user_data: core::ptr::null_mut(), release_user_data: None, queue: 5 };
-        let wake = check(mln_render_session_attach_options { frame_wake: queued, ..attach_options() });
-        assert_eq!(wake.err().unwrap().status(), MLN_STATUS_INVALID_ARGUMENT);
-        // SAFETY: null.
-        assert!(unsafe { super::attach_options(core::ptr::null()) }.is_err());
+        let cases = [
+            (None, MLN_STATUS_OK),
+            (Some(attach_options()), MLN_STATUS_OK),
+            (Some(mln_render_session_attach_options { driver: 9, ..attach_options() }), MLN_STATUS_INVALID_ARGUMENT),
+            (Some(mln_render_session_attach_options { driver: 0, ..attach_options() }), MLN_STATUS_INVALID_ARGUMENT),
+            (
+                Some(mln_render_session_attach_options { producer_sync_kinds: 1 << 20, ..attach_options() }),
+                MLN_STATUS_INVALID_ARGUMENT,
+            ),
+            (
+                Some(mln_render_session_attach_options { frame_wake: queued, ..attach_options() }),
+                MLN_STATUS_INVALID_ARGUMENT,
+            ),
+            (
+                Some(mln_render_session_attach_options {
+                    driver: MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD,
+                    ..attach_options()
+                }),
+                MLN_STATUS_UNSUPPORTED,
+            ),
+            (Some(mln_render_session_attach_options { keep_depth: true, ..attach_options() }), MLN_STATUS_UNSUPPORTED),
+        ];
+        for (index, (attach, status)) in cases.into_iter().enumerate() {
+            assert_eq!(attach_offscreen(attach.as_ref()), status, "case {index}");
+        }
     }
 
     #[test]
@@ -722,255 +494,5 @@ pub(crate) mod tests {
         assert_eq!(fields, (MLN_RENDER_RESULT_SUPERSEDED, 3, 4));
         assert_eq!(converted.fields, 0);
         assert_eq!(converted.frame_projection.clip_depth_range, 0);
-    }
-}
-
-#[cfg(test)]
-mod driver_tests {
-    use core::ffi::c_void;
-
-    use mln_style::size::Size;
-    use parking_lot::Condvar;
-
-    use super::tests::{attach_options, demand, offscreen_target, sized, snapshot, wait_for_result};
-    use super::*;
-    use crate::diagnostic::tests::{diagnostic, message};
-    use crate::exports::render_session::{
-        mln_render_session_abandon, mln_render_session_detach, mln_render_session_dispose,
-        mln_render_session_get_capabilities, mln_render_session_release,
-    };
-    use crate::generated::types::{
-        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_RENDER_RESULT_RENDERED,
-        MLN_RENDER_SESSION_STATE_ATTACHED, MLN_RENDER_SESSION_STATE_ATTACHING, MLN_STATUS_OK, MLN_STATUS_TARGET_LOST,
-        MLN_STATUS_UNSUPPORTED, MLN_STATUS_WRONG_THREAD, mln_map, mln_render_session_capabilities, mln_wake,
-    };
-    use crate::map::tests::{create_map, options, release_map};
-    use crate::render_target::mln_map_attach;
-    use crate::runtime::tests::{Waiter, create, release};
-
-    const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
-
-    /// What a caller-driven session told its host: how many times its
-    /// driver-work wake ran, and whether its attach completed.
-    #[derive(Default)]
-    struct Told {
-        wakes: usize,
-        attached: bool,
-    }
-
-    /// The host of a caller-driven session, which hears what it's told.
-    #[derive(Default)]
-    struct Host {
-        told: Mutex<Told>,
-        changed: Condvar,
-    }
-
-    impl Host {
-        fn tell(&self, change: impl FnOnce(&mut Told)) {
-            change(&mut self.told.lock());
-            self.changed.notify_all();
-        }
-
-        fn wakes(&self) -> usize {
-            self.told.lock().wakes
-        }
-
-        /// Waits until `done` holds of what the session told.
-        fn wait_until(&self, done: impl Fn(&Told) -> bool) {
-            let mut told = self.told.lock();
-            while !done(&told) {
-                self.changed.wait(&mut told);
-            }
-        }
-
-        /// Services `session` whenever its wake asks to, until its attach
-        /// completes.
-        fn service_until_attached(&self, session: mln_render_session) {
-            loop {
-                let seen = self.wakes();
-                if self.told.lock().attached {
-                    return;
-                }
-                assert_eq!(service(session), MLN_STATUS_OK);
-                self.wait_until(|told| told.wakes > seen || told.attached);
-            }
-        }
-    }
-
-    unsafe extern "C" fn count(user_data: *mut c_void) {
-        // SAFETY: the test's host, which `attach_caller_driven` leaked.
-        unsafe { &*user_data.cast::<Host>() }.tell(|told| told.wakes += 1);
-    }
-
-    fn service(session: mln_render_session) -> mln_status {
-        // SAFETY: a null diagnostic.
-        unsafe { mln_render_session_service_driver_work(session, NO_DIAGNOSTIC) }
-    }
-
-    /// The status and message of a service of `session` on another thread.
-    fn service_elsewhere(session: mln_render_session) -> (mln_status, String) {
-        std::thread::spawn(move || {
-            let mut out = diagnostic();
-            // SAFETY: a local diagnostic.
-            let status = unsafe { mln_render_session_service_driver_work(session, &raw mut *out) };
-            (status, message(&out).to_owned())
-        })
-        .join()
-        .unwrap()
-    }
-
-    /// A caller-driven offscreen session of `map`, and its host, which
-    /// hears its driver-work wake and its attach's completion. The C API
-    /// drives an offscreen session on a core worker only, so this attaches
-    /// it as `mln_map_attach()` does past that check.
-    fn attach_caller_driven(map: mln_map) -> (mln_render_session, &'static Host) {
-        let host: &'static Host = Box::leak(Box::default());
-        let wake = mln_wake {
-            callback: Some(count),
-            user_data: core::ptr::from_ref(host).cast_mut().cast(),
-            release_user_data: None,
-            queue: 0,
-        };
-        let options = mln_render_session_attach_options {
-            driver: MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD,
-            driver_work_wake: wake,
-            ..attach_options()
-        };
-        // SAFETY: local options.
-        let request = unsafe { super::attach_options(&raw const options) }.unwrap();
-        let target = RenderTarget::Offscreen { size: Size::new(16, 16), device: None };
-        let mut attached = None;
-        attach(&map::resolve(map).unwrap(), target, request, |session, completion| {
-            completion.on_complete(|_| host.tell(|told| told.attached = true));
-            attached = Some(session);
-        })
-        .unwrap();
-        (attached.unwrap(), host)
-    }
-
-    #[test]
-    fn a_caller_driven_session_runs_on_the_thread_that_services_it() {
-        let runtime = create();
-        let map = create_map(runtime, &options(1.0));
-        let (session, host) = attach_caller_driven(map);
-        // The attach waits for a service, and the host hears of it once: from
-        // the attach, or from the runtime's thread if the map's first update
-        // reached the session first, which can be just after the attach
-        // returns.
-        assert_eq!(snapshot(session).unwrap().state, MLN_RENDER_SESSION_STATE_ATTACHING);
-        host.wait_until(|told| told.wakes > 0);
-        assert_eq!(host.wakes(), 1);
-        host.service_until_attached(session);
-        assert_eq!(snapshot(session).unwrap().state, MLN_RENDER_SESSION_STATE_ATTACHED);
-        let mut capabilities = sized::<mln_render_session_capabilities>();
-        // SAFETY: local capabilities.
-        unsafe { mln_render_session_get_capabilities(session, &raw mut capabilities, NO_DIAGNOSTIC) };
-        assert_eq!(capabilities.driver, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD);
-
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
-        assert_eq!(service(session), MLN_STATUS_OK);
-        assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
-
-        // Another thread can't take the work over, before or after a release.
-        let (status, text) = service_elsewhere(session);
-        assert_eq!(status, MLN_STATUS_WRONG_THREAD);
-        assert!(text.contains("first serviced"), "{text}");
-
-        // The release detaches the session at its next service, which still
-        // takes the released handle, until the release completes.
-        let released = Waiter::new();
-        // SAFETY: a local completion.
-        let status = unsafe { mln_render_session_release(session, &raw const released.descriptor, NO_DIAGNOSTIC) };
-        assert_eq!(status, MLN_STATUS_OK);
-        assert_eq!(service_elsewhere(session).0, MLN_STATUS_WRONG_THREAD);
-        assert_eq!(service(session), MLN_STATUS_OK);
-        assert_eq!(released.status(), MLN_STATUS_OK);
-        assert_eq!(service(session), MLN_STATUS_INVALID_STATE);
-        assert_eq!(service_elsewhere(session).0, MLN_STATUS_INVALID_STATE);
-        release_map(map);
-        release(runtime);
-    }
-
-    #[test]
-    fn a_detached_caller_driven_session_has_no_work_until_it_is_released() {
-        let runtime = create();
-        let map = create_map(runtime, &options(1.0));
-        let (session, host) = attach_caller_driven(map);
-        host.service_until_attached(session);
-
-        // The detach runs at the next service, and the services after find
-        // nothing to do.
-        let detached = Waiter::new();
-        // SAFETY: a local completion.
-        let status = unsafe { mln_render_session_detach(session, &raw const detached.descriptor, NO_DIAGNOSTIC) };
-        assert_eq!(status, MLN_STATUS_OK);
-        assert_eq!(service(session), MLN_STATUS_OK);
-        assert_eq!(detached.status(), MLN_STATUS_OK);
-        assert_eq!(service(session), MLN_STATUS_OK);
-        assert_eq!(service(session), MLN_STATUS_OK);
-        // SAFETY: a null diagnostic.
-        assert_eq!(unsafe { mln_render_session_dispose(session, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-        assert_eq!(service(session), MLN_STATUS_INVALID_STATE);
-        release_map(map);
-        release(runtime);
-    }
-
-    #[test]
-    fn an_abandon_reports_the_graphics_objects_that_a_caller_driven_session_keeps() {
-        let runtime = create();
-        let map = create_map(runtime, &options(1.0));
-        let (session, host) = attach_caller_driven(map);
-        host.service_until_attached(session);
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
-        assert_eq!(service(session), MLN_STATUS_OK);
-        wait_for_result(session);
-
-        // Off the servicing thread, the session keeps its renderer and its
-        // target until the process exits.
-        let abandoned = std::thread::spawn(move || {
-            let mut result = sized::<mln_render_abandon_result>();
-            // SAFETY: a local result.
-            let status = unsafe { mln_render_session_abandon(session, &raw mut result, NO_DIAGNOSTIC) };
-            (status, result.disposition, result.quarantined_resource_count)
-        })
-        .join()
-        .unwrap();
-        assert_eq!(abandoned, (MLN_STATUS_OK, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, 2));
-        // The next service lets go of the session, and each reports the lost
-        // target until the handle is released.
-        assert_eq!(service(session), MLN_STATUS_TARGET_LOST);
-        assert_eq!(service(session), MLN_STATUS_TARGET_LOST);
-        // SAFETY: a null diagnostic.
-        assert_eq!(unsafe { mln_render_session_dispose(session, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-        release_map(map);
-        release(runtime);
-    }
-
-    #[test]
-    fn an_offscreen_session_refuses_the_callers_thread() {
-        let runtime = create();
-        let map = create_map(runtime, &options(1.0));
-        let target = offscreen_target(16, 16);
-        let options = mln_render_session_attach_options {
-            driver: MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD,
-            ..attach_options()
-        };
-        let (mut session, attached) = (0, Waiter::new());
-        // SAFETY: local arguments.
-        let status = unsafe {
-            mln_map_attach(
-                map,
-                &raw const target,
-                0,
-                &raw const options,
-                &raw mut session,
-                &raw const attached.descriptor,
-                NO_DIAGNOSTIC,
-            )
-        };
-        assert_eq!(status, MLN_STATUS_UNSUPPORTED);
-        attached.unused();
-        release_map(map);
-        release(runtime);
     }
 }

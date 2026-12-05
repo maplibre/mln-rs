@@ -2,7 +2,7 @@
 //! and the GPU sync kinds of the render sessions' and frames' C types.
 //! tools/binding-gen generates the functions (`exports::gpu_device`).
 
-use ::mln_runtime::{Device, SyncKind, SyncKinds};
+use ::mln_runtime::SyncKind;
 use mln_ffi_runtime::api::gpu_device::GpuDevice;
 
 use crate::error::Error;
@@ -28,11 +28,6 @@ impl CObject for GpuDevice {
     }
 }
 
-/// The device that `device` names, or `None` for the null handle.
-pub(crate) fn resolve(device: mln_gpu_device) -> Result<Option<Device>, Error> {
-    Ok(handles::resolve_nullable::<GpuDevice>(device)?.map(|device| device.inner().clone()))
-}
-
 /// The `mln_gpu_sync_kind` of each kind.
 pub(crate) const SYNC_KINDS: &[(SyncKind, u32, mln_gpu_sync_kind_flags)] = &[
     (SyncKind::CpuComplete, types::MLN_GPU_SYNC_KIND_CPU_COMPLETE, types::MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE),
@@ -51,14 +46,6 @@ pub(crate) const SYNC_KINDS: &[(SyncKind, u32, mln_gpu_sync_kind_flags)] = &[
     ),
     (SyncKind::D3d12Fence, types::MLN_GPU_SYNC_KIND_D3D12_FENCE, types::MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE),
 ];
-
-/// The kinds that `flags` names.
-pub(crate) fn sync_kinds(flags: mln_gpu_sync_kind_flags) -> SyncKinds {
-    SYNC_KINDS
-        .iter()
-        .filter(|(_, _, flag)| flags & flag != 0)
-        .fold(SyncKinds::NONE, |kinds, (kind, _, _)| kinds.with(*kind))
-}
 
 /// The `mln_gpu_sync_kind` of `kind`.
 pub(crate) fn sync_kind_value(kind: SyncKind) -> u32 {

@@ -1,10 +1,6 @@
-//! `platform/android.h`: the library's setup in an Android app, and the
-//! Android windows that window targets present to.
+//! `platform/android.h`: the library's setup in an Android app.
 
 use core::ffi::c_void;
-
-#[cfg(target_os = "android")]
-pub(crate) use window::Window;
 
 use crate::error::Error;
 use crate::generated::types::{mln_diagnostic, mln_status};
@@ -51,67 +47,6 @@ mod init_tests {
     }
 }
 
-#[cfg(target_os = "android")]
-mod window {
-    use core::ffi::c_void;
-    use core::ptr::NonNull;
-
-    use raw_window_handle::{
-        AndroidNdkWindowHandle, DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle,
-        WindowHandle,
-    };
-
-    #[link(name = "android")]
-    unsafe extern "C" {
-        fn ANativeWindow_acquire(window: *mut c_void);
-        fn ANativeWindow_release(window: *mut c_void);
-    }
-
-    /// A reference of the session's own to a host's `ANativeWindow`, which
-    /// keeps the window alive until the session lets go of its target.
-    pub(crate) struct Window(NonNull<c_void>);
-
-    // SAFETY: an `ANativeWindow`'s references may be taken and released on
-    // any thread, and the backends present to it from the session's.
-    unsafe impl Send for Window {}
-    // SAFETY: as for `Send`; nothing here changes the window.
-    unsafe impl Sync for Window {}
-
-    impl Window {
-        /// Takes a reference to `window`.
-        ///
-        /// # Safety
-        ///
-        /// `window` is a live `ANativeWindow*`.
-        pub(crate) unsafe fn acquire(window: NonNull<c_void>) -> Window {
-            // SAFETY: the caller's contract.
-            unsafe { ANativeWindow_acquire(window.as_ptr()) };
-            Window(window)
-        }
-    }
-
-    impl Drop for Window {
-        fn drop(&mut self) {
-            // SAFETY: the reference is this one's.
-            unsafe { ANativeWindow_release(self.0.as_ptr()) };
-        }
-    }
-
-    impl HasWindowHandle for Window {
-        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-            let handle = RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(self.0));
-            // SAFETY: the reference keeps the window alive.
-            Ok(unsafe { WindowHandle::borrow_raw(handle) })
-        }
-    }
-
-    impl HasDisplayHandle for Window {
-        fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
-            Ok(DisplayHandle::android())
-        }
-    }
-}
-
 // Windows and hardware buffers made without Java: an `AImageReader`'s
 // window, whose images the tests read back, and the hardware buffers of
 // exported rings, which they lock.
@@ -128,7 +63,9 @@ mod tests {
     };
     use crate::exports::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
     use crate::exports::map::mln_map_set_style_json;
-    use crate::exports::render_session::mln_render_session_get_capabilities;
+    use crate::exports::render_session::{
+        mln_map_attach, mln_render_session_get_capabilities, mln_render_session_set_target,
+    };
     use crate::generated::types::{
         MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER,
         MLN_GPU_EXPORT_KIND_FLAG_ANDROID_HARDWARE_BUFFER, MLN_GPU_SYNC_KIND_CPU_COMPLETE,
@@ -144,7 +81,6 @@ mod tests {
     };
     use crate::map::tests::{create_map, options, release_map, view};
     use crate::render_session::tests::{attach_options, demand, release_session, sized, wait_for_result};
-    use crate::render_target::{mln_map_attach, mln_render_session_set_target};
     use crate::runtime::tests::{Waiter, create, release};
 
     #[link(name = "mediandk")]

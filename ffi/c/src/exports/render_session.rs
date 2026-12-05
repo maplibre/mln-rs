@@ -6,34 +6,87 @@
 use core::ffi::c_char;
 use core::mem::zeroed;
 
+use mln_ffi_runtime::api::gpu_device::GpuDevice;
 use mln_ffi_runtime::api::map::{
-    Camera, EdgeInsets, FrameProjection, LatLng, LogicalExtent, MapUpdate, MapView, MapViewport, Mat4,
+    Camera, EdgeInsets, FrameProjection, LatLng, LogicalExtent, Map, MapUpdate, MapView, MapViewport, Mat4,
     ProjectionDefinition, ProjectionMode, Vec4,
 };
 use mln_ffi_runtime::api::render_session::{
     FrameDemand, FrameDemandFlags, FramePacingOptions, RenderAbandonResult, RenderFrameResult, RenderSession,
-    RenderSessionSnapshot,
+    RenderSessionAttachOptions, RenderSessionSnapshot,
 };
-use mln_ffi_runtime::api::render_target::{GpuSync, RenderSessionCapabilities};
+use mln_ffi_runtime::api::render_target::{GpuSync, GpuSyncKinds, RenderSessionCapabilities};
 use mln_ffi_runtime::vocab::Enumeration;
 
 use crate::abi::{self, Fields};
+use crate::callback::Held;
 use crate::completion::{self, Lending, PendingCompletion};
 use crate::error::{self, Error};
+use crate::exports::render_target::read_render_target;
 use crate::generated::types::{
     MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW,
     MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION, MLN_RENDER_FRAME_RESULT_VIEW, MLN_STATUS_OK, mln_camera, mln_completion,
     mln_diagnostic, mln_edge_insets, mln_frame_demand, mln_frame_pacing_option_fields, mln_frame_pacing_options,
-    mln_frame_projection, mln_gpu_sync, mln_lat_lng, mln_logical_extent, mln_map_update, mln_map_view,
-    mln_map_viewport, mln_mat4, mln_projection_definition, mln_projection_mode, mln_render_abandon_result,
-    mln_render_frame_result, mln_render_frame_result_list, mln_render_session, mln_render_session_capabilities,
-    mln_render_session_snapshot, mln_status, mln_vec4,
+    mln_frame_projection, mln_gpu_device, mln_gpu_sync, mln_lat_lng, mln_logical_extent, mln_map, mln_map_update,
+    mln_map_view, mln_map_viewport, mln_mat4, mln_projection_definition, mln_projection_mode,
+    mln_render_abandon_result, mln_render_frame_result, mln_render_frame_result_list, mln_render_session,
+    mln_render_session_attach_options, mln_render_session_capabilities, mln_render_session_snapshot, mln_render_target,
+    mln_status, mln_vec4,
 };
 use crate::{buffer, handles, lend};
 
 /// The bits of `mln_frame_pacing_option_fields` that name a field.
 const KNOWN_FRAME_PACING_OPTION_FIELDS: mln_frame_pacing_option_fields =
     MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND | MLN_FRAME_PACING_OPTION_VIEW;
+
+/// Reads a caller's `mln_render_session_attach_options`, where null means the defaults, and the
+/// user data of the wakes and registrations it holds, which stays the caller's until the call that
+/// takes them accepts it.
+///
+/// # Safety
+///
+/// `options` is null or points to a readable `mln_render_session_attach_options` of the size it
+/// declares, whose members are valid for the header's use of them.
+unsafe fn read_render_session_attach_options(
+    options: *const mln_render_session_attach_options,
+) -> Result<(RenderSessionAttachOptions, Held), Error> {
+    let mut held = Held::default();
+    if options.is_null() {
+        return Ok((RenderSessionAttachOptions::default(), held));
+    }
+    // SAFETY: the caller's contract.
+    let copy = unsafe { abi::read_sized_uninit(options) }?;
+    let options = copy.as_ptr();
+    // SAFETY: the caller's contract: a member without a bit is initialized.
+    let driver = unsafe { (*options).driver };
+    let driver = abi::enumeration(driver, "mln_render_session_attach_options.driver")?;
+    // SAFETY: the caller's contract: a member without a bit is initialized.
+    let producer_sync_kinds = unsafe { (*options).producer_sync_kinds };
+    let producer_sync_kinds =
+        GpuSyncKinds::from_bits(producer_sync_kinds, "mln_render_session_attach_options.producer_sync_kinds")?;
+    // SAFETY: the caller's contract: a member without a bit is initialized.
+    let frame_wake = unsafe { (*options).frame_wake };
+    let frame_wake = held.wake(frame_wake)?;
+    // SAFETY: the caller's contract: a member without a bit is initialized.
+    let redraw_wake = unsafe { (*options).redraw_wake };
+    let redraw_wake = held.wake(redraw_wake)?;
+    // SAFETY: the caller's contract: a member without a bit is initialized.
+    let driver_work_wake = unsafe { (*options).driver_work_wake };
+    let driver_work_wake = held.wake(driver_work_wake)?;
+    // SAFETY: the caller's contract: a member without a bit is initialized.
+    let keep_depth = unsafe { (*options).keep_depth };
+    Ok((
+        RenderSessionAttachOptions {
+            driver,
+            producer_sync_kinds,
+            frame_wake,
+            redraw_wake,
+            driver_work_wake,
+            keep_depth,
+        },
+        held,
+    ))
+}
 
 /// Reads a caller's `mln_frame_pacing_options`, where null means the defaults.
 ///
@@ -72,6 +125,12 @@ fn decode_frame_demand(value: mln_frame_demand) -> Result<FrameDemand, Error> {
 /// Decodes a caller's `mln_logical_extent`.
 fn decode_logical_extent(value: mln_logical_extent) -> LogicalExtent {
     LogicalExtent { width: value.width, height: value.height, scale_factor: value.scale_factor }
+}
+
+/// Encodes a `mln_gpu_sync` for the caller. Its `size` stays the caller's, as `abi::write_sized`
+/// writes it.
+fn encode_gpu_sync(value: GpuSync) -> mln_gpu_sync {
+    mln_gpu_sync { size: 0, kind: value.kind.value(), handle: value.handle, value: value.value }
 }
 
 /// Encodes a `mln_render_abandon_result` for the caller. Its `size` stays the caller's, as
@@ -145,12 +204,6 @@ fn encode_render_frame_result(value: RenderFrameResult) -> mln_render_frame_resu
 /// Encodes a `mln_map_update` for the caller.
 fn encode_map_update(value: MapUpdate) -> mln_map_update {
     mln_map_update { generation: value.generation, render_update_generation: value.render_update_generation }
-}
-
-/// Encodes a `mln_gpu_sync` for the caller. Its `size` stays the caller's, as `abi::write_sized`
-/// writes it.
-fn encode_gpu_sync(value: GpuSync) -> mln_gpu_sync {
-    mln_gpu_sync { size: 0, kind: value.kind.value(), handle: value.handle, value: value.value }
 }
 
 /// Encodes a `mln_logical_extent` for the caller.
@@ -236,6 +289,53 @@ fn encode_vec4(value: Vec4) -> mln_vec4 {
     mln_vec4 { x: value.x, y: value.y, z: value.z, w: value.w }
 }
 
+/// Attaches a render session that renders the map into `target`.
+///
+/// The session renders on `device`. Without a device, the session creates a device with the default
+/// options, and releases it when the session ends.
+///
+/// # Safety
+///
+/// `target`, `options`, `out_session`, `completion` and `out_diagnostic` are null or valid for the
+/// header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_attach(
+    map: mln_map,
+    target: *const mln_render_target,
+    device: mln_gpu_device,
+    options: *const mln_render_session_attach_options,
+    out_session: *mut mln_render_session,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let out_session = unsafe { handles::out_handle(out_session, "out_session") }?;
+        let map = handles::resolve::<Map>(map)?;
+        // SAFETY: the caller's contract.
+        let target = unsafe { read_render_target(target) }?;
+        let device = handles::resolve_nullable::<GpuDevice>(device)?;
+        // SAFETY: the caller's contract.
+        let (options, options_held) = unsafe { read_render_session_attach_options(options) }?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let reservation = handles::reserve::<RenderSession>()?;
+        // The library owns the user data from before the call, which may drop the registration
+        // before it returns.
+        options_held.accept();
+        let result = map.attach(target, device.as_ref(), options);
+        if result.is_err() {
+            // A call that fails leaves the user data with the caller.
+            options_held.revoke();
+        }
+        let started = result?;
+        // The completion may run before this call returns, and read the handle there.
+        *out_session = reservation.fill(started.object);
+        completion::forward(started.ready, Some(pending.accept()), |result| result.map_err(Error::from));
+        Ok(())
+    })
+}
+
 /// Detaches the session from its map and frees its graphics objects.
 ///
 /// Release every acquired frame first. Pending frame demands finish as their target not being
@@ -285,11 +385,12 @@ pub(crate) unsafe extern "C" fn mln_render_session_release(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let released = object.release()?;
-        // A dispose on another thread may have retired the handle since.
-        let entry = handles::remove::<RenderSession>(session).ok();
+        // The handle names the object for the methods that take it after a release until the
+        // release completes.
+        handles::begin_release::<RenderSession>(session)?;
         completion::forward(released, Some(pending.accept()), move |result| {
-            // The entry lives until the completion runs.
-            drop(entry);
+            // A dispose on another thread may have retired the handle since.
+            drop(handles::remove::<RenderSession>(session));
             result.map_err(Error::from)
         });
         Ok(())
@@ -312,10 +413,89 @@ pub(crate) unsafe extern "C" fn mln_render_session_dispose(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        // A handle that a release or dispose retired already leaves nothing to do.
-        if let Some(object) = handles::retire::<RenderSession>(session)? {
-            object.dispose()?;
+        // A handle whose release or dispose is pending, or that one retired, leaves nothing to do.
+        if let Some(object) = handles::begin_dispose::<RenderSession>(session)? {
+            // The handle names the object for the methods that take it after a release until the
+            // teardown ends.
+            match object.dispose() {
+                Ok(ended) => ended.on_complete(move |_| drop(handles::remove::<RenderSession>(session))),
+                Err(error) => {
+                    drop(handles::remove::<RenderSession>(session));
+                    return Err(Error::from(error));
+                }
+            }
         }
+        Ok(())
+    })
+}
+
+/// Gives the session a window, surface, or borrowed ring to render to in place of its target, and
+/// resizes the map to it.
+///
+/// Use it to give the session a target again after `mln_render_session_release_target()`, to move
+/// it to another window or surface, or to give a borrowed ring new textures, such as of a new size.
+/// The session renders to `target` with the device that it attached with. Once the replacement
+/// completes, the session no longer uses the old target. A borrowed ring takes only a ring of the
+/// kind it attached with, with as many textures, with depth textures only when it attached with
+/// them, and with the same formats, final layouts, and owner. Release every acquired frame of a
+/// borrowed ring first.
+///
+/// For a borrowed ring, the replacement completes with a `mln_gpu_sync`: wait for it before you
+/// reuse or destroy the textures that the new ring doesn't have, as
+/// `mln_render_session_release_target()` says. When it lets go of no textures, such as after a
+/// release, the sync is `MLN_GPU_SYNC_KIND_CPU_COMPLETE`. The object that the sync names belongs to
+/// the session, as `mln_render_session_release_target()` says. For another target, the completion
+/// has no value.
+///
+/// # Safety
+///
+/// `target`, `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_render_session_set_target(
+    session: mln_render_session,
+    target: *const mln_render_target,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let session = handles::resolve::<RenderSession>(session)?;
+        // SAFETY: the caller's contract.
+        let target = unsafe { read_render_target(target) }?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = session.set_target(target)?;
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| {
+                Lending::optional(value, |value, _| {
+                    let mut encoded = encode_gpu_sync(value);
+                    encoded.size = size_of::<mln_gpu_sync>() as u32;
+                    encoded
+                })
+            })
+        });
+        Ok(())
+    })
+}
+
+/// Runs the session's ready graphics work on your graphics thread.
+///
+/// Use it for a session that `MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD` drives. Call it each
+/// time `mln_render_session_attach_options.driver_work_wake` is called, even while you demand no
+/// frames, until a detach, release, or disposal of the session finishes. It returns once no work is
+/// ready.
+///
+/// # Safety
+///
+/// `out_diagnostic` is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_render_session_service_driver_work(
+    session: mln_render_session,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let access = handles::Access { thread_bound: true, after_release: true };
+        let session = handles::resolve_as::<RenderSession>(session, access)?;
+        session.service_driver_work()?;
         Ok(())
     })
 }

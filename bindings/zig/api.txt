@@ -873,6 +873,7 @@ pub const Map = struct {
     pub fn invalidateSourceTile(self: Map, source_id: []const u8, tile_id: CanonicalTileId, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn invalidateSourceRegion(self: Map, source_id: []const u8, bounds: LatLngBounds, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn clearSourceTiles(self: Map, source_id: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn attach(self: Map, allocator: Allocator, target: RenderTarget, device: ?GpuDevice, options: RenderSessionAttachOptions, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!RenderSession;
     pub fn setGlobalStateProperty(self: Map, property_name: []const u8, property_value: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn getGlobalState(self: Map, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn addStyleSourceJson(self: Map, source_id: []const u8, source_json: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
@@ -1168,11 +1169,22 @@ pub const RegistryBuilder = struct {
     pub fn registerSourceType(self: RegistryBuilder, options: PluginSourceTypeOptions, handler: PluginSourceHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
 };
 pub const frame_demand_token_still_image: u64 = 18446744073709551615;
+pub const RenderSessionAttachOptions = struct {
+    driver: RenderDriverKind,
+    producer_sync_kinds: GpuSyncKinds,
+    frame_wake: ?Wake = null,
+    redraw_wake: ?Wake = null,
+    driver_work_wake: ?Wake = null,
+    keep_depth: bool,
+    pub fn toC(self: RenderSessionAttachOptions) c.mln_render_session_attach_options;
+};
 pub const RenderSession = struct {
     handle: c.mln_render_session,
     pub fn detach(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn release(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn dispose(self: RenderSession, diagnostic: ?*Diagnostic) Error!void;
+    pub fn setTarget(self: RenderSession, allocator: Allocator, target: RenderTarget, completion: Completion(?GpuSync), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn serviceDriverWork(self: RenderSession, diagnostic: ?*Diagnostic) Error!void;
     pub fn abandon(self: RenderSession, diagnostic: ?*Diagnostic) Error!RenderAbandonResult;
     pub fn getCapabilities(self: RenderSession, diagnostic: ?*Diagnostic) Error!RenderSessionCapabilities;
     pub fn getSnapshot(self: RenderSession, diagnostic: ?*Diagnostic) Error!RenderSessionSnapshot;

@@ -27,7 +27,10 @@
 //!   that reload their tiles reach them;
 //! - `offline`: the checks on an offline region's definition;
 //! - `render_target`: the checks of the render targets that callers
-//!   describe, and their conversions that need no platform's objects;
+//!   describe, and the runtime's targets of them, with the platform's
+//!   objects that they name;
+//! - `render_session`: render sessions' attaches, their frame pacing, and
+//!   the driver work that a host's thread services;
 //! - `gpu_device`: the backends that this build draws with, and the GPU
 //!   devices that render sessions render on, which the library creates or
 //!   wraps;
@@ -83,6 +86,10 @@ pub mod registry;
     expect(unsafe_code, reason = "a frame pacer follows the display of a host's view")
 )]
 mod render_session;
+#[expect(
+    unsafe_code,
+    reason = "a target names the host's windows, surfaces and textures, which the adapter vouches for"
+)]
 pub mod render_target;
 pub mod style;
 pub mod style_expression;

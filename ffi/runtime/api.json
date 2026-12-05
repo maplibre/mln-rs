@@ -6876,6 +6876,77 @@
       "phases": "one"
     },
     {
+      "id": "render_session_attach_options",
+      "module": "render_session",
+      "rust": "render_session::RenderSessionAttachOptions",
+      "c": {
+        "name": "mln_render_session_attach_options",
+        "receiver": "options"
+      },
+      "doc": {
+        "summary": "Options for attaching a render session to a map."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "driver",
+          "type": {
+            "ref": "render_driver_kind"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "The thread that runs the session's graphics work, which depends on the target.",
+            "body": "A borrowed ring of WebGPU textures, and a XAML `SwapChainPanel` on the\npanel's UI thread, take [[render_driver_kind.caller_graphics_thread]]. An\noffscreen target, a window, a DirectComposition visual, and an exported\nring take [[render_driver_kind.core_worker]]. A web canvas and a borrowed\nring of WebGL2 textures take either one: in a browser both run on the\nthread that loaded the library, [[render_driver_kind.core_worker]] in the\nlibrary's own tasks, and [[render_driver_kind.caller_graphics_thread]] when\nyou service the session. A Metal layer, a Vulkan surface, an OpenGL\nsurface, and a borrowed ring of Metal, Vulkan, D3D12, or OpenGL textures\ntake either one too, but a build may drive these on\n[[render_driver_kind.core_worker]] only, and fails an attach with\n[[render_driver_kind.caller_graphics_thread]] then. An attach with another\ndriver fails as unsupported."
+          }
+        },
+        {
+          "name": "producer_sync_kinds",
+          "type": {
+            "ref": "gpu_sync_kinds"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "The kinds of [[gpu_sync]] that you can wait on before you read an acquired frame. The session uses one of them that its target supports. With none, the session picks a kind that names no object to wait on."
+          }
+        },
+        {
+          "name": "frame_wake",
+          "type": "wake",
+          "bit": null,
+          "doc": {
+            "summary": "Called when frame results are waiting for [[render_session.drain_frame_results]]. It isn't called again until a drain takes them."
+          }
+        },
+        {
+          "name": "redraw_wake",
+          "type": "wake",
+          "bit": null,
+          "doc": {
+            "summary": "Called when the session has something new to draw. Demand a frame at your next display refresh. It isn't called again until you demand a frame, or while the session has no target."
+          }
+        },
+        {
+          "name": "driver_work_wake",
+          "type": "wake",
+          "bit": null,
+          "doc": {
+            "summary": "Called when a session driven by [[render_driver_kind.caller_graphics_thread]] has work for [[render_session.service_driver_work]]. It isn't called again until a service runs. It's never called on your graphics thread during a service: the service runs the work that comes while it runs, so you can service the session from the wake."
+          }
+        },
+        {
+          "name": "keep_depth",
+          "type": {
+            "prim": "bool"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "Whether an exported ring keeps the depth and stencil of each frame for you, so that you can draw into the frame depth-tested against the map, as its [[frame_projection]] says. An acquired frame's getter of the device's API, such as its Vulkan texture's, gets the frame's depth texture on the device, and its opaque file descriptor shares it across APIs when [[gpu_device_capabilities.depth_export_kinds]] has the ring's kind. Keeping depth costs memory bandwidth, most on tile-based GPUs. A borrowed ring keeps depth in the textures that you give it instead, and the other targets keep none, so an attach to them with `keep_depth` fails as unsupported."
+          }
+        }
+      ]
+    },
+    {
       "id": "render_session",
       "module": "render_session",
       "rust": "render_session::RenderSession",
@@ -16930,6 +17001,78 @@
       }
     },
     {
+      "id": "map.attach",
+      "name": "attach",
+      "module": "render_session",
+      "owner": "map",
+      "rust": "map::Map::attach",
+      "c": "mln_map_attach",
+      "role": "method",
+      "execution": "operation",
+      "params": [
+        {
+          "name": "target",
+          "type": {
+            "ref": "render_target"
+          }
+        },
+        {
+          "name": "device",
+          "type": {
+            "optional": {
+              "ref": "gpu_device"
+            }
+          },
+          "pass": "lent"
+        },
+        {
+          "name": "options",
+          "type": {
+            "ref": "render_session_attach_options"
+          }
+        }
+      ],
+      "result": {
+        "started": {
+          "ref": "render_session"
+        }
+      },
+      "fallible": true,
+      "c_result": "session",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the target breaks a rule of its kind, such as a borrowed ring with depth textures, but not one for each of its textures, or when its size at the map's scale factor is too large."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map already has a render session, or a window is minimized or has no client area."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "when the device's [[gpu_device_capabilities.target_kinds]] lacks the target's kind, or, without a device, when no backend of this build renders to it, when [[render_session_attach_options.driver]] doesn't run sessions of the target's kind, when [[render_session_attach_options.keep_depth]] is set for a target other than an exported ring, or when a borrowed ring's depth format isn't one of the device's [[gpu_device_capabilities.depth_stencil_formats]]."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when a window was minimized or had no client area when the attach ran."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "when the GPU or the graphics driver can't present to the window."
+        },
+        {
+          "kind": "failed",
+          "doc": "when the session has no device and the platform can't create one, or when the library can't create its graphics context or present to the window."
+        }
+      ],
+      "doc": {
+        "summary": "Attaches a render session that renders the map into `target`.",
+        "body": "The session renders on `device`. Without a device, the session creates\na device with the default options, and releases it when the session\nends."
+      }
+    },
+    {
       "id": "render_session.detach",
       "name": "detach",
       "module": "render_session",
@@ -16989,11 +17132,104 @@
       "role": "dispose",
       "execution": "immediate",
       "params": [],
-      "result": null,
+      "result": {
+        "completion": null
+      },
       "fallible": true,
       "doc": {
         "summary": "Releases the session in any state, and finishes in the background.",
         "body": "Use it from destructors and finalizers, and [[render_session.release]]\nelsewhere. It ends the session as a release does, except that it\nabandons a session whose frames you hold, which ends those frames. Keep\nservicing a session that your graphics thread drives until its driver\nwork no longer accepts it. A session that was released\nor disposed already is left as it is."
+      }
+    },
+    {
+      "id": "render_session.set_target",
+      "name": "set_target",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::set_target",
+      "c": "mln_render_session_set_target",
+      "role": "method",
+      "execution": "operation",
+      "params": [
+        {
+          "name": "target",
+          "type": {
+            "ref": "render_target"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "optional": {
+            "ref": "gpu_sync"
+          }
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the target breaks a rule of its kind, when its size at the session's scale factor is too large, or when a borrowed ring gets more or fewer textures than it attached with, or depth textures but not one for each texture."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when a window is minimized or has no client area, or while you hold one of a borrowed ring's acquired frames."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "when the session renders offscreen or into an exported ring, when `target` is offscreen or an exported ring, when a session that presents gets a borrowed ring or a borrowed ring gets anything else, or when no backend of this build renders to the target's kind. An exported ring takes a new size from [[render_session.resize]] instead."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when a window was minimized or had no client area when the replacement ran."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "when the session's device can't render to `target`, the new target needs a different color format or pre-rotation support than the old one, or a borrowed ring's new textures differ from the old ones in their formats, final layouts, or owner, or in having depth textures. Attach a new session instead."
+        },
+        {
+          "kind": "failed",
+          "doc": "when the library can't render to the new target."
+        }
+      ],
+      "doc": {
+        "summary": "Gives the session a window, surface, or borrowed ring to render to in place of its target, and resizes the map to it.",
+        "body": "Use it to give the session a target again after\n[[render_session.release_target]], to move it to another window\nor surface, or to give a borrowed ring new textures, such as of a new\nsize. The session renders to `target` with the device that it attached\nwith. Once the replacement completes, the session no longer uses the\nold target. A borrowed ring takes only a ring of the kind it attached\nwith, with as many textures, with depth textures only when it attached\nwith them, and with the same formats, final layouts, and owner. Release\nevery acquired frame of a borrowed ring first.\n\nFor a borrowed ring, the replacement completes with a [[gpu_sync]]: wait\nfor it before you reuse or destroy the textures that the new ring\ndoesn't have, as [[render_session.release_target]] says. When it\nlets go of no textures, such as after a release, the sync is\n[[gpu_sync_kind.cpu_complete]]. The object that the sync names belongs to\nthe session, as [[render_session.release_target]] says. For\nanother target, the completion has no value."
+      }
+    },
+    {
+      "id": "render_session.service_driver_work",
+      "name": "service_driver_work",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::service_driver_work",
+      "c": "mln_render_session_service_driver_work",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "busy",
+          "doc": "when called while a service of the session already runs on this thread, from a callback that the service runs."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when a core worker drives the session."
+        },
+        {
+          "kind": "target_lost",
+          "doc": "once an abandon of the session took effect."
+        }
+      ],
+      "thread_bound": true,
+      "after_release": true,
+      "doc": {
+        "summary": "Runs the session's ready graphics work on your graphics thread.",
+        "body": "Use it for a session that\n[[render_driver_kind.caller_graphics_thread]] drives. Call it each time\n[[render_session_attach_options.driver_work_wake]] is called, even while\nyou demand no frames, until a detach, release, or disposal of the\nsession finishes. It returns once no work is ready."
       }
     },
     {

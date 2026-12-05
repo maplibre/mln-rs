@@ -17,7 +17,7 @@ use crate::exports::registry::{
     mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
     mln_registry_builder_release, mln_registry_release,
 };
-use crate::exports::render_session::mln_render_session_abandon;
+use crate::exports::render_session::{mln_map_attach, mln_render_session_abandon};
 use crate::exports::runtime::mln_runtime_create;
 use crate::exports::style::mln_map_remove_style_layer;
 use crate::generated::types::{
@@ -110,7 +110,6 @@ use crate::plugin_layer::resources::{
 use crate::render_session::tests::{
     attach_options, demand, offscreen_target, read_pixel, release_session, wait_for_result,
 };
-use crate::render_target::mln_map_attach;
 use crate::runtime::tests::{Waiter, channel_completion, release as release_runtime};
 
 const NO_DIAG: *mut mln_diagnostic = core::ptr::null_mut();

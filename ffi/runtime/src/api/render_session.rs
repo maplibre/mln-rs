@@ -3,17 +3,121 @@
 
 use std::any::Any;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use mln_runtime::DemandMode;
 use mln_style::error::{Error, ErrorKind};
 
+use crate::api::gpu_device::GpuDevice;
+#[cfg(doc)]
+use crate::api::gpu_device::GpuDeviceCapabilities;
 use crate::api::map::{FrameProjection, LogicalExtent, Map, MapUpdate, MapView};
 use crate::api::render_target::{
-    GpuExportKind, GpuSync, GpuSyncKind, RenderDriverKind, RenderSessionCapabilities, RenderSessionCapabilityFlags,
+    GpuExportKind, GpuSync, GpuSyncKind, GpuSyncKinds, RenderDriverKind, RenderSessionCapabilities,
+    RenderSessionCapabilityFlags, RenderTarget,
 };
 use crate::api::runtime::RenderMode;
 use crate::ffi;
-use crate::vocab::{Completion, NativePointer};
+use crate::vocab::{Completion, NativePointer, Started, Wake};
+
+/// Options for attaching a render session to a map.
+#[ffi::options]
+#[derive(Clone, Debug, Default)]
+pub struct RenderSessionAttachOptions {
+    /// The thread that runs the session's graphics work, which depends on the
+    /// target.
+    ///
+    /// A borrowed ring of WebGPU textures, and a XAML `SwapChainPanel` on the
+    /// panel's UI thread, take [`RenderDriverKind::CallerGraphicsThread`]. An
+    /// offscreen target, a window, a DirectComposition visual, and an exported
+    /// ring take [`RenderDriverKind::CoreWorker`]. A web canvas and a borrowed
+    /// ring of WebGL2 textures take either one: in a browser both run on the
+    /// thread that loaded the library, [`RenderDriverKind::CoreWorker`] in the
+    /// library's own tasks, and [`RenderDriverKind::CallerGraphicsThread`] when
+    /// you service the session. A Metal layer, a Vulkan surface, an OpenGL
+    /// surface, and a borrowed ring of Metal, Vulkan, D3D12, or OpenGL textures
+    /// take either one too, but a build may drive these on
+    /// [`RenderDriverKind::CoreWorker`] only, and fails an attach with
+    /// [`RenderDriverKind::CallerGraphicsThread`] then. An attach with another
+    /// driver fails as unsupported.
+    pub driver: RenderDriverKind,
+    /// The kinds of [`GpuSync`] that you can wait on before you read an
+    /// acquired frame. The session uses one of them that its target supports.
+    /// With none, the session picks a kind that names no object to wait on.
+    pub producer_sync_kinds: GpuSyncKinds,
+    /// Called when frame results are waiting for
+    /// [`RenderSession::drain_frame_results`]. It isn't called again until a
+    /// drain takes them.
+    pub frame_wake: Wake,
+    /// Called when the session has something new to draw. Demand a frame at
+    /// your next display refresh. It isn't called again until you demand a
+    /// frame, or while the session has no target.
+    pub redraw_wake: Wake,
+    /// Called when a session driven by
+    /// [`RenderDriverKind::CallerGraphicsThread`] has work for
+    /// [`RenderSession::service_driver_work`]. It isn't called again until a
+    /// service runs. It's never called on your graphics thread during a
+    /// service: the service runs the work that comes while it runs, so you can
+    /// service the session from the wake.
+    pub driver_work_wake: Wake,
+    /// Whether an exported ring keeps the depth and stencil of each frame for
+    /// you, so that you can draw into the frame depth-tested against the map,
+    /// as its [`FrameProjection`] says. An acquired frame's getter of the
+    /// device's API, such as its Vulkan texture's, gets the frame's depth
+    /// texture on the device, and its opaque file descriptor shares it across
+    /// APIs when [`GpuDeviceCapabilities::depth_export_kinds`] has the ring's
+    /// kind. Keeping depth costs memory bandwidth, most on tile-based GPUs. A
+    /// borrowed ring keeps depth in the textures that you give it instead, and
+    /// the other targets keep none, so an attach to them with `keep_depth`
+    /// fails as unsupported.
+    pub keep_depth: bool,
+}
+
+#[ffi::export]
+impl Map {
+    /// Attaches a render session that renders the map into `target`.
+    ///
+    /// The session renders on `device`. Without a device, the session creates
+    /// a device with the default options, and releases it when the session
+    /// ends.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidArgument`] when the target breaks a rule of its
+    ///   kind, such as a borrowed ring with depth textures, but not one for
+    ///   each of its textures, or when its size at the map's scale factor is
+    ///   too large.
+    /// - [`ErrorKind::InvalidState`] when the map already has a render
+    ///   session, or a window is minimized or has no client area.
+    /// - [`ErrorKind::Unsupported`] when the device's
+    ///   [`GpuDeviceCapabilities::target_kinds`] lacks the target's kind, or,
+    ///   without a device, when no backend of this build renders to it, when
+    ///   [`RenderSessionAttachOptions::driver`] doesn't run sessions of the
+    ///   target's kind, when [`RenderSessionAttachOptions::keep_depth`] is set
+    ///   for a target other than an exported ring, or when a borrowed ring's
+    ///   depth format
+    ///   isn't one of the device's
+    ///   [`GpuDeviceCapabilities::depth_stencil_formats`].
+    ///
+    /// # Completion errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when a window was minimized or had no
+    ///   client area when the attach ran.
+    /// - [`ErrorKind::Unsupported`] when the GPU or the graphics driver can't
+    ///   present to the window.
+    /// - [`ErrorKind::Failed`] when the session has no device and the platform
+    ///   can't create one, or when the library can't create its graphics
+    ///   context or present to the window.
+    #[ffi(execution = operation)]
+    pub fn attach(
+        &self,
+        target: RenderTarget,
+        device: Option<&GpuDevice>,
+        options: RenderSessionAttachOptions,
+    ) -> Result<Started<RenderSession>, Error> {
+        crate::render_session::attach(self, target, device, options)
+    }
+}
 
 /// A render session: what draws a map's frames into a target, on a GPU
 /// device.
@@ -24,6 +128,9 @@ pub struct RenderSession(Arc<SessionInner>);
 /// What a render session and its clones share.
 struct SessionInner {
     session: mln_runtime::RenderSession,
+    /// The session's own number, which no other session of the process has,
+    /// by which a thread that services the session keeps its driver work.
+    id: u64,
     /// The session's map, whose snapshot gives the generations of the
     /// session's queries.
     map: Map,
@@ -88,13 +195,86 @@ impl RenderSession {
     /// servicing a session that your graphics thread drives until its driver
     /// work no longer accepts it. A session that was released
     /// or disposed already is left as it is.
-    pub fn dispose(&self) -> Result<(), Error> {
+    pub fn dispose(&self) -> Result<Completion<()>, Error> {
         match self.0.session.dispose() {
             // The only error is that the session was released or disposed
-            // already, which leaves nothing to do.
-            Err(error) if error.kind == ErrorKind::InvalidState => Ok(()),
-            result => result,
+            // already, which leaves its teardown as it is.
+            Err(error) if error.kind == ErrorKind::InvalidState => {}
+            result => result?,
         }
+        self.0.session.ended()
+    }
+
+    /// Gives the session a window, surface, or borrowed ring to render to in
+    /// place of its target, and resizes the map to it.
+    ///
+    /// Use it to give the session a target again after
+    /// [`release_target`](Self::release_target), to move it to another window
+    /// or surface, or to give a borrowed ring new textures, such as of a new
+    /// size. The session renders to `target` with the device that it attached
+    /// with. Once the replacement completes, the session no longer uses the
+    /// old target. A borrowed ring takes only a ring of the kind it attached
+    /// with, with as many textures, with depth textures only when it attached
+    /// with them, and with the same formats, final layouts, and owner. Release
+    /// every acquired frame of a borrowed ring first.
+    ///
+    /// For a borrowed ring, the replacement completes with a [`GpuSync`]: wait
+    /// for it before you reuse or destroy the textures that the new ring
+    /// doesn't have, as [`release_target`](Self::release_target) says. When it
+    /// lets go of no textures, such as after a release, the sync is
+    /// [`GpuSyncKind::CpuComplete`]. The object that the sync names belongs to
+    /// the session, as [`release_target`](Self::release_target) says. For
+    /// another target, the completion has no value.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidArgument`] when the target breaks a rule of its
+    ///   kind, when its size at the session's scale factor is too large, or
+    ///   when a borrowed ring gets more or fewer textures than it attached
+    ///   with, or depth textures but not one for each texture.
+    /// - [`ErrorKind::InvalidState`] when a window is minimized or has no
+    ///   client area, or while you hold one of a borrowed ring's acquired
+    ///   frames.
+    /// - [`ErrorKind::Unsupported`] when the session renders offscreen or into
+    ///   an exported ring, when `target` is offscreen or an exported ring, when
+    ///   a session that presents gets a borrowed ring or a borrowed ring gets
+    ///   anything else, or when no backend of this build renders to the
+    ///   target's kind. An exported ring takes a new size from
+    ///   [`resize`](Self::resize) instead.
+    ///
+    /// # Completion errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when a window was minimized or had no
+    ///   client area when the replacement ran.
+    /// - [`ErrorKind::Unsupported`] when the session's device can't render to
+    ///   `target`, the new target needs a different color format or
+    ///   pre-rotation support than the old one, or a borrowed ring's new
+    ///   textures differ from the old ones in their formats, final layouts, or
+    ///   owner, or in having depth textures. Attach a new session instead.
+    /// - [`ErrorKind::Failed`] when the library can't render to the new
+    ///   target.
+    #[ffi(execution = operation)]
+    pub fn set_target(&self, target: RenderTarget) -> Result<Completion<Option<GpuSync>>, Error> {
+        crate::render_session::set_target(self, target)
+    }
+
+    /// Runs the session's ready graphics work on your graphics thread.
+    ///
+    /// Use it for a session that
+    /// [`RenderDriverKind::CallerGraphicsThread`] drives. Call it each time
+    /// [`RenderSessionAttachOptions::driver_work_wake`] is called, even while
+    /// you demand no frames, until a detach, release, or disposal of the
+    /// session finishes. It returns once no work is ready.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::Busy`] when called while a service of the session
+    ///   already runs on this thread, from a callback that the service runs.
+    /// - [`ErrorKind::InvalidState`] when a core worker drives the session.
+    /// - [`ErrorKind::TargetLost`] once an abandon of the session took effect.
+    #[ffi(thread_bound, after_release)]
+    pub fn service_driver_work(&self) -> Result<(), Error> {
+        crate::render_session::service(self)
     }
 }
 
@@ -162,11 +342,16 @@ impl RenderAbandonResult {
 
 impl RenderSession {
     /// The session of `session` on `map`, which keeps `keep_alive` alive
-    /// while it lives, for adapter code that attaches sessions outside the
-    /// binding surface.
-    #[must_use]
-    pub fn new(session: mln_runtime::RenderSession, map: Map, keep_alive: Box<dyn Any + Send + Sync>) -> Self {
-        Self(Arc::new(SessionInner { session, map, _keep_alive: keep_alive }))
+    /// while it lives.
+    pub(crate) fn new(session: mln_runtime::RenderSession, map: Map, keep_alive: Box<dyn Any + Send + Sync>) -> Self {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        Self(Arc::new(SessionInner { session, id, map, _keep_alive: keep_alive }))
+    }
+
+    /// The session's own number, which no other session of the process has.
+    pub(crate) fn id(&self) -> u64 {
+        self.0.id
     }
 
     /// The wrapped session of mln-rs's Rust API, for adapter code outside
@@ -616,8 +801,7 @@ impl RenderSession {
     #[ffi(execution = operation)]
     pub fn release_target(&self) -> Result<Completion<Option<GpuSync>>, Error> {
         let completion = self.inner().release_target()?;
-        Ok(completion
-            .map(|sync| sync.map(|sync| GpuSync { kind: sync.kind.into(), handle: sync.handle, value: sync.value })))
+        Ok(completion.map(|sync| sync.map(GpuSync::from)))
     }
 
     /// Ends the session's pending frame demands and waits for its earlier

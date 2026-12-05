@@ -2204,6 +2204,124 @@ impl PyMap {
         runtime::completion::sent(py, started, encode_map_update)
     }
 
+    /// Attaches a render session that renders the map into ``target``.
+    ///
+    /// The session renders on ``device``. Without a device, the session creates a device with the
+    /// default options, and releases it when the session ends.
+    ///
+    /// Returns a :class:`~mln.Started` at once: await it for the object once it's ready, or take its
+    /// :attr:`~mln.Started.object` before then, when your own calls make it ready.
+    ///
+    /// :param driver: The thread that runs the session's graphics work, which depends on the target. A
+    ///     borrowed ring of WebGPU textures, and a XAML ``SwapChainPanel`` on the panel's UI thread,
+    ///     take :attr:`~mln.render_target.RenderDriverKind.CALLER_GRAPHICS_THREAD`. An offscreen
+    ///     target, a window, a DirectComposition visual, and an exported ring take
+    ///     :attr:`~mln.render_target.RenderDriverKind.CORE_WORKER`. A web canvas and a borrowed ring of
+    ///     WebGL2 textures take either one: in a browser both run on the thread that loaded the
+    ///     library, :attr:`~mln.render_target.RenderDriverKind.CORE_WORKER` in the library's own tasks,
+    ///     and :attr:`~mln.render_target.RenderDriverKind.CALLER_GRAPHICS_THREAD` when you service the
+    ///     session. A Metal layer, a Vulkan surface, an OpenGL surface, and a borrowed ring of Metal,
+    ///     Vulkan, D3D12, or OpenGL textures take either one too, but a build may drive these on
+    ///     :attr:`~mln.render_target.RenderDriverKind.CORE_WORKER` only, and fails an attach with
+    ///     :attr:`~mln.render_target.RenderDriverKind.CALLER_GRAPHICS_THREAD` then. An attach with
+    ///     another driver fails as unsupported.
+    /// :param producer_sync_kinds: The kinds of :class:`~mln.render_target.GpuSync` that you can wait
+    ///     on before you read an acquired frame. The session uses one of them that its target supports.
+    ///     With none, the session picks a kind that names no object to wait on.
+    /// :param frame_wake: Called when frame results are waiting for
+    ///     :meth:`~mln.render_session.RenderSession.drain_frame_results`. It isn't called again until a
+    ///     drain takes them. The library feeds the :class:`~mln.Signal` once it has work ready for you.
+    ///     ``None`` turns it off.
+    /// :param redraw_wake: Called when the session has something new to draw. Demand a frame at your
+    ///     next display refresh. It isn't called again until you demand a frame, or while the session
+    ///     has no target. The library feeds the :class:`~mln.Signal` once it has work ready for you.
+    ///     ``None`` turns it off.
+    /// :param driver_work_wake: Called when a session driven by
+    ///     :attr:`~mln.render_target.RenderDriverKind.CALLER_GRAPHICS_THREAD` has work for
+    ///     :meth:`~mln.render_session.RenderSession.service_driver_work`. It isn't called again until a
+    ///     service runs. It's never called on your graphics thread during a service: the service runs
+    ///     the work that comes while it runs, so you can service the session from the wake. The library
+    ///     feeds the :class:`~mln.Signal` once it has work ready for you. ``None`` turns it off.
+    /// :param keep_depth: Whether an exported ring keeps the depth and stencil of each frame for you,
+    ///     so that you can draw into the frame depth-tested against the map, as its
+    ///     :class:`~mln.maps.FrameProjection` says. An acquired frame's getter of the device's API,
+    ///     such as its Vulkan texture's, gets the frame's depth texture on the device, and its opaque
+    ///     file descriptor shares it across APIs when
+    ///     :attr:`~mln.gpu_device.GpuDeviceCapabilities.depth_export_kinds` has the ring's kind.
+    ///     Keeping depth costs memory bandwidth, most on tile-based GPUs. A borrowed ring keeps depth
+    ///     in the textures that you give it instead, and the other targets keep none, so an attach to
+    ///     them with ``keep_depth`` fails as unsupported.
+    /// :raises ~mln.errors.InvalidArgumentError: when the target breaks a rule of its kind, such as a
+    ///     borrowed ring with depth textures, but not one for each of its textures, or when its size at
+    ///     the map's scale factor is too large.
+    /// :raises ~mln.errors.StateError: when the map already has a render session, or a window is
+    ///     minimized or has no client area.
+    /// :raises ~mln.errors.UnsupportedError: when the device's
+    ///     :attr:`~mln.gpu_device.GpuDeviceCapabilities.target_kinds` lacks the target's kind, or,
+    ///     without a device, when no backend of this build renders to it, when :meth:`driver
+    ///     <mln.maps.Map.attach>` doesn't run sessions of the target's kind, when :meth:`keep_depth
+    ///     <mln.maps.Map.attach>` is set for a target other than an exported ring, or when a borrowed
+    ///     ring's depth format isn't one of the device's
+    ///     :attr:`~mln.gpu_device.GpuDeviceCapabilities.depth_stencil_formats`.
+    /// :raises ~mln.errors.StateError: when a window was minimized or had no client area when the
+    ///     attach ran.
+    /// :raises ~mln.errors.UnsupportedError: when the GPU or the graphics driver can't present to the
+    ///     window.
+    /// :raises ~mln.errors.FailedError: when the session has no device and the platform can't create
+    ///     one, or when the library can't create its graphics context or present to the window.
+    #[pyo3(
+        signature = (
+            target,
+            *,
+            device = None,
+            driver,
+            producer_sync_kinds,
+            frame_wake = None,
+            redraw_wake = None,
+            driver_work_wake = None,
+            keep_depth
+        )
+    )]
+    #[expect(clippy::too_many_arguments, reason = "each is an argument of the Python function")]
+    fn attach<'py>(
+        &self,
+        py: Python<'py>,
+        target: &Bound<'py, PyAny>,
+        device: Option<&Bound<'py, PyAny>>,
+        driver: &Bound<'py, PyAny>,
+        producer_sync_kinds: &Bound<'py, PyAny>,
+        frame_wake: Option<&Bound<'py, PyAny>>,
+        redraw_wake: Option<&Bound<'py, PyAny>>,
+        driver_work_wake: Option<&Bound<'py, PyAny>>,
+        keep_depth: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let target = crate::generated::render_target::decode_render_target(target, Name::Arg("target"))?;
+        let device = runtime::value::optional_arg(device, |value| {
+            crate::generated::gpu_device::decode_gpu_device(value, Name::Arg("device"))
+        })?;
+        let driver = runtime::value::enumeration(driver, Name::Arg("driver"))?;
+        let producer_sync_kinds = crate::generated::render_target::decode_gpu_sync_kinds(
+            producer_sync_kinds,
+            Name::Arg("producer_sync_kinds"),
+        )?;
+        let frame_wake = runtime::wake::decode(frame_wake, Name::Arg("frame_wake"))?;
+        let redraw_wake = runtime::wake::decode(redraw_wake, Name::Arg("redraw_wake"))?;
+        let driver_work_wake = runtime::wake::decode(driver_work_wake, Name::Arg("driver_work_wake"))?;
+        let keep_depth = runtime::value::extract(keep_depth, Name::Arg("keep_depth"))?;
+        let param_options = api::render_session::RenderSessionAttachOptions {
+            driver,
+            producer_sync_kinds,
+            frame_wake,
+            redraw_wake,
+            driver_work_wake,
+            keep_depth,
+        };
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.attach(target, device.as_ref(), param_options))?;
+        let (object, ready) = (started.object, started.ready);
+        runtime::completion::started(crate::generated::render_session::encode_render_session(py, object)?, ready)
+    }
+
     /// Sets a value that the style's ``global-state``
     /// `expressions <https://maplibre.org/maplibre-style-spec/expressions/>`_ read.
     ///

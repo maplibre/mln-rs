@@ -28,6 +28,12 @@ pub(crate) fn encode_gpu_device(py: Python<'_>, object: api::gpu_device::GpuDevi
     Ok(python.into_any())
 }
 
+/// The gpu device that `value`, a `GpuDevice`, holds.
+pub(crate) fn decode_gpu_device(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::gpu_device::GpuDevice> {
+    let python = value.cast::<PyGpuDevice>().map_err(|_| runtime::value::type_error(value, name, "a GpuDevice"))?;
+    python.get().0.get(value.py())
+}
+
 #[pymethods]
 impl PyGpuDevice {
     /// Creates a GPU device that the library owns, for render sessions to share.

@@ -3016,10 +3016,12 @@ dependencies = [
  "mln-rs-style",
  "mln-rs-vulkan",
  "parking_lot",
+ "raw-window-handle",
  "serde_json",
  "tracing",
  "tracing-log",
  "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
