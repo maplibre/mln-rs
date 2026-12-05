@@ -761,7 +761,7 @@ mod watch_options_imp {
             static SPECS: std::sync::LazyLock<Vec<glib::ParamSpec>> = std::sync::LazyLock::new(|| {
                 let defaults = api::runtime::WatchOptions::default();
                 vec![
-                    glib::ParamSpecObject::builder::<crate::runtime::signal::Signal>("wake").build(),
+                    glib::ParamSpecObject::builder::<crate::runtime::wake::Wake>("wake").build(),
                     glib::ParamSpecUInt::builder("interval")
                         .default_value(defaults.interval.unwrap_or_default())
                         .build(),
@@ -827,9 +827,8 @@ pub(crate) fn decode_watch_options_object(
     let mut decoded = api::runtime::WatchOptions::default();
     let store = &options.imp().0;
     if let Some(value) = store.value(0) {
-        decoded.wake = crate::runtime::signal::wake(
-            crate::runtime::options::get::<Option<crate::runtime::signal::Signal>>(&value, name.field("wake"))?
-                .as_ref(),
+        decoded.wake = crate::runtime::wake::wake(
+            crate::runtime::options::get::<Option<crate::runtime::wake::Wake>>(&value, name.field("wake"))?.as_ref(),
         );
     }
     if let Some(value) = store.value(1) {

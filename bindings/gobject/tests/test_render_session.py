@@ -1,5 +1,5 @@
 """A render session renders a map offscreen or into an exported ring, signals
-its frames through a `MapLibreSignal`, and keeps its thread-bound calls to one
+its frames through a `MapLibreWake`, and keeps its thread-bound calls to one
 thread."""
 
 import asyncio
@@ -64,7 +64,7 @@ def pixel(image: MapLibre.PremultipliedRgba8Image, x: int, y: int) -> bytes:
 
 
 def attach_options(
-    driver: MapLibre.RenderDriverKind, **wakes: MapLibre.Signal
+    driver: MapLibre.RenderDriverKind, **wakes: MapLibre.Wake
 ) -> MapLibre.RenderSessionAttachOptions:
     options = MapLibre.RenderSessionAttachOptions.new()
     options.props.driver = driver
@@ -104,7 +104,7 @@ def test_a_session_signals_its_frames_and_reads_them_back() -> None:
         rt = runtime()
         the_map = await rt.create_map_async(map_options(), None)
         await the_map.set_style_json_async(json(RED), None)
-        frames = MapLibre.Signal.new()
+        frames = MapLibre.Wake.new()
         woken = asyncio.Event()
         frames.connect("wake", lambda _signal: woken.set())
         session = await the_map.attach_async(
@@ -238,7 +238,7 @@ def test_an_exported_ring_lends_its_frames_until_a_release_or_discard() -> None:
     async def lends() -> None:
         the_map = await runtime().create_map_async(map_options(), None)
         await the_map.set_style_json_async(json(RED), None)
-        frames = MapLibre.Signal.new()
+        frames = MapLibre.Wake.new()
         woken = asyncio.Event()
         frames.connect("wake", lambda _signal: woken.set())
         try:

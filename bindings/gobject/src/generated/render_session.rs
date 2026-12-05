@@ -49,9 +49,9 @@ mod render_session_attach_options_imp {
                         <crate::generated::render_target::GpuSyncKinds as glib::prelude::StaticType>::static_type(),
                         defaults.producer_sync_kinds.bits(),
                     ),
-                    glib::ParamSpecObject::builder::<crate::runtime::signal::Signal>("frame-wake").build(),
-                    glib::ParamSpecObject::builder::<crate::runtime::signal::Signal>("redraw-wake").build(),
-                    glib::ParamSpecObject::builder::<crate::runtime::signal::Signal>("driver-work-wake").build(),
+                    glib::ParamSpecObject::builder::<crate::runtime::wake::Wake>("frame-wake").build(),
+                    glib::ParamSpecObject::builder::<crate::runtime::wake::Wake>("redraw-wake").build(),
+                    glib::ParamSpecObject::builder::<crate::runtime::wake::Wake>("driver-work-wake").build(),
                     glib::ParamSpecBoolean::builder("keep-depth").default_value(defaults.keep_depth).build(),
                 ]
             });
@@ -129,24 +129,21 @@ pub(crate) fn decode_render_session_attach_options_object(
         .map(api::render_target::GpuSyncKinds::from_bits_truncate)?;
     }
     if let Some(value) = store.value(2) {
-        decoded.frame_wake = crate::runtime::signal::wake(
-            crate::runtime::options::get::<Option<crate::runtime::signal::Signal>>(&value, name.field("frame_wake"))?
+        decoded.frame_wake = crate::runtime::wake::wake(
+            crate::runtime::options::get::<Option<crate::runtime::wake::Wake>>(&value, name.field("frame_wake"))?
                 .as_ref(),
         );
     }
     if let Some(value) = store.value(3) {
-        decoded.redraw_wake = crate::runtime::signal::wake(
-            crate::runtime::options::get::<Option<crate::runtime::signal::Signal>>(&value, name.field("redraw_wake"))?
+        decoded.redraw_wake = crate::runtime::wake::wake(
+            crate::runtime::options::get::<Option<crate::runtime::wake::Wake>>(&value, name.field("redraw_wake"))?
                 .as_ref(),
         );
     }
     if let Some(value) = store.value(4) {
-        decoded.driver_work_wake = crate::runtime::signal::wake(
-            crate::runtime::options::get::<Option<crate::runtime::signal::Signal>>(
-                &value,
-                name.field("driver_work_wake"),
-            )?
-            .as_ref(),
+        decoded.driver_work_wake = crate::runtime::wake::wake(
+            crate::runtime::options::get::<Option<crate::runtime::wake::Wake>>(&value, name.field("driver_work_wake"))?
+                .as_ref(),
         );
     }
     if let Some(value) = store.value(5) {

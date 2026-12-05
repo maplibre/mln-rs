@@ -1,7 +1,7 @@
 """The fixture's adapter through its typelib, as an introspection host calls
 it: construction, an `_async` call awaited on GLib's main loop, a GError of
 `MAPLIBRE_ERROR`, a stream's ordered `item` signals on the main context, and a
-`MapLibreSignal`'s coalesced wakes.
+`MapLibreWake`'s coalesced wakes.
 
 `mise run gobject:fixture` builds the typelib and runs these with
 GI_TYPELIB_PATH naming it."""
@@ -149,21 +149,21 @@ def drain(context: GLib.MainContext) -> None:
         pass
 
 
-def watched(signal: MapLibre.Signal | None) -> MapLibre.Runtime:
-    """A runtime that wakes `signal` each time its cache is restored."""
+def watched(wake: MapLibre.Wake | None) -> MapLibre.Runtime:
+    """A runtime that wakes `wake` each time its cache is restored."""
     runtime = new_runtime()
     options = MapLibre.WatchOptions()
-    if signal is not None:
-        options.props.wake = signal
+    if wake is not None:
+        options.props.wake = wake
     assert runtime.watch(options)
     return runtime
 
 
-def test_a_signal_emits_once_for_the_wakes_since_its_last_emission() -> None:
-    signal = MapLibre.Signal.new()
+def test_a_wake_emits_once_for_the_wakes_since_its_last_emission() -> None:
+    wake = MapLibre.Wake.new()
     threads: list[int] = []
-    signal.connect("wake", lambda _signal: threads.append(threading.get_ident()))
-    runtime = watched(signal)
+    wake.connect("wake", lambda _wake: threads.append(threading.get_ident()))
+    runtime = watched(wake)
     snapshot = GLib.Bytes.new(b"")
     for _ in range(3):
         assert runtime.restore(snapshot)
@@ -171,7 +171,7 @@ def test_a_signal_emits_once_for_the_wakes_since_its_last_emission() -> None:
     assert threads == []
     drain(GLib.MainContext.default())
     assert threads == [threading.get_ident()]
-    # A wake from another thread emits on the signal's main context.
+    # A wake from another thread emits on the wake's main context.
     waker = threading.Thread(target=runtime.restore, args=(snapshot,))
     waker.start()
     waker.join()
@@ -179,39 +179,39 @@ def test_a_signal_emits_once_for_the_wakes_since_its_last_emission() -> None:
     assert threads == [threading.get_ident()] * 2
 
 
-def test_a_signal_emits_on_the_context_that_was_thread_default_where_it_was_made() -> (
+def test_a_wake_emits_on_the_context_that_was_thread_default_where_it_was_made() -> (
     None
 ):
     context = GLib.MainContext.new()
     context.push_thread_default()
     try:
-        signal = MapLibre.Signal.new()
+        wake = MapLibre.Wake.new()
     finally:
         context.pop_thread_default()
-    wakes: list[MapLibre.Signal] = []
-    signal.connect("wake", wakes.append)
-    assert watched(signal).restore(GLib.Bytes.new(b""))
+    wakes: list[MapLibre.Wake] = []
+    wake.connect("wake", wakes.append)
+    assert watched(wake).restore(GLib.Bytes.new(b""))
     drain(GLib.MainContext.default())
     assert wakes == []
     drain(context)
-    assert wakes == [signal]
+    assert wakes == [wake]
 
 
-def test_an_ended_signal_emits_no_wake_even_one_that_waits() -> None:
+def test_an_ended_wake_emits_no_wake_even_one_that_waits() -> None:
     for ended in ("closed", "dropped"):
         for waiting in (False, True):
-            signal = MapLibre.Signal.new()
+            wake = MapLibre.Wake.new()
             wakes: list[None] = []
-            signal.connect("wake", lambda _signal, wakes=wakes: wakes.append(None))
-            runtime = watched(signal)
+            wake.connect("wake", lambda _wake, wakes=wakes: wakes.append(None))
+            runtime = watched(wake)
             if waiting:
                 assert runtime.restore(GLib.Bytes.new(b""))
             kept = None
             if ended == "closed":
-                signal.close()
-                kept = signal
-            # The wake holds no reference: a dropped signal is gone.
-            del signal
+                wake.close()
+                kept = wake
+            # The wake holds no reference: a dropped wake is gone.
+            del wake
             gc.collect()
             assert runtime.restore(GLib.Bytes.new(b""))
             drain(GLib.MainContext.default())
@@ -219,6 +219,6 @@ def test_an_ended_signal_emits_no_wake_even_one_that_waits() -> None:
             del kept
 
 
-def test_watch_options_without_a_signal_turn_the_wake_off() -> None:
+def test_watch_options_without_a_wake_turn_it_off() -> None:
     assert watched(None).restore(GLib.Bytes.new(b""))
     drain(GLib.MainContext.default())

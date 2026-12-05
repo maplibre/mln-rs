@@ -112,42 +112,42 @@ void maplibre_stream_close(MapLibreStream* self);
 guint64 maplibre_stream_get_dropped(MapLibreStream* self);
 
 /**
- * MapLibreSignal:
+ * MapLibreWake:
  *
- * The library's wakes, which a [class@MapLibre.Signal] emits as its
- * [signal@MapLibre.Signal::wake] signal, on the main context that was
+ * The library's wakes, which a [class@MapLibre.Wake] emits as its
+ * [signal@MapLibre.Wake::wake] signal, on the main context that was
  * thread-default where it was made. An options property that takes one tells
  * the host that work is ready.
  *
  * One emission stands for every wake that came since the last: wakes that come
  * while one waits add none.
  */
-#define MAPLIBRE_TYPE_SIGNAL (maplibre_signal_get_type())
-G_DECLARE_FINAL_TYPE(MapLibreSignal, maplibre_signal, MAPLIBRE, SIGNAL, GObject)
+#define MAPLIBRE_TYPE_WAKE (maplibre_wake_get_type())
+G_DECLARE_FINAL_TYPE(MapLibreWake, maplibre_wake, MAPLIBRE, WAKE, GObject)
 
 /**
- * MapLibreSignal::wake:
- * @self: the signal
+ * MapLibreWake::wake:
+ * @self: the wake
  *
- * Emitted once the library wakes the host, until the signal is closed.
+ * Emitted once the library wakes the host, until the wake is closed.
  */
 
 /**
- * maplibre_signal_new:
+ * maplibre_wake_new:
  *
- * Creates a signal that no wake feeds yet.
+ * Creates a wake that the library doesn't feed yet.
  *
- * Returns: (transfer full): a new signal
+ * Returns: (transfer full): a new wake
  */
-MapLibreSignal* maplibre_signal_new(void);
+MapLibreWake* maplibre_wake_new(void);
 
 /**
- * maplibre_signal_close:
- * @self: a signal
+ * maplibre_wake_close:
+ * @self: a wake
  *
- * Ends the signal: later wakes emit nothing.
+ * Ends the wake: later wakes emit nothing.
  */
-void maplibre_signal_close(MapLibreSignal* self);
+void maplibre_wake_close(MapLibreWake* self);
 
 /**
  * MAPLIBRE_MAX_QUEUED_MESSAGES:
@@ -551,7 +551,7 @@ G_DECLARE_FINAL_TYPE(
  *
  * What the runtime calls once the cache changes.
  *
- * A [class@MapLibre.Signal] that emits [signal@MapLibre.Signal::wake] for the
+ * A [class@MapLibre.Wake] that emits [signal@MapLibre.Wake::wake] for the
  * library's wakes, or %NULL for none.
  */
 /**

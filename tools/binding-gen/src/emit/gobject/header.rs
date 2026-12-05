@@ -28,7 +28,7 @@ pub(crate) fn header(plan: &Plan<'_>) -> Result<String, String> {
     out.push_str("\n#pragma once\n\n#include <gio/gio.h>\n\nG_BEGIN_DECLS\n\n");
     errors(&mut out);
     stream_base(&mut out);
-    signal_class(&mut out);
+    wake_class(&mut out);
     for constant in &plan.index.api.constants {
         let _ = write!(
             out,
@@ -218,37 +218,37 @@ fn stream_base(out: &mut String) {
 }
 
 /// The class of a host's wake, which the binding's runtime implements.
-fn signal_class(out: &mut String) {
+fn wake_class(out: &mut String) {
     let body = vec![
         format!(
-            "The library's wakes, which a [class@{NAMESPACE}.Signal] emits as its \
-             [signal@{NAMESPACE}.Signal::wake] signal, on the main context that was thread-default where it was made. \
+            "The library's wakes, which a [class@{NAMESPACE}.Wake] emits as its \
+             [signal@{NAMESPACE}.Wake::wake] signal, on the main context that was thread-default where it was made. \
              An options property that takes one tells the host that work is ready."
         ),
         "One emission stands for every wake that came since the last: wakes that come while one waits add none."
             .to_owned(),
     ];
-    let _ = write!(out, "{}", docs::block(&format!("{NAMESPACE}Signal"), &[], &[], &body, None));
-    let _ = writeln!(out, "{}\n", declare("signal", "GObject"));
-    let tags = [Tag::new("self", &[], "the signal")];
-    let body = vec!["Emitted once the library wakes the host, until the signal is closed.".to_owned()];
-    let _ = write!(out, "{}", docs::block(&format!("{NAMESPACE}Signal::wake"), &[], &tags, &body, None));
+    let _ = write!(out, "{}", docs::block(&format!("{NAMESPACE}Wake"), &[], &[], &body, None));
+    let _ = writeln!(out, "{}\n", declare("wake", "GObject"));
+    let tags = [Tag::new("self", &[], "the wake")];
+    let body = vec!["Emitted once the library wakes the host, until the wake is closed.".to_owned()];
+    let _ = write!(out, "{}", docs::block(&format!("{NAMESPACE}Wake::wake"), &[], &tags, &body, None));
     out.push('\n');
     prototype(
         out,
-        &format!("{SYMBOL_PREFIX}_signal_new"),
+        &format!("{SYMBOL_PREFIX}_wake_new"),
         None,
         &[],
-        Some((format!("{NAMESPACE}Signal *"), vec!["(transfer full)".to_owned()], "a new signal".to_owned())),
-        &["Creates a signal that no wake feeds yet.".to_owned()],
+        Some((format!("{NAMESPACE}Wake *"), vec!["(transfer full)".to_owned()], "a new wake".to_owned())),
+        &["Creates a wake that the library doesn't feed yet.".to_owned()],
     );
     prototype(
         out,
-        &format!("{SYMBOL_PREFIX}_signal_close"),
-        Some(CParam::new(format!("{NAMESPACE}Signal *"), "self", &[], "a signal")),
+        &format!("{SYMBOL_PREFIX}_wake_close"),
+        Some(CParam::new(format!("{NAMESPACE}Wake *"), "self", &[], "a wake")),
         &[],
         None,
-        &["Ends the signal: later wakes emit nothing.".to_owned()],
+        &["Ends the wake: later wakes emit nothing.".to_owned()],
     );
 }
 
@@ -929,7 +929,7 @@ fn properties(plan: &Plan<'_>, out: &mut String, ty: &Type<'_>) -> Result<(), St
                 }
             }
             TypeRef::Wake => body.push(format!(
-                "A [class@{NAMESPACE}.Signal] that emits [signal@{NAMESPACE}.Signal::wake] for the library's wakes, or \
+                "A [class@{NAMESPACE}.Wake] that emits [signal@{NAMESPACE}.Wake::wake] for the library's wakes, or \
                  %NULL for none."
             )),
             TypeRef::ErrorKind => body.push(format!("A [error@{NAMESPACE}.Error].")),

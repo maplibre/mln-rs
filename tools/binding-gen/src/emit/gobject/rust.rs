@@ -1343,7 +1343,7 @@ impl<'a> Emitter<'_, 'a> {
             TypeRef::String => format!("glib::ParamSpecString::builder(\"{name}\").build()"),
             TypeRef::Json => format!("glib::ParamSpecVariant::builder(\"{name}\", glib::VariantTy::ANY).build()"),
             TypeRef::Bytes => format!("glib::ParamSpecBoxed::builder::<glib::Bytes>(\"{name}\").build()"),
-            TypeRef::Wake => format!("glib::ParamSpecObject::builder::<{RT}::signal::Signal>(\"{name}\").build()"),
+            TypeRef::Wake => format!("glib::ParamSpecObject::builder::<{RT}::wake::Wake>(\"{name}\").build()"),
             TypeRef::List(item) => match self.unwrapped(item) {
                 TypeRef::String => format!("glib::ParamSpecBoxed::builder::<glib::StrV>(\"{name}\").build()"),
                 TypeRef::Prim(p) => format!(
@@ -1432,7 +1432,7 @@ impl<'a> Emitter<'_, 'a> {
             TypeRef::Bytes => format!("{RT}::options::bytes(&value, {name})?"),
             TypeRef::Wake => {
                 return Ok(format!(
-                    "{RT}::signal::wake({RT}::options::get::<Option<{RT}::signal::Signal>>(&value, {name})?.as_ref())"
+                    "{RT}::wake::wake({RT}::options::get::<Option<{RT}::wake::Wake>>(&value, {name})?.as_ref())"
                 ));
             }
             TypeRef::List(item) if optional => {

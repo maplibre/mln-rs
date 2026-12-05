@@ -45,7 +45,7 @@ them:
 
 `src/runtime` is the handwritten part: the dispatch of the library's results to
 a host's main context, `GTask` completions, the stream queue and its signals,
-`MapLibreSignal`, one `GObject` per library object, options' properties, and
+`MapLibreWake`, one `GObject` per library object, options' properties, and
 `GVariant` JSON, errors and thread checks.
 
 ## Build and test
@@ -117,7 +117,7 @@ pytest-asyncio makes one per test.
   without a `closed` signal, and revokes its callback unless the stream closed
   already, as one that another call replaced has: closing it never revokes its
   replacement.
-- A wake is a `MapLibreSignal`, whose `wake` signal stands for every wake since
+- A wake is a `MapLibreWake`, whose `wake` signal stands for every wake since
   its last emission. Once closed or gone, it emits nothing more.
 - A synchronous callback is the rule table that the model gives in its place,
   such as `MapLibreResourceTransformRules`, which the library applies itself.
