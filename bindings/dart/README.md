@@ -3,6 +3,9 @@
 The `maplibre_native` package: mln-rs's C API for Dart 3.10 and later, through
 `dart:ffi`.
 
+The package is for Dart programs. A Flutter integration, a plugin with a texture
+widget, comes later with the examples.
+
 ```dart
 import 'package:maplibre_native/maplibre_native.dart';
 
@@ -46,6 +49,10 @@ The package's build hook, `hook/build.dart`, bundles the C library as the code
 asset that the `@Native` declarations resolve: the one that
 `mise run dart:build` copies to `.dart_tool/maplibre_native`, or the one at the
 user-define `library`.
+
+The generation is a mise task rather than part of the hook because it runs
+binding-gen and Cargo from this checkout, which a package's hook can't count on;
+the hook only bundles the library that the task built.
 
 ## How it behaves
 
