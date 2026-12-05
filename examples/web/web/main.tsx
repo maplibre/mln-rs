@@ -431,6 +431,7 @@ const bridge = new MapBridge(
     },
     initialShowcaseId,
     fixedViewport,
+    mapTapCount: 0,
   },
   {
     selectShowcase(id) {
@@ -651,6 +652,9 @@ map.onmessage = ({ data }: MessageEvent<FromMap>) => {
       break;
     case "notch":
       navigator.vibrate?.(10);
+      break;
+    case "mapTap":
+      bridge.notifyMapTap();
       break;
     case "status":
       break;

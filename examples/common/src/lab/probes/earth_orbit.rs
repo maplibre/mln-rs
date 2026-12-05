@@ -153,6 +153,7 @@ impl Probe for EarthOrbitProbe {
                 vec![SegmentOption::new("day", "Blue Marble"), SegmentOption::new("night", "Night Lights")],
             ));
         }
+        controls.push(Control::stat("source", "Live satellite imagery from NASA GIBS"));
         controls
     }
 

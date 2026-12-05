@@ -179,9 +179,9 @@ impl Probe for StreetNamesProbe {
 
     fn controls(&self, _host: &HostState) -> Vec<Control> {
         let stat = if self.query.trim().is_empty() {
-            format!("Showing {} streets", STREETS.len())
+            format!("Sampled SF streets · {} shown", STREETS.len())
         } else {
-            format!("Highlighting streets matching \"{}\"", self.query.trim())
+            format!("Sampled SF streets · matching \"{}\"", self.query.trim())
         };
         vec![
             Control::segmented(

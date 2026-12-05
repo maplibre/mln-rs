@@ -315,7 +315,7 @@ impl TransitProbe {
                         "geometry": { "type": "Point", "coordinates": [lon, lat] },
                         "properties": {
                             "name": r.name,
-                            "mode": "Live ferry",
+                            "mode": "Simulated ferry",
                             "heading": heading
                         }
                     })
@@ -429,7 +429,7 @@ impl Probe for TransitProbe {
             id: "transit",
             title: "Transit",
             icon: "train-front",
-            description: "Amsterdam rail, metro, cultural hubs, and live IJ ferries.",
+            description: "Sample Amsterdam transit hubs and simulated IJ ferries.",
             needs_tap: true,
             owns_style: false,
         }
@@ -450,7 +450,7 @@ impl Probe for TransitProbe {
                 ],
             ),
             Control::play("play", "Resume ferries", "Pause ferries", self.playing),
-            Control::stat("count", format!("{hub_count} hubs shown · Tap any station or boat")),
+            Control::stat("count", format!("Simulated ferries · {hub_count} sample hubs")),
         ]
     }
 

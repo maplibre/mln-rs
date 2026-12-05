@@ -266,6 +266,7 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         gestures: GestureRecognizer::new(map),
         gestures_animating: false,
         gestures_deadline: None,
+        last_pointer_primary: true,
         box_zoom: None,
         ui,
         controls,
@@ -433,6 +434,8 @@ struct View {
     gestures_animating: bool,
     /// When the recognizer next needs a tick, outside the frames it asks for.
     gestures_deadline: Option<Instant>,
+    /// Whether the most recent `PointerDown` was a primary click/touch (vs right-click).
+    last_pointer_primary: bool,
     /// The box a box-zoom drag draws, which the controls show.
     box_zoom: Option<[ScreenCoordinate; 2]>,
 
@@ -583,11 +586,13 @@ impl View {
                 LabEffect::Camera(update) => {
                     self.gestures.step_to(&update);
                 }
-                LabEffect::FitBounds { bounds, padding, duration_ms } => {
+                LabEffect::FitBounds { bounds, padding, mode, duration_ms } => {
+                    let animation = duration_ms
+                        .map_or_else(AnimationOptions::default, |ms| AnimationOptions::new(Duration::from_millis(ms)));
                     let update = CameraFitUpdate {
-                        mode: CameraUpdateMode::Ease,
+                        mode,
                         fit: CameraFitOptions { margin: padding, ..CameraFitOptions::default() },
-                        animation: AnimationOptions::new(Duration::from_millis(duration_ms)),
+                        animation,
                     };
                     log_failure(self.map.fit_camera(CameraFitArea::Bounds(bounds), &update));
                 }
@@ -857,6 +862,9 @@ impl View {
     /// Feeds one input to the gesture recognizer, answers its events, and
     /// draws the controls again when a box zoom's box moved.
     fn gesture(&mut self, input: Input, at: Instant) {
+        if let Input::PointerDown { drag_action, .. } = input {
+            self.last_pointer_primary = drag_action != DragAction::Rotate;
+        }
         let ms = self.ms(at);
         self.gestures.handle(input, ms);
         self.schedule_tick(self.gestures.next_tick());
@@ -878,8 +886,8 @@ impl View {
         };
     }
 
-    /// Answers the recognizer's events: notches tick the trackpad, and single
-    /// taps forward to the Lab for hit-testing and interactive probes.
+    /// Answers the recognizer's events: notches tick the trackpad, and primary
+    /// single taps dismiss transient popovers and forward to the Lab.
     fn answer_events(&mut self) {
         let mut taps = Vec::new();
         for event in self.gestures.take_events() {
@@ -887,9 +895,13 @@ impl View {
                 GestureEvent::Notch { .. } => {
                     let _ = self.proxy.send_event(UserEvent::Notch);
                 }
-                GestureEvent::SingleTap { position, .. } => taps.push(position),
+                GestureEvent::SingleTap { position, .. } if self.last_pointer_primary => taps.push(position),
                 _ => {}
             }
+        }
+        if !taps.is_empty() {
+            self.controls.dismiss_popovers();
+            self.ui_repaint_at = Some(Instant::now());
         }
         for screen in taps {
             let lng_lat = self
@@ -1074,14 +1086,17 @@ impl View {
             Action::SelectProbe(id) => {
                 let effects = self.lab.select_probe(id.as_deref(), &self.map);
                 self.run_lab_effects(effects);
+                self.ui_repaint_at = Some(Instant::now());
             }
             Action::SetProbeControl { id, value } => {
                 let effects = self.lab.set_control(&id, value, &self.map);
                 self.run_lab_effects(effects);
+                self.ui_repaint_at = Some(Instant::now());
             }
             Action::SetTool { id, on } => {
                 let effects = self.lab.set_tool(id, on, &self.map);
                 self.run_lab_effects(effects);
+                self.ui_repaint_at = Some(Instant::now());
             }
             Action::ClearPopup => {
                 self.lab.clear_popup();

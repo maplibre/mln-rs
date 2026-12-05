@@ -158,8 +158,12 @@ pub struct WebMap {
     gestures: GestureRecognizer<Map>,
     /// The pointers that went down on the map and haven't lifted.
     pointers: Vec<u32>,
+    /// Whether the most recent `pointer_down` was a primary click/touch (vs right-click).
+    last_pointer_primary: bool,
     /// Whether a gesture reached a notch since `take_notch`.
     notched: bool,
+    /// Whether a primary `SingleTap` occurred since `take_map_tap`.
+    map_tapped: bool,
     /// Milliseconds of the pump's pool tasks since the last frame that
     /// drew.
     tasks: f64,
@@ -290,7 +294,9 @@ impl WebMap {
             pixel_ratio,
             gestures: GestureRecognizer::new(map),
             pointers: Vec::new(),
+            last_pointer_primary: true,
             notched: false,
+            map_tapped: false,
             tasks: 0.0,
             phases: [0.0; PHASES],
             #[cfg(feature = "gpu-check")]
@@ -590,6 +596,7 @@ impl WebMap {
             2 => DragAction::Rotate,
             _ => return false,
         };
+        self.last_pointer_primary = button == 0;
         self.gesture(Input::Modes(key_modes(modifiers)), time);
         self.pointers.push(id);
         self.gesture(
@@ -685,6 +692,13 @@ impl WebMap {
     /// to play a haptic.
     pub fn take_notch(&mut self) -> bool {
         std::mem::take(&mut self.notched)
+    }
+
+    /// Whether a normal primary click (`GestureEvent::SingleTap`) occurred on
+    /// the map since the last call, for dismissing transient popovers without
+    /// firing on pans or right-click drags.
+    pub fn take_map_tap(&mut self) -> bool {
+        std::mem::take(&mut self.map_tapped)
     }
 
     /// The canvas lost focus: its pointers and keys end here.
@@ -920,11 +934,13 @@ impl WebMap {
                 LabEffect::Camera(update) => {
                     self.gestures.step_to(&update);
                 }
-                LabEffect::FitBounds { bounds, padding, duration_ms } => {
+                LabEffect::FitBounds { bounds, padding, mode, duration_ms } => {
+                    let animation = duration_ms
+                        .map_or_else(AnimationOptions::default, |ms| AnimationOptions::new(Duration::from_millis(ms)));
                     let update = CameraFitUpdate {
-                        mode: CameraUpdateMode::Ease,
+                        mode,
                         fit: CameraFitOptions { margin: padding, ..CameraFitOptions::default() },
-                        animation: AnimationOptions::new(Duration::from_millis(duration_ms)),
+                        animation,
                     };
                     sent(self.map.fit_camera(CameraFitArea::Bounds(bounds), &update));
                 }
@@ -966,14 +982,17 @@ impl WebMap {
         used
     }
 
-    /// Answers the recognizer's events: notches reach the page, and single
-    /// taps forward to the Lab.
+    /// Answers the recognizer's events: notches reach the page, and primary
+    /// single taps notify the UI (to dismiss popovers) and forward to the Lab.
     fn answer_events(&mut self) {
         let mut taps = Vec::new();
         for event in self.gestures.take_events() {
             match event {
                 GestureEvent::Notch { .. } => self.notched = true,
-                GestureEvent::SingleTap { position, .. } => taps.push(position),
+                GestureEvent::SingleTap { position, .. } if self.last_pointer_primary => {
+                    self.map_tapped = true;
+                    taps.push(position);
+                }
                 _ => {}
             }
         }

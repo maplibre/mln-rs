@@ -245,6 +245,7 @@ impl Probe for NightLinesProbe {
             ),
             Control::slider("glow", "Glow spread", self.glow, 2.0, 26.0, 1.0, " px"),
             Control::swatches("accent", "Glow color", &self.accent, ACCENT_PRESETS),
+            Control::stat("source", "Live OpenFreeMap vector tiles (OpenStreetMap)"),
         ]
     }
 

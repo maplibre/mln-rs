@@ -1,6 +1,6 @@
 //! Showcase: "Your location" (`mln-rs-location-puck`).
 //!
-//! A recorded walk across the Brooklyn Bridge into Lower Manhattan, plus
+//! A simulated walk across the Brooklyn Bridge into Lower Manhattan, plus
 //! quick jumps to 3D Alps terrain and the Date Line.
 
 use std::time::Duration;
@@ -15,7 +15,7 @@ const PUCK_LAYER: &str = "lab-your-location-puck";
 const ROUTE_SOURCE: &str = "lab-your-location-route";
 const ROUTE_LAYER: &str = "lab-your-location-route-line";
 
-/// Real Brooklyn Bridge pedestrian promenade waypoints into City Hall Park.
+/// Brooklyn Bridge pedestrian promenade waypoints into City Hall Park.
 const BROOKLYN_WALK: &[[f64; 2]] = &[
     [-73.9901, 40.7003],
     [-73.9922, 40.7019],
@@ -56,11 +56,11 @@ impl Default for YourLocationProbe {
 
 impl YourLocationProbe {
     fn accuracy_m(&self) -> f64 {
-        if self.signal == "weak" { 85.0 } else { 18.0 }
+        if self.signal == "weak" { 85.0 } else { 22.0 }
     }
 
-    fn bearing_arc(&self) -> f64 {
-        if self.signal == "weak" { 95.0 } else { 52.0 }
+    fn bearing_accuracy(&self) -> f64 {
+        if self.signal == "weak" { 75.0 } else { 32.0 }
     }
 
     fn route_json() -> String {
@@ -70,6 +70,29 @@ impl YourLocationProbe {
                 "type": "Feature",
                 "geometry": { "type": "LineString", "coordinates": BROOKLYN_WALK },
                 "properties": {}
+            }
+        })
+        .to_string()
+    }
+
+    pub(crate) fn puck_layer_json(&self) -> String {
+        serde_json::json!({
+            "id": PUCK_LAYER,
+            "type": LAYER_TYPE,
+            "paint": {
+                "puck-position": self.position,
+                "puck-bearing": self.bearing,
+                "puck-bearing-visible": true,
+                "puck-bearing-accuracy": self.bearing_accuracy(),
+                "puck-bearing-accuracy-radius": 68.0,
+                "puck-accuracy-radius": self.accuracy_m(),
+                "puck-accuracy-border-width": 1.5,
+                "puck-color": "#0F5C99",
+                "puck-radius": 10.0,
+                "puck-border-width": 2.5,
+                "puck-shadow-radius": 14.0,
+                "puck-perspective-compensation": 0.85,
+                "puck-tilt-displacement": 4.0
             }
         })
         .to_string()
@@ -98,29 +121,12 @@ impl YourLocationProbe {
             cx.add_layer_json(&route, None);
         }
 
-        let layer = serde_json::json!({
-            "id": PUCK_LAYER,
-            "type": LAYER_TYPE,
-            "paint": {
-                "location-puck-position": self.position,
-                "location-puck-bearing": self.bearing,
-                "location-puck-bearing-visible": true,
-                "location-puck-bearing-arc": self.bearing_arc(),
-                "location-puck-accuracy": self.accuracy_m(),
-                "location-puck-accuracy-visible": true,
-                "location-puck-color": "#0F5C99",
-                "location-puck-radius": 10.0,
-                "location-puck-pulsing": true,
-                "location-puck-pulsing-color": "#4FA3E3"
-            }
-        })
-        .to_string();
-        cx.add_layer_json(&layer, None);
+        cx.add_layer_json(&self.puck_layer_json(), None);
     }
 
     fn sync_puck(&self, cx: &mut ProbeCx<'_>) {
-        cx.set_layer_property(PUCK_LAYER, "location-puck-position", &serde_json::json!(self.position).to_string());
-        cx.set_layer_property(PUCK_LAYER, "location-puck-bearing", &format!("{:.1}", self.bearing));
+        cx.set_layer_property(PUCK_LAYER, "puck-position", &serde_json::json!(self.position).to_string());
+        cx.set_layer_property(PUCK_LAYER, "puck-bearing", &format!("{:.1}", self.bearing));
         if self.follow != "free"
             && let Ok(center) = LatLng::new(self.position[1], self.position[0])
         {
@@ -159,7 +165,7 @@ impl YourLocationProbe {
         self.attach(cx);
         if let Ok(center) = LatLng::new(lat, lon) {
             cx.camera(CameraUpdate {
-                mode: CameraUpdateMode::Ease,
+                mode: CameraUpdateMode::Fly,
                 camera: CameraOptions {
                     center: Some(center),
                     zoom: Some(zoom),
@@ -167,7 +173,7 @@ impl YourLocationProbe {
                     bearing: Some(bearing),
                     ..Default::default()
                 },
-                animation: AnimationOptions::new(Duration::from_millis(750)),
+                animation: AnimationOptions::default(),
                 phase: GesturePhase::None,
             });
         }
@@ -180,7 +186,7 @@ impl Probe for YourLocationProbe {
             id: "your-location",
             title: "Your location",
             icon: "navigation",
-            description: "Follow a walk across the Brooklyn Bridge or tap anywhere.",
+            description: "Simulated walk across the Brooklyn Bridge or tap anywhere.",
             needs_tap: true,
             owns_style: false,
         }
@@ -215,6 +221,7 @@ impl Probe for YourLocationProbe {
                     SegmentOption::new("dateline", "Date Line"),
                 ],
             ),
+            Control::stat("source", "Simulated GPS walk · Tap map to move puck"),
         ]
     }
 
@@ -238,8 +245,8 @@ impl Probe for YourLocationProbe {
             }
             ("signal", ControlValue::String(v)) => {
                 self.signal = v;
-                cx.set_layer_property(PUCK_LAYER, "location-puck-accuracy", &format!("{:.1}", self.accuracy_m()));
-                cx.set_layer_property(PUCK_LAYER, "location-puck-bearing-arc", &format!("{:.1}", self.bearing_arc()));
+                cx.set_layer_property(PUCK_LAYER, "puck-accuracy-radius", &format!("{:.1}", self.accuracy_m()));
+                cx.set_layer_property(PUCK_LAYER, "puck-bearing-accuracy", &format!("{:.1}", self.bearing_accuracy()));
             }
             ("place", ControlValue::String(v)) => {
                 self.place = v;

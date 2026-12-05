@@ -92,7 +92,6 @@ enum SheetTab {
 }
 
 /// The controls' own UI state.
-#[derive(Default)]
 pub(crate) struct Controls {
     pub(crate) sheet_open: bool,
     tab: SheetTab,
@@ -102,6 +101,22 @@ pub(crate) struct Controls {
     attribution_open: bool,
     /// Per-control local search buffers.
     search_buffers: BTreeMap<String, String>,
+}
+
+impl Default for Controls {
+    fn default() -> Self {
+        Self {
+            sheet_open: false,
+            tab: SheetTab::Showcases,
+            browsing_list: false,
+            tools_open: false,
+            perf_open: false,
+            // OSM requires attribution to be visible initially without interaction;
+            // users can collapse it after load.
+            attribution_open: true,
+            search_buffers: BTreeMap::new(),
+        }
+    }
 }
 
 impl Controls {
@@ -117,6 +132,12 @@ impl Controls {
 
     pub(crate) fn toggle_perf(&mut self) {
         self.perf_open = !self.perf_open;
+    }
+
+    /// Dismisses transient popovers on a normal primary click on the map
+    /// (not on pans or right-click drags).
+    pub(crate) fn dismiss_popovers(&mut self) {
+        self.tools_open = false;
     }
 }
 
@@ -275,16 +296,30 @@ impl Controls {
         palette.shell_frame().inner_margin(Margin::same(0)).show(ui, |ui| {
             ui.set_width(SHEET_WIDTH);
 
-            // Compact Dock row
-            let mut stop_clicked = false;
-            let header = Frame::new().inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+            // Compact Dock row: left title block toggles the sheet; right buttons
+            // (`×` stop showcase, chevron) stay separate siblings so outer click
+            // handlers never swallow button clicks.
+            Frame::new().inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
                 ui.set_width(SHEET_WIDTH - 24.0);
                 ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.label(RichText::new(active_title).size(13.5).strong().color(palette.ink));
-                        ui.label(RichText::new(style_subtitle).size(11.0).color(palette.ink_muted));
-                    });
+                    let buttons_width = if active.is_some() { 60.0 } else { 30.0 };
+                    let title_width = (SHEET_WIDTH - 24.0 - buttons_width - 8.0).max(120.0);
+                    let title_resp = ui
+                        .allocate_ui_with_layout(
+                            vec2(title_width, 32.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                ui.label(RichText::new(active_title).size(13.5).strong().color(palette.ink));
+                                ui.label(RichText::new(style_subtitle).size(11.0).color(palette.ink_muted));
+                            },
+                        )
+                        .response
+                        .interact(Sense::click())
+                        .on_hover_cursor(CursorIcon::PointingHand);
+                    if title_resp.clicked() {
+                        self.sheet_open = !self.sheet_open;
+                    }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
@@ -294,17 +329,12 @@ impl Controls {
                         if active.is_some()
                             && icon_chip(ui, "×", palette, false).on_hover_text("Stop showcase").clicked()
                         {
-                            stop_clicked = true;
                             actions.push(Action::SelectProbe(None));
                             self.browsing_list = false;
                         }
                     });
                 });
             });
-            let header_resp = header.response.interact(Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-            if header_resp.clicked() && !stop_clicked {
-                self.sheet_open = !self.sheet_open;
-            }
 
             if !self.sheet_open {
                 return;
@@ -412,16 +442,32 @@ impl Controls {
         palette: &Palette,
         actions: &mut Vec<Action>,
     ) {
-        let back = ui
-            .add(
-                egui::Button::new(RichText::new("< All showcases").size(12.0).color(palette.ink_muted))
-                    .fill(Color32::TRANSPARENT)
-                    .stroke(Stroke::NONE),
-            )
-            .on_hover_cursor(CursorIcon::PointingHand);
-        if back.clicked() {
-            self.browsing_list = true;
-        }
+        ui.horizontal(|ui| {
+            let back = ui
+                .add(
+                    egui::Button::new(RichText::new("< All showcases").size(12.0).color(palette.ink_muted))
+                        .fill(Color32::TRANSPARENT)
+                        .stroke(Stroke::NONE),
+                )
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if back.clicked() {
+                self.browsing_list = true;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let stop = ui
+                    .add(
+                        egui::Button::new(RichText::new("Stop").size(11.5).color(palette.ink_muted))
+                            .fill(Color32::TRANSPARENT)
+                            .stroke(Stroke::new(1.0, palette.rule))
+                            .corner_radius(CornerRadius::same(6)),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                if stop.clicked() {
+                    actions.push(Action::SelectProbe(None));
+                    self.browsing_list = false;
+                }
+            });
+        });
 
         ui.add_space(4.0);
         ui.label(RichText::new(&probe.title).size(16.0).strong().color(palette.ink));
@@ -924,10 +970,10 @@ impl Controls {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     if self.attribution_open {
-                        let plain = strip_html_links(shown.attributions);
-                        ui.label(RichText::new(plain).size(11.0).color(palette.ink_muted));
+                        render_attributions(ui, shown.attributions, palette);
                     }
-                    if icon_chip(ui, "i", palette, self.attribution_open).on_hover_text("Map attribution").clicked() {
+                    let tip = if self.attribution_open { "Hide attribution" } else { "Show attribution" };
+                    if icon_chip(ui, "i", palette, self.attribution_open).on_hover_text(tip).clicked() {
                         self.attribution_open = !self.attribution_open;
                     }
                 });
@@ -1209,25 +1255,101 @@ fn compass_button(ui: &mut Ui, bearing_deg: f64, palette: &Palette) -> Response 
     resp
 }
 
-fn strip_html_links(entries: &[String]) -> String {
-    let mut parts: Vec<String> = Vec::new();
+fn render_attributions(ui: &mut Ui, entries: &[String], palette: &Palette) {
+    let mut rendered_texts: Vec<String> = Vec::new();
+    let mut first = true;
     for entry in entries {
-        let mut out = String::new();
-        let mut in_tag = false;
-        for ch in entry.chars() {
-            match ch {
-                '<' => in_tag = true,
-                '>' => in_tag = false,
-                _ if !in_tag => out.push(ch),
-                _ => {}
+        let items = parse_attribution_pieces(entry);
+        let plain: String = items.iter().map(|(t, _)| t.as_str()).collect();
+        let trimmed = plain.trim();
+        if trimmed.is_empty() || rendered_texts.iter().any(|seen| seen.contains(trimmed)) {
+            continue;
+        }
+        rendered_texts.push(trimmed.to_owned());
+        if !first {
+            ui.label(RichText::new("·").size(11.0).color(palette.ink_muted));
+        }
+        first = false;
+        for (text, href) in items {
+            let t = text.trim();
+            if t.is_empty() {
+                continue;
+            }
+            if let Some(url) = href {
+                ui.hyperlink_to(RichText::new(t).size(11.0).color(palette.ink_muted), url);
+            } else {
+                ui.label(RichText::new(t).size(11.0).color(palette.ink_muted));
             }
         }
-        let cleaned = out.replace("&copy;", "©").trim().to_owned();
-        if !cleaned.is_empty() && !parts.iter().any(|p| p.contains(&cleaned)) {
-            parts.push(cleaned);
+    }
+}
+
+fn parse_attribution_pieces(html: &str) -> Vec<(String, Option<String>)> {
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(start) = rest.find("<a ") {
+        let before = decode_entities(&strip_tags(&rest[..start]));
+        if !before.trim().is_empty() {
+            out.push((before, None));
+        }
+        rest = &rest[start..];
+        let Some(tag_end) = rest.find('>') else { break };
+        let open_tag = &rest[..tag_end];
+        let href = extract_href(open_tag).filter(|u| u.starts_with("http://") || u.starts_with("https://"));
+        rest = &rest[tag_end + 1..];
+        if let Some(close) = rest.find("</a>") {
+            let label = decode_entities(&strip_tags(&rest[..close]));
+            if !label.trim().is_empty() {
+                out.push((label, href));
+            }
+            rest = &rest[close + 4..];
+        } else {
+            break;
         }
     }
-    parts.join(" · ")
+    let tail = decode_entities(&strip_tags(rest));
+    if !tail.trim().is_empty() {
+        out.push((tail, None));
+    }
+    out
+}
+
+fn extract_href(tag: &str) -> Option<String> {
+    let idx = tag.find("href=")?;
+    let after = &tag[idx + 5..];
+    let quote = after.chars().next()?;
+    if quote == '"' || quote == '\'' {
+        let inner = &after[1..];
+        let end = inner.find(quote)?;
+        Some(inner[..end].to_owned())
+    } else {
+        let end = after.find(char::is_whitespace).unwrap_or(after.len());
+        Some(after[..end].to_owned())
+    }
+}
+
+fn strip_tags(s: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for ch in s.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn decode_entities(text: &str) -> String {
+    text.replace("&copy;", "©")
+        .replace("&#169;", "©")
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&amp;", "&")
 }
 
 /// Whether `(x, y)`, in the window's points, is over a control layer above
@@ -1280,6 +1402,7 @@ mod tests {
 
         let ctx = egui::Context::default();
         let mut controls = Controls::default();
+        assert!(controls.attribution_open, "OSM attribution must be visible initially without interaction");
 
         // Start collapsed (as on launch), then expand Showcases and open Tools.
         run_frames(&ctx, &mut controls, &shown, 3);
@@ -1348,6 +1471,32 @@ mod tests {
         assert!(
             short_sheet.height() < 350.0,
             "short showcase should shrink to fit its controls, not stay forced to scroll_max: {short_sheet:?}"
+        );
+
+        // Clicking the Dock `×` button on an active showcase must emit `Action::SelectProbe(None)`
+        // rather than being swallowed by an outer header click handler.
+        let close_pos = pos2(short_sheet.right() - 12.0 - 26.0 - 4.0 - 13.0, short_sheet.top() + 24.0);
+        let mut emitted = Vec::new();
+        for pressed in [true, false] {
+            let mut input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+                ..Default::default()
+            };
+            input.events.push(egui::Event::PointerMoved(close_pos));
+            input.events.push(egui::Event::PointerButton {
+                pos: close_pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            let mut out = ctx.run_ui(input, |ui| {
+                emitted.extend(controls.show(ui.ctx(), &short_shown));
+            });
+            out.textures_delta.clear();
+        }
+        assert!(
+            emitted.iter().any(|a| matches!(a, Action::SelectProbe(None))),
+            "clicking the Dock close button must emit Action::SelectProbe(None)"
         );
     }
 }

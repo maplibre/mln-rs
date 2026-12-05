@@ -198,7 +198,7 @@ impl Probe for FloorPlanProbe {
                 &self.floor,
                 FLOORS.iter().map(|(v, l)| SegmentOption::new(*v, *l)).collect(),
             ),
-            Control::stat("hint", "20 m grid · Tap any room for coordinates"),
+            Control::stat("hint", "Sample indoor plan · 20 m grid · Tap any room"),
         ]
     }
 

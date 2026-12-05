@@ -368,6 +368,8 @@ export type FromMap =
   | { type: "box"; box: Box | null }
   // A gesture reached a notch: the page plays its haptic.
   | { type: "notch" }
+  // A primary single-tap occurred on the map (never on drags or right-clicks).
+  | { type: "mapTap" }
   | { type: "camera"; camera: Camera; full: CameraFull }
   | { type: "attribution"; attribution: string[] }
   | { type: "styleName"; name: string }

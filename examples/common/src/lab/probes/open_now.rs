@@ -269,8 +269,12 @@ impl Probe for OpenNowProbe {
     }
 
     fn controls(&self, _host: &HostState) -> Vec<Control> {
-        let status =
-            format!("{} {} · {} places · Tap any dot for hours", self.day_name(), self.formatted_time(), VENUES.len());
+        let status = format!(
+            "Sampled OpenStreetMap hours · {} {} · {} places",
+            self.day_name(),
+            self.formatted_time(),
+            VENUES.len()
+        );
         vec![
             Control::segmented_compact(
                 "day",

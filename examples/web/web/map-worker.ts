@@ -543,6 +543,7 @@ async function run({
     const drew = map.frame(performance.now());
     syncLab();
     if (map.take_notch()) post({ type: "notch" });
+    if (map.take_map_tap()) post({ type: "mapTap" });
     if (drew) {
       if (debug && lastDrawn !== null) {
         post({
@@ -696,6 +697,7 @@ async function run({
             post({ type: "box", box });
           }
           if (map.take_notch()) post({ type: "notch" });
+          if (map.take_map_tap()) post({ type: "mapTap" });
           break;
         }
         case "debug":

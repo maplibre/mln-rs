@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 
 use geo_types::Geometry;
 use mln_debug_overlays::{COLLISION_BOXES_LAYER_TYPE, TILE_BOUNDARIES_LAYER_TYPE, TILE_DEBUG_COLOR_EXPRESSION};
-use mln_engine::camera::CameraUpdate;
+use mln_engine::camera::{CameraUpdate, CameraUpdateMode};
 use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
 use mln_engine::tile::feature::Feature;
 use mln_runtime::{FeatureState, FeatureStateSelector, Map};
@@ -536,8 +536,8 @@ pub enum LabEffect {
     RestoreCatalogStyle,
     /// Move the map camera through the host (updates gestures, hash, compare).
     Camera(Box<CameraUpdate>),
-    /// Fit camera to geographic bounds with padding and animation duration.
-    FitBounds { bounds: LatLngBounds, padding: EdgeInsets, duration_ms: u64 },
+    /// Fit camera to geographic bounds with padding, motion mode, and optional animation duration.
+    FitBounds { bounds: LatLngBounds, padding: EdgeInsets, mode: CameraUpdateMode, duration_ms: Option<u64> },
     /// Override the map projection (`None` reverts to the style's own).
     SetProjection(Option<String>),
     /// Toggle globe free bearing.

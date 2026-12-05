@@ -1,5 +1,6 @@
 import { Cpu } from "lucide-react";
 import { Popover } from "radix-ui";
+import { useEffect, useState } from "react";
 
 import type { BridgeState, MapBridge } from "../map-bridge.ts";
 import { PHASES } from "../protocol.ts";
@@ -18,6 +19,16 @@ export function TelemetryStrip({
   bridge: MapBridge;
   state: BridgeState;
 }) {
+  const [open, setOpen] = useState(false);
+
+  // Dismiss only on a confirmed primary single-tap on the map (never on
+  // right-click rotate/tilt drags or left-click panning).
+  useEffect(() => {
+    if (state.mapTapCount > 0) {
+      setOpen(false);
+    }
+  }, [state.mapTapCount]);
+
   const { telemetry, backend, canSwitchBackend } = state;
   const label = backend === "webgpu" ? "WebGPU" : "WebGL 2";
 
@@ -48,7 +59,7 @@ export function TelemetryStrip({
   const spark = samples.slice(-28);
 
   return (
-    <Popover.Root>
+    <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <button
           type="button"
@@ -104,6 +115,9 @@ export function TelemetryStrip({
           side="top"
           align="start"
           sideOffset={8}
+          onPointerDownOutside={(e) => e.preventDefault()}
+          onFocusOutside={(e) => e.preventDefault()}
+          onInteractOutside={(e) => e.preventDefault()}
           className="survey-surface pointer-events-auto z-50 w-[300px] rounded-[12px] p-3 text-ink"
         >
           <div className="mb-2 flex items-center justify-between">

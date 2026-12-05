@@ -96,6 +96,27 @@ mod tests {
     }
 
     #[test]
+    fn runtime_overlay_layers_validate_against_lab_registry() {
+        let reg = registry();
+        let style_reg = reg.style();
+        let base_doc = format!(
+            r#"{{"version":8,"sources":{{"lab-true-width-streets":{}}},"layers":[]}}"#,
+            true_width::TrueWidthProbe::source_json()
+        );
+        let mut style = Style::from_json(style_reg, &base_doc).expect("base style with sources");
+
+        // `your-location`: verifies real `puck-*` paint properties parse cleanly.
+        let puck = your_location::YourLocationProbe::default();
+        style.add_layer_json(&puck.puck_layer_json(), None).expect("location puck layer parses");
+
+        // `true-width`: verifies `org.maplibre.camera-scale` pure camera expressions parse cleanly.
+        let true_width = true_width::TrueWidthProbe::default();
+        for layer in true_width.corridor_layer_jsons() {
+            style.add_layer_json(&layer, None).expect("true-width corridor layer parses");
+        }
+    }
+
+    #[test]
     fn open_now_default_timestamp_is_wednesday_afternoon() {
         let probe = open_now::OpenNowProbe::default();
         assert_eq!(probe.unix_seconds(), crate::DEFAULT_OPENING_HOURS_UNIX_SECONDS);

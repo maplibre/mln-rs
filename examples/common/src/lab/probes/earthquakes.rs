@@ -200,7 +200,7 @@ impl Probe for EarthquakesProbe {
                 0.2,
                 format!("M{:.1}+", self.min_mag),
             ),
-            Control::stat("count", format!("{count} quakes shown · Tap any circle for depth")),
+            Control::stat("count", format!("Sample catalog (modeled on USGS) · {count} shown")),
         ]
     }
 

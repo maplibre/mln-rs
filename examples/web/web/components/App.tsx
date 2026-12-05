@@ -55,9 +55,20 @@ export function App({ bridge }: { bridge: MapBridge }) {
   );
   const [tab, setTab] = useState<"showcases" | "styles">("showcases");
   const [browsingList, setBrowsingList] = useState(false);
-  const [attrOpen, setAttrOpen] = useState(false);
+  // OSM requires attribution to be visible initially without interaction;
+  // users can collapse it after load.
+  const [attrOpen, setAttrOpen] = useState(true);
+  const [toolsOpen, setToolsOpen] = useState(false);
 
-  // Sync keyboard shortcuts: L toggles sheet, D toggles telemetry, Esc closes sheet/popup.
+  // Dismiss transient popovers only on a confirmed primary single-tap on the
+  // map (never on panning, wheel zoom, or right-click rotate/tilt drags).
+  useEffect(() => {
+    if (state.mapTapCount > 0) {
+      setToolsOpen(false);
+    }
+  }, [state.mapTapCount]);
+
+  // Sync keyboard shortcuts: L toggles sheet, D toggles telemetry, Esc closes popovers/sheet.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -76,6 +87,8 @@ export function App({ bridge }: { bridge: MapBridge }) {
       } else if (e.key === "Escape") {
         if (bridge.getSnapshot().lab?.popup) {
           bridge.actions.clearPopup();
+        } else if (toolsOpen) {
+          setToolsOpen(false);
         } else {
           setSheetOpen(false);
         }
@@ -83,7 +96,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [bridge]);
+  }, [bridge, toolsOpen]);
 
   if (state.fixedViewport) {
     // Fixed-size headless render checks (?width=...&height=...) render bare canvas.
@@ -222,14 +235,23 @@ export function App({ bridge }: { bridge: MapBridge }) {
                       <Tabs.Content value="showcases" className="outline-none">
                         {active && !browsingList ? (
                           <div className="space-y-4">
-                            <button
-                              type="button"
-                              onClick={() => setBrowsingList(true)}
-                              className="-ml-1.5 inline-flex items-center gap-1 rounded-[6px] px-1.5 py-1 text-[12px] font-medium text-ink-muted transition-colors hover:bg-hover hover:text-ink"
-                            >
-                              <ChevronLeft className="size-3.5" />
-                              <span>All showcases</span>
-                            </button>
+                            <div className="flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setBrowsingList(true)}
+                                className="-ml-1.5 inline-flex items-center gap-1 rounded-[6px] px-1.5 py-1 text-[12px] font-medium text-ink-muted transition-colors hover:bg-hover hover:text-ink"
+                              >
+                                <ChevronLeft className="size-3.5" />
+                                <span>All showcases</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={stopShowcase}
+                                className="rounded-[6px] border border-rule px-2 py-0.5 text-[11px] font-medium text-ink-muted transition-colors hover:bg-hover hover:text-ink"
+                              >
+                                Stop
+                              </button>
+                            </div>
 
                             <div className="space-y-1">
                               <h2 className="text-[16px] font-semibold tracking-[-0.01em] text-ink">
@@ -358,8 +380,8 @@ export function App({ bridge }: { bridge: MapBridge }) {
             })}
           </ToggleGroup.Root>
 
-          {/* Tools Popover */}
-          <Popover.Root>
+          {/* Tools Popover (dismisses on primary map click, Escape, or trigger; stays open on map drags) */}
+          <Popover.Root open={toolsOpen} onOpenChange={setToolsOpen}>
             <Tooltip.Root>
               <Tooltip.Trigger asChild>
                 <Popover.Trigger asChild>
@@ -394,6 +416,9 @@ export function App({ bridge }: { bridge: MapBridge }) {
                 side="left"
                 align="start"
                 sideOffset={10}
+                onPointerDownOutside={(e) => e.preventDefault()}
+                onFocusOutside={(e) => e.preventDefault()}
+                onInteractOutside={(e) => e.preventDefault()}
                 className="survey-surface pointer-events-auto z-50 w-[264px] space-y-3 rounded-[12px] p-3 text-ink"
               >
                 <div className="grid grid-cols-2 gap-1.5">

@@ -104,21 +104,27 @@ impl BikeShareProbe {
     }
 
     fn badge_image() -> Option<StyleImage> {
-        let dim = 28u32;
+        // 72 × 72 @2x (= 36 × 36 logical px): outer translucent halo ring at
+        // 14.5..=16.5 logical px radius, cleanly outside the 13 px station
+        // circle so digits inside the circle are never overlapped.
+        let dim = 72u32;
         let mut rgba = vec![0u8; (dim * dim * 4) as usize];
         let center = (dim as f32 - 1.0) * 0.5;
+        let inner = 29.5_f32;
+        let outer = 33.5_f32;
         for y in 0..dim {
             for x in 0..dim {
-                let dx = x as f32 - center;
-                let dy = y as f32 - center;
-                let dist = dx.hypot(dy);
-                let idx = ((y * dim + x) * 4) as usize;
-                // Crisp ring badge (transparent interior so the bike count sits cleanly inside).
-                if (9.5..=12.5).contains(&dist) {
-                    rgba[idx] = 255;
-                    rgba[idx + 1] = 255;
-                    rgba[idx + 2] = 255;
-                    rgba[idx + 3] = 230;
+                let dist = (x as f32 - center).hypot(y as f32 - center);
+                let edge = (dist - inner).min(outer - dist);
+                if edge > -1.0 {
+                    let coverage = (edge + 1.0).clamp(0.0, 1.0);
+                    let alpha = (coverage * 195.0).round() as u8;
+                    let idx = ((y * dim + x) * 4) as usize;
+                    // Premultiplied Prussian-blue-tinted outer ring.
+                    rgba[idx] = ((15.0 / 255.0) * f32::from(alpha)).round() as u8;
+                    rgba[idx + 1] = ((92.0 / 255.0) * f32::from(alpha)).round() as u8;
+                    rgba[idx + 2] = ((153.0 / 255.0) * f32::from(alpha)).round() as u8;
+                    rgba[idx + 3] = alpha;
                 }
             }
         }
@@ -190,10 +196,18 @@ impl BikeShareProbe {
                 "icon-size": [
                     "case",
                     ["boolean", ["feature-state", "selected"], false],
-                    1.35,
+                    1.32,
                     1.0
                 ],
                 "icon-allow-overlap": true
+            },
+            "paint": {
+                "icon-opacity": [
+                    "case",
+                    ["boolean", ["feature-state", "selected"], false],
+                    0.95,
+                    0.45
+                ]
             }
         })
         .to_string();
@@ -238,7 +252,7 @@ impl Probe for BikeShareProbe {
             id: "bike-share",
             title: "Bike share",
             icon: "bike",
-            description: "Paris bike stations with live availability and tap selection.",
+            description: "Simulated Paris bike stations with live updates and selection.",
             needs_tap: true,
             owns_style: false,
         }
@@ -261,7 +275,7 @@ impl Probe for BikeShareProbe {
                 vec![SegmentOption::new("bikes", "Bikes"), SegmentOption::new("docks", "Docks")],
             ),
             Control::play("play", "Resume updates", "Pause updates", self.playing),
-            Control::stat("total", format!("{total} {unit} across {} stations", STATIONS.len())),
+            Control::stat("total", format!("Simulated counts · {total} {unit} across {} stations", STATIONS.len())),
         ]
     }
 
@@ -331,7 +345,7 @@ impl Probe for BikeShareProbe {
             screen_x: tap.screen.x,
             screen_y: tap.screen.y,
             title,
-            subtitle: "Paris Vélib'".to_owned(),
+            subtitle: "Simulated Paris station".to_owned(),
             rows: vec![
                 ("Bikes".to_owned(), bikes.to_owned()),
                 ("Free docks".to_owned(), docks.to_owned()),

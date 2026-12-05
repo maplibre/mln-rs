@@ -39,6 +39,8 @@ export interface BridgeState {
   telemetry: TelemetryState;
   initialShowcaseId: string | null;
   fixedViewport: boolean;
+  /** Incremented on each confirmed primary single-tap on the map canvas. */
+  mapTapCount: number;
 }
 
 export interface BridgeActions {
@@ -86,6 +88,10 @@ export class MapBridge {
     this.state = { ...this.state, ...patch };
     document.documentElement.dataset.theme = this.state.theme;
     for (const listener of this.listeners) listener();
+  }
+
+  notifyMapTap() {
+    this.update({ mapTapCount: this.state.mapTapCount + 1 });
   }
 
   pushSample(sample: FrameSample) {
