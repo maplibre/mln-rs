@@ -28,8 +28,8 @@ export "$library_path=$out:$glib_libdir${!library_path:+:${!library_path}}"
 
 cd bindings/gobject
 UV_PYTHON_DOWNLOADS=never UV_PYTHON_PREFERENCE=only-system uv sync --locked --python python3
-uv run --no-sync ruff format --config pyproject.toml --check tests
-uv run --no-sync ruff check --config pyproject.toml tests
+ruff format --config pyproject.toml --check tests
+ruff check --config pyproject.toml tests
 # The environment's own Python, which keeps the library path that `uv run`
 # loses on macOS, where GLib's typelibs name their libraries without a path.
 GI_TYPELIB_PATH="$out" .venv/bin/python -m pytest -c pyproject.toml tests

@@ -165,6 +165,40 @@ checksum_source = "mise-versions"
 url = "https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-windows.tar.gz"
 url_api = "https://api.github.com/repos/WebAssembly/binaryen/releases/assets/580050907"
 
+[[tools."aqua:astral-sh/ruff"]]
+version = "0.14.10"
+backend = "aqua:astral-sh/ruff"
+specifiers = ["0.14.10"]
+
+[tools."aqua:astral-sh/ruff"."platforms.linux-arm64"]
+checksum = "sha256:f6c8735bf175d449d79151f6bfe84251770ca6032e86bea0d327bc3789179027"
+checksum_source = "mise-versions"
+url = "https://github.com/astral-sh/ruff/releases/download/0.14.10/ruff-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/ruff/releases/assets/330335147"
+
+[tools."aqua:astral-sh/ruff"."platforms.linux-x64"]
+checksum = "sha256:4695e6375b1fa2b9c5f839218d695d8e701cfccb15d3f622b6a6feedb086bffb"
+checksum_source = "mise-versions"
+url = "https://github.com/astral-sh/ruff/releases/download/0.14.10/ruff-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/ruff/releases/assets/330335185"
+
+[tools."aqua:astral-sh/ruff"."platforms.macos-arm64"]
+checksum = "sha256:dd0f3ec914604d802658ae0d271ff9d767c117d1702a44222170dd2ffbad8d2c"
+url = "https://github.com/astral-sh/ruff/releases/download/0.14.10/ruff-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/ruff/releases/assets/330335143"
+
+[tools."aqua:astral-sh/ruff"."platforms.windows-arm64"]
+checksum = "sha256:a5b5bb9525a47dfff0ce8ad31546549b31dc1184f54027517838b1bbc9d81129"
+checksum_source = "mise-versions"
+url = "https://github.com/astral-sh/ruff/releases/download/0.14.10/ruff-aarch64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/astral-sh/ruff/releases/assets/330335142"
+
+[tools."aqua:astral-sh/ruff"."platforms.windows-x64"]
+checksum = "sha256:9c3340d322fff7a6dc132b8783ba734f5eaf4c46f7dd8bc828abdf850b3bebe1"
+checksum_source = "mise-versions"
+url = "https://github.com/astral-sh/ruff/releases/download/0.14.10/ruff-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/astral-sh/ruff/releases/assets/330335183"
+
 [[tools."aqua:astral-sh/uv"]]
 version = "0.13.12"
 backend = "aqua:astral-sh/uv"

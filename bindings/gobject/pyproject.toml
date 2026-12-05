@@ -9,7 +9,7 @@ version = "0"
 requires-python = ">=3.12"
 
 [dependency-groups]
-dev = ["pygobject==3.58.1", "pytest==9.0.2", "ruff==0.14.10"]
+dev = ["pygobject==3.58.1", "pytest==9.0.2"]
 
 [tool.ruff]
 line-length = 88

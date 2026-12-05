@@ -91,6 +91,9 @@ dart = "3.14.2"
 "aqua:dprint/dprint" = "0.64.3"
 "aqua:jdx/jactionlint" = "2.6.0"
 "aqua:koalaman/shellcheck" = "0.11.0"
+# ruff, which formats and lints the GObject binding's Python tests and its
+# fixture's (bindings/gobject/pyproject.toml configures it).
+"aqua:astral-sh/ruff" = "0.14.10"
 
 [bootstrap.packages]
 # macOS's Vulkan loader, MoltenVK ICD, validation layer and headers, for the
