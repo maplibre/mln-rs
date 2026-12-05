@@ -67,7 +67,7 @@ static void a_handler_accepted_before_a_map_receives_its_first_events(void) {
   mln_map map = mln_test_create_map(runtime);
   mln_runtime_event event;
   TEST_ASSERT_TRUE(mln_test_await_event(
-    runtime, MLN_RUNTIME_EVENT_MAP_CAMERA_WILL_CHANGE, map, &event, NULL, 0
+    runtime, MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_WILL_CHANGE, map, &event, NULL, 0
   ));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -84,14 +84,14 @@ static void clearing_one_type_leaves_the_others_arriving(void) {
 
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
   TEST_ASSERT_EQUAL_size_t(
-    0, mln_test_drain_counting(runtime, MLN_RUNTIME_EVENT_MAP_STYLE_LOADED)
+    0, mln_test_drain_counting(runtime, MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED)
   );
 
   MLN_TEST_OK(mln_test_map_set_event_mask(map, MLN_RUNTIME_EVENT_FLAG_ALL));
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
   MLN_TEST_OK(mln_test_map_fence(map));
   TEST_ASSERT_GREATER_THAN_size_t(
-    0, mln_test_drain_counting(runtime, MLN_RUNTIME_EVENT_MAP_STYLE_LOADED)
+    0, mln_test_drain_counting(runtime, MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED)
   );
 
   mln_test_destroy_map(map);
@@ -175,7 +175,7 @@ static void order_event(const mln_runtime_event* event, void* context) {
   event_completion_order* order = context;
   if (order->completed) order->events_after_completion += 1;
   if (event->source != order->map) order->foreign_events += 1;
-  if (event->type != MLN_RUNTIME_EVENT_MAP_STYLE_LOADED) return;
+  if (event->type != MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED) return;
   order->style_loaded = true;
   order->event_generation = event->generation;
   mln_map_snapshot snapshot = {.size = sizeof(snapshot)};
@@ -291,7 +291,7 @@ static void callback_event_state_retires_after_its_last_event(void) {
   MLN_TEST_OK(received.snapshot_status);
   TEST_ASSERT_EQUAL_UINT64(map, received.event.source);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RUNTIME_EVENT_MAP_STYLE_LOADED, received.event.type
+    MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED, received.event.type
   );
   TEST_ASSERT_GREATER_OR_EQUAL_UINT64(
     received.event.generation, received.snapshot_generation

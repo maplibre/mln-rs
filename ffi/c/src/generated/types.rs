@@ -194,71 +194,71 @@ pub struct mln_offline_region_status {
     /// Whether the region has downloaded every resource it needs.
     pub complete: bool,
 }
-pub const MLN_RUNTIME_EVENT_MAP_CAMERA_WILL_CHANGE: mln_runtime_event_type = 1;
-pub const MLN_RUNTIME_EVENT_MAP_CAMERA_IS_CHANGING: mln_runtime_event_type = 2;
-pub const MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE: mln_runtime_event_type = 3;
-pub const MLN_RUNTIME_EVENT_MAP_STYLE_LOADED: mln_runtime_event_type = 4;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_WILL_CHANGE: mln_runtime_event_type = 1;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_IS_CHANGING: mln_runtime_event_type = 2;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE: mln_runtime_event_type = 3;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED: mln_runtime_event_type = 4;
 /// The map started to load a style.
-pub const MLN_RUNTIME_EVENT_MAP_LOADING_STARTED: mln_runtime_event_type = 5;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_STARTED: mln_runtime_event_type = 5;
 /** The map loaded its style and everything that the current view needs, and
  rendered the result.*/
-pub const MLN_RUNTIME_EVENT_MAP_LOADING_FINISHED: mln_runtime_event_type = 6;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FINISHED: mln_runtime_event_type = 6;
 /// The map failed to load a style.
-pub const MLN_RUNTIME_EVENT_MAP_LOADING_FAILED: mln_runtime_event_type = 7;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED: mln_runtime_event_type = 7;
 /** The map rendered a complete frame and has nothing left to load, animate,
  or redraw.*/
-pub const MLN_RUNTIME_EVENT_MAP_IDLE: mln_runtime_event_type = 8;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_IDLE: mln_runtime_event_type = 8;
 /** Rendering a frame failed on the GPU, as when the device runs out of
  memory or the driver rejects a shader. The frame shows what did render.
  A map in MLN_MAP_MODE_CONTINUOUS raises it once for a run of failed
  frames, and renders again shortly in case the failure passes.*/
-pub const MLN_RUNTIME_EVENT_MAP_RENDER_ERROR: mln_runtime_event_type = 9;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_ERROR: mln_runtime_event_type = 9;
 /** Rendering a frame failed on the GPU, as when the device runs out of
  memory or the driver rejects a shader. The frame shows what did render.
  A map in MLN_MAP_MODE_CONTINUOUS raises it once for a run of failed
  frames, and renders again shortly in case the failure passes.*/
-pub const MLN_RUNTIME_EVENT_MAP_RENDER_FRAME_STARTED: mln_runtime_event_type = 10;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_STARTED: mln_runtime_event_type = 10;
 /** Rendering a frame failed on the GPU, as when the device runs out of
  memory or the driver rejects a shader. The frame shows what did render.
  A map in MLN_MAP_MODE_CONTINUOUS raises it once for a run of failed
  frames, and renders again shortly in case the failure passes.*/
-pub const MLN_RUNTIME_EVENT_MAP_RENDER_FRAME_FINISHED: mln_runtime_event_type = 11;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_FINISHED: mln_runtime_event_type = 11;
 /** Rendering a frame failed on the GPU, as when the device runs out of
  memory or the driver rejects a shader. The frame shows what did render.
  A map in MLN_MAP_MODE_CONTINUOUS raises it once for a run of failed
  frames, and renders again shortly in case the failure passes.*/
-pub const MLN_RUNTIME_EVENT_MAP_RENDER_MAP_STARTED: mln_runtime_event_type = 12;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_MAP_STARTED: mln_runtime_event_type = 12;
 /** Rendering a frame failed on the GPU, as when the device runs out of
  memory or the driver rejects a shader. The frame shows what did render.
  A map in MLN_MAP_MODE_CONTINUOUS raises it once for a run of failed
  frames, and renders again shortly in case the failure passes.*/
-pub const MLN_RUNTIME_EVENT_MAP_RENDER_MAP_FINISHED: mln_runtime_event_type = 13;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_MAP_FINISHED: mln_runtime_event_type = 13;
 /// The style uses an image that it doesn't have.
-pub const MLN_RUNTIME_EVENT_MAP_STYLE_IMAGE_MISSING: mln_runtime_event_type = 14;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_IMAGE_MISSING: mln_runtime_event_type = 14;
 /// A tile moved to another step of loading.
-pub const MLN_RUNTIME_EVENT_MAP_TILE_ACTION: mln_runtime_event_type = 15;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_TILE_ACTION: mln_runtime_event_type = 15;
 /// A source in the style changed, such as when its TileJSON loads.
-pub const MLN_RUNTIME_EVENT_MAP_SOURCE_CHANGED: mln_runtime_event_type = 16;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_SOURCE_CHANGED: mln_runtime_event_type = 16;
 /// A source in the style changed, such as when its TileJSON loads.
-pub const MLN_RUNTIME_EVENT_OFFLINE_REGION_STATUS_CHANGED: mln_runtime_event_type = 17;
+pub const MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_STATUS_CHANGED: mln_runtime_event_type = 17;
 /// A resource that the region needs failed to download.
-pub const MLN_RUNTIME_EVENT_OFFLINE_REGION_RESPONSE_ERROR: mln_runtime_event_type = 18;
+pub const MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_RESPONSE_ERROR: mln_runtime_event_type = 18;
 /// A resource that the region needs failed to download.
-pub const MLN_RUNTIME_EVENT_MAP_GLYPHS_REQUESTED: mln_runtime_event_type = 19;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_REQUESTED: mln_runtime_event_type = 19;
 /// A resource that the region needs failed to download.
-pub const MLN_RUNTIME_EVENT_MAP_GLYPHS_LOADED: mln_runtime_event_type = 20;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_LOADED: mln_runtime_event_type = 20;
 /// A resource that the region needs failed to download.
-pub const MLN_RUNTIME_EVENT_MAP_GLYPHS_ERROR: mln_runtime_event_type = 21;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_ERROR: mln_runtime_event_type = 21;
 /// A resource that the region needs failed to download.
-pub const MLN_RUNTIME_EVENT_MAP_SPRITE_REQUESTED: mln_runtime_event_type = 22;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_REQUESTED: mln_runtime_event_type = 22;
 /// A resource that the region needs failed to download.
-pub const MLN_RUNTIME_EVENT_MAP_SPRITE_LOADED: mln_runtime_event_type = 23;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_LOADED: mln_runtime_event_type = 23;
 /// A resource that the region needs failed to download.
-pub const MLN_RUNTIME_EVENT_MAP_SPRITE_ERROR: mln_runtime_event_type = 24;
+pub const MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_ERROR: mln_runtime_event_type = 24;
 /** The kind of an event.
 
  Only maps in MLN_MAP_MODE_CONTINUOUS raise
- MLN_RUNTIME_EVENT_MAP_LOADING_FINISHED, MLN_RUNTIME_EVENT_MAP_IDLE, and the
+ MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FINISHED, MLN_RUNTIME_EVENT_TYPE_MAP_IDLE, and the
  render frame and render map events. Offline region events come only for the
  regions and types that mln_runtime_set_offline_region_observed() selects.*/
 pub type mln_runtime_event_type = u32;
@@ -449,7 +449,7 @@ pub struct mln_rendering_stats {
     /// The draw calls in every frame so far.
     pub total_draw_call_count: i64,
 }
-/// The details of MLN_RUNTIME_EVENT_MAP_RENDER_FRAME_FINISHED.
+/// The details of MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_FINISHED.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_runtime_event_render_frame {
@@ -458,8 +458,8 @@ pub struct mln_runtime_event_render_frame {
     pub placement_changed: bool,
     pub stats: mln_rendering_stats,
 }
-/** The details of MLN_RUNTIME_EVENT_MAP_CAMERA_WILL_CHANGE and
- MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE.*/
+/** The details of MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_WILL_CHANGE and
+ MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_runtime_event_camera_change {
@@ -469,19 +469,19 @@ pub struct mln_runtime_event_camera_change {
  MLN_CAMERA_CHANGE_SOURCE_COMMAND.*/
     pub parts: mln_camera_change_part_flags,
 }
-/// The details of MLN_RUNTIME_EVENT_MAP_LOADING_FAILED.
+/// The details of MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_runtime_event_loading_failed {
     pub error: mln_map_load_error,
 }
-/// The details of MLN_RUNTIME_EVENT_MAP_STYLE_IMAGE_MISSING.
+/// The details of MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_IMAGE_MISSING.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_runtime_event_style_image {
     pub image_id: mln_buffer_view,
 }
-/// The details of MLN_RUNTIME_EVENT_MAP_SOURCE_CHANGED.
+/// The details of MLN_RUNTIME_EVENT_TYPE_MAP_SOURCE_CHANGED.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_runtime_event_source_changed {
@@ -503,7 +503,7 @@ pub struct mln_tile_id {
     pub canonical_x: u32,
     pub canonical_y: u32,
 }
-/// The details of MLN_RUNTIME_EVENT_MAP_TILE_ACTION.
+/// The details of MLN_RUNTIME_EVENT_TYPE_MAP_TILE_ACTION.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_runtime_event_tile_action {
@@ -534,14 +534,14 @@ pub struct mln_runtime_event_sprite {
     pub id: mln_buffer_view,
     pub url: mln_buffer_view,
 }
-/// The details of MLN_RUNTIME_EVENT_OFFLINE_REGION_STATUS_CHANGED.
+/// The details of MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_STATUS_CHANGED.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_runtime_event_offline_region_status {
     pub region_id: mln_offline_region_id,
     pub status: mln_offline_region_status,
 }
-/// The details of MLN_RUNTIME_EVENT_OFFLINE_REGION_RESPONSE_ERROR.
+/// The details of MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_RESPONSE_ERROR.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_runtime_event_offline_region_response_error {
@@ -2020,7 +2020,7 @@ pub struct mln_style_image_options {
     pub sdf: bool,
     /** Keeps the image after no layer uses it. Without this, the map can remove
  an image that it asked for through
- MLN_RUNTIME_EVENT_MAP_STYLE_IMAGE_MISSING.*/
+ MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_IMAGE_MISSING.*/
     pub keep_unused: bool,
 }
 /// An image in the map's style.

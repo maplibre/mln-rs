@@ -166,7 +166,7 @@ static void read_lent_events(
     if (!mln_test_lent_text_is_terminated(event->message)) {
       atomic_fetch_add(&lent->unterminated, 1);
     }
-    if (event->type == MLN_RUNTIME_EVENT_MAP_LOADING_FAILED) {
+    if (event->type == MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED) {
       atomic_store(&lent->failure_message_size, event->message.size);
       mln_test_flag_set(&lent->failed);
     }

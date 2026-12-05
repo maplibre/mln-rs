@@ -849,7 +849,7 @@ static mln_render_frame_result render_and_settle(
   const mln_render_frame_result result = render_one(fixture, token);
   mln_runtime_event event = {0};
   TEST_ASSERT_TRUE(mln_test_await_event(
-    runtime, MLN_RUNTIME_EVENT_MAP_RENDER_FRAME_FINISHED, map, &event, NULL, 0
+    runtime, MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_FINISHED, map, &event, NULL, 0
   ));
   MLN_TEST_AWAIT_OK(mln_map_set_event_mask(
     map, MLN_RUNTIME_EVENT_FLAG_ALL, &completion.descriptor, NULL

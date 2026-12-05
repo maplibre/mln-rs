@@ -381,9 +381,9 @@ static void check_glyphs(
   TEST_ASSERT_EQUAL_UINT32(255, glyphs->last);
   TEST_ASSERT_FALSE(glyphs->font_face);
   const bool good = strcmp(record->strings[0], "GoodFont") == 0;
-  if (record->event.type == MLN_RUNTIME_EVENT_MAP_GLYPHS_LOADED) {
+  if (record->event.type == MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_LOADED) {
     TEST_ASSERT_TRUE(good);
-  } else if (record->event.type == MLN_RUNTIME_EVENT_MAP_GLYPHS_ERROR) {
+  } else if (record->event.type == MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_ERROR) {
     TEST_ASSERT_FALSE(good);
   }
   if (good) {
@@ -400,9 +400,9 @@ static void check_sprite(
 ) {
   (void)context;
   const bool good = strcmp(record->strings[0], "good") == 0;
-  if (record->event.type == MLN_RUNTIME_EVENT_MAP_SPRITE_LOADED) {
+  if (record->event.type == MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_LOADED) {
     TEST_ASSERT_TRUE(good);
-  } else if (record->event.type == MLN_RUNTIME_EVENT_MAP_SPRITE_ERROR) {
+  } else if (record->event.type == MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_ERROR) {
     TEST_ASSERT_FALSE(good);
   }
   if (!good) {
@@ -418,71 +418,71 @@ enum { MAP = MLN_RUNTIME_EVENT_SOURCE_MAP };
 // A row that names only its type, scenario, and source has no payload or
 // message.
 static const payload_row payload_rows[] = {
-  {MLN_RUNTIME_EVENT_MAP_CAMERA_WILL_CHANGE, SCENARIO_CAMERA, MAP,
+  {MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_WILL_CHANGE, SCENARIO_CAMERA, MAP,
    MLN_RUNTIME_EVENT_PAYLOAD_CAMERA_CHANGE,
    sizeof(mln_runtime_event_camera_change), .check = check_camera_change},
-  {MLN_RUNTIME_EVENT_MAP_CAMERA_IS_CHANGING, SCENARIO_RENDER, MAP},
-  {MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE, SCENARIO_CAMERA, MAP,
+  {MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_IS_CHANGING, SCENARIO_RENDER, MAP},
+  {MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE, SCENARIO_CAMERA, MAP,
    MLN_RUNTIME_EVENT_PAYLOAD_CAMERA_CHANGE,
    sizeof(mln_runtime_event_camera_change), .check = check_camera_change},
-  {MLN_RUNTIME_EVENT_MAP_STYLE_LOADED, SCENARIO_RENDER, MAP},
-  {MLN_RUNTIME_EVENT_MAP_LOADING_STARTED, SCENARIO_RENDER, MAP},
-  {MLN_RUNTIME_EVENT_MAP_LOADING_FINISHED, SCENARIO_RENDER, MAP},
-  {MLN_RUNTIME_EVENT_MAP_LOADING_FAILED, SCENARIO_STILL_IMAGE_FAILURE, MAP,
+  {MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED, SCENARIO_RENDER, MAP},
+  {MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_STARTED, SCENARIO_RENDER, MAP},
+  {MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FINISHED, SCENARIO_RENDER, MAP},
+  {MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED, SCENARIO_STILL_IMAGE_FAILURE, MAP,
    MLN_RUNTIME_EVENT_PAYLOAD_LOADING_FAILED,
    sizeof(mln_runtime_event_loading_failed), .message = MESSAGE_TEXT,
    .check = check_loading_failed},
-  {MLN_RUNTIME_EVENT_MAP_IDLE, SCENARIO_RENDER, MAP},
-  {MLN_RUNTIME_EVENT_MAP_RENDER_ERROR, SCENARIO_UNREACHABLE, MAP,
+  {MLN_RUNTIME_EVENT_TYPE_MAP_IDLE, SCENARIO_RENDER, MAP},
+  {MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_ERROR, SCENARIO_UNREACHABLE, MAP,
    .message = MESSAGE_TEXT,
    .unreachable_reason =
      "MapLibre reports a render error only when a frame throws, and a render "
      "session only when it loses its target, which no valid style or target "
      "provokes"},
-  {MLN_RUNTIME_EVENT_MAP_RENDER_FRAME_STARTED, SCENARIO_RENDER, MAP},
-  {MLN_RUNTIME_EVENT_MAP_RENDER_FRAME_FINISHED, SCENARIO_RENDER, MAP,
+  {MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_STARTED, SCENARIO_RENDER, MAP},
+  {MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_FINISHED, SCENARIO_RENDER, MAP,
    MLN_RUNTIME_EVENT_PAYLOAD_RENDER_FRAME,
    sizeof(mln_runtime_event_render_frame), .check = check_render_frame},
-  {MLN_RUNTIME_EVENT_MAP_RENDER_MAP_STARTED, SCENARIO_RENDER, MAP},
+  {MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_MAP_STARTED, SCENARIO_RENDER, MAP},
   // MapLibre always reports the full mode here, so the event carries none.
-  {MLN_RUNTIME_EVENT_MAP_RENDER_MAP_FINISHED, SCENARIO_RENDER, MAP},
-  {MLN_RUNTIME_EVENT_MAP_STYLE_IMAGE_MISSING, SCENARIO_RENDER, MAP,
+  {MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_MAP_FINISHED, SCENARIO_RENDER, MAP},
+  {MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_IMAGE_MISSING, SCENARIO_RENDER, MAP,
    MLN_RUNTIME_EVENT_PAYLOAD_STYLE_IMAGE, sizeof(mln_runtime_event_style_image),
    .check = check_style_image},
-  {MLN_RUNTIME_EVENT_MAP_TILE_ACTION, SCENARIO_RENDER, MAP,
+  {MLN_RUNTIME_EVENT_TYPE_MAP_TILE_ACTION, SCENARIO_RENDER, MAP,
    MLN_RUNTIME_EVENT_PAYLOAD_TILE_ACTION, sizeof(mln_runtime_event_tile_action),
    .check = check_tile_action},
-  {MLN_RUNTIME_EVENT_MAP_SOURCE_CHANGED, SCENARIO_SOURCE_DESCRIPTION, MAP,
+  {MLN_RUNTIME_EVENT_TYPE_MAP_SOURCE_CHANGED, SCENARIO_SOURCE_DESCRIPTION, MAP,
    MLN_RUNTIME_EVENT_PAYLOAD_SOURCE_CHANGED,
    sizeof(mln_runtime_event_source_changed), .check = check_source_changed},
-  {MLN_RUNTIME_EVENT_OFFLINE_REGION_STATUS_CHANGED, SCENARIO_OFFLINE,
+  {MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_STATUS_CHANGED, SCENARIO_OFFLINE,
    MLN_RUNTIME_EVENT_SOURCE_RUNTIME,
    MLN_RUNTIME_EVENT_PAYLOAD_OFFLINE_REGION_STATUS,
    sizeof(mln_runtime_event_offline_region_status),
    .check = check_offline_status},
-  {MLN_RUNTIME_EVENT_OFFLINE_REGION_RESPONSE_ERROR, SCENARIO_OFFLINE,
+  {MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_RESPONSE_ERROR, SCENARIO_OFFLINE,
    MLN_RUNTIME_EVENT_SOURCE_RUNTIME,
    MLN_RUNTIME_EVENT_PAYLOAD_OFFLINE_REGION_RESPONSE_ERROR,
    sizeof(mln_runtime_event_offline_region_response_error),
    .message = MESSAGE_TEXT, .expected_message = denied_message,
    .check = check_offline_response_error},
-  {MLN_RUNTIME_EVENT_MAP_GLYPHS_REQUESTED, SCENARIO_SPRITES_AND_GLYPHS, MAP,
+  {MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_REQUESTED, SCENARIO_SPRITES_AND_GLYPHS, MAP,
    MLN_RUNTIME_EVENT_PAYLOAD_GLYPHS, sizeof(mln_runtime_event_glyphs),
    .check = check_glyphs},
-  {MLN_RUNTIME_EVENT_MAP_GLYPHS_LOADED, SCENARIO_SPRITES_AND_GLYPHS, MAP,
+  {MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_LOADED, SCENARIO_SPRITES_AND_GLYPHS, MAP,
    MLN_RUNTIME_EVENT_PAYLOAD_GLYPHS, sizeof(mln_runtime_event_glyphs),
    .check = check_glyphs},
-  {MLN_RUNTIME_EVENT_MAP_GLYPHS_ERROR, SCENARIO_SPRITES_AND_GLYPHS, MAP,
+  {MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_ERROR, SCENARIO_SPRITES_AND_GLYPHS, MAP,
    MLN_RUNTIME_EVENT_PAYLOAD_GLYPHS, sizeof(mln_runtime_event_glyphs),
    .message = MESSAGE_TEXT, .expected_message = unrouted_message,
    .check = check_glyphs},
-  {MLN_RUNTIME_EVENT_MAP_SPRITE_REQUESTED, SCENARIO_SPRITES_AND_GLYPHS, MAP,
+  {MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_REQUESTED, SCENARIO_SPRITES_AND_GLYPHS, MAP,
    MLN_RUNTIME_EVENT_PAYLOAD_SPRITE, sizeof(mln_runtime_event_sprite),
    .check = check_sprite},
-  {MLN_RUNTIME_EVENT_MAP_SPRITE_LOADED, SCENARIO_SPRITES_AND_GLYPHS, MAP,
+  {MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_LOADED, SCENARIO_SPRITES_AND_GLYPHS, MAP,
    MLN_RUNTIME_EVENT_PAYLOAD_SPRITE, sizeof(mln_runtime_event_sprite),
    .check = check_sprite},
-  {MLN_RUNTIME_EVENT_MAP_SPRITE_ERROR, SCENARIO_SPRITES_AND_GLYPHS, MAP,
+  {MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_ERROR, SCENARIO_SPRITES_AND_GLYPHS, MAP,
    MLN_RUNTIME_EVENT_PAYLOAD_SPRITE, sizeof(mln_runtime_event_sprite),
    .message = MESSAGE_TEXT, .expected_message = unrouted_message,
    .check = check_sprite},
@@ -614,14 +614,14 @@ static void camera_events_carry_their_change_mode(void) {
   submit_camera(map, MLN_CAMERA_UPDATE_MODE_JUMP, 2.0, 0, 0.0);
   log_drain(runtime, log);
   const recorded_event* jump_will =
-    log_find(log, MLN_RUNTIME_EVENT_MAP_CAMERA_WILL_CHANGE, map);
+    log_find(log, MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_WILL_CHANGE, map);
   TEST_ASSERT_NOT_NULL(jump_will);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_CAMERA_CHANGE_MODE_IMMEDIATE,
     jump_will->event.payload.camera_change.mode
   );
   const recorded_event* jump_did =
-    log_find(log, MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE, map);
+    log_find(log, MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE, map);
   TEST_ASSERT_NOT_NULL(jump_did);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_CAMERA_CHANGE_MODE_IMMEDIATE, jump_did->event.payload.camera_change.mode
@@ -634,7 +634,7 @@ static void camera_events_carry_their_change_mode(void) {
   );
   log_drain(runtime, log);
   const size_t ease_will =
-    log_next(log, ease_start, MLN_RUNTIME_EVENT_MAP_CAMERA_WILL_CHANGE, map);
+    log_next(log, ease_start, MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_WILL_CHANGE, map);
   TEST_ASSERT_LESS_THAN_size_t(log->count, ease_will);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_CAMERA_CHANGE_MODE_ANIMATED,
@@ -646,7 +646,7 @@ static void camera_events_carry_their_change_mode(void) {
   );
   log_drain(runtime, log);
   const size_t ease_did =
-    log_next(log, ease_will, MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE, map);
+    log_next(log, ease_will, MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE, map);
   TEST_ASSERT_LESS_THAN_size_t(log->count, ease_did);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_CAMERA_CHANGE_MODE_ANIMATED,
@@ -700,14 +700,14 @@ static void rendering_a_style_to_idle_reports_its_lifecycle(void) {
   MLN_TEST_AWAIT_OK(mln_map_set_style_json(
     map, MLN_BUFFER_LITERAL(render_style_json), &completion.descriptor, NULL
   ));
-  render_until_logged(&fixture, runtime, log, MLN_RUNTIME_EVENT_MAP_IDLE, map);
+  render_until_logged(&fixture, runtime, log, MLN_RUNTIME_EVENT_TYPE_MAP_IDLE, map);
 
   submit_camera(
     map, MLN_CAMERA_UPDATE_MODE_EASE, 4.0, MLN_ANIMATION_OPTION_DURATION,
     60000.0
   );
   render_until_logged(
-    &fixture, runtime, log, MLN_RUNTIME_EVENT_MAP_CAMERA_IS_CHANGING, map
+    &fixture, runtime, log, MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_IS_CHANGING, map
   );
   submit_camera(map, MLN_CAMERA_UPDATE_MODE_JUMP, 4.0, 0, 0.0);
   log_drain(runtime, log);
@@ -715,7 +715,7 @@ static void rendering_a_style_to_idle_reports_its_lifecycle(void) {
   int64_t frame_count = -1;
   for (size_t index = 0; index < log->count; index += 1) {
     const mln_runtime_event* event = &log->events[index].event;
-    if (event->type == MLN_RUNTIME_EVENT_MAP_RENDER_FRAME_FINISHED) {
+    if (event->type == MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_FINISHED) {
       TEST_ASSERT_GREATER_THAN_INT64(
         frame_count, event->payload.render_frame.stats.frame_count
       );
@@ -727,7 +727,7 @@ static void rendering_a_style_to_idle_reports_its_lifecycle(void) {
 
   // The style names no sprite, which MapLibre reports as one empty sprite.
   const recorded_event* sprite =
-    log_find(log, MLN_RUNTIME_EVENT_MAP_SPRITE_LOADED, map);
+    log_find(log, MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_LOADED, map);
   TEST_ASSERT_NOT_NULL(sprite);
   TEST_ASSERT_EQUAL_STRING("", sprite->strings[0]);
   TEST_ASSERT_EQUAL_STRING("", sprite->strings[1]);
@@ -787,11 +787,11 @@ static bool offline_events_logged(void* context) {
   log_drain_quietly(scenario->runtime, &scenario_log);
   return scenario_log.drain_failed || scenario_log.overflowed ||
          (log_contains(
-            &scenario_log, MLN_RUNTIME_EVENT_OFFLINE_REGION_RESPONSE_ERROR,
+            &scenario_log, MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_RESPONSE_ERROR,
             scenario->runtime
           ) &&
           log_contains(
-            &scenario_log, MLN_RUNTIME_EVENT_OFFLINE_REGION_STATUS_CHANGED,
+            &scenario_log, MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_STATUS_CHANGED,
             scenario->runtime
           ));
 }
@@ -875,7 +875,7 @@ static void expect_style_url_failure(
   );
   log_drain(runtime, &scenario_log);
   const recorded_event* failed =
-    log_find(&scenario_log, MLN_RUNTIME_EVENT_MAP_LOADING_FAILED, map);
+    log_find(&scenario_log, MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED, map);
   TEST_ASSERT_NOT_NULL_MESSAGE(failed, url);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RUNTIME_EVENT_PAYLOAD_LOADING_FAILED, failed->event.payload_type
@@ -1082,7 +1082,7 @@ static bool source_change_logged(void* context) {
   log_drain_quietly(scenario->runtime, &scenario_log);
   return scenario_log.drain_failed || scenario_log.overflowed ||
          log_contains(
-           &scenario_log, MLN_RUNTIME_EVENT_MAP_SOURCE_CHANGED, scenario->map
+           &scenario_log, MLN_RUNTIME_EVENT_TYPE_MAP_SOURCE_CHANGED, scenario->map
          );
 }
 
@@ -1178,12 +1178,12 @@ static void sprites_and_glyphs_name_the_resource_they_report(void) {
     map, MLN_BUFFER_LITERAL(resource_style_json), &completion.descriptor, NULL
   ));
   static const uint32_t awaited[] = {
-    MLN_RUNTIME_EVENT_MAP_SPRITE_REQUESTED,
-    MLN_RUNTIME_EVENT_MAP_SPRITE_LOADED,
-    MLN_RUNTIME_EVENT_MAP_SPRITE_ERROR,
-    MLN_RUNTIME_EVENT_MAP_GLYPHS_REQUESTED,
-    MLN_RUNTIME_EVENT_MAP_GLYPHS_LOADED,
-    MLN_RUNTIME_EVENT_MAP_GLYPHS_ERROR,
+    MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_REQUESTED,
+    MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_LOADED,
+    MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_ERROR,
+    MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_REQUESTED,
+    MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_LOADED,
+    MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_ERROR,
   };
   for (size_t index = 0; index < sizeof(awaited) / sizeof(*awaited);
        index += 1) {
@@ -1202,7 +1202,7 @@ static bool sprite_error_logged(void* context) {
   log_drain_quietly(scenario->runtime, &scenario_log);
   return scenario_log.drain_failed || scenario_log.overflowed ||
          log_contains(
-           &scenario_log, MLN_RUNTIME_EVENT_MAP_SPRITE_ERROR, scenario->map
+           &scenario_log, MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_ERROR, scenario->map
          );
 }
 
@@ -1239,7 +1239,7 @@ static void a_failed_sprite_names_itself_to_a_failed_still_image(void) {
   ));
   log_drain(runtime, &scenario_log);
   const recorded_event* error =
-    log_find(&scenario_log, MLN_RUNTIME_EVENT_MAP_SPRITE_ERROR, map);
+    log_find(&scenario_log, MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_ERROR, map);
   TEST_ASSERT_NOT_NULL(error);
   TEST_ASSERT_EQUAL_STRING(still_diagnostic, error->message);
   TEST_ASSERT_EQUAL_STRING("default", error->strings[0]);

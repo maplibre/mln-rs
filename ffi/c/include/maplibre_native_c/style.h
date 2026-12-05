@@ -323,7 +323,7 @@ typedef struct mln_style_image_options {
   /**
    * Keeps the image after no layer uses it. Without this, the map can remove
    * an image that it asked for through
-   * MLN_RUNTIME_EVENT_MAP_STYLE_IMAGE_MISSING.
+   * MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_IMAGE_MISSING.
    */
   bool keep_unused
     MLN_BINDING("mask=fields;bit=MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED");
@@ -416,7 +416,7 @@ MLN_API mln_status mln_map_remove_style_source(
  * Reads a source of the map's style.
  *
  * A tile source with a `url` has an empty attribution until its TileJSON loads,
- * which raises MLN_RUNTIME_EVENT_MAP_SOURCE_CHANGED.
+ * which raises MLN_RUNTIME_EVENT_TYPE_MAP_SOURCE_CHANGED.
  *
  * Completes with no value when the style has no source named `source_id`.
  */

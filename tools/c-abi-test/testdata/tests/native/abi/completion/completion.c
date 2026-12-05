@@ -113,7 +113,7 @@ static void discarded_commands_publish_state_and_events_before_a_later_query(
   MLN_TEST_OK(mln_test_map_get_camera(map, &observed));
   TEST_ASSERT_EQUAL_DOUBLE(4, observed.zoom);
   TEST_ASSERT_GREATER_THAN_size_t(
-    0, mln_test_drain_counting(runtime, MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE)
+    0, mln_test_drain_counting(runtime, MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE)
   );
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);

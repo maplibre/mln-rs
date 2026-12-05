@@ -53,7 +53,7 @@ static void a_malformed_style_fails_with_the_parser_text(void) {
   mln_runtime_event event = {0};
   char message[MLN_DIAGNOSTIC_MESSAGE_CAPACITY];
   TEST_ASSERT_TRUE(mln_test_await_event(
-    runtime, MLN_RUNTIME_EVENT_MAP_LOADING_FAILED, map, &event, message,
+    runtime, MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED, map, &event, message,
     sizeof(message)
   ));
   TEST_ASSERT_EQUAL_STRING(diagnostic, message);

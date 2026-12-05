@@ -90,7 +90,7 @@ static void taps_and_box_zooms_come_back_in_results(void) {
 static bool is_gesture_change(const mln_runtime_event* event, void* context) {
   mln_runtime_event* out = context;
   if (
-    event->type != MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE ||
+    event->type != MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE ||
     event->payload.camera_change.source != MLN_CAMERA_CHANGE_SOURCE_GESTURE
   ) {
     return false;

@@ -724,7 +724,7 @@ typedef struct drawn_frame_wait {
 static bool capture_drawn_frame(const mln_runtime_event* event, void* context) {
   drawn_frame_wait* wait = context;
   if (
-    event->type != MLN_RUNTIME_EVENT_MAP_RENDER_FRAME_FINISHED ||
+    event->type != MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_FINISHED ||
     event->source != wait->map ||
     event->payload.render_frame.stats.draw_call_count == 0
   ) {

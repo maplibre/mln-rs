@@ -723,7 +723,7 @@ typedef struct download_watch {
 static bool download_completed(const mln_runtime_event* event, void* context) {
   download_watch* watch = context;
   if (
-    event->type != MLN_RUNTIME_EVENT_OFFLINE_REGION_STATUS_CHANGED ||
+    event->type != MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_STATUS_CHANGED ||
     event->payload.offline_region_status.region_id != watch->region
   ) {
     return false;
@@ -962,13 +962,13 @@ static void count_region_event(const mln_runtime_event* event, void* context) {
   for (size_t index = 0; index < 2; index += 1) {
     region_events* counts = &downloads->regions[index];
     if (
-      event->type == MLN_RUNTIME_EVENT_OFFLINE_REGION_STATUS_CHANGED &&
+      event->type == MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_STATUS_CHANGED &&
       event->payload.offline_region_status.region_id == counts->region
     ) {
       counts->status_changes += 1;
     }
     if (
-      event->type == MLN_RUNTIME_EVENT_OFFLINE_REGION_RESPONSE_ERROR &&
+      event->type == MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_RESPONSE_ERROR &&
       event->payload.offline_region_response_error.region_id == counts->region
     ) {
       counts->response_errors += 1;

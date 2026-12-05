@@ -280,7 +280,7 @@ static void assert_command_events_precede_completion(bool callbacks) {
   MLN_TEST_OK(style.status);
   TEST_ASSERT_GREATER_THAN_UINT64(0, style.generation);
   TEST_ASSERT_EQUAL_size_t(
-    1, count_in_range(&style, map, MLN_RUNTIME_EVENT_MAP_STYLE_LOADED)
+    1, count_in_range(&style, map, MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED)
   );
   assert_range_carries_generation(&style, map);
   for (size_t index = 0; index < creation_end; index += 1) {
@@ -293,10 +293,10 @@ static void assert_command_events_precede_completion(bool callbacks) {
   MLN_TEST_OK(jump.status);
   TEST_ASSERT_GREATER_THAN_UINT64(style.generation, jump.generation);
   TEST_ASSERT_EQUAL_size_t(
-    1, count_in_range(&jump, map, MLN_RUNTIME_EVENT_MAP_CAMERA_WILL_CHANGE)
+    1, count_in_range(&jump, map, MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_WILL_CHANGE)
   );
   TEST_ASSERT_EQUAL_size_t(
-    1, count_in_range(&jump, map, MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE)
+    1, count_in_range(&jump, map, MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE)
   );
   assert_range_carries_generation(&jump, map);
 
@@ -340,7 +340,7 @@ static void a_failed_commands_events_carry_the_maps_latest_generation(void) {
   failed.generation = snapshot.generation;
   TEST_ASSERT_GREATER_THAN_UINT64(0, failed.generation);
   TEST_ASSERT_EQUAL_size_t(
-    1, count_in_range(&failed, map, MLN_RUNTIME_EVENT_MAP_LOADING_FAILED)
+    1, count_in_range(&failed, map, MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED)
   );
   assert_range_carries_generation(&failed, map);
   assert_recorder_complete();
@@ -371,13 +371,13 @@ static bool recorded(uint32_t type, uint32_t camera_mode) {
 
 static bool idle_recorded(void* context) {
   (void)context;
-  return recorded(MLN_RUNTIME_EVENT_MAP_IDLE, 0);
+  return recorded(MLN_RUNTIME_EVENT_TYPE_MAP_IDLE, 0);
 }
 
 static bool animated_change_recorded(void* context) {
   (void)context;
   return recorded(
-    MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE, MLN_CAMERA_CHANGE_MODE_ANIMATED
+    MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE, MLN_CAMERA_CHANGE_MODE_ANIMATED
   );
 }
 
@@ -446,17 +446,17 @@ static void state_events_follow_a_snapshot_that_includes_them(void) {
     const recorded_event* event = &recorder.events[index];
     if (event->source != map) continue;
     switch (event->type) {
-      case MLN_RUNTIME_EVENT_MAP_LOADING_FINISHED:
+      case MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FINISHED:
         loading_finished += 1;
         TEST_ASSERT_TRUE(event->snapshot_read);
         TEST_ASSERT_TRUE(event->fully_loaded);
         break;
-      case MLN_RUNTIME_EVENT_MAP_IDLE:
+      case MLN_RUNTIME_EVENT_TYPE_MAP_IDLE:
         idle += 1;
         TEST_ASSERT_TRUE(event->snapshot_read);
         TEST_ASSERT_TRUE(event->fully_loaded);
         break;
-      case MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE:
+      case MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE:
         final_change = event;
         break;
       default:
