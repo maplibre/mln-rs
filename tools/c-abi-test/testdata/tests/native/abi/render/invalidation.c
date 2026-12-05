@@ -47,7 +47,9 @@ static const mln_feature_state_selector point_one = {
   .size = sizeof(mln_feature_state_selector),
   .fields = MLN_FEATURE_STATE_SELECTOR_FEATURE_ID,
   .source_id = {.data = "point", .size = 5},
-  .feature_id = {.type = MLN_FEATURE_ID_TYPE_UINT, .data.uint_value = 1},
+  .feature_id = {
+    .kind = MLN_FEATURE_ID_TYPE_UNSIGNED_INTEGER, .data.unsigned_integer = 1
+  },
 };
 
 static void set_selected(mln_map map, const char* state) {
@@ -692,7 +694,9 @@ static void a_frame_shows_feature_state_moved_between_features(void) {
     .size = sizeof(mln_feature_state_selector),
     .fields = MLN_FEATURE_STATE_SELECTOR_FEATURE_ID,
     .source_id = {.data = "point", .size = 5},
-    .feature_id = {.type = MLN_FEATURE_ID_TYPE_UINT, .data.uint_value = 2},
+    .feature_id = {
+      .kind = MLN_FEATURE_ID_TYPE_UNSIGNED_INTEGER, .data.unsigned_integer = 2
+    },
   };
   MLN_TEST_AWAIT_OK(
     mln_map_remove_feature_state(map, &point_one, &completion.descriptor, NULL)

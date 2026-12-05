@@ -19,26 +19,26 @@ static mln_feature_state_selector selector_with_id(
 
 static mln_feature_id string_id(const char* text) {
   return (mln_feature_id){
-    .type = MLN_FEATURE_ID_TYPE_STRING,
-    .data.string_value = mln_buffer_view_from_cstr(text),
+    .kind = MLN_FEATURE_ID_TYPE_STRING,
+    .data.string = mln_buffer_view_from_cstr(text),
   };
 }
 
 static mln_feature_id uint_id(uint64_t value) {
   return (mln_feature_id){
-    .type = MLN_FEATURE_ID_TYPE_UINT, .data.uint_value = value
+    .kind = MLN_FEATURE_ID_TYPE_UNSIGNED_INTEGER, .data.unsigned_integer = value
   };
 }
 
 static mln_feature_id int_id(int64_t value) {
   return (mln_feature_id){
-    .type = MLN_FEATURE_ID_TYPE_INT, .data.int_value = value
+    .kind = MLN_FEATURE_ID_TYPE_SIGNED_INTEGER, .data.signed_integer = value
   };
 }
 
 static mln_feature_id double_id(double value) {
   return (mln_feature_id){
-    .type = MLN_FEATURE_ID_TYPE_DOUBLE, .data.double_value = value
+    .kind = MLN_FEATURE_ID_TYPE_NUMBER, .data.number = value
   };
 }
 
@@ -292,10 +292,10 @@ static void remove_everything_under_a_source(void* descriptor) {
   ((feature_state_call*)descriptor)->kind = FEATURE_STATE_REMOVE;
 }
 static void unset_feature_id_type(void* descriptor) {
-  ((feature_state_call*)descriptor)->selector.feature_id.type = 0;
+  ((feature_state_call*)descriptor)->selector.feature_id.kind = 0;
 }
 static void unknown_feature_id_type(void* descriptor) {
-  ((feature_state_call*)descriptor)->selector.feature_id.type = 99;
+  ((feature_state_call*)descriptor)->selector.feature_id.kind = 99;
 }
 static void remove_with_unknown_feature_id_type(void* descriptor) {
   unknown_feature_id_type(descriptor);
@@ -306,7 +306,7 @@ static void get_with_unknown_feature_id_type(void* descriptor) {
   ((feature_state_call*)descriptor)->kind = FEATURE_STATE_GET;
 }
 static void null_feature_id_bytes(void* descriptor) {
-  ((feature_state_call*)descriptor)->selector.feature_id.data.string_value =
+  ((feature_state_call*)descriptor)->selector.feature_id.data.string =
     (mln_buffer_view){.data = NULL, .size = 4};
 }
 static void nan_feature_id(void* descriptor) {

@@ -584,22 +584,24 @@ typedef struct mln_free_camera {
   mln_quaternion orientation;
 } mln_free_camera;
 
-/** The type of an mln_feature_id. */
+/** The kind of an mln_feature_id. */
 typedef enum mln_feature_id_type : uint32_t {
   MLN_FEATURE_ID_TYPE_STRING = 1,
-  MLN_FEATURE_ID_TYPE_UINT = 2,
-  MLN_FEATURE_ID_TYPE_INT = 3,
-  MLN_FEATURE_ID_TYPE_DOUBLE = 4,
+  MLN_FEATURE_ID_TYPE_UNSIGNED_INTEGER = 2,
+  MLN_FEATURE_ID_TYPE_SIGNED_INTEGER = 3,
+  /** A finite number. */
+  MLN_FEATURE_ID_TYPE_NUMBER = 4,
 } mln_feature_id_type;
 
-/** The string or number of an mln_feature_id. */
+/** The string or number of an mln_feature_id, which its kind selects. */
 typedef union mln_feature_id_data {
-  mln_buffer_view string_value
-    MLN_BINDING("variant=MLN_FEATURE_ID_TYPE_STRING");
-  uint64_t uint_value MLN_BINDING("variant=MLN_FEATURE_ID_TYPE_UINT");
-  int64_t int_value MLN_BINDING("variant=MLN_FEATURE_ID_TYPE_INT");
+  mln_buffer_view string MLN_BINDING("variant=MLN_FEATURE_ID_TYPE_STRING");
+  uint64_t unsigned_integer
+    MLN_BINDING("variant=MLN_FEATURE_ID_TYPE_UNSIGNED_INTEGER");
+  int64_t signed_integer
+    MLN_BINDING("variant=MLN_FEATURE_ID_TYPE_SIGNED_INTEGER");
   /** A finite number. */
-  double double_value MLN_BINDING("variant=MLN_FEATURE_ID_TYPE_DOUBLE");
+  double number MLN_BINDING("variant=MLN_FEATURE_ID_TYPE_NUMBER");
 } mln_feature_id_data;
 
 /**
@@ -610,8 +612,8 @@ typedef union mln_feature_id_data {
  * feature.
  */
 typedef struct mln_feature_id {
-  mln_feature_id_type type;
-  mln_feature_id_data data MLN_BINDING("tag=type");
+  mln_feature_id_type kind;
+  mln_feature_id_data data MLN_BINDING("tag=kind");
 } mln_feature_id;
 
 /** The fields that mln_feature_state_selector sets. */
