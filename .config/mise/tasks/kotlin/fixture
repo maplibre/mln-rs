@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-#MISE description="Compile binding-gen's fixture Kotlin binding with the Kotlin binding's runtime for the JVM and Kotlin/Native"
+#MISE description="Compile binding-gen's fixture Kotlin binding with the Kotlin binding's runtime for the JVM, Kotlin/Native and the JNI backend"
 #MISE tools={"core:java"="temurin-25.0.5.1+2.0.LTS"}
 # Compiles tools/binding-gen's fixture binding, the Kotlin emitter's snapshot
 # of the shapes that the C API's surface lacks, with the handwritten runtime,
 # against jextract's and cinterop's bindings of the fixture's headers
 # (bindings/kotlin/fixture), for the JVM and Linux on x64, which every host
-# can build for. It links nothing: the fixture's exports run in
-# tools/binding-gen/fixture's tests.
+# can build for, and with the JNI backend's runtime for the JVM
+# (bindings/kotlin/fixture-jni). It links nothing: the fixture's exports run in
+# tools/binding-gen/fixture's tests, and tools/binding-gen/fixture-kotlin-android
+# compiles its JNI library.
 set -euo pipefail
-gradle --project-dir bindings/kotlin :fixture:compileKotlinJvm :fixture:compileKotlinLinuxX64
+gradle --project-dir bindings/kotlin :fixture:compileKotlinJvm :fixture:compileKotlinLinuxX64 :fixture-jni:compileKotlinJvm

@@ -66,9 +66,9 @@ binding; `mise run go:test` builds and vets its Go binding; the .NET binding's
 build (`mise run dotnet:test`) compiles its C#; `mise run swift:fixture`
 type-checks its Swift binding; the Dart binding's tests (`mise run dart:test`)
 compile its Dart binding and use its values; and `mise run kotlin:fixture`
-compiles its Kotlin binding for the JVM and Kotlin/Native. A change to an
-emitter shows in the snapshots' diff, and in these builds before any surface
-relies on it.
+compiles its Kotlin binding for the JVM, Kotlin/Native and the JNI backend. A
+change to an emitter shows in the snapshots' diff, and in these builds before
+any surface relies on it.
 
 Part of [mln-rs](https://github.com/maplibre/mln-rs), a MapLibre map renderer
 written in Rust.
