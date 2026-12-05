@@ -170,6 +170,15 @@ impl<T: Send + 'static> Completion<T> {
         completion
     }
 
+    /// As [`map`](Self::map), with an `f` that can fail: the completion
+    /// resolves with its failure.
+    pub fn and_then<U: Send + 'static>(self, f: impl FnOnce(T) -> Result<U, Error> + Send + 'static) -> Completion<U> {
+        let Some(shared) = &self.shared else { return Completion { shared: None } };
+        let (completion, resolver) = Completion::at(shared.home.clone());
+        self.on_complete(move |result| resolver.resolve(result.and_then(f)));
+        completion
+    }
+
     /// As [`on_complete`](Self::on_complete), except that a result that is
     /// already there comes back with the callback, for the caller to run.
     pub(crate) fn on_complete_unless_ready<F: FnOnce(Result<T, Error>) + Send + 'static>(
@@ -325,6 +334,18 @@ mod tests {
         let mapped = completion.map(|value| value + 1);
         drop(resolver);
         assert_eq!(ErrorKind::Cancelled, mapped.wait().unwrap_err().kind);
+    }
+
+    #[test]
+    fn a_completion_and_then_carries_either_failure() {
+        let checked = |value: u32| if value > 0 { Ok(value * 2) } else { Err(Error::invalid_argument("zero")) };
+        assert_eq!(Ok(6), Completion::ready(Ok(3)).and_then(checked).wait());
+        assert_eq!(ErrorKind::InvalidArgument, Completion::ready(Ok(0)).and_then(checked).wait().unwrap_err().kind);
+        let (completion, resolver) = Completion::<u32>::new(None);
+        let chained = completion.and_then(checked);
+        assert!(!chained.is_complete());
+        drop(resolver);
+        assert_eq!(ErrorKind::Cancelled, chained.wait().unwrap_err().kind);
     }
 
     #[test]
