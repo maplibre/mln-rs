@@ -1,0 +1,86 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [0, 0],
+  "zoom": 14,
+  "pitch": 50,
+  "sprite": "local://sprites/particles",
+  "sources": {
+    "rgba-pts": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 1,
+            "properties": {},
+            "geometry": { "type": "Point", "coordinates": [-0.0025, 0.0] }
+          }
+        ]
+      }
+    },
+    "sdf-pts": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 2,
+            "properties": {},
+            "geometry": { "type": "Point", "coordinates": [0.0025, 0.0] }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#0f172a"
+      }
+    },
+    {
+      "id": "rgba-stars",
+      "type": "org.maplibre.particles",
+      "source": "rgba-pts",
+      "paint": {
+        "particle-density": 18,
+        "particle-emit-radius": 36,
+        "particle-speed": [6, 14],
+        "particle-spread": [60, 0],
+        "particle-spin": [-60, 60],
+        "particle-image": "star",
+        "particle-size": [20, 28],
+        "particle-color": "#fde047",
+        "particle-fade": [0.1, 0.25],
+        "particle-time": 1.2
+      }
+    },
+    {
+      "id": "sdf-rings-map-aligned",
+      "type": "org.maplibre.particles",
+      "source": "sdf-pts",
+      "paint": {
+        "particle-density": 14,
+        "particle-emit-radius": 42,
+        "particle-speed": [0, 0],
+        "particle-pitch-alignment": "map",
+        "particle-image": "ring-sdf",
+        "particle-size": [24, 34],
+        "particle-growth": 1.5,
+        "particle-color": "#38bdf8",
+        "particle-fade": [0.1, 0.3],
+        "particle-time": 1.2
+      }
+    }
+  ]
+}

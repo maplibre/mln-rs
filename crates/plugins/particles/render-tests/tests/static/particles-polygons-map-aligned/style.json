@@ -1,0 +1,80 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [0, 0],
+  "zoom": 14,
+  "pitch": 55,
+  "sources": {
+    "areas": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 20,
+            "properties": { "kind": "water" },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [-0.014, -0.012],
+                  [0.014, -0.012],
+                  [0.014, 0.012],
+                  [-0.014, 0.012],
+                  [-0.014, -0.012]
+                ],
+                [
+                  [-0.005, -0.004],
+                  [0.005, -0.004],
+                  [0.005, 0.004],
+                  [-0.005, 0.004],
+                  [-0.005, -0.004]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#1e293b"
+      }
+    },
+    {
+      "id": "water-fill",
+      "type": "fill",
+      "source": "areas",
+      "paint": {
+        "fill-color": "#0c4a6e"
+      }
+    },
+    {
+      "id": "surface-discs",
+      "type": "org.maplibre.particles",
+      "source": "areas",
+      "paint": {
+        "particle-density": 14,
+        "particle-lifetime": [1.6, 2.4],
+        "particle-speed": [0, 0],
+        "particle-pitch-alignment": "map",
+        "particle-blur": 0.45,
+        "particle-size": [14, 24],
+        "particle-growth": 1.6,
+        "particle-color": "rgba(186, 230, 253, 0.9)",
+        "particle-fade": [0.15, 0.5],
+        "particle-time": 1.2
+      }
+    }
+  ]
+}

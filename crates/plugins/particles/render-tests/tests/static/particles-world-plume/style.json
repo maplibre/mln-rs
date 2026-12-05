@@ -1,0 +1,89 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [-122.5107, 37.763],
+  "zoom": 18,
+  "pitch": 60,
+  "sources": {
+    "plume": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 1,
+            "properties": {},
+            "geometry": { "type": "Point", "coordinates": [-122.5107, 37.763] }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#1a1c24"
+      }
+    },
+    {
+      "id": "smoke",
+      "type": "org.maplibre.particles",
+      "source": "plume",
+      "paint": {
+        "particle-space": "world",
+        "particle-density": 140,
+        "particle-emit-radius": 3,
+        "particle-height": [4, 8],
+        "particle-lifetime": [3.0, 5.0],
+        "particle-speed": [6, 12],
+        "particle-direction": [0, 90],
+        "particle-spread": [20, 0],
+        "particle-gravity": -2.5,
+        "particle-drag": 0.35,
+        "particle-wind": [6, 2],
+        "particle-wander": [4, 0.4],
+        "particle-blur": 1.0,
+        "particle-size": [8, 14],
+        "particle-growth": 2.8,
+        "particle-color": "rgba(180, 185, 195, 0.45)",
+        "particle-color-end": "rgba(90, 96, 110, 0.25)",
+        "particle-fade": [0.15, 0.5],
+        "particle-time": 4.5
+      }
+    },
+    {
+      "id": "fire",
+      "type": "org.maplibre.particles",
+      "source": "plume",
+      "paint": {
+        "particle-space": "world",
+        "particle-density": 160,
+        "particle-emit-radius": 2.5,
+        "particle-height": [0, 2],
+        "particle-lifetime": [0.7, 1.3],
+        "particle-speed": [8, 16],
+        "particle-direction": [0, 90],
+        "particle-spread": [22, 0],
+        "particle-gravity": -10,
+        "particle-wind": [3, 1],
+        "particle-blur": 0.85,
+        "particle-size": [6, 11],
+        "particle-growth": 0.3,
+        "particle-stretch": 0.08,
+        "particle-color": "#fff08a",
+        "particle-color-end": "#ff3b1f",
+        "particle-fade": [0.1, 0.45],
+        "particle-additive": [1.0, 0.5],
+        "particle-time": 4.5
+      }
+    }
+  ]
+}

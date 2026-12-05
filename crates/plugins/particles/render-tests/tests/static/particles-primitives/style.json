@@ -1,0 +1,103 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 320,
+      "height": 128
+    }
+  },
+  "center": [0, 0],
+  "zoom": 4,
+  "sources": {
+    "discs": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 1,
+            "properties": { "blur": 0.0, "tint": "#ef476f" },
+            "geometry": { "type": "Point", "coordinates": [-5.2, 0] }
+          },
+          {
+            "type": "Feature",
+            "id": 2,
+            "properties": { "blur": 0.5, "tint": "#ffd166" },
+            "geometry": { "type": "Point", "coordinates": [-2.6, 0] }
+          },
+          {
+            "type": "Feature",
+            "id": 3,
+            "properties": { "blur": 1.0, "tint": "#06d6a0" },
+            "geometry": { "type": "Point", "coordinates": [0.0, 0] }
+          }
+        ]
+      }
+    },
+    "capsules": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 4,
+            "properties": { "blur": 0.0, "tint": "#38bdf8" },
+            "geometry": { "type": "Point", "coordinates": [2.6, -1.2] }
+          },
+          {
+            "type": "Feature",
+            "id": 5,
+            "properties": { "blur": 0.85, "tint": "#c084fc" },
+            "geometry": { "type": "Point", "coordinates": [5.2, -1.2] }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#111827"
+      }
+    },
+    {
+      "id": "blur-discs",
+      "type": "org.maplibre.particles",
+      "source": "discs",
+      "paint": {
+        "particle-space": "screen",
+        "particle-density": 1,
+        "particle-lifetime": [2, 2],
+        "particle-speed": [0, 0],
+        "particle-blur": ["get", "blur"],
+        "particle-size": [38, 38],
+        "particle-color": ["get", "tint"],
+        "particle-fade": [0, 0],
+        "particle-time": 0.5
+      }
+    },
+    {
+      "id": "stretched-capsules",
+      "type": "org.maplibre.particles",
+      "source": "capsules",
+      "paint": {
+        "particle-space": "screen",
+        "particle-density": 1,
+        "particle-lifetime": [2, 2],
+        "particle-speed": [80, 80],
+        "particle-direction": [0, 90],
+        "particle-spread": [0, 0],
+        "particle-blur": ["get", "blur"],
+        "particle-size": [14, 14],
+        "particle-stretch": 0.45,
+        "particle-color": ["get", "tint"],
+        "particle-fade": [0, 0],
+        "particle-time": 0.55
+      }
+    }
+  ]
+}
