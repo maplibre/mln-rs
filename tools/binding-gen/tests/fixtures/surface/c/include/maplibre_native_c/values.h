@@ -7,6 +7,7 @@
 #define MAPLIBRE_NATIVE_C_VALUES_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "base.h"
@@ -93,6 +94,34 @@ typedef struct mln_camera_options {
   mln_surface surface;
 } mln_camera_options;
 
+/** The fields that mln_padding_options sets. */
+typedef enum mln_padding_option_field : uint32_t {
+  /** The camera's padding. */
+  MLN_PADDING_OPTION_EDGES = 1U << 0,
+  /**
+   * The zooms at which the padding applies, of which the map keeps the first as
+   * its zoom.
+   */
+  MLN_PADDING_OPTION_ZOOMS = 1U << 1,
+} mln_padding_option_field;
+
+/** A set of mln_padding_option_field bits. */
+typedef uint32_t mln_padding_option_fields;
+
+/** How the camera is padded, each setting given or kept. */
+typedef struct mln_padding_options {
+  uint32_t size;
+  mln_padding_option_fields fields;
+  /** The camera's padding. */
+  mln_edges edges;
+  /**
+   * The zooms at which the padding applies, of which the map keeps the first as
+   * its zoom.
+   */
+  const double* zooms;
+  size_t zoom_count;
+} mln_padding_options;
+
 /** The fields that mln_source_state sets. */
 typedef enum mln_source_state_field : uint32_t {
   /** The zoom that the source has loaded, if any. */
@@ -131,6 +160,12 @@ MLN_API void mln_map_release(mln_map map) MLN_NOEXCEPT;
 /** Moves the camera. */
 MLN_API mln_status mln_map_jump_to(
   mln_map map, const mln_camera_options* options, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** Pads the camera as mln_padding_options say. */
+MLN_API mln_status mln_map_pad(
+  mln_map map, const mln_padding_options* options,
+  mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**

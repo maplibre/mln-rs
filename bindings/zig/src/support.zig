@@ -196,7 +196,8 @@ pub fn Strided(comptime T: type) type {
 }
 
 /// At most `capacity` items of `T`, which a struct holds in place of a
-/// pointer to them. `T`'s Zig form is its C form.
+/// pointer to them. `fromC` and `toC` copy items whose Zig form is their C
+/// form, and `fromCEach` and `toCEach` convert the others.
 pub fn Fixed(comptime T: type, comptime capacity: usize) type {
     return struct {
         buffer: [capacity]T = undefined,
@@ -228,6 +229,30 @@ pub fn Fixed(comptime T: type, comptime capacity: usize) type {
         pub fn toC(self: Self, comptime Raw: type) [capacity]Raw {
             var raw = std.mem.zeroes([capacity]Raw);
             @memcpy(std.mem.sliceAsBytes(raw[0..self.len]), std.mem.sliceAsBytes(self.buffer[0..self.len]));
+            return raw;
+        }
+
+        /// The first `count` items of C array `raw`, as many as fit, each
+        /// `T.fromC`'s value of its item.
+        pub fn fromCEach(raw: anytype, count: usize) Self {
+            var self: Self = .{ .len = @min(count, capacity) };
+            for (raw[0..self.len], self.buffer[0..self.len]) |item, *out| out.* = T.fromC(item);
+            return self;
+        }
+
+        /// As `fromCEach`, for a `T.fromC` that can fail, which fails the
+        /// list.
+        pub fn tryFromCEach(raw: anytype, count: usize) error{Failed}!Self {
+            var self: Self = .{ .len = @min(count, capacity) };
+            for (raw[0..self.len], self.buffer[0..self.len]) |item, *out| out.* = try T.fromC(item);
+            return self;
+        }
+
+        /// The items as a C array of `Raw`, each `T.toC`'s value of its item,
+        /// zero after them.
+        pub fn toCEach(self: Self, comptime Raw: type) [capacity]Raw {
+            var raw = std.mem.zeroes([capacity]Raw);
+            for (self.buffer[0..self.len], raw[0..self.len]) |item, *out| out.* = item.toC();
             return raw;
         }
     };

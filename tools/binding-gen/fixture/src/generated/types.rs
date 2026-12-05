@@ -634,6 +634,28 @@ pub struct mln_camera_options {
     /// Where the map draws from now on, or none to keep its surface.
     pub surface: mln_surface,
 }
+/// The camera's padding.
+pub const MLN_PADDING_OPTION_EDGES: mln_padding_option_field = 1;
+/** The zooms at which the padding applies, of which the map keeps the first as
+ its zoom.*/
+pub const MLN_PADDING_OPTION_ZOOMS: mln_padding_option_field = 2;
+/// The fields that mln_padding_options sets.
+pub type mln_padding_option_field = u32;
+/// A set of mln_padding_option_field bits.
+pub type mln_padding_option_fields = u32;
+/// How the camera is padded, each setting given or kept.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_padding_options {
+    pub size: u32,
+    pub fields: mln_padding_option_fields,
+    /// The camera's padding.
+    pub edges: mln_edges,
+    /** The zooms at which the padding applies, of which the map keeps the first as
+ its zoom.*/
+    pub zooms: *const f64,
+    pub zoom_count: usize,
+}
 /// The zoom that the source has loaded, if any.
 pub const MLN_SOURCE_STATE_ZOOM: mln_source_state_field = 1;
 /// The fields that mln_source_state sets.

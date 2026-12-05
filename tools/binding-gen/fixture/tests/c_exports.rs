@@ -113,6 +113,7 @@ unsafe extern "C" {
     fn mln_map_get_status(map: mln_map, out: *mut mln_map_status, d: *mut mln_diagnostic) -> mln_status;
     fn mln_map_jump_to(map: mln_map, options: *const mln_camera_options, d: *mut mln_diagnostic) -> mln_status;
     fn mln_map_read_camera(map: mln_map, completion: *const mln_completion, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_map_pad(map: mln_map, options: *const mln_padding_options, d: *mut mln_diagnostic) -> mln_status;
     fn mln_delivery_queue_create(
         options: *const mln_delivery_queue_options,
         out: *mut mln_delivery_queue,
@@ -779,6 +780,47 @@ fn options_that_a_completion_returns_declare_their_own_size() {
     assert_eq!(unsafe { mln_map_read_camera(map, &raw const completion, null_mut()) }, MLN_STATUS_OK);
     let expected = (size_of::<mln_camera_options>() as u32, MLN_CAMERA_OPTION_CENTER);
     assert_eq!(results.take(), [(MLN_STATUS_OK, vec![expected])]);
+    // SAFETY: the host's handle.
+    unsafe { mln_map_release(map) };
+}
+
+#[test]
+fn options_and_lists_with_a_bit_are_read_only_when_it_is_set() {
+    let map = new_map(None);
+    let pad = |options: &mln_padding_options| {
+        // SAFETY: valid arguments, which leave unread what their bits don't set.
+        unsafe { mln_map_pad(map, options, null_mut()) }
+    };
+    let zooms = [7.0, 9.0];
+    // Without their bits, members that hold garbage are never read.
+    // SAFETY: zero is a valid value of the header struct.
+    let mut options: mln_padding_options = unsafe { core::mem::zeroed() };
+    options.size = size_of::<mln_padding_options>() as u32;
+    options.edges.fields = u32::MAX;
+    options.zooms = core::ptr::dangling();
+    options.zoom_count = usize::MAX;
+    assert_eq!(pad(&options), MLN_STATUS_OK);
+
+    options.fields = MLN_PADDING_OPTION_EDGES | MLN_PADDING_OPTION_ZOOMS;
+    options.edges = mln_edges { fields: MLN_EDGE_BOTTOM, top: f64::NAN, bottom: 3.0 };
+    options.zooms = zooms.as_ptr();
+    options.zoom_count = zooms.len();
+    assert_eq!(pad(&options), MLN_STATUS_OK);
+    // SAFETY: zero is a valid value of the header struct.
+    let mut camera: mln_camera_options = unsafe { core::mem::zeroed() };
+    camera.size = size_of::<mln_camera_options>() as u32;
+    let (mut zoom, mut has_zoom) = (0.0, false);
+    // SAFETY: valid arguments.
+    unsafe {
+        assert_eq!(mln_map_get_camera(map, &raw mut camera, null_mut()), MLN_STATUS_OK);
+        assert_eq!(mln_map_get_zoom(map, &raw mut zoom, &raw mut has_zoom, null_mut()), MLN_STATUS_OK);
+    }
+    assert_eq!((camera.padding.fields, camera.padding.bottom), (MLN_EDGE_BOTTOM, 3.0));
+    assert_eq!((has_zoom, zoom), (true, 7.0));
+
+    // Nested options' own bits are checked once their bit is set.
+    options.edges.fields = u32::MAX;
+    assert_eq!(pad(&options), MLN_STATUS_INVALID_ARGUMENT);
     // SAFETY: the host's handle.
     unsafe { mln_map_release(map) };
 }

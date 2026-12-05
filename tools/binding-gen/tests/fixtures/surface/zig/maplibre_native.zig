@@ -1499,6 +1499,33 @@ pub const CameraOptions = struct {
     }
 };
 
+/// How the camera is padded, each setting given or kept.
+///
+/// C: `mln_padding_options`
+pub const PaddingOptions = struct {
+    /// The camera's padding.
+    edges: ?Edges = null,
+    /// The zooms at which the padding applies, of which the map keeps the first
+    /// as its zoom.
+    zooms: ?[]const f64 = null,
+
+    /// The C value of `self`.
+    pub fn toC(self: PaddingOptions) c.mln_padding_options {
+        var raw = std.mem.zeroes(c.mln_padding_options);
+        raw.size = @sizeOf(c.mln_padding_options);
+        if (self.edges) |value| {
+            raw.fields |= c.MLN_PADDING_OPTION_EDGES;
+            raw.edges = value.toC();
+        }
+        if (self.zooms) |value| {
+            raw.fields |= c.MLN_PADDING_OPTION_ZOOMS;
+            raw.zooms = @ptrCast(value.ptr);
+            raw.zoom_count = value.len;
+        }
+        return raw;
+    }
+};
+
 /// What a source reports about itself.
 ///
 /// C: `mln_source_state`
@@ -1626,6 +1653,14 @@ pub const Map = struct {
     pub fn jumpTo(self: Map, options: CameraOptions, diagnostic: ?*Diagnostic) Error!void {
         const raw_options = options.toC();
         try support.call(c.mln_map_jump_to, .{ self.handle, &raw_options }, diagnostic);
+    }
+
+    /// Pads the camera as `PaddingOptions` say.
+    ///
+    /// C: `mln_map_pad`
+    pub fn pad(self: Map, options: PaddingOptions, diagnostic: ?*Diagnostic) Error!void {
+        const raw_options = options.toC();
+        try support.call(c.mln_map_pad, .{ self.handle, &raw_options }, diagnostic);
     }
 
     /// Centers the map, or keeps its center for none, at a zoom, or its zoom

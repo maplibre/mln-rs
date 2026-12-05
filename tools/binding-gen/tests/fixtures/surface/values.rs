@@ -54,6 +54,19 @@ pub struct CameraOptions {
     pub surface: Option<Surface>,
 }
 
+/// How the camera is padded, each setting given or kept.
+#[ffi::options(c_mask = "padding_option")]
+#[derive(Clone, Default)]
+pub struct PaddingOptions {
+    /// The camera's padding.
+    #[ffi(bit = 0)]
+    pub edges: Option<Edges>,
+    /// The zooms at which the padding applies, of which the map keeps the
+    /// first as its zoom.
+    #[ffi(bit = 1)]
+    pub zooms: Option<Vec<f64>>,
+}
+
 /// What a source reports about itself.
 #[ffi::record]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -124,6 +137,17 @@ impl Map {
                 Surface::Detached => None,
                 Surface::Anchored(anchor) => Some(anchor),
             };
+        }
+        Ok(())
+    }
+
+    /// Pads the camera as [`PaddingOptions`] say.
+    pub fn pad(&self, options: PaddingOptions) -> Result<(), Error> {
+        if let Some(edges) = options.edges {
+            *self.0.padding.lock() = (edges.top, edges.bottom);
+        }
+        if let Some(zooms) = options.zooms {
+            *self.0.zoom.lock() = zooms.into_iter().next();
         }
         Ok(())
     }

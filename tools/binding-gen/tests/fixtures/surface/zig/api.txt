@@ -39,6 +39,9 @@ pub fn Fixed(comptime T: type, comptime capacity: usize) type {
         pub fn slice(self: *const Self) []const T;
         pub fn fromC(raw: anytype, count: usize) Self;
         pub fn toC(self: Self, comptime Raw: type) [capacity]Raw;
+        pub fn fromCEach(raw: anytype, count: usize) Self;
+        pub fn tryFromCEach(raw: anytype, count: usize) error{Failed}!Self;
+        pub fn toCEach(self: Self, comptime Raw: type) [capacity]Raw;
     };
 }
 pub fn erase(context: anytype) ?*anyopaque;
@@ -351,6 +354,11 @@ pub const CameraOptions = struct {
     pub fn toC(self: CameraOptions) c.mln_camera_options;
     pub fn fromC(raw: c.mln_camera_options) error{Failed}!CameraOptions;
 };
+pub const PaddingOptions = struct {
+    edges: ?Edges = null,
+    zooms: ?[]const f64 = null,
+    pub fn toC(self: PaddingOptions) c.mln_padding_options;
+};
 pub const SourceState = struct {
     zoom: ?f64 = null,
     @"error": ?Error = null,
@@ -378,6 +386,7 @@ pub const Map = struct {
     pub fn new(surface: Surface, diagnostic: ?*Diagnostic) Error!Map;
     pub fn deinit(self: Map) void;
     pub fn jumpTo(self: Map, options: CameraOptions, diagnostic: ?*Diagnostic) Error!void;
+    pub fn pad(self: Map, options: PaddingOptions, diagnostic: ?*Diagnostic) Error!void;
     pub fn setCenter(self: Map, center: ?LatLng, zoom: ?f64, overlays: ?DebugOverlays, diagnostic: ?*Diagnostic) Error!void;
     pub fn getCenter(self: Map) LatLng;
     pub fn getZoom(self: Map) ?f64;

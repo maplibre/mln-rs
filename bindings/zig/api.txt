@@ -39,6 +39,9 @@ pub fn Fixed(comptime T: type, comptime capacity: usize) type {
         pub fn slice(self: *const Self) []const T;
         pub fn fromC(raw: anytype, count: usize) Self;
         pub fn toC(self: Self, comptime Raw: type) [capacity]Raw;
+        pub fn fromCEach(raw: anytype, count: usize) Self;
+        pub fn tryFromCEach(raw: anytype, count: usize) error{Failed}!Self;
+        pub fn toCEach(self: Self, comptime Raw: type) [capacity]Raw;
     };
 }
 pub fn erase(context: anytype) ?*anyopaque;

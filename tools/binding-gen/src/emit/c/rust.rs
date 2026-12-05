@@ -383,6 +383,8 @@ struct Generator<'a> {
     /// Whether the options reader being made keeps the user data of the
     /// wakes and registrations it reads.
     reading_held: bool,
+    /// Whether the member being bound has a bit that is set.
+    bit_set: bool,
     /// The known bits of each options mask that the exports check, by name.
     known: BTreeMap<String, TokenStream>,
     /// The helpers that the exports call, in the order of their first use.
@@ -397,6 +399,7 @@ impl<'a> Generator<'a> {
             model,
             uses: Uses::default(),
             reading_held: false,
+            bit_set: false,
             known: BTreeMap::new(),
             helpers: Vec::new(),
             comments: Vec::new(),
@@ -1431,7 +1434,11 @@ impl<'a> Generator<'a> {
         let Member { name: member, count, lent, stride, capacity } = member;
         let read = source.read(member);
         let unsafe_read = source.is_unsafe();
-        let member_comment = "SAFETY: the caller's contract: a member without a bit is initialized.";
+        let member_comment = if self.bit_set {
+            "SAFETY: the caller's contract: a member whose bit is set is initialized."
+        } else {
+            "SAFETY: the caller's contract: a member without a bit is initialized."
+        };
         match ty {
             TypeRef::Bytes => {
                 let bytes = TypeRef::List(Box::new(TypeRef::Prim(Prim::U8)));
@@ -1452,7 +1459,9 @@ impl<'a> Generator<'a> {
                     let abi = self.krate_module("abi");
                     let stride_name = sibling(stride);
                     let stride = source.read(stride);
-                    let comment = self.comment(if unsafe_read {
+                    let comment = self.comment(if unsafe_read && self.bit_set {
+                        "SAFETY: the caller's contract: a member whose bit is set is initialized, and its array valid."
+                    } else if unsafe_read {
                         "SAFETY: the caller's contract: a member without a bit is initialized, and its array valid."
                     } else {
                         "SAFETY: the caller's array."
@@ -1473,7 +1482,9 @@ impl<'a> Generator<'a> {
                     }]));
                 }
                 let buffer = self.krate_module("buffer");
-                let comment = self.comment(if unsafe_read {
+                let comment = self.comment(if unsafe_read && self.bit_set {
+                    "SAFETY: the caller's contract: a member whose bit is set is initialized, and its array valid."
+                } else if unsafe_read {
                     "SAFETY: the caller's contract: a member without a bit is initialized, and its array valid."
                 } else {
                     "SAFETY: the caller's array."
@@ -1523,6 +1534,28 @@ impl<'a> Generator<'a> {
                 }]))
             }
             TypeRef::Optional(inner) => {
+                // Nested options and lists decode in place, and only when
+                // their bit is set.
+                let in_place = match &**inner {
+                    TypeRef::Ref(id) => matches!(self.model.ty(id)?.kind, TypeKind::Options { sized: false, .. }),
+                    TypeRef::List(_) => true,
+                    _ => false,
+                };
+                if let Some(bit) = bit.filter(|_| in_place && matches!(source, Source::Pointer(_))) {
+                    let member = Member { name: member, count, lent, stride, capacity };
+                    self.bit_set = true;
+                    let binding = self.bind(var, inner, None, source, member, name);
+                    self.bit_set = false;
+                    let statements = binding?.into_statements(var);
+                    return Ok(Binding::bound(vec![quote! {
+                        let #var = if fields.has(#bit) {
+                            #(#statements)*
+                            Some(#var)
+                        } else {
+                            None
+                        };
+                    }]));
+                }
                 if let Some(bit) = bit {
                     let member_ident = format_ident!("{member}");
                     let mut statements = match source {

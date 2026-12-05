@@ -1328,6 +1328,57 @@
       ]
     },
     {
+      "id": "padding_options",
+      "module": "values",
+      "rust": "values::PaddingOptions",
+      "c": {
+        "name": "mln_padding_options",
+        "receiver": "options",
+        "field": "mln_padding_option_field",
+        "fields": "mln_padding_option_fields"
+      },
+      "doc": {
+        "summary": "How the camera is padded, each setting given or kept."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "edges",
+          "type": {
+            "optional": {
+              "ref": "edges"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_PADDING_OPTION_EDGES"
+          },
+          "doc": {
+            "summary": "The camera's padding."
+          }
+        },
+        {
+          "name": "zooms",
+          "type": {
+            "optional": {
+              "list": {
+                "prim": "f64"
+              }
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_PADDING_OPTION_ZOOMS",
+            "count": "zoom_count"
+          },
+          "doc": {
+            "summary": "The zooms at which the padding applies, of which the map keeps the first as its zoom."
+          }
+        }
+      ]
+    },
+    {
       "id": "source_state",
       "module": "values",
       "rust": "values::SourceState",
@@ -2436,6 +2487,29 @@
       "fallible": true,
       "doc": {
         "summary": "Moves the camera."
+      }
+    },
+    {
+      "id": "map.pad",
+      "name": "pad",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::pad",
+      "c": "mln_map_pad",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "padding_options"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Pads the camera as [[padding_options]] say."
       }
     },
     {

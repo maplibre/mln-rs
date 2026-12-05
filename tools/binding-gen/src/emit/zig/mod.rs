@@ -422,6 +422,13 @@ impl<'m, 'a> Emitter<'m, 'a> {
             }
         };
         for function in &self.api().functions {
+            // An object's struct holds its handle as `handle`.
+            if function.owner.is_some() && function.name == "handle" {
+                return Err(format!(
+                    "`{}`: an object's Zig struct holds its `handle`, so no method can take its name",
+                    function.id
+                ));
+            }
             for param in &function.params {
                 check(&function.id, &param.name)?;
             }
@@ -662,7 +669,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
         // A record that the library lends lists of views into its memory,
         // which a caller has no form of.
         let lends_views = self.lends_views(&def.id)?;
-        let arena = fields.iter().any(|field| self.needs_arena(&field.ty));
+        let arena = fields.iter().any(|field| self.field_needs_arena(field));
         let mut body = String::new();
         if sized {
             let _ = writeln!(body, "        raw.size = @sizeOf({c_type});");
@@ -750,6 +757,21 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 .as_ref()
                 .and_then(|c| c.bit.as_deref())
                 .ok_or_else(|| format!("`{}.{}` has bit {bit} but no C name for it", def.id, field.name))?;
+            if let TypeRef::List(_) = &**inner {
+                let count = field.c.as_ref().and_then(|c| c.count.as_deref());
+                let count = count.ok_or_else(|| format!("`{}.{}` has no C count", def.id, field.name))?;
+                let (pointer, length, statements) = self.list_to_c(inner, "value", &format!("c_{}", field.name))?;
+                let statements: String = statements.lines().fold(String::new(), |mut out, line| {
+                    let _ = writeln!(out, "    {line}");
+                    out
+                });
+                let _ = writeln!(
+                    out,
+                    "        if ({value}) |value| {{\n{statements}            raw.fields |= c.{c_bit};\n            \
+                     raw.{member} = {pointer};\n            raw.{count} = {length};\n        }}"
+                );
+                return Ok(());
+            }
             let converted = self.to_c(inner, "value")?;
             let _ = writeln!(
                 out,
@@ -768,8 +790,11 @@ impl<'m, 'a> Emitter<'m, 'a> {
             TypeRef::List(item) if field.capacity.is_some() => {
                 let count = count.ok_or_else(|| format!("`{}.{}` has no C count", def.id, field.name))?;
                 let c_item = ctype(&c_abi::value(self.model, item, Place::Field)?);
-                let _ =
-                    writeln!(out, "        raw.{member} = {value}.toC({c_item});\n        raw.{count} = {value}.len;");
+                let to_c = if self.same_layout(item)? { "toC" } else { "toCEach" };
+                let _ = writeln!(
+                    out,
+                    "        raw.{member} = {value}.{to_c}({c_item});\n        raw.{count} = {value}.len;"
+                );
             }
             TypeRef::List(_) | TypeRef::Bytes => {
                 let count = count.ok_or_else(|| format!("`{}.{}` has no C count", def.id, field.name))?;
@@ -875,7 +900,13 @@ impl<'m, 'a> Emitter<'m, 'a> {
             field.c.as_ref().and_then(|c| c.count.as_deref()).ok_or_else(|| format!("`{}` has no C count", field.name))
         };
         match &field.ty {
-            TypeRef::List(_) if field.capacity.is_some() => Ok(format!(".fromC(&{member}, raw.{})", count()?)),
+            TypeRef::List(item) if field.capacity.is_some() => Ok(if self.same_layout(item)? {
+                format!(".fromC(&{member}, raw.{})", count()?)
+            } else if self.decode_fails(item)? {
+                format!("try .tryFromCEach(&{member}, raw.{})", count()?)
+            } else {
+                format!(".fromCEach(&{member}, raw.{})", count()?)
+            }),
             TypeRef::Bytes => Ok(format!("support.items(u8, {member}, raw.{})", count()?)),
             TypeRef::List(item) if self.same_layout(item)? => {
                 Ok(format!("support.items({}, {member}, raw.{})", self.zig_type(item)?, count()?))
@@ -968,7 +999,13 @@ impl<'m, 'a> Emitter<'m, 'a> {
                         TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } => {
                             let mut fails = false;
                             for field in fields {
-                                fails |= !matches!(field.ty, TypeRef::List(_)) && walk(emitter, &field.ty, seen)?;
+                                // A fixed list decodes its items with its
+                                // record.
+                                fails |= match (&field.ty, &field.capacity) {
+                                    (TypeRef::List(item), Some(_)) => walk(emitter, item, seen)?,
+                                    (TypeRef::List(_), None) => false,
+                                    (ty, _) => walk(emitter, ty, seen)?,
+                                };
                             }
                             fails
                         }
@@ -1022,23 +1059,32 @@ impl<'m, 'a> Emitter<'m, 'a> {
         })
     }
 
+    /// Whether converting `field` to C needs memory for a list: a fixed
+    /// list's items are the struct's own.
+    fn field_needs_arena(&self, field: &Field) -> bool {
+        match (&field.ty, &field.capacity) {
+            (TypeRef::List(item), Some(_)) => self.needs_arena(item),
+            (ty, _) => self.needs_arena(ty),
+        }
+    }
+
     /// Whether converting a value of `ty` to C needs memory for a list.
     fn needs_arena(&self, ty: &TypeRef) -> bool {
         match ty {
             TypeRef::List(item) => !self.same_layout(item).unwrap_or(false),
             TypeRef::Optional(inner) => self.needs_arena(inner),
             TypeRef::Ref(id) => match self.model.ty(id).map(|def| &def.kind) {
-                Ok(TypeKind::Record { fields, .. }) => fields.iter().any(|field| self.needs_arena(&field.ty)),
+                Ok(TypeKind::Record { fields, .. }) => fields.iter().any(|field| self.field_needs_arena(field)),
                 // The function that takes options converts their
                 // registrations, as `toC` leaves them out.
                 Ok(TypeKind::Options { fields, .. }) => fields.iter().any(|field| match &field.ty {
                     TypeRef::Optional(inner) if self.is_registration(inner) => false,
-                    ty => self.needs_arena(ty),
+                    _ => self.field_needs_arena(field),
                 }),
                 // A registration holds its callback's rules too.
                 Ok(TypeKind::Registration { callback, fields, .. }) => {
                     let rules = c_abi::rules_fields(self.model, callback).unwrap_or_default();
-                    rules.iter().chain(fields).any(|field| self.needs_arena(&field.ty))
+                    rules.iter().chain(fields).any(|field| self.field_needs_arena(field))
                 }
                 Ok(TypeKind::Union { variants, .. }) => variants
                     .iter()
@@ -1082,7 +1128,15 @@ impl<'m, 'a> Emitter<'m, 'a> {
     /// form is their C form.
     fn fixed_type(&self, field: &Field) -> Result<Option<String>, String> {
         let (Some(capacity), TypeRef::List(item)) = (&field.capacity, &field.ty) else { return Ok(None) };
-        if !self.same_layout(item)? {
+        // Other items convert one by one, each without memory of its own.
+        let converts = match &**item {
+            TypeRef::Ref(id) => matches!(
+                self.model.ty(id)?.kind,
+                TypeKind::Record { .. } | TypeKind::Options { .. } | TypeKind::Union { .. }
+            ),
+            _ => false,
+        };
+        if !self.same_layout(item)? && (!converts || self.needs_arena(item)) {
             return Err(format!("`{}`: the Zig emitter has no fixed list of {item:?} yet", field.name));
         }
         let len = &self.model.constant(capacity).ok_or_else(|| format!("no constant `{capacity}`"))?.c;

@@ -5,8 +5,8 @@
 use core::mem::zeroed;
 
 use mln_ffi_runtime::api::values::{
-    self, CameraOptions, DebugOverlays, Edges, LatLng, Map, MapStatus, SourceState,
-    Surface,
+    self, CameraOptions, DebugOverlays, Edges, LatLng, Map, MapStatus, PaddingOptions,
+    SourceState, Surface,
 };
 
 use crate::abi::{self, Fields};
@@ -16,11 +16,12 @@ use crate::error::{self, Error};
 use crate::export::catch_and_log;
 use crate::generated::types::{
     MLN_CAMERA_OPTION_CENTER, MLN_CAMERA_OPTION_SURFACE, MLN_EDGE_BOTTOM, MLN_EDGE_TOP,
-    MLN_SOURCE_STATE_ZOOM, MLN_STATUS_OK, MLN_SURFACE_KIND_ANCHORED,
-    MLN_SURFACE_KIND_DETACHED, mln_buffer_view, mln_camera_option_fields,
-    mln_camera_options, mln_completion, mln_debug_overlay_flags, mln_diagnostic,
-    mln_edge_fields, mln_edges, mln_lat_lng, mln_map, mln_map_status, mln_source_state,
-    mln_status, mln_surface, mln_surface_data,
+    MLN_PADDING_OPTION_EDGES, MLN_PADDING_OPTION_ZOOMS, MLN_SOURCE_STATE_ZOOM,
+    MLN_STATUS_OK, MLN_SURFACE_KIND_ANCHORED, MLN_SURFACE_KIND_DETACHED, mln_buffer_view,
+    mln_camera_option_fields, mln_camera_options, mln_completion,
+    mln_debug_overlay_flags, mln_diagnostic, mln_edge_fields, mln_edges, mln_lat_lng,
+    mln_map, mln_map_status, mln_padding_option_fields, mln_padding_options,
+    mln_source_state, mln_status, mln_surface, mln_surface_data,
 };
 use crate::handles;
 use crate::lend::{self, Memory};
@@ -31,6 +32,10 @@ const KNOWN_CAMERA_OPTION_FIELDS: mln_camera_option_fields = MLN_CAMERA_OPTION_C
 
 /// The bits of `mln_edge_fields` that name a field.
 const KNOWN_EDGE_FIELDS: mln_edge_fields = MLN_EDGE_TOP | MLN_EDGE_BOTTOM;
+
+/// The bits of `mln_padding_option_fields` that name a field.
+const KNOWN_PADDING_OPTION_FIELDS: mln_padding_option_fields = MLN_PADDING_OPTION_EDGES
+    | MLN_PADDING_OPTION_ZOOMS;
 
 /// Reads a caller's `mln_camera_options`, where null means the defaults.
 ///
@@ -76,6 +81,52 @@ unsafe fn read_camera_options(
         padding,
         surface,
     })
+}
+
+/// Reads a caller's `mln_padding_options`, where null means the defaults.
+///
+/// # Safety
+///
+/// `options` is null or points to a readable `mln_padding_options` of the size it declares, whose
+/// members are valid for the header's use of them.
+unsafe fn read_padding_options(
+    options: *const mln_padding_options,
+) -> Result<PaddingOptions, Error> {
+    if options.is_null() {
+        return Ok(PaddingOptions::default());
+    }
+    // SAFETY: the caller's contract.
+    let copy = unsafe { abi::read_sized_uninit(options) }?;
+    let options = copy.as_ptr();
+    // SAFETY: the caller's contract: `fields` is initialized.
+    let fields = Fields::new(
+        unsafe { (*options).fields },
+        KNOWN_PADDING_OPTION_FIELDS,
+        "mln_padding_options.fields",
+    )?;
+    let edges = if fields.has(MLN_PADDING_OPTION_EDGES) {
+        // SAFETY: the caller's contract: the options' members are valid.
+        let edges = unsafe { decode_edges(&raw const (*options).edges) }?;
+        Some(edges)
+    } else {
+        None
+    };
+    let zooms = if fields.has(MLN_PADDING_OPTION_ZOOMS) {
+        // SAFETY: the caller's contract: a member whose bit is set is initialized, and its array
+        // valid.
+        let zooms = unsafe {
+            buffer::items(
+                (*options).zooms,
+                (*options).zoom_count,
+                ("mln_padding_options.zooms", "mln_padding_options.zoom_count"),
+            )
+        }?
+            .to_vec();
+        Some(zooms)
+    } else {
+        None
+    };
+    Ok(PaddingOptions { edges, zooms })
 }
 
 /// Decodes the `mln_edges` in a caller's struct.
@@ -282,6 +333,26 @@ pub(crate) unsafe extern "C" fn mln_map_jump_to(
         // SAFETY: the caller's contract.
         let options = unsafe { read_camera_options(options) }?;
         map.jump_to(options)?;
+        Ok(())
+    })
+}
+
+/// Pads the camera as `mln_padding_options` say.
+///
+/// # Safety
+///
+/// `options` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_pad(
+    map: mln_map,
+    options: *const mln_padding_options,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let map = handles::resolve::<Map>(map)?;
+        // SAFETY: the caller's contract.
+        let options = unsafe { read_padding_options(options) }?;
+        map.pad(options)?;
         Ok(())
     })
 }

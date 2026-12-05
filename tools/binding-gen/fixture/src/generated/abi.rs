@@ -34,6 +34,10 @@ const _: () = assert!(core::mem::offset_of!(mln_map_status, size) == 0);
 unsafe impl crate::abi::Versioned for mln_map_status {
     const NAME: &'static str = "mln_map_status";
 }
+const _: () = assert!(core::mem::offset_of!(mln_padding_options, size) == 0);
+unsafe impl crate::abi::Versioned for mln_padding_options {
+    const NAME: &'static str = "mln_padding_options";
+}
 const _: () = assert!(core::mem::offset_of!(mln_prefetch_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_prefetch_options {
     const NAME: &'static str = "mln_prefetch_options";
@@ -98,6 +102,8 @@ pub const KNOWN_EDGE_FIELDS: mln_edge_fields = MLN_EDGE_TOP | MLN_EDGE_BOTTOM;
 pub const KNOWN_LOG_SEVERITY_FLAGS: mln_log_severity_flags = MLN_LOG_SEVERITY_FLAG_INFO
     | MLN_LOG_SEVERITY_FLAG_WARNING | MLN_LOG_SEVERITY_FLAG_ERROR
     | MLN_LOG_SEVERITY_FLAG_DEFAULT | MLN_LOG_SEVERITY_FLAG_ALL;
+pub const KNOWN_PADDING_OPTION_FIELDS: mln_padding_option_fields = MLN_PADDING_OPTION_EDGES
+    | MLN_PADDING_OPTION_ZOOMS;
 pub const KNOWN_PREFETCH_OPTION_FIELDS: mln_prefetch_option_fields = MLN_PREFETCH_OPTION_LIMIT;
 pub const KNOWN_RUNTIME_OPTION_FIELDS: mln_runtime_option_fields = MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE;
 pub const KNOWN_SOURCE_STATE_FIELDS: mln_source_state_fields = MLN_SOURCE_STATE_ZOOM;

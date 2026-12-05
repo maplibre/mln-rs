@@ -3,6 +3,7 @@
 """Values of every shape."""
 
 import enum
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import final
 
@@ -102,6 +103,19 @@ class Map:
         :param center: Where the camera looks, or none to keep its center.
         :param surface: Where the map draws from now on, or none to keep its
             surface.
+        """
+
+    def pad(
+        self,
+        *,
+        edges: Edges | None = None,
+        zooms: Sequence[float] | None = None,
+    ) -> None:
+        """Pads the camera as the keyword arguments say.
+
+        :param edges: The camera's padding.
+        :param zooms: The zooms at which the padding applies, of which the map
+            keeps the first as its zoom.
         """
 
     def set_center(

@@ -289,6 +289,38 @@ impl PyMap {
         runtime::call(py, move || object.jump_to(param_options))
     }
 
+    /// Pads the camera as the keyword arguments say.
+    ///
+    /// :param edges: The camera's padding.
+    /// :param zooms: The zooms at which the padding applies, of which the map keeps the first as its
+    ///     zoom.
+    #[pyo3(signature = (*, edges = None, zooms = None))]
+    fn pad<'py>(
+        &self,
+        py: Python<'py>,
+        edges: Option<&Bound<'py, PyAny>>,
+        zooms: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<()> {
+        let edges = runtime::value::optional_arg(
+            edges,
+            |value| decode_edges(value, Name::Arg("edges")),
+        )?;
+        let zooms = runtime::value::optional_arg(
+            zooms,
+            |value| runtime::value::list(
+                value,
+                Name::Arg("zooms"),
+                runtime::value::extract,
+            ),
+        )?;
+        let param_options = api::values::PaddingOptions {
+            edges,
+            zooms,
+        };
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.pad(param_options))
+    }
+
     /// Centers the map, or keeps its center for none, at a zoom, or its zoom for none, and shows
     /// overlays, or keeps its overlays for none.
     #[pyo3(signature = (*, center = None, zoom = None, overlays = None))]
