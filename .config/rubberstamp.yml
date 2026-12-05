@@ -262,8 +262,9 @@ ci:
         Builds the Zig binding (bindings/zig), whose source binding-gen
         generates from the binding model at build time, against the C library
         packed with Cargo's dev profile on Linux x64, and runs its tests and
-        `zig fmt --check`. Catches changes to the binding model, its C names,
-        the Zig emitter or the C headers that break the Zig binding.
+        `zig fmt --check`, and builds the SDL example over it (examples/sdl).
+        Catches changes to the binding model, its C names, the Zig emitter or
+        the C headers that break the Zig binding or its example.
       rules:
         - if:
             files:
@@ -273,6 +274,9 @@ ci:
               - ffi/runtime/api.json
               - ffi/c/include/**
               - .config/mise/tasks/zig/**
+              - examples/sdl/**
+              - examples/styles.json
+              - .config/mise/tasks/sdl/**
           then: apply
     cpp:
       covers: >-
@@ -312,6 +316,26 @@ ci:
               - ffi/c/include/**
               - .config/mise/tasks/swift/**
               - tools/swift-env.sh
+          then: apply
+    swiftui:
+      covers: >-
+        Builds the SwiftUI example (examples/swiftui), an Xcode project that
+        XcodeGen writes, over the Swift binding for macOS and the iOS simulator
+        on a macOS runner, against the C library packed with Cargo's dev profile
+        for each (`mise run swiftui:build`). Catches changes to the binding
+        model, the Swift emitter, the Swift binding, the C headers or the
+        example that break the app's build on Apple platforms.
+      rules:
+        - if:
+            files:
+              - examples/swiftui/**
+              - examples/styles.json
+              - bindings/swift/**
+              - tools/binding-gen/src/emit/swift/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/include/**
+              - .config/mise/tasks/swiftui/**
           then: apply
     python:
       covers: >-

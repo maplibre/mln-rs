@@ -518,7 +518,8 @@ jobs:
   # The Zig binding (`mise run zig:test`, bindings/zig/README.md): its source,
   # generated from the binding model, built against the C library's archive with
   # Cargo's dev profile, its tests, and `zig fmt --check`. Its tests render
-  # offscreen with Vulkan, on lavapipe.
+  # offscreen with Vulkan, on lavapipe. Then the SDL example over it
+  # (examples/sdl), which is built but not run.
   zig:
     needs: plan
     if:
@@ -538,6 +539,9 @@ jobs:
 
       - name: Test the Zig binding
         run: mise run zig:test
+
+      - name: Build the SDL example
+        run: mise run sdl:build
 
   # The C++ binding (`mise run cpp:test`, bindings/cpp/README.md): its headers,
   # generated from the binding model as CMake builds it against the C library's
@@ -588,6 +592,31 @@ jobs:
 
       - name: Test the Swift binding
         run: mise run swift:test
+
+  # The SwiftUI example (examples/swiftui) over the Swift binding: its Xcode
+  # project, written with XcodeGen, built for macOS and the iOS simulator
+  # against the C library's archives with Cargo's dev profile, and not run.
+  swiftui:
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'swiftui') }}
+    name: swiftui
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          llvm-tools: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the SwiftUI example for macOS
+        run: mise run swiftui:build macos
+
+      - name: Build the SwiftUI example for the iOS simulator
+        run: mise run swiftui:build ios-simulator
 
   # The Python binding (`mise run python:test`, bindings/python/README.md): its
   # package generated from the binding model, built with maturin into the uv
@@ -1410,6 +1439,7 @@ jobs:
         zig,
         cpp,
         swift,
+        swiftui,
         python,
         go,
         dotnet,

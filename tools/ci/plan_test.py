@@ -107,6 +107,7 @@ class PlanTest(unittest.TestCase):
             ["zig"],
             ["cpp"],
             ["swift"],
+            ["swiftui"],
             ["python"],
             ["go"],
             ["dotnet"],
