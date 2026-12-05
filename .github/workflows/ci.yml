@@ -673,7 +673,8 @@ jobs:
   # library of Cargo's dev profile with its analyzers' warnings as errors,
   # `dotnet format`'s check of its handwritten and generated source, and its
   # xUnit tests, which include the process's exit with the library live. Its
-  # tests render offscreen with Vulkan, on lavapipe.
+  # tests render offscreen with Vulkan, on lavapipe. Then the snapshot example
+  # (examples/dotnet-snapshot), which renders a map to a PNG the same way.
   dotnet:
     name: dotnet
     needs: plan
@@ -692,6 +693,17 @@ jobs:
 
       - name: Test the .NET binding
         run: mise run dotnet:test
+
+      - name: Render a map with the snapshot example
+        run: mise run dotnet:snapshot "$RUNNER_TEMP/dotnet-snapshot.png"
+
+      - name: Upload the snapshot
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dotnet-snapshot-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dotnet-snapshot.png
+          if-no-files-found: ignore
 
   # The WPF example (`mise run wpf:build`, examples/wpf/README.md), on Windows:
   # the app with the .NET binding and the C library of Cargo's dev profile,

@@ -381,13 +381,17 @@ ci:
         Cargo's dev profile on Linux x64, checks its format with `dotnet
         format`, and runs its xUnit tests (`mise run dotnet:test`): its tasks,
         streams, objects, values and exceptions, rendering, and the process's
-        exit with the library live. Catches changes to the binding model, its C
-        names, the C# emitter, the binding's handwritten runtime or the C
-        library that break the .NET binding.
+        exit with the library live; then renders a map to a PNG with the
+        snapshot example (`mise run dotnet:snapshot`). Catches changes to the
+        binding model, its C names, the C# emitter, the binding's handwritten
+        runtime or the C library that break the .NET binding, and changes to the
+        snapshot example or the style catalog that it reads that break it.
       rules:
         - if:
             files:
               - bindings/dotnet/**
+              - examples/dotnet-snapshot/**
+              - examples/styles.json
               - tools/binding-gen/**
               - ffi/model/**
               - ffi/runtime/api.json
