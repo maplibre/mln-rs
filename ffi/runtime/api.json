@@ -8912,7 +8912,7 @@
       "c_result": "builder",
       "doc": {
         "summary": "Creates an empty registry builder.",
-        "body": "[[registry_builder.register_builtins|Register the MapLibre Style Spec's built-ins]]\nand any other layer or source types, and then\n[[registry_builder.build|build the registry]]."
+        "body": "[[registry_builder.register_builtins|Register the built-ins]] and any other layer\nor source types, and then [[registry_builder.build|build the registry]]."
       }
     },
     {

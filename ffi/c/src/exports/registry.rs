@@ -13,8 +13,7 @@ use crate::handles;
 
 /// Creates an empty registry builder.
 ///
-/// Register the MapLibre Style Spec's built-ins and any other layer or source types, and then build
-/// the registry.
+/// Register the built-ins and any other layer or source types, and then build the registry.
 ///
 /// # Safety
 ///

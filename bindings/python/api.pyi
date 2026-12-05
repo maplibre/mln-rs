@@ -405,7 +405,16 @@ from typing import Self, final
 from mln import Json
 from mln.camera import CameraQueryResult, CameraTransitionEnd, CameraUpdateMode
 from mln.runtime import RuntimeEvents
-from mln.style import ImageContent, ImageStretch, PremultipliedRgba8Image, StyleImageInfo, StyleImageTextFit, StyleLayerInfo, StyleSourceInfo, StyleTransitionOptions
+from mln.style import (
+    ImageContent,
+    ImageStretch,
+    PremultipliedRgba8Image,
+    StyleImageInfo,
+    StyleImageTextFit,
+    StyleLayerInfo,
+    StyleSourceInfo,
+    StyleTransitionOptions,
+)
 
 __all__ = [
     "Camera",
@@ -2617,7 +2626,7 @@ class RegistryBuilder:
     def __init__(self) -> None:
         """Creates an empty registry builder.
 
-        :meth:`Register the MapLibre Style Spec's built-ins <mln.registry.RegistryBuilder.register_builtins>`
+        :meth:`Register the built-ins <mln.registry.RegistryBuilder.register_builtins>`
         and any other layer or source types, and then
         :meth:`build the registry <mln.registry.RegistryBuilder.build>`.
         """

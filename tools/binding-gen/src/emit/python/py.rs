@@ -254,16 +254,17 @@ impl Writer<'_, '_> {
         if !imports.types.is_empty() {
             standard.push(format!("from types import {}", join(&imports.types)));
         }
+        // In the module itself, the other modules' names only annotate.
+        let checking = !self.stub && !imports.package.is_empty();
+        let depth = usize::from(checking);
         let package: Vec<String> = imports
             .package
             .iter()
             .map(|(module, names)| {
                 let from = if module.is_empty() { PACKAGE.to_owned() } else { format!("{PACKAGE}.{module}") };
-                format!("from {from} import {}", names.iter().cloned().collect::<Vec<_>>().join(", "))
+                import_from(depth, &from, names)
             })
             .collect();
-        // In the module itself, the other modules' names only annotate.
-        let checking = !self.stub && !package.is_empty();
         if checking {
             imports.typing.insert("TYPE_CHECKING");
         }
@@ -292,7 +293,7 @@ impl Writer<'_, '_> {
         if checking {
             out.push_str("if TYPE_CHECKING:\n");
             for line in &package {
-                let _ = writeln!(out, "    {line}");
+                let _ = writeln!(out, "{line}");
             }
             out.push('\n');
         } else if !package.is_empty() {
@@ -649,6 +650,24 @@ impl Writer<'_, '_> {
             TypeRef::Started(object) => self.py_type(object),
         }
     }
+}
+
+/// `from {from} import` of `names` at `depth`, with a name on each line
+/// when one line is too long, as ruff formats it.
+fn import_from(depth: usize, from: &str, names: &BTreeSet<String>) -> String {
+    let indent = "    ".repeat(depth);
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let line = format!("{indent}from {from} import {}", names.join(", "));
+    if line.len() <= WIDTH {
+        return line;
+    }
+    let mut out = format!("{indent}from {from} import (\n");
+    for name in names {
+        let _ = writeln!(out, "{indent}    {name},");
+    }
+    out.push_str(&indent);
+    out.push(')');
+    out
 }
 
 /// The width of a docstring's text at `depth`, which leaves room for the

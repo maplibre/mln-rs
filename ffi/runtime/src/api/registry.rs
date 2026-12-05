@@ -89,9 +89,8 @@ struct BuilderState {
 impl RegistryBuilder {
     /// Creates an empty registry builder.
     ///
-    /// [Register the MapLibre Style Spec's built-ins](Self::register_builtins)
-    /// and any other layer or source types, and then
-    /// [build the registry](Self::build).
+    /// [Register the built-ins](Self::register_builtins) and any other layer
+    /// or source types, and then [build the registry](Self::build).
     #[must_use]
     pub fn create() -> Self {
         let state = BuilderState {

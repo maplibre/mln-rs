@@ -47,9 +47,8 @@ pub(crate) fn decode_registry(
 ///
 /// Creates an empty registry builder.
 ///
-/// :meth:`Register the MapLibre Style Spec's built-ins <mln.registry.RegistryBuilder.register_builtins>`
-/// and any other layer or source types, and then
-/// :meth:`build the registry <mln.registry.RegistryBuilder.build>`.
+/// :meth:`Register the built-ins <mln.registry.RegistryBuilder.register_builtins>` and any other
+/// layer or source types, and then :meth:`build the registry <mln.registry.RegistryBuilder.build>`.
 #[pyclass(frozen, weakref, module = "mln.registry", name = "RegistryBuilder")]
 pub(crate) struct PyRegistryBuilder(
     runtime::object::Handle<api::registry::RegistryBuilder>,
