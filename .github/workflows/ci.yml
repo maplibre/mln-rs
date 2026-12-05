@@ -847,6 +847,44 @@ jobs:
       - name: Compile the fixture binding
         run: mise run kotlin:fixture
 
+  # The Kotlin binding's Android target (`mise -E target-android run
+  # kotlin:android-test`, bindings/kotlin/README.md): its JNI library, which
+  # Gradle builds for x86_64 with Cargo and the NDK and packages in the device
+  # tests' app, and the common tests on the x86_64 emulator that
+  # tools/ci/boot-android.sh boots, through Gradle's device test task.
+  kotlin-android:
+    name: kotlin-android
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'kotlin-android') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 60
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          mise-env: target-android
+          device: Android emulator
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      # Named so an infra retry workflow can tell a device boot failure apart
+      # from a build or test failure.
+      - name: Boot Android emulator
+        run: mise exec -- bash tools/ci/boot-android.sh
+
+      - name: Test the Kotlin binding on Android
+        run: mise run kotlin:android-test
+
+      - name: Upload device logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: device-logs-kotlin-android-${{ github.run_attempt }}
+          path: ~/.local/state/devices-cli/logs
+          if-no-files-found: ignore
+
   # The browser build in headless Chromium (`mise run web:check --profile
   # release`, examples/web/README.md): views of the render suite, served offline from
   # its cache database to the page with its tile workers in Web Workers, each
@@ -1196,6 +1234,7 @@ jobs:
         typescript-ohos,
         typescript-web,
         kotlin,
+        kotlin-android,
         web,
         web-preview,
         bench,

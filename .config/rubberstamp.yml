@@ -477,6 +477,28 @@ ci:
               - ffi/c/**
               - .config/mise/tasks/kotlin/**
           then: apply
+    kotlin-android:
+      covers: >-
+        Builds the Kotlin binding's JNI library (bindings/kotlin/android) for
+        Android's x86_64 with the NDK, and the binding's Android target over it
+        with Gradle, and runs its common tests on the x86_64 Android emulator
+        (`mise -E target-android run kotlin:android-test`): its suspend calls,
+        flows, callbacks, objects, values and exceptions, plugin-source tiles
+        and offscreen rendering through JNI. Catches breakage in the JNI
+        library's generated and handwritten Rust, the JNI backend's Kotlin, the
+        Android target's Gradle build and binding surface changes that JNI's
+        projection rejects.
+      rules:
+        - if:
+            files:
+              - bindings/kotlin/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/**
+              - .config/mise/tasks/kotlin/**
+              - .config/mise/config.target-android.toml
+              - tools/ci/boot-android.sh
+          then: apply
     package:
       covers: >-
         Runs `cargo package --locked` for every publishable crate and builds all

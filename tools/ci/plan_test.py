@@ -115,6 +115,7 @@ class PlanTest(unittest.TestCase):
             ["typescript-ohos"],
             ["typescript-web"],
             ["kotlin"],
+            ["kotlin-android"],
             ["linux-x64"],
         ):
             with self.subTest(units=units):
