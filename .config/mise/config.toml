@@ -60,6 +60,10 @@ all_compile = false
 # golangci-lint, which lints it.
 "core:go" = "1.27.4"
 "aqua:golangci/golangci-lint" = "2.15.0"
+# The Swift binding (bindings/swift): its compiler, SwiftPM and swift-format,
+# on Linux. On macOS, Xcode's toolchain builds it, with the SDKs that Swift's
+# Apple platforms need.
+"core:swift" = { version = "6.3.1", os = ["linux"] }
 # The formatters and linters (.config/hk.pkl): hk runs them, dprint formats
 # (.config/dprint.jsonc), jactionlint lints the workflows and audits their
 # security, and shellcheck lints the tasks.
@@ -221,6 +225,18 @@ run_windows = [
 [tasks."zig:test"]
 description = "Check the Zig binding's format and run its tests against this checkout's C library"
 run = "mise run zig:build test --summary all"
+
+# The Swift binding's format check, binding-gen's fixture binding and the
+# binding's tests (bindings/swift/README.md), which CI's swift job runs. The
+# generated sources stay as binding-gen writes them, which swift-format
+# doesn't check.
+[tasks."swift:test"]
+description = "Check the Swift binding's format, type-check binding-gen's fixture binding, and run the binding's tests against this checkout's C library"
+run = [
+  "swift format lint --strict --recursive --configuration bindings/swift/.swift-format bindings/swift/Package.swift bindings/swift/Sources/MapLibreNative/Runtime bindings/swift/Tests",
+  "mise run swift:fixture",
+  "mise run swift:build test",
+]
 
 [tasks.docs]
 description = "Build the API docs as docs.rs does; `--open` opens them"

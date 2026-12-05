@@ -27,6 +27,15 @@ local fileSteps = new Mapping<String, Step> {
     check = "gofmt -d {{files}}"
     fix = "gofmt -w {{files}}"
   }
+  // The Swift binding's handwritten sources (bindings/swift/.swift-format),
+  // where a Swift toolchain is installed: CI's swift job checks them with
+  // `mise run swift:test`.
+  ["swift-format"] {
+    glob = List("bindings/swift/**/*.swift")
+    exclude = List("bindings/swift/Sources/MapLibreNative/Generated/**", "bindings/swift/.build/**")
+    check = "if command -v swift >/dev/null; then swift format lint --strict --configuration bindings/swift/.swift-format {{files}}; fi"
+    fix = "if command -v swift >/dev/null; then swift format --in-place --configuration bindings/swift/.swift-format {{files}}; fi"
+  }
 }
 
 // The whole workspace at once: `check` and `fix` only.
