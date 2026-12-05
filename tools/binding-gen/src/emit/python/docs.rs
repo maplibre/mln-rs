@@ -59,7 +59,10 @@ pub(crate) fn function(plan: &Plan<'_>, function: &PyFunction<'_>, width: usize)
         );
     }
     if let Returns::Started(_) = function.returns {
-        extra.push("Returns the object once it's ready.".to_owned());
+        extra.push(format!(
+            "Returns a :class:`~{PACKAGE}.Started` at once: await it for the object once it's ready, or take its \
+             :attr:`~{PACKAGE}.Started.object` before then, when your own calls make it ready."
+        ));
     }
     if let Returns::Stream { stream, revoke, command, .. } = function.returns {
         let item = names::pascal(&stream.item);

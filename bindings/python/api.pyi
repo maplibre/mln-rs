@@ -8,9 +8,9 @@
 Each module of the package is one module of mln-rs's binding surface.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from types import TracebackType
-from typing import Self, final
+from typing import Any, Self, final
 
 from mln import (
     camera,
@@ -33,6 +33,21 @@ from mln import (
 
 type Json = None | bool | int | float | str | Sequence[Json] | Mapping[str, Json]
 """A JSON value, as :func:`json.dumps` writes it and :func:`json.loads` reads it."""
+
+@final
+class Started[T]:
+    """An object that a call returns at once, with the work that makes it ready.
+
+    Await it for the object once it's ready, which raises the work's error
+    when the work fails. Take :attr:`object` before then when your own calls
+    make the object ready, as a render session that you drive attaches only
+    once you service its driver work. It can be awaited once.
+    """
+
+    def __await__(self) -> Generator[Any, Any, T]: ...
+    @property
+    def object(self) -> T:
+        """The object, which may not be ready yet."""
 
 @final
 class Stream[T]:
@@ -101,6 +116,7 @@ class Signal:
 __all__ = [
     "Json",
     "Signal",
+    "Started",
     "Stream",
     "camera",
     "errors",
@@ -5795,7 +5811,7 @@ from dataclasses import dataclass
 from types import TracebackType
 from typing import NewType, Self, final
 
-from mln import Json, Stream
+from mln import Json, Started, Stream
 from mln.maps import (
     LogicalExtent,
     Map,
@@ -6926,7 +6942,7 @@ class Runtime:
             ``region_id``.
         """
 
-    async def create_map(
+    def create_map(
         self,
         *,
         initial_extent: LogicalExtent,
@@ -6938,13 +6954,15 @@ class Runtime:
         local_ideographs_enabled: bool | None = None,
         terrain_skirt_length: TerrainSkirtLength | None = None,
         terrain_drape_memory_limit: int | None = None,
-    ) -> Map:
+    ) -> Started[Map]:
         """Creates a map on the runtime.
 
         Calls on the map before it's ready wait for it, and those that complete
         fail as invalid state when its creation fails.
 
-        Returns the object once it's ready.
+        Returns a :class:`~mln.Started` at once: await it for the object once it's
+        ready, or take its :attr:`~mln.Started.object` before then, when your own
+        calls make it ready.
 
         :param initial_extent: The map's first size, and its scale factor. The
             map's render sessions render at its scale factor.

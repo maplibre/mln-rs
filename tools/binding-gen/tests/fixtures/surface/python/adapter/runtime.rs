@@ -106,21 +106,15 @@ pub(crate) fn take_registry(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResul
 impl PyRegistry {
     /// Loads the plugins at ``path``, which the registry holds once it's ready.
     ///
-    /// Returns the object once it's ready.
+    /// Returns a :class:`~mln.Started` at once: await it for the object once it's ready, or take its
+    /// :attr:`~mln.Started.object` before then, when your own calls make it ready.
     #[staticmethod]
     #[pyo3(signature = (path))]
-    async fn load(path: Py<PyAny>) -> PyResult<Py<PyAny>> {
-        let started = Python::attach(|py| -> PyResult<_> {
-            let path = path.bind(py);
-            let path = runtime::value::lent_text(path, Name::Arg("path"))?;
-            runtime::call(py, move || api::runtime::Registry::load(&path))
-        })?;
-        let ready = runtime::completion::settle(started.ready).await;
-        let object = started.object;
-        Python::attach(|py| {
-            ready.map_err(|error| runtime::raise(py, error))?;
-            Ok(encode_registry(py, object)?.unbind())
-        })
+    fn load<'py>(py: Python<'py>, path: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let path = runtime::value::lent_text(path, Name::Arg("path"))?;
+        let started = runtime::call(py, move || api::runtime::Registry::load(&path))?;
+        let (object, ready) = (started.object, started.ready);
+        runtime::completion::started(encode_registry(py, object)?, ready)
     }
 }
 

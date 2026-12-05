@@ -1133,7 +1133,18 @@ impl Generator<'_, '_> {
                     },
                 )
             }
-            Returns::Completion(_) | Returns::Started(_) => {
+            Returns::Started(ty) => {
+                let encode = self.encode(ty, &quote!(object));
+                (
+                    quote!(PyResult<Bound<#lifetime, PyAny>>),
+                    quote! {
+                        let started = runtime::call(py, move || #call)?;
+                        let (object, ready) = (started.object, started.ready);
+                        runtime::completion::started(#encode?, ready)
+                    },
+                )
+            }
+            Returns::Completion(_) => {
                 return Err(format!("`{}` is a coroutine", function.model.id));
             }
         })
@@ -1142,17 +1153,6 @@ impl Generator<'_, '_> {
     /// The statements that await a coroutine's completion and return its
     /// value.
     fn settle(&self, function: &PyFunction<'_>) -> TokenStream {
-        if let Returns::Started(ty) = function.returns {
-            let encode = self.encode(ty, &quote!(object));
-            return quote! {
-                let ready = runtime::completion::settle(started.ready).await;
-                let object = started.object;
-                Python::attach(|py| {
-                    ready.map_err(|error| runtime::raise(py, error))?;
-                    Ok(#encode?.unbind())
-                })
-            };
-        }
         let value = if let Returns::Completion(Some(ty)) = function.returns {
             let encode = self.encode(ty, &quote!(value));
             quote!(Ok(#encode?.unbind()))

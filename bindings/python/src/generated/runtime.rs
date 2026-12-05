@@ -1338,7 +1338,8 @@ impl PyRuntime {
     /// Calls on the map before it's ready wait for it, and those that complete fail as invalid state
     /// when its creation fails.
     ///
-    /// Returns the object once it's ready.
+    /// Returns a :class:`~mln.Started` at once: await it for the object once it's ready, or take its
+    /// :attr:`~mln.Started.object` before then, when your own calls make it ready.
     ///
     /// :param initial_extent: The map's first size, and its scale factor. The map's render sessions
     ///     render at its scale factor.
@@ -1387,72 +1388,56 @@ impl PyRuntime {
         )
     )]
     #[expect(clippy::too_many_arguments, reason = "each is an argument of the Python function")]
-    async fn create_map(
+    fn create_map<'py>(
         &self,
-        initial_extent: Py<PyAny>,
-        map_mode: Py<PyAny>,
-        event_mask: Option<Py<PyAny>>,
-        tile_cache_enabled: Option<Py<PyAny>>,
-        fallback_font_faces: Option<Py<PyAny>>,
-        system_fonts_enabled: Option<Py<PyAny>>,
-        local_ideographs_enabled: Option<Py<PyAny>>,
-        terrain_skirt_length: Option<Py<PyAny>>,
-        terrain_drape_memory_limit: Option<Py<PyAny>>,
-    ) -> PyResult<Py<PyAny>> {
-        let started = Python::attach(|py| -> PyResult<_> {
-            let initial_extent = initial_extent.bind(py);
-            let map_mode = map_mode.bind(py);
-            let event_mask = event_mask.as_ref().map(|value| value.bind(py));
-            let tile_cache_enabled = tile_cache_enabled.as_ref().map(|value| value.bind(py));
-            let fallback_font_faces = fallback_font_faces.as_ref().map(|value| value.bind(py));
-            let system_fonts_enabled = system_fonts_enabled.as_ref().map(|value| value.bind(py));
-            let local_ideographs_enabled = local_ideographs_enabled.as_ref().map(|value| value.bind(py));
-            let terrain_skirt_length = terrain_skirt_length.as_ref().map(|value| value.bind(py));
-            let terrain_drape_memory_limit = terrain_drape_memory_limit.as_ref().map(|value| value.bind(py));
-            let initial_extent =
-                crate::generated::map::decode_logical_extent(initial_extent, Name::Arg("initial_extent"))?;
-            let map_mode = runtime::value::enumeration(map_mode, Name::Arg("map_mode"))?;
-            let event_mask = runtime::value::optional_arg(event_mask, |value| {
-                decode_runtime_events(value, Name::Arg("event_mask"))
-            })?;
-            let tile_cache_enabled = runtime::value::optional_arg(tile_cache_enabled, |value| {
-                runtime::value::extract(value, Name::Arg("tile_cache_enabled"))
-            })?;
-            let fallback_font_faces = runtime::value::optional_arg(fallback_font_faces, |value| {
-                runtime::value::json(value, Name::Arg("fallback_font_faces"))
-            })?;
-            let system_fonts_enabled = runtime::value::optional_arg(system_fonts_enabled, |value| {
-                runtime::value::extract(value, Name::Arg("system_fonts_enabled"))
-            })?;
-            let local_ideographs_enabled = runtime::value::optional_arg(local_ideographs_enabled, |value| {
-                runtime::value::extract(value, Name::Arg("local_ideographs_enabled"))
-            })?;
-            let terrain_skirt_length = runtime::value::optional_arg(terrain_skirt_length, |value| {
-                runtime::value::enumeration(value, Name::Arg("terrain_skirt_length"))
-            })?;
-            let terrain_drape_memory_limit = runtime::value::optional_arg(terrain_drape_memory_limit, |value| {
-                runtime::value::extract(value, Name::Arg("terrain_drape_memory_limit"))
-            })?;
-            let param_options = api::map::MapOptions {
-                initial_extent,
-                map_mode,
-                event_mask,
-                tile_cache_enabled,
-                fallback_font_faces,
-                system_fonts_enabled,
-                local_ideographs_enabled,
-                terrain_skirt_length,
-                terrain_drape_memory_limit,
-            };
-            let object = self.0.get(py)?;
-            runtime::call(py, move || object.create_map(param_options))
+        py: Python<'py>,
+        initial_extent: &Bound<'py, PyAny>,
+        map_mode: &Bound<'py, PyAny>,
+        event_mask: Option<&Bound<'py, PyAny>>,
+        tile_cache_enabled: Option<&Bound<'py, PyAny>>,
+        fallback_font_faces: Option<&Bound<'py, PyAny>>,
+        system_fonts_enabled: Option<&Bound<'py, PyAny>>,
+        local_ideographs_enabled: Option<&Bound<'py, PyAny>>,
+        terrain_skirt_length: Option<&Bound<'py, PyAny>>,
+        terrain_drape_memory_limit: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let initial_extent = crate::generated::map::decode_logical_extent(initial_extent, Name::Arg("initial_extent"))?;
+        let map_mode = runtime::value::enumeration(map_mode, Name::Arg("map_mode"))?;
+        let event_mask =
+            runtime::value::optional_arg(event_mask, |value| decode_runtime_events(value, Name::Arg("event_mask")))?;
+        let tile_cache_enabled = runtime::value::optional_arg(tile_cache_enabled, |value| {
+            runtime::value::extract(value, Name::Arg("tile_cache_enabled"))
         })?;
-        let ready = runtime::completion::settle(started.ready).await;
-        let object = started.object;
-        Python::attach(|py| {
-            ready.map_err(|error| runtime::raise(py, error))?;
-            Ok(crate::generated::map::encode_map(py, object)?.unbind())
-        })
+        let fallback_font_faces = runtime::value::optional_arg(fallback_font_faces, |value| {
+            runtime::value::json(value, Name::Arg("fallback_font_faces"))
+        })?;
+        let system_fonts_enabled = runtime::value::optional_arg(system_fonts_enabled, |value| {
+            runtime::value::extract(value, Name::Arg("system_fonts_enabled"))
+        })?;
+        let local_ideographs_enabled = runtime::value::optional_arg(local_ideographs_enabled, |value| {
+            runtime::value::extract(value, Name::Arg("local_ideographs_enabled"))
+        })?;
+        let terrain_skirt_length = runtime::value::optional_arg(terrain_skirt_length, |value| {
+            runtime::value::enumeration(value, Name::Arg("terrain_skirt_length"))
+        })?;
+        let terrain_drape_memory_limit = runtime::value::optional_arg(terrain_drape_memory_limit, |value| {
+            runtime::value::extract(value, Name::Arg("terrain_drape_memory_limit"))
+        })?;
+        let param_options = api::map::MapOptions {
+            initial_extent,
+            map_mode,
+            event_mask,
+            tile_cache_enabled,
+            fallback_font_faces,
+            system_fonts_enabled,
+            local_ideographs_enabled,
+            terrain_skirt_length,
+            terrain_drape_memory_limit,
+        };
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.create_map(param_options))?;
+        let (object, ready) = (started.object, started.ready);
+        runtime::completion::started(crate::generated::map::encode_map(py, object)?, ready)
     }
 
     /// Returns the runtime.

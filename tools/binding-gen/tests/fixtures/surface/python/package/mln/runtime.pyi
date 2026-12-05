@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from types import TracebackType
 from typing import Final, Self, final
 
-from mln import Json, Signal, Stream
+from mln import Json, Signal, Started, Stream
 from mln.log import LogSeverity
 from mln.values import Map, Surface
 
@@ -78,10 +78,12 @@ class Registry:
     """A registry of plugins."""
 
     @staticmethod
-    async def load(path: str) -> Registry:
+    def load(path: str) -> Started[Registry]:
         """Loads the plugins at ``path``, which the registry holds once it's ready.
 
-        Returns the object once it's ready.
+        Returns a :class:`~mln.Started` at once: await it for the object once it's
+        ready, or take its :attr:`~mln.Started.object` before then, when your own
+        calls make it ready.
         """
 
 @final

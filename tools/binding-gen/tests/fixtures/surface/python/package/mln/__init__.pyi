@@ -5,9 +5,9 @@
 Each module of the package is one module of mln-rs's binding surface.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from types import TracebackType
-from typing import Self, final
+from typing import Any, Self, final
 
 from mln import (
     errors,
@@ -18,6 +18,21 @@ from mln import (
 
 type Json = None | bool | int | float | str | Sequence[Json] | Mapping[str, Json]
 """A JSON value, as :func:`json.dumps` writes it and :func:`json.loads` reads it."""
+
+@final
+class Started[T]:
+    """An object that a call returns at once, with the work that makes it ready.
+
+    Await it for the object once it's ready, which raises the work's error
+    when the work fails. Take :attr:`object` before then when your own calls
+    make the object ready, as a render session that you drive attaches only
+    once you service its driver work. It can be awaited once.
+    """
+
+    def __await__(self) -> Generator[Any, Any, T]: ...
+    @property
+    def object(self) -> T:
+        """The object, which may not be ready yet."""
 
 @final
 class Stream[T]:
@@ -86,6 +101,7 @@ class Signal:
 __all__ = [
     "Json",
     "Signal",
+    "Started",
     "Stream",
     "errors",
     "log",

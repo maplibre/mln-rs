@@ -54,8 +54,8 @@ pub(crate) fn module(plan: &Plan<'_>, module: &Module, stub: bool) -> Result<Str
 }
 
 /// The package's `__init__`, its `.py` or its `.pyi` when `stub` is set: its
-/// modules, `Json`, and the extension module's `Stream` and `Signal`, which
-/// its stub declares.
+/// modules, `Json`, and the extension module's `Started`, `Stream` and
+/// `Signal`, which its stub declares.
 pub(crate) fn init(plan: &Plan<'_>, stub: bool) -> String {
     let mut out = String::from(BANNER);
     out.push_str("\n\"\"\"mln-rs's MapLibre map renderer, for Python.\n\nEach module of the package is one module of mln-rs's binding surface.\n\"\"\"\n\n");
@@ -63,7 +63,10 @@ pub(crate) fn init(plan: &Plan<'_>, stub: bool) -> String {
     modules.push("errors".to_owned());
     modules.sort_unstable();
     if stub {
-        out.push_str("from collections.abc import Mapping, Sequence\nfrom types import TracebackType\nfrom typing import Self, final\n\n");
+        out.push_str(
+            "from collections.abc import Generator, Mapping, Sequence\nfrom types import TracebackType\nfrom typing \
+             import Any, Self, final\n\n",
+        );
     } else {
         out.push_str("from collections.abc import Mapping, Sequence\n\n");
     }
@@ -73,18 +76,20 @@ pub(crate) fn init(plan: &Plan<'_>, stub: bool) -> String {
     }
     out.push_str(")\n");
     if !stub {
-        let _ = writeln!(out, "from {PACKAGE}._native import Signal, Stream");
+        let _ = writeln!(out, "from {PACKAGE}._native import Signal, Started, Stream");
     }
     out.push('\n');
     out.push_str("type Json = None | bool | int | float | str | Sequence[Json] | Mapping[str, Json]\n");
     out.push_str("\"\"\"A JSON value, as :func:`json.dumps` writes it and :func:`json.loads` reads it.\"\"\"\n\n");
     if stub {
+        out.push_str(STARTED_STUB);
+        out.push('\n');
         out.push_str(STREAM_STUB);
         out.push('\n');
         out.push_str(SIGNAL_STUB);
         out.push('\n');
     }
-    let mut all = vec!["Json".to_owned(), "Signal".to_owned(), "Stream".to_owned()];
+    let mut all = vec!["Json".to_owned(), "Signal".to_owned(), "Started".to_owned(), "Stream".to_owned()];
     all.extend(modules.iter().cloned());
     out.push_str(&all_list(&all));
     if stub && !plan.skipped.is_empty() {
@@ -97,6 +102,24 @@ pub(crate) fn init(plan: &Plan<'_>, stub: bool) -> String {
     }
     out
 }
+
+/// The declaration of the extension module's handwritten `Started`
+/// (bindings/python/src/runtime/completion.rs).
+const STARTED_STUB: &str = r#"@final
+class Started[T]:
+    """An object that a call returns at once, with the work that makes it ready.
+
+    Await it for the object once it's ready, which raises the work's error
+    when the work fails. Take :attr:`object` before then when your own calls
+    make the object ready, as a render session that you drive attaches only
+    once you service its driver work. It can be awaited once.
+    """
+
+    def __await__(self) -> Generator[Any, Any, T]: ...
+    @property
+    def object(self) -> T:
+        """The object, which may not be ready yet."""
+"#;
 
 /// The declaration of the extension module's handwritten `Stream`
 /// (bindings/python/src/runtime/stream.rs).
@@ -608,7 +631,11 @@ impl Writer<'_, '_> {
                 format!("Awaitable[{value}]")
             }
             Returns::Nothing | Returns::Completion(None) => "None".to_owned(),
-            Returns::Value(ty) | Returns::Completion(Some(ty)) | Returns::Started(ty) => self.py_type(ty),
+            Returns::Value(ty) | Returns::Completion(Some(ty)) => self.py_type(ty),
+            Returns::Started(ty) => {
+                self.imports.package.entry(String::new()).or_default().insert("Started".to_owned());
+                format!("Started[{}]", self.py_type(ty))
+            }
             Returns::Stream { stream, .. } => {
                 self.imports.package.entry(String::new()).or_default().insert("Stream".to_owned());
                 format!("Stream[{}]", self.py_type(&TypeRef::Ref(stream.item.clone())))

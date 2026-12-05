@@ -13,7 +13,7 @@ from mln import (
     runtime,
     values,
 )
-from mln._native import Signal, Stream
+from mln._native import Signal, Started, Stream
 
 type Json = None | bool | int | float | str | Sequence[Json] | Mapping[str, Json]
 """A JSON value, as :func:`json.dumps` writes it and :func:`json.loads` reads it."""
@@ -21,6 +21,7 @@ type Json = None | bool | int | float | str | Sequence[Json] | Mapping[str, Json
 __all__ = [
     "Json",
     "Signal",
+    "Started",
     "Stream",
     "errors",
     "log",

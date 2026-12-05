@@ -25,11 +25,12 @@ use core::fmt;
 use mln_style::error::Error;
 use pyo3::prelude::*;
 
-/// Sets the module up: its stream and signal types, the `_testing` submodule
+/// Sets the module up: its started, stream and signal types, the `_testing` submodule
 /// of the binding's own tests, the dispatcher's stop when the interpreter
 /// exits, and a new dispatcher in a forked child.
 pub(crate) fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = module.py();
+    module.add_class::<completion::Started>()?;
     module.add_class::<stream::Stream>()?;
     module.add_class::<wake::Signal>()?;
     let testing = PyModule::new(py, "_testing")?;

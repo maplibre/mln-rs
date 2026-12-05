@@ -154,9 +154,10 @@ pub(crate) struct PyFunction<'a> {
 }
 
 impl PyFunction<'_> {
-    /// Whether the call is a coroutine.
+    /// Whether the call is a coroutine. A function that returns a
+    /// `Started` returns an awaitable `mln.Started` at once instead.
     pub(crate) fn is_async(&self) -> bool {
-        matches!(self.returns, Returns::Started(_)) || (self.completes() && !self.is_command())
+        self.completes() && !self.is_command()
     }
 
     /// Whether the call sends a command and returns an awaitable of its

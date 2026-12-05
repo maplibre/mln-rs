@@ -2,10 +2,12 @@
 
 import asyncio
 import threading
+import typing
 from pathlib import Path
 
+import mln
 import pytest
-from mln import errors, runtime
+from mln import errors, maps, runtime
 
 
 async def test_a_completion_resolves_its_coroutine(tmp_path: Path) -> None:
@@ -88,3 +90,17 @@ async def test_a_sent_command_is_awaited_once() -> None:
     with pytest.raises(RuntimeError, match="awaited already"):
         await cleared
     await rt.release()
+
+
+async def test_a_started_object_is_there_at_once_and_awaits_its_readiness() -> None:
+    extent = maps.LogicalExtent(width=64, height=64, scale_factor=1.0)
+    async with runtime.Runtime() as rt:
+        started = rt.create_map(initial_extent=extent, map_mode=maps.MapMode.STATIC)
+        assert isinstance(started, mln.Started)
+        the_map = started.object
+        assert await started is the_map
+        with pytest.raises(RuntimeError, match="awaited already"):
+            await started
+        assert started.object is the_map
+        await the_map.release()
+    assert typing.get_origin(mln.Started[maps.Map]) is mln.Started
