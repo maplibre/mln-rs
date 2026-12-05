@@ -189,20 +189,20 @@ pub struct mln_render_session_attach_options {
  target:
 
  - MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD for a borrowed ring of
- WebGPU textures.
+   WebGPU textures.
  - MLN_RENDER_DRIVER_KIND_CORE_WORKER for an offscreen target, a window, a
    DirectComposition visual, or an exported ring.
  - MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD for a XAML
- `SwapChainPanel`, on the panel's UI thread.
+   `SwapChainPanel`, on the panel's UI thread.
  - Either one for a web canvas or a borrowed ring of WebGL2 textures. In a
    browser both run on the thread that loaded the library:
    MLN_RENDER_DRIVER_KIND_CORE_WORKER in the library's own tasks, and
    MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD when you service the
- session.
+   session.
  - Either one for a Metal layer, a Vulkan surface, an OpenGL surface, or a
    borrowed ring of Metal, Vulkan, D3D12, or OpenGL textures. A build may
    drive these on MLN_RENDER_DRIVER_KIND_CORE_WORKER only, and fails an
- attach with MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD then.
+   attach with MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD then.
 
  An attach with another driver fails with MLN_STATUS_UNSUPPORTED.*/
     pub driver: mln_render_driver_kind,
