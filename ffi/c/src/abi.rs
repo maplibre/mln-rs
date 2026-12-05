@@ -4,8 +4,6 @@
 //! checks of the platform objects that members name.
 
 use core::ffi::c_void;
-use core::ops::RangeInclusive;
-use core::time::Duration;
 
 use mln_ffi_runtime::vocab::{Enumeration, NativeId, NativePointer, WebObject};
 
@@ -239,15 +237,6 @@ impl Fields {
     }
 }
 
-/// Checks that an enum value is one that the headers define.
-pub(crate) fn enum_value(value: u32, valid: RangeInclusive<u32>, name: &str) -> Result<u32, Error> {
-    if valid.contains(&value) {
-        Ok(value)
-    } else {
-        Err(Error::invalid_argument(format!("{name} {value} is out of range")))
-    }
-}
-
 /// The value of enumeration `E` whose ABI value is `value`.
 pub(crate) fn enumeration<E: Enumeration>(value: u32, name: &str) -> Result<E, Error> {
     E::from_value(value).ok_or_else(|| unknown(value, name))
@@ -278,18 +267,6 @@ pub(crate) fn web_object(id: u32, name: &str) -> Result<WebObject, Error> {
 
 fn null(name: &str) -> Error {
     Error::invalid_argument(format!("{name} must not be null"))
-}
-
-/// Converts `milliseconds` to a [`Duration`] of whole nanoseconds: finite, not
-/// negative, and below `u64::MAX` nanoseconds (which the nearest `f64` rounds
-/// up past).
-pub(crate) fn duration_ms(milliseconds: f64, name: &str) -> Result<Duration, Error> {
-    let nanos = milliseconds * 1e6;
-    if milliseconds.is_finite() && milliseconds >= 0.0 && nanos < u64::MAX as f64 {
-        Ok(Duration::from_nanos(nanos.round() as u64))
-    } else {
-        Err(Error::invalid_argument(format!("{name} must be finite, not negative, and fit the native duration range")))
-    }
 }
 
 #[cfg(test)]
@@ -387,22 +364,5 @@ mod tests {
         assert_eq!(fields.get(0b010, "b"), None);
         let error = Fields::new(0b1001, 0b111, "options.fields").unwrap_err();
         assert_eq!(error.message(), "options.fields has unknown bits 0x8");
-    }
-
-    #[test]
-    fn enum_values_stay_in_range() {
-        assert_eq!(enum_value(2, 1..=3, "mode").unwrap(), 2);
-        assert_eq!(enum_value(0, 1..=3, "mode").unwrap_err().message(), "mode 0 is out of range");
-        assert!(enum_value(4, 1..=3, "mode").is_err());
-    }
-
-    #[test]
-    fn durations_stay_within_the_native_range() {
-        assert_eq!(duration_ms(0.0, "d").unwrap(), Duration::ZERO);
-        assert_eq!(duration_ms(1.5, "d").unwrap(), Duration::from_micros(1_500));
-        assert_eq!(duration_ms(300.0, "d").unwrap(), Duration::from_millis(300));
-        for bad in [-1.0, f64::NAN, f64::INFINITY, 1e300, u64::MAX as f64 / 1e6] {
-            assert!(duration_ms(bad, "d").is_err(), "{bad}");
-        }
     }
 }
