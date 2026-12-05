@@ -138,6 +138,16 @@ pub struct mln_completion {
     pub release_user_data: mln_user_data_release,
     pub queue: mln_delivery_queue,
 }
+/** A handle to a JavaScript object in this module instance's object table.
+
+ `0` names no object. Create handles with `mlnWebObjectInsert(value)`.
+
+ Lifetimes:
+ Valid only in the instance that created it. Functions that take a handle
+ retain their own reference before returning, so you may release the handle
+ right after the call. Handles given by the library stay valid until their
+ owner is released or the callback returns; don't release them.*/
+pub type mln_web_object = u32;
 /** Tells the caller that work is ready for it.
 
  One call can stand for several pieces of ready work, so take all of it each
@@ -172,16 +182,6 @@ pub struct mln_delivery_queue_options {
  unreleased.*/
     pub release_abandoned_user_data: mln_user_data_release,
 }
-/** A handle to a JavaScript object in this module instance's object table.
-
- `0` names no object. Create handles with `mlnWebObjectInsert(value)`.
-
- Lifetimes:
- Valid only in the instance that created it. Functions that take a handle
- retain their own reference before returning, so you may release the handle
- right after the call. Handles given by the library stay valid until their
- owner is released or the callback returns; don't release them.*/
-pub type mln_web_object = u32;
 /// Reads the live camera context (`cx->camera`).
 pub const MLN_PLUGIN_EXPR_CAPABILITY_CAMERA: mln_plugin_expr_capability_flag = 1;
 /** Reads mutable host or platform state invalidated via

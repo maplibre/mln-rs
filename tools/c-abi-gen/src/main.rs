@@ -1,30 +1,31 @@
-//! Generates `ffi/c/src/generated` from the handwritten declarations of the
-//! C headers in `ffi/c/include` (`mise run generate:c-abi`): the headers
-//! that tools/binding-gen doesn't generate, and the handwritten ends of the
-//! ones it does (`ffi/c/handwritten`). tools/binding-gen declares the types
-//! of the binding model itself, in `ffi/c/src/exports/types.rs`, which this
-//! leaves out, and their exports, whose signatures it checks.
+//! Generates `ffi/c/src/generated` from the handwritten C headers in
+//! `ffi/c/include` (`mise run generate:c-abi`): every header but those that
+//! tools/binding-gen writes, one for each module of the binding model
+//! (`ffi/runtime/api.json`), which it reads to tell them apart. binding-gen
+//! writes the Rust of its own headers in `ffi/c/src/exports`: their types,
+//! the check of their exports' signatures and their callbacks' trampolines.
 //!
-//! - `types.rs`: the declarations' types and constants, from bindgen, after
-//!   the model's types, which it re-exports. A `#define` constant is left
-//!   out when its value uses a macro from outside the headers, such as
-//!   `UINT64_MAX`, whose definition depends on the system's C library.
+//! - `types.rs`: the handwritten declarations' types and constants, from
+//!   bindgen, after the model's types, which it re-exports. A `#define`
+//!   constant is left out when its value uses a macro from outside the
+//!   headers, such as `UINT64_MAX`, whose definition depends on the system's
+//!   C library.
 //! - `stubs.rs`: for each handwritten function that `ffi/c` doesn't define,
 //!   an exported function with the header's signature that does nothing and
 //!   fails: it returns `MLN_STATUS_UNSUPPORTED` and writes a diagnostic when
 //!   the function takes one, returns zero, null or `None` when it returns
 //!   another value, and leaves every out-parameter as it found it.
-//! - `signatures.rs`: a compile-time check that each function that `ffi/c`
-//!   defines, handwritten or exported from the binding model, has the
-//!   header's signature: the two sides lower a function apart, and C's
-//!   unmangled symbols would link either way.
-//! - `abi.rs`: `crate::abi::Versioned` implementations for every struct
-//!   that begins with `uint32_t size`, and `KNOWN_*` bitmasks for every
-//!   bitmask enum (`T` paired with its plural `Ts` typedef).
-//! - `trampolines.rs`: for the browser build, a function for each callback
-//!   typedef of every header, with its signature, that forwards its call to
-//!   the JavaScript host's dispatcher (`ffi/c/src/web.rs`): the host can't put
-//!   its own functions in the module's function table.
+//! - `signatures.rs`: a compile-time check that each handwritten function
+//!   that `ffi/c` defines has the header's signature: C's unmangled symbols
+//!   would link either way.
+//! - `abi.rs`: `crate::abi::Versioned` implementations for every handwritten
+//!   struct that begins with `uint32_t size`, and `KNOWN_*` bitmasks for
+//!   every handwritten bitmask enum (`T` paired with its plural `Ts`
+//!   typedef).
+//! - `trampolines.rs`: for the browser build, a function for each
+//!   handwritten callback typedef, with its signature, that forwards its call
+//!   to the JavaScript host's dispatcher (`ffi/c/src/web.rs`): the host can't
+//!   put its own functions in the module's function table.
 //!
 //! It also generates `ffi/plugin-c/src/sys/generated.rs`: bindgen's output for
 //! `registry.h`, `style.h` and the plugin headers, with the types they use
@@ -35,8 +36,8 @@
 //! fixture surface's generated exports and types against.
 //!
 //! A function counts as defined when a `#[unsafe(no_mangle)]` function of its
-//! name is in a file under `ffi/c/src` outside `generated/`, at the
-//! module path that the file's path names.
+//! name is in a file under `ffi/c/src` outside `generated/` and `exports/`,
+//! at the module path that the file's path names.
 //!
 //! Running it needs libclang, which bindgen loads at run time
 //! (`LIBCLANG_PATH` names its directory when the default search misses it).
@@ -65,17 +66,23 @@ fn main() -> Result<(), Box<dyn Error>> {
     let include_dir = crate_dir.join("include");
     let src_dir = crate_dir.join("src");
     let out_dir = src_dir.join("generated");
+    let exports_dir = src_dir.join("exports");
 
     let headers = headers(&include_dir)?;
-    let defined = defined_functions(&src_dir, &out_dir)?;
-    // The model's types, which tools/binding-gen declares. Its functions
-    // stay, so that the headers' prototypes of its exports are checked
-    // against the exports as the handwritten ones are.
-    let model = model_types(&src_dir.join("exports/types.rs"))?;
-    let (types, functions) = bind(&include_dir, &headers, &model)?;
+    let generated = generated_headers(&crate_dir.join("../runtime/api.json"))?;
+    // The umbrella header declares nothing of its own.
+    let handwritten: Vec<String> = headers
+        .iter()
+        .filter(|header| header.starts_with("maplibre_native_c/") && !generated.contains(*header))
+        .cloned()
+        .collect();
+    let defined = defined_functions(&src_dir, &[&out_dir, &exports_dir])?;
+    // The model's types, which tools/binding-gen declares.
+    let model = model_types(&exports_dir.join("types.rs"))?;
+    let (types, functions) = bind(&include_dir, &handwritten, &model)?;
 
     if let Some(name) = defined.keys().find(|name| !functions.iter().any(|f| f.ident == name.as_str())) {
-        return Err(format!("ffi/c defines {name}, which no header declares").into());
+        return Err(format!("ffi/c defines {name}, which no handwritten header declares").into());
     }
 
     let aliases = aliases(&types);
@@ -89,10 +96,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let abi_items = abi_items(&types, &aliases)?;
-    // Every callback typedef, the model's too.
-    let (all_types, _) = bind(&include_dir, &headers, &BTreeMap::new())?;
-    let all_aliases = self::aliases(&all_types);
-    let trampolines = trampolines(&all_types, &all_aliases)?;
+    // The handwritten callback typedefs, whose parameters can name the
+    // model's types: resolved through every typedef that they use.
+    let (all_types, _) = bind(&include_dir, &handwritten, &BTreeMap::new())?;
+    let trampolines = trampolines(&callback_types(&types), &self::aliases(&all_types))?;
 
     let (function_count, stub_count) = (functions.len(), stubs.len());
     fs::create_dir_all(&out_dir)?;
@@ -115,11 +122,26 @@ fn main() -> Result<(), Box<dyn Error>> {
     write(&crate_dir.join("../plugin-c/src/sys/generated.rs"), "", plugin_items)?;
     fixture(&crate_dir.join("../.."))?;
     println!(
-        "{function_count} functions from {} headers: {} defined, {stub_count} stubs",
-        headers.len(),
+        "{function_count} functions from {} handwritten headers: {} defined, {stub_count} stubs",
+        handwritten.len(),
         function_count - stub_count,
     );
     Ok(())
+}
+
+/// The headers that tools/binding-gen writes, one for each module of the
+/// binding model at `api_json`, relative to the include directory.
+fn generated_headers(api_json: &Path) -> Result<Vec<String>, Box<dyn Error>> {
+    let text = fs::read_to_string(api_json).map_err(|error| format!("{}: {error}", api_json.display()))?;
+    let api: serde_json::Value = serde_json::from_str(&text)?;
+    let modules = api["modules"].as_array().ok_or("api.json has no modules")?;
+    modules
+        .iter()
+        .map(|module| {
+            let name = module["name"].as_str().ok_or("a module of api.json has no name")?;
+            Ok(format!("maplibre_native_c/{name}.h"))
+        })
+        .collect()
 }
 
 /// The items that the binding model's `types.rs` at `path` declares, by
@@ -183,7 +205,6 @@ fn fixture(repo: &Path) -> Result<(), Box<dyn Error>> {
     let mut all_headers = vec!["fixture.h".to_owned()];
     all_headers.extend(FIXTURE_SHARED.iter().map(|header| format!("maplibre_native_c/{header}")));
     let shared = FIXTURE_SHARED.iter().map(|header| regex_escape(header.trim_end_matches(".h"))).collect::<Vec<_>>();
-    let path_pattern = |path: &str| path.split('/').map(regex_escape).collect::<Vec<_>>().join(r"[/\\]");
     let allowlist = format!(
         r"({}[/\\]fixture|ffi[/\\]c[/\\]include[/\\]maplibre_native_c[/\\]({}))\.h",
         path_pattern(FIXTURE_OWN_INCLUDE),
@@ -243,7 +264,8 @@ fn headers(include_dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
     Ok(headers)
 }
 
-/// Runs bindgen over the headers, without the items that `blocklist`
+/// Runs bindgen over `headers`, relative to `include_dir`, for their own
+/// items and the types that those use, without the items that `blocklist`
 /// names, and splits its output into the type and constant items and the
 /// function declarations.
 fn bind(
@@ -253,7 +275,9 @@ fn bind(
 ) -> Result<(Vec<Item>, Vec<Signature>), Box<dyn Error>> {
     let mut types = Vec::new();
     let mut functions = Vec::new();
-    let bindgen = Bindgen { blocklist, ..Bindgen::headers(include_dir, headers, ".*") };
+    let paths = headers.iter().map(|header| path_pattern(header)).collect::<Vec<_>>();
+    let allowlist = format!("({})", paths.join("|"));
+    let bindgen = Bindgen { blocklist, ..Bindgen::headers(include_dir, headers, &allowlist) };
     for item in bindgen_items(&bindgen)? {
         match item {
             Item::ForeignMod(foreign) => {
@@ -386,6 +410,12 @@ impl bindgen::callbacks::ParseCallbacks for Callbacks {
     }
 }
 
+/// A regex of the relative path `path`, with either separator, as clang
+/// names a header on Windows by either.
+fn path_pattern(path: &str) -> String {
+    path.split('/').map(regex_escape).collect::<Vec<_>>().join(r"[/\\]")
+}
+
 fn regex_escape(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for c in text.chars() {
@@ -397,15 +427,15 @@ fn regex_escape(text: &str) -> String {
     escaped
 }
 
-/// The `#[unsafe(no_mangle)]` functions under `src_dir`, outside `skip_dir`,
-/// by name, with the module path that holds each.
-fn defined_functions(src_dir: &Path, skip_dir: &Path) -> Result<BTreeMap<String, String>, Box<dyn Error>> {
+/// The `#[unsafe(no_mangle)]` functions under `src_dir`, outside
+/// `skip_dirs`, by name, with the module path that holds each.
+fn defined_functions(src_dir: &Path, skip_dirs: &[&Path]) -> Result<BTreeMap<String, String>, Box<dyn Error>> {
     let mut defined = BTreeMap::new();
     let mut stack = vec![src_dir.to_path_buf()];
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir)? {
             let path = entry?.path();
-            if path == skip_dir {
+            if skip_dirs.contains(&path.as_path()) {
                 continue;
             }
             if path.is_dir() {
@@ -607,12 +637,15 @@ fn value(ty: &Type, aliases: &BTreeMap<String, Type>) -> Value {
     }
 }
 
-/// A trampoline for each callback typedef, and `pointer(name)`, which gives
+/// A trampoline for each of `callbacks`, and `pointer(name)`, which gives
 /// each one's address by its typedef's name.
-fn trampolines(types: &[Item], aliases: &BTreeMap<String, Type>) -> Result<Vec<Item>, Box<dyn Error>> {
+fn trampolines(
+    callbacks: &[(&syn::Ident, &syn::TypeBareFn)],
+    aliases: &BTreeMap<String, Type>,
+) -> Result<Vec<Item>, Box<dyn Error>> {
     let mut items = Vec::new();
     let mut arms = Vec::new();
-    for (ident, function) in callback_types(types) {
+    for &(ident, function) in callbacks {
         let name = ident.to_string();
         let mut parameters = Vec::new();
         let mut arguments = Vec::new();
