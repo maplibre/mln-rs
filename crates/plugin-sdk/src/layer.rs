@@ -823,6 +823,16 @@ impl<'a> EvaluateCx<'a> {
         }
         self.backend.eval_expr_color(expr, fallback)
     }
+
+    /// Evaluates a compiled [`Vec2`] expression against the current evaluation
+    /// context (zoom, camera, global state), returning `fallback` when undefined.
+    #[must_use]
+    pub fn eval_expr_vec2(&self, expr: &CompiledExpr<Vec2>, fallback: Vec2) -> Vec2 {
+        if let Some(&value) = expr.constant_value() {
+            return value;
+        }
+        self.backend.eval_expr_vec2(expr, fallback)
+    }
 }
 
 /// Borrowed context for [`LayerInstance::update`].

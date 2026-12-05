@@ -109,6 +109,7 @@ pub trait CompiledExprHandle: Send + Sync + Debug + Any {
 pub trait ExprCompileCxBackend {
     fn compile_f32(&mut self, json: &str) -> Result<CompiledExpr<f32>>;
     fn compile_color(&mut self, json: &str) -> Result<CompiledExpr<Color>>;
+    fn compile_vec2(&mut self, json: &str) -> Result<CompiledExpr<Vec2>>;
 }
 
 pub trait StyleViewBackend {
@@ -151,6 +152,7 @@ pub trait EvaluateCxBackend {
     fn time_point_ns(&self) -> Option<i64>;
     fn eval_expr_f32(&self, expr: &CompiledExpr<f32>, fallback: f32) -> f32;
     fn eval_expr_color(&self, expr: &CompiledExpr<Color>, fallback: Color) -> Color;
+    fn eval_expr_vec2(&self, expr: &CompiledExpr<Vec2>, fallback: Vec2) -> Vec2;
 }
 
 pub trait ViewBackend {

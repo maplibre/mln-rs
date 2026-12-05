@@ -781,6 +781,11 @@ const _: unsafe extern "C" fn(
 ) -> f32 = crate::plugin_layer::extension::mln_plugin_evaluate_cx_eval_expr_f32;
 const _: unsafe extern "C" fn(
     *const mln_plugin_evaluate_cx,
+    *const mln_plugin_compiled_expr,
+    mln_plugin_vec2,
+) -> mln_plugin_vec2 = crate::plugin_layer::extension::mln_plugin_evaluate_cx_eval_expr_vec2;
+const _: unsafe extern "C" fn(
+    *const mln_plugin_evaluate_cx,
 ) -> *const mln_plugin_evaluated_layer = crate::plugin_layer::context::mln_plugin_evaluate_cx_evaluated;
 const _: unsafe extern "C" fn(
     *const mln_plugin_evaluate_cx,
@@ -860,6 +865,12 @@ const _: unsafe extern "C" fn(
     *mut *mut mln_plugin_compiled_expr,
     *mut mln_diagnostic,
 ) -> mln_status = crate::plugin_layer::extension::mln_plugin_expr_compile_cx_compile_f32;
+const _: unsafe extern "C" fn(
+    *mut mln_plugin_expr_compile_cx,
+    mln_buffer_view,
+    *mut *mut mln_plugin_compiled_expr,
+    *mut mln_diagnostic,
+) -> mln_status = crate::plugin_layer::extension::mln_plugin_expr_compile_cx_compile_vec2;
 const _: unsafe extern "C" fn(*mut mln_plugin_expr_result, bool) -> mln_status = crate::plugin_expression::mln_plugin_expr_result_set_bool;
 const _: unsafe extern "C" fn(
     *mut mln_plugin_expr_result,

@@ -1004,6 +1004,10 @@ impl EvaluateCxBackend for EngineEvaluateCx<'_> {
     fn eval_expr_color(&self, expr: &mln_plugin::CompiledExpr<PluginColor>, fallback: PluginColor) -> PluginColor {
         crate::plugin::extension::eval_compiled_color(expr, self.parameters, fallback)
     }
+
+    fn eval_expr_vec2(&self, expr: &mln_plugin::CompiledExpr<PluginVec2>, fallback: PluginVec2) -> PluginVec2 {
+        crate::plugin::extension::eval_compiled_vec2(expr, self.parameters, fallback)
+    }
 }
 
 struct EngineView<'a> {

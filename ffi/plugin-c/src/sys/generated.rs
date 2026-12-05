@@ -4110,6 +4110,17 @@ unsafe extern "C" {
         out_expr: *mut *mut mln_plugin_compiled_expr,
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
+    /** Compiles a JSON 2-element number array, legacy stops object, or
+ camera/zoom/global-state expression. Data expressions are rejected.
+
+ Lifetimes:
+ Release `out_expr` with mln_plugin_compiled_expr_release().*/
+    pub fn mln_plugin_expr_compile_cx_compile_vec2(
+        cx: *mut mln_plugin_expr_compile_cx,
+        json: mln_buffer_view,
+        out_expr: *mut *mut mln_plugin_compiled_expr,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
     /// Releases a compiled expression handle. Safe to call from any thread.
     pub fn mln_plugin_compiled_expr_release(expr: *mut mln_plugin_compiled_expr);
     /** Evaluates a compiled f32 expression against `cx`, returning `fallback` when
@@ -4126,6 +4137,13 @@ unsafe extern "C" {
         expr: *const mln_plugin_compiled_expr,
         fallback: mln_plugin_color,
     ) -> mln_plugin_color;
+    /** Evaluates a compiled vec2 expression against `cx`, returning `fallback`
+ when `cx` or `expr` is null, mismatched, or evaluates to undefined.*/
+    pub fn mln_plugin_evaluate_cx_eval_expr_vec2(
+        cx: *const mln_plugin_evaluate_cx,
+        expr: *const mln_plugin_compiled_expr,
+        fallback: mln_plugin_vec2,
+    ) -> mln_plugin_vec2;
     /** Returns the parsed value pointer of layer extension member `name` on
  `layer`, or null if unset or not registered via
  mln_registry_builder_register_member().*/

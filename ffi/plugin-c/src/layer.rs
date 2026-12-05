@@ -751,6 +751,12 @@ impl EvaluateCxBackend for CEvaluateCx {
         // SAFETY: `self.ptr` is valid; `raw` is null or valid.
         color_from_raw(unsafe { sys::mln_plugin_evaluate_cx_eval_expr_color(self.ptr, raw, color_to_raw(fallback)) })
     }
+
+    fn eval_expr_vec2(&self, expr: &mln_plugin::CompiledExpr<Vec2>, fallback: Vec2) -> Vec2 {
+        let raw = crate::extension::downcast_compiled_expr(expr);
+        // SAFETY: `self.ptr` is valid; `raw` is null or valid.
+        vec2_from_raw(unsafe { sys::mln_plugin_evaluate_cx_eval_expr_vec2(self.ptr, raw, vec2_to_raw(fallback)) })
+    }
 }
 
 struct CView {

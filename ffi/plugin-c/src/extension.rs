@@ -13,7 +13,7 @@ use std::sync::{LazyLock, RwLock};
 use mln_plugin::backend::{CompiledExprHandle, ExprCompileCxBackend, RoutesBackend, StyleViewBackend};
 use mln_plugin::{
     Color, CompiledExpr, ExprCompileCx, MemberPlace, Result, Routes, StyleMember, StyleView, TargetRouter,
-    TextureChannelType,
+    TextureChannelType, Vec2,
 };
 
 use crate::convert::{check_diagnostic, check_status, new_diagnostic, status_to_raw, texture_channel_type_to_raw};
@@ -108,6 +108,22 @@ impl ExprCompileCxBackend for CExprCompileCx {
         // SAFETY: `self.ptr`, `out`, and `diag` are valid.
         let status = unsafe {
             sys::mln_plugin_expr_compile_cx_compile_color(
+                self.ptr,
+                sys::mln_buffer_view::from_str(json),
+                &raw mut out,
+                &raw mut diag,
+            )
+        };
+        check_diagnostic(status, &diag)?;
+        Ok(CompiledExpr::from_handle(Box::new(CCompiledExpr { raw: out })))
+    }
+
+    fn compile_vec2(&mut self, json: &str) -> Result<CompiledExpr<Vec2>> {
+        let mut out: *mut sys::mln_plugin_compiled_expr = core::ptr::null_mut();
+        let mut diag = new_diagnostic();
+        // SAFETY: `self.ptr`, `out`, and `diag` are valid.
+        let status = unsafe {
+            sys::mln_plugin_expr_compile_cx_compile_vec2(
                 self.ptr,
                 sys::mln_buffer_view::from_str(json),
                 &raw mut out,

@@ -3736,6 +3736,21 @@ MLN_API mln_status mln_plugin_expr_compile_cx_compile_color(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
+/**
+ * Compiles a JSON 2-element number array, legacy stops object, or
+ * camera/zoom/global-state expression. Data expressions are rejected.
+ *
+ * Lifetimes:
+ * Release `out_expr` with mln_plugin_compiled_expr_release().
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_expr_compile_cx_compile_vec2(
+  mln_plugin_expr_compile_cx* cx,
+  mln_buffer_view json MLN_BINDING("encoding=json"),
+  mln_plugin_compiled_expr** out_expr MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
 /** Releases a compiled expression handle. Safe to call from any thread. */
 MLN_BINDING("native_only=true")
 MLN_API void mln_plugin_compiled_expr_release(
@@ -3760,6 +3775,16 @@ MLN_BINDING("native_only=true")
 MLN_API mln_plugin_color mln_plugin_evaluate_cx_eval_expr_color(
   const mln_plugin_evaluate_cx* cx, const mln_plugin_compiled_expr* expr,
   mln_plugin_color fallback
+) MLN_NOEXCEPT;
+
+/**
+ * Evaluates a compiled vec2 expression against `cx`, returning `fallback`
+ * when `cx` or `expr` is null, mismatched, or evaluates to undefined.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_plugin_vec2 mln_plugin_evaluate_cx_eval_expr_vec2(
+  const mln_plugin_evaluate_cx* cx, const mln_plugin_compiled_expr* expr,
+  mln_plugin_vec2 fallback
 ) MLN_NOEXCEPT;
 
 /**

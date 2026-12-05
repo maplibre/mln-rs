@@ -6,7 +6,7 @@ use std::any::Any;
 use crate::backend::{CompiledExprHandle, ExprCompileCxBackend, RoutesBackend, StyleViewBackend};
 use crate::error::Result;
 use crate::layer::LayerPlugin;
-use crate::types::{Color, TextureChannelType};
+use crate::types::{Color, TextureChannelType, Vec2};
 
 /// Where a style extension member appears in style JSON.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +92,14 @@ impl<'a> ExprCompileCx<'a> {
     /// Data expressions (`["get", ...]`, feature-state, etc.) are rejected.
     pub fn compile_color(&mut self, json: &str) -> Result<CompiledExpr<Color>> {
         self.backend.compile_color(json)
+    }
+
+    /// Compiles a JSON 2-element number array, legacy stops object, or
+    /// camera/zoom/global-state expression into a [`CompiledExpr<Vec2>`].
+    ///
+    /// Data expressions (`["get", ...]`, feature-state, etc.) are rejected.
+    pub fn compile_vec2(&mut self, json: &str) -> Result<CompiledExpr<Vec2>> {
+        self.backend.compile_vec2(json)
     }
 }
 

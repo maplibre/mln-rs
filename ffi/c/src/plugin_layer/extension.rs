@@ -24,7 +24,7 @@ use crate::generated::types::{
     mln_plugin_color, mln_plugin_compiled_expr, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer,
     mln_plugin_expr_compile_cx, mln_plugin_member_destroy_value_fn, mln_plugin_member_registration,
     mln_plugin_router_registration, mln_plugin_routes, mln_plugin_style_view, mln_plugin_texture_channel_type,
-    mln_registry_builder, mln_status, mln_user_data_release,
+    mln_plugin_vec2, mln_registry_builder, mln_status, mln_user_data_release,
 };
 use crate::plugin_layer::context::{CEvaluateCx, CEvaluatedLayer};
 use crate::plugin_layer::resources::to_channel_type;
@@ -69,6 +69,7 @@ impl Drop for OwnedUserData {
 pub(crate) enum CCompiledExpr {
     F32(PropertyValue<f32>),
     Color(PropertyValue<Color>),
+    Vec2(PropertyValue<[f32; 2]>),
 }
 
 pub(crate) struct CExprCompileCx<'a> {
@@ -165,6 +166,32 @@ pub(crate) unsafe extern "C" fn mln_plugin_expr_compile_cx_compile_color(
     })
 }
 
+/// `mln_plugin_expr_compile_cx_compile_vec2()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_expr_compile_cx_compile_vec2(
+    cx: *mut mln_plugin_expr_compile_cx,
+    json: mln_buffer_view,
+    out_expr: *mut *mut mln_plugin_compiled_expr,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg_mut::<CExprCompileCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_expr = unsafe { out(out_expr, "out_expr must not be null") }?;
+        // SAFETY: caller's contract.
+        let json_str = unsafe { buffer::text(json, "json") }?;
+        let (prop, deps) = compile_prop::<[f32; 2]>(json_str, cx.functions)?;
+        cx.dependencies |= deps;
+        out_expr.write(Box::into_raw(Box::new(CCompiledExpr::Vec2(prop))).cast());
+        Ok(())
+    })
+}
+
 /// `mln_plugin_compiled_expr_release()`.
 ///
 /// # Safety
@@ -232,6 +259,34 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluate_cx_eval_expr_color(
         };
         let c = eval_prop(prop, cx.parameters, crate::plugin_layer::to_color(fallback));
         crate::plugin_layer::from_color(c)
+    })
+}
+
+/// `mln_plugin_evaluate_cx_eval_expr_vec2()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_evaluate_cx_eval_expr_vec2(
+    cx: *const mln_plugin_evaluate_cx,
+    expr: *const mln_plugin_compiled_expr,
+    fallback: mln_plugin_vec2,
+) -> mln_plugin_vec2 {
+    value_call(fallback, || {
+        // SAFETY: caller's contract.
+        let Some(cx) = (unsafe { cx.cast::<CEvaluateCx<'_>>().as_ref() }) else {
+            return fallback;
+        };
+        // SAFETY: caller's contract.
+        let Some(expr) = (unsafe { expr.cast::<CCompiledExpr>().as_ref() }) else {
+            return fallback;
+        };
+        let CCompiledExpr::Vec2(prop) = expr else {
+            return fallback;
+        };
+        let [x, y] = eval_prop(prop, cx.parameters, [fallback.x, fallback.y]);
+        mln_plugin_vec2 { x, y }
     })
 }
 
