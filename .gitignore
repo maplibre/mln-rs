@@ -25,3 +25,6 @@ zig-out/
 # (bindings/dotnet).
 /bindings/dotnet/**/bin/
 /bindings/dotnet/**/obj/
+# The WPF example's build output (examples/wpf).
+/examples/wpf/bin/
+/examples/wpf/obj/

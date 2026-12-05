@@ -1,0 +1,26 @@
+<Window
+  x:Class="MapLibre.Examples.Wpf.MainWindow"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:local="clr-namespace:MapLibre.Examples.Wpf"
+  Title="MapLibre"
+  Width="1000"
+  Height="700"
+>
+  <DockPanel>
+    <ToolBar DockPanel.Dock="Top" ToolBarTray.IsLocked="True">
+      <Label Content="_Style" Target="{Binding ElementName=Styles}" />
+      <ComboBox
+        x:Name="Styles"
+        MinWidth="180"
+        DisplayMemberPath="Name"
+        SelectionChanged="OnStyleSelected"
+      />
+    </ToolBar>
+    <!-- WPF can't draw over the map's window, so the status shows below it. -->
+    <StatusBar x:Name="StatusBar" DockPanel.Dock="Bottom" Visibility="Collapsed">
+      <TextBlock x:Name="StatusText" TextWrapping="Wrap" />
+    </StatusBar>
+    <local:MapView x:Name="Map" />
+  </DockPanel>
+</Window>
