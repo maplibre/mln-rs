@@ -32,11 +32,8 @@ pub const API_JSON: &str = "ffi/runtime/api.json";
 /// repository, each with the extension of the files that it owns there, or
 /// `None` for every file. The TypeScript binding's generated directory also
 /// holds the modules that its build writes.
-const OWNED_DIRS: &[(&str, Option<&str>)] = &[
-    (emit::c::EXPORTS_DIR, None),
-    (emit::python::ADAPTER_DIR, None),
-    (emit::typescript::ADAPTER_DIR, Some("rs")),
-];
+const OWNED_DIRS: &[(&str, Option<&str>)] =
+    &[(emit::c::EXPORTS_DIR, None), (emit::python::ADAPTER_DIR, None), (emit::typescript::ADAPTER_DIR, Some("rs"))];
 
 /// A file that the generator writes.
 #[derive(Debug)]

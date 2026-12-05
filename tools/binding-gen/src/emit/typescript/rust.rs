@@ -838,7 +838,11 @@ impl Generator<'_, '_> {
                 }
             }
             Returns::Completion(value) => {
-                let encode = if let Some(ty) = value { closure(&["cx", "value"], &self.encode(ty, &quote!(value))) } else { quote!(runtime::value::undefined_of) };
+                let encode = if let Some(ty) = value {
+                    closure(&["cx", "value"], &self.encode(ty, &quote!(value)))
+                } else {
+                    quote!(runtime::value::undefined_of)
+                };
                 let taken_after = owner.is_some_and(|owner| {
                     self.plan
                         .index

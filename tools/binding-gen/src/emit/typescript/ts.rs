@@ -131,9 +131,10 @@ pub(crate) fn native(plan: &Plan<'_>) -> String {
     for function in &plan.functions {
         let mut params = Vec::new();
         if (function.shape == Shape::Method || function.shape == Shape::Class)
-            && let Some(owner) = &function.model.owner {
-                params.push(format!("object: {}", writer.named(owner)));
-            }
+            && let Some(owner) = &function.model.owner
+        {
+            params.push(format!("object: {}", writer.named(owner)));
+        }
         for arg in &function.args {
             let ty = writer.arg_type(&arg.ty);
             params.push(if arg.optional {
