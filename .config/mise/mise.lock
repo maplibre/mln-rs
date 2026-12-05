@@ -416,6 +416,11 @@ url = "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.1/cargo-
 url_api = "https://api.github.com/repos/taiki-e/cargo-llvm-cov/releases/assets/547404213"
 provenance = "github-attestations"
 
+[[tools.dotnet]]
+version = "10.0.403"
+backend = "core:dotnet"
+specifiers = ["10.0.403"]
+
 [[tools."github:PyO3/maturin"]]
 version = "1.16.0"
 backend = "github:PyO3/maturin"

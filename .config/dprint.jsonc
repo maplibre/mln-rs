@@ -60,6 +60,7 @@
     "../crates/core/engine/src/text/arabic_tables.rs",
     "../crates/core/engine/src/text/bidi_mirroring.rs",
     "../examples/web/pnpm-lock.yaml",
+    "../bindings/dotnet/**/packages.lock.json",
     // Copies of other projects' files, kept as they are there.
     "**/testdata/**",
     "../patches/**",

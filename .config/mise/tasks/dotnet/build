@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+#MISE description="Build the .NET binding and its tests against this checkout's C library, with `dotnet build`'s arguments"
+#MISE tools={"core:dotnet"="10.0.403"}
+#MISE env={DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1"}
+#USAGE arg "[args]..." var=#true help="Arguments to `dotnet build`, such as `--configuration Release`"
+# The build generates the binding's source with tools/binding-gen and builds
+# the C library with Cargo's dev profile (bindings/dotnet/README.md). Its
+# analyzers' warnings are errors.
+set -euo pipefail
+eval "set -- ${usage_args:-}"
+cd bindings/dotnet
+dotnet build MapLibre.Native.slnx "$@"
