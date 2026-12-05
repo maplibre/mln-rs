@@ -730,16 +730,38 @@ impl<'m, 'a> Emitter<'m, 'a> {
     }
 
     /// A field's default: none for an optional, empty for an options'
-    /// list, bytes or text, and the defaults of options in options.
+    /// list, bytes or text, and the defaults of options in options. Any
+    /// other options field is required, as the model's are, so it has none.
     fn default(&self, ty: &TypeRef, options: bool) -> Result<&'static str, String> {
         Ok(match ty {
             TypeRef::Optional(_) => " = null",
             TypeRef::List(_) | TypeRef::Bytes if options => " = &.{}",
             TypeRef::String | TypeRef::Json if options => " = \"\"",
-            TypeRef::Ref(id) if options && matches!(self.model.ty(id)?.kind, TypeKind::Options { .. }) => " = .{}",
-            _ if options => return Err(format!("the Zig emitter has no default for an options field of {ty:?}")),
+            TypeRef::Ref(id) if options && matches!(self.model.ty(id)?.kind, TypeKind::Options { .. }) => {
+                if !self.has_defaults(id)? {
+                    return Err(format!(
+                        "the Zig emitter has no default for options `{id}`, which have a required field"
+                    ));
+                }
+                " = .{}"
+            }
             _ => "",
         })
+    }
+
+    /// Whether every field of options `id` has a default, so that `.{}`
+    /// makes them.
+    fn has_defaults(&self, id: &str) -> Result<bool, String> {
+        let TypeKind::Options { fields, .. } = &self.model.ty(id)?.kind else { return Ok(false) };
+        for field in fields {
+            if self.fixed_type(field)?.is_some() || matches!(field.ty, TypeRef::Wake) {
+                continue;
+            }
+            if self.default(&field.ty, true)?.is_empty() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// The statements of `toC` that set `field`'s members of `raw` from
@@ -1204,8 +1226,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
             match &variant.payload {
                 Some(payload) => {
                     let converted = self.to_c(payload, "payload")?;
-                    let _ =
-                        writeln!(source, "            .{ident} => |payload| raw.data.{} = {converted},", variant.name);
+                    let _ = writeln!(source, "            .{ident} => |payload| raw.data.{ident} = {converted},");
                 }
                 None => {
                     let _ = writeln!(source, "            .{ident} => {{}},");
@@ -1228,7 +1249,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 let ident = names::ident(&variant.name);
                 match &variant.payload {
                     Some(payload) => {
-                        let value = self.decoded_value(payload, &format!("raw.data.{}", variant.name))?;
+                        let value = self.decoded_value(payload, &format!("raw.data.{ident}"))?;
                         let _ = writeln!(source, "            .{ident} => .{{ .{ident} = {value} }},");
                     }
                     None => {
