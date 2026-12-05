@@ -6,9 +6,9 @@ import Synchronization
 ///
 /// The library sends items from its own threads, which never wait for the
 /// consumer: at most a stream's capacity of items wait, and a full stream
-/// drops one and counts it in ``dropped``, or ends with ``MapLibreError`` of
-/// kind ``MapLibreError/Kind/streamOverflow`` once its consumer has the items
-/// that wait, as the function that returns it says.
+/// drops one and counts it in ``dropped``, and goes on or ends with
+/// ``MapLibreError`` of kind ``MapLibreError/Kind/streamOverflow`` once its
+/// consumer has the items that wait, as the function that returns it says.
 ///
 /// A stream ends when the library stops sending, as when another call takes
 /// its place. Its consumer ends it with ``finish()``, by cancelling the task
@@ -178,6 +178,7 @@ final class StreamQueue<Element: Sendable>: Sendable {
           state.dropped += 1
           return nil
         case .fail:
+          state.dropped += 1
           state.failure = MapLibreError(
             .streamOverflow,
             message: "the stream held \(capacity) items and its consumer fell behind"

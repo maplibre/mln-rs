@@ -54,45 +54,36 @@ extension MapLibreNativeTests {
       }
     }
 
-    @Test func aFullStreamDropsItsOldestItems() async throws {
-      let stream = EventStream<Int>(capacity: 2, overflow: .dropOldest)
+    @Test(arguments: [
+      (StreamOverflow.dropOldest, [4, 5], false, 3),
+      (StreamOverflow.dropNewest, [1, 2], false, 3),
+      (StreamOverflow.fail, [1, 2], true, 1),
+    ])
+    func aFullStreamDropsOrFailsAsItsOverflowSays(
+      overflow: StreamOverflow,
+      kept: [Int],
+      fails: Bool,
+      dropped: Int
+    ) async throws {
+      let stream = EventStream<Int>(capacity: 2, overflow: overflow)
       for item in 1...5 {
         stream.queue.send(item)
       }
       stream.queue.close()
-      var received: [Int] = []
-      for try await item in stream {
-        received.append(item)
-      }
-      #expect(received == [4, 5])
-      #expect(stream.dropped == 3)
-    }
-
-    @Test func aFullStreamDropsItsNewestItems() async throws {
-      let stream = EventStream<Int>(capacity: 2, overflow: .dropNewest)
-      for item in 1...5 {
-        stream.queue.send(item)
-      }
-      stream.queue.close()
-      var received: [Int] = []
-      for try await item in stream {
-        received.append(item)
-      }
-      #expect(received == [1, 2])
-      #expect(stream.dropped == 3)
-    }
-
-    @Test func aFullStreamThatCantDropItemsEndsWithAnError() async throws {
-      let stream = EventStream<Int>(capacity: 2, overflow: .fail)
-      for item in 1...4 {
-        stream.queue.send(item)
-      }
       var iterator = stream.makeAsyncIterator()
-      #expect(try await iterator.next() == 1)
-      #expect(try await iterator.next() == 2)
-      let error = await #expect(throws: MapLibreError.self) { _ = try await iterator.next() }
-      #expect(error?.kind == .streamOverflow)
+      var received: [Int] = []
+      var failure: MapLibreError?
+      do throws(MapLibreError) {
+        while let item = try await iterator.next() {
+          received.append(item)
+        }
+      } catch {
+        failure = error
+      }
+      #expect(received == kept)
+      #expect(failure?.kind == (fails ? .streamOverflow : nil))
       #expect(try await iterator.next() == nil)
+      #expect(stream.dropped == dropped)
     }
 
     @Test func aFailedRegistrationEndsTheStreamWithItsError() async throws {
