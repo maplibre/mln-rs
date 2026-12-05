@@ -858,12 +858,15 @@ fn encode_region_batch(value: RegionBatch, memory: &mut Memory) -> mln_region_ba
 
 /// Encodes a `mln_zoom_levels` for the caller.
 fn encode_zoom_levels(value: ZoomLevels) -> mln_zoom_levels {
-    let mut levels = [0; MLN_MAX_ZOOM_LEVELS as usize];
-    let mut level_count = 0;
-    for (slot, value) in levels.iter_mut().zip(value.levels) {
-        *slot = value;
-        level_count += 1;
-    }
+    let (levels, level_count) = {
+        let mut items = [0; MLN_MAX_ZOOM_LEVELS as usize];
+        let mut count = 0;
+        for (slot, value) in items.iter_mut().zip(value.levels) {
+            *slot = value;
+            count += 1;
+        }
+        (items, count)
+    };
     mln_zoom_levels {
         levels,
         level_count,

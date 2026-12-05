@@ -2291,16 +2291,18 @@ impl<'a> Generator<'a> {
         let len = self.c(&len);
         let empty = self.none(item, what)?;
         let encoded = self.encode_field(item, &quote!(value), what)?;
-        Ok(vec![
-            quote!(let mut #name = [#empty; #len as usize];),
-            quote!(let mut #count = 0;),
-            quote! {
-                for (slot, value) in #name.iter_mut().zip(#values) {
+        // A block, as the list it reads can have the array's name.
+        Ok(vec![quote! {
+            let (#name, #count) = {
+                let mut items = [#empty; #len as usize];
+                let mut count = 0;
+                for (slot, value) in items.iter_mut().zip(#values) {
                     *slot = #encoded;
-                    #count += 1;
+                    count += 1;
                 }
-            },
-        ])
+                (items, count)
+            };
+        }])
     }
 
     /// The C value of a record's field `value` of `ty`. A sized record,
