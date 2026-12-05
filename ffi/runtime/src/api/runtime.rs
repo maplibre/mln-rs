@@ -4,11 +4,161 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use mln_runtime::{EventMask, EventType};
 use mln_style::error::{Error, ErrorKind};
 
 use crate::api::registry::Registry;
 use crate::vocab::Completion;
 use crate::{ffi, network, process_exit};
+
+/// The kind of an event.
+///
+/// Only maps in [`MapMode::Continuous`](crate::api::map::MapMode::Continuous)
+/// raise [`MapLoadingFinished`](Self::MapLoadingFinished),
+/// [`MapIdle`](Self::MapIdle), and the render frame and render map events.
+/// Offline region events come only for the regions and types that the
+/// runtime observes.
+#[ffi::enumeration]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum RuntimeEventType {
+    MapCameraWillChange = 1,
+    MapCameraIsChanging = 2,
+    MapCameraDidChange = 3,
+    MapStyleLoaded = 4,
+    /// The map started to load a style.
+    MapLoadingStarted = 5,
+    /// The map loaded its style and everything that the current view needs,
+    /// and rendered the result.
+    MapLoadingFinished = 6,
+    /// The map failed to load a style.
+    MapLoadingFailed = 7,
+    /// The map rendered a complete frame and has nothing left to load,
+    /// animate, or redraw.
+    MapIdle = 8,
+    /// Rendering a frame failed on the GPU, as when the device runs out of
+    /// memory or the driver rejects a shader. The frame shows what did
+    /// render. A map in [`MapMode::Continuous`](crate::api::map::MapMode::Continuous)
+    /// raises it once for a run of failed frames, and renders again shortly
+    /// in case the failure passes.
+    MapRenderError = 9,
+    MapRenderFrameStarted = 10,
+    MapRenderFrameFinished = 11,
+    MapRenderMapStarted = 12,
+    MapRenderMapFinished = 13,
+    /// The style uses an image that it doesn't have.
+    MapStyleImageMissing = 14,
+    /// A tile moved to another step of loading.
+    MapTileAction = 15,
+    /// A source in the style changed, such as when its TileJSON loads.
+    MapSourceChanged = 16,
+    OfflineRegionStatusChanged = 17,
+    /// A resource that the region needs failed to download.
+    OfflineRegionResponseError = 18,
+    MapGlyphsRequested = 19,
+    MapGlyphsLoaded = 20,
+    MapGlyphsError = 21,
+    MapSpriteRequested = 22,
+    MapSpriteLoaded = 23,
+    MapSpriteError = 24,
+}
+
+/// A set of event types.
+#[ffi::flags(of = RuntimeEventType, offset = 0, c_bit_prefix = "runtime_event", constants(
+    /// Every event that a map raises.
+    ALL_MAP_EVENTS = [
+        MapCameraWillChange, MapCameraIsChanging, MapCameraDidChange, MapStyleLoaded, MapLoadingStarted,
+        MapLoadingFinished, MapLoadingFailed, MapIdle, MapRenderError, MapRenderFrameStarted,
+        MapRenderFrameFinished, MapRenderMapStarted, MapRenderMapFinished, MapStyleImageMissing, MapTileAction,
+        MapSourceChanged, MapGlyphsRequested, MapGlyphsLoaded, MapGlyphsError, MapSpriteRequested,
+        MapSpriteLoaded, MapSpriteError,
+    ],
+    /// Every event that a runtime raises itself.
+    ALL_RUNTIME_EVENTS = [OfflineRegionStatusChanged, OfflineRegionResponseError],
+    /// Every event.
+    ALL = [
+        MapCameraWillChange, MapCameraIsChanging, MapCameraDidChange, MapStyleLoaded, MapLoadingStarted,
+        MapLoadingFinished, MapLoadingFailed, MapIdle, MapRenderError, MapRenderFrameStarted,
+        MapRenderFrameFinished, MapRenderMapStarted, MapRenderMapFinished, MapStyleImageMissing, MapTileAction,
+        MapSourceChanged, OfflineRegionStatusChanged, OfflineRegionResponseError, MapGlyphsRequested,
+        MapGlyphsLoaded, MapGlyphsError, MapSpriteRequested, MapSpriteLoaded, MapSpriteError,
+    ],
+))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct RuntimeEvents(u32);
+
+/// Maps each event type to the runtime's and back.
+macro_rules! event_types {
+    ($($event_type:ident),* $(,)?) => {
+        impl From<RuntimeEventType> for EventType {
+            fn from(event_type: RuntimeEventType) -> Self {
+                match event_type {
+                    $(RuntimeEventType::$event_type => Self::$event_type,)*
+                }
+            }
+        }
+
+        impl From<EventType> for RuntimeEventType {
+            fn from(event_type: EventType) -> Self {
+                match event_type {
+                    $(EventType::$event_type => Self::$event_type,)*
+                }
+            }
+        }
+
+        impl From<EventMask> for RuntimeEvents {
+            fn from(mask: EventMask) -> Self {
+                [$(EventType::$event_type),*]
+                    .into_iter()
+                    .filter(|event_type| mask.contains(*event_type))
+                    .map(RuntimeEventType::from)
+                    .collect()
+            }
+        }
+    };
+}
+
+event_types!(
+    MapCameraWillChange,
+    MapCameraIsChanging,
+    MapCameraDidChange,
+    MapStyleLoaded,
+    MapLoadingStarted,
+    MapLoadingFinished,
+    MapLoadingFailed,
+    MapIdle,
+    MapRenderError,
+    MapRenderFrameStarted,
+    MapRenderFrameFinished,
+    MapRenderMapStarted,
+    MapRenderMapFinished,
+    MapStyleImageMissing,
+    MapTileAction,
+    MapSourceChanged,
+    OfflineRegionStatusChanged,
+    OfflineRegionResponseError,
+    MapGlyphsRequested,
+    MapGlyphsLoaded,
+    MapGlyphsError,
+    MapSpriteRequested,
+    MapSpriteLoaded,
+    MapSpriteError,
+);
+
+impl From<RuntimeEvents> for EventMask {
+    fn from(events: RuntimeEvents) -> Self {
+        events.iter().map(EventType::from).fold(EventMask::NONE, EventMask::with)
+    }
+}
+
+/// Whether a frame drew the map complete, or lacked resources that are still
+/// loading.
+#[ffi::remote(mln_engine::RenderMode)]
+#[repr(u32)]
+pub enum RenderMode {
+    Partial = 0,
+    Full = 1,
+}
 
 /// A maintenance action on a runtime's cache database.
 ///
@@ -219,6 +369,21 @@ mod tests {
         // Commands run in order, so neither completion needs waiting for.
         drop(set.unwrap());
         drop(runtime.inner().clear_event_handler().unwrap());
+    }
+
+    #[test]
+    fn event_sets_hold_the_runtimes_event_types() {
+        let cases = [
+            (RuntimeEvents::ALL, EventMask::ALL),
+            (RuntimeEvents::ALL_MAP_EVENTS, EventMask::ALL_MAP_EVENTS),
+            (RuntimeEvents::ALL_RUNTIME_EVENTS, EventMask::ALL_RUNTIME_EVENTS),
+            (RuntimeEvents::default(), EventMask::NONE),
+            (RuntimeEvents::of(RuntimeEventType::MapSpriteError), EventMask::NONE.with(EventType::MapSpriteError)),
+        ];
+        for (events, mask) in cases {
+            assert_eq!(EventMask::from(events), mask, "{events:?}");
+            assert_eq!(RuntimeEvents::from(mask), events, "{mask:?}");
+        }
     }
 
     #[test]

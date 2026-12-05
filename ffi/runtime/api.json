@@ -398,6 +398,1083 @@
       ]
     },
     {
+      "id": "logical_extent",
+      "module": "map",
+      "rust": "map::LogicalExtent",
+      "c": {
+        "name": "mln_logical_extent",
+        "receiver": "extent"
+      },
+      "doc": {
+        "summary": "A size in logical pixels, and the physical pixels in each logical pixel."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "scale_factor",
+          "type": {
+            "prim": "f64"
+          }
+        }
+      ]
+    },
+    {
+      "id": "screen_point",
+      "module": "map",
+      "rust": "map::ScreenPoint",
+      "c": {
+        "name": "mln_screen_point",
+        "receiver": "point"
+      },
+      "doc": {
+        "summary": "A point on the screen, in logical pixels from the map's top-left corner."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "x",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "y",
+          "type": {
+            "prim": "f64"
+          }
+        }
+      ]
+    },
+    {
+      "id": "screen_box",
+      "module": "map",
+      "rust": "map::ScreenBox",
+      "c": {
+        "name": "mln_screen_box",
+        "receiver": "box"
+      },
+      "doc": {
+        "summary": "A rectangle of the screen, from its `min` corner to its `max` corner."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "min",
+          "type": {
+            "ref": "screen_point"
+          }
+        },
+        {
+          "name": "max",
+          "type": {
+            "ref": "screen_point"
+          }
+        }
+      ]
+    },
+    {
+      "id": "edge_insets",
+      "module": "map",
+      "rust": "map::EdgeInsets",
+      "c": {
+        "name": "mln_edge_insets",
+        "receiver": "insets"
+      },
+      "doc": {
+        "summary": "Distances in logical pixels from each edge of the map."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "top",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "left",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "bottom",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "right",
+          "type": {
+            "prim": "f64"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lat_lng_bounds",
+      "module": "map",
+      "rust": "map::LatLngBounds",
+      "c": {
+        "name": "mln_lat_lng_bounds",
+        "receiver": "bounds"
+      },
+      "doc": {
+        "summary": "A rectangle of coordinates, from its southwest to its northeast corner."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "southwest",
+          "type": {
+            "ref": "lat_lng"
+          }
+        },
+        {
+          "name": "northeast",
+          "type": {
+            "ref": "lat_lng"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vec3",
+      "module": "map",
+      "rust": "map::Vec3",
+      "c": {
+        "name": "mln_vec3",
+        "receiver": "vec3"
+      },
+      "doc": {
+        "summary": "A vector in three dimensions."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "x",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "y",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "z",
+          "type": {
+            "prim": "f64"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vec4",
+      "module": "map",
+      "rust": "map::Vec4",
+      "c": {
+        "name": "mln_vec4",
+        "receiver": "vec4"
+      },
+      "doc": {
+        "summary": "A vector in four dimensions, such as a point in homogeneous coordinates."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "x",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "y",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "z",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "w",
+          "type": {
+            "prim": "f64"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mat4",
+      "module": "map",
+      "rust": "map::Mat4",
+      "c": {
+        "name": "mln_mat4",
+        "receiver": "mat4"
+      },
+      "doc": {
+        "summary": "A 4×4 matrix, by its columns: it takes a vector to `x` times the vector's x, plus `y` times its y, `z` times its z, and `w` times its w. In memory it is 16 doubles in column-major order, as OpenGL, Metal, Vulkan, and WebGPU shaders take a matrix."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "x",
+          "type": {
+            "ref": "vec4"
+          }
+        },
+        {
+          "name": "y",
+          "type": {
+            "ref": "vec4"
+          }
+        },
+        {
+          "name": "z",
+          "type": {
+            "ref": "vec4"
+          }
+        },
+        {
+          "name": "w",
+          "type": {
+            "ref": "vec4"
+          }
+        }
+      ]
+    },
+    {
+      "id": "quaternion",
+      "module": "map",
+      "rust": "map::Quaternion",
+      "c": {
+        "name": "mln_quaternion",
+        "receiver": "quaternion"
+      },
+      "doc": {
+        "summary": "A rotation, as a quaternion."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "x",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "y",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "z",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "w",
+          "type": {
+            "prim": "f64"
+          }
+        }
+      ]
+    },
+    {
+      "id": "unit_bezier",
+      "module": "map",
+      "rust": "map::UnitBezier",
+      "c": {
+        "name": "mln_unit_bezier",
+        "receiver": "bezier"
+      },
+      "doc": {
+        "summary": "A timing curve from (0, 0) to (1, 1), with the control points (`x1`, `y1`) and (`x2`, `y2`).",
+        "body": "`x1` and `x2` are between 0 and 1."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "x1",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "y1",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "x2",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "y2",
+          "type": {
+            "prim": "f64"
+          }
+        }
+      ]
+    },
+    {
+      "id": "camera",
+      "module": "map",
+      "rust": "map::Camera",
+      "c": {
+        "name": "mln_camera",
+        "receiver": "camera"
+      },
+      "doc": {
+        "summary": "A map's whole camera."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "center",
+          "type": {
+            "ref": "lat_lng"
+          }
+        },
+        {
+          "name": "center_altitude",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "The altitude of the center, in meters above sea level."
+          }
+        },
+        {
+          "name": "padding",
+          "type": {
+            "ref": "edge_insets"
+          },
+          "doc": {
+            "summary": "Insets from the map's edges. The camera centers within the rest."
+          }
+        },
+        {
+          "name": "zoom",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "bearing",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "The rotation from north, in degrees."
+          }
+        },
+        {
+          "name": "pitch",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "The tilt toward the horizon, in degrees. 0 looks straight down."
+          }
+        },
+        {
+          "name": "roll",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "The roll, in degrees."
+          }
+        },
+        {
+          "name": "field_of_view",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "The vertical field of view, in degrees."
+          }
+        }
+      ]
+    },
+    {
+      "id": "camera_options",
+      "module": "map",
+      "rust": "map::CameraOptions",
+      "c": {
+        "name": "mln_camera_options",
+        "receiver": "options",
+        "field": "mln_camera_option_field",
+        "fields": "mln_camera_option_fields"
+      },
+      "doc": {
+        "summary": "A camera, with only the parts that it sets."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "center",
+          "type": {
+            "optional": {
+              "ref": "lat_lng"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_CAMERA_OPTION_CENTER"
+          }
+        },
+        {
+          "name": "center_altitude",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 4,
+          "c": {
+            "bit": "MLN_CAMERA_OPTION_CENTER_ALTITUDE"
+          },
+          "doc": {
+            "summary": "The altitude of the center, in meters above sea level."
+          }
+        },
+        {
+          "name": "padding",
+          "type": {
+            "optional": {
+              "ref": "edge_insets"
+            }
+          },
+          "bit": 5,
+          "c": {
+            "bit": "MLN_CAMERA_OPTION_PADDING"
+          },
+          "doc": {
+            "summary": "Insets from the map's edges. The camera centers within the rest."
+          }
+        },
+        {
+          "name": "anchor",
+          "type": {
+            "optional": {
+              "ref": "screen_point"
+            }
+          },
+          "bit": 6,
+          "c": {
+            "bit": "MLN_CAMERA_OPTION_ANCHOR"
+          },
+          "doc": {
+            "summary": "The screen point that a change to the zoom, bearing, or pitch keeps in place. A [[camera_options.center|center]] overrides it."
+          }
+        },
+        {
+          "name": "zoom",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_CAMERA_OPTION_ZOOM"
+          }
+        },
+        {
+          "name": "bearing",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 2,
+          "c": {
+            "bit": "MLN_CAMERA_OPTION_BEARING"
+          },
+          "doc": {
+            "summary": "The rotation from north, in degrees."
+          }
+        },
+        {
+          "name": "pitch",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 3,
+          "c": {
+            "bit": "MLN_CAMERA_OPTION_PITCH"
+          },
+          "doc": {
+            "summary": "The tilt toward the horizon, in degrees. 0 looks straight down."
+          }
+        },
+        {
+          "name": "roll",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 7,
+          "c": {
+            "bit": "MLN_CAMERA_OPTION_ROLL"
+          },
+          "doc": {
+            "summary": "The roll, in degrees."
+          }
+        },
+        {
+          "name": "field_of_view",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 8,
+          "c": {
+            "bit": "MLN_CAMERA_OPTION_FIELD_OF_VIEW"
+          },
+          "doc": {
+            "summary": "The vertical field of view, in degrees."
+          }
+        }
+      ]
+    },
+    {
+      "id": "north_orientation",
+      "module": "map",
+      "rust": "map::NorthOrientation",
+      "c": {
+        "name": "mln_north_orientation"
+      },
+      "doc": {
+        "summary": "Which edge of the screen north points to."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "up",
+          "value": 0,
+          "c": "MLN_NORTH_ORIENTATION_UP"
+        },
+        {
+          "name": "right",
+          "value": 1,
+          "c": "MLN_NORTH_ORIENTATION_RIGHT"
+        },
+        {
+          "name": "down",
+          "value": 2,
+          "c": "MLN_NORTH_ORIENTATION_DOWN"
+        },
+        {
+          "name": "left",
+          "value": 3,
+          "c": "MLN_NORTH_ORIENTATION_LEFT"
+        }
+      ]
+    },
+    {
+      "id": "constrain_mode",
+      "module": "map",
+      "rust": "map::ConstrainMode",
+      "remote": "mln_engine::camera::ConstrainMode",
+      "c": {
+        "name": "mln_constrain_mode"
+      },
+      "doc": {
+        "summary": "How the map keeps the camera within the world or within its bounds."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "none",
+          "value": 0,
+          "c": "MLN_CONSTRAIN_MODE_NONE"
+        },
+        {
+          "name": "height_only",
+          "value": 1,
+          "c": "MLN_CONSTRAIN_MODE_HEIGHT_ONLY",
+          "doc": {
+            "summary": "Keeps the world filling the view from top to bottom."
+          }
+        },
+        {
+          "name": "width_and_height",
+          "value": 2,
+          "c": "MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT",
+          "doc": {
+            "summary": "Keeps the world filling the view in both directions."
+          }
+        },
+        {
+          "name": "screen",
+          "value": 3,
+          "c": "MLN_CONSTRAIN_MODE_SCREEN",
+          "doc": {
+            "summary": "Keeps the whole view inside the map's bounds."
+          }
+        }
+      ]
+    },
+    {
+      "id": "map_viewport",
+      "module": "map",
+      "rust": "map::MapViewport",
+      "c": {
+        "name": "mln_map_viewport",
+        "receiver": "viewport"
+      },
+      "doc": {
+        "summary": "A map's whole viewport: how it orients and constrains its view."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "north_orientation",
+          "type": {
+            "ref": "north_orientation"
+          }
+        },
+        {
+          "name": "constrain_mode",
+          "type": {
+            "ref": "constrain_mode"
+          }
+        },
+        {
+          "name": "frustum_offset",
+          "type": {
+            "ref": "edge_insets"
+          }
+        },
+        {
+          "name": "center_clamped_to_ground",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "Whether the camera's center stands on the terrain, in place of the center altitude it's given, the style's included."
+          }
+        },
+        {
+          "name": "globe_free_bearing",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "Whether drags and zooms on a globe turn the bearing to keep the planet's orientation, which lets a drag carry the camera over a pole."
+          }
+        }
+      ]
+    },
+    {
+      "id": "projection_mode",
+      "module": "map",
+      "rust": "map::ProjectionMode",
+      "c": {
+        "name": "mln_projection_mode",
+        "receiver": "mode"
+      },
+      "doc": {
+        "summary": "A map's whole projection mode: whether it skews the map or draws it without perspective."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "axonometric",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "Whether the map draws without perspective."
+          }
+        },
+        {
+          "name": "x_skew",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "y_skew",
+          "type": {
+            "prim": "f64"
+          }
+        }
+      ]
+    },
+    {
+      "id": "projection_type",
+      "module": "map",
+      "rust": "map::ProjectionType",
+      "remote": "mln_style::types::ProjectionType",
+      "c": {
+        "name": "mln_projection_type"
+      },
+      "doc": {
+        "summary": "A projection that a style's [projection](https://maplibre.org/maplibre-style-spec/projection/) names."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "mercator",
+          "value": 0,
+          "c": "MLN_PROJECTION_TYPE_MERCATOR"
+        },
+        {
+          "name": "vertical_perspective",
+          "value": 1,
+          "c": "MLN_PROJECTION_TYPE_VERTICAL_PERSPECTIVE",
+          "doc": {
+            "summary": "Draws the map as a globe."
+          }
+        },
+        {
+          "name": "globe",
+          "value": 2,
+          "c": "MLN_PROJECTION_TYPE_GLOBE",
+          "doc": {
+            "summary": "Draws the map as a globe at low zooms, and hands over to Mercator between zoom 11 and 12."
+          }
+        }
+      ]
+    },
+    {
+      "id": "projection_definition",
+      "module": "map",
+      "rust": "map::ProjectionDefinition",
+      "c": {
+        "name": "mln_projection_definition",
+        "receiver": "definition"
+      },
+      "doc": {
+        "summary": "A style's projection at one zoom: `from` turning into `to`."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "from",
+          "type": {
+            "ref": "projection_type"
+          }
+        },
+        {
+          "name": "to",
+          "type": {
+            "ref": "projection_type"
+          }
+        },
+        {
+          "name": "transition",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "How far `from` has turned into `to`, from 0 to 1. Ignored when `from` equals `to`. A value outside that range holds at the nearer end."
+          }
+        }
+      ]
+    },
+    {
+      "id": "map_view",
+      "module": "map",
+      "rust": "map::MapView",
+      "c": {
+        "name": "mln_map_view",
+        "receiver": "view"
+      },
+      "doc": {
+        "summary": "One view of a map: its camera, size, and projection."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "camera",
+          "type": {
+            "ref": "camera"
+          }
+        },
+        {
+          "name": "extent",
+          "type": {
+            "ref": "logical_extent"
+          }
+        },
+        {
+          "name": "projection_mode",
+          "type": {
+            "ref": "projection_mode"
+          }
+        },
+        {
+          "name": "viewport",
+          "type": {
+            "ref": "map_viewport"
+          }
+        },
+        {
+          "name": "projection",
+          "type": {
+            "ref": "projection_definition"
+          },
+          "doc": {
+            "summary": "The style's projection at the camera's zoom."
+          }
+        }
+      ]
+    },
+    {
+      "id": "clip_depth_range",
+      "module": "map",
+      "rust": "map::ClipDepthRange",
+      "remote": "mln_runtime::ClipDepthRange",
+      "c": {
+        "name": "mln_clip_depth_range"
+      },
+      "doc": {
+        "summary": "How a graphics API's clip space holds depth."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "zero_to_one",
+          "value": 1,
+          "c": "MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE",
+          "doc": {
+            "summary": "Clip z runs from 0 to w, as in Metal, Vulkan, WebGPU, Direct3D, and OpenGL with `glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE)`."
+          }
+        },
+        {
+          "name": "negative_one_to_one",
+          "value": 2,
+          "c": "MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE",
+          "doc": {
+            "summary": "Clip z runs from -w to w, as in OpenGL by default."
+          }
+        }
+      ]
+    },
+    {
+      "id": "frame_projection",
+      "module": "map",
+      "rust": "map::FrameProjection",
+      "c": {
+        "name": "mln_frame_projection",
+        "receiver": "projection"
+      },
+      "doc": {
+        "summary": "Where a frame drew the map, and the depth that it wrote there.",
+        "body": "World coordinates are Web Mercator's. x runs from 0 at 180° west to 1 at\n180° east, and on past both into the copies of the world beside the\nfirst. y runs from 0 at the north edge of the Mercator world, about 85.05°\nnorth, to 1 at its south edge. z is the altitude in meters above sea level,\nat the scale of the heights of the map's 3D layers, and the map draws its\nground at 0.\n\nWhen the frame drew the map in a registered projection, such as\n`identity`, x and y are that projection's instead, and the world has no\ncopies: (0, 0) is the top-left corner of the projection's tile 0/0/0, and\n(1, 1) its bottom-right corner. For `identity`, the tile spans -90° to 90°\nof longitude and of latitude.\n\n`matrix` takes a world point to the clip coordinates where the frame drew\nit, with the camera's padding, roll, field of view, and center altitude,\nand the map's viewport and projection mode. Clip y points up, as the map\ndraws with OpenGL, Metal, and WebGPU. The map negates clip y with Vulkan,\nso negate it there too. At high zooms, single precision can't tell nearby\nworld points apart: subtract an origin near your geometry from its\ncoordinates in double precision, and fold the origin into the matrix,\nbefore you convert to float.\n\nClip z follows `clip_depth_range`, the convention of the device's graphics\nAPI. With the API's default depth range of 0 to 1, a fragment that you\ndraw through `matrix` gets the depth that the map's 3D layers, such as fill\nextrusions, wrote at the same place: 0 at `near_distance` from the camera,\nup to `far_depth` at `far_distance`. Depth-tested against the frame's\ndepth, your fragments hide behind the map's 3D layers where those stand in\nfront of them.\n\nThe frame's depth starts at 1. The map's 3D layers write the depth of each\nof their fragments. A 2D layer below every 3D layer of the style that\ndraws opaque fragments, such as an opaque fill, writes one depth over all\nof them, wherever they are: the higher the layer, the lower its depth, and\nevery one between `far_depth` and 1. Backgrounds, translucent fragments,\nand the 2D layers above a 3D layer, such as labels, write no depth. So\nwhat you draw through `matrix`, even on the ground, lies in front of every\n2D layer.\n\nWhile `globe` is true, the frame drew the map onto a globe, and its 2D\nlayers wrote no depth. `matrix` then is the map's Mercator one, which\ndoesn't place points on the globe."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "matrix",
+          "type": {
+            "ref": "mat4"
+          }
+        },
+        {
+          "name": "clip_depth_range",
+          "type": {
+            "ref": "clip_depth_range"
+          }
+        },
+        {
+          "name": "near_distance",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "The distance from the camera to the plane where the depth that you get through `matrix` is 0, along the camera's view. Like `far_distance`, it is in pixels of the map at the camera's zoom, where the world is 512 × 2^zoom pixels wide."
+          }
+        },
+        {
+          "name": "far_distance",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "The distance to the plane where the depth is `far_depth`."
+          }
+        },
+        {
+          "name": "far_depth",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "The depth at `far_distance`, below 1."
+          }
+        },
+        {
+          "name": "globe",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "Whether the frame drew the map as a globe, alone or blending into Mercator."
+          }
+        }
+      ]
+    },
+    {
+      "id": "map_mode",
+      "module": "map",
+      "rust": "map::MapMode",
+      "remote": "mln_engine::map::MapMode",
+      "c": {
+        "name": "mln_map_mode"
+      },
+      "doc": {
+        "summary": "How a map renders."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "continuous",
+          "value": 0,
+          "c": "MLN_MAP_MODE_CONTINUOUS",
+          "doc": {
+            "summary": "Renders continually as the map changes."
+          }
+        },
+        {
+          "name": "static",
+          "value": 1,
+          "c": "MLN_MAP_MODE_STATIC",
+          "doc": {
+            "summary": "Renders still images of a view."
+          }
+        },
+        {
+          "name": "tile",
+          "value": 2,
+          "c": "MLN_MAP_MODE_TILE",
+          "doc": {
+            "summary": "Renders still images of single tiles."
+          }
+        }
+      ]
+    },
+    {
+      "id": "terrain_skirt_length",
+      "module": "map",
+      "rust": "map::TerrainSkirtLength",
+      "remote": "mln_engine::map::TerrainSkirtLength",
+      "c": {
+        "name": "mln_terrain_skirt_length"
+      },
+      "doc": {
+        "summary": "How far the terrain's skirts reach down from the edges of its tiles, which hide the gaps between tiles of different zooms."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "auto",
+          "value": 0,
+          "c": "MLN_TERRAIN_SKIRT_LENGTH_AUTO",
+          "doc": {
+            "summary": "A fifth of a tile's width at the map's zoom."
+          }
+        },
+        {
+          "name": "none",
+          "value": 1,
+          "c": "MLN_TERRAIN_SKIRT_LENGTH_NONE",
+          "doc": {
+            "summary": "No skirts."
+          }
+        }
+      ]
+    },
+    {
+      "id": "map_update",
+      "module": "map",
+      "rust": "map::MapUpdate",
+      "c": {
+        "name": "mln_map_update",
+        "receiver": "update"
+      },
+      "doc": {
+        "summary": "What a command of a map or its render session changed, which its completion resolves with."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "generation",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "The first generation of the map's snapshots that includes the change."
+          }
+        },
+        {
+          "name": "render_update_generation",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "The first generation of the map's render updates, as its frames report them, that includes the change."
+          }
+        }
+      ]
+    },
+    {
       "id": "registry",
       "module": "registry",
       "rust": "registry::Registry",
@@ -2402,6 +3479,313 @@
           "doc": {
             "summary": "More `AHARDWAREBUFFER_USAGE_*` bits that your reads of a hardware buffer need, such as `AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN`, or zero."
           }
+        }
+      ]
+    },
+    {
+      "id": "runtime_event_type",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventType",
+      "c": {
+        "name": "mln_runtime_event_type"
+      },
+      "doc": {
+        "summary": "The kind of an event.",
+        "body": "Only maps in [[map_mode.continuous|`MapMode::Continuous`]]\nraise [[runtime_event_type.map_loading_finished|`MapLoadingFinished`]],\n[[runtime_event_type.map_idle|`MapIdle`]], and the render frame and render map events.\nOffline region events come only for the regions and types that the\nruntime observes."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "map_camera_will_change",
+          "value": 1,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_WILL_CHANGE"
+        },
+        {
+          "name": "map_camera_is_changing",
+          "value": 2,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_IS_CHANGING"
+        },
+        {
+          "name": "map_camera_did_change",
+          "value": 3,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE"
+        },
+        {
+          "name": "map_style_loaded",
+          "value": 4,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED"
+        },
+        {
+          "name": "map_loading_started",
+          "value": 5,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_STARTED",
+          "doc": {
+            "summary": "The map started to load a style."
+          }
+        },
+        {
+          "name": "map_loading_finished",
+          "value": 6,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FINISHED",
+          "doc": {
+            "summary": "The map loaded its style and everything that the current view needs, and rendered the result."
+          }
+        },
+        {
+          "name": "map_loading_failed",
+          "value": 7,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED",
+          "doc": {
+            "summary": "The map failed to load a style."
+          }
+        },
+        {
+          "name": "map_idle",
+          "value": 8,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_IDLE",
+          "doc": {
+            "summary": "The map rendered a complete frame and has nothing left to load, animate, or redraw."
+          }
+        },
+        {
+          "name": "map_render_error",
+          "value": 9,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_ERROR",
+          "doc": {
+            "summary": "Rendering a frame failed on the GPU, as when the device runs out of memory or the driver rejects a shader. The frame shows what did render. A map in [[map_mode.continuous|`MapMode::Continuous`]] raises it once for a run of failed frames, and renders again shortly in case the failure passes."
+          }
+        },
+        {
+          "name": "map_render_frame_started",
+          "value": 10,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_STARTED"
+        },
+        {
+          "name": "map_render_frame_finished",
+          "value": 11,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_FINISHED"
+        },
+        {
+          "name": "map_render_map_started",
+          "value": 12,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_MAP_STARTED"
+        },
+        {
+          "name": "map_render_map_finished",
+          "value": 13,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_MAP_FINISHED"
+        },
+        {
+          "name": "map_style_image_missing",
+          "value": 14,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_IMAGE_MISSING",
+          "doc": {
+            "summary": "The style uses an image that it doesn't have."
+          }
+        },
+        {
+          "name": "map_tile_action",
+          "value": 15,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_TILE_ACTION",
+          "doc": {
+            "summary": "A tile moved to another step of loading."
+          }
+        },
+        {
+          "name": "map_source_changed",
+          "value": 16,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_SOURCE_CHANGED",
+          "doc": {
+            "summary": "A source in the style changed, such as when its TileJSON loads."
+          }
+        },
+        {
+          "name": "offline_region_status_changed",
+          "value": 17,
+          "c": "MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_STATUS_CHANGED"
+        },
+        {
+          "name": "offline_region_response_error",
+          "value": 18,
+          "c": "MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_RESPONSE_ERROR",
+          "doc": {
+            "summary": "A resource that the region needs failed to download."
+          }
+        },
+        {
+          "name": "map_glyphs_requested",
+          "value": 19,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_REQUESTED"
+        },
+        {
+          "name": "map_glyphs_loaded",
+          "value": 20,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_LOADED"
+        },
+        {
+          "name": "map_glyphs_error",
+          "value": 21,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_ERROR"
+        },
+        {
+          "name": "map_sprite_requested",
+          "value": 22,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_REQUESTED"
+        },
+        {
+          "name": "map_sprite_loaded",
+          "value": 23,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_LOADED"
+        },
+        {
+          "name": "map_sprite_error",
+          "value": 24,
+          "c": "MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_ERROR"
+        }
+      ]
+    },
+    {
+      "id": "runtime_events",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEvents",
+      "c": {
+        "name": "mln_runtime_event_flags",
+        "flag": "mln_runtime_event_flag",
+        "bits": {
+          "map_camera_will_change": "MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_WILL_CHANGE",
+          "map_camera_is_changing": "MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_IS_CHANGING",
+          "map_camera_did_change": "MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_DID_CHANGE",
+          "map_style_loaded": "MLN_RUNTIME_EVENT_FLAG_MAP_STYLE_LOADED",
+          "map_loading_started": "MLN_RUNTIME_EVENT_FLAG_MAP_LOADING_STARTED",
+          "map_loading_finished": "MLN_RUNTIME_EVENT_FLAG_MAP_LOADING_FINISHED",
+          "map_loading_failed": "MLN_RUNTIME_EVENT_FLAG_MAP_LOADING_FAILED",
+          "map_idle": "MLN_RUNTIME_EVENT_FLAG_MAP_IDLE",
+          "map_render_error": "MLN_RUNTIME_EVENT_FLAG_MAP_RENDER_ERROR",
+          "map_render_frame_started": "MLN_RUNTIME_EVENT_FLAG_MAP_RENDER_FRAME_STARTED",
+          "map_render_frame_finished": "MLN_RUNTIME_EVENT_FLAG_MAP_RENDER_FRAME_FINISHED",
+          "map_render_map_started": "MLN_RUNTIME_EVENT_FLAG_MAP_RENDER_MAP_STARTED",
+          "map_render_map_finished": "MLN_RUNTIME_EVENT_FLAG_MAP_RENDER_MAP_FINISHED",
+          "map_style_image_missing": "MLN_RUNTIME_EVENT_FLAG_MAP_STYLE_IMAGE_MISSING",
+          "map_tile_action": "MLN_RUNTIME_EVENT_FLAG_MAP_TILE_ACTION",
+          "map_source_changed": "MLN_RUNTIME_EVENT_FLAG_MAP_SOURCE_CHANGED",
+          "offline_region_status_changed": "MLN_RUNTIME_EVENT_FLAG_OFFLINE_REGION_STATUS_CHANGED",
+          "offline_region_response_error": "MLN_RUNTIME_EVENT_FLAG_OFFLINE_REGION_RESPONSE_ERROR",
+          "map_glyphs_requested": "MLN_RUNTIME_EVENT_FLAG_MAP_GLYPHS_REQUESTED",
+          "map_glyphs_loaded": "MLN_RUNTIME_EVENT_FLAG_MAP_GLYPHS_LOADED",
+          "map_glyphs_error": "MLN_RUNTIME_EVENT_FLAG_MAP_GLYPHS_ERROR",
+          "map_sprite_requested": "MLN_RUNTIME_EVENT_FLAG_MAP_SPRITE_REQUESTED",
+          "map_sprite_loaded": "MLN_RUNTIME_EVENT_FLAG_MAP_SPRITE_LOADED",
+          "map_sprite_error": "MLN_RUNTIME_EVENT_FLAG_MAP_SPRITE_ERROR"
+        }
+      },
+      "doc": {
+        "summary": "A set of event types."
+      },
+      "kind": "flags",
+      "of": "runtime_event_type",
+      "repr": "u32",
+      "constants": [
+        {
+          "name": "all_map_events",
+          "values": [
+            "map_camera_will_change",
+            "map_camera_is_changing",
+            "map_camera_did_change",
+            "map_style_loaded",
+            "map_loading_started",
+            "map_loading_finished",
+            "map_loading_failed",
+            "map_idle",
+            "map_render_error",
+            "map_render_frame_started",
+            "map_render_frame_finished",
+            "map_render_map_started",
+            "map_render_map_finished",
+            "map_style_image_missing",
+            "map_tile_action",
+            "map_source_changed",
+            "map_glyphs_requested",
+            "map_glyphs_loaded",
+            "map_glyphs_error",
+            "map_sprite_requested",
+            "map_sprite_loaded",
+            "map_sprite_error"
+          ],
+          "c": "MLN_RUNTIME_EVENT_FLAG_ALL_MAP_EVENTS",
+          "doc": {
+            "summary": "Every event that a map raises."
+          }
+        },
+        {
+          "name": "all_runtime_events",
+          "values": [
+            "offline_region_status_changed",
+            "offline_region_response_error"
+          ],
+          "c": "MLN_RUNTIME_EVENT_FLAG_ALL_RUNTIME_EVENTS",
+          "doc": {
+            "summary": "Every event that a runtime raises itself."
+          }
+        },
+        {
+          "name": "all",
+          "values": [
+            "map_camera_will_change",
+            "map_camera_is_changing",
+            "map_camera_did_change",
+            "map_style_loaded",
+            "map_loading_started",
+            "map_loading_finished",
+            "map_loading_failed",
+            "map_idle",
+            "map_render_error",
+            "map_render_frame_started",
+            "map_render_frame_finished",
+            "map_render_map_started",
+            "map_render_map_finished",
+            "map_style_image_missing",
+            "map_tile_action",
+            "map_source_changed",
+            "offline_region_status_changed",
+            "offline_region_response_error",
+            "map_glyphs_requested",
+            "map_glyphs_loaded",
+            "map_glyphs_error",
+            "map_sprite_requested",
+            "map_sprite_loaded",
+            "map_sprite_error"
+          ],
+          "c": "MLN_RUNTIME_EVENT_FLAG_ALL",
+          "doc": {
+            "summary": "Every event."
+          }
+        }
+      ]
+    },
+    {
+      "id": "render_mode",
+      "module": "runtime",
+      "rust": "runtime::RenderMode",
+      "remote": "mln_engine::RenderMode",
+      "c": {
+        "name": "mln_render_mode"
+      },
+      "doc": {
+        "summary": "Whether a frame drew the map complete, or lacked resources that are still loading."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "partial",
+          "value": 0,
+          "c": "MLN_RENDER_MODE_PARTIAL"
+        },
+        {
+          "name": "full",
+          "value": 1,
+          "c": "MLN_RENDER_MODE_FULL"
         }
       ]
     },

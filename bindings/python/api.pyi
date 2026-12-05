@@ -273,11 +273,35 @@ def set_async_severity_mask(mask: LogSeverities) -> None:
 
 """Maps, the types that describe their camera and view, and offline regions."""
 
+import enum
 from dataclasses import dataclass
 
 __all__ = [
+    "Camera",
+    "ClipDepthRange",
+    "ConstrainMode",
+    "EdgeInsets",
+    "FrameProjection",
     "LatLng",
+    "LatLngBounds",
+    "LogicalExtent",
     "LogicalSize",
+    "MapMode",
+    "MapUpdate",
+    "MapView",
+    "MapViewport",
+    "Mat4",
+    "NorthOrientation",
+    "ProjectionDefinition",
+    "ProjectionMode",
+    "ProjectionType",
+    "Quaternion",
+    "ScreenBox",
+    "ScreenPoint",
+    "TerrainSkirtLength",
+    "UnitBezier",
+    "Vec3",
+    "Vec4",
 ]
 
 @dataclass(frozen=True, slots=True)
@@ -293,6 +317,299 @@ class LatLng:
 
     latitude: float
     longitude: float
+
+@dataclass(frozen=True, slots=True)
+class LogicalExtent:
+    """A size in logical pixels, and the physical pixels in each logical pixel."""
+
+    width: int
+    height: int
+    scale_factor: float
+
+@dataclass(frozen=True, slots=True)
+class ScreenPoint:
+    """A point on the screen, in logical pixels from the map's top-left corner."""
+
+    x: float
+    y: float
+
+@dataclass(frozen=True, slots=True)
+class ScreenBox:
+    """A rectangle of the screen, from its ``min`` corner to its ``max`` corner."""
+
+    min: ScreenPoint
+    max: ScreenPoint
+
+@dataclass(frozen=True, slots=True)
+class EdgeInsets:
+    """Distances in logical pixels from each edge of the map."""
+
+    top: float
+    left: float
+    bottom: float
+    right: float
+
+@dataclass(frozen=True, slots=True)
+class LatLngBounds:
+    """A rectangle of coordinates, from its southwest to its northeast corner."""
+
+    southwest: LatLng
+    northeast: LatLng
+
+@dataclass(frozen=True, slots=True)
+class Vec3:
+    """A vector in three dimensions."""
+
+    x: float
+    y: float
+    z: float
+
+@dataclass(frozen=True, slots=True)
+class Vec4:
+    """A vector in four dimensions, such as a point in homogeneous coordinates."""
+
+    x: float
+    y: float
+    z: float
+    w: float
+
+@dataclass(frozen=True, slots=True)
+class Mat4:
+    """A 4×4 matrix, by its columns: it takes a vector to ``x`` times the vector's
+    x, plus ``y`` times its y, ``z`` times its z, and ``w`` times its w. In memory
+    it is 16 doubles in column-major order, as OpenGL, Metal, Vulkan, and WebGPU
+    shaders take a matrix.
+    """
+
+    x: Vec4
+    y: Vec4
+    z: Vec4
+    w: Vec4
+
+@dataclass(frozen=True, slots=True)
+class Quaternion:
+    """A rotation, as a quaternion."""
+
+    x: float
+    y: float
+    z: float
+    w: float
+
+@dataclass(frozen=True, slots=True)
+class UnitBezier:
+    """A timing curve from (0, 0) to (1, 1), with the control points (``x1``, ``y1``)
+    and (``x2``, ``y2``).
+
+    ``x1`` and ``x2`` are between 0 and 1.
+    """
+
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+
+@dataclass(frozen=True, slots=True)
+class Camera:
+    """A map's whole camera."""
+
+    center: LatLng
+    center_altitude: float
+    """The altitude of the center, in meters above sea level."""
+    padding: EdgeInsets
+    """Insets from the map's edges. The camera centers within the rest."""
+    zoom: float
+    bearing: float
+    """The rotation from north, in degrees."""
+    pitch: float
+    """The tilt toward the horizon, in degrees. 0 looks straight down."""
+    roll: float
+    """The roll, in degrees."""
+    field_of_view: float
+    """The vertical field of view, in degrees."""
+
+class NorthOrientation(enum.IntEnum):
+    """Which edge of the screen north points to."""
+
+    UP = 0
+    RIGHT = 1
+    DOWN = 2
+    LEFT = 3
+
+class ConstrainMode(enum.IntEnum):
+    """How the map keeps the camera within the world or within its bounds."""
+
+    NONE = 0
+    HEIGHT_ONLY = 1
+    """Keeps the world filling the view from top to bottom."""
+    WIDTH_AND_HEIGHT = 2
+    """Keeps the world filling the view in both directions."""
+    SCREEN = 3
+    """Keeps the whole view inside the map's bounds."""
+
+@dataclass(frozen=True, slots=True)
+class MapViewport:
+    """A map's whole viewport: how it orients and constrains its view."""
+
+    north_orientation: NorthOrientation
+    constrain_mode: ConstrainMode
+    frustum_offset: EdgeInsets
+    center_clamped_to_ground: bool
+    """Whether the camera's center stands on the terrain, in place of the center
+    altitude it's given, the style's included.
+    """
+    globe_free_bearing: bool
+    """Whether drags and zooms on a globe turn the bearing to keep the planet's
+    orientation, which lets a drag carry the camera over a pole.
+    """
+
+@dataclass(frozen=True, slots=True)
+class ProjectionMode:
+    """A map's whole projection mode: whether it skews the map or draws it without
+    perspective.
+    """
+
+    axonometric: bool
+    """Whether the map draws without perspective."""
+    x_skew: float
+    y_skew: float
+
+class ProjectionType(enum.IntEnum):
+    """A projection that a style's
+    `projection <https://maplibre.org/maplibre-style-spec/projection/>`_ names.
+    """
+
+    MERCATOR = 0
+    VERTICAL_PERSPECTIVE = 1
+    """Draws the map as a globe."""
+    GLOBE = 2
+    """Draws the map as a globe at low zooms, and hands over to Mercator between zoom
+    11 and 12.
+    """
+
+@dataclass(frozen=True, slots=True)
+class ProjectionDefinition:
+    """A style's projection at one zoom: ``from`` turning into ``to``."""
+
+    from_: ProjectionType
+    to: ProjectionType
+    transition: float
+    """How far ``from`` has turned into ``to``, from 0 to 1. Ignored when ``from``
+    equals ``to``. A value outside that range holds at the nearer end.
+    """
+
+@dataclass(frozen=True, slots=True)
+class MapView:
+    """One view of a map: its camera, size, and projection."""
+
+    camera: Camera
+    extent: LogicalExtent
+    projection_mode: ProjectionMode
+    viewport: MapViewport
+    projection: ProjectionDefinition
+    """The style's projection at the camera's zoom."""
+
+class ClipDepthRange(enum.IntEnum):
+    """How a graphics API's clip space holds depth."""
+
+    ZERO_TO_ONE = 1
+    """Clip z runs from 0 to w, as in Metal, Vulkan, WebGPU, Direct3D, and OpenGL
+    with ``glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE)``.
+    """
+    NEGATIVE_ONE_TO_ONE = 2
+    """Clip z runs from -w to w, as in OpenGL by default."""
+
+@dataclass(frozen=True, slots=True)
+class FrameProjection:
+    """Where a frame drew the map, and the depth that it wrote there.
+
+    World coordinates are Web Mercator's. x runs from 0 at 180° west to 1 at
+    180° east, and on past both into the copies of the world beside the first. y
+    runs from 0 at the north edge of the Mercator world, about 85.05° north, to 1
+    at its south edge. z is the altitude in meters above sea level, at the scale
+    of the heights of the map's 3D layers, and the map draws its ground at 0.
+
+    When the frame drew the map in a registered projection, such as ``identity``,
+    x and y are that projection's instead, and the world has no copies: (0, 0) is
+    the top-left corner of the projection's tile 0/0/0, and (1, 1) its
+    bottom-right corner. For ``identity``, the tile spans -90° to 90° of
+    longitude and of latitude.
+
+    ``matrix`` takes a world point to the clip coordinates where the frame drew
+    it, with the camera's padding, roll, field of view, and center altitude, and
+    the map's viewport and projection mode. Clip y points up, as the map draws
+    with OpenGL, Metal, and WebGPU. The map negates clip y with Vulkan, so negate
+    it there too. At high zooms, single precision can't tell nearby world points
+    apart: subtract an origin near your geometry from its coordinates in double
+    precision, and fold the origin into the matrix, before you convert to float.
+
+    Clip z follows ``clip_depth_range``, the convention of the device's graphics
+    API. With the API's default depth range of 0 to 1, a fragment that you draw
+    through ``matrix`` gets the depth that the map's 3D layers, such as fill
+    extrusions, wrote at the same place: 0 at ``near_distance`` from the camera,
+    up to ``far_depth`` at ``far_distance``. Depth-tested against the frame's
+    depth, your fragments hide behind the map's 3D layers where those stand in
+    front of them.
+
+    The frame's depth starts at 1. The map's 3D layers write the depth of each of
+    their fragments. A 2D layer below every 3D layer of the style that draws
+    opaque fragments, such as an opaque fill, writes one depth over all of them,
+    wherever they are: the higher the layer, the lower its depth, and every one
+    between ``far_depth`` and 1. Backgrounds, translucent fragments, and the 2D
+    layers above a 3D layer, such as labels, write no depth. So what you draw
+    through ``matrix``, even on the ground, lies in front of every 2D layer.
+
+    While ``globe`` is true, the frame drew the map onto a globe, and its 2D
+    layers wrote no depth. ``matrix`` then is the map's Mercator one, which
+    doesn't place points on the globe.
+    """
+
+    matrix: Mat4
+    clip_depth_range: ClipDepthRange
+    near_distance: float
+    """The distance from the camera to the plane where the depth that you get through
+    ``matrix`` is 0, along the camera's view. Like ``far_distance``, it is in
+    pixels of the map at the camera's zoom, where the world is 512 × 2^zoom
+    pixels wide.
+    """
+    far_distance: float
+    """The distance to the plane where the depth is ``far_depth``."""
+    far_depth: float
+    """The depth at ``far_distance``, below 1."""
+    globe: bool
+    """Whether the frame drew the map as a globe, alone or blending into Mercator."""
+
+class MapMode(enum.IntEnum):
+    """How a map renders."""
+
+    CONTINUOUS = 0
+    """Renders continually as the map changes."""
+    STATIC = 1
+    """Renders still images of a view."""
+    TILE = 2
+    """Renders still images of single tiles."""
+
+class TerrainSkirtLength(enum.IntEnum):
+    """How far the terrain's skirts reach down from the edges of its tiles, which
+    hide the gaps between tiles of different zooms.
+    """
+
+    AUTO = 0
+    """A fifth of a tile's width at the map's zoom."""
+    NONE = 1
+    """No skirts."""
+
+@dataclass(frozen=True, slots=True)
+class MapUpdate:
+    """What a command of a map or its render session changed, which its completion
+    resolves with.
+    """
+
+    generation: int
+    """The first generation of the map's snapshots that includes the change."""
+    render_update_generation: int
+    """The first generation of the map's render updates, as its frames report them,
+    that includes the change.
+    """
 
 # ---- mln.registry ----
 
@@ -1188,8 +1505,122 @@ from mln.registry import Registry
 
 __all__ = [
     "CacheDatabaseOperation",
+    "RenderMode",
     "Runtime",
+    "RuntimeEventType",
+    "RuntimeEvents",
 ]
+
+class RuntimeEventType(enum.IntEnum):
+    """The kind of an event.
+
+    Only maps in :attr:``MapMode::Continuous` <mln.maps.MapMode.CONTINUOUS>` raise
+    :attr:``MapLoadingFinished` <mln.runtime.RuntimeEventType.MAP_LOADING_FINISHED>`,
+    :attr:``MapIdle` <mln.runtime.RuntimeEventType.MAP_IDLE>`, and the render
+    frame and render map events. Offline region events come only for the regions
+    and types that the runtime observes.
+    """
+
+    MAP_CAMERA_WILL_CHANGE = 1
+    MAP_CAMERA_IS_CHANGING = 2
+    MAP_CAMERA_DID_CHANGE = 3
+    MAP_STYLE_LOADED = 4
+    MAP_LOADING_STARTED = 5
+    """The map started to load a style."""
+    MAP_LOADING_FINISHED = 6
+    """The map loaded its style and everything that the current view needs, and
+    rendered the result.
+    """
+    MAP_LOADING_FAILED = 7
+    """The map failed to load a style."""
+    MAP_IDLE = 8
+    """The map rendered a complete frame and has nothing left to load, animate, or
+    redraw.
+    """
+    MAP_RENDER_ERROR = 9
+    """Rendering a frame failed on the GPU, as when the device runs out of memory or
+    the driver rejects a shader. The frame shows what did render. A map in
+    :attr:``MapMode::Continuous` <mln.maps.MapMode.CONTINUOUS>` raises it once for
+    a run of failed frames, and renders again shortly in case the failure passes.
+    """
+    MAP_RENDER_FRAME_STARTED = 10
+    MAP_RENDER_FRAME_FINISHED = 11
+    MAP_RENDER_MAP_STARTED = 12
+    MAP_RENDER_MAP_FINISHED = 13
+    MAP_STYLE_IMAGE_MISSING = 14
+    """The style uses an image that it doesn't have."""
+    MAP_TILE_ACTION = 15
+    """A tile moved to another step of loading."""
+    MAP_SOURCE_CHANGED = 16
+    """A source in the style changed, such as when its TileJSON loads."""
+    OFFLINE_REGION_STATUS_CHANGED = 17
+    OFFLINE_REGION_RESPONSE_ERROR = 18
+    """A resource that the region needs failed to download."""
+    MAP_GLYPHS_REQUESTED = 19
+    MAP_GLYPHS_LOADED = 20
+    MAP_GLYPHS_ERROR = 21
+    MAP_SPRITE_REQUESTED = 22
+    MAP_SPRITE_LOADED = 23
+    MAP_SPRITE_ERROR = 24
+
+class RuntimeEvents(enum.IntFlag):
+    """A set of event types."""
+
+    MAP_CAMERA_WILL_CHANGE = 2
+    MAP_CAMERA_IS_CHANGING = 4
+    MAP_CAMERA_DID_CHANGE = 8
+    MAP_STYLE_LOADED = 16
+    MAP_LOADING_STARTED = 32
+    """The map started to load a style."""
+    MAP_LOADING_FINISHED = 64
+    """The map loaded its style and everything that the current view needs, and
+    rendered the result.
+    """
+    MAP_LOADING_FAILED = 128
+    """The map failed to load a style."""
+    MAP_IDLE = 256
+    """The map rendered a complete frame and has nothing left to load, animate, or
+    redraw.
+    """
+    MAP_RENDER_ERROR = 512
+    """Rendering a frame failed on the GPU, as when the device runs out of memory or
+    the driver rejects a shader. The frame shows what did render. A map in
+    :attr:``MapMode::Continuous` <mln.maps.MapMode.CONTINUOUS>` raises it once for
+    a run of failed frames, and renders again shortly in case the failure passes.
+    """
+    MAP_RENDER_FRAME_STARTED = 1024
+    MAP_RENDER_FRAME_FINISHED = 2048
+    MAP_RENDER_MAP_STARTED = 4096
+    MAP_RENDER_MAP_FINISHED = 8192
+    MAP_STYLE_IMAGE_MISSING = 16384
+    """The style uses an image that it doesn't have."""
+    MAP_TILE_ACTION = 32768
+    """A tile moved to another step of loading."""
+    MAP_SOURCE_CHANGED = 65536
+    """A source in the style changed, such as when its TileJSON loads."""
+    OFFLINE_REGION_STATUS_CHANGED = 131072
+    OFFLINE_REGION_RESPONSE_ERROR = 262144
+    """A resource that the region needs failed to download."""
+    MAP_GLYPHS_REQUESTED = 524288
+    MAP_GLYPHS_LOADED = 1048576
+    MAP_GLYPHS_ERROR = 2097152
+    MAP_SPRITE_REQUESTED = 4194304
+    MAP_SPRITE_LOADED = 8388608
+    MAP_SPRITE_ERROR = 16777216
+    ALL_MAP_EVENTS = 33161214
+    """Every event that a map raises."""
+    ALL_RUNTIME_EVENTS = 393216
+    """Every event that a runtime raises itself."""
+    ALL = 33554430
+    """Every event."""
+
+class RenderMode(enum.IntEnum):
+    """Whether a frame drew the map complete, or lacked resources that are still
+    loading.
+    """
+
+    PARTIAL = 0
+    FULL = 1
 
 class CacheDatabaseOperation(enum.IntEnum):
     """A maintenance action on a runtime's cache database.

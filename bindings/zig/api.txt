@@ -155,6 +155,169 @@ pub const LatLng = struct {
     longitude: f64,
     pub fn toC(self: LatLng) c.mln_lat_lng;
 };
+pub const LogicalExtent = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    pub fn toC(self: LogicalExtent) c.mln_logical_extent;
+};
+pub const ScreenPoint = struct {
+    x: f64,
+    y: f64,
+    pub fn toC(self: ScreenPoint) c.mln_screen_point;
+};
+pub const ScreenBox = struct {
+    min: ScreenPoint,
+    max: ScreenPoint,
+    pub fn toC(self: ScreenBox) c.mln_screen_box;
+};
+pub const EdgeInsets = struct {
+    top: f64,
+    left: f64,
+    bottom: f64,
+    right: f64,
+    pub fn toC(self: EdgeInsets) c.mln_edge_insets;
+};
+pub const LatLngBounds = struct {
+    southwest: LatLng,
+    northeast: LatLng,
+    pub fn toC(self: LatLngBounds) c.mln_lat_lng_bounds;
+};
+pub const Vec3 = struct {
+    x: f64,
+    y: f64,
+    z: f64,
+    pub fn toC(self: Vec3) c.mln_vec3;
+};
+pub const Vec4 = struct {
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+    pub fn toC(self: Vec4) c.mln_vec4;
+};
+pub const Mat4 = struct {
+    x: Vec4,
+    y: Vec4,
+    z: Vec4,
+    w: Vec4,
+    pub fn toC(self: Mat4) c.mln_mat4;
+};
+pub const Quaternion = struct {
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+    pub fn toC(self: Quaternion) c.mln_quaternion;
+};
+pub const UnitBezier = struct {
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    pub fn toC(self: UnitBezier) c.mln_unit_bezier;
+};
+pub const Camera = struct {
+    center: LatLng,
+    center_altitude: f64,
+    padding: EdgeInsets,
+    zoom: f64,
+    bearing: f64,
+    pitch: f64,
+    roll: f64,
+    field_of_view: f64,
+    pub fn toC(self: Camera) c.mln_camera;
+};
+pub const CameraOptions = struct {
+    center: ?LatLng = null,
+    center_altitude: ?f64 = null,
+    padding: ?EdgeInsets = null,
+    anchor: ?ScreenPoint = null,
+    zoom: ?f64 = null,
+    bearing: ?f64 = null,
+    pitch: ?f64 = null,
+    roll: ?f64 = null,
+    field_of_view: ?f64 = null,
+    pub fn toC(self: CameraOptions) c.mln_camera_options;
+};
+pub const NorthOrientation = enum(u32) {
+    up = 0,
+    right = 1,
+    down = 2,
+    left = 3,
+    _,
+};
+pub const ConstrainMode = enum(u32) {
+    none = 0,
+    height_only = 1,
+    width_and_height = 2,
+    screen = 3,
+    _,
+};
+pub const MapViewport = struct {
+    north_orientation: NorthOrientation,
+    constrain_mode: ConstrainMode,
+    frustum_offset: EdgeInsets,
+    center_clamped_to_ground: bool,
+    globe_free_bearing: bool,
+    pub fn toC(self: MapViewport) c.mln_map_viewport;
+};
+pub const ProjectionMode = struct {
+    axonometric: bool,
+    x_skew: f64,
+    y_skew: f64,
+    pub fn toC(self: ProjectionMode) c.mln_projection_mode;
+};
+pub const ProjectionType = enum(u32) {
+    mercator = 0,
+    vertical_perspective = 1,
+    globe = 2,
+    _,
+};
+pub const ProjectionDefinition = struct {
+    from: ProjectionType,
+    to: ProjectionType,
+    transition: f64,
+    pub fn toC(self: ProjectionDefinition) c.mln_projection_definition;
+};
+pub const MapView = struct {
+    camera: Camera,
+    extent: LogicalExtent,
+    projection_mode: ProjectionMode,
+    viewport: MapViewport,
+    projection: ProjectionDefinition,
+    pub fn toC(self: MapView) c.mln_map_view;
+};
+pub const ClipDepthRange = enum(u32) {
+    zero_to_one = 1,
+    negative_one_to_one = 2,
+    _,
+};
+pub const FrameProjection = struct {
+    matrix: Mat4,
+    clip_depth_range: ClipDepthRange,
+    near_distance: f64,
+    far_distance: f64,
+    far_depth: f64,
+    globe: bool,
+    pub fn toC(self: FrameProjection) c.mln_frame_projection;
+};
+pub const MapMode = enum(u32) {
+    continuous = 0,
+    static = 1,
+    tile = 2,
+    _,
+};
+pub const TerrainSkirtLength = enum(u32) {
+    auto = 0,
+    none = 1,
+    _,
+};
+pub const MapUpdate = struct {
+    generation: u64,
+    render_update_generation: u64,
+    pub fn toC(self: MapUpdate) c.mln_map_update;
+};
 pub const Registry = struct {
     handle: c.mln_registry,
     pub fn deinit(self: Registry) void;
@@ -472,6 +635,67 @@ pub const ExportedRingTarget = struct {
     dma_buf_formats: []const DmaBufFormat,
     android_hardware_buffer_usage: u64,
     pub fn toC(self: ExportedRingTarget, arena: Allocator) Allocator.Error!c.mln_exported_ring_target;
+};
+pub const RuntimeEventType = enum(u32) {
+    map_camera_will_change = 1,
+    map_camera_is_changing = 2,
+    map_camera_did_change = 3,
+    map_style_loaded = 4,
+    map_loading_started = 5,
+    map_loading_finished = 6,
+    map_loading_failed = 7,
+    map_idle = 8,
+    map_render_error = 9,
+    map_render_frame_started = 10,
+    map_render_frame_finished = 11,
+    map_render_map_started = 12,
+    map_render_map_finished = 13,
+    map_style_image_missing = 14,
+    map_tile_action = 15,
+    map_source_changed = 16,
+    offline_region_status_changed = 17,
+    offline_region_response_error = 18,
+    map_glyphs_requested = 19,
+    map_glyphs_loaded = 20,
+    map_glyphs_error = 21,
+    map_sprite_requested = 22,
+    map_sprite_loaded = 23,
+    map_sprite_error = 24,
+    _,
+};
+pub const RuntimeEvents = packed struct(u32) {
+    map_camera_will_change: bool = false, // bit 1
+    map_camera_is_changing: bool = false, // bit 2
+    map_camera_did_change: bool = false, // bit 3
+    map_style_loaded: bool = false, // bit 4
+    map_loading_started: bool = false, // bit 5
+    map_loading_finished: bool = false, // bit 6
+    map_loading_failed: bool = false, // bit 7
+    map_idle: bool = false, // bit 8
+    map_render_error: bool = false, // bit 9
+    map_render_frame_started: bool = false, // bit 10
+    map_render_frame_finished: bool = false, // bit 11
+    map_render_map_started: bool = false, // bit 12
+    map_render_map_finished: bool = false, // bit 13
+    map_style_image_missing: bool = false, // bit 14
+    map_tile_action: bool = false, // bit 15
+    map_source_changed: bool = false, // bit 16
+    offline_region_status_changed: bool = false, // bit 17
+    offline_region_response_error: bool = false, // bit 18
+    map_glyphs_requested: bool = false, // bit 19
+    map_glyphs_loaded: bool = false, // bit 20
+    map_glyphs_error: bool = false, // bit 21
+    map_sprite_requested: bool = false, // bit 22
+    map_sprite_loaded: bool = false, // bit 23
+    map_sprite_error: bool = false, // bit 24
+    pub const all_map_events: RuntimeEvents = .{ .map_camera_will_change = true, .map_camera_is_changing = true, .map_camera_did_change = true, .map_style_loaded = true, .map_loading_started = true, .map_loading_finished = true, .map_loading_failed = true, .map_idle = true, .map_render_error = true, .map_render_frame_started = true, .map_render_frame_finished = true, .map_render_map_started = true, .map_render_map_finished = true, .map_style_image_missing = true, .map_tile_action = true, .map_source_changed = true, .map_glyphs_requested = true, .map_glyphs_loaded = true, .map_glyphs_error = true, .map_sprite_requested = true, .map_sprite_loaded = true, .map_sprite_error = true };
+    pub const all_runtime_events: RuntimeEvents = .{ .offline_region_status_changed = true, .offline_region_response_error = true };
+    pub const all: RuntimeEvents = .{ .map_camera_will_change = true, .map_camera_is_changing = true, .map_camera_did_change = true, .map_style_loaded = true, .map_loading_started = true, .map_loading_finished = true, .map_loading_failed = true, .map_idle = true, .map_render_error = true, .map_render_frame_started = true, .map_render_frame_finished = true, .map_render_map_started = true, .map_render_map_finished = true, .map_style_image_missing = true, .map_tile_action = true, .map_source_changed = true, .offline_region_status_changed = true, .offline_region_response_error = true, .map_glyphs_requested = true, .map_glyphs_loaded = true, .map_glyphs_error = true, .map_sprite_requested = true, .map_sprite_loaded = true, .map_sprite_error = true };
+};
+pub const RenderMode = enum(u32) {
+    partial = 0,
+    full = 1,
+    _,
 };
 pub const CacheDatabaseOperation = enum(u32) {
     clear = 1,
