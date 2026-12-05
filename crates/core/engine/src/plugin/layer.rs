@@ -44,11 +44,11 @@ use mln_plugin::{
     PaintAttributes as PluginPaintAttributes, PlacementItemState, PlacementParams, PointI16, PrepareCx, ProjectedPoint,
     ProjectionUbo, ProjectionVariant, PropertyDefault, PropertyScope, RasterTileInfo, RenderPasses, ResourceBuilder,
     ResourceDecodeCx, ResourceId, Resources as PluginResources, Result as PluginResult, SamplerState, ScreenPoint,
-    Status, StyleImageInfo, Target as PluginTarget, TerrainMode, Texture as PluginTexture, TextureChannelType,
-    TextureFilter, TextureFormat, TextureWrap, Tile, TileBuildCx, TileChanges, TileCx, TileGeometry,
-    TileGeometryBuilder, TileId, TileOrder as PluginTileOrder, TileTransform as PluginTileTransform, UpdateCx,
-    Vec2 as PluginVec2, VertexBinding as PluginVertexBinding, VertexBuffer as PluginVertexBuffer, View as PluginView,
-    ViewInfo, WeakResource,
+    SharedTargetInfo, Status, StyleImageInfo, Target as PluginTarget, TerrainMode, Texture as PluginTexture,
+    TextureChannelType, TextureFilter, TextureFormat, TextureWrap, Tile, TileBuildCx, TileChanges, TileCx,
+    TileGeometry, TileGeometryBuilder, TileId, TileOrder as PluginTileOrder, TileTransform as PluginTileTransform,
+    UpdateCx, Vec2 as PluginVec2, VertexBinding as PluginVertexBinding, VertexBuffer as PluginVertexBuffer,
+    View as PluginView, ViewInfo, WeakResource,
 };
 use mln_style::PropertyEvaluationParameters;
 use mln_style::color::Color;
@@ -377,6 +377,14 @@ fn to_texture_format(f: TextureFormat) -> GfxTextureFormat {
         TextureFormat::R32Float => GfxTextureFormat::R32Float,
         TextureFormat::Rgba16Float => GfxTextureFormat::Rgba16Float,
         TextureFormat::Rgba32Float => GfxTextureFormat::Rgba32Float,
+    }
+}
+
+fn from_channel_type(c: TextureChannelDataType) -> TextureChannelType {
+    match c {
+        TextureChannelDataType::UnsignedByte => TextureChannelType::UnsignedByte,
+        TextureChannelDataType::HalfFloat => TextureChannelType::HalfFloat,
+        TextureChannelDataType::Float => TextureChannelType::Float,
     }
 }
 
@@ -1004,6 +1012,10 @@ impl EvaluateCxBackend for EngineEvaluateCx<'_> {
     fn eval_expr_color(&self, expr: &mln_plugin::CompiledExpr<PluginColor>, fallback: PluginColor) -> PluginColor {
         crate::plugin::extension::eval_compiled_color(expr, self.parameters, fallback)
     }
+
+    fn eval_expr_vec2(&self, expr: &mln_plugin::CompiledExpr<PluginVec2>, fallback: PluginVec2) -> PluginVec2 {
+        crate::plugin::extension::eval_compiled_vec2(expr, self.parameters, fallback)
+    }
 }
 
 struct EngineView<'a> {
@@ -1572,10 +1584,10 @@ impl ResourcesBackend for EngineResources<'_, '_> {
             vertices.push(convert_vertex_binding(program, binding)?);
         }
 
-        let instances = if desc.instance_bindings.is_empty() {
+        let mut instances = if desc.instance_bindings.is_empty() {
             None
         } else {
-            let mut inst = Vec::with_capacity(desc.instance_bindings.len());
+            let mut inst = Vec::with_capacity(desc.instance_bindings.len() + 1);
             for binding in desc.instance_bindings {
                 inst.push(convert_vertex_binding(program, binding)?);
             }
@@ -1587,7 +1599,11 @@ impl ResourcesBackend for EngineResources<'_, '_> {
             let paint = downcast_paint_attributes(paint)?;
             uniforms = paint.uniforms;
             if let Some(ref paint_binding) = paint.vertices {
-                vertices.push(paint_binding.clone());
+                if let Some(ref mut inst) = instances {
+                    inst.push(paint_binding.clone());
+                } else {
+                    vertices.push(paint_binding.clone());
+                }
             }
         }
 
@@ -1692,7 +1708,9 @@ impl ResourcesBackend for EngineResources<'_, '_> {
             centers.iter().map(|c| tile_ground.height(GlamVec2::new(f32::from(c.x), f32::from(c.y)))).collect();
         if let Some(vb) = heights.write(self.inner, ground, &sampled) {
             let binding = height_binding(&vb, static_attr);
-            mesh.bind_vertices(self.inner, &binding);
+            // `set_paint` binds into `instance_attributes` on instanced meshes
+            // and `vertex_attributes` otherwise, matching `fill_extrusion`.
+            mesh.set_paint(self.inner, &binding);
         }
         Ok(())
     }
@@ -1710,6 +1728,7 @@ impl PaintResourcesBackend for EnginePaintResources<'_> {
 struct EnginePrepareCxRo<'a, 't> {
     tiles: Vec<EngineTile<'t>>,
     picked: &'a [OverscaledTileID],
+    destination_size: Size,
     paint_resources: &'a PaintResources,
     images: &'a ImageStore,
 }
@@ -1731,6 +1750,10 @@ impl PrepareCxReadBackend for EnginePrepareCxRo<'_, '_> {
 
     fn picked_tiles(&self) -> Vec<TileId> {
         self.picked.iter().copied().map(from_overscaled_tile_id).collect()
+    }
+
+    fn destination_size(&self) -> (u32, u32) {
+        (self.destination_size.width, self.destination_size.height)
     }
 
     fn style_image_version(&self) -> u64 {
@@ -1803,6 +1826,11 @@ impl PrepareCxMutBackend for EnginePrepareCxRw<'_, '_> {
     fn read_shared_target(&mut self, name: &str) -> Option<PluginTexture> {
         let tex = self.targets.as_deref_mut()?.read(self.layer_id, name)?;
         Some(PluginTexture::from_handle(Box::new(EngineTexture { inner: tex })))
+    }
+
+    fn shared_target_info(&self, name: &str) -> Option<SharedTargetInfo> {
+        let (size, kind) = self.targets.as_deref()?.info(name)?;
+        Some(SharedTargetInfo { width: size.width, height: size.height, channel_type: from_channel_type(kind) })
     }
 
     fn request_repaint(&mut self) {
@@ -2904,9 +2932,11 @@ impl<I: LayerInstance> DynamicLayerInstance for PluginLayerInstance<I> {
         let frame = EngineFrame::new(cx.frame);
         let projection_variant = from_projection_variant(cx.projection_variant());
         let layer_id = cx.base.style.base().id.as_str();
+        let destination_size = cx.destination_size();
         let ro = EnginePrepareCxRo {
             tiles: tiles.iter().copied().map(EngineTile::new).collect(),
             picked: cx.picked,
+            destination_size,
             paint_resources: cx.paint_resources,
             images: cx.images,
         };

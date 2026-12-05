@@ -150,6 +150,10 @@ const _: () = assert!(core::mem::offset_of!(mln_plugin_router_registration, size
 unsafe impl crate::abi::Versioned for mln_plugin_router_registration {
     const NAME: &'static str = "mln_plugin_router_registration";
 }
+const _: () = assert!(core::mem::offset_of!(mln_plugin_shared_target_info, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_shared_target_info {
+    const NAME: &'static str = "mln_plugin_shared_target_info";
+}
 const _: () = assert!(core::mem::offset_of!(mln_plugin_style_image_info, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_style_image_info {
     const NAME: &'static str = "mln_plugin_style_image_info";

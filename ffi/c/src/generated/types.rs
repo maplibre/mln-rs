@@ -2023,6 +2023,15 @@ pub struct mln_plugin_router_registration {
     pub release_user_data: mln_user_data_release,
     pub route: mln_plugin_router_route_fn,
 }
+/// Pixel dimensions and channel precision of a declared shared render target.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_shared_target_info {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub channel_type: mln_plugin_texture_channel_type,
+}
 /** Square power-of-two quadtree tile grid over a CRS plane: tile `0/0/0` has
  top-left corner `origin` (`min_x`, `max_y`) and side `extent_at_zoom0`.*/
 #[repr(C)]
