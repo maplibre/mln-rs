@@ -117,6 +117,7 @@ class PlanTest(unittest.TestCase):
             ["kotlin"],
             ["kotlin-android"],
             ["kotlin-web"],
+            ["react-native"],
             ["gobject"],
             ["linux-x64"],
         ):

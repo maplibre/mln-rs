@@ -813,6 +813,37 @@ jobs:
       - name: Check the browser example
         run: mise run browser:check
 
+  # The React Native example (examples/react-native, `mise -E target-android
+  # run react-native:build android`): mln_js for Android's x86_64, the
+  # TypeScript binding's React Native package, its TurboModule and surface
+  # view compiled by the app's Gradle build, and the debug APK; then the app's
+  # JavaScript bundled by Metro, as a release build bundles it.
+  react-native:
+    name: react-native
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'react-native') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 60
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          mise-env: target-android
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the Android app
+        run: mise run react-native:build android --abi x86_64
+
+      - name: Bundle the app's JavaScript
+        run: >-
+          pnpm -C examples/react-native exec react-native bundle --platform
+          android --dev false --entry-file index.js --bundle-output
+          "$RUNNER_TEMP/index.android.bundle" --assets-dest
+          "$RUNNER_TEMP/assets"
+
   # The Kotlin binding (`mise run kotlin:test`, bindings/kotlin/README.md): its
   # common API, JVM calls and Kotlin/Native calls generated from the binding
   # model, jextract's Java bindings and cinterop's of the C headers, built by
@@ -1327,6 +1358,7 @@ jobs:
         kotlin,
         kotlin-android,
         kotlin-web,
+        react-native,
         gobject,
         web,
         web-preview,

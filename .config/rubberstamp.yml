@@ -484,6 +484,28 @@ ci:
               - ffi/c/**
               - .config/mise/tasks/kotlin/**
           then: apply
+    react-native:
+      covers: >-
+        Builds the React Native example (examples/react-native) for Android's
+        x86_64 (`mise -E target-android run react-native:build android`): mln_js
+        as a static library, the TypeScript binding's React Native package, its
+        TurboModule, Node-API shim and surface view, compiled by the app's
+        Gradle build, and the debug APK, then bundles the app's JavaScript with
+        Metro. Catches breakage in the React Native package's native glue and
+        Gradle and CMake builds, the binding's React Native entry, and the app.
+      rules:
+        - if:
+            files:
+              - bindings/typescript/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/**
+              - examples/react-native/**
+              - examples/styles.json
+              - .config/mise/config.target-android.toml
+              - .config/mise/tasks/typescript/react-native-build
+              - .config/mise/tasks/react-native/**
+          then: apply
     kotlin-android:
       covers: >-
         Builds the Kotlin binding's JNI library (bindings/kotlin/android) for
