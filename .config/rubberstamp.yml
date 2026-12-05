@@ -499,6 +499,26 @@ ci:
               - .config/mise/config.target-android.toml
               - tools/ci/boot-android.sh
           then: apply
+    gobject:
+      covers: >-
+        Builds the GObject binding (bindings/gobject) from the binding model on
+        Linux x64, introspects it into a typelib with g-ir-scanner's warnings as
+        errors, compiles its header with every warning as an error, and runs its
+        PyGObject suite (`mise run gobject:test`): its objects, errors,
+        completions, values, streams and offscreen rendering; then introspects
+        and tests the emitter's fixture adapter (`mise run gobject:fixture`),
+        and lints both with clippy. Catches breakage in the GObject emitter, the
+        binding's handwritten runtime, and binding surface changes that the
+        GObject projection or introspection rejects.
+      rules:
+        - if:
+            files:
+              - bindings/gobject/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - .config/mise/tasks/gobject/**
+          then: apply
     package:
       covers: >-
         Runs `cargo package --locked` for every publishable crate and builds all

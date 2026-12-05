@@ -69,6 +69,14 @@ local fileSteps = new Mapping<String, Step> {
     check = "ktlint --relative {{files}}"
     fix = "ktlint --format {{files}}"
   }
+  // The GObject binding's tests and its fixture's, with the ruff that
+  // bindings/gobject/pyproject.toml pins and configures, which uvx runs
+  // without the tests' environment and the GLib that it builds against.
+  ["ruff"] {
+    glob = List("bindings/gobject/tests/**/*.py", "tools/binding-gen/fixture-gobject/tests/**/*.py")
+    check = "uvx ruff@0.14.10 format --config bindings/gobject/pyproject.toml --check {{files}} && uvx ruff@0.14.10 check --config bindings/gobject/pyproject.toml {{files}}"
+    fix = "uvx ruff@0.14.10 format --config bindings/gobject/pyproject.toml {{files}} && uvx ruff@0.14.10 check --fix --config bindings/gobject/pyproject.toml {{files}}"
+  }
 }
 
 // The whole workspace at once: `check` and `fix` only.

@@ -885,6 +885,48 @@ jobs:
           path: ~/.local/state/devices-cli/logs
           if-no-files-found: ignore
 
+  # The GObject binding (`mise run gobject:test`, bindings/gobject/README.md):
+  # its library, generated from the binding model, introspected into a typelib
+  # with g-ir-scanner's warnings as errors, its header compiled with every
+  # warning as an error, and its PyGObject suite; then the emitter's fixture
+  # adapter, introspected and tested the same way (`mise run gobject:fixture`),
+  # and clippy on the two, which the workspace's builds leave empty without
+  # GLib. Its tests render offscreen with Vulkan, on lavapipe.
+  gobject:
+    name: gobject
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'gobject') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      # GLib and GObject Introspection, and cairo, which PyGObject's pycairo
+      # builds against.
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libglib2.0-dev libgirepository-2.0-dev gobject-introspection pkg-config libcairo2-dev
+
+      - name: Lint
+        run: >-
+          cargo clippy --locked --all-targets -p mln-rs-gobject -p
+          mln-rs-binding-fixture-gobject --features
+          mln-rs-gobject/system-glib,mln-rs-binding-fixture-gobject/system-glib
+
+      - name: Test
+        run: mise run gobject:test
+
+      - name: Test the fixture adapter
+        run: mise run gobject:fixture
+
   # The browser build in headless Chromium (`mise run web:check --profile
   # release`, examples/web/README.md): views of the render suite, served offline from
   # its cache database to the page with its tile workers in Web Workers, each
@@ -1235,6 +1277,7 @@ jobs:
         typescript-web,
         kotlin,
         kotlin-android,
+        gobject,
         web,
         web-preview,
         bench,
