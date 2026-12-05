@@ -63,6 +63,45 @@ def test_a_provider_serves_the_requests_that_its_routes_match() -> None:
     run(serves())
 
 
+def test_a_refused_provider_leaves_the_one_before_it_serving() -> None:
+    serving = MapLibre.ResourceRoute.new(
+        MapLibre.ResourceKinds(0), MapLibre.UrlMatchFlags.GLOB, "test://**"
+    )
+    # A glob of more than 4096 tokens, which the library refuses.
+    refused = MapLibre.ResourceRoute.new(
+        MapLibre.ResourceKinds(0), MapLibre.UrlMatchFlags.GLOB, "test://" + "?" * 4097
+    )
+
+    async def serves() -> None:
+        rt = runtime()
+        the_map = await rt.create_map_async(map_options(), None)
+        requests = rt.resource_requests([serving])
+        served: list[str] = []
+        closed: list[GLib.Error | None] = []
+
+        def serve(
+            _stream: MapLibre.Stream, requested: MapLibre.ResourceRequested
+        ) -> None:
+            served.append(requested.get_info().get_requested_url())
+            assert requested.get_request().complete(style_response())
+
+        requests.connect("item", serve)
+        requests.connect("closed", lambda _stream, error: closed.append(error))
+        with pytest.raises(GLib.Error) as raised:
+            rt.resource_requests([refused])
+        assert raised.value.code == MapLibre.Error.INVALID_ARGUMENT
+        # The refused call's callback is dropped: the provider before it
+        # still serves, and its stream stays open.
+        await the_map.set_style_url_async("test://style.json", None)
+        assert served == ["test://style.json"]
+        assert closed == []
+        requests.close()
+        assert await the_map.release_async(None)
+        assert await rt.release_async(None)
+
+    run(serves())
+
+
 class Recorded(BaseHTTPRequestHandler):
     """Answers every request with an empty style, and records its path and
     headers on its server."""
