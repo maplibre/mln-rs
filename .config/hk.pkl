@@ -19,6 +19,14 @@ local fileSteps = new Mapping<String, Step> {
   }
   // The tasks in .config/mise/tasks/ and the scripts they source.
   ["shellcheck"] = Builtins.shellcheck
+  // The Go binding's handwritten sources. `mise run go:test` checks its
+  // generated ones, and lints the package (bindings/go/.golangci.yml).
+  ["gofmt"] {
+    glob = List("bindings/go/**/*.go")
+    exclude = List("**/*_gen.go")
+    check = "gofmt -d {{files}}"
+    fix = "gofmt -w {{files}}"
+  }
 }
 
 // The whole workspace at once: `check` and `fix` only.
