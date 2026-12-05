@@ -411,6 +411,26 @@ ci:
               - tools/hermes-build.sh
               - .config/mise/tasks/typescript/**
           then: apply
+    typescript-ohos:
+      covers: >-
+        Builds the TypeScript binding's ArkTS HAR (bindings/typescript/ohpm),
+        its native module cross-built for OpenHarmony's arm64-v8a and x86_64 and
+        its TypeScript bundled by Vite, and runs its tests in a hypium test HAP
+        on the OpenHarmony emulator (`mise run typescript:arkts-test`): its
+        promises, async iterators, objects, values, errors and offscreen
+        rendering on ArkTS's Node-API. Catches breakage in the native module's
+        OpenHarmony registration and build, the ArkTS entry, the HAR's packing,
+        and binding surface changes on ArkTS.
+      rules:
+        - if:
+            files:
+              - bindings/typescript/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/**
+              - .config/mise/config.target-ohos.toml
+              - .config/mise/tasks/typescript/**
+          then: apply
     typescript-web:
       covers: >-
         Builds the TypeScript binding's browser package (bindings/typescript),

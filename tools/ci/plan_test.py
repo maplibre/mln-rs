@@ -112,6 +112,7 @@ class PlanTest(unittest.TestCase):
             ["dotnet"],
             ["dart"],
             ["typescript"],
+            ["typescript-ohos"],
             ["typescript-web"],
             ["linux-x64"],
         ):
