@@ -6,7 +6,6 @@
 
 use mln_ffi_runtime::api::style_expression::StyleExpression;
 
-use crate::error::Error;
 use crate::handles::{CObject, HandleKind, HandleTable};
 
 /// Parsed expressions, which only evaluation reads, so any number of threads
@@ -24,8 +23,8 @@ impl CObject for StyleExpression {
         entry.clone()
     }
 
-    fn adopt(object: Self) -> Result<Self, Error> {
-        Ok(object)
+    fn adopt(object: Self) -> Self {
+        object
     }
 }
 

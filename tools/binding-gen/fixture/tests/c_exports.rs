@@ -135,6 +135,14 @@ unsafe extern "C" {
         d: *mut mln_diagnostic,
     ) -> mln_status;
     fn mln_host_work_new(services: u32, out_work: *mut mln_host_work, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_runtime_create_work(
+        runtime: mln_runtime,
+        services: u32,
+        handler: *const mln_request_handler,
+        out_work: *mut mln_host_work,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
+    fn mln_host_work_dispose(work: mln_host_work, d: *mut mln_diagnostic) -> mln_status;
     fn mln_host_work_release(
         work: mln_host_work,
         completion: *const mln_completion,
@@ -556,6 +564,44 @@ fn a_started_object_is_the_hosts_before_its_completion_runs() {
     assert_eq!(results.take(), [(MLN_STATUS_OK, vec![])]);
     // SAFETY: the host's handle.
     unsafe { mln_registry_release(registry) };
+}
+
+#[test]
+fn a_call_that_fails_to_create_an_object_leaves_its_registrations_user_data_with_the_caller() {
+    static RELEASED: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn allows(_user_data: *mut c_void, _url: mln_buffer_view, out: *mut bool) -> mln_status {
+        // SAFETY: the library's out-param.
+        unsafe { out.write(true) };
+        MLN_STATUS_OK
+    }
+    unsafe extern "C" fn release(_user_data: *mut c_void) {
+        RELEASED.fetch_add(1, Ordering::SeqCst);
+    }
+    let handler = mln_request_handler {
+        size: size_of::<mln_request_handler>() as u32,
+        callback: Some(allows),
+        user_data: null_mut(),
+        release_user_data: Some(release),
+        allowed_hosts: null(),
+        allowed_host_count: 0,
+    };
+    let (runtime, _) = runtime();
+    let mut work = 0;
+    // SAFETY: valid arguments.
+    let status = unsafe { mln_runtime_create_work(runtime, u32::MAX, &raw const handler, &raw mut work, null_mut()) };
+    assert_eq!(status, MLN_STATUS_INVALID_ARGUMENT);
+    assert_eq!(work, 0);
+    assert_eq!(RELEASED.load(Ordering::SeqCst), 0);
+
+    // SAFETY: valid arguments.
+    let status = unsafe { mln_runtime_create_work(runtime, 0, &raw const handler, &raw mut work, null_mut()) };
+    assert_eq!(status, MLN_STATUS_OK);
+    assert_eq!(RELEASED.load(Ordering::SeqCst), 0);
+    // SAFETY: the host's handle.
+    assert_eq!(unsafe { mln_host_work_dispose(work, null_mut()) }, MLN_STATUS_OK);
+    assert_eq!(RELEASED.load(Ordering::SeqCst), 1);
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_runtime_dispose(runtime, null_mut()) }, MLN_STATUS_OK);
 }
 
 #[test]

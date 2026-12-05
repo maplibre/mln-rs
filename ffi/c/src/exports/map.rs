@@ -1072,9 +1072,10 @@ pub(crate) unsafe extern "C" fn mln_runtime_create_map(
         let options = unsafe { read_map_options(options) }?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
+        let reservation = handles::reserve::<Map>()?;
         let started = runtime.create_map(options)?;
         // The completion may run before this call returns, and read the handle there.
-        *out_map = handles::insert(started.object)?;
+        *out_map = reservation.fill(started.object);
         completion::forward(
             started.ready,
             Some(pending.accept()),

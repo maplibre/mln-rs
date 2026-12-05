@@ -35,8 +35,11 @@
 //!   revokes when the call fails, so that the user data of a call that fails
 //!   stays the caller's.
 //!
-//! A returned object gets a new handle in its caller's null out handle, a
-//! returned record is written with `abi::write_sized`, and returned text to
+//! A returned object gets a new handle in its caller's null out handle,
+//! whose slot the export reserves through `handles::reserve` before it
+//! accepts any user data and before the call, so that a full handle table
+//! fails the call before the library owns anything, and filling it after
+//! the call can't fail. A returned record is written with `abi::write_sized`, and returned text to
 //! the caller's buffer with `buffer::write_text`. A record encodes in a
 //! function of its own, `encode_<record>`, which copies the text, bytes and
 //! lists that it holds into a `lend::Memory` that it's given; a method keeps
@@ -634,6 +637,12 @@ impl<'a> Generator<'a> {
             body.push(self.pending_completion(function));
         }
         registrations.extend(held);
+        // A new object's handle has its slot before the library owns the
+        // caller's user data or the call acts, so filling it can't fail.
+        if let Some(object) = self.returned_object(function)? {
+            let handles = self.krate_module("handles");
+            body.push(quote!(let reservation = #handles::reserve::<#object>()?;));
+        }
         if !registrations.is_empty() {
             let comment = self.comment(
                 "The library owns the user data from before the call, which may drop the registration before it \
@@ -689,10 +698,9 @@ impl<'a> Generator<'a> {
                 let ready = if let Some(TypeRef::Started(_)) = &function.result {
                     let word = c_abi::result_word(self.model, function)?;
                     let out = format_ident!("{}", out(word));
-                    let handles = self.krate_module("handles");
                     let comment =
                         self.comment("The completion may run before this call returns, and read the handle there.");
-                    body.push(quote! { #comment *#out = #handles::insert(#started.object)?; });
+                    body.push(quote! { #comment *#out = reservation.fill(#started.object); });
                     quote!(#started.ready)
                 } else {
                     quote!(#started)
@@ -702,6 +710,30 @@ impl<'a> Generator<'a> {
             None => body.push(quote!(#call;)),
         }
         Ok(self.export_fn(function, &signature, &params, &body))
+    }
+
+    /// The Rust type of the new object that `function` returns, whose handle
+    /// its export reserves before the call: a constructor's, a `Started`
+    /// result's, or an object result's.
+    fn returned_object(&mut self, function: &Function) -> Result<Option<TokenStream>, String> {
+        let id = match &function.result {
+            Some(TypeRef::Started(inner)) => match &**inner {
+                TypeRef::Ref(id) => id,
+                _ => return Err(format!("`{}`: `Started` of a value that isn't an object", function.id)),
+            },
+            Some(TypeRef::Ref(id)) => id,
+            Some(TypeRef::Optional(inner)) => match &**inner {
+                TypeRef::Ref(id) => id,
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let def = self.model.ty(id)?;
+        if !matches!(def.kind, TypeKind::Object { .. }) {
+            return Ok(None);
+        }
+        let rust = def.rust.clone();
+        Ok(Some(self.api(&rust)))
     }
 
     /// The export of an infallible free function of no parameters that
@@ -973,10 +1005,11 @@ impl<'a> Generator<'a> {
             let handles = self.krate_module("handles");
             let comment = self.comment(contract);
             // None is the null handle.
+            // The export reserved the handle before the call.
             let write = if optional {
-                quote!(*#out = match #result { Some(object) => #handles::insert(object)?, None => #handles::NULL };)
+                quote!(*#out = match #result { Some(object) => reservation.fill(object), None => #handles::NULL };)
             } else {
-                quote!(*#out = #handles::insert(#result)?;)
+                quote!(*#out = reservation.fill(#result);)
             };
             return Ok((
                 vec![quote! { #comment let #out = unsafe { #handles::out_handle(#out, #out_name) }?; }],

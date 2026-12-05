@@ -26,8 +26,9 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_create(
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         let out_builder = unsafe { handles::out_handle(out_builder, "out_builder") }?;
+        let reservation = handles::reserve::<RegistryBuilder>()?;
         let builder = RegistryBuilder::create();
-        *out_builder = handles::insert(builder)?;
+        *out_builder = reservation.fill(builder);
         Ok(())
     })
 }
@@ -72,8 +73,9 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_build(
         // SAFETY: the caller's contract.
         let out_registry = unsafe { handles::out_handle(out_registry, "out_registry") }?;
         let builder = handles::resolve::<RegistryBuilder>(builder)?;
+        let reservation = handles::reserve::<Registry>()?;
         let registry = builder.build()?;
-        *out_registry = handles::insert(registry)?;
+        *out_registry = reservation.fill(registry);
         Ok(())
     })
 }

@@ -158,29 +158,30 @@ impl<T> HandleTable<T> {
         Self { kind, slots: Mutex::new(Slots { slots: Vec::new(), free: Vec::new() }) }
     }
 
+    /// Takes a slot for an object that the caller is about to store, which
+    /// fails only when the table is full. The slot names no object, and no
+    /// handle names it, until the reservation is filled.
+    pub(crate) fn reserve(&self) -> Result<Reservation<'_, T>, Error> {
+        let mut table = self.slots.lock();
+        let index = if let Some(index) = table.free.pop() {
+            index
+        } else {
+            let index = table.slots.len() as u64;
+            if index > MAX_INDEX {
+                drop(table);
+                return Err(Error::failed(format!("the {} handle table is full", self.kind.name())));
+            }
+            // The slot issues generation 1 when it is filled; until then no
+            // handle names it, not even a stale one.
+            table.slots.push(Slot { generation: 1, object: None, lent: Vec::new(), thread: None, releasing: false });
+            index as u32
+        };
+        Ok(Reservation { table: self, index })
+    }
+
     /// Stores `object` and returns its new handle.
     pub(crate) fn insert(&self, object: Arc<T>) -> Result<u64, Error> {
-        let mut table = self.slots.lock();
-        if let Some(index) = table.free.pop() {
-            let slot = &mut table.slots[index as usize];
-            slot.object = Some(object);
-            slot.thread = None;
-            slot.releasing = false;
-            return Ok(encode(self.kind, u64::from(index), slot.generation));
-        }
-        let index = table.slots.len() as u64;
-        if index > MAX_INDEX {
-            drop(table);
-            return Err(Error::failed(format!("the {} handle table is full", self.kind.name())));
-        }
-        table.slots.push(Slot {
-            generation: 1,
-            object: Some(object),
-            lent: Vec::new(),
-            thread: None,
-            releasing: false,
-        });
-        Ok(encode(self.kind, index, 1))
+        Ok(self.reserve()?.fill(object))
     }
 
     /// The object that `handle` names.
@@ -320,6 +321,34 @@ impl<T> HandleTable<T> {
     }
 }
 
+/// A slot of a [`HandleTable`] taken for an object that a call is about to
+/// return, from [`HandleTable::reserve`]. Filling it can't fail, and dropping
+/// it unfilled frees the slot again.
+pub(crate) struct Reservation<'a, T> {
+    table: &'a HandleTable<T>,
+    index: u32,
+}
+
+impl<T> Reservation<'_, T> {
+    /// Stores `object` in the slot and returns its new handle.
+    pub(crate) fn fill(self, object: Arc<T>) -> u64 {
+        let reservation = core::mem::ManuallyDrop::new(self);
+        let (table, index) = (reservation.table, reservation.index);
+        let mut slots = table.slots.lock();
+        let slot = &mut slots.slots[index as usize];
+        slot.object = Some(object);
+        slot.thread = None;
+        slot.releasing = false;
+        encode(table.kind, u64::from(index), slot.generation)
+    }
+}
+
+impl<T> Drop for Reservation<'_, T> {
+    fn drop(&mut self) {
+        self.table.slots.lock().free.push(self.index);
+    }
+}
+
 impl<T> Slots<T> {
     /// Whether `handle` once named an object of the table, which it has
     /// retired since.
@@ -353,7 +382,7 @@ pub(crate) trait CObject: Clone + Send + Sync + 'static {
     fn object(entry: &Self::Entry) -> Self;
 
     /// The entry that holds `object` for a new handle.
-    fn adopt(object: Self) -> Result<Self::Entry, Error>;
+    fn adopt(object: Self) -> Self::Entry;
 }
 
 /// The object that `handle` names.
@@ -384,7 +413,28 @@ pub(crate) fn resolve_nullable<T: CObject>(handle: u64) -> Result<Option<T>, Err
 
 /// Stores `object` and returns its new handle.
 pub(crate) fn insert<T: CObject>(object: T) -> Result<u64, Error> {
-    T::table().insert(Arc::new(T::adopt(object)?))
+    Ok(reserve::<T>()?.fill(object))
+}
+
+/// Takes a slot for a new handle of a `T`, as [`HandleTable::reserve`] does.
+/// An export that returns a new object reserves its handle before the
+/// library takes the caller's user data or the call acts, so that a full
+/// table fails the call while it has done nothing.
+pub(crate) fn reserve<T: CObject>() -> Result<ReservedHandle<T>, Error> {
+    Ok(ReservedHandle { reservation: T::table().reserve()?, object: PhantomData })
+}
+
+/// A slot for a new handle of a `T`, from [`reserve`].
+pub(crate) struct ReservedHandle<T: CObject> {
+    reservation: Reservation<'static, T::Entry>,
+    object: PhantomData<fn() -> T>,
+}
+
+impl<T: CObject> ReservedHandle<T> {
+    /// Stores `object` and returns its new handle.
+    pub(crate) fn fill(self, object: T) -> u64 {
+        self.reservation.fill(Arc::new(T::adopt(object)))
+    }
 }
 
 /// Retires `handle` and returns the entry it named.
@@ -531,6 +581,30 @@ mod tests {
         let ahead = table.get(second + 1).unwrap_err();
         assert_eq!(ahead.status(), MLN_STATUS_INVALID_ARGUMENT);
         assert!(ahead.message().contains("never created"), "{ahead}");
+    }
+
+    #[test]
+    fn a_reservation_names_nothing_until_filled_and_frees_its_slot_unfilled() {
+        let table = HandleTable::new(HandleKind::Map);
+        let reserved = table.reserve().unwrap();
+        // Nothing names the reserved slot, not even as a stale handle.
+        let unfilled = encode(HandleKind::Map, 0, 1);
+        assert_eq!(table.get(unfilled).unwrap_err().status(), MLN_STATUS_INVALID_ARGUMENT);
+        assert!(table.find(|_| true).is_none());
+        // Another object takes another slot meanwhile.
+        let other = table.insert(Arc::new(2)).unwrap();
+        assert_eq!(index_of(other), 1);
+        let handle = reserved.fill(Arc::new(1));
+        assert_eq!(handle, unfilled);
+        assert_eq!(*table.get(handle).unwrap(), 1);
+
+        // A reservation that drops unfilled leaves its slot to the next
+        // object, at the generation it would have issued.
+        table.remove(handle).unwrap();
+        drop(table.reserve().unwrap());
+        let next = table.insert(Arc::new(3)).unwrap();
+        assert_eq!((index_of(next), generation_of(next)), (0, 2));
+        assert_eq!(table.get(handle).unwrap_err().status(), MLN_STATUS_INVALID_STATE);
     }
 
     #[test]

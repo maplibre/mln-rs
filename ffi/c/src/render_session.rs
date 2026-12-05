@@ -44,8 +44,8 @@ impl CObject for Session {
         entry.clone()
     }
 
-    fn adopt(session: Self) -> Result<Session, Error> {
-        Ok(session)
+    fn adopt(session: Self) -> Session {
+        session
     }
 }
 
@@ -137,6 +137,9 @@ pub(crate) fn attach(
         driver_work_wake: Some(runtime_wake(&request.driver_work_wake)),
         producer_sync_kinds: request.producer_sync_kinds,
     };
+    // The handle's slot comes before the library owns the wakes' user data,
+    // so a full table fails the attach before then.
+    let reservation = handles::reserve::<Session>()?;
     // Accepted first, so that a wake that the session runs as it starts
     // reaches the caller.
     request.wakes().iter().for_each(|wake| wake.accept());
@@ -149,22 +152,12 @@ pub(crate) fn attach(
         // The session's handle holds the driver work's wake, so that its user
         // data lives as long as the handle: a core worker never runs it.
         let object = Session::new(session.clone(), map.clone(), Box::new(driver_work_wake));
-        match handles::insert(object) {
-            Ok(handle) => {
-                request = None;
-                attached(handle, completion);
-                Ok(())
-            }
-            Err(error) => {
-                revoke(&request);
-                let _ = session.dispose();
-                Err(error)
-            }
-        }
+        request = None;
+        attached(reservation.fill(object), completion);
     });
-    sent.unwrap_or_else(|error| {
+    sent.map_err(|error| {
         revoke(&request);
-        Err(error.into())
+        error.into()
     })
 }
 

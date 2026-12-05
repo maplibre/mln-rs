@@ -326,8 +326,9 @@ pub(crate) unsafe extern "C" fn mln_map_new(
         let out_map = unsafe { handles::out_handle(out_map, "out_map") }?;
         // SAFETY: the caller's contract.
         let surface = unsafe { read_surface(surface) }?;
+        let reservation = handles::reserve::<Map>()?;
         let map = Map::new(surface)?;
-        *out_map = handles::insert(map)?;
+        *out_map = reservation.fill(map);
         Ok(())
     })
 }
@@ -667,9 +668,10 @@ pub(crate) unsafe extern "C" fn mln_map_get_leader(
         // SAFETY: the caller's contract.
         let out_map = unsafe { handles::out_handle(out_map, "out_map") }?;
         let map = handles::resolve::<Map>(map)?;
+        let reservation = handles::reserve::<Map>()?;
         let map = map.get_leader();
         *out_map = match map {
-            Some(object) => handles::insert(object)?,
+            Some(object) => reservation.fill(object),
             None => handles::NULL,
         };
         Ok(())

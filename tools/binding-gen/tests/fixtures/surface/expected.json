@@ -1985,6 +1985,44 @@
       }
     },
     {
+      "id": "runtime.create_work",
+      "name": "create_work",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::create_work",
+      "c": "mln_runtime_create_work",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "services",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "handler",
+          "type": {
+            "ref": "request_handler"
+          }
+        }
+      ],
+      "result": {
+        "ref": "host_work"
+      },
+      "fallible": true,
+      "c_result": "work",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `services` is the largest count, which no service can count past."
+        }
+      ],
+      "doc": {
+        "summary": "Creates work as [[host_work.new]] does, whose requests a filter checks until the work ends."
+      }
+    },
+    {
       "id": "runtime.set_header_source",
       "name": "set_header_source",
       "module": "runtime",

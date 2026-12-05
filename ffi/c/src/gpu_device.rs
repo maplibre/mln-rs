@@ -23,8 +23,8 @@ impl CObject for GpuDevice {
         entry.clone()
     }
 
-    fn adopt(device: Self) -> Result<GpuDevice, Error> {
-        Ok(device)
+    fn adopt(device: Self) -> GpuDevice {
+        device
     }
 }
 

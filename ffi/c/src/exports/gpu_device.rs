@@ -405,6 +405,7 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_create(
         let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
         // SAFETY: the caller's contract.
         let (options, options_held) = unsafe { read_gpu_device_options(options) }?;
+        let reservation = handles::reserve::<GpuDevice>()?;
         // The library owns the user data from before the call, which may drop the registration
         // before it returns.
         options_held.accept();
@@ -414,7 +415,7 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_create(
             options_held.revoke();
         }
         let device = result?;
-        *out_device = handles::insert(device)?;
+        *out_device = reservation.fill(device);
         Ok(())
     })
 }
@@ -456,6 +457,7 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_vulkan(
         let descriptor = decode_vulkan_device_descriptor(descriptor)?;
         // SAFETY: the caller's contract.
         let (options, options_held) = unsafe { read_vulkan_device_options(options) }?;
+        let reservation = handles::reserve::<GpuDevice>()?;
         // The library owns the user data from before the call, which may drop the registration
         // before it returns.
         options_held.accept();
@@ -465,7 +467,7 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_vulkan(
             options_held.revoke();
         }
         let device = result?;
-        *out_device = handles::insert(device)?;
+        *out_device = reservation.fill(device);
         Ok(())
     })
 }
@@ -490,8 +492,9 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_metal(
         // SAFETY: the caller's contract.
         let descriptor = unsafe { abi::read_sized(descriptor) }?;
         let descriptor = decode_metal_device_descriptor(descriptor)?;
+        let reservation = handles::reserve::<GpuDevice>()?;
         let device = GpuDevice::wrap_metal(descriptor)?;
-        *out_device = handles::insert(device)?;
+        *out_device = reservation.fill(device);
         Ok(())
     })
 }
@@ -516,8 +519,9 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_d3d12(
         // SAFETY: the caller's contract.
         let descriptor = unsafe { abi::read_sized(descriptor) }?;
         let descriptor = decode_d3d12_device_descriptor(descriptor)?;
+        let reservation = handles::reserve::<GpuDevice>()?;
         let device = GpuDevice::wrap_d3d12(descriptor)?;
-        *out_device = handles::insert(device)?;
+        *out_device = reservation.fill(device);
         Ok(())
     })
 }
@@ -550,8 +554,9 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_open_gl(
         let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
         // SAFETY: the caller's contract.
         let descriptor = unsafe { read_open_gl_context_descriptor(descriptor) }?;
+        let reservation = handles::reserve::<GpuDevice>()?;
         let device = GpuDevice::wrap_open_gl(descriptor)?;
-        *out_device = handles::insert(device)?;
+        *out_device = reservation.fill(device);
         Ok(())
     })
 }
@@ -573,8 +578,9 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_web_gpu(
         // SAFETY: the caller's contract.
         let descriptor = unsafe { abi::read_sized(descriptor) }?;
         let descriptor = decode_web_gpu_device_descriptor(descriptor)?;
+        let reservation = handles::reserve::<GpuDevice>()?;
         let device = GpuDevice::wrap_web_gpu(descriptor)?;
-        *out_device = handles::insert(device)?;
+        *out_device = reservation.fill(device);
         Ok(())
     })
 }

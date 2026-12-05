@@ -192,6 +192,22 @@ impl Runtime {
         Ok(())
     }
 
+    /// Creates work as [`HostWork::new`] does, whose requests a filter checks
+    /// until the work ends.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidArgument`] when `services` is the largest
+    ///   count, which no service can count past.
+    pub fn create_work(&self, services: u32, handler: RequestHandler) -> Result<HostWork, Error> {
+        if services == u32::MAX {
+            return Err(Error::new(ErrorKind::InvalidArgument, "no service can count past u32::MAX"));
+        }
+        let work = HostWork::new(services)?;
+        *work.0.filter.lock() = Some(handler.callback);
+        Ok(work)
+    }
+
     /// Adds headers to the runtime's requests.
     pub fn set_header_source(&self, source: HeaderSourcing) -> Result<(), Error> {
         *self.0.headers.lock() = Some(Arc::from(source.callback));
@@ -562,6 +578,8 @@ pub struct HostWorkState {
     services: Mutex<u32>,
     /// What completes a pending release, which the next service runs.
     release: Mutex<Option<Resolve>>,
+    /// What filters the work's requests.
+    filter: Mutex<Option<Box<dyn RequestFilter>>>,
 }
 
 /// What completes a pending release.
@@ -572,7 +590,11 @@ impl HostWork {
     /// Creates work that no thread has serviced yet, whose count of
     /// services starts at `services`.
     pub fn new(services: u32) -> Result<Self, Error> {
-        Ok(Self(Arc::new(HostWorkState { services: Mutex::new(services), release: Mutex::new(None) })))
+        Ok(Self(Arc::new(HostWorkState {
+            services: Mutex::new(services),
+            release: Mutex::new(None),
+            filter: Mutex::new(None),
+        })))
     }
 
     /// Ends the work once a service runs what it left.

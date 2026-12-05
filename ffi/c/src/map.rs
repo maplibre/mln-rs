@@ -31,8 +31,8 @@ impl CObject for Map {
         entry.clone()
     }
 
-    fn adopt(map: Self) -> Result<Map, Error> {
-        Ok(map)
+    fn adopt(map: Self) -> Map {
+        map
     }
 }
 

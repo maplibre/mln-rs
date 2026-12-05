@@ -470,6 +470,27 @@ pub const Runtime = struct {
         try support.call(c.mln_runtime_set_request_filter, .{ self.handle, &raw_handler }, diagnostic);
     }
 
+    /// Creates work as `HostWork.new()` does, whose requests a filter checks
+    /// until the work ends.
+    ///
+    /// Errors:
+    /// - `error.InvalidArgument` when `services` is the largest count, which no
+    ///   service can count past.
+    ///
+    /// The caller disposes of the result.
+    ///
+    /// C: `mln_runtime_create_work`
+    pub fn createWork(self: Runtime, allocator: Allocator, services: u32, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!HostWork {
+        var arena_state: std.heap.ArenaAllocator = .init(allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const raw_handler = try handler.intoC(arena);
+        errdefer support.releaseUserData(raw_handler.user_data);
+        var out: c.mln_host_work = 0;
+        try support.call(c.mln_runtime_create_work, .{ self.handle, services, &raw_handler, &out }, diagnostic);
+        return .{ .handle = out };
+    }
+
     /// Adds headers to the runtime's requests.
     ///
     /// C: `mln_runtime_set_header_source`

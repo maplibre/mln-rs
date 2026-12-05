@@ -6,7 +6,6 @@
 use mln_ffi_runtime::api::runtime::{CacheView, HostWork, Registry, RequestQuestion, Runtime};
 use mln_ffi_runtime::api::values::Map;
 
-use crate::error::Error;
 use crate::handles::{CObject, HandleKind, HandleTable};
 
 macro_rules! objects {
@@ -24,8 +23,8 @@ macro_rules! objects {
                     entry.clone()
                 }
 
-                fn adopt(object: Self) -> Result<Self, Error> {
-                    Ok(object)
+                fn adopt(object: Self) -> Self {
+                    object
                 }
             }
         )*

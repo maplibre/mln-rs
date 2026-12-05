@@ -14,6 +14,7 @@ use mln_ffi_runtime::api::runtime::{
     RewriteRules, Runtime, RuntimeEvent, RuntimeEventCallback, RuntimeEventHandler,
     RuntimeInfo, RuntimeOptions, UrlRewriter, UrlRewriting, WatchOptions, ZoomLevels,
 };
+use mln_ffi_runtime::api::values::Map;
 
 use crate::abi::{self, Fields};
 use crate::buffer::{self, LentText};
@@ -948,8 +949,9 @@ pub(crate) unsafe extern "C" fn mln_runtime_new(
         let out_runtime = unsafe { handles::out_handle(out_runtime, "out_runtime") }?;
         // SAFETY: the caller's contract.
         let options = unsafe { read_runtime_options(options) }?;
+        let reservation = handles::reserve::<Runtime>()?;
         let runtime = Runtime::new(options)?;
-        *out_runtime = handles::insert(runtime)?;
+        *out_runtime = reservation.fill(runtime);
         Ok(())
     })
 }
@@ -1199,8 +1201,9 @@ pub(crate) unsafe extern "C" fn mln_runtime_begin_cache_view(
         // SAFETY: the caller's contract.
         let out_view = unsafe { handles::out_handle(out_view, "out_view") }?;
         let runtime = handles::resolve::<Runtime>(runtime)?;
+        let reservation = handles::reserve::<CacheView>()?;
         let view = runtime.begin_cache_view()?;
-        *out_view = handles::insert(view)?;
+        *out_view = reservation.fill(view);
         Ok(())
     })
 }
@@ -1247,8 +1250,9 @@ pub(crate) unsafe extern "C" fn mln_runtime_create_map(
         let runtime = handles::resolve::<Runtime>(runtime)?;
         // SAFETY: the caller's contract.
         let surface = unsafe { read_surface(surface) }?;
+        let reservation = handles::reserve::<Map>()?;
         let map = runtime.create_map(surface)?;
-        *out_map = handles::insert(map)?;
+        *out_map = reservation.fill(map);
         Ok(())
     })
 }
@@ -1292,6 +1296,40 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_request_filter(
             registration.revoke();
         }
         result?;
+        Ok(())
+    })
+}
+
+/// Creates work as `mln_host_work_new()` does, whose requests a filter checks until the work ends.
+///
+/// # Safety
+///
+/// `handler`, `out_work` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_create_work(
+    runtime: mln_runtime,
+    services: u32,
+    handler: *const mln_request_handler,
+    out_work: *mut mln_host_work,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let out_work = unsafe { handles::out_handle(out_work, "out_work") }?;
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let (handler, registration) = unsafe { read_request_handler(handler) }?;
+        let reservation = handles::reserve::<HostWork>()?;
+        // The library owns the user data from before the call, which may drop the registration
+        // before it returns.
+        registration.accept();
+        let result = runtime.create_work(services, handler);
+        if result.is_err() {
+            // A call that fails leaves the user data with the caller.
+            registration.revoke();
+        }
+        let work = result?;
+        *out_work = reservation.fill(work);
         Ok(())
     })
 }
@@ -1844,9 +1882,10 @@ pub(crate) unsafe extern "C" fn mln_registry_load(
         let path = unsafe { buffer::text(path, "path") }?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
+        let reservation = handles::reserve::<Registry>()?;
         let started = Registry::load(path)?;
         // The completion may run before this call returns, and read the handle there.
-        *out_plugins = handles::insert(started.object)?;
+        *out_plugins = reservation.fill(started.object);
         completion::forward(
             started.ready,
             Some(pending.accept()),
@@ -1876,8 +1915,9 @@ pub(crate) unsafe extern "C" fn mln_host_work_new(
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         let out_work = unsafe { handles::out_handle(out_work, "out_work") }?;
+        let reservation = handles::reserve::<HostWork>()?;
         let work = HostWork::new(services)?;
-        *out_work = handles::insert(work)?;
+        *out_work = reservation.fill(work);
         Ok(())
     })
 }

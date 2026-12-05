@@ -179,8 +179,17 @@ class Runtime:
         """Filters the runtime's requests.
 
         :param rules: The hosts that requests may go to, which decide for a
-            :meth:`RequestFilter <mln.runtime.Runtime.set_request_filter>` where a
-            host's own code can't.
+            ``RequestFilter`` where a host's own code can't.
+        """
+
+    def create_work(self, services: int, rules: RequestRules) -> HostWork:
+        """Creates work as :class:`~mln.runtime.HostWork` does, whose requests a
+        filter checks until the work ends.
+
+        :param rules: The hosts that requests may go to, which decide for a
+            ``RequestFilter`` where a host's own code can't.
+        :raises ~mln.errors.InvalidArgumentError: when ``services`` is the largest
+            count, which no service can count past.
         """
 
     def set_header_source(self, rules: HeaderRules) -> None:
@@ -287,8 +296,7 @@ class Runtime:
     def request(self, url: str) -> None:
         """Makes a request of ``url``, which the runtime's
         :meth:`UrlRewriter <mln.runtime.Runtime.set_url_rewriter>` rewrites, its
-        :meth:`RequestFilter <mln.runtime.Runtime.set_request_filter>` allows or
-        not, with the headers of its
+        ``RequestFilter`` allows or not, with the headers of its
         :meth:`HeaderSource <mln.runtime.Runtime.set_header_source>`, and which
         its :meth:`RequestCallback <mln.runtime.Runtime.requests>` asks about.
 
@@ -317,9 +325,8 @@ class Runtime:
 
 @dataclass(frozen=True, slots=True)
 class RequestRules:
-    """The hosts that requests may go to, which decide for a
-    :meth:`RequestFilter <mln.runtime.Runtime.set_request_filter>` where a host's
-    own code can't.
+    """The hosts that requests may go to, which decide for a ``RequestFilter`` where
+    a host's own code can't.
     """
 
     allowed_hosts: Sequence[str]

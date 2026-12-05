@@ -1238,8 +1238,9 @@ pub(crate) unsafe extern "C" fn mln_gesture_recognizer_create(
         let map = handles::resolve::<Map>(map)?;
         // SAFETY: the caller's contract.
         let options = unsafe { read_gesture_options(options) }?;
+        let reservation = handles::reserve::<GestureRecognizer>()?;
         let recognizer = map.create_gesture_recognizer(options)?;
-        *out_recognizer = handles::insert(recognizer)?;
+        *out_recognizer = reservation.fill(recognizer);
         Ok(())
     })
 }

@@ -184,6 +184,7 @@ pub const Runtime = struct {
     pub fn take(self: Runtime, registry: ?Registry, diagnostic: ?*Diagnostic) Error!void;
     pub fn createMap(self: Runtime, surface: Surface, diagnostic: ?*Diagnostic) Error!Map;
     pub fn setRequestFilter(self: Runtime, allocator: Allocator, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn createWork(self: Runtime, allocator: Allocator, services: u32, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!HostWork;
     pub fn setHeaderSource(self: Runtime, allocator: Allocator, source: HeaderSourcing, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn prefetch(self: Runtime, options: PrefetchOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn watch(self: Runtime, options: WatchOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;

@@ -504,8 +504,8 @@ impl PyRuntime {
 
     /// Filters the runtime's requests.
     ///
-    /// :param rules: The hosts that requests may go to, which decide for a :meth:`RequestFilter
-    ///     <mln.runtime.Runtime.set_request_filter>` where a host's own code can't.
+    /// :param rules: The hosts that requests may go to, which decide for a ``RequestFilter`` where a
+    ///     host's own code can't.
     #[pyo3(signature = (rules))]
     fn set_request_filter<'py>(
         &self,
@@ -518,6 +518,33 @@ impl PyRuntime {
         };
         let object = self.0.get(py)?;
         runtime::call(py, move || object.set_request_filter(param_handler))
+    }
+
+    /// Creates work as :class:`~mln.runtime.HostWork` does, whose requests a filter checks until the
+    /// work ends.
+    ///
+    /// :param rules: The hosts that requests may go to, which decide for a ``RequestFilter`` where a
+    ///     host's own code can't.
+    /// :raises ~mln.errors.InvalidArgumentError: when ``services`` is the largest count, which no
+    ///     service can count past.
+    #[pyo3(signature = (services, rules))]
+    fn create_work<'py>(
+        &self,
+        py: Python<'py>,
+        services: &Bound<'py, PyAny>,
+        rules: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let services = runtime::value::extract(services, Name::Arg("services"))?;
+        let rules = decode_request_rules(rules, Name::Arg("rules"))?;
+        let param_handler = api::runtime::RequestHandler {
+            callback: Box::new(rules),
+        };
+        let object = self.0.get(py)?;
+        let result = runtime::call(
+            py,
+            move || object.create_work(services, param_handler),
+        )?;
+        encode_host_work(py, result)
     }
 
     /// Adds headers to the runtime's requests.
@@ -783,9 +810,9 @@ impl PyRuntime {
     }
 
     /// Makes a request of ``url``, which the runtime's
-    /// :meth:`UrlRewriter <mln.runtime.Runtime.set_url_rewriter>` rewrites, its
-    /// :meth:`RequestFilter <mln.runtime.Runtime.set_request_filter>` allows or not, with the headers
-    /// of its :meth:`HeaderSource <mln.runtime.Runtime.set_header_source>`, and which its
+    /// :meth:`UrlRewriter <mln.runtime.Runtime.set_url_rewriter>` rewrites, its ``RequestFilter``
+    /// allows or not, with the headers of its
+    /// :meth:`HeaderSource <mln.runtime.Runtime.set_header_source>`, and which its
     /// :meth:`RequestCallback <mln.runtime.Runtime.requests>` asks about.
     ///
     /// :raises ~mln.errors.NotFoundError: when the filter doesn't allow the request.
@@ -1119,6 +1146,20 @@ pub(crate) struct PyHostWork(runtime::object::Handle<api::runtime::HostWork>);
 
 /// The Python object of each host work.
 static HOST_WORK_OBJECTS: runtime::object::Identity<api::runtime::HostWork> = runtime::object::Identity::new();
+
+/// The Python object of `object`: the `HostWork` that holds it, or a new one.
+pub(crate) fn encode_host_work(
+    py: Python<'_>,
+    object: api::runtime::HostWork,
+) -> PyResult<Bound<'_, PyAny>> {
+    let python = HOST_WORK_OBJECTS
+        .wrap(
+            py,
+            object,
+            |object| PyHostWork(runtime::object::Handle::new(object, "host work")),
+        )?;
+    Ok(python.into_any())
+}
 
 #[pymethods]
 impl PyHostWork {

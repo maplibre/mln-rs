@@ -25,8 +25,8 @@ impl CObject for RegistryBuilder {
         entry.clone()
     }
 
-    fn adopt(object: Self) -> Result<Self, Error> {
-        Ok(object)
+    fn adopt(object: Self) -> Self {
+        object
     }
 }
 
@@ -41,8 +41,8 @@ impl CObject for Registry {
         entry.clone()
     }
 
-    fn adopt(object: Self) -> Result<Self, Error> {
-        Ok(object)
+    fn adopt(object: Self) -> Self {
+        object
     }
 }
 

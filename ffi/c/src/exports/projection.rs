@@ -293,8 +293,9 @@ pub(crate) unsafe extern "C" fn mln_map_projection_create(
             let view = decode_map_view(view)?;
             Some(view)
         };
+        let reservation = handles::reserve::<MapProjection>()?;
         let projection = MapProjection::create(&for_map, view)?;
-        *out_projection = handles::insert(projection)?;
+        *out_projection = reservation.fill(projection);
         Ok(())
     })
 }

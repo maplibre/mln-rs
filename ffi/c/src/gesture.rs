@@ -5,7 +5,6 @@
 
 use mln_ffi_runtime::api::gesture::GestureRecognizer;
 
-use crate::error::Error;
 use crate::handles::{CObject, HandleKind, HandleTable};
 
 /// Recognizers, each behind its own lock: calls run on the caller's thread,
@@ -23,7 +22,7 @@ impl CObject for GestureRecognizer {
         entry.clone()
     }
 
-    fn adopt(object: Self) -> Result<Self, Error> {
-        Ok(object)
+    fn adopt(object: Self) -> Self {
+        object
     }
 }

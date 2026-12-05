@@ -553,6 +553,23 @@ MLN_API mln_status mln_runtime_set_request_filter(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
+/**
+ * Creates work as mln_host_work_new() does, whose requests a filter checks
+ * until the work ends.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_ARGUMENT when `services` is the largest count, which no
+ *   service can count past.
+ *
+ * Lifetimes:
+ * On success, `out_work` is a new handle, which the caller releases with
+ * mln_host_work_dispose().
+ */
+MLN_API mln_status mln_runtime_create_work(
+  mln_runtime runtime, uint32_t services, const mln_request_handler* handler,
+  mln_host_work* out_work, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
 /** Adds headers to the runtime's requests. */
 MLN_API mln_status mln_runtime_set_header_source(
   mln_runtime runtime, const mln_header_sourcing* source,

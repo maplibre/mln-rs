@@ -19,8 +19,8 @@ impl CObject for TileRequest {
         entry.clone()
     }
 
-    fn adopt(request: Self) -> Result<Self, Error> {
-        Ok(request)
+    fn adopt(request: Self) -> Self {
+        request
     }
 }
 

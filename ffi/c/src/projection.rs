@@ -20,8 +20,8 @@ impl CObject for MapProjection {
         entry.clone()
     }
 
-    fn adopt(projection: Self) -> Result<MapProjection, Error> {
-        Ok(projection)
+    fn adopt(projection: Self) -> MapProjection {
+        projection
     }
 }
 

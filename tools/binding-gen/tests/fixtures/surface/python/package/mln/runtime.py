@@ -89,9 +89,8 @@ Runtime = _native.runtime.Runtime
 
 @dataclass(frozen=True, slots=True)
 class RequestRules:
-    """The hosts that requests may go to, which decide for a
-    :meth:`RequestFilter <mln.runtime.Runtime.set_request_filter>` where a host's
-    own code can't.
+    """The hosts that requests may go to, which decide for a ``RequestFilter`` where
+    a host's own code can't.
     """
 
     allowed_hosts: Sequence[str]

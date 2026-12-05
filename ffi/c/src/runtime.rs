@@ -19,8 +19,8 @@ impl CObject for Runtime {
         entry.clone()
     }
 
-    fn adopt(runtime: Self) -> Result<Runtime, Error> {
-        Ok(runtime)
+    fn adopt(runtime: Self) -> Runtime {
+        runtime
     }
 }
 
