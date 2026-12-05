@@ -8,17 +8,17 @@ extension MapLibreNativeTests {
   @Suite struct Completions {
     @Test func anAsyncFunctionReturnsItsWorksValue() async throws {
       let directory = try TemporaryDirectory()
-      let runtime = try Runtime(options: RuntimeOptions(cachePath: directory.path("cache.db")))
-      try await runtime.runCacheDatabaseOperation(operation: .pack)
-      try await runtime.setMaximumAmbientCacheSize(size: 1 << 20)
+      let runtime = try Runtime(RuntimeOptions(cachePath: directory.path("cache.db")))
+      try await runtime.runCacheDatabaseOperation(.pack)
+      try await runtime.setMaximumAmbientCacheSize(1 << 20)
       try await runtime.release()
     }
 
     @Test func aCommandIsSentBeforeItsResultIsAwaited() async throws {
       let (runtime, map) = try await makeMap()
       // Commands run in the order they're sent: the second style wins.
-      let first = try map.setStyleJson(json: westBlueStyle)
-      let second = try map.setStyleJson(json: redStyle)
+      let first = try map.setStyleJSON(westBlueStyle)
+      let second = try map.setStyleJSON(redStyle)
       _ = try await second.value
       // A result can be awaited again, and after a later command's.
       _ = try await first.value
@@ -29,14 +29,14 @@ extension MapLibreNativeTests {
     @Test func aCommandThatFailsToSendThrowsAtOnce() async throws {
       let (runtime, map) = try await makeMap()
       try await map.release()
-      let error = #expect(throws: MapLibreError.self) { try map.setStyleJson(json: redStyle) }
+      let error = #expect(throws: MapLibreError.self) { try map.setStyleJSON(redStyle) }
       #expect(error?.kind == .invalidState)
       try await runtime.release()
     }
 
     @Test func aFailedCommandThrowsWhenAwaited() async throws {
       let (runtime, map) = try await makeMap()
-      let pending = try map.setStyleJson(json: "{")
+      let pending = try map.setStyleJSON("{")
       let error = await #expect(throws: MapLibreError.self) { _ = try await pending.value }
       #expect(error?.kind == .invalidArgument)
       try await release(runtime, map)
@@ -45,7 +45,7 @@ extension MapLibreNativeTests {
     @Test func aStartedObjectIsThereAtOnceAndAwaitsItsReadiness() async throws {
       let runtime = try Runtime()
       let started = try runtime.createMap(
-        options: MapOptions(
+        MapOptions(
           initialExtent: LogicalExtent(width: 8, height: 8, scaleFactor: 1),
           mapMode: .continuous
         )

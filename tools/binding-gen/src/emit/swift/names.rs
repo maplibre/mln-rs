@@ -1,7 +1,11 @@
 //! The Swift names of the model's items: `UpperCamelCase` types and
 //! modules' namespaces, and `lowerCamelCase` functions, properties,
 //! parameters and cases, each escaped with backticks where Swift reserves
-//! it.
+//! it. An initialism keeps one case, as the Swift API Design Guidelines
+//! have it: uppercase (`styleURL`, `GPUDevice`), or lowercase where it
+//! starts a `lowerCamelCase` name (`urlMatchFlags`).
+
+use crate::emit::text::is_initialism;
 
 /// Swift's keywords, which a declaration or a use can't take unescaped.
 const RESERVED: &[&str] = &[
@@ -97,6 +101,9 @@ pub(crate) fn lower_camel(name: &str) -> String {
 }
 
 fn capitalized(word: &str) -> String {
+    if is_initialism(word) {
+        return word.to_ascii_uppercase();
+    }
     let mut chars = word.chars();
     let mut out = String::with_capacity(word.len());
     if let Some(first) = chars.next() {
@@ -114,8 +121,14 @@ mod tests {
     fn names_take_swifts_case_and_escape_what_swift_reserves() {
         let cases = [
             (ty("log_severity"), "LogSeverity"),
-            (ty("d3d12_borrowed_texture"), "D3d12BorrowedTexture"),
+            (ty("d3d12_borrowed_texture"), "D3D12BorrowedTexture"),
+            (ty("open_gl_context_providers"), "OpenGLContextProviders"),
             (member("run_cache_database_operation"), "runCacheDatabaseOperation"),
+            (member("set_style_url"), "setStyleURL"),
+            (member("source_id"), "sourceID"),
+            (member("url_match_flags"), "urlMatchFlags"),
+            (member("gpu_device"), "gpuDevice"),
+            (member("idle"), "idle"),
             (member("default"), "`default`"),
             (member("none"), "none"),
             (member("in"), "`in`"),

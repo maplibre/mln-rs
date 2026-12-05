@@ -335,19 +335,49 @@ struct Shape<'a> {
 }
 
 impl Shape<'_> {
-    /// The argument labels, unescaped.
+    /// The argument labels, unescaped, `_` for none.
+    ///
+    /// The first argument has no label where the label would repeat what the
+    /// call already says, as the Swift API Design Guidelines have it: where
+    /// its name ends the function's base name, or an initializer's type
+    /// name (`setStyleURL(_:)`, `StyleExpression(_:)`), or ends the name of
+    /// its own type (`resize(_ extent: LogicalExtent)`).
     fn labels(&self) -> Vec<String> {
-        let mut labels = Vec::new();
+        let mut params: Vec<(&str, &TypeRef)> = Vec::new();
         for (index, param) in self.function.params.iter().enumerate() {
             match self.stream {
                 Some(stream) if stream.param == index => {
-                    labels.extend(stream.fields.iter().map(|field| names::plain(&field.name)));
+                    params.extend(stream.fields.iter().map(|field| (field.name.as_str(), &field.ty)));
                 }
-                _ => labels.push(names::plain(&param.name)),
+                _ => params.push((param.name.as_str(), &param.ty)),
             }
         }
-        labels
+        let base = match self.placement {
+            Placement::Init => self.function.owner.as_deref().unwrap_or_default(),
+            _ => self.function.stream_name.as_deref().filter(|_| self.stream.is_some()).unwrap_or(&self.function.name),
+        };
+        params
+            .iter()
+            .enumerate()
+            .map(
+                |(index, (name, ty))| {
+                    if index == 0 && repeats(base, name, ty) { "_".to_owned() } else { names::plain(name) }
+                },
+            )
+            .collect()
     }
+}
+
+/// Whether a first argument `name` of `ty` repeats what a call of `base`
+/// says: its name's last word ends `base`, or its name ends its type's id.
+fn repeats(base: &str, name: &str, ty: &TypeRef) -> bool {
+    let last = name.rsplit('_').next().unwrap_or(name);
+    let ends = |id: &str, tail: &str| id == tail || id.ends_with(&format!("_{tail}"));
+    let ty = match ty {
+        TypeRef::Optional(inner) => inner,
+        ty => ty,
+    };
+    ends(base, last) || matches!(ty, TypeRef::Ref(id) if ends(id, name))
 }
 
 struct Emitter<'m, 'a> {
@@ -582,14 +612,20 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 (Placement::Init, "init".to_owned())
             }
             (Role::Constructor, Some(_)) => (Placement::Static, names::plain(&function.name)),
-            (_, Some(_)) => (Placement::Method, names::plain(&function.name)),
-            (_, None) => (Placement::Free, names::plain(&function.name)),
+            // An accessor names what it returns, without `get`.
+            (_, Some(_)) => (Placement::Method, names::plain(Self::without_get(&function.name))),
+            (_, None) => (Placement::Free, names::plain(Self::without_get(&function.name))),
         };
         let name = match (&stream, &function.stream_name) {
             (Some(_), Some(stream_name)) => names::plain(stream_name),
             _ => name,
         };
         Ok(Shape { function, placement, name, stream })
+    }
+
+    /// `name` without a leading `get_`.
+    fn without_get(name: &str) -> &str {
+        name.strip_prefix("get_").unwrap_or(name)
     }
 
     /// The function that revoke id `revoke` names: a free function of the
@@ -2306,6 +2342,11 @@ impl<'m, 'a> Emitter<'m, 'a> {
             (Placement::Static, _) => format!(" -> {}", owner_name.clone().unwrap_or_default()),
             _ => arrow,
         };
+        if shape.labels().first().is_some_and(|label| label == "_")
+            && let Some(first) = decls.first_mut()
+        {
+            *first = format!("_ {first}");
+        }
         out.push_str(&declaration(&head, &decls, &format!("{effects}{returned}"), indent));
         out.push_str(" {\n");
         let mut body: Vec<String> = Vec::new();

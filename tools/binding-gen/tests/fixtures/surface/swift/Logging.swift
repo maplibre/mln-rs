@@ -63,7 +63,7 @@ public struct LogMessage: Hashable, Sendable {
 
 extension Runtime {
   /// Sets the least severity that the runtime's maps log.
-  public func setLogSeverity(severity: LogSeverity) throws(MapLibreError) {
+  public func setLogSeverity(_ severity: LogSeverity) throws(MapLibreError) {
     try call {
       mln_runtime_set_log_severity(handle.raw, mln_log_severity(rawValue: severity.rawValue), $0)
     }

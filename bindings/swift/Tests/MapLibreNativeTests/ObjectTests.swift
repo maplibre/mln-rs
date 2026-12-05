@@ -35,7 +35,7 @@ extension MapLibreNativeTests {
       // disposes of itself, which lets the runtime's release finish.
       let runtime = try Runtime()
       var map: Map? = try await runtime.createMap(
-        options: MapOptions(
+        MapOptions(
           initialExtent: LogicalExtent(width: 8, height: 8, scaleFactor: 1),
           mapMode: .continuous
         )
@@ -49,7 +49,7 @@ extension MapLibreNativeTests {
       let (runtime, map) = try await makeMap()
       let frames = Signal()
       let session = try await map.attach(
-        target: .offscreen(OffscreenTarget(logicalSize: LogicalSize(width: 64, height: 32))),
+        .offscreen(OffscreenTarget(logicalSize: LogicalSize(width: 64, height: 32))),
         options: RenderSessionAttachOptions(
           driver: .coreWorker,
           producerSyncKinds: [],

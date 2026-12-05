@@ -304,7 +304,7 @@ extension NativeWindow {
 /// An image of the host's swapchain, by its platform's nonzero integer.
 ///
 /// It is never 0: an optional value holds none.
-public struct ImageId: RawRepresentable, Hashable, Sendable {
+public struct ImageID: RawRepresentable, Hashable, Sendable {
   public var rawValue: UInt64
 
   public init?(rawValue: UInt64) {
@@ -316,12 +316,12 @@ public struct ImageId: RawRepresentable, Hashable, Sendable {
 /// The images that a frame draws into.
 public struct FrameImages: Hashable, Sendable {
   /// The image of the frame's colors.
-  public var color: ImageId
+  public var color: ImageID
   /// The image of its depth, or none.
-  public var depth: ImageId?
+  public var depth: ImageID?
 
   /// The frame images of these values.
-  public init(color: ImageId, depth: ImageId? = nil) {
+  public init(color: ImageID, depth: ImageID? = nil) {
     self.color = color
     self.depth = depth
   }
@@ -330,8 +330,8 @@ public struct FrameImages: Hashable, Sendable {
 extension FrameImages {
   init(decoding raw: mln_frame_images) throws(MapLibreError) {
     try self.init(
-      color: platformObject(ImageId(rawValue: raw.color)),
-      depth: ImageId(rawValue: raw.depth)
+      color: platformObject(ImageID(rawValue: raw.color)),
+      depth: ImageID(rawValue: raw.depth)
     )
   }
 
@@ -370,7 +370,7 @@ public final class Frame: Hashable, Sendable {
   ///
   /// Only on Linux and Windows: elsewhere the library fails with
   /// ``MapLibreError/Kind/unsupported``.
-  public func getImages() throws(MapLibreError) -> FrameImages {
+  public func images() throws(MapLibreError) -> FrameImages {
     var out = mln_frame_images()
     out.size = cSize(of: mln_frame_images.self)
     try call {
@@ -441,7 +441,7 @@ public final class Map: Hashable, Sendable {
   }
 
   /// Creates a map.
-  public convenience init(surface: Surface) throws(MapLibreError) {
+  public convenience init(_ surface: Surface) throws(MapLibreError) {
     let arena = Arena()
     defer { arena.end() }
     var out: mln_map = 0
@@ -452,7 +452,7 @@ public final class Map: Hashable, Sendable {
   }
 
   /// Moves the camera.
-  public func jumpTo(options: CameraOptions = .init()) throws(MapLibreError) {
+  public func jumpTo(_ options: CameraOptions = .init()) throws(MapLibreError) {
     let arena = Arena()
     defer { arena.end() }
     try call {
@@ -461,7 +461,7 @@ public final class Map: Hashable, Sendable {
   }
 
   /// Pads the camera as ``PaddingOptions`` say.
-  public func pad(options: PaddingOptions = .init()) throws(MapLibreError) {
+  public func pad(_ options: PaddingOptions = .init()) throws(MapLibreError) {
     let arena = Arena()
     defer { arena.end() }
     try call {
@@ -472,7 +472,7 @@ public final class Map: Hashable, Sendable {
   /// Centers the map, or keeps its center for none, at a zoom, or its zoom for none, and shows
   /// overlays, or keeps its overlays for none.
   public func setCenter(
-    center: LatLng? = nil,
+    _ center: LatLng? = nil,
     zoom: Double? = nil,
     overlays: DebugOverlays? = nil
   ) throws(MapLibreError) {
@@ -490,7 +490,7 @@ public final class Map: Hashable, Sendable {
   }
 
   /// Reads the map's center.
-  public func getCenter() throws(MapLibreError) -> LatLng {
+  public func center() throws(MapLibreError) -> LatLng {
     var out = mln_lat_lng()
     try call {
       mln_map_get_center(handle.raw, &out, $0)
@@ -499,7 +499,7 @@ public final class Map: Hashable, Sendable {
   }
 
   /// Reads the map's zoom, if it has one.
-  public func getZoom() -> Double? {
+  public func zoom() -> Double? {
     var out = Double(0)
     var has = false
     callInfallible("mln_map_get_zoom") {
@@ -510,7 +510,7 @@ public final class Map: Hashable, Sendable {
   }
 
   /// Reads the overlays that the map shows.
-  public func getDebug() -> DebugOverlays {
+  public func debug() -> DebugOverlays {
     var out = UInt64(0)
     callInfallible("mln_map_get_debug") {
       mln_map_get_debug(handle.raw, &out, $0)
@@ -519,7 +519,7 @@ public final class Map: Hashable, Sendable {
   }
 
   /// Reads a source's state, or none when the map has no such source.
-  public func getSourceState(id: String) throws(MapLibreError) -> SourceState? {
+  public func sourceState(id: String) throws(MapLibreError) -> SourceState? {
     let arena = Arena()
     defer { arena.end() }
     var out = mln_source_state()
@@ -536,7 +536,7 @@ public final class Map: Hashable, Sendable {
   /// - Throws: ``MapLibreError`` of kind:
   ///   - ``MapLibreError/Kind/failed`` when the result holds a kind of union that this binding
   ///     doesn't know, of a newer library's.
-  public func getSurface() throws(MapLibreError) -> Surface {
+  public func surface() throws(MapLibreError) -> Surface {
     var out = mln_surface()
     try call {
       mln_map_get_surface(handle.raw, &out, $0)
@@ -544,12 +544,12 @@ public final class Map: Hashable, Sendable {
     return try Surface(decoding: out)
   }
 
-  /// Reads how the camera was last moved, as ``Map/jumpTo(options:)`` takes it.
+  /// Reads how the camera was last moved, as ``Map/jumpTo(_:)`` takes it.
   ///
   /// - Throws: ``MapLibreError`` of kind:
   ///   - ``MapLibreError/Kind/failed`` when the result holds a kind of union that this binding
   ///     doesn't know, of a newer library's.
-  public func getCamera() throws(MapLibreError) -> CameraOptions {
+  public func camera() throws(MapLibreError) -> CameraOptions {
     var out = mln_camera_options()
     out.size = cSize(of: mln_camera_options.self)
     try call {
@@ -558,7 +558,7 @@ public final class Map: Hashable, Sendable {
     return try CameraOptions(decoding: out)
   }
 
-  /// Reads how the camera was last moved, as ``Map/getCamera()`` does, once the map has applied its
+  /// Reads how the camera was last moved, as ``Map/camera()`` does, once the map has applied its
   /// earlier commands.
   public func readCamera() async throws(MapLibreError) -> CameraOptions {
     let arena = Arena()
@@ -580,7 +580,7 @@ public final class Map: Hashable, Sendable {
   /// - Throws: ``MapLibreError`` of kind:
   ///   - ``MapLibreError/Kind/failed`` when the result holds a kind of union that this binding
   ///     doesn't know, of a newer library's.
-  public func getStatus() throws(MapLibreError) -> MapStatus {
+  public func status() throws(MapLibreError) -> MapStatus {
     return try handle.lending {
       var out = mln_map_status()
       out.size = cSize(of: mln_map_status.self)
@@ -594,7 +594,7 @@ public final class Map: Hashable, Sendable {
   /// Reads the map that this one follows, if any.
   ///
   /// The result is a new object of the caller's.
-  public func getLeader() throws(MapLibreError) -> Map? {
+  public func leader() throws(MapLibreError) -> Map? {
     var out: mln_map = 0
     try call {
       mln_map_get_leader(handle.raw, &out, $0)
@@ -610,7 +610,7 @@ public final class Map: Hashable, Sendable {
   }
 
   /// Draws into a window from now on.
-  public func setWindow(window: NativeWindow) throws(MapLibreError) {
+  public func setWindow(_ window: NativeWindow) throws(MapLibreError) {
     let arena = Arena()
     defer { arena.end() }
     try call {
@@ -622,7 +622,7 @@ public final class Map: Hashable, Sendable {
   ///
   /// - Throws: ``MapLibreError`` of kind:
   ///   - ``MapLibreError/Kind/notFound`` when the map has no window.
-  public func getWindow() throws(MapLibreError) -> NativeWindow {
+  public func window() throws(MapLibreError) -> NativeWindow {
     var out = mln_native_window()
     out.size = cSize(of: mln_native_window.self)
     try call {
@@ -634,7 +634,7 @@ public final class Map: Hashable, Sendable {
   /// Lends the map's next frame, drawn into `images`, or none while the map has no surface to draw.
   ///
   /// The result is a new object of the caller's.
-  public func acquireFrame(images: FrameImages) throws(MapLibreError) -> Frame? {
+  public func acquireFrame(_ images: FrameImages) throws(MapLibreError) -> Frame? {
     let arena = Arena()
     defer { arena.end() }
     var out: mln_frame = 0

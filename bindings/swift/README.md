@@ -21,21 +21,25 @@ wraps them in Swift's terms.
 ```swift
 import MapLibreNative
 
-let expression = try StyleExpression(expression: #"["*", ["zoom"], 2]"#)
-let json = try expression.evaluate(inputs: StyleExpressionInputs(zoom: 3))
+let expression = try StyleExpression(#"["*", ["zoom"], 2]"#)
+let json = try expression.evaluate(StyleExpressionInputs(zoom: 3))
 
 let runtime = try Runtime()
 let map = try await runtime.createMap(
-  options: MapOptions(
+  MapOptions(
     initialExtent: LogicalExtent(width: 512, height: 512, scaleFactor: 2),
     mapMode: .continuous
   )
 ).value
-try map.setStyleUrl(url: "https://demotiles.maplibre.org/style.json")
+try map.setStyleURL("https://demotiles.maplibre.org/style.json")
 ```
 
 ## How the C API looks in Swift
 
+- Names follow the Swift API Design Guidelines: initialisms keep one case
+  (`styleURL`, `GPUDevice`), an accessor drops the C API's `get`
+  (`map.camera()`), and a first argument whose label would repeat the call's
+  name or its type has none (`setStyleURL(_:)`, `resize(_:)`).
 - A function that can fail throws `MapLibreError`, typed: its `kind` says what
   went wrong, and its `message` holds the library's diagnostic. `kind.category`
   groups the kinds as the other bindings' error types do. A function that the

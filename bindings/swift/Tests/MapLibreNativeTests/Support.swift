@@ -58,8 +58,8 @@ struct TemporaryDirectory: ~Copyable {
 
 /// Opens the cache database at `path`, and waits until the runtime has.
 func openCache(_ path: String) async throws {
-  let runtime = try Runtime(options: RuntimeOptions(cachePath: path))
-  try await runtime.runCacheDatabaseOperation(operation: .pack)
+  let runtime = try Runtime(RuntimeOptions(cachePath: path))
+  try await runtime.runCacheDatabaseOperation(.pack)
   try await runtime.release()
 }
 
@@ -70,12 +70,12 @@ func makeMap(
 ) async throws -> (Runtime, Map) {
   let runtime = try Runtime()
   let map = try await runtime.createMap(
-    options: MapOptions(
+    MapOptions(
       initialExtent: LogicalExtent(width: 64, height: 32, scaleFactor: 1),
       mapMode: mode
     )
   ).value
-  _ = try await map.setStyleJson(json: style).value
+  _ = try await map.setStyleJSON(style).value
   return (runtime, map)
 }
 
@@ -86,7 +86,7 @@ func release(_ runtime: Runtime, _ map: Map) async throws {
 }
 
 /// The RGBA bytes of the pixel at `x`, `y` of `image`.
-func pixel(_ image: PremultipliedRgba8Image, x: Int, y: Int) -> [UInt8] {
+func pixel(_ image: PremultipliedRGBA8Image, x: Int, y: Int) -> [UInt8] {
   let start = y * Int(image.stride) + x * 4
   return Array(image.pixels[start..<start + 4])
 }
@@ -95,10 +95,10 @@ func pixel(_ image: PremultipliedRgba8Image, x: Int, y: Int) -> [UInt8] {
 /// by the time the call that logs it returns, runs `body`, and leaves no
 /// callback behind.
 func withSynchronousLogs<T>(_ body: () async throws -> T) async throws -> T {
-  Logging.setAsyncSeverityMask(mask: [])
+  Logging.setAsyncSeverityMask([])
   defer {
     Logging.clearCallback()
-    Logging.setAsyncSeverityMask(mask: .default)
+    Logging.setAsyncSeverityMask(.default)
   }
   return try await body()
 }

@@ -28,14 +28,14 @@ extension MapLibreNativeTests {
     @Test func theProcessExitsWithWorkLeftUnawaited() async {
       await #expect(processExitsWith: .success) {
         guard let runtime = try? Runtime() else { exit(1) }
-        Task { try? await runtime.runCacheDatabaseOperation(operation: .pack) }
+        Task { try? await runtime.runCacheDatabaseOperation(.pack) }
         exit(0)
       }
     }
 
     @Test func theProcessExitsWhileTheLibrarysThreadsLog() async {
       await #expect(processExitsWith: .success) {
-        Logging.setAsyncSeverityMask(mask: .all)
+        Logging.setAsyncSeverityMask(.all)
         let messages = try? Logging.messages(platformSeverities: [])
         for runtime in (0..<8).compactMap({ _ in try? Runtime() }) {
           try? runtime.dispose()

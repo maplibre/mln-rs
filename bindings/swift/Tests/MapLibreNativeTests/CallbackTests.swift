@@ -25,21 +25,21 @@ extension MapLibreNativeTests {
         routes: [ResourceRoute(kinds: [], flags: .glob, url: "test://**")]
       )
       let map = try await runtime.createMap(
-        options: MapOptions(
+        MapOptions(
           initialExtent: LogicalExtent(width: 8, height: 8, scaleFactor: 1),
           mapMode: .continuous
         )
       ).value
-      let styled = try map.setStyleUrl(url: "test://style.json")
+      let styled = try map.setStyleURL("test://style.json")
 
       var iterator = requests.makeAsyncIterator()
       let requested = try #require(try await iterator.next())
       #expect(requested.info.kind == .style)
-      #expect(requested.info.requestedUrl == "test://style.json")
-      try requested.request.complete(response: Self.ok(Self.emptyStyle))
+      #expect(requested.info.requestedURL == "test://style.json")
+      try requested.request.complete(Self.ok(Self.emptyStyle))
       // The answer consumed the request.
       let again = #expect(throws: MapLibreError.self) {
-        try requested.request.complete(response: Self.ok(Self.emptyStyle))
+        try requested.request.complete(Self.ok(Self.emptyStyle))
       }
       #expect(again?.kind == .invalidState)
       _ = try await styled.value
@@ -56,17 +56,17 @@ extension MapLibreNativeTests {
       let second = try runtime.resourceRequests(routes: routes)
       first.finish()
       let map = try await runtime.createMap(
-        options: MapOptions(
+        MapOptions(
           initialExtent: LogicalExtent(width: 8, height: 8, scaleFactor: 1),
           mapMode: .continuous
         )
       ).value
-      let styled = try map.setStyleUrl(url: "test://style.json")
+      let styled = try map.setStyleURL("test://style.json")
 
       var iterator = second.makeAsyncIterator()
       let requested = try #require(try await iterator.next())
-      #expect(requested.info.requestedUrl == "test://style.json")
-      try requested.request.complete(response: Self.ok(Self.emptyStyle))
+      #expect(requested.info.requestedURL == "test://style.json")
+      try requested.request.complete(Self.ok(Self.emptyStyle))
       _ = try await styled.value
 
       second.finish()
@@ -86,7 +86,7 @@ extension MapLibreNativeTests {
             _ = probe
             return url
           })
-          _ = try await runtime.setResourceTransform(transform: transform).value
+          _ = try await runtime.setResourceTransform(transform).value
         }
         if clear {
           _ = try await runtime.clearResourceTransform().value
@@ -97,10 +97,10 @@ extension MapLibreNativeTests {
               kinds: .style,
               flags: .glob,
               url: "https://example.com/**",
-              parameters: [UrlQueryParameter(name: "key", value: "secret")]
+              parameters: [URLQueryParameter(name: "key", value: "secret")]
             )
           ])
-          _ = try await runtime.setResourceTransform(transform: rules).value
+          _ = try await runtime.setResourceTransform(rules).value
         }
         // The library releases the closure on one of its threads.
         try await dropped.value
@@ -114,9 +114,9 @@ extension MapLibreNativeTests {
       let dropped = try #require(probe).dropped
       let locks = Counter()
       let error = #expect(throws: MapLibreError.self) {
-        try GpuDevice.create(
-          options: GpuDeviceOptions(
-            adapterUuid: Array(repeating: 0, count: 7),
+        try GPUDevice.create(
+          GPUDeviceOptions(
+            adapterUUID: Array(repeating: 0, count: 7),
             queueLock: QueueLock(callback: { [probe] _ in
               _ = probe
               locks.add()
@@ -133,7 +133,7 @@ extension MapLibreNativeTests {
     @Test func aSourceTypesStreamEndsOnceItsBuilderDropsIt() async throws {
       var builder: RegistryBuilder? = RegistryBuilder()
       let requests = try #require(builder).tileRequests(
-        options: PluginSourceTypeOptions(name: "test.swift-source", kind: .raster)
+        PluginSourceTypeOptions(name: "test.swift-source", kind: .raster)
       )
       builder = nil
       var iterator = requests.makeAsyncIterator()
@@ -145,7 +145,7 @@ extension MapLibreNativeTests {
       // A buffer this wide overflows a 512 pixel tile's coordinates.
       let tooWide = #expect(throws: MapLibreError.self) {
         try builder.tileRequests(
-          options: PluginSourceTypeOptions(
+          PluginSourceTypeOptions(
             name: "test.swift-source",
             kind: .geometry(PluginGeometrySourceOptions(buffer: 70000))
           )
@@ -156,8 +156,8 @@ extension MapLibreNativeTests {
         name: "test.swift-source",
         kind: .geometry(PluginGeometrySourceOptions(buffer: 64))
       )
-      _ = try builder.tileRequests(options: fits)
-      let twice = #expect(throws: MapLibreError.self) { try builder.tileRequests(options: fits) }
+      _ = try builder.tileRequests(fits)
+      let twice = #expect(throws: MapLibreError.self) { try builder.tileRequests(fits) }
       #expect(twice?.kind == .alreadyExists)
     }
   }

@@ -242,7 +242,7 @@ public final class Runtime: Hashable, Sendable {
   }
 
   /// Creates a runtime.
-  public convenience init(options: RuntimeOptions = .init()) throws(MapLibreError) {
+  public convenience init(_ options: RuntimeOptions = .init()) throws(MapLibreError) {
     let arena = Arena()
     defer { arena.end() }
     var out: mln_runtime = 0
@@ -279,7 +279,7 @@ public final class Runtime: Hashable, Sendable {
   /// - Throws: ``MapLibreError`` of kind:
   ///   - ``MapLibreError/Kind/unsupported`` when the runtime has no ``RuntimeOptions/cachePath``.
   public func runCacheDatabaseOperation(
-    operation: CacheDatabaseOperation
+    _ operation: CacheDatabaseOperation
   ) async throws(MapLibreError) {
     let arena = Arena()
     defer { arena.end() }
@@ -297,7 +297,7 @@ public final class Runtime: Hashable, Sendable {
   }
 
   /// Measures the runtime's cache database, in bytes.
-  public func getCacheSize() async throws(MapLibreError) -> UInt64 {
+  public func cacheSize() async throws(MapLibreError) -> UInt64 {
     let arena = Arena()
     defer { arena.end() }
     let pending = Pending<UInt64>()
@@ -313,7 +313,7 @@ public final class Runtime: Hashable, Sendable {
   }
 
   /// Reads the runtime's info; see ``Runtime/dispose()``.
-  public func getInfo() throws(MapLibreError) -> RuntimeInfo {
+  public func info() throws(MapLibreError) -> RuntimeInfo {
     return try handle.lending {
       var out = mln_runtime_info()
       out.size = cSize(of: mln_runtime_info.self)
@@ -354,7 +354,7 @@ public final class Runtime: Hashable, Sendable {
   }
 
   /// Names the runtime in its log messages, and shares `registry`'s plugins.
-  public func setLabel(label: String, registry: Registry) throws(MapLibreError) {
+  public func setLabel(_ label: String, registry: Registry) throws(MapLibreError) {
     let arena = Arena()
     defer { arena.end() }
     try call {
@@ -389,7 +389,7 @@ public final class Runtime: Hashable, Sendable {
   ///
   /// The call consumes `registry` whatever it returns: a later call of a consumed object fails with
   /// ``MapLibreError/Kind/invalidState``.
-  public func take(registry: Registry? = nil) throws(MapLibreError) {
+  public func take(_ registry: Registry? = nil) throws(MapLibreError) {
     let rawRegistry = try registry?.handle.take() ?? 0
     try call {
       mln_runtime_take(handle.raw, rawRegistry, $0)
@@ -399,7 +399,7 @@ public final class Runtime: Hashable, Sendable {
   /// Creates a map on `surface`, a union of another module.
   ///
   /// The result is a new object of the caller's.
-  public func createMap(surface: Surface) throws(MapLibreError) -> Map {
+  public func createMap(_ surface: Surface) throws(MapLibreError) -> Map {
     let arena = Arena()
     defer { arena.end() }
     var out: mln_map = 0
@@ -410,7 +410,7 @@ public final class Runtime: Hashable, Sendable {
   }
 
   /// Filters the runtime's requests.
-  public func setRequestFilter(handler: RequestHandler) throws(MapLibreError) {
+  public func setRequestFilter(_ handler: RequestHandler) throws(MapLibreError) {
     let arena = Arena()
     defer { arena.end() }
     try call {
@@ -448,7 +448,7 @@ public final class Runtime: Hashable, Sendable {
   }
 
   /// Adds headers to the runtime's requests.
-  public func setHeaderSource(source: HeaderSourcing) throws(MapLibreError) {
+  public func setHeaderSource(_ source: HeaderSourcing) throws(MapLibreError) {
     let arena = Arena()
     defer { arena.end() }
     try call {
@@ -458,7 +458,7 @@ public final class Runtime: Hashable, Sendable {
   }
 
   /// Prefetches tiles as ``PrefetchOptions`` say.
-  public func prefetch(options: PrefetchOptions = .init()) throws(MapLibreError) {
+  public func prefetch(_ options: PrefetchOptions = .init()) throws(MapLibreError) {
     let arena = Arena()
     defer { arena.end() }
     try call {
@@ -468,7 +468,7 @@ public final class Runtime: Hashable, Sendable {
   }
 
   /// Watches the runtime's cache as ``WatchOptions`` say.
-  public func watch(options: WatchOptions = .init()) throws(MapLibreError) {
+  public func watch(_ options: WatchOptions = .init()) throws(MapLibreError) {
     let arena = Arena()
     defer { arena.end() }
     try call {
@@ -478,7 +478,7 @@ public final class Runtime: Hashable, Sendable {
   }
 
   /// Rewrites the URLs of the runtime's requests.
-  public func setUrlRewriter(rewriting: UrlRewriting) throws(MapLibreError) {
+  public func setURLRewriter(_ rewriting: URLRewriting) throws(MapLibreError) {
     let arena = Arena()
     defer { arena.end() }
     try call {
@@ -656,7 +656,7 @@ public final class Runtime: Hashable, Sendable {
   }
 
   /// The regions that the runtime's last download fetched.
-  public func getLastBatch() throws(MapLibreError) -> RegionBatch {
+  public func lastBatch() throws(MapLibreError) -> RegionBatch {
     return try handle.lending {
       var out = mln_region_batch()
       try call {
@@ -667,7 +667,7 @@ public final class Runtime: Hashable, Sendable {
   }
 
   /// The zoom levels that the runtime downloads.
-  public func getZoomLevels() throws(MapLibreError) -> ZoomLevels {
+  public func zoomLevels() throws(MapLibreError) -> ZoomLevels {
     var out = mln_zoom_levels()
     try call {
       mln_runtime_get_zoom_levels(handle.raw, &out, $0)
@@ -676,7 +676,7 @@ public final class Runtime: Hashable, Sendable {
   }
 
   /// Downloads `levels` from now on.
-  public func downloadZoomLevels(levels: ZoomLevels) throws(MapLibreError) {
+  public func downloadZoomLevels(_ levels: ZoomLevels) throws(MapLibreError) {
     let arena = Arena()
     defer { arena.end() }
     try call {
@@ -696,7 +696,7 @@ public final class Runtime: Hashable, Sendable {
     return out
   }
 
-  /// Makes a request of `url`, which the runtime's `UrlRewriter` rewrites, its `RequestFilter`
+  /// Makes a request of `url`, which the runtime's `URLRewriter` rewrites, its `RequestFilter`
   /// allows or not, with the headers of its `HeaderSource`, and which its `RequestCallback` asks
   /// about.
   ///
@@ -762,7 +762,7 @@ extension RuntimeOptions {
   }
 }
 
-/// A request filter, for ``Runtime/setRequestFilter(handler:)``.
+/// A request filter, for ``Runtime/setRequestFilter(_:)``.
 public struct RequestHandler: Sendable {
   /// A request's URL; the result is whether the request may go.
   ///
@@ -909,7 +909,7 @@ extension RequestHeader {
   }
 }
 
-/// A header source, for ``Runtime/setHeaderSource(source:)``.
+/// A header source, for ``Runtime/setHeaderSource(_:)``.
 public struct HeaderSourcing: Sendable {
   /// A request's URL; the result is the headers to add.
   ///
@@ -1009,8 +1009,8 @@ extension RewriteRule {
   }
 }
 
-/// A URL rewriter, for ``Runtime/setUrlRewriter(rewriting:)``.
-public struct UrlRewriting: Sendable {
+/// A URL rewriter, for ``Runtime/setURLRewriter(_:)``.
+public struct URLRewriting: Sendable {
   /// A request's URL; the result is the URL to load instead, or none to keep it.
   ///
   /// The library calls it on its own thread, and waits for it: return quickly, and don't call the
@@ -1027,7 +1027,7 @@ public struct UrlRewriting: Sendable {
   }
 }
 
-extension UrlRewriting {
+extension URLRewriting {
   func encode(_ arena: Arena) throws(MapLibreError) -> mln_url_rewriting {
     var raw = mln_url_rewriting()
     raw.size = cSize(of: mln_url_rewriting.self)
@@ -1236,7 +1236,7 @@ public final class HostWork: Hashable, Sendable {
   /// released: a call from another thread fails with ``MapLibreError/Kind/wrongThread``. Swift's
   /// tasks can move between threads, so make these calls from one thread of your own, such as the
   /// main thread.
-  public func getServiceCount() throws(MapLibreError) -> UInt32 {
+  public func serviceCount() throws(MapLibreError) -> UInt32 {
     var out = UInt32(0)
     try call {
       mln_host_work_get_service_count(handle.raw, &out, $0)

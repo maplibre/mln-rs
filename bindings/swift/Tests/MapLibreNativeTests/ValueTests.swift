@@ -11,11 +11,11 @@ extension MapLibreNativeTests {
     }
 
     @Test func aStyleExpressionParsesReportsWhatItReadsAndEvaluates() throws {
-      let expression = try StyleExpression(expression: #"["*", ["zoom"], 2]"#)
-      let info = try expression.getInfo()
+      let expression = try StyleExpression(#"["*", ["zoom"], 2]"#)
+      let info = try expression.info()
       #expect(info.isFeatureConstant)
       #expect(!info.isZoomConstant)
-      #expect(try expression.evaluate(inputs: StyleExpressionInputs(zoom: 3)) == "6.0")
+      #expect(try expression.evaluate(StyleExpressionInputs(zoom: 3)) == "6.0")
     }
 
     @Test(
@@ -26,7 +26,7 @@ extension MapLibreNativeTests {
     )
     func aFailingCallThrowsItsKindAndTheLibrarysMessage(expression: String, mentions: String?) {
       let error = #expect(throws: MapLibreError.self) {
-        try StyleExpression(expression: expression)
+        try StyleExpression(expression)
       }
       #expect(error?.kind == .invalidArgument)
       #expect(error?.kind.category == .argument)
@@ -61,7 +61,7 @@ extension MapLibreNativeTests {
     }
 
     @Test func anInputThatTheInputsLeaveUnsetHasNoBit() throws {
-      let expression = try StyleExpression(expression: #"["zoom"]"#)
+      let expression = try StyleExpression(#"["zoom"]"#)
       let error = #expect(throws: MapLibreError.self) { try expression.evaluate() }
       #expect(error?.kind == .invalidArgument)
     }
@@ -70,30 +70,30 @@ extension MapLibreNativeTests {
       let number = StyleExpressionType(kind: .number, itemKind: .value, itemCount: 0)
       let error = #expect(throws: MapLibreError.self) {
         try StyleExpression(
-          expression: #""text""#,
+          #""text""#,
           options: StyleExpressionOptions(expectedType: number)
         )
       }
       #expect(error?.kind == .invalidArgument)
-      _ = try StyleExpression(expression: #""text""#, options: StyleExpressionOptions())
+      _ = try StyleExpression(#""text""#, options: StyleExpressionOptions())
     }
 
     @Test func inputsPassTheirTextJSONAndLists() throws {
-      let image = try StyleExpression(expression: #"["image", "marker"]"#)
+      let image = try StyleExpression(#"["image", "marker"]"#)
       #expect(try image.evaluate().contains(#""available":false"#))
       let available = try image.evaluate(
-        inputs: StyleExpressionInputs(availableImages: ["pin", "marker"])
+        StyleExpressionInputs(availableImages: ["pin", "marker"])
       )
       #expect(available.contains(#""available":true"#))
 
-      let get = try StyleExpression(expression: #"["get", "name"]"#)
+      let get = try StyleExpression(#"["get", "name"]"#)
       let feature = #"{"type": "Feature", "properties": {"name": "Zürich"}, "geometry": null}"#
-      #expect(try get.evaluate(inputs: StyleExpressionInputs(feature: feature)) == #""Zürich""#)
+      #expect(try get.evaluate(StyleExpressionInputs(feature: feature)) == #""Zürich""#)
     }
 
     @Test func returnedTextLongerThanTheFirstBufferArrivesWhole() throws {
       let quoted = "\"\(String(repeating: "a", count: 1000))\""
-      #expect(try StyleExpression(expression: quoted).evaluate() == quoted)
+      #expect(try StyleExpression(quoted).evaluate() == quoted)
     }
 
     @Test func flagsHoldABitForEachValueFromTheOffset() {

@@ -12,7 +12,7 @@ extension MapLibreNativeTests {
     @Test func aMapRendersOffscreenAndReadsBack() async throws {
       let (runtime, map) = try await makeMap(style: westBlueStyle, mode: .static)
       let session = try await map.attach(
-        target: Self.offscreen,
+        Self.offscreen,
         options: RenderSessionAttachOptions(
           driver: .coreWorker,
           producerSyncKinds: [],
@@ -46,14 +46,14 @@ extension MapLibreNativeTests {
     /// exports.
     func textureSize(
       of frame: AcquiredFrame,
-      exporting kind: GpuExportKind
+      exporting kind: GPUExportKind
     ) throws -> (width: UInt32, height: UInt32, scaleFactor: Double)? {
       switch kind {
       case .ioSurface:
-        let surface = try frame.getIoSurface()
+        let surface = try frame.ioSurface()
         return (surface.width, surface.height, surface.scaleFactor)
       case .opaqueFd:
-        let memory = try frame.getOpaqueFd()
+        let memory = try frame.opaqueFd()
         #expect(memory.fd >= 0)
         return (memory.width, memory.height, memory.scaleFactor)
       default:
@@ -68,7 +68,7 @@ extension MapLibreNativeTests {
       _ frames: Signal,
       token: UInt64
     ) async throws -> AcquiredFrame {
-      try session.demandFrame(demand: FrameDemand(flags: .force, token: token))
+      try session.demandFrame(FrameDemand(flags: .force, token: token))
       var results = try session.drainFrameResults()
       var wakes = frames.makeAsyncIterator()
       while results.isEmpty {
@@ -87,7 +87,7 @@ extension MapLibreNativeTests {
       // backends whose device exports one of the kinds: IOSurfaces on
       // Apple's platforms, and Vulkan memory elsewhere.
       let started = try map.attach(
-        target: .exportedRing(
+        .exportedRing(
           ExportedRingTarget(
             logicalSize: LogicalSize(width: 64, height: 32),
             textureCount: 3,
@@ -106,17 +106,17 @@ extension MapLibreNativeTests {
         try await release(runtime, map)
         try Test.cancel("the platform's devices export none of the kinds")
       }
-      let capabilities = try session.getCapabilities()
-      let finished = GpuSync(kind: .cpuComplete, handle: 0, value: 0)
+      let capabilities = try session.capabilities()
+      let finished = GPUSync(kind: .cpuComplete, handle: 0, value: 0)
 
       // Without producer sync kinds, a frame finishes before it's acquired.
       let first = try await renderAndAcquire(session, frames, token: 1)
-      #expect(try first.getResult().token == 1)
-      #expect(try first.getProducerSync().kind == .cpuComplete)
+      #expect(try first.result().token == 1)
+      #expect(try first.producerSync().kind == .cpuComplete)
       // The texture has the ring's size in pixels.
       let texture = try #require(try textureSize(of: first, exporting: capabilities.exportKind))
       let size = try RenderTarget.computePhysicalSize(
-        extent: LogicalExtent(width: 64, height: 32, scaleFactor: texture.scaleFactor)
+        LogicalExtent(width: 64, height: 32, scaleFactor: texture.scaleFactor)
       )
       #expect([size.width, size.height] == [texture.width, texture.height])
 
@@ -129,14 +129,14 @@ extension MapLibreNativeTests {
       #expect(busy?.kind == .busy)
       view.close()
       try first.release(consumerCompletion: finished)
-      let ended = #expect(throws: MapLibreError.self) { try first.getResult() }
+      let ended = #expect(throws: MapLibreError.self) { try first.result() }
       #expect(ended?.kind == .invalidState)
 
       // A discard ends the frame even while a view of it is open.
       let second = try await renderAndAcquire(session, frames, token: 2)
       let secondView = try second.viewBegin()
       try second.discard()
-      let discarded = #expect(throws: MapLibreError.self) { try second.getResult() }
+      let discarded = #expect(throws: MapLibreError.self) { try second.result() }
       #expect(discarded?.kind == .invalidState)
       secondView.close()
 

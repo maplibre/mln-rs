@@ -33,7 +33,7 @@ extension MapLibreNativeTests {
       let (runtime, map) = try await makeMap()
       let frames = Signal()
       let session = try await map.attach(
-        target: .offscreen(OffscreenTarget(logicalSize: LogicalSize(width: 64, height: 32))),
+        .offscreen(OffscreenTarget(logicalSize: LogicalSize(width: 64, height: 32))),
         options: RenderSessionAttachOptions(
           driver: .coreWorker,
           producerSyncKinds: [],
@@ -41,7 +41,7 @@ extension MapLibreNativeTests {
           keepDepth: false
         )
       ).value
-      try session.demandFrame(demand: FrameDemand(flags: .force, token: 7))
+      try session.demandFrame(FrameDemand(flags: .force, token: 7))
       var results = try session.drainFrameResults()
       var wakes = frames.makeAsyncIterator()
       while results.isEmpty {
