@@ -30,13 +30,21 @@ export function skip(reason: string): never {
 /**
  * `error`'s stack, or its text, with the errors that it holds: a
  * disposal's suppressed one, and its cause. A browser's console shows only
- * an error's own stack.
+ * an error's own stack, and ArkTS's stack has only its frames.
  */
 function describe(error: unknown): string {
   if (!(error instanceof Error)) {
     return String(error);
   }
-  const parts = [error.stack ?? String(error)];
+  const text = String(error);
+  const stack = error.stack;
+  const parts = [
+    stack === undefined
+      ? text
+      : stack.includes(error.message)
+        ? stack
+        : `${text}\n${stack}`,
+  ];
   // By its name: a host without SuppressedError has its lowering's own.
   if (error.name === "SuppressedError") {
     const { error: handled, suppressed } = error as SuppressedError;
