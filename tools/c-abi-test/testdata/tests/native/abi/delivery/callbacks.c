@@ -26,22 +26,48 @@ static void record_tile_call(
   mln_test_record_call(kind, user_data, MLN_STATUS_OK, 0);
 }
 
-static void record_fetch(
-  void* user_data, const mln_plugin_tile_fetch_info* info,
-  mln_tile_request request
+// The queue that a held request's cancellation runs on, and the call log
+// index of each held request's fetch.
+static mln_delivery_queue cancellation_queue;
+static size_t held_fetch_calls[mln_test_max_calls];
+
+// Records a held request's cancellation as a call that names its fetch's
+// source and tile; an answer or a release resolves it without a call.
+static void record_cancel_tile(
+  void* user_data, const mln_completion_result* result
 ) {
-  if (held_tile_request_count < mln_test_max_calls) {
-    held_tile_requests[held_tile_request_count++] = request;
-  } else {
-    mln_tile_request_release(request);
+  if (result->status != MLN_STATUS_OK || !*(const bool*)result->value) return;
+  const size_t fetch = *(const size_t*)user_data;
+  if (mln_test_calls.count < mln_test_max_calls) {
+    memcpy(
+      seen_source_ids[mln_test_calls.count], seen_source_ids[fetch],
+      sizeof(seen_source_ids[0])
+    );
+    seen_tiles[mln_test_calls.count] = seen_tiles[fetch];
   }
-  record_tile_call('f', user_data, info->source_id, info->tile_id);
+  mln_test_record_call('x', NULL, MLN_STATUS_OK, 0);
 }
 
-static void record_cancel_tile(
-  void* user_data, const mln_plugin_tile_cancel_info* info
+static void record_fetch(
+  void* user_data, mln_plugin_tile_fetch_info info,
+  mln_tile_request request
 ) {
-  record_tile_call('x', user_data, info->source_id, info->tile_id);
+  const size_t fetch = mln_test_calls.count;
+  record_tile_call('f', user_data, info.source_id, info.tile_id);
+  if (held_tile_request_count >= mln_test_max_calls ||
+      fetch >= mln_test_max_calls) {
+    mln_tile_request_release(request);
+    return;
+  }
+  held_fetch_calls[held_tile_request_count] = fetch;
+  const mln_completion cancellation = {
+    .size = sizeof(mln_completion),
+    .callback = record_cancel_tile,
+    .user_data = &held_fetch_calls[held_tile_request_count],
+    .queue = cancellation_queue,
+  };
+  MLN_TEST_OK(mln_tile_request_cancellation(request, &cancellation, NULL));
+  held_tile_requests[held_tile_request_count++] = request;
 }
 
 static size_t count_kind(char kind) {
@@ -75,6 +101,7 @@ static void a_plugin_source_runs_its_fetches_and_cancels_then_its_release(
   held_tile_request_count = 0;
   mln_test_delivery_queue queue;
   mln_test_delivery_queue_create(&queue);
+  cancellation_queue = queue.handle;
   int token = 0;
 
   mln_registry_builder builder = MLN_HANDLE_NULL;
@@ -82,11 +109,11 @@ static void a_plugin_source_runs_its_fetches_and_cancels_then_its_release(
   MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
   MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
 
-  // A queue does not stand in for fetch_tile.
+  // A queue does not stand in for the fetch callback.
   const mln_plugin_source_type_options refused_options = {
     .size = sizeof(mln_plugin_source_type_options),
     .name = MLN_BUFFER_LITERAL("test.refused-queued"),
-    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind = {.kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY},
   };
   const mln_plugin_source_handler refused_handler = {
     .size = sizeof(mln_plugin_source_handler),
@@ -99,12 +126,11 @@ static void a_plugin_source_runs_its_fetches_and_cancels_then_its_release(
   const mln_plugin_source_type_options source_options = {
     .size = sizeof(mln_plugin_source_type_options),
     .name = MLN_BUFFER_LITERAL("test.queued-source"),
-    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind = {.kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY},
   };
   const mln_plugin_source_handler handler = {
     .size = sizeof(mln_plugin_source_handler),
-    .fetch_tile = record_fetch,
-    .cancel_tile = record_cancel_tile,
+    .callback = record_fetch,
     .user_data = &token,
     .release_user_data = mln_test_record_release,
     .queue = queue.handle,

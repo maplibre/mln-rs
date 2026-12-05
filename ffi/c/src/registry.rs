@@ -153,10 +153,10 @@ mod tests {
     fn register_builtins_precheck_leaves_builder_unchanged_on_collision() {
         unsafe extern "C" fn noop_fetch(
             _: *mut core::ffi::c_void,
-            _: *const crate::generated::types::mln_plugin_tile_fetch_info,
+            _: crate::generated::types::mln_plugin_tile_fetch_info,
             req: crate::generated::types::mln_tile_request,
         ) {
-            crate::plugin_source::mln_tile_request_release(req);
+            crate::exports::plugin_source::mln_tile_request_release(req);
         }
 
         let mut builder = handles::NULL;
@@ -168,15 +168,15 @@ mod tests {
         let mut opts: crate::generated::types::mln_plugin_source_type_options = unsafe { core::mem::zeroed() };
         opts.size = size_of::<crate::generated::types::mln_plugin_source_type_options>() as u32;
         opts.name = mln_buffer_view { data: b"vector".as_ptr().cast(), size: 6 };
-        opts.kind = crate::generated::types::MLN_PLUGIN_SOURCE_KIND_GEOMETRY;
+        opts.kind.kind = crate::generated::types::MLN_PLUGIN_SOURCE_KIND_GEOMETRY;
         // SAFETY: plain-old-data C struct.
         let mut handler: crate::generated::types::mln_plugin_source_handler = unsafe { core::mem::zeroed() };
         handler.size = size_of::<crate::generated::types::mln_plugin_source_handler>() as u32;
-        handler.fetch_tile = Some(noop_fetch);
+        handler.callback = Some(noop_fetch);
         // SAFETY: local options, handler, and live builder.
         assert_eq!(
             unsafe {
-                crate::plugin_source::mln_registry_builder_register_source_type(
+                crate::exports::plugin_source::mln_registry_builder_register_source_type(
                     builder,
                     &raw const opts,
                     &raw const handler,

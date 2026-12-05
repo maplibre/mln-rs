@@ -1604,7 +1604,7 @@ const _: unsafe extern "C" fn(
     *const mln_plugin_source_type_options,
     *const mln_plugin_source_handler,
     *mut mln_diagnostic,
-) -> mln_status = crate::plugin_source::mln_registry_builder_register_source_type;
+) -> mln_status = crate::exports::plugin_source::mln_registry_builder_register_source_type;
 const _: unsafe extern "C" fn(mln_registry_builder) = crate::exports::registry::mln_registry_builder_release;
 const _: unsafe extern "C" fn(mln_registry) = crate::exports::registry::mln_registry_release;
 const _: unsafe extern "C" fn(
@@ -1931,10 +1931,15 @@ const _: unsafe extern "C" fn(mln_style_expression) = crate::exports::style_expr
 const _: unsafe extern "C" fn() -> mln_render_backend_flags = crate::exports::render_target::mln_supported_render_backend_mask;
 const _: unsafe extern "C" fn(
     mln_tile_request,
+    *const mln_completion,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::plugin_source::mln_tile_request_cancellation;
+const _: unsafe extern "C" fn(
+    mln_tile_request,
     *const mln_plugin_tile_response,
     *mut mln_diagnostic,
-) -> mln_status = crate::plugin_source::mln_tile_request_deliver;
-const _: unsafe extern "C" fn(mln_tile_request) = crate::plugin_source::mln_tile_request_release;
+) -> mln_status = crate::exports::plugin_source::mln_tile_request_deliver;
+const _: unsafe extern "C" fn(mln_tile_request) = crate::exports::plugin_source::mln_tile_request_release;
 const _: unsafe extern "C" fn(usize, usize) -> *mut ::core::ffi::c_void = crate::web::mln_web_alloc;
 const _: unsafe extern "C" fn(*mut ::core::ffi::c_void, usize, usize) = crate::web::mln_web_free;
 const _: unsafe extern "C" fn(mln_web_object) = crate::web::mln_web_object_release;

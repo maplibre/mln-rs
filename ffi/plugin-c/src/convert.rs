@@ -639,14 +639,14 @@ pub(crate) const fn tile_times_to_raw(v: TileTimes) -> sys::mln_plugin_tile_time
     let mut fields = 0u32;
     let modified_unix_ms = match v.modified_unix_ms {
         Some(t) => {
-            fields |= sys::MLN_PLUGIN_TILE_TIMES_MODIFIED;
+            fields |= sys::MLN_PLUGIN_TILE_TIMES_MODIFIED_UNIX_MS;
             t
         }
         None => 0,
     };
     let expires_unix_ms = match v.expires_unix_ms {
         Some(t) => {
-            fields |= sys::MLN_PLUGIN_TILE_TIMES_EXPIRES;
+            fields |= sys::MLN_PLUGIN_TILE_TIMES_EXPIRES_UNIX_MS;
             t
         }
         None => 0,
@@ -757,13 +757,7 @@ pub(crate) fn source_type_options_to_raw(opts: SourceTypeOptions<'_>) -> sys::ml
             northeast: LatLng::new(85.051_129, 180.0),
         }),
     };
-    let attribution = match opts.attribution {
-        Some(v) => {
-            fields |= sys::MLN_PLUGIN_SOURCE_TYPE_OPTION_ATTRIBUTION;
-            sys::mln_buffer_view::from_str(v)
-        }
-        None => sys::mln_buffer_view::empty(),
-    };
+    let attribution = opts.attribution.map_or_else(sys::mln_buffer_view::empty, sys::mln_buffer_view::from_str);
     let fetches_optional = match opts.fetches_optional {
         Some(v) => {
             fields |= sys::MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL;
@@ -771,10 +765,10 @@ pub(crate) fn source_type_options_to_raw(opts: SourceTypeOptions<'_>) -> sys::ml
         }
         None => false,
     };
-    let (kind, kind_options) = match opts.kind {
+    let (kind, data) = match opts.kind {
         SourceKindOptions::Geometry(geom) => (
             sys::MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
-            sys::mln_plugin_source_kind_options { geometry: geometry_source_options_to_raw(geom) },
+            sys::mln_plugin_source_kind_options_data { geometry: geometry_source_options_to_raw(geom) },
         ),
         SourceKindOptions::Raster => (
             sys::MLN_PLUGIN_SOURCE_KIND_RASTER,
@@ -783,15 +777,14 @@ pub(crate) fn source_type_options_to_raw(opts: SourceTypeOptions<'_>) -> sys::ml
         ),
         SourceKindOptions::RasterDem(dem) => (
             sys::MLN_PLUGIN_SOURCE_KIND_RASTER_DEM,
-            sys::mln_plugin_source_kind_options { raster_dem: raster_dem_source_options_to_raw(dem) },
+            sys::mln_plugin_source_kind_options_data { raster_dem: raster_dem_source_options_to_raw(dem) },
         ),
     };
     sys::mln_plugin_source_type_options {
         size: size_of::<sys::mln_plugin_source_type_options>() as u32,
         fields,
         name: sys::mln_buffer_view::from_str(opts.name),
-        kind,
-        kind_options,
+        kind: sys::mln_plugin_source_kind_options { kind, data },
         min_zoom,
         max_zoom,
         tile_size,
@@ -807,9 +800,9 @@ pub(crate) fn tile_response_to_raw(response: TileResponse<'_>) -> sys::mln_plugi
     match response {
         TileResponse::GeoJson { json, times } => sys::mln_plugin_tile_response {
             size,
-            kind: sys::MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
+            kind: sys::MLN_PLUGIN_TILE_RESPONSE_KIND_GEO_JSON,
             data: sys::mln_plugin_tile_response_data {
-                geojson: sys::mln_plugin_tile_json {
+                geo_json: sys::mln_plugin_tile_json {
                     json: sys::mln_buffer_view::from_str(json),
                     times: tile_times_to_raw(times),
                 },
@@ -817,48 +810,51 @@ pub(crate) fn tile_response_to_raw(response: TileResponse<'_>) -> sys::mln_plugi
         },
         TileResponse::Mvt { bytes, times } => sys::mln_plugin_tile_response {
             size,
-            kind: sys::MLN_PLUGIN_TILE_RESPONSE_MVT,
+            kind: sys::MLN_PLUGIN_TILE_RESPONSE_KIND_MVT,
             data: sys::mln_plugin_tile_response_data {
                 mvt: sys::mln_plugin_tile_bytes {
-                    bytes: sys::mln_buffer_view::from_bytes(bytes),
+                    bytes: bytes.as_ptr(),
+                    bytes_size: bytes.len(),
                     times: tile_times_to_raw(times),
                 },
             },
         },
         TileResponse::Mlt { bytes, times } => sys::mln_plugin_tile_response {
             size,
-            kind: sys::MLN_PLUGIN_TILE_RESPONSE_MLT,
+            kind: sys::MLN_PLUGIN_TILE_RESPONSE_KIND_MLT,
             data: sys::mln_plugin_tile_response_data {
                 mlt: sys::mln_plugin_tile_bytes {
-                    bytes: sys::mln_buffer_view::from_bytes(bytes),
+                    bytes: bytes.as_ptr(),
+                    bytes_size: bytes.len(),
                     times: tile_times_to_raw(times),
                 },
             },
         },
         TileResponse::EncodedImage { bytes, times } => sys::mln_plugin_tile_response {
             size,
-            kind: sys::MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE,
+            kind: sys::MLN_PLUGIN_TILE_RESPONSE_KIND_ENCODED_IMAGE,
             data: sys::mln_plugin_tile_response_data {
                 encoded_image: sys::mln_plugin_tile_bytes {
-                    bytes: sys::mln_buffer_view::from_bytes(bytes),
+                    bytes: bytes.as_ptr(),
+                    bytes_size: bytes.len(),
                     times: tile_times_to_raw(times),
                 },
             },
         },
         TileResponse::Empty { times } => sys::mln_plugin_tile_response {
             size,
-            kind: sys::MLN_PLUGIN_TILE_RESPONSE_EMPTY,
+            kind: sys::MLN_PLUGIN_TILE_RESPONSE_KIND_EMPTY,
             data: sys::mln_plugin_tile_response_data { empty: tile_times_to_raw(times) },
         },
         TileResponse::Missing => sys::mln_plugin_tile_response {
             size,
-            kind: sys::MLN_PLUGIN_TILE_RESPONSE_MISSING,
+            kind: sys::MLN_PLUGIN_TILE_RESPONSE_KIND_MISSING,
             // SAFETY: `MISSING` carries no union payload.
             data: unsafe { core::mem::zeroed() },
         },
         TileResponse::Error { message, retrying } => sys::mln_plugin_tile_response {
             size,
-            kind: sys::MLN_PLUGIN_TILE_RESPONSE_ERROR,
+            kind: sys::MLN_PLUGIN_TILE_RESPONSE_KIND_ERROR,
             data: sys::mln_plugin_tile_response_data {
                 error: sys::mln_plugin_tile_error { message: sys::mln_buffer_view::from_str(message), retrying },
             },

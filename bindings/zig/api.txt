@@ -800,6 +800,18 @@ pub const TerrainSkirtLength = enum(u32) {
     none = 1,
     _,
 };
+pub const MapOptions = struct {
+    initial_extent: LogicalExtent,
+    map_mode: MapMode,
+    event_mask: ?RuntimeEvents = null,
+    tile_cache_enabled: ?bool = null,
+    fallback_font_faces: ?[]const u8 = null,
+    system_fonts_enabled: ?bool = null,
+    local_ideographs_enabled: ?bool = null,
+    terrain_skirt_length: ?TerrainSkirtLength = null,
+    terrain_drape_memory_limit: ?u64 = null,
+    pub fn toC(self: MapOptions) c.mln_map_options;
+};
 pub const MapUpdate = struct {
     generation: u64,
     render_update_generation: u64,
@@ -943,6 +955,116 @@ pub const FeatureStateSelector = struct {
     state_key: ?[]const u8 = null,
     pub fn toC(self: FeatureStateSelector) c.mln_feature_state_selector;
 };
+pub const PluginTileScheme = enum(u32) {
+    xyz = 0,
+    tms = 1,
+    _,
+};
+pub const PluginTileNecessity = enum(u32) {
+    required = 0,
+    optional = 1,
+    _,
+};
+pub const PluginGeometrySourceOptions = struct {
+    buffer: ?u32 = null,
+    tolerance: ?f64 = null,
+    clip: ?bool = null,
+    wrap: ?bool = null,
+    pub fn toC(self: PluginGeometrySourceOptions) c.mln_plugin_geometry_source_options;
+};
+pub const PluginRasterDemSourceOptions = struct {
+    encoding: ?StyleRasterDemEncoding = null,
+    pub fn toC(self: PluginRasterDemSourceOptions) c.mln_plugin_raster_dem_source_options;
+};
+pub const PluginSourceKindOptions = union(PluginSourceKindOptions.Kind) {
+    geometry: PluginGeometrySourceOptions,
+    raster: void,
+    raster_dem: PluginRasterDemSourceOptions,
+    pub const Kind = enum(u32) {
+        geometry = 1,
+        raster = 2,
+        raster_dem = 3,
+    };
+    pub fn toC(self: PluginSourceKindOptions) c.mln_plugin_source_kind_options;
+};
+pub const PluginSourceTypeOptions = struct {
+    name: []const u8 = "",
+    kind: PluginSourceKindOptions,
+    min_zoom: ?f64 = null,
+    max_zoom: ?f64 = null,
+    tile_size: ?u32 = null,
+    scheme: ?PluginTileScheme = null,
+    bounds: ?LatLngBounds = null,
+    attribution: ?[]const u8 = null,
+    fetches_optional: ?bool = null,
+    pub fn toC(self: PluginSourceTypeOptions) c.mln_plugin_source_type_options;
+};
+pub const PluginTileFetchInfo = struct {
+    source_id: []const u8,
+    options_json: []const u8,
+    tile_id: CanonicalTileId,
+    necessity: PluginTileNecessity,
+    projection_name: []const u8,
+    tile_bounds: CrsBounds,
+    pub fn toC(self: PluginTileFetchInfo) c.mln_plugin_tile_fetch_info;
+    pub fn fromC(raw: c.mln_plugin_tile_fetch_info) PluginTileFetchInfo;
+};
+pub const PluginTileTimes = struct {
+    modified_unix_ms: ?i64 = null,
+    expires_unix_ms: ?i64 = null,
+    pub fn toC(self: PluginTileTimes) c.mln_plugin_tile_times;
+};
+pub const PluginTileJson = struct {
+    json: []const u8,
+    times: PluginTileTimes,
+    pub fn toC(self: PluginTileJson) c.mln_plugin_tile_json;
+};
+pub const PluginTileBytes = struct {
+    bytes: []const u8,
+    times: PluginTileTimes,
+    pub fn toC(self: PluginTileBytes) c.mln_plugin_tile_bytes;
+};
+pub const PluginTileError = struct {
+    message: []const u8,
+    retrying: bool,
+    pub fn toC(self: PluginTileError) c.mln_plugin_tile_error;
+};
+pub const PluginTileResponse = union(PluginTileResponse.Kind) {
+    geo_json: PluginTileJson,
+    mvt: PluginTileBytes,
+    mlt: PluginTileBytes,
+    encoded_image: PluginTileBytes,
+    empty: PluginTileTimes,
+    missing: void,
+    @"error": PluginTileError,
+    pub const Kind = enum(u32) {
+        geo_json = 1,
+        mvt = 2,
+        mlt = 3,
+        encoded_image = 4,
+        empty = 5,
+        missing = 6,
+        @"error" = 7,
+    };
+    pub fn toC(self: PluginTileResponse) c.mln_plugin_tile_response;
+};
+pub const TileRequest = struct {
+    handle: c.mln_tile_request,
+    pub fn deliver(self: TileRequest, response: PluginTileResponse, diagnostic: ?*Diagnostic) Error!void;
+    pub fn cancellation(self: TileRequest, completion: Completion(bool), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn deinit(self: TileRequest) void;
+};
+pub const PluginSourceFetchTileCallback = struct {
+    context: ?*anyopaque,
+    fetch: *const fn (context: ?*anyopaque, info: PluginTileFetchInfo, request: TileRequest) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime fetch: fn (@TypeOf(context), PluginTileFetchInfo, TileRequest) void, comptime deinit: ?fn (@TypeOf(context)) void) PluginSourceFetchTileCallback;
+};
+pub const PluginSourceHandler = struct {
+    callback: PluginSourceFetchTileCallback,
+    queue: ?DeliveryQueue = null,
+    pub fn intoC(self: PluginSourceHandler) Allocator.Error!c.mln_plugin_source_handler;
+};
 pub const ProjectedMeters = struct {
     northing: f64,
     easting: f64,
@@ -953,11 +1075,13 @@ pub const CrsPoint = struct {
     x: f64,
     y: f64,
     pub fn toC(self: CrsPoint) c.mln_crs_point;
+    pub fn fromC(raw: c.mln_crs_point) CrsPoint;
 };
 pub const CrsBounds = struct {
     min: CrsPoint,
     max: CrsPoint,
     pub fn toC(self: CrsBounds) c.mln_crs_bounds;
+    pub fn fromC(raw: c.mln_crs_bounds) CrsBounds;
 };
 pub const MapProjection = struct {
     handle: c.mln_map_projection,
@@ -1026,6 +1150,7 @@ pub const RegistryBuilder = struct {
     pub fn deinit(self: RegistryBuilder) void;
     pub fn registerBuiltins(self: RegistryBuilder, diagnostic: ?*Diagnostic) Error!void;
     pub fn build(self: RegistryBuilder, diagnostic: ?*Diagnostic) Error!Registry;
+    pub fn registerSourceType(self: RegistryBuilder, options: PluginSourceTypeOptions, handler: PluginSourceHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
 };
 pub const frame_demand_token_still_image: u64 = 18446744073709551615;
 pub const RenderSession = struct {
@@ -1913,6 +2038,7 @@ pub const Runtime = struct {
     pub fn setOfflineRegionDownloadState(self: Runtime, region_id: OfflineRegionId, state: OfflineRegionDownloadState, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn invalidateOfflineRegion(self: Runtime, region_id: OfflineRegionId, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn deleteOfflineRegion(self: Runtime, region_id: OfflineRegionId, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn createMap(self: Runtime, options: MapOptions, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!Map;
 };
 pub const runtime = struct {
     pub fn getNetworkStatus() NetworkStatus;
@@ -1923,6 +2049,7 @@ pub const CanonicalTileId = struct {
     x: u32,
     y: u32,
     pub fn toC(self: CanonicalTileId) c.mln_canonical_tile_id;
+    pub fn fromC(raw: c.mln_canonical_tile_id) CanonicalTileId;
 };
 pub const StyleSourceType = enum(u32) {
     unknown = 0,
@@ -2125,7 +2252,6 @@ pub const StyleExpression = struct {
 };
 
 // Left out: the model's items that this binding has no form for yet, and why.
-// map_options: the Zig emitter has no default for an options field of Ref("logical_extent")
 // runtime_event: `runtime_event_payload` is left out: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists
 // runtime_event_callback: `runtime_event` is left out: `runtime_event_payload` is left out: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists
 // runtime_event_handler: `runtime_event_callback` is left out: `runtime_event` is left out: `runtime_event_payload` is left out: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists
@@ -2136,5 +2262,4 @@ pub const StyleExpression = struct {
 // map_projection.lat_lngs_for_pixels: the Zig emitter writes no list of Ref("lat_lng") to the caller's array yet
 // map_projection.lat_lngs_for_pixels_unwrapped: the Zig emitter writes no list of Ref("lat_lng") to the caller's array yet
 // map_projection.pixels_for_lat_lngs: the Zig emitter writes no list of Ref("screen_point") to the caller's array yet
-// runtime.create_map: `map_options` is left out: the Zig emitter has no default for an options field of Ref("logical_extent")
 // runtime.set_event_handler: `runtime_event_handler` is left out: `runtime_event_callback` is left out: `runtime_event` is left out: `runtime_event_payload` is left out: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists

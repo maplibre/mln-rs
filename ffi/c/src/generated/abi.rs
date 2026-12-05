@@ -312,10 +312,6 @@ const _: () = assert!(core::mem::offset_of!(mln_plugin_texture_desc, size) == 0)
 unsafe impl crate::abi::Versioned for mln_plugin_texture_desc {
     const NAME: &'static str = "mln_plugin_texture_desc";
 }
-const _: () = assert!(core::mem::offset_of!(mln_plugin_tile_cancel_info, size) == 0);
-unsafe impl crate::abi::Versioned for mln_plugin_tile_cancel_info {
-    const NAME: &'static str = "mln_plugin_tile_cancel_info";
-}
 const _: () = assert!(core::mem::offset_of!(mln_plugin_tile_fetch_info, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_tile_fetch_info {
     const NAME: &'static str = "mln_plugin_tile_fetch_info";
@@ -595,13 +591,12 @@ pub const KNOWN_PLUGIN_RESOURCE_USE_FLAGS: mln_plugin_resource_use_flags = MLN_P
 pub const KNOWN_PLUGIN_SOURCE_TYPE_OPTION_FIELDS: mln_plugin_source_type_option_fields = MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM
     | MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM | MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE
     | MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME | MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS
-    | MLN_PLUGIN_SOURCE_TYPE_OPTION_ATTRIBUTION
     | MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL;
 pub const KNOWN_PLUGIN_TILE_CHANGE_FLAGS: mln_plugin_tile_change_flags = MLN_PLUGIN_TILE_CHANGE_PAINT
     | MLN_PLUGIN_TILE_CHANGE_OPACITY | MLN_PLUGIN_TILE_CHANGE_DYNAMIC
     | MLN_PLUGIN_TILE_CHANGE_SORT;
-pub const KNOWN_PLUGIN_TILE_TIMES_FIELDS: mln_plugin_tile_times_fields = MLN_PLUGIN_TILE_TIMES_MODIFIED
-    | MLN_PLUGIN_TILE_TIMES_EXPIRES;
+pub const KNOWN_PLUGIN_TILE_TIMES_FIELDS: mln_plugin_tile_times_fields = MLN_PLUGIN_TILE_TIMES_MODIFIED_UNIX_MS
+    | MLN_PLUGIN_TILE_TIMES_EXPIRES_UNIX_MS;
 pub const KNOWN_PROJECTION_MODE_OPTION_FIELDS: mln_projection_mode_option_fields = MLN_PROJECTION_MODE_OPTION_AXONOMETRIC
     | MLN_PROJECTION_MODE_OPTION_X_SKEW | MLN_PROJECTION_MODE_OPTION_Y_SKEW;
 pub const KNOWN_RENDER_BACKEND_FLAGS: mln_render_backend_flags = MLN_RENDER_BACKEND_FLAG_METAL

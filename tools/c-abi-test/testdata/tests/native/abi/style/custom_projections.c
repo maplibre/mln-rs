@@ -202,24 +202,24 @@ typedef struct fetch_capture {
 } fetch_capture;
 
 static void record_tile_fetch(
-  void* user_data, const mln_plugin_tile_fetch_info* info,
+  void* user_data, mln_plugin_tile_fetch_info info,
   mln_tile_request request
 ) {
   fetch_capture* cap = user_data;
   if (!atomic_load(&cap->captured)) {
-    const size_t n = info->projection_name.size < sizeof(cap->projection_name) - 1
-                       ? info->projection_name.size
+    const size_t n = info.projection_name.size < sizeof(cap->projection_name) - 1
+                       ? info.projection_name.size
                        : sizeof(cap->projection_name) - 1;
-    if (n > 0 && info->projection_name.data != NULL) {
-      memcpy(cap->projection_name, info->projection_name.data, n);
+    if (n > 0 && info.projection_name.data != NULL) {
+      memcpy(cap->projection_name, info.projection_name.data, n);
     }
     cap->projection_name[n] = '\0';
-    cap->tile_bounds = info->tile_bounds;
+    cap->tile_bounds = info.tile_bounds;
     atomic_store(&cap->captured, true);
   }
   const mln_plugin_tile_response response = {
     .size = sizeof(mln_plugin_tile_response),
-    .kind = MLN_PLUGIN_TILE_RESPONSE_EMPTY,
+    .kind = MLN_PLUGIN_TILE_RESPONSE_KIND_EMPTY,
   };
   mln_tile_request_deliver(request, &response, NULL);
   mln_tile_request_release(request);
@@ -245,13 +245,13 @@ static void a_plugin_source_receives_projection_name_and_tile_bounds(void) {
   const mln_plugin_source_type_options src_opts = {
     .size = sizeof(mln_plugin_source_type_options),
     .name = MLN_BUFFER_LITERAL("test.fetch-meta"),
-    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind = {.kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY},
     .min_zoom = 0,
     .max_zoom = 0,
   };
   const mln_plugin_source_handler src_handler = {
     .size = sizeof(mln_plugin_source_handler),
-    .fetch_tile = record_tile_fetch,
+    .callback = record_tile_fetch,
     .user_data = &capture,
   };
   MLN_TEST_OK(mln_registry_builder_register_source_type(

@@ -45,6 +45,39 @@ pub(crate) fn encode_projected_meters(
     projected_meters_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
+/// The class `mln.projection.CrsPoint`.
+pub(crate) fn crs_point_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.projection", "CrsPoint")
+}
+
+/// `value` as an instance of `CrsPoint`.
+pub(crate) fn encode_crs_point(
+    py: Python<'_>,
+    value: api::projection::CrsPoint,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.x)?,
+        runtime::value::encode(py, value.y)?,
+    ];
+    crs_point_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.projection.CrsBounds`.
+pub(crate) fn crs_bounds_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.projection", "CrsBounds")
+}
+
+/// `value` as an instance of `CrsBounds`.
+pub(crate) fn encode_crs_bounds(
+    py: Python<'_>,
+    value: api::projection::CrsBounds,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [encode_crs_point(py, value.min)?, encode_crs_point(py, value.max)?];
+    crs_bounds_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
 /// Converts coordinates as a map does, for one view of it.
 ///
 /// Over terrain, coordinates convert on the ground that the map drew. The projection doesn't follow

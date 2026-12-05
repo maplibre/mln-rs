@@ -2354,34 +2354,17 @@ pub struct mln_plugin_projection_desc {
  been released.*/
     pub release_user_data: mln_user_data_release,
 }
-pub const MLN_PLUGIN_SOURCE_KIND_GEOMETRY: mln_plugin_source_kind = 1;
-pub const MLN_PLUGIN_SOURCE_KIND_RASTER: mln_plugin_source_kind = 2;
-pub const MLN_PLUGIN_SOURCE_KIND_RASTER_DEM: mln_plugin_source_kind = 3;
-/// What kind of tiles a plugin source supplies.
-pub type mln_plugin_source_kind = u32;
 pub const MLN_PLUGIN_TILE_SCHEME_XYZ: mln_plugin_tile_scheme = 0;
 pub const MLN_PLUGIN_TILE_SCHEME_TMS: mln_plugin_tile_scheme = 1;
 /** Whether a plugin source counts tile rows from the north (XYZ) or the south
  (TMS).*/
 pub type mln_plugin_tile_scheme = u32;
 pub const MLN_PLUGIN_TILE_NECESSITY_REQUIRED: mln_plugin_tile_necessity = 0;
+/** A tile that the map prefetches, or shows in place of a tile that hasn't
+ loaded.*/
 pub const MLN_PLUGIN_TILE_NECESSITY_OPTIONAL: mln_plugin_tile_necessity = 1;
 /// How urgently the map needs a tile.
 pub type mln_plugin_tile_necessity = u32;
-pub const MLN_PLUGIN_TILE_TIMES_MODIFIED: mln_plugin_tile_times_field = 1;
-pub const MLN_PLUGIN_TILE_TIMES_EXPIRES: mln_plugin_tile_times_field = 2;
-/// The fields that mln_plugin_tile_times sets.
-pub type mln_plugin_tile_times_field = u32;
-/// A set of mln_plugin_tile_times_field bits.
-pub type mln_plugin_tile_times_fields = u32;
-/// Cache timestamps for a delivered plugin source tile.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_plugin_tile_times {
-    pub fields: mln_plugin_tile_times_fields,
-    pub modified_unix_ms: i64,
-    pub expires_unix_ms: i64,
-}
 pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER: mln_plugin_geometry_source_option_field = 1;
 pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE: mln_plugin_geometry_source_option_field = 2;
 pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP: mln_plugin_geometry_source_option_field = 4;
@@ -2390,22 +2373,20 @@ pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP: mln_plugin_geometry_source_opt
 pub type mln_plugin_geometry_source_option_field = u32;
 /// A set of mln_plugin_geometry_source_option_field bits.
 pub type mln_plugin_geometry_source_option_fields = u32;
-/** Default GeoJSON tiling options for a MLN_PLUGIN_SOURCE_KIND_GEOMETRY plugin
- source.*/
+/// The default GeoJSON tiling options of a geometry plugin source type.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_plugin_geometry_source_options {
     pub fields: mln_plugin_geometry_source_option_fields,
-    /** Default GeoJSON tile buffer width in pixels (default 128).
- `buffer` * 8192 / `tile_size` must be at most 65535.*/
+    /** The tile buffer's width in pixels, 128 by default. `buffer` * 8192 / the
+ tile size must be at most 65535.*/
     pub buffer: u32,
-    /// Default GeoJSON simplification tolerance in pixels (default 0.375).
+    /// The simplification tolerance in pixels, 0.375 by default.
     pub tolerance: f64,
-    /** Default whether to cut GeoJSON geometry at the outer edge of a tile's
- margin (default false).*/
+    /** Whether to cut geometry at the outer edge of a tile's buffer, false by
+ default.*/
     pub clip: bool,
-    /** Default whether to wrap GeoJSON geometry across the antimeridian
- (default false).*/
+    /// Whether to wrap geometry across the antimeridian, false by default.
     pub wrap: bool,
 }
 pub const MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING: mln_plugin_raster_dem_source_option_field = 1;
@@ -2413,201 +2394,202 @@ pub const MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING: mln_plugin_raster_dem_so
 pub type mln_plugin_raster_dem_source_option_field = u32;
 /// A set of mln_plugin_raster_dem_source_option_field bits.
 pub type mln_plugin_raster_dem_source_option_fields = u32;
-/** Default elevation options for a MLN_PLUGIN_SOURCE_KIND_RASTER_DEM plugin
- source.*/
+/// The default elevation options of a raster DEM plugin source type.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_plugin_raster_dem_source_options {
     pub fields: mln_plugin_raster_dem_source_option_fields,
-    /** Default elevation pixel encoding
- (default MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX).*/
+    /** How the tiles encode elevation, MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX by
+ default.*/
     pub encoding: mln_style_raster_dem_encoding,
 }
-/// Kind-specific defaults for a plugin source type, tagged by `kind`.
+/// GeoJSON, Mapbox Vector Tiles or MapLibre Tiles.
+pub const MLN_PLUGIN_SOURCE_KIND_GEOMETRY: mln_plugin_source_kind = 1;
+/// Encoded images.
+pub const MLN_PLUGIN_SOURCE_KIND_RASTER: mln_plugin_source_kind = 2;
+/// Encoded images of elevation.
+pub const MLN_PLUGIN_SOURCE_KIND_RASTER_DEM: mln_plugin_source_kind = 3;
+/// The kind of a mln_plugin_source_kind_options.
+pub type mln_plugin_source_kind = u32;
+/// The data of a mln_plugin_source_kind_options, which its kind selects.
 #[repr(C)]
 #[derive(Copy, Clone)]
-pub union mln_plugin_source_kind_options {
+pub union mln_plugin_source_kind_options_data {
     pub geometry: mln_plugin_geometry_source_options,
     pub raster_dem: mln_plugin_raster_dem_source_options,
+}
+/** The kind of tiles that a plugin source type supplies, with the kind's
+ defaults.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_plugin_source_kind_options {
+    pub kind: mln_plugin_source_kind,
+    pub data: mln_plugin_source_kind_options_data,
 }
 pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM: mln_plugin_source_type_option_field = 1;
 pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM: mln_plugin_source_type_option_field = 2;
 pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE: mln_plugin_source_type_option_field = 4;
 pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME: mln_plugin_source_type_option_field = 8;
 pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS: mln_plugin_source_type_option_field = 16;
-pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_ATTRIBUTION: mln_plugin_source_type_option_field = 32;
-pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL: mln_plugin_source_type_option_field = 64;
+pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL: mln_plugin_source_type_option_field = 32;
 /// The fields that mln_plugin_source_type_options sets.
 pub type mln_plugin_source_type_option_field = u32;
 /// A set of mln_plugin_source_type_option_field bits.
 pub type mln_plugin_source_type_option_fields = u32;
-/** Configuration and defaults for a plugin source type registered with
+/** A plugin source type and its sources' defaults, for
  mln_registry_builder_register_source_type().
 
- When style JSON creates a source of this type, standard members (`minzoom`,
- `maxzoom`, `tileSize`, `scheme`, `bounds`, `attribution`, and kind-specific
- members such as `encoding`, `buffer`, `tolerance`, `clip`, and `wrap`)
- override these defaults for that source instance, and the raw JSON object is
- preserved and passed to `fetch_tile` and `cancel_tile`.*/
+ A source of the type in style JSON overrides these defaults with its standard
+ members, `minzoom`, `maxzoom`, `tileSize`, `scheme`, `bounds` and
+ `attribution`, and the kind's, `encoding`, `buffer`, `tolerance`, `clip` and
+ `wrap`. Each fetch passes the source's JSON object as it is.*/
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct mln_plugin_source_type_options {
     pub size: u32,
     pub fields: mln_plugin_source_type_option_fields,
-    /// Style JSON `"type"` name for this source type. Must not be empty.
+    /// The type's name, the sources' `"type"` in style JSON.
     pub name: mln_buffer_view,
-    /// Kind of tiles this source supplies (GEOMETRY, RASTER, or RASTER_DEM).
-    pub kind: mln_plugin_source_kind,
-    /// Kind-specific default options, tagged by `kind`.
-    pub kind_options: mln_plugin_source_kind_options,
-    /// Default minimum zoom level (whole number in [0, 32]; default 0).
+    /// The kind of tiles that the type's sources supply.
+    pub kind: mln_plugin_source_kind_options,
+    /// The lowest zoom level, a whole number from 0 to 32, 0 by default.
     pub min_zoom: f64,
-    /// Default maximum zoom level (whole number in [0, 32]; default 22).
+    /// The highest zoom level, a whole number from 0 to 32, 22 by default.
     pub max_zoom: f64,
-    /** Default width of a tile in pixels, a power of two in [1, 8192]
- (default 512).*/
+    /** The width of a tile in pixels, a power of two from 1 to 8192, 512 by
+ default.*/
     pub tile_size: u32,
-    /// Default tile row scheme (default MLN_PLUGIN_TILE_SCHEME_XYZ).
+    /// How the type counts tile rows, MLN_PLUGIN_TILE_SCHEME_XYZ by default.
     pub scheme: mln_plugin_tile_scheme,
-    /// Default geographic bounds covering this source's tiles.
+    /// The area that the type's tiles cover, or none for the whole world.
     pub bounds: mln_lat_lng_bounds,
-    /// Default attribution text.
+    /// The attribution of the type's sources, or empty for none.
     pub attribution: mln_buffer_view,
-    /** Whether the source also fetches optional (prefetch/fallback) tiles.
- Defaults to false (only required tiles are fetched).*/
+    /** Whether the sources also fetch the tiles that the map needs only
+ optionally, false by default.*/
     pub fetches_optional: bool,
 }
-/// Details of a tile fetch requested from a plugin source.
+/// A tile fetch that the map asks a plugin source for.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_plugin_tile_fetch_info {
     pub size: u32,
     /// The source's ID in the map's style.
     pub source_id: mln_buffer_view,
-    /// Raw JSON of the source object from the style.
+    /// The source's object in the style, as it is.
     pub options_json: mln_buffer_view,
-    /// Tile coordinates (z, x, y), using the source's `scheme`.
+    /** The tile, whose rows count as the source type's
+ mln_plugin_source_type_options.scheme says.*/
     pub tile_id: mln_canonical_tile_id,
-    /// How urgently the map needs the tile.
     pub necessity: mln_plugin_tile_necessity,
-    /// Active map projection name (`"mercator"` or a registered CRS name).
+    /** The name of the map's projection, `"mercator"` or a registered
+ projection's.*/
     pub projection_name: mln_buffer_view,
-    /// Tile bounding box in the active projection's CRS coordinates.
+    /// The tile's bounds in the projection's coordinates.
     pub tile_bounds: mln_crs_bounds,
 }
-/// Details of a tile fetch cancelled by the map.
+pub const MLN_PLUGIN_TILE_TIMES_MODIFIED_UNIX_MS: mln_plugin_tile_times_field = 1;
+pub const MLN_PLUGIN_TILE_TIMES_EXPIRES_UNIX_MS: mln_plugin_tile_times_field = 2;
+/// The fields that mln_plugin_tile_times sets.
+pub type mln_plugin_tile_times_field = u32;
+/// A set of mln_plugin_tile_times_field bits.
+pub type mln_plugin_tile_times_fields = u32;
+/** When a delivered tile was modified and when it expires, which the map's cache
+ keeps to the second.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_plugin_tile_cancel_info {
-    pub size: u32,
-    /// The source's ID in the map's style.
-    pub source_id: mln_buffer_view,
-    /// Raw JSON of the source object from the style.
-    pub options_json: mln_buffer_view,
-    /// Tile coordinates (z, x, y), using the source's `scheme`.
-    pub tile_id: mln_canonical_tile_id,
+pub struct mln_plugin_tile_times {
+    pub fields: mln_plugin_tile_times_fields,
+    pub modified_unix_ms: i64,
+    pub expires_unix_ms: i64,
 }
-/** Asks a plugin source to load a tile.
-
- Answer `request` now or later from any thread with
- mln_tile_request_deliver(). Releasing `request` without an answer fails the
- tile load.
-
- Lifetimes:
- `info` and the views it holds stay valid until the callback returns. The
- callback owns `request`.*/
-pub type mln_plugin_source_fetch_tile_callback = ::core::option::Option<
-    unsafe extern "C" fn(
-        user_data: *mut ::core::ffi::c_void,
-        info: *const mln_plugin_tile_fetch_info,
-        request: mln_tile_request,
-    ),
->;
-/** Reports that the map no longer needs a previously requested tile.
-
- Lifetimes:
- `info` and the views it holds stay valid until the callback returns.*/
-pub type mln_plugin_source_cancel_tile_callback = ::core::option::Option<
-    unsafe extern "C" fn(
-        user_data: *mut ::core::ffi::c_void,
-        info: *const mln_plugin_tile_cancel_info,
-    ),
->;
-/** Callback registration for a plugin source type, passed to
- mln_registry_builder_register_source_type().
-
- Pass MLN_HANDLE_NULL for `queue` to invoke callbacks directly on a library
- thread, or pass an `mln_delivery_queue` to enqueue callbacks and
- `release_user_data` onto that queue.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_plugin_source_handler {
-    pub size: u32,
-    pub fetch_tile: mln_plugin_source_fetch_tile_callback,
-    pub cancel_tile: mln_plugin_source_cancel_tile_callback,
-    pub user_data: *mut ::core::ffi::c_void,
-    pub release_user_data: mln_user_data_release,
-    pub queue: mln_delivery_queue,
-}
-/// UTF-8 GeoJSON payload for a geometry source.
-pub const MLN_PLUGIN_TILE_RESPONSE_GEOJSON: mln_plugin_tile_response_kind = 1;
-/** Mapbox Vector Tile bytes for a geometry source; empty delivers an empty
-tile.*/
-pub const MLN_PLUGIN_TILE_RESPONSE_MVT: mln_plugin_tile_response_kind = 2;
-/// MapLibre Tile bytes for a geometry source; empty delivers an empty tile.
-pub const MLN_PLUGIN_TILE_RESPONSE_MLT: mln_plugin_tile_response_kind = 3;
-/** Encoded image bytes (PNG, JPEG, or WebP) for a raster or raster-dem
-source.*/
-pub const MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE: mln_plugin_tile_response_kind = 4;
-/// Valid empty tile for any source kind.
-pub const MLN_PLUGIN_TILE_RESPONSE_EMPTY: mln_plugin_tile_response_kind = 5;
-/// No tile at this ID; allows the map to fall back to ancestor tiles.
-pub const MLN_PLUGIN_TILE_RESPONSE_MISSING: mln_plugin_tile_response_kind = 6;
-/// Tile load failure with message and retry flag.
-pub const MLN_PLUGIN_TILE_RESPONSE_ERROR: mln_plugin_tile_response_kind = 7;
-/// Kind of answer passed to mln_tile_request_deliver().
-pub type mln_plugin_tile_response_kind = u32;
-/// UTF-8 GeoJSON payload with optional cache timestamps.
+/// A geometry tile as GeoJSON: a `FeatureCollection`, a `Feature` or a geometry.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_plugin_tile_json {
     pub json: mln_buffer_view,
     pub times: mln_plugin_tile_times,
 }
-/// Binary tile payload with optional cache timestamps.
+/// A tile's encoded bytes.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_plugin_tile_bytes {
-    pub bytes: mln_buffer_view,
+    pub bytes: *const u8,
+    pub bytes_size: usize,
     pub times: mln_plugin_tile_times,
 }
-/// Tile failure payload.
+/// Why a tile failed to load.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_plugin_tile_error {
     pub message: mln_buffer_view,
-    /// When true, marks the tile eligible for retry (e.g. before a still frame).
+    /** Whether the map may ask for the tile again, such as before it renders a
+ still image.*/
     pub retrying: bool,
 }
-/// Payload for mln_plugin_tile_response, tagged by `kind`.
+/// GeoJSON, for a geometry source.
+pub const MLN_PLUGIN_TILE_RESPONSE_KIND_GEO_JSON: mln_plugin_tile_response_kind = 1;
+/** Mapbox Vector Tile bytes, for a geometry source. Empty bytes are an empty
+ tile.*/
+pub const MLN_PLUGIN_TILE_RESPONSE_KIND_MVT: mln_plugin_tile_response_kind = 2;
+/// MapLibre Tile bytes, for a geometry source. Empty bytes are an empty tile.
+pub const MLN_PLUGIN_TILE_RESPONSE_KIND_MLT: mln_plugin_tile_response_kind = 3;
+/// A PNG, JPEG or WebP image, for a raster or raster DEM source.
+pub const MLN_PLUGIN_TILE_RESPONSE_KIND_ENCODED_IMAGE: mln_plugin_tile_response_kind = 4;
+/// An empty tile, for a source of any kind.
+pub const MLN_PLUGIN_TILE_RESPONSE_KIND_EMPTY: mln_plugin_tile_response_kind = 5;
+/// No tile, so the map shows the tiles of lower zoom levels in its place.
+pub const MLN_PLUGIN_TILE_RESPONSE_KIND_MISSING: mln_plugin_tile_response_kind = 6;
+/// A failure to load the tile.
+pub const MLN_PLUGIN_TILE_RESPONSE_KIND_ERROR: mln_plugin_tile_response_kind = 7;
+/// The kind of a mln_plugin_tile_response.
+pub type mln_plugin_tile_response_kind = u32;
+/// The data of a mln_plugin_tile_response, which its kind selects.
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub union mln_plugin_tile_response_data {
-    pub geojson: mln_plugin_tile_json,
+    pub geo_json: mln_plugin_tile_json,
     pub mvt: mln_plugin_tile_bytes,
     pub mlt: mln_plugin_tile_bytes,
     pub encoded_image: mln_plugin_tile_bytes,
     pub empty: mln_plugin_tile_times,
     pub error: mln_plugin_tile_error,
 }
-/** Answer to a plugin source tile request, passed to
- mln_tile_request_deliver().*/
+/// The answer to a plugin source's tile request, for mln_tile_request_deliver().
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct mln_plugin_tile_response {
     pub size: u32,
     pub kind: mln_plugin_tile_response_kind,
     pub data: mln_plugin_tile_response_data,
+}
+/** Fetches the tiles of a plugin source type's sources.
+
+ Answer `request` with mln_tile_request_deliver(), now or later, from any
+ thread. A request released without an answer fails its tile load.
+
+ Lifetimes:
+ What `info` points to stays valid until the callback returns.
+
+ `request` is a new handle, which the callback owns and releases with
+ mln_tile_request_release().*/
+pub type mln_plugin_source_fetch_tile_callback = ::core::option::Option<
+    unsafe extern "C" fn(
+        user_data: *mut ::core::ffi::c_void,
+        info: mln_plugin_tile_fetch_info,
+        request: mln_tile_request,
+    ),
+>;
+/** The handler of a plugin source type, for
+ mln_registry_builder_register_source_type().*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_source_handler {
+    pub size: u32,
+    pub callback: mln_plugin_source_fetch_tile_callback,
+    pub user_data: *mut ::core::ffi::c_void,
+    pub release_user_data: mln_user_data_release,
+    pub queue: mln_delivery_queue,
 }
 unsafe extern "C" {
     /** Returns the API epoch of the library.
@@ -4171,16 +4153,53 @@ unsafe extern "C" {
         desc: *const mln_plugin_projection_desc,
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
-    /** Registers an asynchronous plugin source type on `builder`.
+    /** Answers a tile request.
 
- Validation and duplicate-name checks run before any process-lifetime state
- is allocated.
+ The map ignores the answer to a request that it cancelled. A failed answer
+ fails the tile load, as releasing the request does.
 
  Returns:
- - MLN_STATUS_INVALID_ARGUMENT if `options` or `handler` is invalid.
- - MLN_STATUS_INVALID_STATE if `builder` has already been built.
- - MLN_STATUS_ALREADY_EXISTS if a source type with the same name is already
-   registered on `builder`.
+ - MLN_STATUS_INVALID_ARGUMENT when the response doesn't suit the source's
+   kind, such as GeoJSON, MVT or MLT for a raster source or an encoded image
+   for a geometry source, when the GeoJSON fails to parse, or when an encoded
+   image's bytes are empty.
+ - MLN_STATUS_INVALID_STATE when the request was answered.
+
+ Lifetimes:
+ The call ends `request` whatever it returns.*/
+    pub fn mln_tile_request_deliver(
+        request: mln_tile_request,
+        response: *const mln_plugin_tile_response,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Waits for the map to cancel a tile request, as it does once it no longer
+ needs the tile or reloads it, so that the source can stop working on it.
+
+ Completes with true once the map cancels the request, at once if it has, and
+ with false once the request is answered or released first.
+
+ Returns:
+ - MLN_STATUS_INVALID_STATE when the request was answered, or an earlier
+   cancellation of it is pending.
+
+ Lifetimes:
+ On success, the completion result's `value` points to one `bool`, which stays
+ valid until the callback returns.*/
+    pub fn mln_tile_request_cancellation(
+        request: mln_tile_request,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Registers a plugin source type, whose sources' tiles a callback fetches.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when the name is empty, a zoom level isn't a
+   whole number from 0 to 32 or the lowest is greater than the highest, the
+   tile size isn't a power of two from 1 to 8192, the bounds are invalid, the
+   tolerance is negative or not finite, or the buffer is too wide for the tile
+   size.
+ - MLN_STATUS_INVALID_STATE when the builder was built.
+ - MLN_STATUS_ALREADY_EXISTS when the builder has a source type of the name.
 
  Lifetimes:
  When this function returns an error, the caller keeps `handler->user_data`
@@ -4194,24 +4213,6 @@ unsafe extern "C" {
         handler: *const mln_plugin_source_handler,
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
-    /** Answers a plugin source tile request from any thread.
-
- Returns:
- - MLN_STATUS_INVALID_ARGUMENT when `response` is null or malformed, when its
-   payload kind does not match the source's `kind` (for example,
-   GeoJSON/MVT/MLT for a raster source or encoded image bytes for a geometry
-   source), when GeoJSON fails to parse, or when encoded image bytes are
-   empty.
-
- Lifetimes:
- The call ends `request` whatever it returns.*/
-    pub fn mln_tile_request_deliver(
-        request: mln_tile_request,
-        response: *const mln_plugin_tile_response,
-        out_diagnostic: *mut mln_diagnostic,
-    ) -> mln_status;
-    /// Releases a tile request without answering it, failing the tile load.
-    pub fn mln_tile_request_release(request: mln_tile_request);
     pub fn mln_map_invalidate_source_tile(
         map: mln_map,
         source_id: mln_buffer_view,
@@ -4232,4 +4233,6 @@ unsafe extern "C" {
         completion: *const mln_completion,
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
+    /// Releases a tile request without answering it, failing the tile load.
+    pub fn mln_tile_request_release(request: mln_tile_request);
 }

@@ -1,10 +1,9 @@
-//! The plugin sources of maps' styles, whose tiles a host's plugin supplies,
-//! as the map commands that reload their tiles reach them.
+//! The plugin sources of maps' styles, whose tiles a host's plugin supplies.
 //!
-//! An adapter registers each plugin source type's name, and attaches what
-//! reloads a source's tiles ([`SourceTiles`]) to the source's instance while
-//! the source is in a map. A command finds a map's source by name and reaches
-//! the tiles attached to its instance.
+//! A registered type's sources load their tiles through its provider, which
+//! attaches what reloads a source's tiles ([`SourceTiles`]) to the source's
+//! instance while the source is in a map. A command finds a map's source by
+//! name and reaches the tiles attached to its instance.
 
 use std::sync::{Arc, LazyLock, Weak};
 
@@ -15,6 +14,8 @@ use mln_style::source::SourceInstance;
 use mln_style::source::dynamic::DynamicSourceData;
 use mln_style::tile_id::CanonicalTileID;
 use parking_lot::Mutex;
+
+pub(crate) mod provider;
 
 /// What reloads the tiles of a plugin source in a map.
 pub trait SourceTiles: Send + Sync {
@@ -33,18 +34,18 @@ static ATTACHED: LazyLock<Mutex<Attached>> = LazyLock::new(Mutex::default);
 static SOURCE_TYPES: LazyLock<Mutex<HashSet<&'static str>>> = LazyLock::new(Mutex::default);
 
 /// Makes sources of the type `name` plugin sources.
-pub fn register_source_type(name: &'static str) {
+fn register_source_type(name: &'static str) {
     SOURCE_TYPES.lock().insert(name);
 }
 
-/// Whether `source` is of a type that [`register_source_type`] registered.
+/// Whether `source` is of a registered plugin source type.
 #[must_use]
 pub fn is_plugin_source(source: &Source) -> bool {
     DynamicSourceData::recover(source).is_some() && SOURCE_TYPES.lock().contains(source.info().name)
 }
 
 /// Attaches `tiles` to `instance`, once, until it is detached or dropped.
-pub fn attach(instance: SourceInstance, tiles: &Arc<dyn SourceTiles>) {
+fn attach(instance: SourceInstance, tiles: &Arc<dyn SourceTiles>) {
     let tiles = Arc::downgrade(tiles);
     let mut attached = ATTACHED.lock();
     let list = attached.entry(instance).or_default();
@@ -55,7 +56,7 @@ pub fn attach(instance: SourceInstance, tiles: &Arc<dyn SourceTiles>) {
 }
 
 /// Detaches `tiles` from `instance`.
-pub fn detach(instance: SourceInstance, tiles: &Arc<dyn SourceTiles>) {
+fn detach(instance: SourceInstance, tiles: &Arc<dyn SourceTiles>) {
     let tiles = Arc::downgrade(tiles);
     let mut attached = ATTACHED.lock();
     if let Some(list) = attached.get_mut(&instance) {

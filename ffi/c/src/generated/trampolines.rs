@@ -456,26 +456,16 @@ unsafe extern "C" fn mln_plugin_projection_inverse_fn(
 /// `mln_plugin_source_fetch_tile_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_plugin_source_fetch_tile_callback(
     user_data: *mut ::core::ffi::c_void,
-    info: *const mln_plugin_tile_fetch_info,
+    info: mln_plugin_tile_fetch_info,
     request: mln_tile_request,
 ) {
     let _ = dispatch(
         "mln_plugin_source_fetch_tile_callback",
         &[
             JsValue::from(user_data as usize),
-            JsValue::from(info as usize),
+            JsValue::from(&raw const info as usize),
             JsValue::from(request),
         ],
-    );
-}
-/// `mln_plugin_source_cancel_tile_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_plugin_source_cancel_tile_callback(
-    user_data: *mut ::core::ffi::c_void,
-    info: *const mln_plugin_tile_cancel_info,
-) {
-    let _ = dispatch(
-        "mln_plugin_source_cancel_tile_callback",
-        &[JsValue::from(user_data as usize), JsValue::from(info as usize)],
     );
 }
 /// The address of the trampoline of the callback typedef `name`: its
@@ -560,9 +550,6 @@ pub(crate) fn pointer(name: &str) -> Option<usize> {
         }
         "mln_plugin_source_fetch_tile_callback" => {
             Some(mln_plugin_source_fetch_tile_callback as *const () as usize)
-        }
-        "mln_plugin_source_cancel_tile_callback" => {
-            Some(mln_plugin_source_cancel_tile_callback as *const () as usize)
         }
         _ => None,
     }

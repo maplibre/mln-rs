@@ -34,6 +34,19 @@ pub(crate) fn decode_canonical_tile_id(
     })
 }
 
+/// `value` as an instance of `CanonicalTileId`.
+pub(crate) fn encode_canonical_tile_id(
+    py: Python<'_>,
+    value: api::style::CanonicalTileId,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.z)?,
+        runtime::value::encode(py, value.x)?,
+        runtime::value::encode(py, value.y)?,
+    ];
+    canonical_tile_id_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
 /// The class `mln.style.StyleSourceType`.
 pub(crate) fn style_source_type_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();

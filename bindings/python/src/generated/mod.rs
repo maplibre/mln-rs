@@ -8,6 +8,7 @@ pub(crate) mod gesture;
 pub(crate) mod gpu_device;
 pub(crate) mod logging;
 pub(crate) mod map;
+pub(crate) mod plugin_source;
 pub(crate) mod projection;
 pub(crate) mod query;
 pub(crate) mod registry;
@@ -27,6 +28,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     gpu_device::register(module)?;
     logging::register(module)?;
     map::register(module)?;
+    plugin_source::register(module)?;
     projection::register(module)?;
     registry::register(module)?;
     render_session::register(module)?;

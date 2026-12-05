@@ -905,7 +905,7 @@ async function showPluginSourceAndLayer() {
   );
   const tileResponse = alloc(40, 8);
   view().setUint32(tileResponse + 0, 40, true);
-  view().setUint32(tileResponse + 4, 1, true); // MLN_PLUGIN_TILE_RESPONSE_GEOJSON
+  view().setUint32(tileResponse + 4, 1, true); // MLN_PLUGIN_TILE_RESPONSE_KIND_GEO_JSON
   view().setUint32(tileResponse + 8, tileGeoJson.data, true);
   view().setUint32(tileResponse + 12, tileGeoJson.size, true);
 
@@ -933,21 +933,16 @@ async function showPluginSourceAndLayer() {
   view().setUint32(sourceOpts + 12, sourceName.size, true);
   view().setUint32(sourceOpts + 16, 1, true); // MLN_PLUGIN_SOURCE_KIND_GEOMETRY
 
-  const sourceHandler = alloc(32, 8);
-  view().setUint32(sourceHandler + 0, 32, true);
+  const sourceHandler = alloc(24, 8);
+  view().setUint32(sourceHandler + 0, 24, true);
   view().setUint32(
     sourceHandler + 4,
     glue.mlnWebUpcallPointer("mln_plugin_source_fetch_tile_callback"),
     true,
   );
+  view().setUint32(sourceHandler + 8, sourceKey, true);
   view().setUint32(
-    sourceHandler + 8,
-    glue.mlnWebUpcallPointer("mln_plugin_source_cancel_tile_callback"),
-    true,
-  );
-  view().setUint32(sourceHandler + 12, sourceKey, true);
-  view().setUint32(
-    sourceHandler + 16,
+    sourceHandler + 12,
     glue.mlnWebUpcallPointer("mln_user_data_release"),
     true,
   );

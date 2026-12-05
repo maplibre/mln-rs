@@ -36,7 +36,7 @@
     {
       "name": "plugin_source",
       "doc": {
-        "summary": "Reload the tiles of sources whose tiles a host's plugin supplies."
+        "summary": "Register asynchronous tile source types, answer their tile requests from any thread, and reload the tiles of sources whose tiles a host's plugin supplies."
       }
     },
     {
@@ -5679,6 +5679,742 @@
           }
         }
       ]
+    },
+    {
+      "id": "plugin_tile_scheme",
+      "module": "plugin_source",
+      "rust": "plugin_source::PluginTileScheme",
+      "c": {
+        "name": "mln_plugin_tile_scheme"
+      },
+      "doc": {
+        "summary": "Whether a plugin source counts tile rows from the north (XYZ) or the south (TMS)."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "xyz",
+          "value": 0,
+          "c": "MLN_PLUGIN_TILE_SCHEME_XYZ"
+        },
+        {
+          "name": "tms",
+          "value": 1,
+          "c": "MLN_PLUGIN_TILE_SCHEME_TMS"
+        }
+      ]
+    },
+    {
+      "id": "plugin_tile_necessity",
+      "module": "plugin_source",
+      "rust": "plugin_source::PluginTileNecessity",
+      "c": {
+        "name": "mln_plugin_tile_necessity"
+      },
+      "doc": {
+        "summary": "How urgently the map needs a tile."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "required",
+          "value": 0,
+          "c": "MLN_PLUGIN_TILE_NECESSITY_REQUIRED"
+        },
+        {
+          "name": "optional",
+          "value": 1,
+          "c": "MLN_PLUGIN_TILE_NECESSITY_OPTIONAL",
+          "doc": {
+            "summary": "A tile that the map prefetches, or shows in place of a tile that hasn't loaded."
+          }
+        }
+      ]
+    },
+    {
+      "id": "plugin_geometry_source_options",
+      "module": "plugin_source",
+      "rust": "plugin_source::PluginGeometrySourceOptions",
+      "c": {
+        "name": "mln_plugin_geometry_source_options",
+        "receiver": "options",
+        "field": "mln_plugin_geometry_source_option_field",
+        "fields": "mln_plugin_geometry_source_option_fields"
+      },
+      "doc": {
+        "summary": "The default GeoJSON tiling options of a geometry plugin source type."
+      },
+      "kind": "options",
+      "sized": false,
+      "fields": [
+        {
+          "name": "buffer",
+          "type": {
+            "optional": {
+              "prim": "u32"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER"
+          },
+          "doc": {
+            "summary": "The tile buffer's width in pixels, 128 by default. `buffer` * 8192 / the tile size must be at most 65535."
+          }
+        },
+        {
+          "name": "tolerance",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE"
+          },
+          "doc": {
+            "summary": "The simplification tolerance in pixels, 0.375 by default."
+          }
+        },
+        {
+          "name": "clip",
+          "type": {
+            "optional": {
+              "prim": "bool"
+            }
+          },
+          "bit": 2,
+          "c": {
+            "bit": "MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP"
+          },
+          "doc": {
+            "summary": "Whether to cut geometry at the outer edge of a tile's buffer, false by default."
+          }
+        },
+        {
+          "name": "wrap",
+          "type": {
+            "optional": {
+              "prim": "bool"
+            }
+          },
+          "bit": 3,
+          "c": {
+            "bit": "MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP"
+          },
+          "doc": {
+            "summary": "Whether to wrap geometry across the antimeridian, false by default."
+          }
+        }
+      ]
+    },
+    {
+      "id": "plugin_raster_dem_source_options",
+      "module": "plugin_source",
+      "rust": "plugin_source::PluginRasterDemSourceOptions",
+      "c": {
+        "name": "mln_plugin_raster_dem_source_options",
+        "receiver": "options",
+        "field": "mln_plugin_raster_dem_source_option_field",
+        "fields": "mln_plugin_raster_dem_source_option_fields"
+      },
+      "doc": {
+        "summary": "The default elevation options of a raster DEM plugin source type."
+      },
+      "kind": "options",
+      "sized": false,
+      "fields": [
+        {
+          "name": "encoding",
+          "type": {
+            "optional": {
+              "ref": "style_raster_dem_encoding"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING"
+          },
+          "doc": {
+            "summary": "How the tiles encode elevation, [[style_raster_dem_encoding.mapbox]] by default."
+          }
+        }
+      ]
+    },
+    {
+      "id": "plugin_source_kind_options",
+      "module": "plugin_source",
+      "rust": "plugin_source::PluginSourceKindOptions",
+      "c": {
+        "name": "mln_plugin_source_kind_options",
+        "receiver": "options",
+        "kind": "mln_plugin_source_kind",
+        "data": "mln_plugin_source_kind_options_data"
+      },
+      "doc": {
+        "summary": "The kind of tiles that a plugin source type supplies, with the kind's defaults."
+      },
+      "kind": "union",
+      "repr": "u32",
+      "sized": false,
+      "variants": [
+        {
+          "name": "geometry",
+          "value": 1,
+          "c": "MLN_PLUGIN_SOURCE_KIND_GEOMETRY",
+          "payload": {
+            "ref": "plugin_geometry_source_options"
+          },
+          "doc": {
+            "summary": "GeoJSON, Mapbox Vector Tiles or MapLibre Tiles."
+          }
+        },
+        {
+          "name": "raster",
+          "value": 2,
+          "c": "MLN_PLUGIN_SOURCE_KIND_RASTER",
+          "doc": {
+            "summary": "Encoded images."
+          }
+        },
+        {
+          "name": "raster_dem",
+          "value": 3,
+          "c": "MLN_PLUGIN_SOURCE_KIND_RASTER_DEM",
+          "payload": {
+            "ref": "plugin_raster_dem_source_options"
+          },
+          "doc": {
+            "summary": "Encoded images of elevation."
+          }
+        }
+      ]
+    },
+    {
+      "id": "plugin_source_type_options",
+      "module": "plugin_source",
+      "rust": "plugin_source::PluginSourceTypeOptions",
+      "c": {
+        "name": "mln_plugin_source_type_options",
+        "receiver": "options",
+        "field": "mln_plugin_source_type_option_field",
+        "fields": "mln_plugin_source_type_option_fields"
+      },
+      "doc": {
+        "summary": "A plugin source type and its sources' defaults, for [[registry_builder.register_source_type]].",
+        "body": "A source of the type in style JSON overrides these defaults with its\nstandard members, `minzoom`, `maxzoom`, `tileSize`, `scheme`, `bounds`\nand `attribution`, and the kind's, `encoding`, `buffer`, `tolerance`,\n`clip` and `wrap`. Each fetch passes the source's JSON object as it is."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "bit": null,
+          "doc": {
+            "summary": "The type's name, the sources' `\"type\"` in style JSON."
+          }
+        },
+        {
+          "name": "kind",
+          "type": {
+            "ref": "plugin_source_kind_options"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "The kind of tiles that the type's sources supply."
+          }
+        },
+        {
+          "name": "min_zoom",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM"
+          },
+          "doc": {
+            "summary": "The lowest zoom level, a whole number from 0 to 32, 0 by default."
+          }
+        },
+        {
+          "name": "max_zoom",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM"
+          },
+          "doc": {
+            "summary": "The highest zoom level, a whole number from 0 to 32, 22 by default."
+          }
+        },
+        {
+          "name": "tile_size",
+          "type": {
+            "optional": {
+              "prim": "u32"
+            }
+          },
+          "bit": 2,
+          "c": {
+            "bit": "MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE"
+          },
+          "doc": {
+            "summary": "The width of a tile in pixels, a power of two from 1 to 8192, 512 by default."
+          }
+        },
+        {
+          "name": "scheme",
+          "type": {
+            "optional": {
+              "ref": "plugin_tile_scheme"
+            }
+          },
+          "bit": 3,
+          "c": {
+            "bit": "MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME"
+          },
+          "doc": {
+            "summary": "How the type counts tile rows, [[plugin_tile_scheme.xyz]] by default."
+          }
+        },
+        {
+          "name": "bounds",
+          "type": {
+            "optional": {
+              "ref": "lat_lng_bounds"
+            }
+          },
+          "bit": 4,
+          "c": {
+            "bit": "MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS"
+          },
+          "doc": {
+            "summary": "The area that the type's tiles cover, or none for the whole world."
+          }
+        },
+        {
+          "name": "attribution",
+          "type": {
+            "optional": "string"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "The attribution of the type's sources, or none."
+          }
+        },
+        {
+          "name": "fetches_optional",
+          "type": {
+            "optional": {
+              "prim": "bool"
+            }
+          },
+          "bit": 5,
+          "c": {
+            "bit": "MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL"
+          },
+          "doc": {
+            "summary": "Whether the sources also fetch the tiles that the map needs only [[plugin_tile_necessity.optional|optionally]], false by default."
+          }
+        }
+      ]
+    },
+    {
+      "id": "plugin_tile_fetch_info",
+      "module": "plugin_source",
+      "rust": "plugin_source::PluginTileFetchInfo",
+      "c": {
+        "name": "mln_plugin_tile_fetch_info",
+        "receiver": "info"
+      },
+      "doc": {
+        "summary": "A tile fetch that the map asks a plugin source for."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "doc": {
+            "summary": "The source's ID in the map's style."
+          }
+        },
+        {
+          "name": "options_json",
+          "type": "json",
+          "doc": {
+            "summary": "The source's object in the style, as it is."
+          }
+        },
+        {
+          "name": "tile_id",
+          "type": {
+            "ref": "canonical_tile_id"
+          },
+          "doc": {
+            "summary": "The tile, whose rows count as the source's [[plugin_source_type_options.scheme|scheme]] says."
+          }
+        },
+        {
+          "name": "necessity",
+          "type": {
+            "ref": "plugin_tile_necessity"
+          }
+        },
+        {
+          "name": "projection_name",
+          "type": "string",
+          "doc": {
+            "summary": "The name of the map's projection, `\"mercator\"` or a registered projection's."
+          }
+        },
+        {
+          "name": "tile_bounds",
+          "type": {
+            "ref": "crs_bounds"
+          },
+          "doc": {
+            "summary": "The tile's bounds in the projection's coordinates."
+          }
+        }
+      ]
+    },
+    {
+      "id": "plugin_tile_times",
+      "module": "plugin_source",
+      "rust": "plugin_source::PluginTileTimes",
+      "c": {
+        "name": "mln_plugin_tile_times",
+        "receiver": "times",
+        "field": "mln_plugin_tile_times_field",
+        "fields": "mln_plugin_tile_times_fields"
+      },
+      "doc": {
+        "summary": "When a delivered tile was modified and when it expires, which the map's cache keeps to the second."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "modified_unix_ms",
+          "type": {
+            "optional": {
+              "prim": "i64"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_PLUGIN_TILE_TIMES_MODIFIED_UNIX_MS"
+          }
+        },
+        {
+          "name": "expires_unix_ms",
+          "type": {
+            "optional": {
+              "prim": "i64"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_PLUGIN_TILE_TIMES_EXPIRES_UNIX_MS"
+          }
+        }
+      ]
+    },
+    {
+      "id": "plugin_tile_json",
+      "module": "plugin_source",
+      "rust": "plugin_source::PluginTileJson",
+      "c": {
+        "name": "mln_plugin_tile_json",
+        "receiver": "json"
+      },
+      "doc": {
+        "summary": "A geometry tile as GeoJSON: a `FeatureCollection`, a `Feature` or a geometry."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "json",
+          "type": "json"
+        },
+        {
+          "name": "times",
+          "type": {
+            "ref": "plugin_tile_times"
+          }
+        }
+      ]
+    },
+    {
+      "id": "plugin_tile_bytes",
+      "module": "plugin_source",
+      "rust": "plugin_source::PluginTileBytes",
+      "c": {
+        "name": "mln_plugin_tile_bytes",
+        "receiver": "bytes"
+      },
+      "doc": {
+        "summary": "A tile's encoded bytes."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "bytes",
+          "type": "bytes",
+          "c": {
+            "count": "bytes_size"
+          }
+        },
+        {
+          "name": "times",
+          "type": {
+            "ref": "plugin_tile_times"
+          }
+        }
+      ]
+    },
+    {
+      "id": "plugin_tile_error",
+      "module": "plugin_source",
+      "rust": "plugin_source::PluginTileError",
+      "c": {
+        "name": "mln_plugin_tile_error",
+        "receiver": "error"
+      },
+      "doc": {
+        "summary": "Why a tile failed to load."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "message",
+          "type": "string"
+        },
+        {
+          "name": "retrying",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "Whether the map may ask for the tile again, such as before it renders a still image."
+          }
+        }
+      ]
+    },
+    {
+      "id": "plugin_tile_response",
+      "module": "plugin_source",
+      "rust": "plugin_source::PluginTileResponse",
+      "c": {
+        "name": "mln_plugin_tile_response",
+        "receiver": "response",
+        "kind": "mln_plugin_tile_response_kind",
+        "data": "mln_plugin_tile_response_data"
+      },
+      "doc": {
+        "summary": "The answer to a plugin source's tile request, for [[tile_request.deliver]]."
+      },
+      "kind": "union",
+      "repr": "u32",
+      "sized": true,
+      "variants": [
+        {
+          "name": "geo_json",
+          "value": 1,
+          "c": "MLN_PLUGIN_TILE_RESPONSE_KIND_GEO_JSON",
+          "payload": {
+            "ref": "plugin_tile_json"
+          },
+          "doc": {
+            "summary": "GeoJSON, for a geometry source."
+          }
+        },
+        {
+          "name": "mvt",
+          "value": 2,
+          "c": "MLN_PLUGIN_TILE_RESPONSE_KIND_MVT",
+          "payload": {
+            "ref": "plugin_tile_bytes"
+          },
+          "doc": {
+            "summary": "Mapbox Vector Tile bytes, for a geometry source. Empty bytes are an empty tile."
+          }
+        },
+        {
+          "name": "mlt",
+          "value": 3,
+          "c": "MLN_PLUGIN_TILE_RESPONSE_KIND_MLT",
+          "payload": {
+            "ref": "plugin_tile_bytes"
+          },
+          "doc": {
+            "summary": "MapLibre Tile bytes, for a geometry source. Empty bytes are an empty tile."
+          }
+        },
+        {
+          "name": "encoded_image",
+          "value": 4,
+          "c": "MLN_PLUGIN_TILE_RESPONSE_KIND_ENCODED_IMAGE",
+          "payload": {
+            "ref": "plugin_tile_bytes"
+          },
+          "doc": {
+            "summary": "A PNG, JPEG or WebP image, for a raster or raster DEM source."
+          }
+        },
+        {
+          "name": "empty",
+          "value": 5,
+          "c": "MLN_PLUGIN_TILE_RESPONSE_KIND_EMPTY",
+          "payload": {
+            "ref": "plugin_tile_times"
+          },
+          "doc": {
+            "summary": "An empty tile, for a source of any kind."
+          }
+        },
+        {
+          "name": "missing",
+          "value": 6,
+          "c": "MLN_PLUGIN_TILE_RESPONSE_KIND_MISSING",
+          "doc": {
+            "summary": "No tile, so the map shows the tiles of lower zoom levels in its place."
+          }
+        },
+        {
+          "name": "error",
+          "value": 7,
+          "c": "MLN_PLUGIN_TILE_RESPONSE_KIND_ERROR",
+          "payload": {
+            "ref": "plugin_tile_error"
+          },
+          "doc": {
+            "summary": "A failure to load the tile."
+          }
+        }
+      ]
+    },
+    {
+      "id": "tile_request",
+      "module": "plugin_source",
+      "rust": "plugin_source::TileRequest",
+      "c": {
+        "name": "mln_tile_request",
+        "receiver": "request",
+        "release": "mln_tile_request_release"
+      },
+      "doc": {
+        "summary": "A plugin source's tile fetch, which its host answers.",
+        "body": "Answer it once with [[tile_request.deliver|deliver]], now or later. Dropping it\nwithout an answer fails the tile load.",
+        "sections": {
+          "threads": "Any thread may answer it."
+        }
+      },
+      "kind": "object",
+      "phases": "one"
+    },
+    {
+      "id": "plugin_source_fetch_tile_callback",
+      "module": "plugin_source",
+      "rust": "plugin_source::PluginSourceFetchTileCallback",
+      "c": {
+        "name": "mln_plugin_source_fetch_tile_callback"
+      },
+      "doc": {
+        "summary": "Fetches the tiles of a plugin source type's sources.",
+        "body": "Answer `request` with [[tile_request.deliver]], now or later, from any\nthread. A request dropped without an answer fails its tile load."
+      },
+      "kind": "callback",
+      "method": "fetch",
+      "method_doc": {
+        "summary": "A fetch of the tile that `info` describes."
+      },
+      "params": [
+        {
+          "name": "info",
+          "type": {
+            "ref": "plugin_tile_fetch_info"
+          }
+        },
+        {
+          "name": "request",
+          "type": {
+            "ref": "tile_request"
+          }
+        }
+      ],
+      "reentrant": true,
+      "synchronous": false,
+      "stream": {
+        "capacity": 256,
+        "overflow": "drop_newest",
+        "item": "tile_requested"
+      }
+    },
+    {
+      "id": "tile_requested",
+      "module": "plugin_source",
+      "rust": "plugin_source::TileRequested",
+      "c": {
+        "name": "mln_tile_requested",
+        "receiver": "requested"
+      },
+      "doc": {
+        "summary": "A tile fetch that the map asks a plugin source for, with the request that answers it."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "info",
+          "type": {
+            "ref": "plugin_tile_fetch_info"
+          },
+          "doc": {
+            "summary": "The tile that the map asks for."
+          }
+        },
+        {
+          "name": "request",
+          "type": {
+            "ref": "tile_request"
+          },
+          "doc": {
+            "summary": "The request, which its answer takes and dropping fails."
+          }
+        }
+      ]
+    },
+    {
+      "id": "plugin_source_handler",
+      "module": "plugin_source",
+      "rust": "plugin_source::PluginSourceHandler",
+      "c": {
+        "name": "mln_plugin_source_handler",
+        "receiver": "handler"
+      },
+      "doc": {
+        "summary": "The handler of a plugin source type, for [[registry_builder.register_source_type]]."
+      },
+      "kind": "registration",
+      "callback": "plugin_source_fetch_tile_callback",
+      "fields": []
     },
     {
       "id": "projected_meters",
@@ -15306,6 +16042,113 @@
       ],
       "doc": {
         "summary": "Selects the events that the map reports."
+      }
+    },
+    {
+      "id": "tile_request.deliver",
+      "name": "deliver",
+      "module": "plugin_source",
+      "owner": "tile_request",
+      "rust": "plugin_source::TileRequest::deliver",
+      "c": "mln_tile_request_deliver",
+      "role": "method",
+      "execution": "immediate",
+      "consumes": true,
+      "params": [
+        {
+          "name": "response",
+          "type": {
+            "ref": "plugin_tile_response"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the response doesn't suit the source's kind, such as GeoJSON, MVT or MLT for a raster source or an encoded image for a geometry source, when the GeoJSON fails to parse, or when an encoded image's bytes are empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the request was answered."
+        }
+      ],
+      "doc": {
+        "summary": "Answers the request.",
+        "body": "The map ignores the answer to a request that it\n[[tile_request.cancellation|cancelled]]. A failed answer fails the tile load,\nas dropping the request does."
+      }
+    },
+    {
+      "id": "tile_request.cancellation",
+      "name": "cancellation",
+      "module": "plugin_source",
+      "owner": "tile_request",
+      "rust": "plugin_source::TileRequest::cancellation",
+      "c": "mln_tile_request_cancellation",
+      "role": "method",
+      "execution": "operation",
+      "params": [],
+      "result": {
+        "completion": {
+          "prim": "bool"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the request was answered, or an earlier cancellation of it is pending."
+        }
+      ],
+      "doc": {
+        "summary": "Waits for the map to cancel the request, as it does once it no longer needs the tile or reloads it, so that the source can stop working on it.",
+        "body": "Completes with true once the map cancels the request, at once if it\nhas, and with false once the request is answered or dropped first."
+      }
+    },
+    {
+      "id": "registry_builder.register_source_type",
+      "name": "register_source_type",
+      "module": "plugin_source",
+      "owner": "registry_builder",
+      "rust": "registry::RegistryBuilder::register_source_type",
+      "c": "mln_registry_builder_register_source_type",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "plugin_source_type_options"
+          }
+        },
+        {
+          "name": "handler",
+          "type": {
+            "ref": "plugin_source_handler"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the name is empty, a zoom level isn't a whole number from 0 to 32 or the lowest is greater than the highest, the tile size isn't a power of two from 1 to 8192, the bounds are invalid, the tolerance is negative or not finite, or the buffer is too wide for the tile size."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the builder was built."
+        },
+        {
+          "kind": "already_exists",
+          "doc": "when the builder has a source type of the name."
+        }
+      ],
+      "stream_name": "tile_requests",
+      "doc": {
+        "summary": "Registers a plugin source type, whose sources' tiles a callback fetches.",
+        "body": "The builder keeps the callback until it's built or dropped, and then\nits registry, each runtime, map source and tile request that uses the\ntype, until they are all gone."
       }
     },
     {

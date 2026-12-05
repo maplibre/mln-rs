@@ -3676,9 +3676,261 @@ class FeatureStateSelector:
 
 # ---- mln.plugin_source ----
 
-"""Reload the tiles of sources whose tiles a host's plugin supplies."""
+"""Register asynchronous tile source types, answer their tile requests from any
+thread, and reload the tiles of sources whose tiles a host's plugin supplies.
+"""
 
-__all__ = []
+import enum
+from dataclasses import dataclass
+from typing import final
+
+from mln import Json
+from mln.projection import CrsBounds
+from mln.style import CanonicalTileId, StyleRasterDemEncoding
+
+__all__ = [
+    "EncodedImagePluginTileResponse",
+    "GeometryPluginSourceKindOptions",
+    "MissingPluginTileResponse",
+    "MltPluginTileResponse",
+    "MvtPluginTileResponse",
+    "PluginGeometrySourceOptions",
+    "PluginRasterDemSourceOptions",
+    "PluginSourceKindOptions",
+    "PluginTileBytes",
+    "PluginTileError",
+    "PluginTileFetchInfo",
+    "PluginTileJson",
+    "PluginTileNecessity",
+    "PluginTileResponse",
+    "PluginTileScheme",
+    "PluginTileTimes",
+    "RasterDemPluginSourceKindOptions",
+    "RasterPluginSourceKindOptions",
+    "TileRequest",
+    "TileRequested",
+]
+
+class PluginTileScheme(enum.IntEnum):
+    """Whether a plugin source counts tile rows from the north (XYZ) or the south
+    (TMS).
+    """
+
+    XYZ = 0
+    TMS = 1
+
+class PluginTileNecessity(enum.IntEnum):
+    """How urgently the map needs a tile."""
+
+    REQUIRED = 0
+    OPTIONAL = 1
+    """A tile that the map prefetches, or shows in place of a tile that hasn't
+    loaded.
+    """
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PluginGeometrySourceOptions:
+    """The default GeoJSON tiling options of a geometry plugin source type."""
+
+    buffer: int | None = None
+    """The tile buffer's width in pixels, 128 by default. ``buffer`` * 8192 / the
+    tile size must be at most 65535.
+    """
+    tolerance: float | None = None
+    """The simplification tolerance in pixels, 0.375 by default."""
+    clip: bool | None = None
+    """Whether to cut geometry at the outer edge of a tile's buffer, false by
+    default.
+    """
+    wrap: bool | None = None
+    """Whether to wrap geometry across the antimeridian, false by default."""
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PluginRasterDemSourceOptions:
+    """The default elevation options of a raster DEM plugin source type."""
+
+    encoding: StyleRasterDemEncoding | None = None
+    """How the tiles encode elevation,
+    :attr:`~mln.style.StyleRasterDemEncoding.MAPBOX` by default.
+    """
+
+@dataclass(frozen=True, slots=True)
+class GeometryPluginSourceKindOptions:
+    """GeoJSON, Mapbox Vector Tiles or MapLibre Tiles."""
+
+    value: PluginGeometrySourceOptions
+
+@dataclass(frozen=True, slots=True)
+class RasterPluginSourceKindOptions:
+    """Encoded images."""
+
+@dataclass(frozen=True, slots=True)
+class RasterDemPluginSourceKindOptions:
+    """Encoded images of elevation."""
+
+    value: PluginRasterDemSourceOptions
+
+type PluginSourceKindOptions = (
+    GeometryPluginSourceKindOptions
+    | RasterPluginSourceKindOptions
+    | RasterDemPluginSourceKindOptions
+)
+"""The kind of tiles that a plugin source type supplies, with the kind's defaults.
+
+- :class:`GeometryPluginSourceKindOptions`: GeoJSON, Mapbox Vector Tiles or
+  MapLibre Tiles.
+- :class:`RasterPluginSourceKindOptions`: Encoded images.
+- :class:`RasterDemPluginSourceKindOptions`: Encoded images of elevation.
+"""
+
+@dataclass(frozen=True, slots=True)
+class PluginTileFetchInfo:
+    """A tile fetch that the map asks a plugin source for."""
+
+    source_id: str
+    """The source's ID in the map's style."""
+    options_json: Json
+    """The source's object in the style, as it is."""
+    tile_id: CanonicalTileId
+    """The tile, whose rows count as the source's
+    :meth:`scheme <mln.registry.RegistryBuilder.tile_requests>` says.
+    """
+    necessity: PluginTileNecessity
+    projection_name: str
+    """The name of the map's projection, ``"mercator"`` or a registered projection's."""
+    tile_bounds: CrsBounds
+    """The tile's bounds in the projection's coordinates."""
+
+@dataclass(frozen=True, slots=True)
+class PluginTileTimes:
+    """When a delivered tile was modified and when it expires, which the map's cache
+    keeps to the second.
+    """
+
+    modified_unix_ms: int | None
+    expires_unix_ms: int | None
+
+@dataclass(frozen=True, slots=True)
+class PluginTileJson:
+    """A geometry tile as GeoJSON: a ``FeatureCollection``, a ``Feature`` or a
+    geometry.
+    """
+
+    json: Json
+    times: PluginTileTimes
+
+@dataclass(frozen=True, slots=True)
+class PluginTileBytes:
+    """A tile's encoded bytes."""
+
+    bytes: bytes
+    times: PluginTileTimes
+
+@dataclass(frozen=True, slots=True)
+class PluginTileError:
+    """Why a tile failed to load."""
+
+    message: str
+    retrying: bool
+    """Whether the map may ask for the tile again, such as before it renders a still
+    image.
+    """
+
+@dataclass(frozen=True, slots=True)
+class MvtPluginTileResponse:
+    """Mapbox Vector Tile bytes, for a geometry source. Empty bytes are an empty
+    tile.
+    """
+
+    value: PluginTileBytes
+
+@dataclass(frozen=True, slots=True)
+class MltPluginTileResponse:
+    """MapLibre Tile bytes, for a geometry source. Empty bytes are an empty tile."""
+
+    value: PluginTileBytes
+
+@dataclass(frozen=True, slots=True)
+class EncodedImagePluginTileResponse:
+    """A PNG, JPEG or WebP image, for a raster or raster DEM source."""
+
+    value: PluginTileBytes
+
+@dataclass(frozen=True, slots=True)
+class MissingPluginTileResponse:
+    """No tile, so the map shows the tiles of lower zoom levels in its place."""
+
+type PluginTileResponse = (
+    PluginTileJson
+    | MvtPluginTileResponse
+    | MltPluginTileResponse
+    | EncodedImagePluginTileResponse
+    | PluginTileTimes
+    | MissingPluginTileResponse
+    | PluginTileError
+)
+"""The answer to a plugin source's tile request, for
+:meth:`~mln.plugin_source.TileRequest.deliver`.
+
+- :class:`PluginTileJson`: GeoJSON, for a geometry source.
+- :class:`MvtPluginTileResponse`: Mapbox Vector Tile bytes, for a geometry source.
+  Empty bytes are an empty tile.
+- :class:`MltPluginTileResponse`: MapLibre Tile bytes, for a geometry source.
+  Empty bytes are an empty tile.
+- :class:`EncodedImagePluginTileResponse`: A PNG, JPEG or WebP image, for a raster
+  or raster DEM source.
+- :class:`PluginTileTimes`: An empty tile, for a source of any kind.
+- :class:`MissingPluginTileResponse`: No tile, so the map shows the tiles of lower
+  zoom levels in its place.
+- :class:`PluginTileError`: A failure to load the tile.
+"""
+
+@final
+class TileRequest:
+    """A plugin source's tile fetch, which its host answers.
+
+    Answer it once with :meth:`deliver <mln.plugin_source.TileRequest.deliver>`,
+    now or later. Dropping it without an answer fails the tile load.
+    """
+
+    def deliver(self, response: PluginTileResponse) -> None:
+        """Answers the request.
+
+        The map ignores the answer to a request that it
+        :meth:`cancelled <mln.plugin_source.TileRequest.cancellation>`. A failed
+        answer fails the tile load, as dropping the request does.
+
+        The call consumes the tile request: a later call on it raises
+        :class:`~mln.errors.StateError`.
+
+        :raises ~mln.errors.InvalidArgumentError: when the response doesn't suit
+            the source's kind, such as GeoJSON, MVT or MLT for a raster source or
+            an encoded image for a geometry source, when the GeoJSON fails to
+            parse, or when an encoded image's bytes are empty.
+        :raises ~mln.errors.StateError: when the request was answered.
+        """
+
+    async def cancellation(self) -> bool:
+        """Waits for the map to cancel the request, as it does once it no longer
+        needs the tile or reloads it, so that the source can stop working on it.
+
+        Completes with true once the map cancels the request, at once if it has,
+        and with false once the request is answered or dropped first.
+
+        :raises ~mln.errors.StateError: when the request was answered, or an
+            earlier cancellation of it is pending.
+        """
+
+@dataclass(frozen=True, slots=True)
+class TileRequested:
+    """A tile fetch that the map asks a plugin source for, with the request that
+    answers it.
+    """
+
+    info: PluginTileFetchInfo
+    """The tile that the map asks for."""
+    request: TileRequest
+    """The request, which its answer takes and dropping fails."""
 
 # ---- mln.projection ----
 
@@ -3954,6 +4206,10 @@ projections for runtimes.
 
 from typing import final
 
+from mln import Stream
+from mln.maps import LatLngBounds
+from mln.plugin_source import PluginSourceKindOptions, PluginTileScheme, TileRequested
+
 __all__ = [
     "Registry",
     "RegistryBuilder",
@@ -3996,6 +4252,58 @@ class RegistryBuilder:
         into it. The builder takes no more registrations after.
 
         :raises ~mln.errors.StateError: when the builder was built.
+        """
+
+    def tile_requests(
+        self,
+        *,
+        name: str,
+        kind: PluginSourceKindOptions,
+        min_zoom: float | None = None,
+        max_zoom: float | None = None,
+        tile_size: int | None = None,
+        scheme: PluginTileScheme | None = None,
+        bounds: LatLngBounds | None = None,
+        attribution: str | None = None,
+        fetches_optional: bool | None = None,
+    ) -> Stream[TileRequested]:
+        """Registers a plugin source type, whose sources' tiles a callback fetches.
+
+        The builder keeps the callback until it's built or dropped, and then its
+        registry, each runtime, map source and tile request that uses the type,
+        until they are all gone.
+
+        Returns a :class:`~mln.Stream` of
+        :class:`~mln.plugin_source.TileRequested` items, which ends when the
+        library stops sending them, as when another call takes its place.
+
+        At most 256 items wait: a full stream drops the newest, and counts it in
+        :attr:`~mln.Stream.dropped`.
+
+        :param name: The type's name, the sources' ``"type"`` in style JSON.
+        :param kind: The kind of tiles that the type's sources supply.
+        :param min_zoom: The lowest zoom level, a whole number from 0 to 32, 0 by
+            default.
+        :param max_zoom: The highest zoom level, a whole number from 0 to 32, 22
+            by default.
+        :param tile_size: The width of a tile in pixels, a power of two from 1 to
+            8192, 512 by default.
+        :param scheme: How the type counts tile rows,
+            :attr:`~mln.plugin_source.PluginTileScheme.XYZ` by default.
+        :param bounds: The area that the type's tiles cover, or none for the whole
+            world.
+        :param attribution: The attribution of the type's sources, or none.
+        :param fetches_optional: Whether the sources also fetch the tiles that the
+            map needs only :attr:`optionally
+            <mln.plugin_source.PluginTileNecessity.OPTIONAL>`, false by default.
+        :raises ~mln.errors.InvalidArgumentError: when the name is empty, a zoom
+            level isn't a whole number from 0 to 32 or the lowest is greater than
+            the highest, the tile size isn't a power of two from 1 to 8192, the
+            bounds are invalid, the tolerance is negative or not finite, or the
+            buffer is too wide for the tile size.
+        :raises ~mln.errors.StateError: when the builder was built.
+        :raises ~mln.errors.AlreadyExistsError: when the builder has a source type
+            of the name.
         """
 
 # ---- mln.render_session ----

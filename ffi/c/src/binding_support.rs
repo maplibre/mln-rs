@@ -93,7 +93,7 @@ fn dispose_owner(handle: u64) -> Result<(), Error> {
         HandleKind::RegistryBuilder => handles::remove::<RegistryBuilder>(handle).map(drop),
         HandleKind::Registry => handles::remove::<Registry>(handle).map(drop),
         HandleKind::PluginProgram => crate::plugin_layer::program::release(handle),
-        HandleKind::TileRequest => crate::plugin_source::release_request(handle),
+        HandleKind::TileRequest => crate::plugin_source::release(handle),
         HandleKind::AcquiredFrame => acquired_frame::discard(handle),
     }
 }

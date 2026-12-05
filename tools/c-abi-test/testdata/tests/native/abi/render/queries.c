@@ -332,11 +332,11 @@ typedef struct query_fetch_state {
 } query_fetch_state;
 
 static void hold_root_fetch(
-  void* user_data, const mln_plugin_tile_fetch_info* info,
+  void* user_data, mln_plugin_tile_fetch_info info,
   mln_tile_request request
 ) {
   query_fetch_state* state = user_data;
-  if (info->tile_id.z == 0) {
+  if (info.tile_id.z == 0) {
     const mln_tile_request previous =
       atomic_exchange(&state->root_request, request);
     if (previous != MLN_HANDLE_NULL) {
@@ -398,11 +398,11 @@ static void source_queries_read_the_named_source_layers(void) {
   const mln_plugin_source_type_options source_options = {
     .size = sizeof(mln_plugin_source_type_options),
     .name = MLN_BUFFER_LITERAL("test.query-vector"),
-    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind = {.kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY},
   };
   const mln_plugin_source_handler handler = {
     .size = sizeof(mln_plugin_source_handler),
-    .fetch_tile = hold_root_fetch,
+    .callback = hold_root_fetch,
     .user_data = &state,
   };
   MLN_TEST_OK(mln_registry_builder_register_source_type(
@@ -442,10 +442,8 @@ static void source_queries_read_the_named_source_layers(void) {
   TEST_ASSERT_NOT_EQUAL_UINT64(MLN_HANDLE_NULL, req);
   const mln_plugin_tile_response tile_response = {
     .size = sizeof(mln_plugin_tile_response),
-    .kind = MLN_PLUGIN_TILE_RESPONSE_MVT,
-    .data.mvt = {.bytes = mln_test_buffer_view(
-                   two_layer_tile, sizeof(two_layer_tile)
-                 )},
+    .kind = MLN_PLUGIN_TILE_RESPONSE_KIND_MVT,
+    .data.mvt = {.bytes = two_layer_tile, .bytes_size = sizeof(two_layer_tile)},
   };
   MLN_TEST_OK(mln_tile_request_deliver(req, &tile_response, NULL));
   source_count loaded = {.fixture = &fixture};

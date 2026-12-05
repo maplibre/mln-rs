@@ -105,6 +105,133 @@ impl PyRegistryBuilder {
         let result = runtime::call(py, move || object.build())?;
         encode_registry(py, result)
     }
+
+    /// Registers a plugin source type, whose sources' tiles a callback fetches.
+    ///
+    /// The builder keeps the callback until it's built or dropped, and then its registry, each runtime,
+    /// map source and tile request that uses the type, until they are all gone.
+    ///
+    /// Returns a :class:`~mln.Stream` of :class:`~mln.plugin_source.TileRequested` items, which ends
+    /// when the library stops sending them, as when another call takes its place.
+    ///
+    /// At most 256 items wait: a full stream drops the newest, and counts it in
+    /// :attr:`~mln.Stream.dropped`.
+    ///
+    /// :param name: The type's name, the sources' ``"type"`` in style JSON.
+    /// :param kind: The kind of tiles that the type's sources supply.
+    /// :param min_zoom: The lowest zoom level, a whole number from 0 to 32, 0 by default.
+    /// :param max_zoom: The highest zoom level, a whole number from 0 to 32, 22 by default.
+    /// :param tile_size: The width of a tile in pixels, a power of two from 1 to 8192, 512 by default.
+    /// :param scheme: How the type counts tile rows, :attr:`~mln.plugin_source.PluginTileScheme.XYZ` by
+    ///     default.
+    /// :param bounds: The area that the type's tiles cover, or none for the whole world.
+    /// :param attribution: The attribution of the type's sources, or none.
+    /// :param fetches_optional: Whether the sources also fetch the tiles that the map needs only
+    ///     :attr:`optionally <mln.plugin_source.PluginTileNecessity.OPTIONAL>`, false by default.
+    /// :raises ~mln.errors.InvalidArgumentError: when the name is empty, a zoom level isn't a whole
+    ///     number from 0 to 32 or the lowest is greater than the highest, the tile size isn't a power
+    ///     of two from 1 to 8192, the bounds are invalid, the tolerance is negative or not finite, or
+    ///     the buffer is too wide for the tile size.
+    /// :raises ~mln.errors.StateError: when the builder was built.
+    /// :raises ~mln.errors.AlreadyExistsError: when the builder has a source type of the name.
+    #[pyo3(
+        signature = (
+            *,
+            name,
+            kind,
+            min_zoom = None,
+            max_zoom = None,
+            tile_size = None,
+            scheme = None,
+            bounds = None,
+            attribution = None,
+            fetches_optional = None
+        )
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is an argument of the Python function"
+    )]
+    fn tile_requests<'py>(
+        &self,
+        py: Python<'py>,
+        name: &Bound<'py, PyAny>,
+        kind: &Bound<'py, PyAny>,
+        min_zoom: Option<&Bound<'py, PyAny>>,
+        max_zoom: Option<&Bound<'py, PyAny>>,
+        tile_size: Option<&Bound<'py, PyAny>>,
+        scheme: Option<&Bound<'py, PyAny>>,
+        bounds: Option<&Bound<'py, PyAny>>,
+        attribution: Option<&Bound<'py, PyAny>>,
+        fetches_optional: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let name = runtime::value::text(name, Name::Arg("name"))?;
+        let kind = crate::generated::plugin_source::decode_plugin_source_kind_options(
+            kind,
+            Name::Arg("kind"),
+        )?;
+        let min_zoom = runtime::value::optional_arg(
+            min_zoom,
+            |value| runtime::value::extract(value, Name::Arg("min_zoom")),
+        )?;
+        let max_zoom = runtime::value::optional_arg(
+            max_zoom,
+            |value| runtime::value::extract(value, Name::Arg("max_zoom")),
+        )?;
+        let tile_size = runtime::value::optional_arg(
+            tile_size,
+            |value| runtime::value::extract(value, Name::Arg("tile_size")),
+        )?;
+        let scheme = runtime::value::optional_arg(
+            scheme,
+            |value| runtime::value::enumeration(value, Name::Arg("scheme")),
+        )?;
+        let bounds = runtime::value::optional_arg(
+            bounds,
+            |value| crate::generated::map::decode_lat_lng_bounds(
+                value,
+                Name::Arg("bounds"),
+            ),
+        )?;
+        let attribution = runtime::value::optional_arg(
+            attribution,
+            |value| runtime::value::text(value, Name::Arg("attribution")),
+        )?;
+        let fetches_optional = runtime::value::optional_arg(
+            fetches_optional,
+            |value| runtime::value::extract(value, Name::Arg("fetches_optional")),
+        )?;
+        let param_options = api::plugin_source::PluginSourceTypeOptions {
+            name,
+            kind,
+            min_zoom,
+            max_zoom,
+            tile_size,
+            scheme,
+            bounds,
+            attribution,
+            fetches_optional,
+        };
+        let (sender, stream) = runtime::stream::channel(
+            256,
+            runtime::stream::Overflow::DropNewest,
+        );
+        let param_handler = api::plugin_source::PluginSourceHandler {
+            callback: Box::new(
+                crate::generated::plugin_source::PluginSourceFetchTileCallbackStream(
+                    sender,
+                ),
+            ),
+        };
+        let object = self.0.get(py)?;
+        runtime::call(
+            py,
+            move || runtime::stream::register(|| {
+                object.register_source_type(param_options, param_handler)
+            }),
+        )?;
+        Ok(Bound::new(py, stream)?.into_any())
+    }
 }
 
 /// Adds the module's classes and functions to the extension module.
