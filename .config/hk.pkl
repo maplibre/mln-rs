@@ -40,6 +40,14 @@ local fileSteps = new Mapping<String, Step> {
     check = "if command -v swift >/dev/null; then swift format lint --strict --configuration bindings/swift/.swift-format {{files}}; fi"
     fix = "if command -v swift >/dev/null; then swift format --in-place --configuration bindings/swift/.swift-format {{files}}; fi"
   }
+  // The SDL example's Zig, with the Zig that its tasks pin. `mise run
+  // sdl:build` checks it too.
+  ["zig-fmt"] {
+    glob = List("examples/sdl/**/*.zig")
+    exclude = List("examples/sdl/.zig-cache/**", "examples/sdl/zig-out/**", "examples/sdl/zig-pkg/**")
+    check = "mise exec core:zig@0.17.1 -- zig fmt --check {{files}}"
+    fix = "mise exec core:zig@0.17.1 -- zig fmt {{files}}"
+  }
   // The Dart binding's handwritten Dart, which `mise run dart:test` also
   // analyzes once binding-gen has generated the rest, and the Flutter
   // example's, which `mise run flutter:build` analyzes. The formatter's style
