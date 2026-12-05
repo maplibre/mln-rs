@@ -133,7 +133,9 @@ For the prebuilt `c-web` `.wasm` package:
 - Camera terms from the style spec keep their spec names and units: `bearing`,
   `pitch`, `roll`, and `field_of_view` are in degrees, and `center_altitude` is
   in meters. Their comments state the unit.
-- A `_size` is a count of bytes, and a `_count` is a count of items.
+- A `_size` is a count of bytes, and a `_count` is a count of items. A
+  `_capacity` is the bytes that a caller's buffer holds, and a `_length` the
+  bytes of a string without its terminating NUL.
 - When another plain number's type doesn't show its unit, end its name with the
   unit: `duration_ms`, `expires_unix_ms`.
 
