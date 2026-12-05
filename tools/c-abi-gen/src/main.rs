@@ -31,13 +31,8 @@
 //! name is in a file under `ffi/c/src` outside `generated/`, at the
 //! module path that the file's path names.
 //!
-//! `c-abi-gen parity <dir>` instead checks the headers that tools/binding-gen
-//! generates against the handwritten ones (`parity`).
-//!
 //! Running it needs libclang, which bindgen loads at run time
 //! (`LIBCLANG_PATH` names its directory when the default search misses it).
-
-mod parity;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -61,14 +56,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let out_dir = src_dir.join("generated");
 
     let headers = headers(&include_dir)?;
-    match std::env::args().nth(1).as_deref() {
-        None => {}
-        Some("parity") => {
-            let dir = std::env::args().nth(2).ok_or("usage: c-abi-gen [parity <dir>]")?;
-            return parity::run(&std::path::absolute(dir)?, &include_dir, &headers);
-        }
-        Some(_) => return Err("usage: c-abi-gen [parity <dir>]".into()),
-    }
     let (types, functions) = bind(&include_dir, &headers)?;
     let defined = defined_functions(&src_dir, &out_dir)?;
 

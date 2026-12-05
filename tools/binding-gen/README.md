@@ -5,8 +5,10 @@ into `ffi/runtime/api.json`, the language-neutral model that the language
 bindings are generated from, with the C API's names, and generates the bindings
 from that model:
 
-- C: the C library's exports (`ffi/c/src/exports`), committed, and its headers
-  (`emit c --headers <dir>`).
+- C: the C library's headers of the model's modules
+  (`ffi/c/include/maplibre_native_c`), which end with the handwritten
+  declarations of `ffi/c/handwritten`, and its exports (`ffi/c/src/exports`),
+  committed.
 - Python: the `mln` package's extension module (`bindings/python/src/generated`)
   and its public API dump (`bindings/python/api.pyi`), committed, and its Python
   modules and stubs (`emit python --out <dir>`), which each build writes.

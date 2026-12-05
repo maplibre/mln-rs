@@ -1,8 +1,6 @@
 //! `binding-gen extract` writes ffi/runtime/api.json from the binding
 //! surface; `binding-gen generate` writes every committed generated file
 //! and removes the ones it no longer writes (`mise run generate:bindings`);
-//! `binding-gen emit c --headers <dir>` writes the C headers under
-//! `<dir>/maplibre_native_c` from api.json;
 //! `binding-gen emit python --out <dir>` writes the Python package's modules
 //! and stubs under `<dir>/mln`, and removes the ones it no longer writes; and
 //! `binding-gen emit zig --out <dir>` writes the Zig binding's generated
@@ -15,8 +13,8 @@ use std::process::ExitCode;
 use binding_gen::{API_JSON, Output};
 use mln_ffi_model::schema::Api;
 
-const USAGE: &str = "usage: binding-gen extract | generate | emit c --headers <dir> | emit python --out <dir> | emit zig \
-                     --out <dir> [--model <api.json>]";
+const USAGE: &str =
+    "usage: binding-gen extract | generate | emit python --out <dir> | emit zig --out <dir> [--model <api.json>]";
 
 #[expect(clippy::print_stderr, reason = "a command-line tool reports to stderr")]
 fn main() -> ExitCode {
@@ -41,9 +39,6 @@ fn main() -> ExitCode {
                 }
             }
             (outputs, repo)
-        }
-        ["emit", "c", "--headers", dir] => {
-            (read_api(&repo.join(API_JSON)).and_then(|api| binding_gen::emit::c::headers(&api, &std::collections::BTreeMap::new())), PathBuf::from(dir))
         }
         ["emit", "zig", "--out", dir] => (emit_zig(&repo, &repo.join(API_JSON)), PathBuf::from(dir)),
         ["emit", "zig", "--out", dir, "--model", model] => (emit_zig(&repo, Path::new(model)), PathBuf::from(dir)),
