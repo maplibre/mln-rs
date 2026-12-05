@@ -75,6 +75,10 @@ val library: Provider<String> =
         },
     )
 
+// The host's Kotlin/Native target, if Kotlin/Native runs on the host: on one that it
+// doesn't, such as Linux on Arm, only the JVM's tests run.
+val nativeHost: KonanTarget? = runCatching { HostManager.host }.getOrNull()
+
 // Rust's name of each Kotlin/Native target, whose C library Cargo builds into its own
 // directory unless the target is the host's.
 val rustTargets: kotlin.collections.Map<KonanTarget, String> =
@@ -91,7 +95,7 @@ kotlin {
         val target = konanTarget
         val profile =
             cargoTarget.map { dir ->
-                val triple = if (target == HostManager.host) "" else "${rustTargets.getValue(target)}/"
+                val triple = if (target == nativeHost) "" else "${rustTargets.getValue(target)}/"
                 File(dir).resolve("${triple}debug")
             }
         // A desktop's programs link the shared C library, as the other bindings' do: on Linux,
@@ -119,7 +123,7 @@ tasks.named<Test>("jvmTest") {
 // The program that the native tests start to exit with the library live: ExitProbe.kt's `main`.
 // Only the host's target runs its tests, so only it links the program.
 kotlin {
-    targets.withType<KotlinNativeTargetWithHostTests>().matching { it.konanTarget == HostManager.host }.configureEach {
+    targets.withType<KotlinNativeTargetWithHostTests>().matching { it.konanTarget == nativeHost }.configureEach {
         binaries.executable("exitProbe", listOf(NativeBuildType.DEBUG)) {
             compilation = compilations.getByName("test")
             entryPoint = "org.maplibre.mln.main"
