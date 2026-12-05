@@ -56,8 +56,6 @@ pub type mln_gpu_device = u64;
 pub type mln_map_projection = u64;
 /// A resource load that a resource provider answers.
 pub type mln_resource_request = u64;
-/// A URL rewrite that a resource transform answers with the URL to load.
-pub type mln_resource_transform_request = u64;
 /// A render session draws a map into a surface or a texture.
 pub type mln_render_session = u64;
 /// A rendered frame that the caller holds to read or show.
@@ -644,8 +642,14 @@ pub struct mln_resource_route {
 }
 /** An HTTP header.
 
- `name` follows the rules of
- mln_http_header_transform_response_set_header().*/
+ `name` can't be a header that the library or the platform manages:
+ `Accept-Encoding`, `Connection`, `Content-Length`, `Host`,
+ `If-Modified-Since`, `If-None-Match`, `Keep-Alive`, `Proxy-Authorization`,
+ `Proxy-Connection`, `Range`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`,
+ or `User-Agent`. Header names ignore letter case, and a later header of a
+ name replaces an earlier one. The library drops a header with a name it
+ manages, a name that isn't an HTTP field name, or a value with control
+ characters other than tabs.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_http_header {
@@ -657,51 +661,17 @@ pub struct mln_http_header {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_http_header_rule {
     pub size: u32,
-    /// The kinds of resource that the rule covers. Zero covers every kind.
+    /// The kinds of resource that the rule covers. None covers every kind.
     pub kinds: mln_resource_kind_flags,
     pub flags: mln_url_match_flags,
     pub url: mln_buffer_view,
     pub headers: *const mln_http_header,
     pub header_count: usize,
 }
-/** Rewrites the URL of a network request before the library sends it.
+/** A query parameter that a mln_resource_transform_rule adds to a URL.
 
- The request waits until you answer with
- mln_resource_transform_request_complete() or
- mln_resource_transform_request_fail(). To keep `url`, complete with it.
- Releasing `request` without an answer fails the request. You can answer now
- or later, from any thread.
-
- Lifetimes:
- `url` stays valid until the callback returns. The callback owns `request`.*/
-pub type mln_resource_transform_callback = ::core::option::Option<
-    unsafe extern "C" fn(
-        user_data: *mut ::core::ffi::c_void,
-        kind: mln_resource_kind,
-        url: mln_buffer_view,
-        request: mln_resource_transform_request,
-    ),
->;
-pub const MLN_RESOURCE_TRANSFORM_ERROR_RETRY_AFTER: mln_resource_transform_error_field = 1;
-/// The fields that mln_resource_transform_error sets.
-pub type mln_resource_transform_error_field = u32;
-/// A set of mln_resource_transform_error_field bits.
-pub type mln_resource_transform_error_fields = u32;
-/// Why a resource transform fails a request.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_resource_transform_error {
-    pub size: u32,
-    pub fields: mln_resource_transform_error_fields,
-    pub reason: mln_resource_error_reason,
-    pub message: mln_buffer_view,
-    /// When to retry, for MLN_RESOURCE_ERROR_REASON_RATE_LIMIT.
-    pub retry_after_unix_ms: i64,
-}
-/** A query parameter that a resource transform rule adds to a URL.
-
- Pass `name` and `value` unencoded. The library percent-encodes every byte
- of them except the letters, digits, `-`, `.`, `_`, and `~`, and adds them as
+ Give `name` and `value` unencoded. The library percent-encodes every byte of
+ them except the letters, digits, `-`, `.`, `_`, and `~`, and adds them as
  `name=value`.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -718,16 +688,45 @@ pub struct mln_url_query_parameter {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_resource_transform_rule {
     pub size: u32,
-    /// The kinds of resource that the rule covers. Zero covers every kind.
+    /// The kinds of resource that the rule covers. None covers every kind.
     pub kinds: mln_resource_kind_flags,
     pub flags: mln_url_match_flags,
     pub url: mln_buffer_view,
     pub parameters: *const mln_url_query_parameter,
     pub parameter_count: usize,
 }
+/** The answer that a mln_resource_transform_callback fills with
+ mln_resource_transform_callback_response_set().
+
+ The library makes each one, for one call of the callback.*/
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_resource_transform_callback_response {
+    _unused: [u8; 0],
+}
+/** Rewrites the URL of a network request before the library sends it.
+
+ On a status other than MLN_STATUS_OK, the library ignores `out_response`: the
+ answer is the result's default.
+
+ Threads:
+ Runs on a library thread, which the request waits for, so return quickly.
+
+ Lifetimes:
+ `url` and `out_response` stay valid until the callback returns.*/
+pub type mln_resource_transform_callback = ::core::option::Option<
+    unsafe extern "C" fn(
+        user_data: *mut ::core::ffi::c_void,
+        kind: mln_resource_kind,
+        url: mln_buffer_view,
+        out_response: *mut mln_resource_transform_callback_response,
+    ) -> mln_status,
+>;
 /** How to rewrite request URLs, for mln_runtime_set_resource_transform().
 
- Set either `callback` or `rules`, not both.*/
+ Set `callback`, or leave it null and set the rules that follow
+ `release_user_data`, which stand in for a mln_resource_transform_callback and
+ carry no user data. A registration with a callback ignores the rules.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_resource_transform {
@@ -735,26 +734,30 @@ pub struct mln_resource_transform {
     pub callback: mln_resource_transform_callback,
     pub user_data: *mut ::core::ffi::c_void,
     pub release_user_data: mln_user_data_release,
-    pub queue: mln_delivery_queue,
     /** The first rule that matches a request adds its parameters, and no other.
- A request that no rule matches keeps its URL.*/
+ A request that no rule matches keeps its URL. A rule whose URL holds a
+ NUL, or is a glob of more than 4096 tokens, matches no request.*/
     pub rules: *const mln_resource_transform_rule,
     pub rule_count: usize,
+    pub rule_size: u32,
 }
-/// The headers that an HTTP header transform callback sets.
+/** The answer that a mln_http_header_transform_callback fills with
+ mln_http_header_transform_callback_response_push().
+
+ The library makes each one, for one call of the callback.*/
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_http_header_transform_response {
-    pub size: u32,
-    pub context: *mut ::core::ffi::c_void,
+#[derive(Debug)]
+pub struct mln_http_header_transform_callback_response {
+    _unused: [u8; 0],
 }
 /** Sets the headers of an HTTP request before the library sends it.
 
- `url` is the request's URL after any resource transform. The request waits
- for the callback, so return quickly.
+ `url` is the request's URL after any resource transform. On a status other
+ than MLN_STATUS_OK, the library ignores `out_response`: the answer has no
+ items.
 
  Threads:
- Runs on a library thread.
+ Runs on a library thread, which the request waits for, so return quickly.
 
  Lifetimes:
  `url` and `out_response` stay valid until the callback returns.*/
@@ -763,12 +766,14 @@ pub type mln_http_header_transform_callback = ::core::option::Option<
         user_data: *mut ::core::ffi::c_void,
         kind: mln_resource_kind,
         url: mln_buffer_view,
-        out_response: *mut mln_http_header_transform_response,
+        out_response: *mut mln_http_header_transform_callback_response,
     ) -> mln_status,
 >;
 /** Headers to add to HTTP requests, for mln_runtime_set_http_header_transform().
 
- Set either `callback` or `rules`, not both.*/
+ Set `callback`, or leave it null and set the rules that follow
+ `release_user_data`, which stand in for a mln_http_header_transform_callback
+ and carry no user data. A registration with a callback ignores the rules.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_http_header_transform {
@@ -776,9 +781,12 @@ pub struct mln_http_header_transform {
     pub callback: mln_http_header_transform_callback,
     pub user_data: *mut ::core::ffi::c_void,
     pub release_user_data: mln_user_data_release,
-    /// The first rule that matches a request adds its headers, and no other.
+    /** The first rule that matches a request adds its headers, and no other. A
+ rule whose URL holds a NUL, or is a glob of more than 4096 tokens, matches
+ no request.*/
     pub rules: *const mln_http_header_rule,
     pub rule_count: usize,
+    pub rule_size: u32,
 }
 /// The bytes from `start` to `end` of a resource, both included.
 #[repr(C)]

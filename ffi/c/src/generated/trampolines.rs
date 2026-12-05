@@ -34,24 +34,26 @@ unsafe extern "C" fn mln_resource_transform_callback(
     user_data: *mut ::core::ffi::c_void,
     kind: mln_resource_kind,
     url: mln_buffer_view,
-    request: mln_resource_transform_request,
-) {
-    let _ = dispatch(
-        "mln_resource_transform_callback",
-        &[
-            JsValue::from(user_data as usize),
-            JsValue::from(kind),
-            JsValue::from(&raw const url as usize),
-            JsValue::from(request),
-        ],
-    );
+    out_response: *mut mln_resource_transform_callback_response,
+) -> mln_status {
+    dispatch(
+            "mln_resource_transform_callback",
+            &[
+                JsValue::from(user_data as usize),
+                JsValue::from(kind),
+                JsValue::from(&raw const url as usize),
+                JsValue::from(out_response as usize),
+            ],
+        )
+        .as_f64()
+        .unwrap_or(0.0) as mln_status
 }
 /// `mln_http_header_transform_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_http_header_transform_callback(
     user_data: *mut ::core::ffi::c_void,
     kind: mln_resource_kind,
     url: mln_buffer_view,
-    out_response: *mut mln_http_header_transform_response,
+    out_response: *mut mln_http_header_transform_callback_response,
 ) -> mln_status {
     dispatch(
             "mln_http_header_transform_callback",

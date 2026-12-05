@@ -132,12 +132,6 @@ const _: () = assert!(core::mem::offset_of!(mln_http_header_transform, size) == 
 unsafe impl crate::abi::Versioned for mln_http_header_transform {
     const NAME: &'static str = "mln_http_header_transform";
 }
-const _: () = assert!(
-    core::mem::offset_of!(mln_http_header_transform_response, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_http_header_transform_response {
-    const NAME: &'static str = "mln_http_header_transform_response";
-}
 const _: () = assert!(core::mem::offset_of!(mln_io_surface_frame, size) == 0);
 unsafe impl crate::abi::Versioned for mln_io_surface_frame {
     const NAME: &'static str = "mln_io_surface_frame";
@@ -426,10 +420,6 @@ const _: () = assert!(core::mem::offset_of!(mln_resource_transform, size) == 0);
 unsafe impl crate::abi::Versioned for mln_resource_transform {
     const NAME: &'static str = "mln_resource_transform";
 }
-const _: () = assert!(core::mem::offset_of!(mln_resource_transform_error, size) == 0);
-unsafe impl crate::abi::Versioned for mln_resource_transform_error {
-    const NAME: &'static str = "mln_resource_transform_error";
-}
 const _: () = assert!(core::mem::offset_of!(mln_resource_transform_rule, size) == 0);
 unsafe impl crate::abi::Versioned for mln_resource_transform_rule {
     const NAME: &'static str = "mln_resource_transform_rule";
@@ -653,7 +643,6 @@ pub const KNOWN_RESOURCE_REQUEST_INFO_FIELDS: mln_resource_request_info_fields =
     | MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS;
 pub const KNOWN_RESOURCE_RESPONSE_FIELDS: mln_resource_response_fields = MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS
     | MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS | MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS;
-pub const KNOWN_RESOURCE_TRANSFORM_ERROR_FIELDS: mln_resource_transform_error_fields = MLN_RESOURCE_TRANSFORM_ERROR_RETRY_AFTER;
 pub const KNOWN_RUNTIME_EVENT_FLAGS: mln_runtime_event_flags = MLN_RUNTIME_EVENT_FLAG_NONE
     | MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_WILL_CHANGE
     | MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_IS_CHANGING

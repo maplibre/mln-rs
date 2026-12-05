@@ -1110,6 +1110,52 @@ pub const ResourceProvider = struct {
     routes: []const ResourceRoute,
     pub fn intoC(self: ResourceProvider, arena: Allocator) Allocator.Error!c.mln_resource_provider;
 };
+pub const UrlQueryParameter = struct {
+    name: []const u8,
+    value: []const u8,
+    pub fn toC(self: UrlQueryParameter) c.mln_url_query_parameter;
+};
+pub const ResourceTransformRule = struct {
+    kinds: ResourceKinds,
+    flags: UrlMatchFlags,
+    url: []const u8,
+    parameters: []const UrlQueryParameter,
+    pub fn toC(self: ResourceTransformRule, arena: Allocator) Allocator.Error!c.mln_resource_transform_rule;
+};
+pub const ResourceTransformCallback = struct {
+    context: ?*anyopaque,
+    transform: *const fn (context: ?*anyopaque, kind: ResourceKind, url: []const u8) ?[]const u8,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime transform: fn (@TypeOf(context), ResourceKind, []const u8) ?[]const u8, comptime deinit: ?fn (@TypeOf(context)) void) ResourceTransformCallback;
+};
+pub const ResourceTransform = struct {
+    callback: ?ResourceTransformCallback = null,
+    rules: []const ResourceTransformRule = &.{},
+    pub fn intoC(self: ResourceTransform, arena: Allocator) Allocator.Error!c.mln_resource_transform;
+};
+pub const HttpHeader = struct {
+    name: []const u8,
+    value: []const u8,
+    pub fn toC(self: HttpHeader) c.mln_http_header;
+};
+pub const HttpHeaderRule = struct {
+    kinds: ResourceKinds,
+    flags: UrlMatchFlags,
+    url: []const u8,
+    headers: []const HttpHeader,
+    pub fn toC(self: HttpHeaderRule, arena: Allocator) Allocator.Error!c.mln_http_header_rule;
+};
+pub const HttpHeaderTransformCallback = struct {
+    context: ?*anyopaque,
+    headers: *const fn (context: ?*anyopaque, kind: ResourceKind, url: []const u8) []const HttpHeader,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime headers: fn (@TypeOf(context), ResourceKind, []const u8) []const HttpHeader, comptime deinit: ?fn (@TypeOf(context)) void) HttpHeaderTransformCallback;
+};
+pub const HttpHeaderTransform = struct {
+    callback: ?HttpHeaderTransformCallback = null,
+    rules: []const HttpHeaderRule = &.{},
+    pub fn intoC(self: HttpHeaderTransform, arena: Allocator) Allocator.Error!c.mln_http_header_transform;
+};
 pub const RuntimeEventType = enum(u32) {
     map_camera_will_change = 1,
     map_camera_is_changing = 2,
@@ -1188,6 +1234,10 @@ pub const Runtime = struct {
     handle: c.mln_runtime,
     pub fn setResourceProvider(self: Runtime, allocator: Allocator, provider: ResourceProvider, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn clearResourceProvider(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setResourceTransform(self: Runtime, allocator: Allocator, transform: ResourceTransform, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn clearResourceTransform(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setHttpHeaderTransform(self: Runtime, allocator: Allocator, transform: HttpHeaderTransform, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn clearHttpHeaderTransform(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn create(options: RuntimeOptions, diagnostic: ?*Diagnostic) Error!Runtime;
     pub fn runCacheDatabaseOperation(self: Runtime, operation: CacheDatabaseOperation, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setMaximumAmbientCacheSize(self: Runtime, size: u64, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;

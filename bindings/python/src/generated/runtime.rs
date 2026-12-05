@@ -412,6 +412,166 @@ pub(crate) fn encode_resource_requested(
     resource_requested_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
+/// The class `mln.runtime.UrlQueryParameter`.
+pub(crate) fn url_query_parameter_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "UrlQueryParameter")
+}
+
+/// `value`, an instance of `UrlQueryParameter`.
+pub(crate) fn decode_url_query_parameter(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::UrlQueryParameter> {
+    runtime::value::instance(value, url_query_parameter_class(value.py())?, name)?;
+    Ok(api::runtime::UrlQueryParameter {
+        name: runtime::value::text(
+            &runtime::value::field(value, "name")?,
+            name.field("name"),
+        )?,
+        value: runtime::value::text(
+            &runtime::value::field(value, "value")?,
+            name.field("value"),
+        )?,
+    })
+}
+
+/// The class `mln.runtime.ResourceTransformRule`.
+pub(crate) fn resource_transform_rule_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "ResourceTransformRule")
+}
+
+/// `value`, an instance of `ResourceTransformRule`.
+pub(crate) fn decode_resource_transform_rule(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::ResourceTransformRule> {
+    runtime::value::instance(value, resource_transform_rule_class(value.py())?, name)?;
+    Ok(api::runtime::ResourceTransformRule {
+        kinds: decode_resource_kinds(
+            &runtime::value::field(value, "kinds")?,
+            name.field("kinds"),
+        )?,
+        flags: decode_url_match_flags(
+            &runtime::value::field(value, "flags")?,
+            name.field("flags"),
+        )?,
+        url: runtime::value::text(
+            &runtime::value::field(value, "url")?,
+            name.field("url"),
+        )?,
+        parameters: runtime::value::list(
+            &runtime::value::field(value, "parameters")?,
+            name.field("parameters"),
+            decode_url_query_parameter,
+        )?,
+    })
+}
+
+/// The class `mln.runtime.ResourceTransformRules`.
+pub(crate) fn resource_transform_rules_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "ResourceTransformRules")
+}
+
+/// `value`, an instance of `ResourceTransformRules`.
+pub(crate) fn decode_resource_transform_rules(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::ResourceTransformRules> {
+    runtime::value::instance(value, resource_transform_rules_class(value.py())?, name)?;
+    Ok(api::runtime::ResourceTransformRules {
+        rules: runtime::value::list(
+            &runtime::value::field(value, "rules")?,
+            name.field("rules"),
+            decode_resource_transform_rule,
+        )?,
+    })
+}
+
+/// The class `mln.runtime.HttpHeader`.
+pub(crate) fn http_header_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "HttpHeader")
+}
+
+/// `value`, an instance of `HttpHeader`.
+pub(crate) fn decode_http_header(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::HttpHeader> {
+    runtime::value::instance(value, http_header_class(value.py())?, name)?;
+    Ok(api::runtime::HttpHeader {
+        name: runtime::value::text(
+            &runtime::value::field(value, "name")?,
+            name.field("name"),
+        )?,
+        value: runtime::value::text(
+            &runtime::value::field(value, "value")?,
+            name.field("value"),
+        )?,
+    })
+}
+
+/// The class `mln.runtime.HttpHeaderRule`.
+pub(crate) fn http_header_rule_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "HttpHeaderRule")
+}
+
+/// `value`, an instance of `HttpHeaderRule`.
+pub(crate) fn decode_http_header_rule(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::HttpHeaderRule> {
+    runtime::value::instance(value, http_header_rule_class(value.py())?, name)?;
+    Ok(api::runtime::HttpHeaderRule {
+        kinds: decode_resource_kinds(
+            &runtime::value::field(value, "kinds")?,
+            name.field("kinds"),
+        )?,
+        flags: decode_url_match_flags(
+            &runtime::value::field(value, "flags")?,
+            name.field("flags"),
+        )?,
+        url: runtime::value::text(
+            &runtime::value::field(value, "url")?,
+            name.field("url"),
+        )?,
+        headers: runtime::value::list(
+            &runtime::value::field(value, "headers")?,
+            name.field("headers"),
+            decode_http_header,
+        )?,
+    })
+}
+
+/// The class `mln.runtime.HttpHeaderRules`.
+pub(crate) fn http_header_rules_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "HttpHeaderRules")
+}
+
+/// `value`, an instance of `HttpHeaderRules`.
+pub(crate) fn decode_http_header_rules(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::HttpHeaderRules> {
+    runtime::value::instance(value, http_header_rules_class(value.py())?, name)?;
+    Ok(api::runtime::HttpHeaderRules {
+        rules: runtime::value::list(
+            &runtime::value::field(value, "rules")?,
+            name.field("rules"),
+            decode_http_header_rule,
+        )?,
+    })
+}
+
 /// The class `mln.runtime.RuntimeEvents`.
 pub(crate) fn runtime_events_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -525,6 +685,99 @@ impl PyRuntime {
     ) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.clear_resource_provider())?;
+        runtime::completion::sent(py, started, |py, ()| Ok(py.None().into_bound(py)))
+    }
+
+    /// Rewrites the URLs of the runtime's network requests.
+    ///
+    /// The transform replaces the one set before.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :param rules: The rules that rewrite request URLs, which decide for a
+    ///     :meth:`ResourceTransformCallback <mln.runtime.Runtime.set_resource_transform>` where a
+    ///     host's own code can't. The first rule that matches a request adds its parameters, and no
+    ///     other. A request that no rule matches keeps its URL. A rule whose URL holds a NUL, or is a
+    ///     glob of more than 4096 tokens, matches no request.
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    #[pyo3(signature = (rules))]
+    fn set_resource_transform<'py>(
+        &self,
+        py: Python<'py>,
+        rules: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let rules = decode_resource_transform_rules(rules, Name::Arg("rules"))?;
+        let param_transform = api::runtime::ResourceTransform {
+            callback: Box::new(rules),
+        };
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.set_resource_transform(param_transform),
+        )?;
+        runtime::completion::sent(py, started, |py, ()| Ok(py.None().into_bound(py)))
+    }
+
+    /// Stops rewriting the URLs of the runtime's network requests.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    #[pyo3(signature = ())]
+    fn clear_resource_transform<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.clear_resource_transform())?;
+        runtime::completion::sent(py, started, |py, ()| Ok(py.None().into_bound(py)))
+    }
+
+    /// Adds headers to the runtime's HTTP requests.
+    ///
+    /// The transform replaces the one set before. A redirect to another origin drops its headers.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :param rules: The rules that add headers to HTTP requests, which decide for an
+    ///     :meth:`HttpHeaderTransformCallback <mln.runtime.Runtime.set_http_header_transform>` where a
+    ///     host's own code can't. The first rule that matches a request adds its headers, and no other.
+    ///     A rule whose URL holds a NUL, or is a glob of more than 4096 tokens, matches no request.
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    #[pyo3(signature = (rules))]
+    fn set_http_header_transform<'py>(
+        &self,
+        py: Python<'py>,
+        rules: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let rules = decode_http_header_rules(rules, Name::Arg("rules"))?;
+        let param_transform = api::runtime::HttpHeaderTransform {
+            callback: Box::new(rules),
+        };
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.set_http_header_transform(param_transform),
+        )?;
+        runtime::completion::sent(py, started, |py, ()| Ok(py.None().into_bound(py)))
+    }
+
+    /// Stops adding headers to the runtime's HTTP requests.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    #[pyo3(signature = ())]
+    fn clear_http_header_transform<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.clear_http_header_transform())?;
         runtime::completion::sent(py, started, |py, ()| Ok(py.None().into_bound(py)))
     }
 

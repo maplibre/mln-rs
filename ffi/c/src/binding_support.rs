@@ -11,8 +11,7 @@ use crate::error::Error;
 use crate::generated::types::{mln_diagnostic, mln_render_abandon_result, mln_render_session, mln_status, mln_wake};
 use crate::handles::{self, HandleKind};
 use crate::{
-    abi, acquired_frame, delivery, gesture, gpu_device, log_target, map, projection, render_session, resources,
-    runtime, transforms,
+    abi, acquired_frame, delivery, gesture, gpu_device, log_target, map, projection, render_session, resources, runtime,
 };
 
 /// A finalizer token: the owned handle that a host's finalizer disposes of.
@@ -86,7 +85,6 @@ fn dispose_owner(handle: u64) -> Result<(), Error> {
         HandleKind::MapProjection => projection::release(handle),
         HandleKind::RenderSession => render_session::dispose_keeping_graphics(handle),
         HandleKind::ResourceRequest => resources::release(handle),
-        HandleKind::ResourceTransformRequest => transforms::release(handle),
         HandleKind::RenderFrameBatch => render_session::release_batch(handle),
         HandleKind::DeliveryQueue => delivery::release(handle),
         HandleKind::StyleExpression => handles::remove::<StyleExpression>(handle).map(drop),

@@ -412,11 +412,12 @@ MLN_API mln_status mln_map_remove_style_source(
 /**
  * Sets the headers of an HTTP request before the library sends it.
  *
- * `url` is the request's URL after any resource transform. The request waits
- * for the callback, so return quickly.
+ * `url` is the request's URL after any resource transform. On a status other
+ * than MLN_STATUS_OK, the library ignores `out_response`: the answer has no
+ * items.
  *
  * Threads:
- * Runs on a library thread.
+ * Runs on a library thread, which the request waits for, so return quickly.
  *
  * Lifetimes:
  * `url` and `out_response` stay valid until the callback returns.
@@ -424,6 +425,7 @@ MLN_API mln_status mln_map_remove_style_source(
 MLN_BINDING("failure=MLN_STATUS_NATIVE_ERROR")
 typedef mln_status (*mln_http_header_transform_callback)(
   void* user_data, mln_resource_kind kind, mln_buffer_view url,
-  mln_http_header_transform_response* out_response MLN_BINDING("direction=out")
+  mln_http_header_transform_callback_response* out_response
+    MLN_BINDING("direction=out")
 );
 ```

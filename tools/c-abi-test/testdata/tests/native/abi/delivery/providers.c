@@ -550,16 +550,16 @@ static void routes_filter_a_queue_provider(void) {
 }
 
 // Answers every transform with the URL in user_data.
-static void transform_to(
+static mln_status transform_to(
   void* user_data, uint32_t kind, mln_buffer_view url,
-  mln_resource_transform_request request
+  mln_resource_transform_callback_response* out_response
 ) {
   (void)kind;
   (void)url;
   const char* target = user_data;
-  MLN_TEST_OK(mln_resource_transform_request_complete(
-    request, mln_buffer_view_from_cstr(target), NULL
-  ));
+  return mln_resource_transform_callback_response_set(
+    out_response, mln_buffer_view_from_cstr(target), NULL
+  );
 }
 
 static void a_dispatched_request_can_pass_through_once(void) {

@@ -48,7 +48,6 @@ pub(crate) enum HandleKind {
     MapProjection = 3,
     RenderSession = 4,
     ResourceRequest = 12,
-    ResourceTransformRequest = 13,
     AcquiredFrame = 20,
     RenderFrameBatch = 21,
     DeliveryQueue = 23,
@@ -62,13 +61,12 @@ pub(crate) enum HandleKind {
 }
 
 impl HandleKind {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 15] = [
         Self::Runtime,
         Self::Map,
         Self::MapProjection,
         Self::RenderSession,
         Self::ResourceRequest,
-        Self::ResourceTransformRequest,
         Self::AcquiredFrame,
         Self::RenderFrameBatch,
         Self::DeliveryQueue,
@@ -94,7 +92,6 @@ impl HandleKind {
             Self::MapProjection => "mln_map_projection",
             Self::RenderSession => "mln_render_session",
             Self::ResourceRequest => "mln_resource_request",
-            Self::ResourceTransformRequest => "mln_resource_transform_request",
             Self::AcquiredFrame => "mln_acquired_frame",
             Self::RenderFrameBatch => "mln_render_frame_batch",
             Self::DeliveryQueue => "mln_delivery_queue",

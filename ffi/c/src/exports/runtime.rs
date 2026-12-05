@@ -9,15 +9,18 @@ use std::sync::Arc;
 
 use mln_ffi_runtime::api::registry::Registry;
 use mln_ffi_runtime::api::runtime::{
-    self, ResourceKinds, ResourceProvider, ResourceProviderCallback, ResourceRange,
-    ResourceRequest, ResourceRequestInfo, ResourceResponse, ResourceRoute, Runtime,
-    RuntimeOptions, UrlMatchFlags,
+    self, HttpHeader, HttpHeaderRule, HttpHeaderRules, HttpHeaderTransform,
+    HttpHeaderTransformCallback, ResourceKind, ResourceKinds, ResourceProvider,
+    ResourceProviderCallback, ResourceRange, ResourceRequest, ResourceRequestInfo,
+    ResourceResponse, ResourceRoute, ResourceTransform, ResourceTransformCallback,
+    ResourceTransformRule, ResourceTransformRules, Runtime, RuntimeOptions,
+    UrlMatchFlags, UrlQueryParameter,
 };
 use mln_ffi_runtime::vocab::Enumeration;
 
 use crate::abi::{self, Fields};
-use crate::buffer;
-use crate::callback::Registration;
+use crate::buffer::{self, LentText};
+use crate::callback::{Answer, Registration};
 use crate::completion::{self, PendingCompletion, Plain};
 use crate::error::Error;
 use crate::export::catch_and_log;
@@ -25,11 +28,15 @@ use crate::generated::types::{
     MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS,
     MLN_RESOURCE_REQUEST_INFO_PRIOR_MODIFIED_UNIX_MS, MLN_RESOURCE_REQUEST_INFO_RANGE,
     MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS, MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS,
-    MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS, mln_cache_database_operation,
-    mln_completion, mln_diagnostic, mln_network_status, mln_resource_provider,
-    mln_resource_range, mln_resource_request, mln_resource_request_info,
-    mln_resource_response, mln_resource_response_fields, mln_resource_route, mln_runtime,
-    mln_runtime_options, mln_status,
+    MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS, MLN_STATUS_OK, mln_buffer_view,
+    mln_cache_database_operation, mln_completion, mln_diagnostic, mln_http_header,
+    mln_http_header_rule, mln_http_header_transform,
+    mln_http_header_transform_callback_response, mln_network_status, mln_resource_kind,
+    mln_resource_provider, mln_resource_range, mln_resource_request,
+    mln_resource_request_info, mln_resource_response, mln_resource_response_fields,
+    mln_resource_route, mln_resource_transform, mln_resource_transform_callback_response,
+    mln_resource_transform_rule, mln_runtime, mln_runtime_options, mln_status,
+    mln_url_query_parameter,
 };
 use crate::handles;
 use crate::lend::{LentList, Memory};
@@ -127,6 +134,252 @@ unsafe fn read_resource_provider(
         routes,
     };
     Ok((provider, registration))
+}
+
+/// A host's `mln_resource_transform_callback`, with its user data.
+struct CResourceTransformCallback {
+    callback: unsafe extern "C" fn(
+        *mut c_void,
+        mln_resource_kind,
+        mln_buffer_view,
+        *mut mln_resource_transform_callback_response,
+    ) -> mln_status,
+    registration: Arc<Registration>,
+}
+
+impl ResourceTransformCallback for CResourceTransformCallback {
+    fn transform(&self, kind: ResourceKind, url: &str) -> Option<String> {
+        let registration = &self.registration;
+        let callback = self.callback;
+        let kind = kind.value();
+        let url = LentText::new(url);
+        let answer = Answer::<Option<String>>::start();
+        // The response is the answer's id, which no host reads through.
+        let response = answer
+            .context()
+            .cast::<mln_resource_transform_callback_response>();
+        let status = registration
+            .call(|user_data| {
+                // SAFETY: the host's callback, with its user data, and arguments that live until it
+                // returns.
+                unsafe { callback(user_data.get(), kind, url.view(), response) }
+            });
+        // A call that fails, or that doesn't run once the process is exiting, has the default
+        // answer.
+        if status != Some(MLN_STATUS_OK) {
+            return <Option<String>>::default();
+        }
+        answer.finish().pop().unwrap_or_default()
+    }
+}
+
+/// Answers the `mln_resource_transform_callback` that received `out_response` with a copy of
+/// `value`.
+///
+/// # Safety
+///
+/// `response`, `value` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_resource_transform_callback_response_set(
+    response: *mut mln_resource_transform_callback_response,
+    value: mln_buffer_view,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        if response.is_null() {
+            return Err(Error::invalid_argument("response must not be null"));
+        }
+        // SAFETY: the caller's view.
+        let value = unsafe { buffer::text(value, "value") }?;
+        let value = (!value.is_empty()).then(|| value.to_owned());
+        Answer::<Option<String>>::set(response.cast(), value)
+    })
+}
+
+/// Reads a caller's `mln_resource_transform`, and the registration of its user data, which stays
+/// the caller's until the call that takes it accepts it.
+///
+/// # Safety
+///
+/// `transform` is null or points to a readable `mln_resource_transform` of the size it declares.
+unsafe fn read_resource_transform(
+    transform: *const mln_resource_transform,
+) -> Result<(ResourceTransform, Arc<Registration>), Error> {
+    // SAFETY: the caller's contract.
+    let transform = unsafe { abi::read_sized(transform) }?;
+    let registration = Arc::new(
+        Registration::new(
+            transform.user_data,
+            transform.release_user_data,
+            handles::NULL,
+        )?,
+    );
+    let callback: Box<dyn ResourceTransformCallback> = if let Some(callback) = transform
+        .callback
+    {
+        Box::new(CResourceTransformCallback {
+            callback,
+            registration: Arc::clone(&registration),
+        })
+    } else {
+        if !transform.user_data.is_null() || transform.release_user_data.is_some() {
+            return Err(
+                Error::invalid_argument(
+                    "resource transform without a callback carries no user data",
+                ),
+            );
+        }
+        let rules = {
+            // SAFETY: the caller's array.
+            let items = unsafe {
+                abi::read_strided(
+                    transform.rules,
+                    transform.rule_count,
+                    transform.rule_size,
+                    (
+                        "mln_resource_transform.rules",
+                        "mln_resource_transform.rule_count",
+                        "mln_resource_transform.rule_size",
+                    ),
+                )
+            }?;
+            let mut list = Vec::with_capacity(items.len());
+            for item in items {
+                // SAFETY: the caller's contract: its views and arrays are valid.
+                let item = unsafe { decode_resource_transform_rule(item) }?;
+                list.push(item);
+            }
+            list
+        };
+        Box::new(ResourceTransformRules { rules })
+    };
+    let transform = ResourceTransform { callback };
+    Ok((transform, registration))
+}
+
+/// A host's `mln_http_header_transform_callback`, with its user data.
+struct CHttpHeaderTransformCallback {
+    callback: unsafe extern "C" fn(
+        *mut c_void,
+        mln_resource_kind,
+        mln_buffer_view,
+        *mut mln_http_header_transform_callback_response,
+    ) -> mln_status,
+    registration: Arc<Registration>,
+}
+
+impl HttpHeaderTransformCallback for CHttpHeaderTransformCallback {
+    fn headers(&self, kind: ResourceKind, url: &str) -> Vec<HttpHeader> {
+        let registration = &self.registration;
+        let callback = self.callback;
+        let kind = kind.value();
+        let url = LentText::new(url);
+        let answer = Answer::<HttpHeader>::start();
+        // The response is the answer's id, which no host reads through.
+        let response = answer
+            .context()
+            .cast::<mln_http_header_transform_callback_response>();
+        let status = registration
+            .call(|user_data| {
+                // SAFETY: the host's callback, with its user data, and arguments that live until it
+                // returns.
+                unsafe { callback(user_data.get(), kind, url.view(), response) }
+            });
+        // A call that fails, or that doesn't run once the process is exiting, has the default
+        // answer.
+        if status != Some(MLN_STATUS_OK) {
+            return Vec::new();
+        }
+        answer.finish()
+    }
+}
+
+/// Adds a copy of `item` to the answer of the `mln_http_header_transform_callback` that received
+/// `out_response`.
+///
+/// # Safety
+///
+/// `response`, `item` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_http_header_transform_callback_response_push(
+    response: *mut mln_http_header_transform_callback_response,
+    item: *const mln_http_header,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        if response.is_null() {
+            return Err(Error::invalid_argument("response must not be null"));
+        }
+        if item.is_null() {
+            return Err(Error::invalid_argument("item must not be null"));
+        }
+        // SAFETY: the caller's contract.
+        let item = unsafe { item.read() };
+        // SAFETY: the caller's contract: its views and arrays are valid.
+        let item = unsafe { decode_http_header(item) }?;
+        Answer::push(response.cast(), item)
+    })
+}
+
+/// Reads a caller's `mln_http_header_transform`, and the registration of its user data, which stays
+/// the caller's until the call that takes it accepts it.
+///
+/// # Safety
+///
+/// `transform` is null or points to a readable `mln_http_header_transform` of the size it declares.
+unsafe fn read_http_header_transform(
+    transform: *const mln_http_header_transform,
+) -> Result<(HttpHeaderTransform, Arc<Registration>), Error> {
+    // SAFETY: the caller's contract.
+    let transform = unsafe { abi::read_sized(transform) }?;
+    let registration = Arc::new(
+        Registration::new(
+            transform.user_data,
+            transform.release_user_data,
+            handles::NULL,
+        )?,
+    );
+    let callback: Box<dyn HttpHeaderTransformCallback> = if let Some(callback) = transform
+        .callback
+    {
+        Box::new(CHttpHeaderTransformCallback {
+            callback,
+            registration: Arc::clone(&registration),
+        })
+    } else {
+        if !transform.user_data.is_null() || transform.release_user_data.is_some() {
+            return Err(
+                Error::invalid_argument(
+                    "http header transform without a callback carries no user data",
+                ),
+            );
+        }
+        let rules = {
+            // SAFETY: the caller's array.
+            let items = unsafe {
+                abi::read_strided(
+                    transform.rules,
+                    transform.rule_count,
+                    transform.rule_size,
+                    (
+                        "mln_http_header_transform.rules",
+                        "mln_http_header_transform.rule_count",
+                        "mln_http_header_transform.rule_size",
+                    ),
+                )
+            }?;
+            let mut list = Vec::with_capacity(items.len());
+            for item in items {
+                // SAFETY: the caller's contract: its views and arrays are valid.
+                let item = unsafe { decode_http_header_rule(item) }?;
+                list.push(item);
+            }
+            list
+        };
+        Box::new(HttpHeaderRules { rules })
+    };
+    let transform = HttpHeaderTransform { callback };
+    Ok((transform, registration))
 }
 
 /// Reads a caller's `mln_runtime_options`, where null means the defaults.
@@ -228,6 +481,121 @@ unsafe fn decode_resource_route(
     // SAFETY: the caller's view.
     let url = unsafe { buffer::text(value.url, "mln_resource_route.url") }?.to_owned();
     Ok(ResourceRoute { kinds, flags, url })
+}
+
+/// Decodes a caller's `mln_resource_transform_rule`.
+///
+/// # Safety
+///
+/// The views and arrays of `value` are valid for the header's use of them.
+unsafe fn decode_resource_transform_rule(
+    value: mln_resource_transform_rule,
+) -> Result<ResourceTransformRule, Error> {
+    let kinds = ResourceKinds::from_bits(
+        value.kinds,
+        "mln_resource_transform_rule.kinds",
+    )?;
+    let flags = UrlMatchFlags::from_bits(
+        value.flags,
+        "mln_resource_transform_rule.flags",
+    )?;
+    // SAFETY: the caller's view.
+    let url = unsafe { buffer::text(value.url, "mln_resource_transform_rule.url") }?
+        .to_owned();
+    let parameters = {
+        // SAFETY: the caller's array.
+        let items = unsafe {
+            buffer::items(
+                value.parameters,
+                value.parameter_count,
+                (
+                    "mln_resource_transform_rule.parameters",
+                    "mln_resource_transform_rule.parameter_count",
+                ),
+            )
+        }?;
+        let mut list = Vec::with_capacity(items.len());
+        for item in items {
+            // SAFETY: the caller's contract: its views and arrays are valid.
+            let item = unsafe { decode_url_query_parameter(*item) }?;
+            list.push(item);
+        }
+        list
+    };
+    Ok(ResourceTransformRule {
+        kinds,
+        flags,
+        url,
+        parameters,
+    })
+}
+
+/// Decodes a caller's `mln_http_header`.
+///
+/// # Safety
+///
+/// The views and arrays of `value` are valid for the header's use of them.
+unsafe fn decode_http_header(value: mln_http_header) -> Result<HttpHeader, Error> {
+    // SAFETY: the caller's view.
+    let name = unsafe { buffer::text(value.name, "mln_http_header.name") }?.to_owned();
+    // SAFETY: the caller's view.
+    let value = unsafe { buffer::text(value.value, "mln_http_header.value") }?
+        .to_owned();
+    Ok(HttpHeader { name, value })
+}
+
+/// Decodes a caller's `mln_http_header_rule`.
+///
+/// # Safety
+///
+/// The views and arrays of `value` are valid for the header's use of them.
+unsafe fn decode_http_header_rule(
+    value: mln_http_header_rule,
+) -> Result<HttpHeaderRule, Error> {
+    let kinds = ResourceKinds::from_bits(value.kinds, "mln_http_header_rule.kinds")?;
+    let flags = UrlMatchFlags::from_bits(value.flags, "mln_http_header_rule.flags")?;
+    // SAFETY: the caller's view.
+    let url = unsafe { buffer::text(value.url, "mln_http_header_rule.url") }?.to_owned();
+    let headers = {
+        // SAFETY: the caller's array.
+        let items = unsafe {
+            buffer::items(
+                value.headers,
+                value.header_count,
+                ("mln_http_header_rule.headers", "mln_http_header_rule.header_count"),
+            )
+        }?;
+        let mut list = Vec::with_capacity(items.len());
+        for item in items {
+            // SAFETY: the caller's contract: its views and arrays are valid.
+            let item = unsafe { decode_http_header(*item) }?;
+            list.push(item);
+        }
+        list
+    };
+    Ok(HttpHeaderRule {
+        kinds,
+        flags,
+        url,
+        headers,
+    })
+}
+
+/// Decodes a caller's `mln_url_query_parameter`.
+///
+/// # Safety
+///
+/// The views and arrays of `value` are valid for the header's use of them.
+unsafe fn decode_url_query_parameter(
+    value: mln_url_query_parameter,
+) -> Result<UrlQueryParameter, Error> {
+    // SAFETY: the caller's view.
+    let name = unsafe { buffer::text(value.name, "mln_url_query_parameter.name") }?
+        .to_owned();
+    // SAFETY: the caller's view.
+    let value = unsafe { buffer::text(value.value, "mln_url_query_parameter.value") }?
+        .to_owned();
+    Ok(UrlQueryParameter { name, value })
 }
 
 /// Encodes a `mln_resource_request_info` for the caller, copying what it points to into `memory`.
@@ -486,6 +854,134 @@ pub(crate) unsafe extern "C" fn mln_runtime_clear_resource_provider(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = runtime.clear_resource_provider()?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| result.map_err(Error::from),
+        );
+        Ok(())
+    })
+}
+
+/// Rewrites the URLs of the runtime's network requests.
+///
+/// The transform replaces the one set before.
+///
+/// # Safety
+///
+/// `transform`, `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_set_resource_transform(
+    runtime: mln_runtime,
+    transform: *const mln_resource_transform,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let (transform, registration) = unsafe { read_resource_transform(transform) }?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        // The library owns the user data from before the call, which may drop the registration
+        // before it returns.
+        registration.accept();
+        let result = runtime.set_resource_transform(transform);
+        if result.is_err() {
+            // A call that fails leaves the user data with the caller.
+            registration.revoke();
+        }
+        let started = result?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| result.map_err(Error::from),
+        );
+        Ok(())
+    })
+}
+
+/// Stops rewriting the URLs of the runtime's network requests.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_clear_resource_transform(
+    runtime: mln_runtime,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        let started = runtime.clear_resource_transform()?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| result.map_err(Error::from),
+        );
+        Ok(())
+    })
+}
+
+/// Adds headers to the runtime's HTTP requests.
+///
+/// The transform replaces the one set before. A redirect to another origin drops its headers.
+///
+/// # Safety
+///
+/// `transform`, `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_set_http_header_transform(
+    runtime: mln_runtime,
+    transform: *const mln_http_header_transform,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let (transform, registration) = unsafe {
+            read_http_header_transform(transform)
+        }?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        // The library owns the user data from before the call, which may drop the registration
+        // before it returns.
+        registration.accept();
+        let result = runtime.set_http_header_transform(transform);
+        if result.is_err() {
+            // A call that fails leaves the user data with the caller.
+            registration.revoke();
+        }
+        let started = result?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| result.map_err(Error::from),
+        );
+        Ok(())
+    })
+}
+
+/// Stops adding headers to the runtime's HTTP requests.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_clear_http_header_transform(
+    runtime: mln_runtime,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        let started = runtime.clear_http_header_transform()?;
         completion::forward(
             started,
             pending.map(PendingCompletion::accept),

@@ -6162,6 +6162,315 @@
       "revoke": "runtime.clear_resource_provider"
     },
     {
+      "id": "url_query_parameter",
+      "module": "runtime",
+      "rust": "runtime::UrlQueryParameter",
+      "c": {
+        "name": "mln_url_query_parameter",
+        "receiver": "parameter"
+      },
+      "doc": {
+        "summary": "A query parameter that a [[resource_transform_rule]] adds to a URL.",
+        "body": "Give [[url_query_parameter.name|`name`]] and [[url_query_parameter.value|`value`]] unencoded. The\nlibrary percent-encodes every byte of them except the letters, digits,\n`-`, `.`, `_`, and `~`, and adds them as `name=value`."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "value",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "id": "resource_transform_rule",
+      "module": "runtime",
+      "rust": "runtime::ResourceTransformRule",
+      "c": {
+        "name": "mln_resource_transform_rule",
+        "receiver": "rule"
+      },
+      "doc": {
+        "summary": "Query parameters to add to the URLs of requests that match a pattern.",
+        "body": "The library adds the parameters, in order, at the end of the URL's query\nand before any fragment. It keeps the parameters that the URL already has,\neven one with the same name."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "kinds",
+          "type": {
+            "ref": "resource_kinds"
+          },
+          "doc": {
+            "summary": "The kinds of resource that the rule covers. None covers every kind."
+          }
+        },
+        {
+          "name": "flags",
+          "type": {
+            "ref": "url_match_flags"
+          }
+        },
+        {
+          "name": "url",
+          "type": "string"
+        },
+        {
+          "name": "parameters",
+          "type": {
+            "list": {
+              "ref": "url_query_parameter"
+            }
+          },
+          "c": {
+            "count": "parameter_count"
+          }
+        }
+      ]
+    },
+    {
+      "id": "resource_transform_callback",
+      "module": "runtime",
+      "rust": "runtime::ResourceTransformCallback",
+      "c": {
+        "name": "mln_resource_transform_callback"
+      },
+      "doc": {
+        "summary": "Rewrites the URL of a network request before the library sends it.",
+        "sections": {
+          "threads": "Runs on a library thread, which the request waits for, so return quickly."
+        }
+      },
+      "kind": "callback",
+      "method": "transform",
+      "method_doc": {
+        "summary": "A request's kind and URL; the result is the URL to load instead, or none to keep it."
+      },
+      "params": [
+        {
+          "name": "kind",
+          "type": {
+            "ref": "resource_kind"
+          }
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "returns": {
+        "optional": "string"
+      },
+      "reentrant": true,
+      "synchronous": true,
+      "rules": "resource_transform_rules"
+    },
+    {
+      "id": "resource_transform_rules",
+      "module": "runtime",
+      "rust": "runtime::ResourceTransformRules",
+      "c": {
+        "name": "mln_resource_transform_rules",
+        "receiver": "rules"
+      },
+      "doc": {
+        "summary": "The rules that rewrite request URLs, which decide for a [[resource_transform_callback]] where a host's own code can't.",
+        "body": "The first rule that matches a request adds its parameters, and no other. A\nrequest that no rule matches keeps its URL. A rule whose URL holds a NUL,\nor is a glob of more than 4096 tokens, matches no request."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "rules",
+          "type": {
+            "list": {
+              "ref": "resource_transform_rule"
+            }
+          },
+          "c": {
+            "count": "rule_count",
+            "stride": "rule_size"
+          }
+        }
+      ]
+    },
+    {
+      "id": "resource_transform",
+      "module": "runtime",
+      "rust": "runtime::ResourceTransform",
+      "c": {
+        "name": "mln_resource_transform",
+        "receiver": "transform"
+      },
+      "doc": {
+        "summary": "How to rewrite request URLs, for [[runtime.set_resource_transform]]."
+      },
+      "kind": "registration",
+      "callback": "resource_transform_callback",
+      "fields": []
+    },
+    {
+      "id": "http_header",
+      "module": "runtime",
+      "rust": "runtime::HttpHeader",
+      "c": {
+        "name": "mln_http_header",
+        "receiver": "header"
+      },
+      "doc": {
+        "summary": "An HTTP header.",
+        "body": "[[http_header.name|`name`]] can't be a header that the library or the platform\nmanages: `Accept-Encoding`, `Connection`, `Content-Length`, `Host`,\n`If-Modified-Since`, `If-None-Match`, `Keep-Alive`, `Proxy-Authorization`,\n`Proxy-Connection`, `Range`, `TE`, `Trailer`, `Transfer-Encoding`,\n`Upgrade`, or `User-Agent`. Header names ignore letter case, and a later\nheader of a name replaces an earlier one. The library drops a header with\na name it manages, a name that isn't an HTTP field name, or a value with\ncontrol characters other than tabs."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "value",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "id": "http_header_rule",
+      "module": "runtime",
+      "rust": "runtime::HttpHeaderRule",
+      "c": {
+        "name": "mln_http_header_rule",
+        "receiver": "rule"
+      },
+      "doc": {
+        "summary": "Headers to add to the HTTP requests whose URL matches a pattern."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "kinds",
+          "type": {
+            "ref": "resource_kinds"
+          },
+          "doc": {
+            "summary": "The kinds of resource that the rule covers. None covers every kind."
+          }
+        },
+        {
+          "name": "flags",
+          "type": {
+            "ref": "url_match_flags"
+          }
+        },
+        {
+          "name": "url",
+          "type": "string"
+        },
+        {
+          "name": "headers",
+          "type": {
+            "list": {
+              "ref": "http_header"
+            }
+          },
+          "c": {
+            "count": "header_count"
+          }
+        }
+      ]
+    },
+    {
+      "id": "http_header_transform_callback",
+      "module": "runtime",
+      "rust": "runtime::HttpHeaderTransformCallback",
+      "c": {
+        "name": "mln_http_header_transform_callback"
+      },
+      "doc": {
+        "summary": "Sets the headers of an HTTP request before the library sends it.",
+        "sections": {
+          "threads": "Runs on a library thread, which the request waits for, so return quickly."
+        }
+      },
+      "kind": "callback",
+      "method": "headers",
+      "method_doc": {
+        "summary": "A request's kind and URL, after any resource transform; the result is the headers to add."
+      },
+      "params": [
+        {
+          "name": "kind",
+          "type": {
+            "ref": "resource_kind"
+          }
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "returns": {
+        "list": {
+          "ref": "http_header"
+        }
+      },
+      "reentrant": true,
+      "synchronous": true,
+      "rules": "http_header_rules"
+    },
+    {
+      "id": "http_header_rules",
+      "module": "runtime",
+      "rust": "runtime::HttpHeaderRules",
+      "c": {
+        "name": "mln_http_header_rules",
+        "receiver": "rules"
+      },
+      "doc": {
+        "summary": "The rules that add headers to HTTP requests, which decide for an [[http_header_transform_callback]] where a host's own code can't.",
+        "body": "The first rule that matches a request adds its headers, and no other. A\nrule whose URL holds a NUL, or is a glob of more than 4096 tokens, matches\nno request."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "rules",
+          "type": {
+            "list": {
+              "ref": "http_header_rule"
+            }
+          },
+          "c": {
+            "count": "rule_count",
+            "stride": "rule_size"
+          }
+        }
+      ]
+    },
+    {
+      "id": "http_header_transform",
+      "module": "runtime",
+      "rust": "runtime::HttpHeaderTransform",
+      "c": {
+        "name": "mln_http_header_transform",
+        "receiver": "transform"
+      },
+      "doc": {
+        "summary": "Headers to add to HTTP requests, for [[runtime.set_http_header_transform]]."
+      },
+      "kind": "registration",
+      "callback": "http_header_transform_callback",
+      "fields": []
+    },
+    {
       "id": "runtime_event_type",
       "module": "runtime",
       "rust": "runtime::RuntimeEventType",
@@ -11041,6 +11350,121 @@
       ],
       "doc": {
         "summary": "Removes the runtime's resource provider, so the library loads every request itself."
+      }
+    },
+    {
+      "id": "runtime.set_resource_transform",
+      "name": "set_resource_transform",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_resource_transform",
+      "c": "mln_runtime_set_resource_transform",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "transform",
+          "type": {
+            "ref": "resource_transform"
+          }
+        }
+      ],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        }
+      ],
+      "doc": {
+        "summary": "Rewrites the URLs of the runtime's network requests.",
+        "body": "The transform replaces the one set before."
+      }
+    },
+    {
+      "id": "runtime.clear_resource_transform",
+      "name": "clear_resource_transform",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::clear_resource_transform",
+      "c": "mln_runtime_clear_resource_transform",
+      "role": "method",
+      "execution": "command",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        }
+      ],
+      "doc": {
+        "summary": "Stops rewriting the URLs of the runtime's network requests."
+      }
+    },
+    {
+      "id": "runtime.set_http_header_transform",
+      "name": "set_http_header_transform",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_http_header_transform",
+      "c": "mln_runtime_set_http_header_transform",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "transform",
+          "type": {
+            "ref": "http_header_transform"
+          }
+        }
+      ],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        }
+      ],
+      "doc": {
+        "summary": "Adds headers to the runtime's HTTP requests.",
+        "body": "The transform replaces the one set before. A redirect to another\norigin drops its headers.",
+        "sections": {
+          "web": "A request with added headers fails if the server redirects it, and a\ncross-origin one needs the server's CORS preflight to allow the\nheaders."
+        }
+      }
+    },
+    {
+      "id": "runtime.clear_http_header_transform",
+      "name": "clear_http_header_transform",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::clear_http_header_transform",
+      "c": "mln_runtime_clear_http_header_transform",
+      "role": "method",
+      "execution": "command",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        }
+      ],
+      "doc": {
+        "summary": "Stops adding headers to the runtime's HTTP requests."
       }
     },
     {

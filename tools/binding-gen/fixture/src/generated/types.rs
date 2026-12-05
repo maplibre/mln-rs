@@ -55,8 +55,6 @@ pub type mln_gpu_device = u64;
 pub type mln_map_projection = u64;
 /// A resource load that a resource provider answers.
 pub type mln_resource_request = u64;
-/// A URL rewrite that a resource transform answers with the URL to load.
-pub type mln_resource_transform_request = u64;
 /// A render session draws a map into a surface or a texture.
 pub type mln_render_session = u64;
 /// A rendered frame that the caller holds to read or show.

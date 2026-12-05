@@ -156,7 +156,6 @@ impl Registration {
     /// Runs `call` with the user data on this thread now, for a synchronous
     /// callback, whose registration has no queue. Returns none once the
     /// process is exiting, when `call` doesn't run.
-    #[expect(dead_code, reason = "the exports of synchronous callbacks call it, and the surface has none yet")]
     pub(crate) fn call<R>(&self, call: impl FnOnce(UserData) -> R) -> Option<R> {
         (!process_exit::exiting()).then(|| call(self.user_data))
     }
@@ -336,10 +335,6 @@ static NEXT_ANSWER: AtomicUsize = AtomicUsize::new(1);
 pub(crate) struct Answer<T>(usize, PhantomData<fn() -> T>);
 
 impl<T: Send + 'static> Answer<T> {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the exports of synchronous callbacks call it, and the surface has none yet")
-    )]
     pub(crate) fn start() -> Self {
         let id = NEXT_ANSWER.fetch_add(1, Ordering::Relaxed);
         ANSWERS.lock().get_or_insert_with(HashMap::default).insert(id, Box::new(Vec::<T>::new()));
@@ -347,19 +342,11 @@ impl<T: Send + 'static> Answer<T> {
     }
 
     /// The context of the response that the callback fills.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the exports of synchronous callbacks call it, and the surface has none yet")
-    )]
     pub(crate) fn context(&self) -> *mut c_void {
         self.0 as *mut c_void
     }
 
     /// The items that the callback added, in order.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the exports of synchronous callbacks call it, and the surface has none yet")
-    )]
     pub(crate) fn finish(self) -> Vec<T> {
         let items = ANSWERS.lock().as_mut().and_then(|answers| answers.remove(&self.0));
         items.and_then(|items| items.downcast::<Vec<T>>().ok()).map(|items| *items).unwrap_or_default()
@@ -371,10 +358,6 @@ impl<T: Send + 'static> Answer<T> {
     ///
     /// `InvalidState` when the context names no answer of `T`'s, as when
     /// its callback has returned.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the exports of synchronous callbacks call it, and the surface has none yet")
-    )]
     pub(crate) fn push(context: *mut c_void, item: T) -> Result<(), Error> {
         let mut answers = ANSWERS.lock();
         let items = answers
@@ -394,10 +377,6 @@ impl<T: Send + 'static> Answer<T> {
     /// # Errors
     ///
     /// As [`Answer::push`].
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the exports of synchronous callbacks call it, and the surface has none yet")
-    )]
     pub(crate) fn set(context: *mut c_void, item: T) -> Result<(), Error> {
         let mut answers = ANSWERS.lock();
         let items = answers

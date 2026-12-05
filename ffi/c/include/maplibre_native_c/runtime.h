@@ -667,18 +667,24 @@ typedef struct mln_resource_route {
 /**
  * An HTTP header.
  *
- * `name` follows the rules of
- * mln_http_header_transform_response_set_header().
+ * `name` can't be a header that the library or the platform manages:
+ * `Accept-Encoding`, `Connection`, `Content-Length`, `Host`,
+ * `If-Modified-Since`, `If-None-Match`, `Keep-Alive`, `Proxy-Authorization`,
+ * `Proxy-Connection`, `Range`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`,
+ * or `User-Agent`. Header names ignore letter case, and a later header of a
+ * name replaces an earlier one. The library drops a header with a name it
+ * manages, a name that isn't an HTTP field name, or a value with control
+ * characters other than tabs.
  */
 typedef struct mln_http_header {
-  mln_buffer_view name MLN_BINDING("required=true");
+  mln_buffer_view name;
   mln_buffer_view value;
 } mln_http_header;
 
 /** Headers to add to the HTTP requests whose URL matches a pattern. */
 typedef struct mln_http_header_rule {
   uint32_t size;
-  /** The kinds of resource that the rule covers. Zero covers every kind. */
+  /** The kinds of resource that the rule covers. None covers every kind. */
   mln_resource_kind_flags kinds;
   mln_url_match_flags flags;
   mln_buffer_view url;
@@ -687,52 +693,14 @@ typedef struct mln_http_header_rule {
 } mln_http_header_rule;
 
 /**
- * Rewrites the URL of a network request before the library sends it.
+ * A query parameter that a mln_resource_transform_rule adds to a URL.
  *
- * The request waits until you answer with
- * mln_resource_transform_request_complete() or
- * mln_resource_transform_request_fail(). To keep `url`, complete with it.
- * Releasing `request` without an answer fails the request. You can answer now
- * or later, from any thread.
- *
- * Lifetimes:
- * `url` stays valid until the callback returns. The callback owns `request`.
- */
-typedef void (*mln_resource_transform_callback)(
-  void* user_data, mln_resource_kind kind, mln_buffer_view url,
-  mln_resource_transform_request request MLN_BINDING("ownership=owned")
-);
-
-/** The fields that mln_resource_transform_error sets. */
-typedef enum MLN_BINDING(
-  "kind=bitmask"
-) mln_resource_transform_error_field : uint32_t {
-  MLN_RESOURCE_TRANSFORM_ERROR_RETRY_AFTER = 1U << 0U,
-} mln_resource_transform_error_field;
-
-/** A set of mln_resource_transform_error_field bits. */
-typedef uint32_t mln_resource_transform_error_fields;
-
-/** Why a resource transform fails a request. */
-typedef struct mln_resource_transform_error {
-  uint32_t size;
-  mln_resource_transform_error_fields fields;
-  mln_resource_error_reason reason;
-  mln_buffer_view message;
-  /** When to retry, for MLN_RESOURCE_ERROR_REASON_RATE_LIMIT. */
-  int64_t retry_after_unix_ms
-    MLN_BINDING("mask=fields;bit=MLN_RESOURCE_TRANSFORM_ERROR_RETRY_AFTER");
-} mln_resource_transform_error;
-
-/**
- * A query parameter that a resource transform rule adds to a URL.
- *
- * Pass `name` and `value` unencoded. The library percent-encodes every byte
- * of them except the letters, digits, `-`, `.`, `_`, and `~`, and adds them as
+ * Give `name` and `value` unencoded. The library percent-encodes every byte of
+ * them except the letters, digits, `-`, `.`, `_`, and `~`, and adds them as
  * `name=value`.
  */
 typedef struct mln_url_query_parameter {
-  mln_buffer_view name MLN_BINDING("required=true");
+  mln_buffer_view name;
   mln_buffer_view value;
 } mln_url_query_parameter;
 
@@ -745,7 +713,7 @@ typedef struct mln_url_query_parameter {
  */
 typedef struct mln_resource_transform_rule {
   uint32_t size;
-  /** The kinds of resource that the rule covers. Zero covers every kind. */
+  /** The kinds of resource that the rule covers. None covers every kind. */
   mln_resource_kind_flags kinds;
   mln_url_match_flags flags;
   mln_buffer_view url;
@@ -755,55 +723,102 @@ typedef struct mln_resource_transform_rule {
 } mln_resource_transform_rule;
 
 /**
+ * The answer that a mln_resource_transform_callback fills with
+ * mln_resource_transform_callback_response_set().
+ *
+ * The library makes each one, for one call of the callback.
+ */
+typedef struct mln_resource_transform_callback_response
+  mln_resource_transform_callback_response
+    MLN_BINDING("kind=callback_response");
+
+/**
+ * Answers the mln_resource_transform_callback that received `out_response` with
+ * a copy of `value`, in place of an earlier answer.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_STATE when that callback has returned.
+ */
+MLN_API mln_status mln_resource_transform_callback_response_set(
+  mln_resource_transform_callback_response* response, mln_buffer_view value,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Rewrites the URL of a network request before the library sends it.
+ *
+ * On a status other than MLN_STATUS_OK, the library ignores `out_response`: the
+ * answer is the result's default.
+ *
+ * Threads:
+ * Runs on a library thread, which the request waits for, so return quickly.
+ *
+ * Lifetimes:
+ * `url` and `out_response` stay valid until the callback returns.
+ */
+MLN_BINDING("failure=MLN_STATUS_NATIVE_ERROR")
+typedef mln_status (*mln_resource_transform_callback)(
+  void* user_data, mln_resource_kind kind, mln_buffer_view url,
+  mln_resource_transform_callback_response* out_response
+    MLN_BINDING("direction=out")
+);
+
+/**
  * How to rewrite request URLs, for mln_runtime_set_resource_transform().
  *
- * Set either `callback` or `rules`, not both.
+ * Set `callback`, or leave it null and set the rules that follow
+ * `release_user_data`, which stand in for a mln_resource_transform_callback and
+ * carry no user data. A registration with a callback ignores the rules.
  */
 typedef struct mln_resource_transform {
   uint32_t size;
   mln_resource_transform_callback callback MLN_BINDING("nullable=true");
   void* user_data MLN_BINDING("kind=context");
   mln_user_data_release release_user_data;
-  mln_delivery_queue queue MLN_BINDING("kind=delivery_queue");
   /**
    * The first rule that matches a request adds its parameters, and no other.
-   * A request that no rule matches keeps its URL.
+   * A request that no rule matches keeps its URL. A rule whose URL holds a
+   * NUL, or is a glob of more than 4096 tokens, matches no request.
    */
-  const mln_resource_transform_rule* rules MLN_BINDING("length=rule_count");
+  const mln_resource_transform_rule* rules
+    MLN_BINDING("length=rule_count;stride=rule_size");
   size_t rule_count;
+  uint32_t rule_size;
 } mln_resource_transform MLN_BINDING(
   "kind=callback_registration;release=release_user_data"
 );
 
-/** The headers that an HTTP header transform callback sets. */
-typedef struct mln_http_header_transform_response {
-  uint32_t size;
-  void* context MLN_BINDING("kind=context;lifetime=call");
-} mln_http_header_transform_response MLN_BINDING("kind=callback_response");
+/**
+ * The answer that a mln_http_header_transform_callback fills with
+ * mln_http_header_transform_callback_response_push().
+ *
+ * The library makes each one, for one call of the callback.
+ */
+typedef struct mln_http_header_transform_callback_response
+  mln_http_header_transform_callback_response
+    MLN_BINDING("kind=callback_response");
 
 /**
- * Sets a header on the request that an HTTP header transform callback handles.
+ * Adds a copy of `item` to the answer of the mln_http_header_transform_callback
+ * that received `out_response`.
  *
- * Header names ignore letter case, and setting a header again replaces its
- * value. `name` can't be a header that the library or the platform manages:
- * `Accept-Encoding`, `Connection`, `Content-Length`, `Host`,
- * `If-Modified-Since`, `If-None-Match`, `Keep-Alive`, `Proxy-Authorization`,
- * `Proxy-Connection`, `Range`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`,
- * or `User-Agent`.
+ * Returns:
+ * - MLN_STATUS_INVALID_STATE when that callback has returned.
  */
-MLN_API mln_status mln_http_header_transform_response_set_header(
-  mln_http_header_transform_response* response, mln_buffer_view name,
-  mln_buffer_view value, mln_diagnostic* out_diagnostic
+MLN_API mln_status mln_http_header_transform_callback_response_push(
+  mln_http_header_transform_callback_response* response,
+  const mln_http_header* item, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**
  * Sets the headers of an HTTP request before the library sends it.
  *
- * `url` is the request's URL after any resource transform. The request waits
- * for the callback, so return quickly.
+ * `url` is the request's URL after any resource transform. On a status other
+ * than MLN_STATUS_OK, the library ignores `out_response`: the answer has no
+ * items.
  *
  * Threads:
- * Runs on a library thread.
+ * Runs on a library thread, which the request waits for, so return quickly.
  *
  * Lifetimes:
  * `url` and `out_response` stay valid until the callback returns.
@@ -811,22 +826,31 @@ MLN_API mln_status mln_http_header_transform_response_set_header(
 MLN_BINDING("failure=MLN_STATUS_NATIVE_ERROR")
 typedef mln_status (*mln_http_header_transform_callback)(
   void* user_data, mln_resource_kind kind, mln_buffer_view url,
-  mln_http_header_transform_response* out_response MLN_BINDING("direction=out")
+  mln_http_header_transform_callback_response* out_response
+    MLN_BINDING("direction=out")
 );
 
 /**
  * Headers to add to HTTP requests, for mln_runtime_set_http_header_transform().
  *
- * Set either `callback` or `rules`, not both.
+ * Set `callback`, or leave it null and set the rules that follow
+ * `release_user_data`, which stand in for a mln_http_header_transform_callback
+ * and carry no user data. A registration with a callback ignores the rules.
  */
 typedef struct mln_http_header_transform {
   uint32_t size;
   mln_http_header_transform_callback callback MLN_BINDING("nullable=true");
   void* user_data MLN_BINDING("kind=context");
   mln_user_data_release release_user_data;
-  /** The first rule that matches a request adds its headers, and no other. */
-  const mln_http_header_rule* rules MLN_BINDING("length=rule_count");
+  /**
+   * The first rule that matches a request adds its headers, and no other. A
+   * rule whose URL holds a NUL, or is a glob of more than 4096 tokens, matches
+   * no request.
+   */
+  const mln_http_header_rule* rules
+    MLN_BINDING("length=rule_count;stride=rule_size");
   size_t rule_count;
+  uint32_t rule_size;
 } mln_http_header_transform MLN_BINDING(
   "kind=callback_registration;release=release_user_data"
 );
@@ -1104,6 +1128,9 @@ MLN_API void mln_resource_request_release(
  * Rewrites the URLs of the runtime's network requests.
  *
  * The transform replaces the one set before.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_STATE when the runtime was released.
  */
 MLN_BINDING("execution=command")
 MLN_API mln_status mln_runtime_set_resource_transform(
@@ -1119,56 +1146,17 @@ MLN_API mln_status mln_runtime_clear_resource_transform(
 ) MLN_NOEXCEPT;
 
 /**
- * Answers a resource transform request with the URL to load instead.
- *
- * `url` must not be empty. A failed answer fails the request with
- * MLN_RESOURCE_ERROR_REASON_OTHER, as mln_resource_transform_request_release()
- * does.
- *
- * Lifetimes:
- * The call ends `request` whatever it returns.
- */
-MLN_BINDING("consumes=always")
-MLN_API mln_status mln_resource_transform_request_complete(
-  mln_resource_transform_request request, mln_buffer_view url,
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Fails a resource transform request without sending it.
- *
- * The library retries a request that failed for a reason it retries, such as
- * MLN_RESOURCE_ERROR_REASON_CONNECTION, and the retry calls the transform
- * again. When this call fails, the request fails with
- * MLN_RESOURCE_ERROR_REASON_OTHER, as mln_resource_transform_request_release()
- * does.
- *
- * Lifetimes:
- * The call ends `request` whatever it returns.
- */
-MLN_BINDING("consumes=always")
-MLN_API mln_status mln_resource_transform_request_fail(
-  mln_resource_transform_request request,
-  const mln_resource_transform_error* error, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Releases a resource transform request.
- *
- * Releasing a request without an answer fails it with
- * MLN_RESOURCE_ERROR_REASON_OTHER.
- */
-MLN_API void mln_resource_transform_request_release(
-  mln_resource_transform_request request
-) MLN_NOEXCEPT;
-
-/**
  * Adds headers to the runtime's HTTP requests.
  *
  * The transform replaces the one set before. A redirect to another origin
- * drops its headers. In a browser, a request with added headers fails if the
- * server redirects it, and a cross-origin one needs the server's CORS
- * preflight to allow the headers.
+ * drops its headers.
+ *
+ * Web:
+ * A request with added headers fails if the server redirects it, and a
+ * cross-origin one needs the server's CORS preflight to allow the headers.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_STATE when the runtime was released.
  */
 MLN_BINDING("execution=command")
 MLN_API mln_status mln_runtime_set_http_header_transform(

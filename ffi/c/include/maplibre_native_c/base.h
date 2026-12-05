@@ -124,11 +124,6 @@ typedef uint64_t mln_resource_request MLN_BINDING(
   "kind=handle;release=mln_resource_request_release;"
   "dispose=mln_resource_request_release"
 );
-/** A URL rewrite that a resource transform answers with the URL to load. */
-typedef uint64_t mln_resource_transform_request MLN_BINDING(
-  "kind=handle;release=mln_resource_transform_request_release;"
-  "dispose=mln_resource_transform_request_release"
-);
 /** A render session draws a map into a surface or a texture. */
 typedef uint64_t mln_render_session MLN_BINDING(
   "kind=handle;release=mln_render_session_release;parent=mln_map;"

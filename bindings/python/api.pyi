@@ -3748,6 +3748,9 @@ from mln.registry import Registry
 
 __all__ = [
     "CacheDatabaseOperation",
+    "HttpHeader",
+    "HttpHeaderRule",
+    "HttpHeaderRules",
     "NetworkStatus",
     "OfflineRegionDownloadState",
     "OfflineRegionId",
@@ -3766,11 +3769,14 @@ __all__ = [
     "ResourceResponseStatus",
     "ResourceRoute",
     "ResourceStoragePolicy",
+    "ResourceTransformRule",
+    "ResourceTransformRules",
     "ResourceUsage",
     "Runtime",
     "RuntimeEventType",
     "RuntimeEvents",
     "UrlMatchFlags",
+    "UrlQueryParameter",
     "get_network_status",
     "set_network_status",
 ]
@@ -4044,6 +4050,88 @@ class ResourceRequested:
     request: ResourceRequest
     """The request, which its answer takes and dropping fails."""
 
+@dataclass(frozen=True, slots=True)
+class UrlQueryParameter:
+    """A query parameter that a :class:`~mln.runtime.ResourceTransformRule` adds to a
+    URL.
+
+    Give :attr:``name` <mln.runtime.UrlQueryParameter.name>` and
+    :attr:``value` <mln.runtime.UrlQueryParameter.value>` unencoded. The library
+    percent-encodes every byte of them except the letters, digits, ``-``, ``.``,
+    ``_``, and ``~``, and adds them as ``name=value``.
+    """
+
+    name: str
+    value: str
+
+@dataclass(frozen=True, slots=True)
+class ResourceTransformRule:
+    """Query parameters to add to the URLs of requests that match a pattern.
+
+    The library adds the parameters, in order, at the end of the URL's query and
+    before any fragment. It keeps the parameters that the URL already has, even
+    one with the same name.
+    """
+
+    kinds: ResourceKinds
+    """The kinds of resource that the rule covers. None covers every kind."""
+    flags: UrlMatchFlags
+    url: str
+    parameters: Sequence[UrlQueryParameter]
+
+@dataclass(frozen=True, slots=True)
+class ResourceTransformRules:
+    """The rules that rewrite request URLs, which decide for a
+    :meth:`ResourceTransformCallback <mln.runtime.Runtime.set_resource_transform>`
+    where a host's own code can't.
+
+    The first rule that matches a request adds its parameters, and no other. A
+    request that no rule matches keeps its URL. A rule whose URL holds a NUL, or
+    is a glob of more than 4096 tokens, matches no request.
+    """
+
+    rules: Sequence[ResourceTransformRule]
+
+@dataclass(frozen=True, slots=True)
+class HttpHeader:
+    """An HTTP header.
+
+    :attr:``name` <mln.runtime.HttpHeader.name>` can't be a header that the
+    library or the platform manages: ``Accept-Encoding``, ``Connection``,
+    ``Content-Length``, ``Host``, ``If-Modified-Since``, ``If-None-Match``,
+    ``Keep-Alive``, ``Proxy-Authorization``, ``Proxy-Connection``, ``Range``,
+    ``TE``, ``Trailer``, ``Transfer-Encoding``, ``Upgrade``, or ``User-Agent``.
+    Header names ignore letter case, and a later header of a name replaces an
+    earlier one. The library drops a header with a name it manages, a name that
+    isn't an HTTP field name, or a value with control characters other than tabs.
+    """
+
+    name: str
+    value: str
+
+@dataclass(frozen=True, slots=True)
+class HttpHeaderRule:
+    """Headers to add to the HTTP requests whose URL matches a pattern."""
+
+    kinds: ResourceKinds
+    """The kinds of resource that the rule covers. None covers every kind."""
+    flags: UrlMatchFlags
+    url: str
+    headers: Sequence[HttpHeader]
+
+@dataclass(frozen=True, slots=True)
+class HttpHeaderRules:
+    """The rules that add headers to HTTP requests, which decide for an
+    :meth:`HttpHeaderTransformCallback <mln.runtime.Runtime.set_http_header_transform>`
+    where a host's own code can't.
+
+    The first rule that matches a request adds its headers, and no other. A rule
+    whose URL holds a NUL, or is a glob of more than 4096 tokens, matches no
+    request.
+    """
+
+    rules: Sequence[HttpHeaderRule]
+
 class RuntimeEventType(enum.IntEnum):
     """The kind of an event.
 
@@ -4220,6 +4308,60 @@ class Runtime:
     def clear_resource_provider(self) -> Awaitable[None]:
         """Removes the runtime's resource provider, so the library loads every
         request itself.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.StateError: when the runtime was released.
+        """
+
+    def set_resource_transform(self, rules: ResourceTransformRules) -> Awaitable[None]:
+        """Rewrites the URLs of the runtime's network requests.
+
+        The transform replaces the one set before.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :param rules: The rules that rewrite request URLs, which decide for a
+            :meth:`ResourceTransformCallback
+            <mln.runtime.Runtime.set_resource_transform>` where a host's own code
+            can't. The first rule that matches a request adds its parameters, and
+            no other. A request that no rule matches keeps its URL. A rule whose
+            URL holds a NUL, or is a glob of more than 4096 tokens, matches no
+            request.
+        :raises ~mln.errors.StateError: when the runtime was released.
+        """
+
+    def clear_resource_transform(self) -> Awaitable[None]:
+        """Stops rewriting the URLs of the runtime's network requests.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.StateError: when the runtime was released.
+        """
+
+    def set_http_header_transform(self, rules: HttpHeaderRules) -> Awaitable[None]:
+        """Adds headers to the runtime's HTTP requests.
+
+        The transform replaces the one set before. A redirect to another origin
+        drops its headers.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :param rules: The rules that add headers to HTTP requests, which decide
+            for an :meth:`HttpHeaderTransformCallback
+            <mln.runtime.Runtime.set_http_header_transform>` where a host's own
+            code can't. The first rule that matches a request adds its headers,
+            and no other. A rule whose URL holds a NUL, or is a glob of more than
+            4096 tokens, matches no request.
+        :raises ~mln.errors.StateError: when the runtime was released.
+        """
+
+    def clear_http_header_transform(self) -> Awaitable[None]:
+        """Stops adding headers to the runtime's HTTP requests.
 
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
