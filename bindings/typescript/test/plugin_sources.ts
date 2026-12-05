@@ -10,6 +10,7 @@ import {
   type TileRequested,
 } from "../src/node.ts";
 import { test, throwsKind } from "./harness.ts";
+import { collect } from "./host.ts";
 import { attach, BLUE, offscreen, pixel } from "./support.ts";
 
 const NAME = "test.typescript-source";
@@ -94,8 +95,8 @@ test("a source type's stream ends once its builder is collected", async () => {
     name: NAME,
     kind: { kind: "raster" },
   });
-  // The run exposes the collector; the builder's finalizer drops it.
-  globalThis.gc?.();
+  // The builder's finalizer drops it.
+  collect();
   assert.deepEqual(await requests.next(), { value: undefined, done: true });
 });
 

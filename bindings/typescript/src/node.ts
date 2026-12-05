@@ -1,6 +1,8 @@
-// The package's entry on Node: the binding's API, over the native module
-// that `mise run typescript:build` puts in build/, or the one that
-// MLN_JS_ADDON names.
+// The package's entry on Node, Bun and Deno: the binding's API, over the
+// native module that `mise run typescript:build` puts in build/, or the one
+// that MLN_JS_ADDON names. Each of the three loads a Node-API module through
+// `require`, so the entry needs no host of its own; Deno lets it with
+// --allow-ffi, --allow-read and --allow-env.
 
 import { createRequire } from "node:module";
 

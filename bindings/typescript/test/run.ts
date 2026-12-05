@@ -1,6 +1,13 @@
-// Runs the suite: `node --expose-gc test/run.ts [pattern]`, from the
-// package's directory, after `mise run typescript:build`. A pattern selects
-// the tests whose names it matches.
+// Runs the suite on the host that runs this module, Node, Bun or Deno, from
+// the package's directory, after `mise run typescript:build`:
+//
+//     node --expose-gc test/run.ts [pattern]
+//     bun test/run.ts [pattern]
+//     deno run --allow-ffi --allow-read --allow-write --allow-env \
+//       --allow-run --allow-net=127.0.0.1 --v8-flags=--expose-gc \
+//       test/run.ts [pattern]
+//
+// A pattern selects the tests whose names it matches.
 //
 // The run ends by itself once its tests have: a promise or wait that the
 // library left holding the event loop keeps it from ending.

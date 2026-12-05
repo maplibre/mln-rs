@@ -12,6 +12,7 @@ import {
 } from "../src/node.ts";
 import { native } from "../src/runtime/native.ts";
 import { rejectsKind, test } from "./harness.ts";
+import { collect } from "./host.ts";
 
 test("an object is the instance that its constructor makes", async () => {
   class Subclass extends Runtime {
@@ -108,9 +109,8 @@ function abandon(): unknown[] {
 
 test("an object that nothing reaches is finalized without a teardown", async () => {
   abandon();
-  // The run exposes the collector, so the finalizers run here, without
-  // waiting for the library.
-  globalThis.gc?.();
+  // The finalizers run here, without waiting for the library.
+  collect();
   await using runtime = new Runtime();
   await runtime.clearEventHandler();
 });
