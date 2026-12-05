@@ -103,6 +103,8 @@ pub fn build(b: *std.Build) void {
             },
         }),
     });
+    // A test makes a `CAMetalLayer` through the Objective-C runtime.
+    if (target.result.os.tag == .macos) binding_tests.root_module.linkSystemLibrary("objc", .{});
     test_step.dependOn(&b.addRunArtifact(binding_tests).step);
     // `zig build` compiles the binding and its tests without running them.
     b.getInstallStep().dependOn(&support_tests.step);

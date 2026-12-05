@@ -490,3 +490,197 @@ test "a completion's value arrives as its Zig value, and a failure as its error"
     try testing.expectEqual(@as(?mln.Error, error.Cancelled), seen.status);
     try testing.expectEqualStrings(failure, seen.message[0..seen.length]);
 }
+
+/// A completion that runs on a library thread, which a test waits for.
+fn Awaited(comptime T: type) type {
+    return struct {
+        event: std.Io.Event = .unset,
+        status: ?mln.Error = null,
+
+        fn complete(self: *@This(), result: mln.Completion(T).Result) void {
+            _ = result.value catch |err| {
+                self.status = err;
+            };
+            self.event.set(testing.io);
+        }
+
+        fn completion(self: *@This()) mln.Completion(T) {
+            return .init(self, complete, null);
+        }
+
+        /// Waits until the work completes, and returns its error.
+        fn wait(self: *@This()) !void {
+            try self.event.wait(testing.io);
+            if (self.status) |err| return err;
+        }
+    };
+}
+
+/// The wakes of a session, which set an event that a test waits for.
+const Wakes = struct {
+    event: std.Io.Event = .unset,
+
+    fn wake(self: *Wakes) void {
+        self.event.set(testing.io);
+    }
+
+    fn init(self: *Wakes) mln.Wake {
+        return .init(self, wake, null);
+    }
+
+    fn wait(self: *Wakes) !void {
+        try self.event.wait(testing.io);
+        self.event.reset();
+    }
+};
+
+const red_style =
+    \\{"version":8,"sources":{},"layers":[{"id":"bg","type":"background","paint":{"background-color":"red"}}]}
+;
+
+/// A runtime and a map of `red_style`, 64 by 32 logical pixels.
+fn redMap() !struct { mln.Runtime, mln.Map } {
+    const runtime = try mln.Runtime.create(.{}, null);
+    var created: Awaited(void) = .{};
+    const map = try runtime.createMap(.{
+        .initial_extent = .{ .width = 64, .height = 32, .scale_factor = 1 },
+        .map_mode = .continuous,
+    }, created.completion(), null);
+    try created.wait();
+    var styled: Awaited(mln.MapUpdate) = .{};
+    try map.setStyleJson(red_style, styled.completion(), null);
+    try styled.wait();
+    return .{ runtime, map };
+}
+
+fn release(runtime: mln.Runtime, map: mln.Map) !void {
+    var map_released: Awaited(void) = .{};
+    try map.release(map_released.completion(), null);
+    try map_released.wait();
+    var runtime_released: Awaited(void) = .{};
+    try runtime.release(runtime_released.completion(), null);
+    try runtime_released.wait();
+}
+
+test "an offscreen session renders a frame that reads back" {
+    const runtime, const map = try redMap();
+    var frames: Wakes = .{};
+    var attached: Awaited(void) = .{};
+    var diagnostic: mln.Diagnostic = .{};
+    const session = try map.attach(testing.allocator, .{ .offscreen = .{ .logical_size = .{ .width = 64, .height = 32 } } }, null, .{
+        .driver = .core_worker,
+        .producer_sync_kinds = .{},
+        .frame_wake = frames.init(),
+        .keep_depth = false,
+    }, attached.completion(), &diagnostic);
+    try attached.wait();
+
+    try session.demandFrame(.{ .flags = .{ .force = true }, .token = 7 }, null);
+    var results = try session.drainFrameResults(null);
+    while (results.len == 0) {
+        try frames.wait();
+        results = try session.drainFrameResults(null);
+    }
+    try testing.expectEqual(@as(usize, 1), results.len);
+    const result = results.at(0);
+    try testing.expectEqual(@as(u64, 7), result.token);
+    try testing.expectEqual(mln.RenderResult.rendered, result.disposition);
+
+    const Readback = struct {
+        event: std.Io.Event = .unset,
+        size: [2]u32 = .{ 0, 0 },
+        pixel: [4]u8 = .{ 0, 0, 0, 0 },
+
+        fn complete(self: *@This(), read: mln.Completion(mln.PremultipliedRgba8Image).Result) void {
+            // The image is lent until the callback returns.
+            if (read.value) |image| {
+                self.size = .{ image.width, image.height };
+                @memcpy(&self.pixel, image.pixels[0..4]);
+            } else |_| {}
+            self.event.set(testing.io);
+        }
+    };
+    var readback: Readback = .{};
+    try session.readTexture(.init(&readback, Readback.complete, null), null);
+    try readback.event.wait(testing.io);
+    try testing.expectEqual([2]u32{ 64, 32 }, readback.size);
+    try testing.expectEqual([4]u8{ 255, 0, 0, 255 }, readback.pixel);
+
+    var released: Awaited(void) = .{};
+    try session.release(released.completion(), null);
+    try released.wait();
+    try release(runtime, map);
+}
+
+/// A new `CAMetalLayer`, through the Objective-C runtime, on macOS.
+fn metalLayer() ?*anyopaque {
+    if (@import("builtin").os.tag != .macos) return null;
+    const objc = struct {
+        extern "objc" fn objc_getClass(name: [*:0]const u8) ?*anyopaque;
+        extern "objc" fn sel_registerName(name: [*:0]const u8) ?*anyopaque;
+        extern "objc" fn objc_msgSend() void;
+    };
+    const class = objc.objc_getClass("CAMetalLayer") orelse return null;
+    const send: *const fn (?*anyopaque, ?*anyopaque) callconv(.c) ?*anyopaque = @ptrCast(&objc.objc_msgSend);
+    return send(class, objc.sel_registerName("new"));
+}
+
+test "a session that the caller's thread drives runs its work in that thread's services" {
+    // A Metal layer is the target that a session driven on the caller's
+    // thread renders to without the host's device or textures.
+    const layer = metalLayer() orelse return error.SkipZigTest;
+    const runtime, const map = try redMap();
+    var wakes: Wakes = .{};
+
+    // The attach completes in a service.
+    const Done = struct {
+        done: bool = false,
+        status: ?mln.Error = null,
+
+        fn complete(self: *@This(), result: mln.Completion(void).Result) void {
+            _ = result.value catch |err| {
+                self.status = err;
+            };
+            self.done = true;
+        }
+    };
+    var attached: Done = .{};
+    const session = try map.attach(testing.allocator, .{ .metal_layer = .{
+        .logical_size = .{ .width = 64, .height = 32 },
+        .layer = layer,
+    } }, null, .{
+        .driver = .caller_graphics_thread,
+        .producer_sync_kinds = .{},
+        .frame_wake = wakes.init(),
+        .driver_work_wake = wakes.init(),
+        .keep_depth = false,
+    }, .init(&attached, Done.complete, null), null);
+    while (!attached.done) {
+        try session.serviceDriverWork(null);
+        if (!attached.done) try wakes.wait();
+    }
+    try testing.expectEqual(@as(?mln.Error, null), attached.status);
+    try testing.expectEqual(mln.RenderDriverKind.caller_graphics_thread, (try session.getCapabilities(null)).driver);
+
+    try session.demandFrame(.{ .flags = .{ .force = true }, .token = 3 }, null);
+    var results = try session.drainFrameResults(null);
+    while (results.len == 0) {
+        try session.serviceDriverWork(null);
+        results = try session.drainFrameResults(null);
+        if (results.len == 0) try wakes.wait();
+    }
+    try testing.expectEqual(@as(u64, 3), results.at(0).token);
+    try testing.expectEqual(mln.RenderResult.rendered, results.at(0).disposition);
+
+    // The release detaches the session in the next service, which still
+    // takes the released session, and the handle goes once it completes.
+    var released: Done = .{};
+    try session.release(.init(&released, Done.complete, null), null);
+    while (!released.done) {
+        try session.serviceDriverWork(null);
+        if (!released.done) try wakes.wait();
+    }
+    try testing.expectEqual(@as(?mln.Error, null), released.status);
+    try testing.expectError(error.InvalidState, session.serviceDriverWork(null));
+    try release(runtime, map);
+}
