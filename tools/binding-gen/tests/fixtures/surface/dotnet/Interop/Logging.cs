@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 
 namespace MapLibre.Native.Interop;
 
-/// <summary>The C form: A log handler, for [[logging::set_callback]].</summary>
+/// <summary>The C form: A log handler, for <see cref="Logging.Messages"/>.</summary>
 internal unsafe struct mln_log_handler
 {
     internal uint size;

@@ -41,7 +41,7 @@ internal unsafe struct mln_region_batch
     internal uint region_size;
 }
 
-/// <summary>The C form: The zoom levels that a runtime downloads, at most [[max_zoom_levels]].</summary>
+/// <summary>The C form: The zoom levels that a runtime downloads, at most <see cref="Runtime.MaxZoomLevels"/>.</summary>
 internal unsafe struct mln_zoom_levels
 {
     internal mln_zoom_levels_levels levels;
@@ -71,7 +71,7 @@ internal unsafe struct mln_runtime_options
     internal nuint stretch_x_count;
 }
 
-/// <summary>The C form: A request filter, for [[runtime.set_request_filter]].</summary>
+/// <summary>The C form: A request filter, for <see cref="Runtime.SetRequestFilter"/>.</summary>
 internal unsafe struct mln_request_handler
 {
     internal uint size;
@@ -82,7 +82,7 @@ internal unsafe struct mln_request_handler
     internal nuint allowed_host_count;
 }
 
-/// <summary>The C form: A priority picker, for [[prefetch_options.picker]].</summary>
+/// <summary>The C form: A priority picker, for <see cref="PrefetchOptions.Picker"/>.</summary>
 internal unsafe struct mln_priority_picking
 {
     internal uint size;
@@ -121,7 +121,7 @@ internal unsafe struct mln_request_header
     internal mln_buffer_view value;
 }
 
-/// <summary>The C form: A header source, for [[runtime.set_header_source]].</summary>
+/// <summary>The C form: A header source, for <see cref="Runtime.SetHeaderSource"/>.</summary>
 internal unsafe struct mln_header_sourcing
 {
     internal uint size;
@@ -137,7 +137,7 @@ internal struct mln_url_rewriter_response
 {
 }
 
-/// <summary>The C form: A query parameter that a [[rewrite_rule]] adds to a URL.</summary>
+/// <summary>The C form: A query parameter that a <see cref="RewriteRule"/> adds to a URL.</summary>
 internal unsafe struct mln_query_parameter
 {
     internal mln_buffer_view name;
@@ -153,7 +153,7 @@ internal unsafe struct mln_rewrite_rule
     internal nuint parameter_count;
 }
 
-/// <summary>The C form: A URL rewriter, for [[runtime.set_url_rewriter]].</summary>
+/// <summary>The C form: A URL rewriter, for <see cref="Runtime.SetUrlRewriter"/>.</summary>
 internal unsafe struct mln_url_rewriting
 {
     internal uint size;
@@ -165,7 +165,7 @@ internal unsafe struct mln_url_rewriting
     internal uint rule_size;
 }
 
-/// <summary>The C form: What a [[request_callback]] learns of a request.</summary>
+/// <summary>The C form: What a <see cref="Runtime.Requests"/> learns of a request.</summary>
 internal unsafe struct mln_request_info
 {
     internal uint size;
@@ -173,7 +173,7 @@ internal unsafe struct mln_request_info
     internal mln_zoom_levels levels;
 }
 
-/// <summary>The C form: A runtime's request questioner, for [[runtime.set_request_callback]], whose callback is none to stop asking.</summary>
+/// <summary>The C form: A runtime's request questioner, for <see cref="Runtime.Requests"/>, whose callback is none to stop asking.</summary>
 internal unsafe struct mln_request_questioner
 {
     internal uint size;
@@ -200,7 +200,7 @@ internal unsafe struct mln_runtime_event_list
     internal nuint count;
 }
 
-/// <summary>The C form: A runtime's event handler, for [[runtime.set_event_handler]].</summary>
+/// <summary>The C form: A runtime's event handler, for <see cref="Runtime.Events"/>.</summary>
 internal unsafe struct mln_runtime_event_handler
 {
     internal uint size;

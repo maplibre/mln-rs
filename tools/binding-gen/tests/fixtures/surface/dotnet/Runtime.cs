@@ -704,11 +704,11 @@ public sealed partial class Runtime : IDisposable, IAsyncDisposable
         Diagnostics.Check(status, &diagnostic);
     }
 
-    /// <summary>
-    /// Disposes the object at once, as <c>mln_runtime_dispose</c> does, and lets its teardown finish in the
-    /// background. From a thread that can't dispose it, the binding leaves the object to the
-    /// library, which retires it without another call into the graphics API.
-    /// </summary>
+    /// <summary>Releases the runtime in the background.</summary>
+    /// <remarks>
+    /// From a thread that can't dispose it, the binding leaves the object to the library, which
+    /// retires it without another call into the graphics API.
+    /// </remarks>
     public unsafe void Dispose() => Handle.DisposeWith(&NativeMethods.mln_runtime_dispose);
 
     /// <summary>
@@ -991,11 +991,11 @@ public sealed partial class HostWork : IDisposable, IAsyncDisposable
         return result;
     }
 
-    /// <summary>
-    /// Disposes the object at once, as <c>mln_host_work_dispose</c> does, and lets its teardown finish in the
-    /// background. From a thread that can't dispose it, the binding leaves the object to the
-    /// library, which retires it without another call into the graphics API.
-    /// </summary>
+    /// <summary>Ends the work in the background, once a service runs what it left.</summary>
+    /// <remarks>
+    /// From a thread that can't dispose it, the binding leaves the object to the library, which
+    /// retires it without another call into the graphics API.
+    /// </remarks>
     public unsafe void Dispose() => Handle.DisposeWith(&NativeMethods.mln_host_work_dispose);
 
     /// <summary>

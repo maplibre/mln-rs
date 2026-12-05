@@ -467,9 +467,21 @@ impl Emitter<'_, '_> {
             .find(|function| function.role == Role::Release)
             .ok_or_else(|| format!("`{}` has two phases but no release", def.id))?;
         let release_name = Self::function_name(release);
+        let doc = self.doc(
+            &dispose.doc,
+            &Extra {
+                notes: vec![
+                    "From a thread that can't dispose it, the binding leaves the object to the library, which \
+                     retires it without another call into the graphics API."
+                        .to_owned(),
+                ],
+                ..Extra::default()
+            },
+            4,
+        );
         Ok(format!(
-            "    /// <summary>\n    /// Disposes the object at once, as <c>{}</c> does, and lets its teardown finish in the\n    /// background. From a thread that can't dispose it, the binding leaves the object to the\n    /// library, which retires it without another call into the graphics API.\n    /// </summary>\n    public unsafe void Dispose() => Handle.DisposeWith(&NativeMethods.{});\n\n    /// <summary>\n    /// Releases the object with <see cref=\"{release_name}\"/>, and waits for its teardown, or\n    /// disposes it where it can't be released.\n    /// </summary>\n    public async ValueTask DisposeAsync()\n    {{\n        try\n        {{\n            await {release_name}().ConfigureAwait(false);\n        }}\n        catch (Exception exception) when (exception is IMapLibreException)\n        {{\n            Dispose();\n        }}\n    }}\n",
-            dispose.c, dispose.c
+            "{doc}    public unsafe void Dispose() => Handle.DisposeWith(&NativeMethods.{});\n\n    /// <summary>\n    /// Releases the object with <see cref=\"{release_name}\"/>, and waits for its teardown, or\n    /// disposes it where it can't be released.\n    /// </summary>\n    public async ValueTask DisposeAsync()\n    {{\n        try\n        {{\n            await {release_name}().ConfigureAwait(false);\n        }}\n        catch (Exception exception) when (exception is IMapLibreException)\n        {{\n            Dispose();\n        }}\n    }}\n",
+            dispose.c
         ))
     }
 
@@ -567,7 +579,7 @@ impl Emitter<'_, '_> {
         let mut source = if summary.is_empty() {
             format!("/// <summary>The C form of <c>{name}</c>.</summary>\n")
         } else {
-            format!("/// <summary>The C form: {}</summary>\n", escape(summary))
+            format!("/// <summary>The C form: {}</summary>\n", super::docs::line(self.model, self, summary))
         };
         let _ = write!(source, "internal unsafe struct {name}\n{{\n");
         for member in members {
@@ -1272,11 +1284,6 @@ fn qualified(ty: &str, nested: &[String]) -> String {
     }
     flush(&mut word, &mut out);
     out
-}
-
-/// `text` with XML's special characters escaped.
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 #[cfg(test)]

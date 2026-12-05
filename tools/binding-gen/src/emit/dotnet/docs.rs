@@ -74,6 +74,12 @@ fn inline(model: &Model<'_>, links: &dyn Links, params: &[&str], text: &str) -> 
     out
 }
 
+/// The XML of Markdown `text` on one line, as an internal summary holds
+/// it: its links as `<see cref>`s, and its code spans as `<c>`s.
+pub(crate) fn line(model: &Model<'_>, links: &dyn Links, text: &str) -> String {
+    inline(model, links, &[], text).replace(TAG_SPACE, " ")
+}
+
 /// `text` escaped, with each code span as a `<paramref>` of the parameter
 /// of `params` that it names, or a `<c>`. A backtick that no other closes
 /// stays as it is.
