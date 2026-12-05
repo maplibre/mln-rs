@@ -64,7 +64,7 @@ static REGISTRY_BUILDER_OBJECTS: runtime::object::Identity<
 impl PyRegistryBuilder {
     #[new]
     #[pyo3(signature = ())]
-    fn new<'py>(py: Python<'py>) -> PyResult<Self> {
+    fn new(py: Python<'_>) -> PyResult<Self> {
         let created = runtime::call(
             py,
             move || Ok(api::registry::RegistryBuilder::create()),

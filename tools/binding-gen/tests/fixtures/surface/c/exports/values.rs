@@ -209,14 +209,15 @@ fn encode_camera_options(value: CameraOptions) -> mln_camera_options {
 /// Encodes a `mln_map_status` for the caller, copying what it points to into `memory`. Its `size`
 /// stays the caller's, as `abi::write_sized` writes it.
 fn encode_map_status(value: MapStatus, memory: &mut Memory) -> mln_map_status {
+    let MapStatus { surface, leader } = value;
     mln_map_status {
         size: 0,
         surface: {
-            let mut encoded = encode_surface(value.surface);
+            let mut encoded = encode_surface(surface);
             encoded.size = size_of::<mln_surface>() as u32;
             encoded
         },
-        leader: if let Some(value) = value.leader {
+        leader: if let Some(value) = leader {
             memory.handle(&value)
         } else {
             handles::NULL

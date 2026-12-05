@@ -803,11 +803,12 @@ unsafe fn decode_query_parameter(
 /// Encodes a `mln_runtime_info` for the caller, copying what it points to into `memory`. Its `size`
 /// stays the caller's, as `abi::write_sized` writes it.
 fn encode_runtime_info(value: RuntimeInfo, memory: &mut Memory) -> mln_runtime_info {
-    let (snapshot, snapshot_size) = memory.items(value.snapshot);
+    let RuntimeInfo { map_count, cache_path, snapshot } = value;
+    let (snapshot, snapshot_size) = memory.items(snapshot);
     mln_runtime_info {
         size: 0,
-        map_count: value.map_count,
-        cache_path: memory.optional_text(value.cache_path.as_deref()),
+        map_count,
+        cache_path: memory.optional_text(cache_path.as_deref()),
         snapshot,
         snapshot_size,
     }
@@ -816,18 +817,20 @@ fn encode_runtime_info(value: RuntimeInfo, memory: &mut Memory) -> mln_runtime_i
 /// Encodes a `mln_region` for the caller, copying what it points to into `memory`. Its `size` stays
 /// the caller's, as `abi::write_sized` writes it.
 fn encode_region(value: Region, memory: &mut Memory) -> mln_region {
+    let Region { id, name } = value;
     mln_region {
         size: 0,
-        id: value.id,
-        name: memory.text(&value.name),
+        id,
+        name: memory.text(&name),
     }
 }
 
 /// Encodes a `mln_region_batch` for the caller, copying what it points to into `memory`.
 fn encode_region_batch(value: RegionBatch, memory: &mut Memory) -> mln_region_batch {
+    let RegionBatch { regions } = value;
     let (regions, region_count) = memory
         .list(
-            value.regions,
+            regions,
             |value, memory| {
                 let mut encoded = encode_region(value, memory);
                 encoded.size = size_of::<mln_region>() as u32;
@@ -857,10 +860,11 @@ fn encode_zoom_levels(value: ZoomLevels) -> mln_zoom_levels {
 
 /// Encodes a `mln_runtime_event` for the caller, copying what it points to into `memory`.
 fn encode_runtime_event(value: RuntimeEvent, memory: &mut Memory) -> mln_runtime_event {
+    let RuntimeEvent { region, message, levels } = value;
     mln_runtime_event {
-        region: value.region,
-        message: memory.text(&value.message),
-        levels: encode_zoom_levels(value.levels),
+        region,
+        message: memory.text(&message),
+        levels: encode_zoom_levels(levels),
     }
 }
 

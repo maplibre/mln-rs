@@ -739,10 +739,12 @@ impl Generator<'_, '_> {
         let call = Self::call(function, &values)?;
         if function.shape == Shape::Class {
             let params = sync_params(function);
+            let (generics, python) =
+                if params.is_empty() { (quote!(), quote!(Python<'_>)) } else { (quote!(<'py>), quote!(Python<'py>)) };
             return Ok(quote! {
                 #[new]
                 #signature
-                fn new<'py>(py: Python<'py>, #(#params),*) -> PyResult<Self> {
+                fn new #generics (py: #python, #(#params),*) -> PyResult<Self> {
                     #(#decodes)*
                     let created = runtime::call(py, move || #call)?;
                     Ok(Self(runtime::object::Handle::new(created, #words)))

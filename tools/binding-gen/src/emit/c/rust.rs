@@ -2013,9 +2013,15 @@ impl<'a> Generator<'a> {
         let c_type = self.c(c_name);
         let rust_type = self.api(&def.rust);
         let encode = format_ident!("encode_{id}");
+        let lends = c_abi::holds_memory(self.model, &TypeRef::Ref(id.to_owned()));
         // The statements that copy the record's lists into the memory before
-        // the struct points to them.
+        // the struct points to them. An encoder that lends memory takes the
+        // record apart first, so that it owns the fields it only borrows.
         let mut statements = Vec::new();
+        if lends {
+            let names = fields.iter().map(|field| format_ident!("{}", field.name));
+            statements.push(quote!(let #rust_type { #(#names),* } = value;));
+        }
         let mut values = Vec::new();
         if *sized {
             values.push(quote!(size: 0));
@@ -2023,7 +2029,7 @@ impl<'a> Generator<'a> {
         let mut bits = Vec::new();
         for field in fields {
             let name = format_ident!("{}", field.name);
-            let value = quote!(value.#name);
+            let value = if lends { quote!(#name) } else { quote!(value.#name) };
             let what = format!("{}.{}", def.id, field.name);
             let (ty, optional) = match &field.ty {
                 TypeRef::Optional(inner) => (&**inner, true),
@@ -2076,13 +2082,16 @@ impl<'a> Generator<'a> {
                 }
                 (ty, false) => self.encode_field(ty, &value, &what)?,
             };
-            values.push(quote!(#name: #encoded));
+            if encoded.to_string() == field.name {
+                values.push(quote!(#name));
+            } else {
+                values.push(quote!(#name: #encoded));
+            }
         }
         if def.c.fields.is_some() {
             let bits = if bits.is_empty() { vec![quote!(0)] } else { bits };
             values.insert(usize::from(*sized), quote!(fields: #(#bits)|*));
         }
-        let lends = c_abi::holds_memory(self.model, &TypeRef::Ref(id.to_owned()));
         let mut doc = format!("Encodes a `{c_name}` for the caller");
         doc.push_str(if lends { ", copying what it points to into `memory`." } else { "." });
         if *sized {
