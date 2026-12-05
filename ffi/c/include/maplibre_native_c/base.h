@@ -111,80 +111,39 @@ typedef struct mln_diagnostic {
 #define MLN_HANDLE_NULL ((uint64_t)0)
 
 /** A runtime owns maps and the network and cache settings that they share. */
-typedef uint64_t mln_runtime MLN_BINDING(
-  "kind=handle;release=mln_runtime_release;"
-  "dispose=mln_runtime_dispose"
-);
+typedef uint64_t mln_runtime;
 /** A map, with its style and camera. */
-typedef uint64_t mln_map MLN_BINDING(
-  "kind=handle;release=mln_map_release;parent=mln_runtime;"
-  "dispose=mln_map_dispose"
-);
+typedef uint64_t mln_map;
 /** A gesture recognizer that moves a map's camera. */
-typedef uint64_t mln_gesture_recognizer MLN_BINDING(
-  "kind=handle;release=mln_gesture_recognizer_release;"
-  "dispose=mln_gesture_recognizer_release"
-);
+typedef uint64_t mln_gesture_recognizer;
 /** A parsed style expression. */
-typedef uint64_t mln_style_expression MLN_BINDING(
-  "kind=handle;release=mln_style_expression_release;"
-  "dispose=mln_style_expression_release"
-);
+typedef uint64_t mln_style_expression;
 /** A GPU, and the queue that render sessions on it share. */
-typedef uint64_t mln_gpu_device MLN_BINDING(
-  "kind=handle;release=mln_gpu_device_release;"
-  "dispose=mln_gpu_device_release"
-);
+typedef uint64_t mln_gpu_device;
 /** A camera view for converting between screen points and coordinates. */
-typedef uint64_t mln_map_projection MLN_BINDING(
-  "kind=handle;release=mln_map_projection_release;"
-  "dispose=mln_map_projection_release"
-);
+typedef uint64_t mln_map_projection;
 /** A resource load that a resource provider answers. */
-typedef uint64_t mln_resource_request MLN_BINDING(
-  "kind=handle;release=mln_resource_request_release;"
-  "dispose=mln_resource_request_release"
-);
+typedef uint64_t mln_resource_request;
 /** A render session draws a map into a surface or a texture. */
-typedef uint64_t mln_render_session MLN_BINDING(
-  "kind=handle;release=mln_render_session_release;parent=mln_map;"
-  "abandon=mln_render_session_abandon;dispose=mln_render_session_dispose"
-);
+typedef uint64_t mln_render_session;
 /** A rendered frame that the caller holds to read or show. */
-typedef uint64_t mln_acquired_frame MLN_BINDING(
-  "kind=handle;release=mln_acquired_frame_release;parent=mln_render_session;"
-  "discard=mln_acquired_frame_discard;"
-  "view_begin=mln_acquired_frame_view_begin;"
-  "view_end=mln_acquired_frame_view_end"
-);
+typedef uint64_t mln_acquired_frame;
 /** A view that keeps an acquired frame's texture and sync objects in place. */
-typedef uint64_t mln_acquired_frame_view MLN_BINDING(
-  "kind=handle;release=mln_acquired_frame_view_end;"
-  "parent=mln_acquired_frame;dispose=mln_acquired_frame_view_end"
-);
+typedef uint64_t mln_acquired_frame_view;
 /** A queue that holds callback calls until the caller dispatches them. */
 typedef uint64_t mln_delivery_queue MLN_BINDING(
   "kind=handle;release=mln_delivery_queue_release;"
   "dispose=mln_delivery_queue_release"
 );
 /** A builder that collects style and rendering registrations for a registry. */
-typedef uint64_t mln_registry_builder MLN_BINDING(
-  "kind=handle;release=mln_registry_builder_release;"
-  "dispose=mln_registry_builder_release"
-);
+typedef uint64_t mln_registry_builder;
 /**
  * An immutable registry of layer types, source types, expression functions,
  * and projections.
  */
-typedef uint64_t mln_registry MLN_BINDING(
-  "kind=handle;release=mln_registry_release;"
-  "dispose=mln_registry_release"
-);
+typedef uint64_t mln_registry;
 /** A tile fetch request that a plugin source answers. */
-typedef uint64_t mln_tile_request MLN_BINDING(
-  "kind=handle;release=mln_tile_request_release;"
-  "dispose=mln_tile_request_release"
-);
+typedef uint64_t mln_tile_request;
 
 /**
  * A range of bytes, such as UTF-8 text.
