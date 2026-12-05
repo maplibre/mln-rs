@@ -68,6 +68,23 @@ pub(crate) fn check_diagnostic(status: sys::mln_status, diag: &sys::mln_diagnost
     Err(Error::new(status_from_raw(status), msg))
 }
 
+/// Writes `message`, cut to fit and NUL-terminated, to a host's `mln_diagnostic`, unless it is null.
+pub(crate) fn write_diagnostic(out: *mut sys::mln_diagnostic, message: &str) {
+    if out.is_null() {
+        return;
+    }
+    // SAFETY: `out` points to a host-allocated `mln_diagnostic`.
+    let diag = unsafe { &mut *out };
+    let cap = diag.message.len().saturating_sub(1);
+    let bytes = message.as_bytes();
+    let len = bytes.len().min(cap);
+    // SAFETY: `diag.message` is a `[c_char; N]` buffer and `len < N`.
+    unsafe {
+        core::ptr::copy_nonoverlapping(bytes.as_ptr(), diag.message.as_mut_ptr().cast::<u8>(), len);
+    }
+    diag.message[len] = 0;
+}
+
 pub(crate) fn buffer_view_to_str<'a>(view: sys::mln_buffer_view) -> &'a str {
     if view.data.is_null() || view.size == 0 {
         return "";

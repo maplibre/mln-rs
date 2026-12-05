@@ -16,7 +16,9 @@ use mln_plugin::{
     TextureChannelType, Vec2,
 };
 
-use crate::convert::{check_diagnostic, check_status, new_diagnostic, status_to_raw, texture_channel_type_to_raw};
+use crate::convert::{
+    check_diagnostic, check_status, new_diagnostic, status_to_raw, texture_channel_type_to_raw, write_diagnostic,
+};
 use crate::sys;
 
 /// Tracks live `Box<dyn Any + Send + Sync>` addresses allocated by
@@ -138,22 +140,6 @@ impl ExprCompileCxBackend for CExprCompileCx {
 // ---------------------------------------------------------------------------
 // Style extension members
 // ---------------------------------------------------------------------------
-
-fn write_diagnostic(out: *mut sys::mln_diagnostic, message: &str) {
-    if out.is_null() {
-        return;
-    }
-    // SAFETY: `out` points to a host-allocated `mln_diagnostic`.
-    let diag = unsafe { &mut *out };
-    let cap = diag.message.len().saturating_sub(1);
-    let bytes = message.as_bytes();
-    let len = bytes.len().min(cap);
-    // SAFETY: `diag.message` is a `[c_char; N]` buffer and `len < N`.
-    unsafe {
-        core::ptr::copy_nonoverlapping(bytes.as_ptr(), diag.message.as_mut_ptr().cast::<u8>(), len);
-    }
-    diag.message[len] = 0;
-}
 
 unsafe extern "C" fn trampoline_member_parse<M: StyleMember>(
     user_data: *mut c_void,

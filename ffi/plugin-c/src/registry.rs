@@ -1,5 +1,7 @@
 //! Safe RAII wrappers for `mln_registry_builder` and `mln_registry` (`registry.h`).
 
+use core::mem::ManuallyDrop;
+
 use mln_plugin::{
     ExpressionPlugin, LayerPlugin, PluginRegistrar, ProjectionPlugin, Result, SourcePlugin, StyleMember, TargetRouter,
 };
@@ -98,6 +100,18 @@ impl RegistryBuilder {
     #[must_use]
     pub const fn raw(&self) -> sys::mln_registry_builder {
         self.raw
+    }
+
+    /// Wraps a builder that its owner releases, such as the one a host passes to a plugin
+    /// library's registration function, so that plugins can register on it. Dropping the result
+    /// leaves the builder alone.
+    ///
+    /// # Safety
+    ///
+    /// `raw` must be a builder handle that stays live while the result is in use.
+    #[must_use]
+    pub const unsafe fn from_raw(raw: sys::mln_registry_builder) -> ManuallyDrop<Self> {
+        ManuallyDrop::new(Self { raw })
     }
 }
 
