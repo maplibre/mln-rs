@@ -1295,6 +1295,33 @@ impl Map {
         self.send_camera(apply, Some(end))
     }
 
+    /// A command that moves the camera, whose completion is the end of the
+    /// change that it starts rather than the command's own: it fails with the
+    /// command's error when the command fails, and otherwise resolves as
+    /// [`update_camera_then`](Self::update_camera_then)'s `on_end` is called.
+    fn camera_transition(
+        &self,
+        apply: impl FnOnce(&mut mln_engine::map::Map) -> Result<CameraCommandId, Error> + Send + 'static,
+    ) -> Result<Completion<TransitionEnd>, Error> {
+        let (ended, end) = self.shared.runtime.completion();
+        let applied = self.send(
+            move |entry, outbox| match apply(&mut entry.core) {
+                Ok(command) => {
+                    entry.camera_commands.insert(command, end);
+                    Ok(())
+                }
+                Err(error) => {
+                    outbox.resolve(end, Err(error.clone()));
+                    Err(error)
+                }
+            },
+            |(), _| (),
+        )?;
+        // The end carries the command's result.
+        drop(applied);
+        Ok(ended)
+    }
+
     /// Sends a camera command, and `end`, if any, the command's end: a
     /// failure ends it as cancelled.
     fn send_camera(
@@ -1345,6 +1372,15 @@ impl Map {
         self.camera_command_then(move |map| Ok(map.update_camera(&update)), on_end)
     }
 
+    /// Moves the camera as [`update_camera`](Self::update_camera) does, and
+    /// completes with how the change ended, once the map has published the
+    /// snapshot that shows where the change left the camera, whose generation
+    /// the end reports. One that the map's release ends completes as closed,
+    /// with generation 0.
+    pub fn update_camera_transition(&self, update: CameraUpdate) -> Result<Completion<TransitionEnd>, Error> {
+        self.camera_transition(move |map| Ok(map.update_camera(&update)))
+    }
+
     /// Moves the camera relative to where it is, as a gesture does.
     /// Completes with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for
     /// a delta that the camera can't apply.
@@ -1366,6 +1402,15 @@ impl Map {
             move |map| map.apply_camera_delta(&delta).map_err(|error| Error::invalid_argument(error.to_string())),
             on_end,
         )
+    }
+
+    /// Applies `delta` as [`apply_camera_delta`](Self::apply_camera_delta)
+    /// does, and completes with how the change ended, as
+    /// [`update_camera_transition`](Self::update_camera_transition) does.
+    pub fn apply_camera_delta_transition(&self, delta: CameraDelta) -> Result<Completion<TransitionEnd>, Error> {
+        self.camera_transition(move |map| {
+            map.apply_camera_delta(&delta).map_err(|error| Error::invalid_argument(error.to_string()))
+        })
     }
 
     /// The camera that fits `area` in the map's view, after the commands
@@ -1404,6 +1449,18 @@ impl Map {
     ) -> Result<Completion<Applied>, Error> {
         let update = *update;
         self.camera_command_then(move |map| fit(map, &area, &update), on_end)
+    }
+
+    /// Fits the camera as [`fit_camera`](Self::fit_camera) does, and
+    /// completes with how the change ended, as
+    /// [`update_camera_transition`](Self::update_camera_transition) does.
+    pub fn fit_camera_transition(
+        &self,
+        area: CameraFitArea,
+        update: &CameraFitUpdate,
+    ) -> Result<Completion<TransitionEnd>, Error> {
+        let update = *update;
+        self.camera_transition(move |map| fit(map, &area, &update))
     }
 
     /// Stops every camera animation.

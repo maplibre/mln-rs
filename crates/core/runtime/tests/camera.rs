@@ -64,6 +64,33 @@ fn an_end_reports_the_snapshot_that_shows_it_before_its_completion() {
 }
 
 #[test]
+fn a_transition_completes_with_its_end_or_the_commands_error() {
+    let runtime = runtime();
+    let map = map(&runtime);
+
+    let jumped = wait(map.update_camera_transition(zoom_to(3.0, animation(Duration::ZERO))));
+    assert_eq!((jumped.outcome, jumped.generation), (TransitionOutcome::Completed, map.snapshot().unwrap().generation));
+
+    let eased = map.update_camera_transition(zoom_to(9.0, animation(Duration::from_secs(60)))).unwrap();
+    let cancelled = wait(map.cancel_camera_transitions());
+    let end = wait(Ok(eased));
+    assert_eq!((end.outcome, end.generation), (TransitionOutcome::Cancelled, cancelled.generation));
+
+    let area =
+        CameraFitArea::Bounds(LatLngBounds::hull(LatLng::new(0.0, 0.0).unwrap(), LatLng::new(1.0, 1.0).unwrap()));
+    let crowded =
+        CameraFitOptions { margin: EdgeInsets { left: 1024.0, ..EdgeInsets::default() }, ..Default::default() };
+    let refused = CameraFitUpdate { fit: crowded, ..CameraFitUpdate::default() };
+    assert_eq!(wait_err(map.fit_camera_transition(area, &refused)).kind, ErrorKind::InvalidArgument);
+
+    let closed = map.update_camera_transition(zoom_to(9.0, animation(Duration::from_secs(60)))).unwrap();
+    wait(map.release());
+    let end = wait(Ok(closed));
+    assert_eq!((end.outcome, end.generation), (TransitionOutcome::Closed, 0));
+    wait(runtime.release());
+}
+
+#[test]
 fn a_fit_moves_the_camera_where_the_query_fits() {
     let runtime = runtime();
     let map = map(&runtime);
