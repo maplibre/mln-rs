@@ -38,6 +38,11 @@ from that model:
   JVM, Kotlin/Native and JNI, the header that jextract binds for the JVM and
   Kotlin/Native's cinterop definition (`emit kotlin --out <dir>`), which each
   build writes and formats with ktlint.
+- GObject: the `libmaplibre-gobject-0` library's adapter
+  (`bindings/gobject/src/generated`) and its header, the public API dump
+  (`bindings/gobject/api.h`), committed and formatted with dprint's
+  clang-format; `emit gobject --out <dir>` writes the header that each build
+  introspects.
 
 The model's contracts, how each value, object and callback crosses, are
 ffi/runtime/README.md's. Every binding that calls the C API directly lowers them
@@ -56,19 +61,21 @@ them.
 The fixture surface holds every shape of the model, which ffi/runtime's surface
 may not use yet, and it compiles: `fixture` builds it as the binding surface,
 with its generated C exports and their types over ffi/c's own modules, and its
-tests call the exports as a C host does; `fixture-kotlin-android`,
-`fixture-python` and `fixture-typescript` build its Kotlin binding's JNI library
-and its Python and TypeScript adapters over those bindings' runtimes, and
-`mise run typescript:fixture` type-checks its TypeScript modules; the Zig
-binding's build (`mise run zig:test`) compiles its Zig binding against its
-headers; the C++ binding's tests (`mise run cpp:test`) compile and run its C++
-binding; `mise run go:test` builds and vets its Go binding; the .NET binding's
-build (`mise run dotnet:test`) compiles its C#; `mise run swift:fixture`
-type-checks its Swift binding; the Dart binding's tests (`mise run dart:test`)
-compile its Dart binding and use its values; and `mise run kotlin:fixture`
-compiles its Kotlin binding for the JVM, Kotlin/Native and the JNI backend. A
-change to an emitter shows in the snapshots' diff, and in these builds before
-any surface relies on it.
+tests call the exports as a C host does; `fixture-gobject`,
+`fixture-kotlin-android`, `fixture-python` and `fixture-typescript` build its
+GObject adapter, its Kotlin binding's JNI library and its Python and TypeScript
+adapters over those bindings' runtimes; `mise run gobject:fixture` introspects
+the GObject one and calls it from PyGObject, and `mise run typescript:fixture`
+type-checks its TypeScript modules; the Zig binding's build
+(`mise run zig:test`) compiles its Zig binding against its headers; the C++
+binding's tests (`mise run cpp:test`) compile and run its C++ binding;
+`mise run go:test` builds and vets its Go binding; the .NET binding's build
+(`mise run dotnet:test`) compiles its C#; `mise run swift:fixture` type-checks
+its Swift binding; the Dart binding's tests (`mise run dart:test`) compile its
+Dart binding and use its values; and `mise run kotlin:fixture` compiles its
+Kotlin binding for the JVM, Kotlin/Native and the JNI backend. A change to an
+emitter shows in the snapshots' diff, and in these builds before any surface
+relies on it.
 
 Part of [mln-rs](https://github.com/maplibre/mln-rs), a MapLibre map renderer
 written in Rust.

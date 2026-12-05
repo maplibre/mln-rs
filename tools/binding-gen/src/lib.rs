@@ -5,13 +5,16 @@
 //! [`generate`] writes as `ffi/runtime/api.json`, with the outputs of the
 //! emitters ([`emit`]) that are committed: the C library's headers of the
 //! model's modules in `ffi/c/include` and its exports in
-//! `ffi/c/src/exports`, the `GObject` binding's adapter in
-//! `bindings/gobject/src/generated`, the Python binding's extension module in
-//! `bindings/python/src/generated`, and the `GObject`, Python, Zig, C++, Go,
-//! Swift, .NET and Dart bindings' public API dumps. Emitters read only that model,
-//! never the Rust sources. The generated Rust is formatted with the nightly
-//! rustfmt that dprint runs ([`rustfmt`]), and the generated C++ and the
-//! `GObject` binding's header with dprint's clang-format ([`cppfmt`]).
+//! `ffi/c/src/exports`; the Rust adapters of the `GObject` binding
+//! (`bindings/gobject/src/generated`), the Kotlin binding's JNI library
+//! (`bindings/kotlin/android/src/generated`), the Python binding
+//! (`bindings/python/src/generated`) and the TypeScript binding
+//! (`bindings/typescript/src/generated`); and the `GObject`, Kotlin, Python,
+//! TypeScript, Zig, C++, Go, Swift, .NET and Dart bindings' public API dumps.
+//! Emitters read only that model, never the Rust sources. The generated Rust
+//! is formatted with the nightly rustfmt that dprint runs ([`rustfmt`]), and
+//! the generated C++, TypeScript and the `GObject` binding's header with
+//! dprint ([`cppfmt`]).
 
 pub mod cppfmt;
 pub mod emit;
