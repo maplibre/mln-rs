@@ -9,12 +9,12 @@
 #define MAPLIBRE_NATIVE_KOTLIN_H
 
 #include "maplibre_native_c/base.h"
+#include "maplibre_native_c/binding_support.h"
 #include "maplibre_native_c/completion.h"
 #include "maplibre_native_c/delivery.h"
-#include "maplibre_native_c/wake.h"
-#include "maplibre_native_c/binding_support.h"
 #include "maplibre_native_c/logging.h"
 #include "maplibre_native_c/runtime.h"
 #include "maplibre_native_c/values.h"
+#include "maplibre_native_c/wake.h"
 
 #endif

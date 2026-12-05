@@ -967,7 +967,7 @@ impl Emitter<'_, '_> {
         }
         for param in function.params.iter().filter(|param| param.pass == Pass::Consumed) {
             let question = if matches!(param.ty, TypeRef::Optional(_)) { "?" } else { "" };
-            after.push(format!("{}{question}.handle.retire()", names::camel(&param.name)));
+            after.push(format!("{}{question}.handle{question}.retire()", names::camel(&param.name)));
         }
         let lent = c_abi::lent_result(self.model, function);
         let mut body = String::new();

@@ -188,7 +188,7 @@ internal actual object NativeApi {
             )
             )
             scope.commit()
-            registry?.handle.retire()
+            registry?.handle?.retire()
         }
 
     actual fun runtimeCreateMap(runtime: Runtime, surface: Surface): Map =
