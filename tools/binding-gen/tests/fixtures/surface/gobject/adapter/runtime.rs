@@ -8,7 +8,7 @@ use mln_ffi_runtime::api;
 
 /// The boxed type `MapLibreRuntimeInfo`.
 #[derive(Clone, glib::Boxed)]
-#[boxed_type(name = "MapLibreRuntimeInfo")]
+#[boxed_type(name = "MapLibreRuntimeInfo", nullable)]
 pub(crate) struct RuntimeInfo {
     pub(crate) map_count: u32,
     pub(crate) cache_path: Option<glib::GString>,
@@ -74,7 +74,7 @@ pub(crate) extern "C" fn maplibre_runtime_info_get_type() -> glib::ffi::GType {
 
 /// The boxed type `MapLibreRegion`.
 #[derive(Clone, glib::Boxed)]
-#[boxed_type(name = "MapLibreRegion")]
+#[boxed_type(name = "MapLibreRegion", nullable)]
 pub(crate) struct Region {
     pub(crate) id: i64,
     pub(crate) name: glib::GString,
@@ -123,9 +123,54 @@ pub(crate) extern "C" fn maplibre_region_get_type() -> glib::ffi::GType {
     crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(Region::static_type()))
 }
 
+/// The boxed type `MapLibreRegionBatch`.
+#[derive(Clone, glib::Boxed)]
+#[boxed_type(name = "MapLibreRegionBatch", nullable)]
+pub(crate) struct RegionBatch {
+    pub(crate) regions: Vec<Region>,
+}
+
+/// The mirror of `value`.
+pub(crate) fn encode_region_batch(value: api::runtime::RegionBatch) -> RegionBatch {
+    RegionBatch { regions: value.regions.into_iter().map(encode_region).collect() }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_region_batch_get_regions(
+    this: *const RegionBatch,
+    n_regions: *mut usize,
+) -> *mut *const Region {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
+        unsafe { crate::runtime::value::lend_pointers(&this.regions, n_regions) }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_region_batch_copy(this: *const RegionBatch) -> *mut RegionBatch {
+    crate::runtime::export_infallible(|| {
+        unsafe { crate::runtime::value::optional_boxed(this) }
+            .map_or(core::ptr::null_mut(), |this| Box::into_raw(Box::new(this.clone())))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_region_batch_free(this: *mut RegionBatch) {
+    crate::runtime::export_infallible(|| {
+        if !this.is_null() {
+            drop(unsafe { Box::from_raw(this) });
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_region_batch_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(RegionBatch::static_type()))
+}
+
 /// The boxed type `MapLibreZoomLevels`.
 #[derive(Clone, glib::Boxed)]
-#[boxed_type(name = "MapLibreZoomLevels")]
+#[boxed_type(name = "MapLibreZoomLevels", nullable)]
 pub(crate) struct ZoomLevels {
     pub(crate) levels: Vec<u16>,
 }
@@ -248,6 +293,15 @@ unsafe impl Sync for Registry {}
 static REGISTRY_OBJECTS: crate::runtime::object::Identity<api::runtime::Registry, Registry> =
     crate::runtime::object::Identity::new();
 
+/// The `GObject` of `object`: the one that holds it, or a new one.
+pub(crate) fn wrap_registry(object: api::runtime::Registry) -> Registry {
+    REGISTRY_OBJECTS.wrap(object, |object| {
+        let wrapper: Registry = glib::Object::new();
+        wrapper.imp().0.fill(object, "registry");
+        wrapper
+    })
+}
+
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn maplibre_registry_get_type() -> glib::ffi::GType {
     crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(Registry::static_type()))
@@ -299,6 +353,18 @@ pub(crate) fn wrap_cache_view(object: api::runtime::CacheView) -> CacheView {
         wrapper.imp().0.fill(object, "cache view");
         wrapper
     })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_cache_view_close(this: crate::runtime::object::Ptr<CacheView>) {
+    crate::runtime::export_infallible(|| {
+        if let Ok(this) =
+            unsafe { crate::runtime::object::borrow::<CacheView>(this, crate::runtime::Name::Arg("self")) }
+            && let Ok(handle) = this.imp().0.handle()
+        {
+            handle.release();
+        }
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -435,6 +501,12 @@ glib::wrapper! {
     pub(crate) struct RuntimeOptions(ObjectSubclass<runtime_options_imp::RuntimeOptions>);
 }
 
+// SAFETY: the instance keeps its values behind a lock, and GObject's
+// references are atomic.
+unsafe impl Send for RuntimeOptions {}
+// SAFETY: as for `Send`.
+unsafe impl Sync for RuntimeOptions {}
+
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn maplibre_runtime_options_new() -> crate::runtime::object::Ptr<RuntimeOptions> {
     crate::runtime::export_infallible(|| {
@@ -443,14 +515,26 @@ pub(crate) extern "C" fn maplibre_runtime_options_new() -> crate::runtime::objec
 }
 
 /// The options that `options` holds, or their defaults for null.
+///
+/// # Safety
+///
+/// `options` is null or a live `GTypeInstance`.
 pub(crate) unsafe fn decode_runtime_options(
     options: crate::runtime::object::Ptr<RuntimeOptions>,
     name: crate::runtime::Name<'_>,
 ) -> Result<api::runtime::RuntimeOptions, mln_style::error::Error> {
+    match unsafe { crate::runtime::object::borrow_optional::<RuntimeOptions>(options, name) }? {
+        Some(options) => decode_runtime_options_object(&options, name),
+        None => Ok(api::runtime::RuntimeOptions::default()),
+    }
+}
+
+/// The options that `options` holds.
+pub(crate) fn decode_runtime_options_object(
+    options: &RuntimeOptions,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::runtime::RuntimeOptions, mln_style::error::Error> {
     let mut decoded = api::runtime::RuntimeOptions::default();
-    let Some(options) = (unsafe { crate::runtime::object::borrow_optional::<RuntimeOptions>(options, name) })? else {
-        return Ok(decoded);
-    };
     let store = &options.imp().0;
     if let Some(value) = store.value(0) {
         decoded.cache_path = crate::runtime::options::get::<Option<String>>(&value, name.field("cache_path"))?;
@@ -483,9 +567,36 @@ pub(crate) extern "C" fn maplibre_runtime_options_get_type() -> glib::ffi::GType
 
 /// The boxed type `MapLibreRequestRules`.
 #[derive(Clone, glib::Boxed)]
-#[boxed_type(name = "MapLibreRequestRules")]
+#[boxed_type(name = "MapLibreRequestRules", nullable)]
 pub(crate) struct RequestRules {
     pub(crate) allowed_hosts: glib::StrV,
+}
+
+#[expect(clippy::unnecessary_wraps, reason = "every decoder can fail, as the generated code calls them")]
+/// The surface's value of `value`, named `name`.
+pub(crate) fn decode_request_rules(
+    value: &RequestRules,
+    _name: crate::runtime::Name<'_>,
+) -> Result<api::runtime::RequestRules, mln_style::error::Error> {
+    let decoded =
+        api::runtime::RequestRules { allowed_hosts: value.allowed_hosts.iter().map(ToString::to_string).collect() };
+    Ok(decoded)
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_request_rules_new(
+    allowed_hosts: *const *const core::ffi::c_char,
+    error: crate::runtime::ErrorOut,
+) -> *mut RequestRules {
+    let call = || {
+        let value = RequestRules {
+            allowed_hosts: glib::StrV::from(unsafe {
+                crate::runtime::value::text_list(allowed_hosts, crate::runtime::Name::Arg("allowed_hosts"))
+            }?),
+        };
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(value)))
+    };
+    unsafe { crate::runtime::export(error, call) }
 }
 
 #[unsafe(no_mangle)]
@@ -574,6 +685,12 @@ glib::wrapper! {
     pub(crate) struct PrefetchOptions(ObjectSubclass<prefetch_options_imp::PrefetchOptions>);
 }
 
+// SAFETY: the instance keeps its values behind a lock, and GObject's
+// references are atomic.
+unsafe impl Send for PrefetchOptions {}
+// SAFETY: as for `Send`.
+unsafe impl Sync for PrefetchOptions {}
+
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn maplibre_prefetch_options_new() -> crate::runtime::object::Ptr<PrefetchOptions> {
     crate::runtime::export_infallible(|| {
@@ -582,14 +699,26 @@ pub(crate) extern "C" fn maplibre_prefetch_options_new() -> crate::runtime::obje
 }
 
 /// The options that `options` holds, or their defaults for null.
+///
+/// # Safety
+///
+/// `options` is null or a live `GTypeInstance`.
 pub(crate) unsafe fn decode_prefetch_options(
     options: crate::runtime::object::Ptr<PrefetchOptions>,
     name: crate::runtime::Name<'_>,
 ) -> Result<api::runtime::PrefetchOptions, mln_style::error::Error> {
+    match unsafe { crate::runtime::object::borrow_optional::<PrefetchOptions>(options, name) }? {
+        Some(options) => decode_prefetch_options_object(&options, name),
+        None => Ok(api::runtime::PrefetchOptions::default()),
+    }
+}
+
+/// The options that `options` holds.
+pub(crate) fn decode_prefetch_options_object(
+    options: &PrefetchOptions,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::runtime::PrefetchOptions, mln_style::error::Error> {
     let mut decoded = api::runtime::PrefetchOptions::default();
-    let Some(options) = (unsafe { crate::runtime::object::borrow_optional::<PrefetchOptions>(options, name) })? else {
-        return Ok(decoded);
-    };
     let store = &options.imp().0;
     if let Some(value) = store.value(0) {
         decoded.limit = Some(crate::runtime::options::get::<u32>(&value, name.field("limit"))?);
@@ -602,12 +731,152 @@ pub(crate) extern "C" fn maplibre_prefetch_options_get_type() -> glib::ffi::GTyp
     crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(PrefetchOptions::static_type()))
 }
 
+mod watch_options_imp {
+    use glib::subclass::prelude::*;
+    use mln_ffi_runtime::api;
+
+    pub(crate) struct WatchOptions(pub(crate) crate::runtime::options::Store);
+
+    impl Default for WatchOptions {
+        fn default() -> Self {
+            Self(crate::runtime::options::Store::new(2))
+        }
+    }
+
+    /// What each property stands for, by its id less one.
+    const PROPERTIES: &[crate::runtime::options::Property] = &[
+        crate::runtime::options::Property::Value(0),
+        crate::runtime::options::Property::Value(1),
+        crate::runtime::options::Property::IsSet(1),
+    ];
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for WatchOptions {
+        const NAME: &'static str = "MapLibreWatchOptions";
+        type Type = super::WatchOptions;
+    }
+
+    impl ObjectImpl for WatchOptions {
+        fn properties() -> &'static [glib::ParamSpec] {
+            static SPECS: std::sync::LazyLock<Vec<glib::ParamSpec>> = std::sync::LazyLock::new(|| {
+                let defaults = api::runtime::WatchOptions::default();
+                vec![
+                    glib::ParamSpecObject::builder::<crate::runtime::signal::Signal>("wake").build(),
+                    glib::ParamSpecUInt::builder("interval")
+                        .default_value(defaults.interval.unwrap_or_default())
+                        .build(),
+                    glib::ParamSpecBoolean::builder("interval-set").build(),
+                ]
+            });
+            &SPECS
+        }
+
+        fn set_property(&self, id: usize, value: &glib::Value, _pspec: &glib::ParamSpec) {
+            if let Some(&property) = PROPERTIES.get(id.wrapping_sub(1)) {
+                self.0.set(property, value);
+            }
+        }
+
+        fn property(&self, id: usize, pspec: &glib::ParamSpec) -> glib::Value {
+            match PROPERTIES.get(id.wrapping_sub(1)) {
+                Some(&property) => self.0.get(property, pspec),
+                None => pspec.default_value().clone(),
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    /// `MapLibreWatchOptions`.
+    pub(crate) struct WatchOptions(ObjectSubclass<watch_options_imp::WatchOptions>);
+}
+
+// SAFETY: the instance keeps its values behind a lock, and GObject's
+// references are atomic.
+unsafe impl Send for WatchOptions {}
+// SAFETY: as for `Send`.
+unsafe impl Sync for WatchOptions {}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_watch_options_new() -> crate::runtime::object::Ptr<WatchOptions> {
+    crate::runtime::export_infallible(|| {
+        glib::translate::IntoGlibPtr::into_glib_ptr(glib::Object::new::<WatchOptions>())
+    })
+}
+
+/// The options that `options` holds, or their defaults for null.
+///
+/// # Safety
+///
+/// `options` is null or a live `GTypeInstance`.
+pub(crate) unsafe fn decode_watch_options(
+    options: crate::runtime::object::Ptr<WatchOptions>,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::runtime::WatchOptions, mln_style::error::Error> {
+    match unsafe { crate::runtime::object::borrow_optional::<WatchOptions>(options, name) }? {
+        Some(options) => decode_watch_options_object(&options, name),
+        None => Ok(api::runtime::WatchOptions::default()),
+    }
+}
+
+/// The options that `options` holds.
+pub(crate) fn decode_watch_options_object(
+    options: &WatchOptions,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::runtime::WatchOptions, mln_style::error::Error> {
+    let mut decoded = api::runtime::WatchOptions::default();
+    let store = &options.imp().0;
+    if let Some(value) = store.value(0) {
+        decoded.wake = crate::runtime::signal::wake(
+            crate::runtime::options::get::<Option<crate::runtime::signal::Signal>>(&value, name.field("wake"))?
+                .as_ref(),
+        );
+    }
+    if let Some(value) = store.value(1) {
+        decoded.interval = Some(crate::runtime::options::get::<u32>(&value, name.field("interval"))?);
+    }
+    Ok(decoded)
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_watch_options_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(WatchOptions::static_type()))
+}
+
 /// The boxed type `MapLibreRequestHeader`.
 #[derive(Clone, glib::Boxed)]
-#[boxed_type(name = "MapLibreRequestHeader")]
+#[boxed_type(name = "MapLibreRequestHeader", nullable)]
 pub(crate) struct RequestHeader {
     pub(crate) name: glib::GString,
     pub(crate) value: glib::GString,
+}
+
+#[expect(clippy::unnecessary_wraps, reason = "every decoder can fail, as the generated code calls them")]
+/// The surface's value of `value`, named `name`.
+pub(crate) fn decode_request_header(
+    value: &RequestHeader,
+    _name: crate::runtime::Name<'_>,
+) -> Result<api::runtime::RequestHeader, mln_style::error::Error> {
+    let decoded = api::runtime::RequestHeader { name: value.name.to_string(), value: value.value.to_string() };
+    Ok(decoded)
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_request_header_new(
+    name: *const core::ffi::c_char,
+    value: *const core::ffi::c_char,
+    error: crate::runtime::ErrorOut,
+) -> *mut RequestHeader {
+    let call = || {
+        let value = RequestHeader {
+            name: glib::GString::from(unsafe { crate::runtime::value::text(name, crate::runtime::Name::Arg("name")) }?),
+            value: glib::GString::from(unsafe {
+                crate::runtime::value::text(value, crate::runtime::Name::Arg("value"))
+            }?),
+        };
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(value)))
+    };
+    unsafe { crate::runtime::export(error, call) }
 }
 
 #[unsafe(no_mangle)]
@@ -652,12 +921,108 @@ pub(crate) extern "C" fn maplibre_request_header_get_type() -> glib::ffi::GType 
     crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(RequestHeader::static_type()))
 }
 
+/// The boxed type `MapLibreHeaderRules`.
+#[derive(Clone, glib::Boxed)]
+#[boxed_type(name = "MapLibreHeaderRules", nullable)]
+pub(crate) struct HeaderRules {
+    pub(crate) headers: Vec<RequestHeader>,
+}
+
+/// The surface's value of `value`, named `name`.
+pub(crate) fn decode_header_rules(
+    value: &HeaderRules,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::runtime::HeaderRules, mln_style::error::Error> {
+    let decoded = api::runtime::HeaderRules {
+        headers: crate::runtime::value::decode_list(&value.headers, name.field("headers"), decode_request_header)?,
+    };
+    Ok(decoded)
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_header_rules_new(
+    headers: *const *const RequestHeader,
+    n_headers: usize,
+    error: crate::runtime::ErrorOut,
+) -> *mut HeaderRules {
+    let call = || {
+        let value = HeaderRules {
+            headers: unsafe {
+                crate::runtime::value::boxed_list(headers, n_headers, crate::runtime::Name::Arg("headers"))
+            }?,
+        };
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(value)))
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_header_rules_get_headers(
+    this: *const HeaderRules,
+    n_headers: *mut usize,
+) -> *mut *const RequestHeader {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
+        unsafe { crate::runtime::value::lend_pointers(&this.headers, n_headers) }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_header_rules_copy(this: *const HeaderRules) -> *mut HeaderRules {
+    crate::runtime::export_infallible(|| {
+        unsafe { crate::runtime::value::optional_boxed(this) }
+            .map_or(core::ptr::null_mut(), |this| Box::into_raw(Box::new(this.clone())))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_header_rules_free(this: *mut HeaderRules) {
+    crate::runtime::export_infallible(|| {
+        if !this.is_null() {
+            drop(unsafe { Box::from_raw(this) });
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_header_rules_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(HeaderRules::static_type()))
+}
+
 /// The boxed type `MapLibreQueryParameter`.
 #[derive(Clone, glib::Boxed)]
-#[boxed_type(name = "MapLibreQueryParameter")]
+#[boxed_type(name = "MapLibreQueryParameter", nullable)]
 pub(crate) struct QueryParameter {
     pub(crate) name: glib::GString,
     pub(crate) value: glib::GString,
+}
+
+#[expect(clippy::unnecessary_wraps, reason = "every decoder can fail, as the generated code calls them")]
+/// The surface's value of `value`, named `name`.
+pub(crate) fn decode_query_parameter(
+    value: &QueryParameter,
+    _name: crate::runtime::Name<'_>,
+) -> Result<api::runtime::QueryParameter, mln_style::error::Error> {
+    let decoded = api::runtime::QueryParameter { name: value.name.to_string(), value: value.value.to_string() };
+    Ok(decoded)
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_query_parameter_new(
+    name: *const core::ffi::c_char,
+    value: *const core::ffi::c_char,
+    error: crate::runtime::ErrorOut,
+) -> *mut QueryParameter {
+    let call = || {
+        let value = QueryParameter {
+            name: glib::GString::from(unsafe { crate::runtime::value::text(name, crate::runtime::Name::Arg("name")) }?),
+            value: glib::GString::from(unsafe {
+                crate::runtime::value::text(value, crate::runtime::Name::Arg("value"))
+            }?),
+        };
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(value)))
+    };
+    unsafe { crate::runtime::export(error, call) }
 }
 
 #[unsafe(no_mangle)]
@@ -700,6 +1065,158 @@ pub(crate) unsafe extern "C" fn maplibre_query_parameter_free(this: *mut QueryPa
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn maplibre_query_parameter_get_type() -> glib::ffi::GType {
     crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(QueryParameter::static_type()))
+}
+
+/// The boxed type `MapLibreRewriteRule`.
+#[derive(Clone, glib::Boxed)]
+#[boxed_type(name = "MapLibreRewriteRule", nullable)]
+pub(crate) struct RewriteRule {
+    pub(crate) prefix: glib::GString,
+    pub(crate) parameters: Vec<QueryParameter>,
+}
+
+/// The surface's value of `value`, named `name`.
+pub(crate) fn decode_rewrite_rule(
+    value: &RewriteRule,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::runtime::RewriteRule, mln_style::error::Error> {
+    let decoded = api::runtime::RewriteRule {
+        prefix: value.prefix.to_string(),
+        parameters: crate::runtime::value::decode_list(
+            &value.parameters,
+            name.field("parameters"),
+            decode_query_parameter,
+        )?,
+    };
+    Ok(decoded)
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_rewrite_rule_new(
+    prefix: *const core::ffi::c_char,
+    parameters: *const *const QueryParameter,
+    n_parameters: usize,
+    error: crate::runtime::ErrorOut,
+) -> *mut RewriteRule {
+    let call = || {
+        let value = RewriteRule {
+            prefix: glib::GString::from(unsafe {
+                crate::runtime::value::text(prefix, crate::runtime::Name::Arg("prefix"))
+            }?),
+            parameters: unsafe {
+                crate::runtime::value::boxed_list(parameters, n_parameters, crate::runtime::Name::Arg("parameters"))
+            }?,
+        };
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(value)))
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_rewrite_rule_get_prefix(this: *const RewriteRule) -> *const core::ffi::c_char {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null() };
+        this.prefix.as_ptr()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_rewrite_rule_get_parameters(
+    this: *const RewriteRule,
+    n_parameters: *mut usize,
+) -> *mut *const QueryParameter {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
+        unsafe { crate::runtime::value::lend_pointers(&this.parameters, n_parameters) }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_rewrite_rule_copy(this: *const RewriteRule) -> *mut RewriteRule {
+    crate::runtime::export_infallible(|| {
+        unsafe { crate::runtime::value::optional_boxed(this) }
+            .map_or(core::ptr::null_mut(), |this| Box::into_raw(Box::new(this.clone())))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_rewrite_rule_free(this: *mut RewriteRule) {
+    crate::runtime::export_infallible(|| {
+        if !this.is_null() {
+            drop(unsafe { Box::from_raw(this) });
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_rewrite_rule_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(RewriteRule::static_type()))
+}
+
+/// The boxed type `MapLibreRewriteRules`.
+#[derive(Clone, glib::Boxed)]
+#[boxed_type(name = "MapLibreRewriteRules", nullable)]
+pub(crate) struct RewriteRules {
+    pub(crate) rules: Vec<RewriteRule>,
+}
+
+/// The surface's value of `value`, named `name`.
+pub(crate) fn decode_rewrite_rules(
+    value: &RewriteRules,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::runtime::RewriteRules, mln_style::error::Error> {
+    let decoded = api::runtime::RewriteRules {
+        rules: crate::runtime::value::decode_list(&value.rules, name.field("rules"), decode_rewrite_rule)?,
+    };
+    Ok(decoded)
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_rewrite_rules_new(
+    rules: *const *const RewriteRule,
+    n_rules: usize,
+    error: crate::runtime::ErrorOut,
+) -> *mut RewriteRules {
+    let call = || {
+        let value = RewriteRules {
+            rules: unsafe { crate::runtime::value::boxed_list(rules, n_rules, crate::runtime::Name::Arg("rules")) }?,
+        };
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(value)))
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_rewrite_rules_get_rules(
+    this: *const RewriteRules,
+    n_rules: *mut usize,
+) -> *mut *const RewriteRule {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
+        unsafe { crate::runtime::value::lend_pointers(&this.rules, n_rules) }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_rewrite_rules_copy(this: *const RewriteRules) -> *mut RewriteRules {
+    crate::runtime::export_infallible(|| {
+        unsafe { crate::runtime::value::optional_boxed(this) }
+            .map_or(core::ptr::null_mut(), |this| Box::into_raw(Box::new(this.clone())))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_rewrite_rules_free(this: *mut RewriteRules) {
+    crate::runtime::export_infallible(|| {
+        if !this.is_null() {
+            drop(unsafe { Box::from_raw(this) });
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_rewrite_rules_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(RewriteRules::static_type()))
 }
 
 mod request_question_imp {
@@ -757,7 +1274,7 @@ pub(crate) extern "C" fn maplibre_request_question_get_type() -> glib::ffi::GTyp
 
 /// The boxed type `MapLibreRequestInfo`.
 #[derive(Clone, glib::Boxed)]
-#[boxed_type(name = "MapLibreRequestInfo")]
+#[boxed_type(name = "MapLibreRequestInfo", nullable)]
 pub(crate) struct RequestInfo {
     pub(crate) url: glib::GString,
     pub(crate) levels: ZoomLevels,
@@ -808,7 +1325,7 @@ pub(crate) extern "C" fn maplibre_request_info_get_type() -> glib::ffi::GType {
 
 /// The boxed type `MapLibreRequestAsked`.
 #[derive(Clone, glib::Boxed)]
-#[boxed_type(name = "MapLibreRequestAsked")]
+#[boxed_type(name = "MapLibreRequestAsked", nullable)]
 pub(crate) struct RequestAsked {
     pub(crate) info: RequestInfo,
     pub(crate) question: Option<RequestQuestion>,
@@ -837,7 +1354,7 @@ pub(crate) unsafe extern "C" fn maplibre_request_asked_get_question(
     this: *const RequestAsked,
 ) -> crate::runtime::object::Ptr<RequestQuestion> {
     crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
         this.question.as_ref().map_or(core::ptr::null_mut(), ObjectType::as_ptr)
     })
 }
@@ -847,7 +1364,7 @@ pub(crate) unsafe extern "C" fn maplibre_request_asked_get_source(
     this: *const RequestAsked,
 ) -> crate::runtime::object::Ptr<Runtime> {
     crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
         this.source.as_ref().map_or(core::ptr::null_mut(), ObjectType::as_ptr)
     })
 }
@@ -876,7 +1393,7 @@ pub(crate) extern "C" fn maplibre_request_asked_get_type() -> glib::ffi::GType {
 
 /// The boxed type `MapLibreRuntimeEvent`.
 #[derive(Clone, glib::Boxed)]
-#[boxed_type(name = "MapLibreRuntimeEvent")]
+#[boxed_type(name = "MapLibreRuntimeEvent", nullable)]
 pub(crate) struct RuntimeEvent {
     pub(crate) region: i64,
     pub(crate) message: glib::GString,
@@ -1100,9 +1617,10 @@ pub(crate) unsafe extern "C" fn maplibre_runtime_release_async(
     let call = move || {
         let this = this?;
         let object = this.imp().0.get()?;
-        let started = object.release()?;
-        this.imp().0.handle()?.release();
-        Ok(started)
+        let handle = this.imp().0.handle()?;
+        handle.begin_release();
+        let released = object.release()?;
+        Ok(handle.released_by(released))
     };
     unsafe {
         crate::runtime::task::start(
@@ -1304,14 +1822,14 @@ pub(crate) unsafe extern "C" fn maplibre_runtime_read_info_finish(
 ) -> *mut RuntimeInfo {
     let call = || {
         Ok::<_, crate::runtime::Failure>({
-            let result = unsafe {
+            let value = unsafe {
                 crate::runtime::task::finish::<api::runtime::RuntimeInfo>(
                     this.cast(),
                     result,
                     maplibre_runtime_read_info_async as crate::runtime::task::Tag,
                 )
             }?;
-            Box::into_raw(Box::new(encode_runtime_info(result)))
+            Box::into_raw(Box::new(encode_runtime_info(value)))
         })
     };
     unsafe { crate::runtime::export(error, call) }
@@ -1360,6 +1878,29 @@ pub(crate) unsafe extern "C" fn maplibre_runtime_set_label(
 }
 
 #[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_runtime_merge_into(
+    this: crate::runtime::object::Ptr<Runtime>,
+    other: crate::runtime::object::Ptr<Runtime>,
+    error: crate::runtime::ErrorOut,
+) -> glib::ffi::gboolean {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let other =
+                unsafe { crate::runtime::object::borrow::<Runtime>(other, crate::runtime::Name::Arg("other")) }?
+                    .imp()
+                    .0
+                    .handle()?
+                    .take()?;
+            let this = unsafe { crate::runtime::object::borrow::<Runtime>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.handle()?.take()?;
+            object.merge_into(other)?;
+            glib::ffi::GTRUE
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn maplibre_runtime_begin_cache_view(
     this: crate::runtime::object::Ptr<Runtime>,
     error: crate::runtime::ErrorOut,
@@ -1370,6 +1911,28 @@ pub(crate) unsafe extern "C" fn maplibre_runtime_begin_cache_view(
             let object = this.imp().0.get()?;
             let result = object.begin_cache_view()?;
             glib::translate::IntoGlibPtr::into_glib_ptr(wrap_cache_view(result))
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_runtime_take(
+    this: crate::runtime::object::Ptr<Runtime>,
+    registry: crate::runtime::object::Ptr<Registry>,
+    error: crate::runtime::ErrorOut,
+) -> glib::ffi::gboolean {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let registry = unsafe {
+                crate::runtime::object::borrow_optional::<Registry>(registry, crate::runtime::Name::Arg("registry"))
+            }?
+            .map(|object| object.imp().0.handle()?.take())
+            .transpose()?;
+            let this = unsafe { crate::runtime::object::borrow::<Runtime>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            object.take(registry)?;
+            glib::ffi::GTRUE
         })
     };
     unsafe { crate::runtime::export(error, call) }
@@ -1404,6 +1967,73 @@ pub(crate) unsafe extern "C" fn maplibre_runtime_reset() {
 }
 
 #[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_runtime_set_request_filter(
+    this: crate::runtime::object::Ptr<Runtime>,
+    rules: *const RequestRules,
+    error: crate::runtime::ErrorOut,
+) -> glib::ffi::gboolean {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let rules = decode_request_rules(
+                unsafe { crate::runtime::value::boxed(rules, crate::runtime::Name::Arg("rules")) }?,
+                crate::runtime::Name::Arg("rules"),
+            )?;
+            let param_handler = api::runtime::RequestHandler { callback: Box::new(rules) };
+            let this = unsafe { crate::runtime::object::borrow::<Runtime>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            object.set_request_filter(param_handler)?;
+            glib::ffi::GTRUE
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_runtime_create_work(
+    this: crate::runtime::object::Ptr<Runtime>,
+    services: u32,
+    rules: *const RequestRules,
+    error: crate::runtime::ErrorOut,
+) -> crate::runtime::object::Ptr<HostWork> {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let rules = decode_request_rules(
+                unsafe { crate::runtime::value::boxed(rules, crate::runtime::Name::Arg("rules")) }?,
+                crate::runtime::Name::Arg("rules"),
+            )?;
+            let param_handler = api::runtime::RequestHandler { callback: Box::new(rules) };
+            let this = unsafe { crate::runtime::object::borrow::<Runtime>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            let result = object.create_work(services, param_handler)?;
+            glib::translate::IntoGlibPtr::into_glib_ptr(wrap_host_work(result))
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_runtime_set_header_source(
+    this: crate::runtime::object::Ptr<Runtime>,
+    rules: *const HeaderRules,
+    error: crate::runtime::ErrorOut,
+) -> glib::ffi::gboolean {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let rules = decode_header_rules(
+                unsafe { crate::runtime::value::boxed(rules, crate::runtime::Name::Arg("rules")) }?,
+                crate::runtime::Name::Arg("rules"),
+            )?;
+            let param_source = api::runtime::HeaderSourcing { callback: Box::new(rules) };
+            let this = unsafe { crate::runtime::object::borrow::<Runtime>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            object.set_header_source(param_source)?;
+            glib::ffi::GTRUE
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn maplibre_runtime_prefetch(
     this: crate::runtime::object::Ptr<Runtime>,
     options: crate::runtime::object::Ptr<PrefetchOptions>,
@@ -1415,6 +2045,46 @@ pub(crate) unsafe extern "C" fn maplibre_runtime_prefetch(
             let this = unsafe { crate::runtime::object::borrow::<Runtime>(this, crate::runtime::Name::Arg("self")) }?;
             let object = this.imp().0.get()?;
             object.prefetch(options)?;
+            glib::ffi::GTRUE
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_runtime_watch(
+    this: crate::runtime::object::Ptr<Runtime>,
+    options: crate::runtime::object::Ptr<WatchOptions>,
+    error: crate::runtime::ErrorOut,
+) -> glib::ffi::gboolean {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let options = unsafe { decode_watch_options(options, crate::runtime::Name::Arg("options")) }?;
+            let this = unsafe { crate::runtime::object::borrow::<Runtime>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            object.watch(options)?;
+            glib::ffi::GTRUE
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_runtime_set_url_rewriter(
+    this: crate::runtime::object::Ptr<Runtime>,
+    rules: *const RewriteRules,
+    error: crate::runtime::ErrorOut,
+) -> glib::ffi::gboolean {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let rules = decode_rewrite_rules(
+                unsafe { crate::runtime::value::boxed(rules, crate::runtime::Name::Arg("rules")) }?,
+                crate::runtime::Name::Arg("rules"),
+            )?;
+            let param_rewriting = api::runtime::UrlRewriting { callback: Box::new(rules) };
+            let this = unsafe { crate::runtime::object::borrow::<Runtime>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            object.set_url_rewriter(param_rewriting)?;
             glib::ffi::GTRUE
         })
     };
@@ -1648,16 +2318,69 @@ pub(crate) unsafe extern "C" fn maplibre_runtime_find_region_finish(
 ) -> *mut Region {
     let call = || {
         Ok::<_, crate::runtime::Failure>({
-            let result = unsafe {
+            let value = unsafe {
                 crate::runtime::task::finish::<Option<api::runtime::Region>>(
                     this.cast(),
                     result,
                     maplibre_runtime_find_region_async as crate::runtime::task::Tag,
                 )
             }?;
-            match result {
+            match value {
                 Some(value) => Box::into_raw(Box::new(encode_region(value))),
                 None => core::ptr::null_mut(),
+            }
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_runtime_list_regions_async(
+    this: crate::runtime::object::Ptr<Runtime>,
+    cancellable: *mut gio::ffi::GCancellable,
+    callback: gio::ffi::GAsyncReadyCallback,
+    user_data: glib::ffi::gpointer,
+) {
+    let this = unsafe { crate::runtime::object::borrow::<Runtime>(this, crate::runtime::Name::Arg("self")) };
+    let source = this.as_ref().map_or(core::ptr::null_mut(), |this| this.as_ptr().cast());
+    let call = move || {
+        let this = this?;
+        let object = this.imp().0.get()?;
+        object.list_regions()
+    };
+    unsafe {
+        crate::runtime::task::start(
+            source,
+            cancellable,
+            callback,
+            user_data,
+            maplibre_runtime_list_regions_async as crate::runtime::task::Tag,
+            call,
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_runtime_list_regions_finish(
+    this: crate::runtime::object::Ptr<Runtime>,
+    result: *mut gio::ffi::GAsyncResult,
+    n_value: *mut usize,
+    error: crate::runtime::ErrorOut,
+) -> *mut *mut Region {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let value = unsafe {
+                crate::runtime::task::finish::<Vec<api::runtime::Region>>(
+                    this.cast(),
+                    result,
+                    maplibre_runtime_list_regions_async as crate::runtime::task::Tag,
+                )
+            }?;
+            unsafe {
+                crate::runtime::value::pointers_out(
+                    &value.into_iter().map(|item| Box::into_raw(Box::new(encode_region(item)))).collect::<Vec<_>>(),
+                    n_value,
+                )
             }
         })
     };
@@ -1698,14 +2421,52 @@ pub(crate) unsafe extern "C" fn maplibre_runtime_read_settings_finish(
 ) -> *mut glib::ffi::GVariant {
     let call = || {
         Ok::<_, crate::runtime::Failure>({
-            let result = unsafe {
+            let value = unsafe {
                 crate::runtime::task::finish::<mln_ffi_runtime::vocab::Json>(
                     this.cast(),
                     result,
                     maplibre_runtime_read_settings_async as crate::runtime::task::Tag,
                 )
             }?;
-            crate::runtime::value::json_out(&result)?
+            crate::runtime::value::json_out(&value)?
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_runtime_regions(
+    this: crate::runtime::object::Ptr<Runtime>,
+    n_result: *mut usize,
+    error: crate::runtime::ErrorOut,
+) -> *mut *mut Region {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let this = unsafe { crate::runtime::object::borrow::<Runtime>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            let result = object.regions();
+            unsafe {
+                crate::runtime::value::pointers_out(
+                    &result.into_iter().map(|item| Box::into_raw(Box::new(encode_region(item)))).collect::<Vec<_>>(),
+                    n_result,
+                )
+            }
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_runtime_get_last_batch(
+    this: crate::runtime::object::Ptr<Runtime>,
+    error: crate::runtime::ErrorOut,
+) -> *mut RegionBatch {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let this = unsafe { crate::runtime::object::borrow::<Runtime>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            let result = object.get_last_batch();
+            Box::into_raw(Box::new(encode_region_batch(result)))
         })
     };
     unsafe { crate::runtime::export(error, call) }
@@ -1787,6 +2548,52 @@ pub(crate) unsafe extern "C" fn maplibre_runtime_request(
 }
 
 #[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_registry_load_async(
+    path: *const core::ffi::c_char,
+    cancellable: *mut gio::ffi::GCancellable,
+    callback: gio::ffi::GAsyncReadyCallback,
+    user_data: glib::ffi::gpointer,
+) {
+    let source = core::ptr::null_mut();
+    let call = move || {
+        let path = unsafe { crate::runtime::value::text(path, crate::runtime::Name::Arg("path")) }?;
+        let started = api::runtime::Registry::load(&path)?;
+        let object = started.object;
+        Ok(started.ready.map(move |()| object))
+    };
+    unsafe {
+        crate::runtime::task::start(
+            source,
+            cancellable,
+            callback,
+            user_data,
+            maplibre_registry_load_async as crate::runtime::task::Tag,
+            call,
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_registry_load_finish(
+    result: *mut gio::ffi::GAsyncResult,
+    error: crate::runtime::ErrorOut,
+) -> crate::runtime::object::Ptr<Registry> {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let value = unsafe {
+                crate::runtime::task::finish::<api::runtime::Registry>(
+                    core::ptr::null_mut(),
+                    result,
+                    maplibre_registry_load_async as crate::runtime::task::Tag,
+                )
+            }?;
+            glib::translate::IntoGlibPtr::into_glib_ptr(wrap_registry(value))
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn maplibre_host_work_new(
     services: u32,
     error: crate::runtime::ErrorOut,
@@ -1812,9 +2619,10 @@ pub(crate) unsafe extern "C" fn maplibre_host_work_release_async(
     let call = move || {
         let this = this?;
         let object = this.imp().0.get()?;
-        let started = object.release()?;
-        this.imp().0.handle()?.release();
-        Ok(started)
+        let handle = this.imp().0.handle()?;
+        handle.begin_release();
+        let released = object.release()?;
+        Ok(handle.released_by(released))
     };
     unsafe {
         crate::runtime::task::start(
@@ -1844,6 +2652,59 @@ pub(crate) unsafe extern "C" fn maplibre_host_work_release_finish(
                 )
             }?;
             glib::ffi::GTRUE
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_host_work_dispose(
+    this: crate::runtime::object::Ptr<HostWork>,
+    error: crate::runtime::ErrorOut,
+) -> glib::ffi::gboolean {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let this = unsafe { crate::runtime::object::borrow::<HostWork>(this, crate::runtime::Name::Arg("self")) }?;
+            let handle = this.imp().0.handle()?;
+            if let Some(object) = handle.live() {
+                drop(object.dispose()?);
+                handle.release();
+            }
+            glib::ffi::GTRUE
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_host_work_service(
+    this: crate::runtime::object::Ptr<HostWork>,
+    error: crate::runtime::ErrorOut,
+) -> u32 {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let this = unsafe { crate::runtime::object::borrow::<HostWork>(this, crate::runtime::Name::Arg("self")) }?;
+            let handle = this.imp().0.handle()?;
+            handle.check_thread()?;
+            let object = handle.get_after_release()?;
+            object.service()?
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_host_work_get_service_count(
+    this: crate::runtime::object::Ptr<HostWork>,
+    error: crate::runtime::ErrorOut,
+) -> u32 {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let this = unsafe { crate::runtime::object::borrow::<HostWork>(this, crate::runtime::Name::Arg("self")) }?;
+            let handle = this.imp().0.handle()?;
+            handle.check_thread()?;
+            let object = handle.get()?;
+            object.get_service_count()?
         })
     };
     unsafe { crate::runtime::export(error, call) }

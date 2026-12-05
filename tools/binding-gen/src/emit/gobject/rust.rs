@@ -18,10 +18,11 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use mln_ffi_model::naming::{snake, upper};
-use mln_ffi_model::schema::{ErrorKind, Field, Function, Pass, Prim, Role, TypeDef, TypeKind, TypeRef};
+use mln_ffi_model::schema::{ErrorKind, Field, Function, IdWidth, Pass, Prim, Role, TypeDef, TypeKind, TypeRef};
 
+use super::header;
 use super::names::{self, NAMESPACE};
-use super::plan::{GFunction, GParam, Plan, Returns, Shape, StreamClass, supplied};
+use super::plan::{Delivery, GFunction, ParamPlan, Plan, Returns, Shape, StreamClass, scoped, supplied};
 
 /// The first line of each file.
 pub(crate) const BANNER: &str =
@@ -30,8 +31,9 @@ pub(crate) const BANNER: &str =
 /// The path of the runtime's modules.
 const RT: &str = "crate::runtime";
 
-/// `errors.rs`: the error domain and its codes.
-pub(crate) fn errors_rs() -> String {
+/// `errors.rs`: the error domain and its codes, with the decoding of a
+/// code when a value from a host holds an error kind (`decoded`).
+pub(crate) fn errors_rs(decoded: bool) -> String {
     let mut out = String::from(BANNER);
     out.push_str(
         "\n//! The error domain `MAPLIBRE_ERROR`, whose codes are the library's error kinds and the binding's own.\n\n",
@@ -62,6 +64,19 @@ pub(crate) fn errors_rs() -> String {
         let _ = writeln!(out, "        ErrorKind::{0} => ErrorCode::{0},", names::pascal(name));
     }
     out.push_str("    }\n}\n\n");
+    if decoded {
+        out.push_str(
+            "/// The error kind of `code`, a code of `MAPLIBRE_ERROR` that names one, named `name`.\n\
+             pub(crate) fn decode_kind(code: i32, name: crate::runtime::Name<'_>) -> Result<ErrorKind, mln_style::error::Error> {\n    \
+             match code {\n",
+        );
+        for (value, (name, _)) in ErrorKind::ALL.iter().enumerate() {
+            let _ = writeln!(out, "        {value} => Ok(ErrorKind::{}),", names::pascal(name));
+        }
+        out.push_str(
+            "        _ => Err(mln_style::error::Error::invalid_argument(format!(\"{name} names no error kind: {code}\"))),\n    }\n}\n\n",
+        );
+    }
     out.push_str(
         "#[unsafe(no_mangle)]\npub(crate) extern \"C\" fn maplibre_error_quark() -> glib::ffi::GQuark {\n    \
          crate::runtime::export_infallible(|| <ErrorCode as glib::error::ErrorDomain>::domain().into_glib())\n}\n\n",
@@ -102,7 +117,11 @@ pub(crate) fn module(plan: &Plan<'_>, module: &str) -> Result<Option<String>, St
     }
     let mut out = String::from(BANNER);
     let _ = writeln!(out, "\n//! The `{module}` module's types and functions.\n");
-    out.push_str("use glib::prelude::*;\nuse glib::subclass::prelude::*;\nuse mln_ffi_runtime::api;\n\n");
+    out.push_str("use glib::prelude::*;\n");
+    if body.contains(".imp()") {
+        out.push_str("use glib::subclass::prelude::*;\n");
+    }
+    out.push_str("use mln_ffi_runtime::api;\n\n");
     out.push_str(&body);
     Ok(Some(out))
 }
@@ -111,6 +130,7 @@ pub(crate) fn module(plan: &Plan<'_>, module: &str) -> Result<Option<String>, St
 /// the adapter makes.
 fn wrapped<'a>(plan: &Plan<'a>) -> BTreeSet<&'a str> {
     let mut found = BTreeSet::new();
+    let mut constructed = Vec::new();
     let mut walk = |ty: &'a TypeRef| {
         let mut stack = vec![ty];
         while let Some(ty) = stack.pop() {
@@ -129,8 +149,13 @@ fn wrapped<'a>(plan: &Plan<'a>) -> BTreeSet<&'a str> {
     };
     for function in &plan.functions {
         match function.returns {
-            Returns::Value(ty) | Returns::Completion(Some(ty)) => walk(ty),
+            Returns::Value(ty) | Returns::Completion(Some(ty)) | Returns::Started(ty) => walk(ty),
             _ => {}
+        }
+        if function.model.role == Role::Constructor
+            && let Some(owner) = &function.model.owner
+        {
+            constructed.push(owner.as_str());
         }
     }
     for id in &plan.encoded {
@@ -142,6 +167,11 @@ fn wrapped<'a>(plan: &Plan<'a>) -> BTreeSet<&'a str> {
                 }
                 _ => {}
             }
+        }
+    }
+    for owner in constructed {
+        if let Some(ty) = plan.ty(owner) {
+            found.insert(ty.def.id.as_str());
         }
     }
     found
@@ -184,12 +214,68 @@ fn borrow(value: &str) -> String {
     }
 }
 
+/// The closure `|{params}| {body}`, or the function that it calls when it
+/// only passes its parameters on.
+fn closure(params: &str, body: &str) -> String {
+    match body.strip_suffix(&format!("({params})")) {
+        Some(function)
+            if !function.is_empty() && function.chars().all(|c| c.is_alphanumeric() || c == '_' || c == ':') =>
+        {
+            function.to_owned()
+        }
+        _ => format!("|{params}| {body}"),
+    }
+}
+
+/// The `Result` of the expression `value`: `value` less its `?` when that
+/// is its only one and comes last.
+fn result_of(value: &str) -> String {
+    match value.strip_suffix('?') {
+        Some(fallible) if !fallible.contains('?') => fallible.to_owned(),
+        _ => format!("Ok({value})"),
+    }
+}
+
+/// `value`, a hexadecimal literal, with its digits in groups of four.
+fn hex(value: u64) -> String {
+    let digits = format!("{value:x}");
+    if digits.len() <= 4 {
+        return format!("0x{digits}");
+    }
+    let padded = format!("{digits:0>width$}", width = digits.len().div_ceil(4) * 4);
+    let groups: Vec<&str> = padded.as_bytes().chunks(4).filter_map(|chunk| core::str::from_utf8(chunk).ok()).collect();
+    format!("0x{}", groups.join("_"))
+}
+
+/// Whether the Rust code `code` names the identifier `ident`.
+fn uses_ident(code: &str, ident: &str) -> bool {
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
+    code.match_indices(ident)
+        .any(|(at, _)| !code[..at].ends_with(is_ident) && !code[at + ident.len()..].starts_with(is_ident))
+}
+
+/// The place `value` as a whole expression: `*reference` for
+/// `(*reference)`.
+fn unparenthesized(value: &str) -> String {
+    match value.strip_prefix("(*").and_then(|inner| inner.strip_suffix(')')) {
+        Some(reference) => format!("*{reference}"),
+        None => value.to_owned(),
+    }
+}
+
+/// The Rust variable of the C parameter `name`: its C name, with a
+/// trailing `_` when Rust takes it.
+fn var(name: &str) -> String {
+    let name = names::param(name);
+    if names::rust_ident(&name) == name { name } else { format!("{name}_") }
+}
+
 /// `Name::Arg(name)`.
 fn arg(name: &str) -> String {
     format!("{RT}::Name::Arg(\"{name}\")")
 }
 
-impl Emitter<'_, '_> {
+impl<'a> Emitter<'_, 'a> {
     /// The path of item `item` of `id`'s module, from this module.
     fn path(&self, id: &str, item: &str) -> String {
         let module = self.plan.index.ty(id).map(|def| def.module.as_str()).unwrap_or_default();
@@ -205,14 +291,18 @@ impl Emitter<'_, '_> {
         self.plan.index.ty(id).map_or_else(|_| id.to_owned(), |def| format!("api::{}", def.rust))
     }
 
-    /// Whether `ty` is an optional number, enum or flags value, which
-    /// crosses beside whether it holds one.
+    /// `ty`, or the inner type of the newtype `ty`.
+    fn unwrapped<'t>(&self, ty: &'t TypeRef) -> &'t TypeRef
+    where
+        'a: 't,
+    {
+        self.plan.newtype(ty).map_or(ty, |(_, inner)| inner)
+    }
+
+    /// Whether `ty` is an optional number, enum, flags or error kind value,
+    /// which crosses beside whether it holds one.
     fn optional_plain(&self, ty: &TypeRef) -> bool {
-        matches!(ty, TypeRef::Optional(inner) if match &**inner {
-            TypeRef::Prim(_) => true,
-            TypeRef::Ref(id) => matches!(self.shape(id), Ok(Shape::Enum | Shape::Flags)),
-            _ => false,
-        })
+        header::optional_plain(self.plan, ty)
     }
 
     fn shape(&self, id: &str) -> Result<Shape, String> {
@@ -235,6 +325,11 @@ impl Emitter<'_, '_> {
             TypeRef::Optional(inner) => format!("Option<{}>", self.rust_type(inner, pass)),
             TypeRef::Ref(id) if lent => format!("&{}", self.api(id)),
             TypeRef::Ref(id) => self.api(id),
+            TypeRef::NativePointer => "mln_ffi_runtime::vocab::NativePointer".to_owned(),
+            TypeRef::NativeId(width) => format!("mln_ffi_runtime::vocab::NativeId<{}>", id_prim(*width)),
+            TypeRef::ErrorKind => "mln_style::error::ErrorKind".to_owned(),
+            TypeRef::Wake => "mln_ffi_runtime::vocab::Wake".to_owned(),
+            TypeRef::Started(object) => format!("mln_ffi_runtime::vocab::Started<{}>", self.rust_type(object, pass)),
             _ => "()".to_owned(),
         }
     }
@@ -289,6 +384,15 @@ impl Emitter<'_, '_> {
                 out,
                 "/// The `GObject` of `object`: the one that holds it, or a new one.\npub(crate) fn wrap_{id}(object: {api}) -> {name} {{\n    \
                  {objects}.wrap(object, |object| {{\n        let wrapper: {name} = glib::Object::new();\n        wrapper.imp().0.fill(object, \"{what}\");\n        wrapper\n    }})\n}}\n"
+            );
+        }
+        if scoped(def) {
+            let _ = writeln!(
+                out,
+                "#[unsafe(no_mangle)]\npub(crate) unsafe extern \"C\" fn {}_close(this: {RT}::object::Ptr<{name}>) {{\n    {RT}::export_infallible(|| {{\n        \
+                 if let Ok(this) = unsafe {{ {RT}::object::borrow::<{name}>(this, {}) }}\n            && let Ok(handle) = this.imp().0.handle()\n        {{\n            handle.release();\n        }}\n    }});\n}}\n",
+                names::symbol(id),
+                arg("self")
             );
         }
         Self::get_type(out, id, &name);
@@ -351,10 +455,11 @@ impl Emitter<'_, '_> {
             }
             let _ = writeln!(
                 out,
-                "    #[flags_value(name = \"{}\", nick = \"{}\")]\n    {} = {value:#x},",
+                "    #[flags_value(name = \"{}\", nick = \"{}\")]\n    {} = {},",
                 names::constant(&def.id, &constant.name),
                 names::kebab(&snake(&constant.name)),
                 upper(&constant.name),
+                hex(value),
             );
         }
         out.push_str("}\n\n");
@@ -364,29 +469,36 @@ impl Emitter<'_, '_> {
 
     // ---- Mirrors ----
 
-    /// The Rust type of a mirror's field of `ty`; `c` for a plain record's.
+    /// The Rust type of a mirror's field of `ty`; `c` for a plain record's,
+    /// or a list's item, which lie in C's layout.
     fn field_type(&self, ty: &TypeRef, c: bool) -> Result<String, String> {
+        let ty = self.unwrapped(ty);
         Ok(match ty {
             TypeRef::Prim(p) if c => c_prim(*p).to_owned(),
             TypeRef::Prim(p) => prim(*p).to_owned(),
             TypeRef::String => "glib::GString".to_owned(),
             TypeRef::Json => "glib::Variant".to_owned(),
             TypeRef::Bytes => "glib::Bytes".to_owned(),
-            TypeRef::List(item) => match &**item {
+            TypeRef::NativePointer => "glib::ffi::gpointer".to_owned(),
+            TypeRef::NativeId(width) => id_prim(*width).to_owned(),
+            TypeRef::ErrorKind => "i32".to_owned(),
+            TypeRef::List(item) => match self.unwrapped(item) {
                 TypeRef::String => "glib::StrV".to_owned(),
-                TypeRef::Prim(p) => format!("Vec<{}>", prim(*p)),
-                _ => return Err("a list of other values".to_owned()),
+                TypeRef::Ref(id) if self.shape(id)? == Shape::Class => format!("Vec<{}>", self.ty_name(id)),
+                item => format!("Vec<{}>", self.field_type(item, true)?),
             },
-            TypeRef::Optional(inner) => match &**inner {
-                TypeRef::Ref(id) if self.shape(id)? == Shape::Class => self.field_type(inner, c)?,
+            TypeRef::Optional(inner) => match self.unwrapped(inner) {
+                TypeRef::NativePointer | TypeRef::NativeId(_) => self.field_type(inner, c)?,
+                TypeRef::Ref(id) if matches!(self.shape(id)?, Shape::Class | Shape::Options) => {
+                    self.field_type(inner, c)?
+                }
                 _ => format!("Option<{}>", self.field_type(inner, c)?),
             },
             TypeRef::Ref(id) => match self.shape(id)? {
-                Shape::Class => format!("Option<{}>", self.ty_name(id)),
+                Shape::Class | Shape::Options => format!("Option<{}>", self.ty_name(id)),
                 Shape::Enum => "i32".to_owned(),
                 Shape::Flags => "u32".to_owned(),
                 Shape::Plain | Shape::Record | Shape::Union => self.ty_name(id),
-                Shape::Options => return Err("options in a value".to_owned()),
             },
             _ => return Err("a value of another kind".to_owned()),
         })
@@ -394,22 +506,48 @@ impl Emitter<'_, '_> {
 
     /// The mirror's field of `ty` for the surface's `value`.
     fn encode_field(&self, ty: &TypeRef, value: &str, c: bool) -> Result<String, String> {
+        if let Some((_, inner)) = self.plan.newtype(ty) {
+            return self.encode_field(inner, &format!("{value}.0"), c);
+        }
         Ok(match ty {
             TypeRef::Prim(Prim::Bool) if c => format!("glib::ffi::gboolean::from({value})"),
             TypeRef::Prim(_) => value.to_owned(),
             TypeRef::String => format!("glib::GString::from({value})"),
             TypeRef::Json => format!("{RT}::value::json_field(&{value})"),
             TypeRef::Bytes => format!("glib::Bytes::from_owned({value})"),
-            TypeRef::List(item) => match &**item {
+            TypeRef::NativePointer => format!("{value}.as_ptr()"),
+            TypeRef::NativeId(_) => format!("{value}.get()"),
+            TypeRef::ErrorKind => format!("{RT}::value::error_kind_out({value})"),
+            TypeRef::List(item) => match self.unwrapped(item) {
                 TypeRef::String => format!("glib::StrV::from({value})"),
-                _ => value.to_owned(),
+                TypeRef::Ref(id) if self.shape(id)? == Shape::Class => {
+                    format!("{value}.into_iter().map({}).collect()", self.path(id, &format!("wrap_{id}")))
+                }
+                _ => {
+                    let encoded = self.encode_field(item, "item", true)?;
+                    match encoded.strip_suffix("(item)").filter(|function| !function.contains(['(', '&', ' '])) {
+                        _ if encoded == "item" => value.to_owned(),
+                        Some(function) => format!("{value}.into_iter().map({function}).collect()"),
+                        None => format!("{value}.into_iter().map({}).collect()", closure("item", &encoded)),
+                    }
+                }
             },
-            TypeRef::Optional(inner) => match &**inner {
+            TypeRef::Optional(inner) => match self.unwrapped(inner) {
+                TypeRef::NativePointer if self.plan.newtype(inner).is_none() => {
+                    format!("{value}.map_or(core::ptr::null_mut(), mln_ffi_runtime::vocab::NativePointer::as_ptr)")
+                }
+                TypeRef::NativePointer => {
+                    format!("{value}.map_or(core::ptr::null_mut(), |value| {})", self.encode_field(inner, "value", c)?)
+                }
+                TypeRef::NativeId(_) if self.plan.newtype(inner).is_none() => {
+                    format!("{value}.map_or(0, mln_ffi_runtime::vocab::NativeId::get)")
+                }
+                TypeRef::NativeId(_) => format!("{value}.map_or(0, |value| {})", self.encode_field(inner, "value", c)?),
                 TypeRef::Ref(id) if self.shape(id)? == Shape::Class => {
                     format!("{value}.map({})", self.path(id, &format!("wrap_{id}")))
                 }
-                TypeRef::Prim(_) if !c => value.to_owned(),
-                inner => {
+                TypeRef::Prim(_) if !c && self.plan.newtype(inner).is_none() => value.to_owned(),
+                _ => {
                     let encoded = self.encode_field(inner, "value", c)?;
                     match encoded.strip_suffix("(value)").filter(|function| !function.contains(['(', '&', ' '])) {
                         Some(function) => format!("{value}.map({function})"),
@@ -424,7 +562,7 @@ impl Emitter<'_, '_> {
                 Shape::Plain | Shape::Record | Shape::Union => {
                     format!("{}({value})", self.path(id, &format!("encode_{id}")))
                 }
-                Shape::Options => return Err("options in a value".to_owned()),
+                Shape::Options => return Err("options in a value from the library".to_owned()),
             },
             _ => return Err("a value of another kind".to_owned()),
         })
@@ -433,39 +571,79 @@ impl Emitter<'_, '_> {
     /// The surface's value of the mirror's field `value`, a place of the
     /// field's type, named `name`.
     fn decode_field(&self, ty: &TypeRef, value: &str, name: &str, c: bool) -> Result<String, String> {
+        if let Some((def, inner)) = self.plan.newtype(ty) {
+            return Ok(format!("{}({})", self.api(&def.id), self.decode_field(inner, value, name, c)?));
+        }
         Ok(match ty {
             TypeRef::Prim(Prim::Bool) if c => format!("({value} != glib::ffi::GFALSE)"),
-            TypeRef::Prim(_) => value.to_owned(),
+            TypeRef::Prim(_) => unparenthesized(value),
             TypeRef::String => format!("{value}.to_string()"),
             TypeRef::Json => format!("{RT}::value::variant_json({}, {name})?", borrow(value)),
             TypeRef::Bytes => format!("{value}.to_vec()"),
-            TypeRef::List(item) => match &**item {
+            TypeRef::NativePointer => format!("{RT}::value::native_pointer({value}, {name})?"),
+            TypeRef::NativeId(_) => format!("{RT}::value::native_id({value}, {name})?"),
+            TypeRef::ErrorKind => format!("crate::generated::errors::decode_kind({value}, {name})?"),
+            TypeRef::List(item) => match self.unwrapped(item) {
                 TypeRef::String => format!("{value}.iter().map(ToString::to_string).collect()"),
-                _ => format!("{value}.clone()"),
-            },
-            TypeRef::Optional(inner) => match &**inner {
+                TypeRef::Prim(p) if *p != Prim::Bool && self.plan.newtype(item).is_none() => format!("{value}.clone()"),
                 TypeRef::Ref(id) if self.shape(id)? == Shape::Class => {
-                    format!("{value}.as_ref().map(|object| object.imp().0.get()).transpose()?")
+                    format!("{RT}::value::decode_list(&{value}, {name}, |item, _| item.imp().0.get())?")
                 }
-                TypeRef::Prim(_) if !c => value.to_owned(),
-                inner => format!(
-                    "{value}.as_ref().map(|value| -> Result<_, mln_style::error::Error> {{ Ok({}) }}).transpose()?",
-                    self.decode_field(inner, "*value", name, c)?
-                ),
+                _ => {
+                    let decoded = self.decode_field(item, "(*item)", "name", true)?;
+                    format!(
+                        "{RT}::value::decode_list(&{value}, {name}, {})?",
+                        closure("item, name", &result_of(&decoded))
+                    )
+                }
             },
+            TypeRef::Optional(inner) => {
+                let wrap = |decoded: String| match self.plan.newtype(inner) {
+                    Some((def, _)) => format!("{decoded}.map({})", self.api(&def.id)),
+                    None => decoded,
+                };
+                match self.unwrapped(inner) {
+                    TypeRef::NativePointer => wrap(format!("mln_ffi_runtime::vocab::NativePointer::new({value})")),
+                    TypeRef::NativeId(_) => wrap(format!("mln_ffi_runtime::vocab::NativeId::new({value})")),
+                    TypeRef::Ref(id) if self.shape(id)? == Shape::Class => {
+                        format!("{value}.as_ref().map(|object| object.imp().0.get()).transpose()?")
+                    }
+                    TypeRef::Ref(id) if self.shape(id)? == Shape::Options => format!(
+                        "{value}.as_ref().map(|object| {}(object, {name})).transpose()?",
+                        self.path(id, &format!("decode_{id}_object"))
+                    ),
+                    TypeRef::Prim(_) if !c && self.plan.newtype(inner).is_none() => value.to_owned(),
+                    _ => {
+                        let decoded = result_of(&self.decode_field(inner, "(*value)", name, c)?);
+                        if decoded.starts_with("Ok(") {
+                            format!(
+                                "{value}.as_ref().map(|value| -> Result<_, mln_style::error::Error> {{ {decoded} }}).transpose()?"
+                            )
+                        } else {
+                            format!("{value}.as_ref().map(|value| {decoded}).transpose()?")
+                        }
+                    }
+                }
+            }
             TypeRef::Ref(id) => match self.shape(id)? {
                 Shape::Class => format!("{RT}::object::field({value}.as_ref(), {name})?.imp().0.get()?"),
-                Shape::Enum => format!("{RT}::value::enumeration::<{}>({value}, {name})?", self.api(id)),
+                Shape::Options => format!(
+                    "{}({RT}::object::field({value}.as_ref(), {name})?, {name})?",
+                    self.path(id, &format!("decode_{id}_object"))
+                ),
+                Shape::Enum => {
+                    format!("{RT}::value::enumeration::<{}>({}, {name})?", self.api(id), unparenthesized(value))
+                }
                 Shape::Flags => {
                     let api = self.api(id);
                     format!(
-                        "{RT}::value::flags({value}, {api}::from_bits_truncate(u32::MAX).bits(), {name}).map({api}::from_bits_truncate)?"
+                        "{RT}::value::flags({}, {api}::from_bits_truncate(u32::MAX).bits(), {name}).map({api}::from_bits_truncate)?",
+                        unparenthesized(value)
                     )
                 }
                 Shape::Plain | Shape::Record | Shape::Union => {
                     format!("{}({}, {name})?", self.path(id, &format!("decode_{id}")), borrow(value))
                 }
-                Shape::Options => return Err("options in a value".to_owned()),
             },
             _ => return Err("a value of another kind".to_owned()),
         })
@@ -476,7 +654,7 @@ impl Emitter<'_, '_> {
         let name = names::pascal(&def.id);
         let _ = writeln!(
             out,
-            "/// The boxed struct `{}`.\n#[derive(Clone, Copy, glib::Boxed)]\n#[boxed_type(name = \"{}\")]\n#[repr(C)]\npub(crate) struct {name} {{",
+            "/// The boxed struct `{}`.\n#[derive(Clone, Copy, glib::Boxed)]\n#[boxed_type(name = \"{}\", nullable)]\n#[repr(C)]\npub(crate) struct {name} {{",
             names::type_name(&def.id),
             names::type_name(&def.id)
         );
@@ -500,7 +678,7 @@ impl Emitter<'_, '_> {
         let name = names::pascal(&def.id);
         let _ = writeln!(
             out,
-            "/// The boxed type `{}`.\n#[derive(Clone, glib::Boxed)]\n#[boxed_type(name = \"{}\")]\npub(crate) struct {name} {{",
+            "/// The boxed type `{}`.\n#[derive(Clone, glib::Boxed)]\n#[boxed_type(name = \"{}\", nullable)]\npub(crate) struct {name} {{",
             names::type_name(&def.id),
             names::type_name(&def.id)
         );
@@ -587,24 +765,46 @@ impl Emitter<'_, '_> {
         Ok(())
     }
 
+    /// The C type of a list's item of `ty` that lies in a C array by value,
+    /// or the type that a pointer of the array points to.
+    fn item_c(&self, item: &TypeRef) -> Result<String, String> {
+        Ok(match self.unwrapped(item) {
+            TypeRef::Ref(id) if self.shape(id)? == Shape::Class => format!("{RT}::object::Ptr<{}>", self.ty_name(id)),
+            TypeRef::Ref(id) if matches!(self.shape(id)?, Shape::Record | Shape::Union) => {
+                format!("*const {}", self.ty_name(id))
+            }
+            item => self.field_type(item, true)?,
+        })
+    }
+
     /// The C parameters of a value of `ty` named `name`, as the header's.
     fn c_params(&self, ty: &TypeRef, name: &str) -> Result<Vec<(String, String)>, String> {
-        let name = names::param(name);
-        let (inner, _) = match ty {
-            TypeRef::Optional(inner) => (&**inner, true),
-            ty => (ty, false),
+        let ty = self.unwrapped(ty);
+        let name = var(name);
+        if self.optional_plain(ty) {
+            let TypeRef::Optional(inner) = ty else { return Err("not optional".to_owned()) };
+            let mut params = vec![(format!("has_{name}"), "glib::ffi::gboolean".to_owned())];
+            params.extend(self.c_params(inner, &name)?);
+            return Ok(params);
+        }
+        let inner = match ty {
+            TypeRef::Optional(inner) => self.unwrapped(inner),
+            ty => ty,
         };
         Ok(match inner {
             TypeRef::Prim(p) => vec![(name, c_prim(*p).to_owned())],
             TypeRef::String => vec![(name, "*const core::ffi::c_char".to_owned())],
             TypeRef::Json => vec![(name, "*mut glib::ffi::GVariant".to_owned())],
             TypeRef::Bytes => vec![(name, "*mut glib::ffi::GBytes".to_owned())],
-            TypeRef::List(item) => match &**item {
+            TypeRef::NativePointer => vec![(name, "glib::ffi::gpointer".to_owned())],
+            TypeRef::NativeId(width) => vec![(name, id_prim(*width).to_owned())],
+            TypeRef::ErrorKind => vec![(name, "i32".to_owned())],
+            TypeRef::List(item) => match self.unwrapped(item) {
                 TypeRef::String => vec![(name, "*const *const core::ffi::c_char".to_owned())],
-                TypeRef::Prim(p) => {
-                    vec![(name.clone(), format!("*const {}", prim(*p))), (format!("n_{name}"), "usize".to_owned())]
-                }
-                _ => return Err("a list of other values".to_owned()),
+                _ => vec![
+                    (name.clone(), format!("*const {}", self.item_c(item)?)),
+                    (format!("n_{name}"), "usize".to_owned()),
+                ],
             },
             TypeRef::Ref(id) => match self.shape(id)? {
                 Shape::Class | Shape::Options => vec![(name, format!("{RT}::object::Ptr<{}>", self.ty_name(id)))],
@@ -616,34 +816,48 @@ impl Emitter<'_, '_> {
         })
     }
 
-    /// The mirror's field of `ty` from the C parameter `var`.
+    /// The mirror's field of `ty` from the C parameters of `var`.
     fn field_from_c(&self, ty: &TypeRef, var: &str, name: &str) -> Result<String, String> {
+        let ty = self.unwrapped(ty);
+        if self.optional_plain(ty) {
+            let TypeRef::Optional(inner) = ty else { return Err("not optional".to_owned()) };
+            let value = self.field_from_c(inner, var, name)?;
+            return Ok(format!("(has_{var} != glib::ffi::GFALSE).then_some({value})"));
+        }
         Ok(match ty {
             TypeRef::Prim(Prim::Bool) => format!("({var} != glib::ffi::GFALSE)"),
-            TypeRef::Prim(_) => var.to_owned(),
+            TypeRef::Prim(_) | TypeRef::NativePointer | TypeRef::NativeId(_) | TypeRef::ErrorKind => var.to_owned(),
             TypeRef::String => format!("glib::GString::from(unsafe {{ {RT}::value::text({var}, {name}) }}?)"),
             TypeRef::Json => format!("unsafe {{ {RT}::value::variant({var}, {name}) }}?"),
             TypeRef::Bytes => format!("unsafe {{ {RT}::value::gbytes({var}, {name}) }}?"),
-            TypeRef::List(item) => match &**item {
+            TypeRef::List(item) => match self.unwrapped(item) {
                 TypeRef::String => format!("glib::StrV::from(unsafe {{ {RT}::value::text_list({var}, {name}) }}?)"),
+                TypeRef::Ref(id) if self.shape(id)? == Shape::Class => {
+                    format!("unsafe {{ {RT}::object::borrow_list::<{}>({var}, n_{var}, {name}) }}?", self.ty_name(id))
+                }
+                TypeRef::Ref(id) if matches!(self.shape(id)?, Shape::Record | Shape::Union) => {
+                    format!("unsafe {{ {RT}::value::boxed_list({var}, n_{var}, {name}) }}?")
+                }
                 _ => format!("unsafe {{ {RT}::value::list({var}, n_{var}, {name}) }}?"),
             },
-            TypeRef::Optional(inner) => match &**inner {
+            TypeRef::Optional(inner) => match self.unwrapped(inner) {
                 TypeRef::String => {
                     format!("unsafe {{ {RT}::value::optional_text({var}, {name}) }}?.map(glib::GString::from)")
                 }
                 TypeRef::Json => format!("unsafe {{ {RT}::value::optional_variant({var}) }}"),
+                TypeRef::NativePointer | TypeRef::NativeId(_) => var.to_owned(),
                 TypeRef::Ref(id) => match self.shape(id)? {
-                    Shape::Class => format!(
+                    Shape::Class | Shape::Options => format!(
                         "unsafe {{ {RT}::object::borrow_optional::<{}>({var}, {name}) }}?.map(|object| (*object).clone())",
                         self.ty_name(id)
                     ),
+                    Shape::Plain => format!("unsafe {{ {RT}::value::optional_boxed({var}) }}.copied()"),
                     _ => format!("unsafe {{ {RT}::value::optional_boxed({var}) }}.cloned()"),
                 },
                 _ => return Err("an optional value of this kind".to_owned()),
             },
             TypeRef::Ref(id) => match self.shape(id)? {
-                Shape::Class => {
+                Shape::Class | Shape::Options => {
                     format!(
                         "Some((*unsafe {{ {RT}::object::borrow::<{}>({var}, {name}) }}?).clone())",
                         self.ty_name(id)
@@ -664,17 +878,10 @@ impl Emitter<'_, '_> {
         let mut values = Vec::new();
         for field in fields {
             let ident = names::rust_ident(&field.name);
-            let var = names::param(&field.name);
-            if self.optional_plain(&field.ty) {
-                let TypeRef::Optional(inner) = &field.ty else { continue };
-                params.push((format!("has_{}", field.name), "glib::ffi::gboolean".to_owned()));
-                params.extend(self.c_params(inner, &field.name)?);
-                let value = self.field_from_c(inner, &var, &arg(&field.name))?;
-                values.push(format!("{ident}: (has_{} != glib::ffi::GFALSE).then_some({value})", field.name));
-                continue;
-            }
+            let var = var(&field.name);
             params.extend(self.c_params(&field.ty, &field.name)?);
-            values.push(format!("{ident}: {}", self.field_from_c(&field.ty, &var, &arg(&field.name))?));
+            let value = self.field_from_c(&field.ty, &var, &arg(&field.name))?;
+            values.push(if value == ident { value } else { format!("{ident}: {value}") });
         }
         params.push(("error".to_owned(), format!("{RT}::ErrorOut")));
         let list: Vec<String> = params.iter().map(|(name, ty)| format!("{name}: {ty}")).collect();
@@ -692,25 +899,36 @@ impl Emitter<'_, '_> {
     /// What a getter returns for the mirror's field `value` of `ty`, which
     /// the getter lends, with the length of a list in `n_<name>`.
     fn lend(&self, ty: &TypeRef, value: &str, name: &str) -> Result<(String, String), String> {
+        let ty = self.unwrapped(ty);
         Ok(match ty {
             TypeRef::Prim(p) if *p == Prim::Bool => {
                 ("glib::ffi::gboolean".to_owned(), format!("glib::ffi::gboolean::from({value})"))
             }
             TypeRef::Prim(p) => (prim(*p).to_owned(), value.to_owned()),
+            TypeRef::NativePointer => ("glib::ffi::gpointer".to_owned(), value.to_owned()),
+            TypeRef::NativeId(width) => (id_prim(*width).to_owned(), value.to_owned()),
+            TypeRef::ErrorKind => ("i32".to_owned(), value.to_owned()),
             TypeRef::String => ("*const core::ffi::c_char".to_owned(), format!("{value}.as_ptr()")),
             TypeRef::Json => ("*mut glib::ffi::GVariant".to_owned(), format!("{value}.as_ptr()")),
             TypeRef::Bytes => {
                 ("*mut glib::ffi::GBytes".to_owned(), format!("glib::translate::ToGlibPtr::to_glib_none(&{value}).0"))
             }
-            TypeRef::List(item) => match &**item {
+            TypeRef::List(item) => match self.unwrapped(item) {
                 TypeRef::String => ("*const *mut core::ffi::c_char".to_owned(), format!("{value}.as_ptr()")),
-                TypeRef::Prim(p) => (
-                    format!("*const {}", prim(*p)),
+                TypeRef::Ref(id) if self.shape(id)? == Shape::Class => (
+                    format!("*mut {RT}::object::Ptr<{}>", self.ty_name(id)),
+                    format!("unsafe {{ {RT}::object::lend_list({}, n_{name}) }}", borrow(value)),
+                ),
+                TypeRef::Ref(id) if matches!(self.shape(id)?, Shape::Record | Shape::Union) => (
+                    format!("*mut *const {}", self.ty_name(id)),
+                    format!("unsafe {{ {RT}::value::lend_pointers({}, n_{name}) }}", borrow(value)),
+                ),
+                item => (
+                    format!("*const {}", self.field_type(item, true)?),
                     format!("unsafe {{ {RT}::value::lend_list({}, n_{name}) }}", borrow(value)),
                 ),
-                _ => return Err("a list of other values".to_owned()),
             },
-            TypeRef::Optional(inner) => match &**inner {
+            TypeRef::Optional(inner) => match self.unwrapped(inner) {
                 TypeRef::String => (
                     "*const core::ffi::c_char".to_owned(),
                     format!("{value}.as_ref().map_or(core::ptr::null(), glib::GString::as_ptr)"),
@@ -719,8 +937,9 @@ impl Emitter<'_, '_> {
                     "*mut glib::ffi::GVariant".to_owned(),
                     format!("{value}.as_ref().map_or(core::ptr::null_mut(), glib::Variant::as_ptr)"),
                 ),
+                TypeRef::NativePointer | TypeRef::NativeId(_) => self.lend(inner, value, name)?,
                 TypeRef::Ref(id) => match self.shape(id)? {
-                    Shape::Class => self.lend(inner, value, name)?,
+                    Shape::Class | Shape::Options => self.lend(inner, value, name)?,
                     _ => (
                         format!("*const {}", self.ty_name(id)),
                         format!("{value}.as_ref().map_or(core::ptr::null(), core::ptr::from_ref)"),
@@ -729,7 +948,7 @@ impl Emitter<'_, '_> {
                 _ => return Err("an optional value of this kind".to_owned()),
             },
             TypeRef::Ref(id) => match self.shape(id)? {
-                Shape::Class => (
+                Shape::Class | Shape::Options => (
                     format!("{RT}::object::Ptr<{}>", self.ty_name(id)),
                     format!("{value}.as_ref().map_or(core::ptr::null_mut(), ObjectType::as_ptr)"),
                 ),
@@ -741,11 +960,21 @@ impl Emitter<'_, '_> {
         })
     }
 
+    /// The extra parameter of a getter of `ty`: a list's length.
+    fn length_param(&self, ty: &TypeRef, var: &str) -> String {
+        match self.unwrapped(ty) {
+            TypeRef::List(item) if !matches!(self.unwrapped(item), TypeRef::String) => {
+                format!(", n_{var}: *mut usize")
+            }
+            _ => String::new(),
+        }
+    }
+
     fn getter(&self, out: &mut String, def: &TypeDef, field: &Field) -> Result<(), String> {
         let name = names::pascal(&def.id);
         let symbol = format!("{}_get_{}", names::symbol(&def.id), field.name);
         let ident = names::rust_ident(&field.name);
-        let var = names::param(&field.name);
+        let var = var(&field.name);
         if self.optional_plain(&field.ty) {
             let TypeRef::Optional(inner) = &field.ty else { return Ok(()) };
             let (ty, value) = self.lend(inner, "value", &var)?;
@@ -758,18 +987,12 @@ impl Emitter<'_, '_> {
             return Ok(());
         }
         let (ty, value) = self.lend(&field.ty, &format!("this.{ident}"), &var)?;
-        let mut params = format!("this: *const {name}");
-        if let TypeRef::List(item) = &field.ty
-            && matches!(&**item, TypeRef::Prim(_))
-        {
-            let _ = write!(params, ", n_{var}: *mut usize");
-        }
-        let fallback = if ty.starts_with('*') { "core::ptr::null_mut()" } else { "Default::default()" };
-        let fallback = if ty.starts_with("*const") { "core::ptr::null()" } else { fallback };
+        let params = format!("this: *const {name}{}", self.length_param(&field.ty, &var));
         let _ = writeln!(
             out,
             "#[unsafe(no_mangle)]\npub(crate) unsafe extern \"C\" fn {symbol}({params}) -> {ty} {{\n    {RT}::export_infallible(|| {{\n        \
-             let Some(this) = (unsafe {{ {RT}::value::optional_boxed(this) }}) else {{ return {fallback} }};\n        {value}\n    }})\n}}\n"
+             let Some(this) = (unsafe {{ {RT}::value::optional_boxed(this) }}) else {{ return {} }};\n        {value}\n    }})\n}}\n",
+            fallback(&ty)
         );
         Ok(())
     }
@@ -788,6 +1011,21 @@ impl Emitter<'_, '_> {
         );
     }
 
+    /// The payload of `variant` of the union `def`, unless it has none or
+    /// none of a form: such a variant keeps its kind alone.
+    fn variant_payload<'v>(&self, def: &TypeDef, variant: &'v mln_ffi_model::schema::Variant) -> Option<&'v TypeRef> {
+        variant.payload.as_ref().filter(|_| self.plan.has_variant(def, &variant.name))
+    }
+
+    /// Whether the mirror of the union `def` has a variant for `variant`:
+    /// one whose payload has a form, a unit variant, or, where the library
+    /// returns the union, one that stands for its kind alone.
+    fn mirrors_variant(&self, def: &TypeDef, variant: &mln_ffi_model::schema::Variant) -> bool {
+        variant.payload.is_none()
+            || self.variant_payload(def, variant).is_some()
+            || self.plan.encoded.contains(def.id.as_str())
+    }
+
     fn union(&self, out: &mut String, def: &TypeDef) -> Result<(), String> {
         let TypeKind::Union { variants, .. } = &def.kind else { return Ok(()) };
         let id = &def.id;
@@ -799,19 +1037,20 @@ impl Emitter<'_, '_> {
         Self::get_type(out, &kind, &names::pascal(&kind));
         let _ = writeln!(
             out,
-            "/// The boxed type `{}`.\n#[derive(Clone, glib::Boxed)]\n#[boxed_type(name = \"{}\")]\npub(crate) enum {name} {{",
+            "/// The boxed type `{}`.\n#[derive(Clone, glib::Boxed)]\n#[boxed_type(name = \"{}\", nullable)]\npub(crate) enum {name} {{",
             names::type_name(id),
             names::type_name(id)
         );
         for variant in variants {
             let variant_name = names::pascal(&variant.name);
-            match &variant.payload {
+            match self.variant_payload(def, variant) {
                 Some(payload) => {
                     let _ = writeln!(out, "    {variant_name}({}),", self.field_type(payload, false)?);
                 }
-                None => {
+                None if self.mirrors_variant(def, variant) => {
                     let _ = writeln!(out, "    {variant_name},");
                 }
+                None => {}
             }
         }
         out.push_str("}\n\n");
@@ -822,15 +1061,18 @@ impl Emitter<'_, '_> {
             );
             for variant in variants {
                 let variant_name = names::pascal(&variant.name);
-                match &variant.payload {
-                    Some(payload) => {
+                match (&variant.payload, self.variant_payload(def, variant)) {
+                    (Some(_), Some(payload)) => {
                         let _ = writeln!(
                             out,
                             "        {api}::{variant_name}(payload) => {name}::{variant_name}({}),",
                             self.encode_field(payload, "payload", false)?
                         );
                     }
-                    None => {
+                    (Some(_), None) => {
+                        let _ = writeln!(out, "        {api}::{variant_name}(_) => {name}::{variant_name},");
+                    }
+                    (None, _) => {
                         let _ = writeln!(out, "        {api}::{variant_name} => {name}::{variant_name},");
                     }
                 }
@@ -838,33 +1080,44 @@ impl Emitter<'_, '_> {
             out.push_str("    }\n}\n\n");
         }
         if self.plan.decoded.contains(id.as_str()) {
-            let _ = writeln!(
-                out,
-                "/// The surface's value of `value`, named `name`.\npub(crate) fn decode_{id}(value: &{name}, name: {RT}::Name<'_>) -> Result<{api}, mln_style::error::Error> {{\n    Ok(match value {{"
-            );
+            let mut arms = String::new();
             for variant in variants {
                 let variant_name = names::pascal(&variant.name);
-                match &variant.payload {
-                    Some(payload) => {
+                match (&variant.payload, self.variant_payload(def, variant)) {
+                    (Some(_), Some(payload)) => {
                         let _ = writeln!(
-                            out,
+                            arms,
                             "        {name}::{variant_name}(payload) => {api}::{variant_name}({}),",
                             self.decode_field(payload, "(*payload)", "name", false)?
                         );
                     }
-                    None => {
-                        let _ = writeln!(out, "        {name}::{variant_name} => {api}::{variant_name},");
+                    (Some(_), None) if self.plan.encoded.contains(id.as_str()) => {
+                        let _ = writeln!(
+                            arms,
+                            "        {name}::{variant_name} => return Err(mln_style::error::Error::unsupported(format!(\"{{name}} is of a kind that this binding can't make\"))),"
+                        );
+                    }
+                    (Some(_), None) => {}
+                    (None, _) => {
+                        let _ = writeln!(arms, "        {name}::{variant_name} => {api}::{variant_name},");
                     }
                 }
             }
-            out.push_str("    })\n}\n\n");
+            let name_param = if uses_ident(&arms, "name") { "name" } else { "_name" };
+            if !arms.contains('?') && !arms.contains("return Err") {
+                out.push_str("#[expect(clippy::unnecessary_wraps, reason = \"every decoder can fail, as the generated code calls them\")]\n");
+            }
+            let _ = writeln!(
+                out,
+                "/// The surface's value of `value`, named `name`.\npub(crate) fn decode_{id}(value: &{name}, {name_param}: {RT}::Name<'_>) -> Result<{api}, mln_style::error::Error> {{\n    Ok(match value {{\n{arms}    }})\n}}\n"
+            );
         }
         let symbol = names::symbol(id);
-        for variant in variants {
+        for variant in variants.iter().filter(|variant| self.plan.has_variant(def, &variant.name)) {
             let variant_name = names::pascal(&variant.name);
             let (params, value) = match &variant.payload {
                 Some(payload) => {
-                    let var = names::param(&variant.name);
+                    let var = var(&variant.name);
                     let params: Vec<String> = self
                         .c_params(payload, &variant.name)?
                         .into_iter()
@@ -888,22 +1141,19 @@ impl Emitter<'_, '_> {
             "#[unsafe(no_mangle)]\npub(crate) unsafe extern \"C\" fn {symbol}_get_kind(this: *const {name}) -> i32 {{\n    {RT}::export_infallible(|| {{\n        \
              let Some(this) = (unsafe {{ {RT}::value::optional_boxed(this) }}) else {{ return 0 }};\n        match this {{"
         );
-        for variant in variants {
-            let pattern = if variant.payload.is_some() { "(_)" } else { "" };
+        for variant in variants.iter().filter(|variant| self.mirrors_variant(def, variant)) {
+            let pattern = if self.variant_payload(def, variant).is_some() { "(_)" } else { "" };
             let _ =
                 writeln!(out, "            {name}::{}{pattern} => {},", names::pascal(&variant.name), variant.value);
         }
         out.push_str("        }\n    })\n}\n\n");
         for variant in variants {
-            let Some(payload) = &variant.payload else { continue };
+            let Some(payload) = self.variant_payload(def, variant) else { continue };
             let variant_name = names::pascal(&variant.name);
-            let var = names::param(&variant.name);
+            let var = var(&variant.name);
             let getter = format!("{symbol}_get_{}", variant.name);
-            let plain = match payload {
-                TypeRef::Prim(_) => true,
-                TypeRef::Ref(id) => matches!(self.shape(id)?, Shape::Enum | Shape::Flags),
-                _ => false,
-            };
+            let plain = header::is_plain_value(self.plan, payload)
+                || matches!(self.unwrapped(payload), TypeRef::NativePointer | TypeRef::NativeId(_));
             if plain {
                 let (ty, value) = self.lend(payload, "*payload", &var)?;
                 let _ = writeln!(
@@ -914,17 +1164,12 @@ impl Emitter<'_, '_> {
                 );
             } else {
                 let (ty, value) = self.lend(payload, "(*payload)", &var)?;
-                let fallback = if ty.starts_with("*const") { "core::ptr::null()" } else { "core::ptr::null_mut()" };
-                let mut params = format!("this: *const {name}");
-                if let TypeRef::List(item) = payload
-                    && matches!(&**item, TypeRef::Prim(_))
-                {
-                    let _ = write!(params, ", n_{var}: *mut usize");
-                }
+                let params = format!("this: *const {name}{}", self.length_param(payload, &var));
                 let _ = writeln!(
                     out,
                     "#[unsafe(no_mangle)]\npub(crate) unsafe extern \"C\" fn {getter}({params}) -> {ty} {{\n    {RT}::export_infallible(|| {{\n        \
-                     match unsafe {{ {RT}::value::optional_boxed(this) }} {{\n            Some({name}::{variant_name}(payload)) => {value},\n            _ => {fallback},\n        }}\n    }})\n}}\n"
+                     match unsafe {{ {RT}::value::optional_boxed(this) }} {{\n            Some({name}::{variant_name}(payload)) => {value},\n            _ => {},\n        }}\n    }})\n}}\n",
+                    fallback(&ty)
                 );
             }
         }
@@ -940,7 +1185,10 @@ impl Emitter<'_, '_> {
         let id = &def.id;
         let name = names::pascal(id);
         let api = self.api(id);
-        let fields: Vec<&Field> = fields.iter().filter(|field| !supplied(self.plan.index, &field.ty)).collect();
+        let fields: Vec<&Field> = fields
+            .iter()
+            .filter(|field| !supplied(self.plan.index, &field.ty) && self.plan.has_property(def, &field.name))
+            .collect();
         let mut properties = Vec::new();
         let mut specs = Vec::new();
         for (slot, field) in fields.iter().enumerate() {
@@ -951,6 +1199,7 @@ impl Emitter<'_, '_> {
                 specs.push(format!("glib::ParamSpecBoolean::builder(\"{}-set\").build()", names::kebab(&field.name)));
             }
         }
+        let defaults = if specs.iter().any(|spec| spec.contains("defaults.")) { "defaults" } else { "_defaults" };
         let _ = writeln!(
             out,
             "mod {id}_imp {{\n    use glib::subclass::prelude::*;\n    use mln_ffi_runtime::api;\n\n    pub(crate) struct {name}(pub(crate) {RT}::options::Store);\n\n    \
@@ -959,7 +1208,7 @@ impl Emitter<'_, '_> {
              #[glib::object_subclass]\n    impl ObjectSubclass for {name} {{\n        const NAME: &'static str = \"{NAMESPACE}{name}\";\n        type Type = super::{name};\n    }}\n\n    \
              impl ObjectImpl for {name} {{\n        fn properties() -> &'static [glib::ParamSpec] {{\n            \
              static SPECS: std::sync::LazyLock<Vec<glib::ParamSpec>> = std::sync::LazyLock::new(|| {{\n                \
-             let defaults = {api}::default();\n                vec![{}]\n            }});\n            &SPECS\n        }}\n\n        \
+             let {defaults} = {api}::default();\n                vec![{}]\n            }});\n            &SPECS\n        }}\n\n        \
              fn set_property(&self, id: usize, value: &glib::Value, _pspec: &glib::ParamSpec) {{\n            \
              if let Some(&property) = PROPERTIES.get(id.wrapping_sub(1)) {{\n                self.0.set(property, value);\n            }}\n        }}\n\n        \
              fn property(&self, id: usize, pspec: &glib::ParamSpec) -> glib::Value {{\n            \
@@ -971,25 +1220,42 @@ impl Emitter<'_, '_> {
         let _ = writeln!(
             out,
             "glib::wrapper! {{\n    /// `{NAMESPACE}{name}`.\n    pub(crate) struct {name}(ObjectSubclass<{id}_imp::{name}>);\n}}\n\n\
+             // SAFETY: the instance keeps its values behind a lock, and GObject's\n// references are atomic.\n\
+             unsafe impl Send for {name} {{}}\n// SAFETY: as for `Send`.\nunsafe impl Sync for {name} {{}}\n\n\
              #[unsafe(no_mangle)]\npub(crate) extern \"C\" fn {}_new() -> {RT}::object::Ptr<{name}> {{\n    \
              {RT}::export_infallible(|| glib::translate::IntoGlibPtr::into_glib_ptr(glib::Object::new::<{name}>()))\n}}\n",
             names::symbol(id)
         );
-        let _ = writeln!(
-            out,
-            "/// The options that `options` holds, or their defaults for null.\npub(crate) unsafe fn decode_{id}(options: {RT}::object::Ptr<{name}>, name: {RT}::Name<'_>) -> Result<{api}, mln_style::error::Error> {{\n    \
-             let mut decoded = {api}::default();\n    let Some(options) = (unsafe {{ {RT}::object::borrow_optional::<{name}>(options, name) }})? else {{ return Ok(decoded) }};\n    let store = &options.imp().0;"
-        );
-        for (slot, field) in fields.iter().enumerate() {
-            let ident = names::rust_ident(&field.name);
-            let field_name = format!("name.field(\"{}\")", field.name);
-            let value = self.property_value(&field.ty, &field_name)?;
+        // Options only ever cross from a host.
+        {
+            if self.plan.taken_options.contains(id.as_str()) {
+                let _ = writeln!(
+                    out,
+                    "/// The options that `options` holds, or their defaults for null.\n///\n/// # Safety\n///\n/// `options` is null or a live `GTypeInstance`.\npub(crate) unsafe fn decode_{id}(options: {RT}::object::Ptr<{name}>, name: {RT}::Name<'_>) -> Result<{api}, mln_style::error::Error> {{\n    \
+                 match unsafe {{ {RT}::object::borrow_optional::<{name}>(options, name) }}? {{\n        Some(options) => decode_{id}_object(&options, name),\n        None => Ok({api}::default()),\n    }}\n}}\n"
+                );
+            }
+            let mut body = String::new();
+            for (slot, field) in fields.iter().enumerate() {
+                let ident = names::rust_ident(&field.name);
+                let field_name = format!("name.field(\"{}\")", field.name);
+                let value = self.property_value(&field.ty, &field_name)?;
+                let _ = writeln!(
+                    body,
+                    "    if let Some(value) = store.value({slot}) {{\n        decoded.{ident} = {value};\n    }}"
+                );
+            }
+            let (store, name_param) = if fields.is_empty() { ("_store", "_name") } else { ("store", "name") };
+            if fields.is_empty() {
+                out.push_str("#[expect(clippy::unnecessary_wraps, reason = \"every decoder can fail, as the generated code calls them\")]\n");
+            }
+            let mutable = if fields.is_empty() { "" } else { "mut " };
             let _ = writeln!(
                 out,
-                "    if let Some(value) = store.value({slot}) {{\n        decoded.{ident} = {value};\n    }}"
+                "/// The options that `options` holds.\npub(crate) fn decode_{id}_object(options: &{name}, {name_param}: {RT}::Name<'_>) -> Result<{api}, mln_style::error::Error> {{\n    \
+                 let {mutable}decoded = {api}::default();\n    let {store} = &options.imp().0;\n{body}    Ok(decoded)\n}}\n"
             );
         }
-        out.push_str("    Ok(decoded)\n}\n\n");
         Self::get_type(out, id, &name);
         Ok(())
     }
@@ -999,11 +1265,15 @@ impl Emitter<'_, '_> {
         let name = names::kebab(&field.name);
         let ident = names::rust_ident(&field.name);
         let (inner, optional) = match &field.ty {
-            TypeRef::Optional(inner) => (&**inner, true),
-            ty => (ty, false),
+            TypeRef::Optional(inner) => (self.unwrapped(inner), true),
+            ty => (self.unwrapped(ty), false),
         };
-        let default =
-            if optional { format!("defaults.{ident}.unwrap_or_default()") } else { format!("defaults.{ident}") };
+        let newtype = if self.plan.newtype(&field.ty).is_some() { ".0" } else { "" };
+        let default = if optional {
+            format!("defaults.{ident}.unwrap_or_default()")
+        } else {
+            format!("defaults.{ident}{newtype}")
+        };
         Ok(match inner {
             TypeRef::Prim(p) => {
                 let (spec, default) = match p {
@@ -1027,20 +1297,52 @@ impl Emitter<'_, '_> {
                 };
                 format!("glib::ParamSpec{spec}::builder(\"{name}\"){range}.default_value({default}).build()")
             }
+            TypeRef::NativeId(IdWidth::U32) => format!("glib::ParamSpecUInt::builder(\"{name}\").build()"),
+            TypeRef::NativeId(IdWidth::U64) => format!("glib::ParamSpecUInt64::builder(\"{name}\").build()"),
+            TypeRef::NativePointer => format!("glib::ParamSpecPointer::builder(\"{name}\").build()"),
             TypeRef::String => format!("glib::ParamSpecString::builder(\"{name}\").build()"),
             TypeRef::Json => format!("glib::ParamSpecVariant::builder(\"{name}\", glib::VariantTy::ANY).build()"),
-            TypeRef::List(item) => match &**item {
+            TypeRef::Bytes => format!("glib::ParamSpecBoxed::builder::<glib::Bytes>(\"{name}\").build()"),
+            TypeRef::Wake => format!("glib::ParamSpecObject::builder::<{RT}::signal::Signal>(\"{name}\").build()"),
+            TypeRef::List(item) => match self.unwrapped(item) {
                 TypeRef::String => format!("glib::ParamSpecBoxed::builder::<glib::StrV>(\"{name}\").build()"),
                 TypeRef::Prim(p) => format!(
                     "glib::ParamSpecVariant::builder(\"{name}\", glib::VariantTy::new(\"a{}\").unwrap_or(glib::VariantTy::ARRAY)).build()",
-                    super::header::variant_code(*p)
+                    header::variant_code(*p)
                 ),
                 _ => return Err("a list of other values".to_owned()),
             },
-            TypeRef::Ref(id) if self.shape(id)? == Shape::Class => {
+            TypeRef::Ref(id) => {
                 let wrapper = self.ty_name(id);
                 let wrapper = if wrapper.contains("::") { wrapper } else { format!("super::{wrapper}") };
-                format!("glib::ParamSpecObject::builder::<{wrapper}>(\"{name}\").build()")
+                match self.shape(id)? {
+                    Shape::Class | Shape::Options => {
+                        format!("glib::ParamSpecObject::builder::<{wrapper}>(\"{name}\").build()")
+                    }
+                    Shape::Plain | Shape::Record | Shape::Union => {
+                        format!("glib::ParamSpecBoxed::builder::<{wrapper}>(\"{name}\").build()")
+                    }
+                    Shape::Enum => {
+                        let default = if optional {
+                            format!("defaults.{ident}.map({RT}::value::enumeration_out)")
+                        } else {
+                            format!("Some({RT}::value::enumeration_out(defaults.{ident}))")
+                        };
+                        format!(
+                            "{RT}::options::enum_spec(\"{name}\", <{wrapper} as glib::prelude::StaticType>::static_type(), {default})"
+                        )
+                    }
+                    Shape::Flags => {
+                        let default = if optional {
+                            format!("defaults.{ident}.map_or(0, {}::bits)", self.api(id))
+                        } else {
+                            format!("defaults.{ident}.bits()")
+                        };
+                        format!(
+                            "{RT}::options::flags_spec(\"{name}\", <{wrapper} as glib::prelude::StaticType>::static_type(), {default})"
+                        )
+                    }
+                }
             }
             _ => return Err(format!("the options field `{}`, of a kind that no property holds yet", field.name)),
         })
@@ -1052,15 +1354,40 @@ impl Emitter<'_, '_> {
             TypeRef::Optional(inner) => (&**inner, true),
             ty => (ty, false),
         };
+        if let Some((def, unwrapped)) = self.plan.newtype(inner) {
+            let value = self.property_value(unwrapped, name)?;
+            let value = format!("{}({value})", self.api(&def.id));
+            return Ok(if optional { format!("Some({value})") } else { value });
+        }
         let value = match inner {
             TypeRef::Prim(p) => match p {
                 Prim::U16 | Prim::I16 | Prim::Usize => format!("{RT}::options::number(&value, {name})?"),
                 p => format!("{RT}::options::get::<{}>(&value, {name})?", prim(*p)),
             },
+            TypeRef::NativeId(width) => {
+                let id = format!("{RT}::options::get::<{}>(&value, {name})?", id_prim(*width));
+                if optional {
+                    return Ok(format!("mln_ffi_runtime::vocab::NativeId::new({id})"));
+                }
+                format!("{RT}::value::native_id({id}, {name})?")
+            }
+            TypeRef::NativePointer => {
+                let pointer = format!("{RT}::options::get::<glib::Pointer>(&value, {name})?");
+                if optional {
+                    return Ok(format!("mln_ffi_runtime::vocab::NativePointer::new({pointer})"));
+                }
+                format!("{RT}::value::native_pointer({pointer}, {name})?")
+            }
             TypeRef::String if optional => return Ok(format!("{RT}::options::get::<Option<String>>(&value, {name})?")),
             TypeRef::String => format!("{RT}::options::text(&value, {name})?"),
             TypeRef::Json if optional => return Ok(format!("{RT}::options::optional_json(&value, {name})?")),
             TypeRef::Json => format!("{RT}::options::json(&value, {name})?"),
+            TypeRef::Bytes => format!("{RT}::options::bytes(&value, {name})?"),
+            TypeRef::Wake => {
+                return Ok(format!(
+                    "{RT}::signal::wake({RT}::options::get::<Option<{RT}::signal::Signal>>(&value, {name})?.as_ref())"
+                ));
+            }
             TypeRef::List(item) => match &**item {
                 TypeRef::String => format!("{RT}::options::text_list(&value, {name})?"),
                 TypeRef::Prim(Prim::F32) => format!("{RT}::options::float_list(&value, {name})?"),
@@ -1069,14 +1396,48 @@ impl Emitter<'_, '_> {
             },
             TypeRef::Ref(id) => {
                 let wrapper = self.ty_name(id);
-                if optional {
-                    return Ok(format!(
-                        "{RT}::options::get::<Option<{wrapper}>>(&value, {name})?.map(|object| object.imp().0.get()).transpose()?"
-                    ));
+                match self.shape(id)? {
+                    Shape::Class if optional => {
+                        return Ok(format!(
+                            "{RT}::options::get::<Option<{wrapper}>>(&value, {name})?.map(|object| object.imp().0.get()).transpose()?"
+                        ));
+                    }
+                    Shape::Class => format!(
+                        "{RT}::object::field({RT}::options::get::<Option<{wrapper}>>(&value, {name})?.as_ref(), {name})?.imp().0.get()?"
+                    ),
+                    Shape::Options => {
+                        let decode = self.path(id, &format!("decode_{id}_object"));
+                        if optional {
+                            return Ok(format!(
+                                "{RT}::options::get::<Option<{wrapper}>>(&value, {name})?.map(|object| {decode}(&object, {name})).transpose()?"
+                            ));
+                        }
+                        format!(
+                            "{decode}({RT}::object::field({RT}::options::get::<Option<{wrapper}>>(&value, {name})?.as_ref(), {name})?, {name})?"
+                        )
+                    }
+                    Shape::Plain | Shape::Record | Shape::Union => {
+                        let decode = self.path(id, &format!("decode_{id}"));
+                        if optional {
+                            return Ok(format!(
+                                "{RT}::options::get::<Option<{wrapper}>>(&value, {name})?.map(|value| {decode}(&value, {name})).transpose()?"
+                            ));
+                        }
+                        format!(
+                            "{decode}({RT}::object::field({RT}::options::get::<Option<{wrapper}>>(&value, {name})?.as_ref(), {name})?, {name})?"
+                        )
+                    }
+                    Shape::Enum => format!(
+                        "{RT}::value::enumeration::<{}>({RT}::options::enum_value(&value, {name})?, {name})?",
+                        self.api(id)
+                    ),
+                    Shape::Flags => {
+                        let api = self.api(id);
+                        format!(
+                            "{RT}::value::flags({RT}::options::flags_value(&value, {name})?, {api}::from_bits_truncate(u32::MAX).bits(), {name}).map({api}::from_bits_truncate)?"
+                        )
+                    }
                 }
-                format!(
-                    "{RT}::object::field({RT}::options::get::<Option<{wrapper}>>(&value, {name})?.as_ref(), {name})?.imp().0.get()?"
-                )
             }
             _ => return Err("a value of another kind".to_owned()),
         };
@@ -1158,12 +1519,24 @@ impl Emitter<'_, '_> {
 
     // ---- Functions ----
 
+    /// The statement that takes `function`'s receiver's object, `object`,
+    /// from `this`, as the function needs it.
+    fn receiver_object(function: &GFunction<'_>) -> String {
+        let model = function.model;
+        if model.consumes {
+            return "let object = this.imp().0.handle()?.take()?;".to_owned();
+        }
+        if model.thread_bound || model.after_release {
+            let check = if model.thread_bound { "\nhandle.check_thread()?;" } else { "" };
+            let get = if model.after_release { "get_after_release" } else { "get" };
+            return format!("let handle = this.imp().0.handle()?;{check}\nlet object = handle.{get}()?;");
+        }
+        "let object = this.imp().0.get()?;".to_owned()
+    }
+
     fn function(&self, out: &mut String, function: &GFunction<'_>) -> Result<(), String> {
         let model = function.model;
-        let receiver = match (&model.owner, model.role) {
-            (Some(owner), Role::Method | Role::Release | Role::Dispose) => Some(owner.as_str()),
-            _ => None,
-        };
+        let receiver = function.receiver();
         let mut params: Vec<(String, String)> = Vec::new();
         if let Some(owner) = receiver {
             params.push(("this".to_owned(), format!("{RT}::object::Ptr<{}>", self.ty_name(owner))));
@@ -1174,59 +1547,75 @@ impl Emitter<'_, '_> {
         let mut stream_setup = None;
         for param in &function.params {
             match param {
-                GParam::Value(param) => {
-                    params.extend(self.c_params(&param.ty, &param.name)?);
-                    let var = names::param(&param.name);
-                    let decoded = self.decode_arg(&param.ty, &var, &param.name)?;
+                ParamPlan::Value { arg } => {
+                    let input = &function.inputs[*arg];
+                    params.extend(self.c_params(&input.ty, input.name)?);
+                    let var = var(input.name);
+                    let decoded = self.decode_arg(&input.ty, &var, input.name, input.pass)?;
                     if decoded != var {
                         decode.push(format!("let {var} = {decoded};"));
                     }
-                    args.push(pass(&param.ty, param.pass, &var));
+                    args.push(pass(&input.ty, input.pass, &var));
                 }
-                GParam::Options { param, def } => {
-                    let var = names::param(&param.name);
+                ParamPlan::Options { name, def, .. } => {
+                    let var = var(name);
                     params.push((var.clone(), format!("{RT}::object::Ptr<{}>", self.ty_name(&def.id))));
                     decode.push(format!(
                         "let {var} = unsafe {{ {}({var}, {}) }}?;",
                         self.path(&def.id, &format!("decode_{}", def.id)),
-                        arg(&param.name)
+                        arg(name)
                     ));
                     args.push(var);
                 }
-                GParam::Registration { param, def, callback, fields } => {
+                ParamPlan::Registration { name, def, callback, delivery, fields } => {
                     let TypeKind::Registration { optional_callback, .. } = &def.kind else {
                         return Err("not a registration".to_owned());
                     };
-                    let Returns::Stream { stream, .. } = function.returns else {
-                        return Err("a registration without a stream".to_owned());
+                    let boxed = match delivery {
+                        Delivery::Stream(stream) => {
+                            let callback_struct = self.callback(out, callback, stream)?;
+                            format!("Box::new({callback_struct}(sender))")
+                        }
+                        Delivery::Rules { def: rules, .. } => {
+                            let ty = TypeRef::Ref(rules.id.clone());
+                            params.extend(self.c_params(&ty, "rules")?);
+                            decode
+                                .push(format!("let rules = {};", self.decode_arg(&ty, "rules", "rules", Pass::Owned)?));
+                            "Box::new(rules)".to_owned()
+                        }
                     };
                     let mut field_values = Vec::new();
-                    for field in *fields {
+                    for (field, _) in fields {
                         params.extend(self.c_params(&field.ty, &field.name)?);
-                        let var = names::param(&field.name);
-                        decode.push(format!("let {var} = {};", self.decode_arg(&field.ty, &var, &field.name)?));
+                        let var = var(&field.name);
+                        decode.push(format!(
+                            "let {var} = {};",
+                            self.decode_arg(&field.ty, &var, &field.name, Pass::Owned)?
+                        ));
                         let ident = names::rust_ident(&field.name);
                         field_values.push(if ident == var { var } else { format!("{ident}: {var}") });
                     }
-                    let callback_struct = self.callback(out, callback, stream)?;
-                    let item_stream = self.path(&stream.item, &format!("{}Stream", names::pascal(&stream.item)));
-                    let overflow = match stream.overflow {
-                        mln_ffi_model::schema::Overflow::DropOldest => "DropOldest",
-                        mln_ffi_model::schema::Overflow::DropNewest => "DropNewest",
-                        mln_ffi_model::schema::Overflow::Fail => "Fail",
-                    };
-                    let boxed = format!("Box::new({callback_struct}(sender))");
                     let boxed = if *optional_callback { format!("Some({boxed})") } else { boxed };
                     field_values.insert(0, format!("callback: {boxed}"));
-                    let var = format!("param_{}", param.name);
-                    stream_setup = Some(format!(
-                        "let stream: {item_stream} = glib::Object::new();\n\
-                         let sender = {RT}::stream::open(stream.upcast_ref(), {}, {RT}::stream::Overflow::{overflow});\n\
-                         let {var} = {} {{ {} }};",
-                        stream.capacity,
-                        self.api(&def.id),
-                        field_values.join(", ")
-                    ));
+                    let var = format!("param_{name}");
+                    let value = format!("let {var} = {} {{ {} }};", self.api(&def.id), field_values.join(", "));
+                    match delivery {
+                        Delivery::Stream(stream) => {
+                            let item_stream =
+                                self.path(&stream.item, &format!("{}Stream", names::pascal(&stream.item)));
+                            let overflow = match stream.overflow {
+                                mln_ffi_model::schema::Overflow::DropOldest => "DropOldest",
+                                mln_ffi_model::schema::Overflow::DropNewest => "DropNewest",
+                                mln_ffi_model::schema::Overflow::Fail => "Fail",
+                            };
+                            stream_setup = Some(format!(
+                                "let stream: {item_stream} = glib::Object::new();\n\
+                                 let sender = {RT}::stream::open(stream.upcast_ref(), {}, {RT}::stream::Overflow::{overflow});\n{value}",
+                                stream.capacity,
+                            ));
+                        }
+                        Delivery::Rules { .. } => decode.push(value),
+                    }
                     args.push(var);
                 }
             }
@@ -1243,30 +1632,38 @@ impl Emitter<'_, '_> {
         let call = format!("{call_path}({})", args.join(", "));
         let object = receiver.map(|owner| {
             format!(
-                "let this = unsafe {{ {RT}::object::borrow::<{}>(this, {}) }}?;\nlet object = this.imp().0.get()?;",
+                "let this = unsafe {{ {RT}::object::borrow::<{}>(this, {}) }}?;\n{}",
                 self.ty_name(owner),
-                arg("self")
+                arg("self"),
+                Self::receiver_object(function)
             )
         });
         let symbol = &function.symbol;
+        if function.is_async() {
+            return self.async_function(out, function, receiver, &params, &decode, &call);
+        }
         let body_head = [decode.join("\n"), object.unwrap_or_default(), stream_setup.unwrap_or_default()]
             .into_iter()
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
         let fallible = if model.fallible { "?" } else { "" };
-        if function.is_async() {
-            return self.async_function(out, function, receiver, &params, &decode, &call);
-        }
+        // A method that retires its object retires it once it succeeds.
+        let retire = if model.retires { "\nthis.imp().0.handle()?.consume();" } else { "" };
         let list = |params: &[(String, String)]| {
             params.iter().map(|(name, ty)| format!("{name}: {ty}")).collect::<Vec<_>>().join(", ")
         };
         match function.returns {
-            Returns::Stream { revoke, command, .. } => {
+            Returns::Stream { revoke, command, stream, .. } => {
                 let mut body = body_head;
                 let register = format!("|| {call}");
                 match revoke {
                     Some(revoke) => {
+                        let register = if model.fallible {
+                            register
+                        } else {
+                            format!("|| {{\n{call};\nOk::<_, mln_style::error::Error>(())\n}}")
+                        };
                         let revoke_call = revoke_call(revoke, receiver.is_some());
                         let key = if receiver.is_some() {
                             format!("{RT}::stream::Key::on(\"{}\", &object)", revoke.id)
@@ -1303,16 +1700,20 @@ impl Emitter<'_, '_> {
                     }
                 }
                 body.push_str("\nglib::translate::IntoGlibPtr::into_glib_ptr(stream)");
-                let item_stream = self.path(
-                    &function_stream_item(function)?,
-                    &format!("{}Stream", names::pascal(&function_stream_item(function)?)),
-                );
+                let item_stream = self.path(&stream.item, &format!("{}Stream", names::pascal(&stream.item)));
                 params.push(("error".to_owned(), format!("{RT}::ErrorOut")));
                 export(out, symbol, &list(&params), &format!("{RT}::object::Ptr<{item_stream}>"), &body, true);
             }
             Returns::Nothing if model.role == Role::Dispose => {
+                // A dispose whose teardown ends later leaves it to the
+                // library.
+                let call = if model.result.is_some() {
+                    format!("drop({call}{fallible})")
+                } else {
+                    format!("{call}{fallible}")
+                };
                 let body = format!(
-                    "let this = unsafe {{ {RT}::object::borrow::<{}>(this, {}) }}?;\nlet handle = this.imp().0.handle()?;\nif let Some(object) = handle.live() {{\n    {call}{fallible};\n    handle.release();\n}}\nglib::ffi::GTRUE",
+                    "let this = unsafe {{ {RT}::object::borrow::<{}>(this, {}) }}?;\nlet handle = this.imp().0.handle()?;\nif let Some(object) = handle.live() {{\n    {call};\n    handle.release();\n}}\nglib::ffi::GTRUE",
                     self.ty_name(receiver.unwrap_or_default()),
                     arg("self")
                 );
@@ -1320,7 +1721,7 @@ impl Emitter<'_, '_> {
                 export(out, symbol, &list(&params), "glib::ffi::gboolean", &body, true);
             }
             Returns::Nothing if function.throws => {
-                let body = format!("{body_head}\n{call}{fallible};\nglib::ffi::GTRUE");
+                let body = format!("{body_head}\n{call}{fallible};{retire}\nglib::ffi::GTRUE");
                 params.push(("error".to_owned(), format!("{RT}::ErrorOut")));
                 export(out, symbol, &list(&params), "glib::ffi::gboolean", body.trim_start(), true);
             }
@@ -1334,19 +1735,19 @@ impl Emitter<'_, '_> {
                 } else {
                     ty.clone()
                 };
-                let (c, value, extra) = self.result(&ty, "result")?;
+                let (c, value, extra) = self.returned(&ty, "result")?;
                 params.extend(extra);
-                let body = if value == "result" {
+                let body = if value == "result" && retire.is_empty() {
                     format!("{body_head}\n{call}{fallible}")
                 } else {
-                    format!("{body_head}\nlet result = {call}{fallible};\n{value}")
+                    format!("{body_head}\nlet result = {call}{fallible};{retire}\n{value}")
                 };
                 if function.throws {
                     params.push(("error".to_owned(), format!("{RT}::ErrorOut")));
                 }
                 export(out, symbol, &list(&params), &c, body.trim_start(), function.throws);
             }
-            Returns::Completion(_) => return Err("a completion that isn't async".to_owned()),
+            Returns::Completion(_) | Returns::Started(_) => return Err("a completion that isn't async".to_owned()),
         }
         Ok(())
     }
@@ -1377,25 +1778,26 @@ impl Emitter<'_, '_> {
                     self.ty_name(owner),
                     arg("self")
                 ),
-                "let this = this?;\nlet object = this.imp().0.get()?;".to_owned(),
+                format!("let this = this?;\n{}", Self::receiver_object(function)),
             ),
             None => ("let source = core::ptr::null_mut();".to_owned(), String::new()),
         };
-        let fallible = if model.fallible { "" } else { "Ok(" };
-        let close = if model.fallible { "" } else { ")" };
+        let fallible = if model.fallible { "?" } else { "" };
         let mut inner: Vec<String> = decode.to_vec();
         if !object.is_empty() {
             inner.push(object);
         }
-        let release = if model.role == Role::Release {
-            format!(
-                "let started = {call}{};\nthis.imp().0.handle()?.release();\nOk(started)",
-                if model.fallible { "?" } else { "" }
-            )
-        } else {
-            format!("{fallible}{call}{close}")
+        let completion = match function.returns {
+            Returns::Started(_) => format!(
+                "let started = {call}{fallible};\nlet object = started.object;\nOk(started.ready.map(move |()| object))"
+            ),
+            _ if model.role == Role::Release => format!(
+                "let handle = this.imp().0.handle()?;\nhandle.begin_release();\nlet released = {call}{fallible};\nOk(handle.released_by(released))"
+            ),
+            _ if model.fallible => call.to_owned(),
+            _ => format!("Ok({call})"),
         };
-        inner.push(release);
+        inner.push(completion);
         let _ = writeln!(
             out,
             "#[unsafe(no_mangle)]\npub(crate) unsafe extern \"C\" fn {symbol}_async({}) {{\n    {}\n    let call = move || {{\n        {}\n    }};\n    unsafe {{\n        {RT}::task::start(source, cancellable, callback, user_data, {tag}, call);\n    }}\n}}\n",
@@ -1404,7 +1806,7 @@ impl Emitter<'_, '_> {
             inner.join("\n").replace('\n', "\n        ")
         );
         let value_ty = match function.returns {
-            Returns::Completion(Some(ty)) => Some(ty),
+            Returns::Completion(Some(ty)) | Returns::Started(ty) => Some(ty),
             _ => None,
         };
         let mut finish_params: Vec<(String, String)> = Vec::new();
@@ -1415,13 +1817,13 @@ impl Emitter<'_, '_> {
         let source = if receiver.is_some() { "this.cast()" } else { "core::ptr::null_mut()" };
         let (c, body) = match value_ty {
             Some(ty) => {
-                let (c, value, extra) = self.result(ty, "result")?;
+                let (c, value, extra) = self.returned(ty, "value")?;
                 finish_params.extend(extra);
                 let finish = format!(
                     "unsafe {{ {RT}::task::finish::<{}>({source}, result, {tag}) }}?",
                     self.rust_type(ty, Pass::Owned)
                 );
-                let body = if value == "result" { finish } else { format!("let result = {finish};\n{value}") };
+                let body = if value == "value" { finish } else { format!("let value = {finish};\n{value}") };
                 (c, body)
             }
             None => (
@@ -1434,9 +1836,12 @@ impl Emitter<'_, '_> {
         Ok(())
     }
 
-    /// The statement's expression that decodes the C parameter `var` of
-    /// `ty`, named `name`.
-    fn decode_arg(&self, ty: &TypeRef, var: &str, name: &str) -> Result<String, String> {
+    /// The statement's expression that decodes the C parameters of `var`, of
+    /// `ty`, named `name`, which the call takes as `pass` passes it.
+    fn decode_arg(&self, ty: &TypeRef, var: &str, name: &str, pass: Pass) -> Result<String, String> {
+        if let Some((def, inner)) = self.plan.newtype(ty) {
+            return Ok(format!("{}({})", self.api(&def.id), self.decode_arg(inner, var, name, pass)?));
+        }
         let name = arg(name);
         Ok(match ty {
             TypeRef::Prim(Prim::Bool) => format!("{var} != glib::ffi::GFALSE"),
@@ -1444,22 +1849,30 @@ impl Emitter<'_, '_> {
             TypeRef::String => format!("unsafe {{ {RT}::value::text({var}, {name}) }}?"),
             TypeRef::Json => format!("unsafe {{ {RT}::value::json({var}, {name}) }}?"),
             TypeRef::Bytes => format!("unsafe {{ {RT}::value::bytes({var}, {name}) }}?"),
-            TypeRef::List(item) => match &**item {
-                TypeRef::String => format!("unsafe {{ {RT}::value::text_list({var}, {name}) }}?"),
-                _ => format!("unsafe {{ {RT}::value::list({var}, n_{var}, {name}) }}?"),
-            },
-            TypeRef::Optional(inner) => match &**inner {
-                TypeRef::String => format!("unsafe {{ {RT}::value::optional_text({var}, {name}) }}?"),
-                TypeRef::Json => format!("unsafe {{ {RT}::value::optional_json({var}, {name}) }}?"),
-                TypeRef::Ref(id) if self.shape(id)? == Shape::Class => format!(
-                    "unsafe {{ {RT}::object::borrow_optional::<{}>({var}, {name}) }}?.map(|object| object.imp().0.get()).transpose()?",
+            TypeRef::List(item) if matches!(&**item, TypeRef::String) => {
+                format!("unsafe {{ {RT}::value::text_list({var}, {name}) }}?")
+            }
+            TypeRef::List(item) if matches!(&**item, TypeRef::Prim(p) if *p != Prim::Bool) => {
+                format!("unsafe {{ {RT}::value::list({var}, n_{var}, {name}) }}?")
+            }
+            TypeRef::Optional(inner) if matches!(&**inner, TypeRef::String) => {
+                format!("unsafe {{ {RT}::value::optional_text({var}, {name}) }}?")
+            }
+            TypeRef::Optional(inner) if matches!(&**inner, TypeRef::Json) => {
+                format!("unsafe {{ {RT}::value::optional_json({var}, {name}) }}?")
+            }
+            TypeRef::Optional(inner) if matches!(&**inner, TypeRef::Ref(id) if self.shape(id) == Ok(Shape::Class)) => {
+                let TypeRef::Ref(id) = &**inner else { return Err("not an object".to_owned()) };
+                let get = if pass == Pass::Consumed { "handle()?.take()" } else { "get()" };
+                format!(
+                    "unsafe {{ {RT}::object::borrow_optional::<{}>({var}, {name}) }}?.map(|object| object.imp().0.{get}).transpose()?",
                     self.ty_name(id)
-                ),
-                _ => return Err("an optional parameter of this kind".to_owned()),
-            },
+                )
+            }
             TypeRef::Ref(id) => match self.shape(id)? {
                 Shape::Class => {
-                    format!("unsafe {{ {RT}::object::borrow::<{}>({var}, {name}) }}?.imp().0.get()?", self.ty_name(id))
+                    let get = if pass == Pass::Consumed { "handle()?.take()?" } else { "get()?" };
+                    format!("unsafe {{ {RT}::object::borrow::<{}>({var}, {name}) }}?.imp().0.{get}", self.ty_name(id))
                 }
                 Shape::Enum => format!("{RT}::value::enumeration::<{}>({var}, {name})?", self.api(id)),
                 Shape::Flags => {
@@ -1472,36 +1885,115 @@ impl Emitter<'_, '_> {
                     "{}(unsafe {{ {RT}::value::boxed({var}, {name}) }}?, {name})?",
                     self.path(id, &format!("decode_{id}"))
                 ),
-                Shape::Options => return Err("options as a value".to_owned()),
+                Shape::Options => format!("unsafe {{ {}({var}, {name}) }}?", self.path(id, &format!("decode_{id}"))),
             },
-            _ => return Err("a parameter of another kind".to_owned()),
+            // Any other value as its mirror's field.
+            ty => format!(
+                "{{\n    let value = {};\n    {}\n}}",
+                self.field_from_c(ty, var, &name)?,
+                self.decode_field(ty, "value", &name, false)?
+            ),
         })
     }
 
-    /// What an export returns for the surface's `result` of `ty`: its C type,
-    /// the expression, and the out parameters that it adds.
+    /// What an export returns for the surface's `var` of `ty`, the
+    /// caller's: its C type, the expression, and the out parameters that it
+    /// adds. An optional number goes to the out parameter `value`, and the
+    /// export returns whether there is one.
+    fn returned(&self, ty: &TypeRef, var: &str) -> Result<Returned, String> {
+        if self.optional_plain(ty) {
+            let TypeRef::Optional(inner) = ty else { return Err("not optional".to_owned()) };
+            let (c, value, _) = self.result(inner, "inner")?;
+            let out = if var == "value" { "out" } else { "value" };
+            return Ok((
+                "glib::ffi::gboolean".to_owned(),
+                format!(
+                    "match {var} {{\n    Some(inner) => {{\n        if !{out}.is_null() {{\n            unsafe {{ {out}.write({value}) }};\n        }}\n        glib::ffi::GTRUE\n    }}\n    None => glib::ffi::GFALSE,\n}}"
+                ),
+                vec![(out.to_owned(), format!("*mut {c}"))],
+            ));
+        }
+        self.result(ty, var)
+    }
+
+    /// What an export returns for the surface's `var` of `ty`, which the
+    /// caller owns: its C type, the expression, and the out parameters that
+    /// it adds.
     fn result(&self, ty: &TypeRef, var: &str) -> Result<Returned, String> {
+        if let Some((_, inner)) = self.plan.newtype(ty) {
+            let (c, value, extra) = self.result(inner, var)?;
+            return Ok((c, format!("{{\n    let {var} = {var}.0;\n    {value}\n}}"), extra));
+        }
         let mut extra = Vec::new();
         let (inner, optional) = match ty {
             TypeRef::Optional(inner) => (&**inner, true),
             ty => (ty, false),
         };
+        if optional && let Some((_, unwrapped)) = self.plan.newtype(inner) {
+            let (c, value, extra) = self.result(&TypeRef::Optional(Box::new(unwrapped.clone())), var)?;
+            return Ok((c, format!("{{\n    let {var} = {var}.map(|value| value.0);\n    {value}\n}}"), extra));
+        }
         let v = if optional { "value" } else { var };
         let (c, value) = match inner {
             TypeRef::Prim(Prim::Bool) => ("glib::ffi::gboolean".to_owned(), format!("glib::ffi::gboolean::from({v})")),
             TypeRef::Prim(p) => (prim(*p).to_owned(), v.to_owned()),
+            TypeRef::NativePointer if optional => {
+                return Ok((
+                    "glib::ffi::gpointer".to_owned(),
+                    format!("{var}.map_or(core::ptr::null_mut(), mln_ffi_runtime::vocab::NativePointer::as_ptr)"),
+                    extra,
+                ));
+            }
+            TypeRef::NativePointer => ("glib::ffi::gpointer".to_owned(), format!("{v}.as_ptr()")),
+            TypeRef::NativeId(width) if optional => {
+                return Ok((
+                    id_prim(*width).to_owned(),
+                    format!("{var}.map_or(0, mln_ffi_runtime::vocab::NativeId::get)"),
+                    extra,
+                ));
+            }
+            TypeRef::NativeId(width) => (id_prim(*width).to_owned(), format!("{v}.get()")),
+            TypeRef::ErrorKind => ("i32".to_owned(), format!("{RT}::value::error_kind_out({v})")),
             TypeRef::String => ("*mut core::ffi::c_char".to_owned(), format!("{RT}::value::text_out(&{v})")),
             TypeRef::Json => ("*mut glib::ffi::GVariant".to_owned(), format!("{RT}::value::json_out(&{v})?")),
             TypeRef::Bytes => ("*mut glib::ffi::GBytes".to_owned(), format!("{RT}::value::bytes_out({v})")),
-            TypeRef::List(item) => match &**item {
+            TypeRef::List(item) => match self.unwrapped(item) {
                 TypeRef::String => {
                     ("*mut *mut core::ffi::c_char".to_owned(), format!("{RT}::value::text_list_out({v})"))
                 }
-                TypeRef::Prim(p) => {
+                TypeRef::Ref(id) if self.shape(id)? == Shape::Class => {
                     extra.push((format!("n_{var}"), "*mut usize".to_owned()));
-                    (format!("*mut {}", prim(*p)), format!("unsafe {{ {RT}::value::list_out(&{v}, n_{var}) }}"))
+                    (
+                        format!("*mut {RT}::object::Ptr<{}>", self.ty_name(id)),
+                        format!(
+                            "unsafe {{ {RT}::value::pointers_out(&{v}.into_iter().map(|item| glib::translate::IntoGlibPtr::into_glib_ptr({}(item))).collect::<Vec<_>>(), n_{var}) }}",
+                            self.path(id, &format!("wrap_{id}"))
+                        ),
+                    )
                 }
-                _ => return Err("a list of other values".to_owned()),
+                TypeRef::Ref(id) if matches!(self.shape(id)?, Shape::Record | Shape::Union) => {
+                    extra.push((format!("n_{var}"), "*mut usize".to_owned()));
+                    (
+                        format!("*mut *mut {}", self.ty_name(id)),
+                        format!(
+                            "unsafe {{ {RT}::value::pointers_out(&{v}.into_iter().map(|item| Box::into_raw(Box::new({}(item)))).collect::<Vec<_>>(), n_{var}) }}",
+                            self.path(id, &format!("encode_{id}"))
+                        ),
+                    )
+                }
+                _ => {
+                    extra.push((format!("n_{var}"), "*mut usize".to_owned()));
+                    let encoded = self.encode_field(item, "item", true)?;
+                    let items = if encoded == "item" {
+                        format!("&{v}")
+                    } else {
+                        format!("&{v}.into_iter().map({}).collect::<Vec<_>>()", closure("item", &encoded))
+                    };
+                    (
+                        format!("*mut {}", self.field_type(item, true)?),
+                        format!("unsafe {{ {RT}::value::list_out({items}, n_{var}) }}"),
+                    )
+                }
             },
             TypeRef::Ref(id) => match self.shape(id)? {
                 Shape::Class => (
@@ -1535,6 +2027,26 @@ impl Emitter<'_, '_> {
 /// parameters that it adds.
 type Returned = (String, String, Vec<(String, String)>);
 
+/// The value that an infallible getter of the C type `ty` returns for a
+/// null receiver.
+fn fallback(ty: &str) -> &'static str {
+    if ty.starts_with("*const") {
+        "core::ptr::null()"
+    } else if ty.starts_with('*') || ty.contains("Ptr<") || ty == "glib::ffi::gpointer" {
+        "core::ptr::null_mut()"
+    } else {
+        "Default::default()"
+    }
+}
+
+/// The Rust type of a platform object's ID.
+fn id_prim(width: IdWidth) -> &'static str {
+    match width {
+        IdWidth::U32 => "u32",
+        IdWidth::U64 => "u64",
+    }
+}
+
 /// The argument that passes `var` of `ty` as `pass` passes it.
 fn pass(ty: &TypeRef, pass: Pass, var: &str) -> String {
     match (pass, ty) {
@@ -1551,14 +2063,6 @@ fn revoke_call(revoke: &Function, method: bool) -> String {
     match &revoke.result {
         None if !revoke.fallible => call,
         _ => format!("drop({call})"),
-    }
-}
-
-/// The item record of the stream that `function` returns.
-fn function_stream_item(function: &GFunction<'_>) -> Result<String, String> {
-    match function.returns {
-        Returns::Stream { stream, .. } => Ok(stream.item.clone()),
-        _ => Err("not a stream".to_owned()),
     }
 }
 

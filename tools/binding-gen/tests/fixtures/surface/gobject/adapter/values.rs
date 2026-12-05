@@ -8,7 +8,7 @@ use mln_ffi_runtime::api;
 
 /// The boxed struct `MapLibreLatLng`.
 #[derive(Clone, Copy, glib::Boxed)]
-#[boxed_type(name = "MapLibreLatLng")]
+#[boxed_type(name = "MapLibreLatLng", nullable)]
 #[repr(C)]
 pub(crate) struct LatLng {
     pub(crate) latitude: f64,
@@ -52,6 +52,391 @@ pub(crate) extern "C" fn maplibre_lat_lng_get_type() -> glib::ffi::GType {
     crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(LatLng::static_type()))
 }
 
+mod edges_imp {
+    use glib::subclass::prelude::*;
+    use mln_ffi_runtime::api;
+
+    pub(crate) struct Edges(pub(crate) crate::runtime::options::Store);
+
+    impl Default for Edges {
+        fn default() -> Self {
+            Self(crate::runtime::options::Store::new(2))
+        }
+    }
+
+    /// What each property stands for, by its id less one.
+    const PROPERTIES: &[crate::runtime::options::Property] = &[
+        crate::runtime::options::Property::Value(0),
+        crate::runtime::options::Property::IsSet(0),
+        crate::runtime::options::Property::Value(1),
+        crate::runtime::options::Property::IsSet(1),
+    ];
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Edges {
+        const NAME: &'static str = "MapLibreEdges";
+        type Type = super::Edges;
+    }
+
+    impl ObjectImpl for Edges {
+        fn properties() -> &'static [glib::ParamSpec] {
+            static SPECS: std::sync::LazyLock<Vec<glib::ParamSpec>> = std::sync::LazyLock::new(|| {
+                let defaults = api::values::Edges::default();
+                vec![
+                    glib::ParamSpecDouble::builder("top").default_value(defaults.top.unwrap_or_default()).build(),
+                    glib::ParamSpecBoolean::builder("top-set").build(),
+                    glib::ParamSpecDouble::builder("bottom").default_value(defaults.bottom.unwrap_or_default()).build(),
+                    glib::ParamSpecBoolean::builder("bottom-set").build(),
+                ]
+            });
+            &SPECS
+        }
+
+        fn set_property(&self, id: usize, value: &glib::Value, _pspec: &glib::ParamSpec) {
+            if let Some(&property) = PROPERTIES.get(id.wrapping_sub(1)) {
+                self.0.set(property, value);
+            }
+        }
+
+        fn property(&self, id: usize, pspec: &glib::ParamSpec) -> glib::Value {
+            match PROPERTIES.get(id.wrapping_sub(1)) {
+                Some(&property) => self.0.get(property, pspec),
+                None => pspec.default_value().clone(),
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    /// `MapLibreEdges`.
+    pub(crate) struct Edges(ObjectSubclass<edges_imp::Edges>);
+}
+
+// SAFETY: the instance keeps its values behind a lock, and GObject's
+// references are atomic.
+unsafe impl Send for Edges {}
+// SAFETY: as for `Send`.
+unsafe impl Sync for Edges {}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_edges_new() -> crate::runtime::object::Ptr<Edges> {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlibPtr::into_glib_ptr(glib::Object::new::<Edges>()))
+}
+
+/// The options that `options` holds.
+pub(crate) fn decode_edges_object(
+    options: &Edges,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::values::Edges, mln_style::error::Error> {
+    let mut decoded = api::values::Edges::default();
+    let store = &options.imp().0;
+    if let Some(value) = store.value(0) {
+        decoded.top = Some(crate::runtime::options::get::<f64>(&value, name.field("top"))?);
+    }
+    if let Some(value) = store.value(1) {
+        decoded.bottom = Some(crate::runtime::options::get::<f64>(&value, name.field("bottom"))?);
+    }
+    Ok(decoded)
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_edges_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(Edges::static_type()))
+}
+
+mod camera_options_imp {
+    use glib::subclass::prelude::*;
+    use mln_ffi_runtime::api;
+
+    pub(crate) struct CameraOptions(pub(crate) crate::runtime::options::Store);
+
+    impl Default for CameraOptions {
+        fn default() -> Self {
+            Self(crate::runtime::options::Store::new(3))
+        }
+    }
+
+    /// What each property stands for, by its id less one.
+    const PROPERTIES: &[crate::runtime::options::Property] = &[
+        crate::runtime::options::Property::Value(0),
+        crate::runtime::options::Property::IsSet(0),
+        crate::runtime::options::Property::Value(1),
+        crate::runtime::options::Property::Value(2),
+        crate::runtime::options::Property::IsSet(2),
+    ];
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for CameraOptions {
+        const NAME: &'static str = "MapLibreCameraOptions";
+        type Type = super::CameraOptions;
+    }
+
+    impl ObjectImpl for CameraOptions {
+        fn properties() -> &'static [glib::ParamSpec] {
+            static SPECS: std::sync::LazyLock<Vec<glib::ParamSpec>> = std::sync::LazyLock::new(|| {
+                let _defaults = api::values::CameraOptions::default();
+                vec![
+                    glib::ParamSpecBoxed::builder::<super::LatLng>("center").build(),
+                    glib::ParamSpecBoolean::builder("center-set").build(),
+                    glib::ParamSpecObject::builder::<super::Edges>("padding").build(),
+                    glib::ParamSpecBoxed::builder::<super::Surface>("surface").build(),
+                    glib::ParamSpecBoolean::builder("surface-set").build(),
+                ]
+            });
+            &SPECS
+        }
+
+        fn set_property(&self, id: usize, value: &glib::Value, _pspec: &glib::ParamSpec) {
+            if let Some(&property) = PROPERTIES.get(id.wrapping_sub(1)) {
+                self.0.set(property, value);
+            }
+        }
+
+        fn property(&self, id: usize, pspec: &glib::ParamSpec) -> glib::Value {
+            match PROPERTIES.get(id.wrapping_sub(1)) {
+                Some(&property) => self.0.get(property, pspec),
+                None => pspec.default_value().clone(),
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    /// `MapLibreCameraOptions`.
+    pub(crate) struct CameraOptions(ObjectSubclass<camera_options_imp::CameraOptions>);
+}
+
+// SAFETY: the instance keeps its values behind a lock, and GObject's
+// references are atomic.
+unsafe impl Send for CameraOptions {}
+// SAFETY: as for `Send`.
+unsafe impl Sync for CameraOptions {}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_camera_options_new() -> crate::runtime::object::Ptr<CameraOptions> {
+    crate::runtime::export_infallible(|| {
+        glib::translate::IntoGlibPtr::into_glib_ptr(glib::Object::new::<CameraOptions>())
+    })
+}
+
+/// The options that `options` holds, or their defaults for null.
+///
+/// # Safety
+///
+/// `options` is null or a live `GTypeInstance`.
+pub(crate) unsafe fn decode_camera_options(
+    options: crate::runtime::object::Ptr<CameraOptions>,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::values::CameraOptions, mln_style::error::Error> {
+    match unsafe { crate::runtime::object::borrow_optional::<CameraOptions>(options, name) }? {
+        Some(options) => decode_camera_options_object(&options, name),
+        None => Ok(api::values::CameraOptions::default()),
+    }
+}
+
+/// The options that `options` holds.
+pub(crate) fn decode_camera_options_object(
+    options: &CameraOptions,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::values::CameraOptions, mln_style::error::Error> {
+    let mut decoded = api::values::CameraOptions::default();
+    let store = &options.imp().0;
+    if let Some(value) = store.value(0) {
+        decoded.center = crate::runtime::options::get::<Option<LatLng>>(&value, name.field("center"))?
+            .map(|value| decode_lat_lng(&value, name.field("center")))
+            .transpose()?;
+    }
+    if let Some(value) = store.value(1) {
+        decoded.padding = decode_edges_object(
+            crate::runtime::object::field(
+                crate::runtime::options::get::<Option<Edges>>(&value, name.field("padding"))?.as_ref(),
+                name.field("padding"),
+            )?,
+            name.field("padding"),
+        )?;
+    }
+    if let Some(value) = store.value(2) {
+        decoded.surface = crate::runtime::options::get::<Option<Surface>>(&value, name.field("surface"))?
+            .map(|value| decode_surface(&value, name.field("surface")))
+            .transpose()?;
+    }
+    Ok(decoded)
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_camera_options_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(CameraOptions::static_type()))
+}
+
+mod padding_options_imp {
+    use glib::subclass::prelude::*;
+    use mln_ffi_runtime::api;
+
+    pub(crate) struct PaddingOptions(pub(crate) crate::runtime::options::Store);
+
+    impl Default for PaddingOptions {
+        fn default() -> Self {
+            Self(crate::runtime::options::Store::new(1))
+        }
+    }
+
+    /// What each property stands for, by its id less one.
+    const PROPERTIES: &[crate::runtime::options::Property] =
+        &[crate::runtime::options::Property::Value(0), crate::runtime::options::Property::IsSet(0)];
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for PaddingOptions {
+        const NAME: &'static str = "MapLibrePaddingOptions";
+        type Type = super::PaddingOptions;
+    }
+
+    impl ObjectImpl for PaddingOptions {
+        fn properties() -> &'static [glib::ParamSpec] {
+            static SPECS: std::sync::LazyLock<Vec<glib::ParamSpec>> = std::sync::LazyLock::new(|| {
+                let _defaults = api::values::PaddingOptions::default();
+                vec![
+                    glib::ParamSpecObject::builder::<super::Edges>("edges").build(),
+                    glib::ParamSpecBoolean::builder("edges-set").build(),
+                ]
+            });
+            &SPECS
+        }
+
+        fn set_property(&self, id: usize, value: &glib::Value, _pspec: &glib::ParamSpec) {
+            if let Some(&property) = PROPERTIES.get(id.wrapping_sub(1)) {
+                self.0.set(property, value);
+            }
+        }
+
+        fn property(&self, id: usize, pspec: &glib::ParamSpec) -> glib::Value {
+            match PROPERTIES.get(id.wrapping_sub(1)) {
+                Some(&property) => self.0.get(property, pspec),
+                None => pspec.default_value().clone(),
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    /// `MapLibrePaddingOptions`.
+    pub(crate) struct PaddingOptions(ObjectSubclass<padding_options_imp::PaddingOptions>);
+}
+
+// SAFETY: the instance keeps its values behind a lock, and GObject's
+// references are atomic.
+unsafe impl Send for PaddingOptions {}
+// SAFETY: as for `Send`.
+unsafe impl Sync for PaddingOptions {}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_padding_options_new() -> crate::runtime::object::Ptr<PaddingOptions> {
+    crate::runtime::export_infallible(|| {
+        glib::translate::IntoGlibPtr::into_glib_ptr(glib::Object::new::<PaddingOptions>())
+    })
+}
+
+/// The options that `options` holds, or their defaults for null.
+///
+/// # Safety
+///
+/// `options` is null or a live `GTypeInstance`.
+pub(crate) unsafe fn decode_padding_options(
+    options: crate::runtime::object::Ptr<PaddingOptions>,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::values::PaddingOptions, mln_style::error::Error> {
+    match unsafe { crate::runtime::object::borrow_optional::<PaddingOptions>(options, name) }? {
+        Some(options) => decode_padding_options_object(&options, name),
+        None => Ok(api::values::PaddingOptions::default()),
+    }
+}
+
+/// The options that `options` holds.
+pub(crate) fn decode_padding_options_object(
+    options: &PaddingOptions,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::values::PaddingOptions, mln_style::error::Error> {
+    let mut decoded = api::values::PaddingOptions::default();
+    let store = &options.imp().0;
+    if let Some(value) = store.value(0) {
+        decoded.edges = crate::runtime::options::get::<Option<Edges>>(&value, name.field("edges"))?
+            .map(|object| decode_edges_object(&object, name.field("edges")))
+            .transpose()?;
+    }
+    Ok(decoded)
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_padding_options_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(PaddingOptions::static_type()))
+}
+
+/// The boxed type `MapLibreSourceState`.
+#[derive(Clone, glib::Boxed)]
+#[boxed_type(name = "MapLibreSourceState", nullable)]
+pub(crate) struct SourceState {
+    pub(crate) zoom: Option<f64>,
+    pub(crate) error: Option<i32>,
+}
+
+/// The mirror of `value`.
+pub(crate) fn encode_source_state(value: api::values::SourceState) -> SourceState {
+    SourceState { zoom: value.zoom, error: value.error.map(crate::runtime::value::error_kind_out) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_source_state_get_zoom(
+    this: *const SourceState,
+    zoom: *mut f64,
+) -> glib::ffi::gboolean {
+    crate::runtime::export_infallible(|| {
+        let Some(value) = (unsafe { crate::runtime::value::optional_boxed(this) }).and_then(|this| this.zoom) else {
+            return glib::ffi::GFALSE;
+        };
+        if !zoom.is_null() {
+            unsafe { zoom.write(value) };
+        }
+        glib::ffi::GTRUE
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_source_state_get_error(
+    this: *const SourceState,
+    error_: *mut i32,
+) -> glib::ffi::gboolean {
+    crate::runtime::export_infallible(|| {
+        let Some(value) = (unsafe { crate::runtime::value::optional_boxed(this) }).and_then(|this| this.error) else {
+            return glib::ffi::GFALSE;
+        };
+        if !error_.is_null() {
+            unsafe { error_.write(value) };
+        }
+        glib::ffi::GTRUE
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_source_state_copy(this: *const SourceState) -> *mut SourceState {
+    crate::runtime::export_infallible(|| {
+        unsafe { crate::runtime::value::optional_boxed(this) }
+            .map_or(core::ptr::null_mut(), |this| Box::into_raw(Box::new(this.clone())))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_source_state_free(this: *mut SourceState) {
+    crate::runtime::export_infallible(|| {
+        if !this.is_null() {
+            drop(unsafe { Box::from_raw(this) });
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_source_state_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(SourceState::static_type()))
+}
+
 /// The `GEnum` `MapLibreSurfaceKind`: values cross as their integers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, glib::Enum)]
 #[enum_type(name = "MapLibreSurfaceKind")]
@@ -70,7 +455,7 @@ pub(crate) extern "C" fn maplibre_surface_kind_get_type() -> glib::ffi::GType {
 
 /// The boxed type `MapLibreSurface`.
 #[derive(Clone, glib::Boxed)]
-#[boxed_type(name = "MapLibreSurface")]
+#[boxed_type(name = "MapLibreSurface", nullable)]
 pub(crate) enum Surface {
     Detached,
     Anchored(LatLng),
@@ -157,7 +542,7 @@ pub(crate) extern "C" fn maplibre_surface_get_type() -> glib::ffi::GType {
 
 /// The boxed type `MapLibreMapStatus`.
 #[derive(Clone, glib::Boxed)]
-#[boxed_type(name = "MapLibreMapStatus")]
+#[boxed_type(name = "MapLibreMapStatus", nullable)]
 pub(crate) struct MapStatus {
     pub(crate) surface: Surface,
     pub(crate) leader: Option<Map>,
@@ -181,7 +566,7 @@ pub(crate) unsafe extern "C" fn maplibre_map_status_get_leader(
     this: *const MapStatus,
 ) -> crate::runtime::object::Ptr<Map> {
     crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
         this.leader.as_ref().map_or(core::ptr::null_mut(), ObjectType::as_ptr)
     })
 }
@@ -206,6 +591,82 @@ pub(crate) unsafe extern "C" fn maplibre_map_status_free(this: *mut MapStatus) {
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn maplibre_map_status_get_type() -> glib::ffi::GType {
     crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(MapStatus::static_type()))
+}
+
+/// The boxed type `MapLibreFrameImages`.
+#[derive(Clone, glib::Boxed)]
+#[boxed_type(name = "MapLibreFrameImages", nullable)]
+pub(crate) struct FrameImages {
+    pub(crate) color: u64,
+    pub(crate) depth: u64,
+}
+
+/// The mirror of `value`.
+pub(crate) fn encode_frame_images(value: api::values::FrameImages) -> FrameImages {
+    FrameImages { color: value.color.0.get(), depth: value.depth.map_or(0, |value| value.0.get()) }
+}
+
+/// The surface's value of `value`, named `name`.
+pub(crate) fn decode_frame_images(
+    value: &FrameImages,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::values::FrameImages, mln_style::error::Error> {
+    let decoded = api::values::FrameImages {
+        color: api::values::ImageId(crate::runtime::value::native_id(value.color, name.field("color"))?),
+        depth: mln_ffi_runtime::vocab::NativeId::new(value.depth).map(api::values::ImageId),
+    };
+    Ok(decoded)
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_frame_images_new(
+    color: u64,
+    depth: u64,
+    error: crate::runtime::ErrorOut,
+) -> *mut FrameImages {
+    let call = || {
+        let value = FrameImages { color, depth };
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(value)))
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_frame_images_get_color(this: *const FrameImages) -> u64 {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
+        this.color
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_frame_images_get_depth(this: *const FrameImages) -> u64 {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
+        this.depth
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_frame_images_copy(this: *const FrameImages) -> *mut FrameImages {
+    crate::runtime::export_infallible(|| {
+        unsafe { crate::runtime::value::optional_boxed(this) }
+            .map_or(core::ptr::null_mut(), |this| Box::into_raw(Box::new(this.clone())))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_frame_images_free(this: *mut FrameImages) {
+    crate::runtime::export_infallible(|| {
+        if !this.is_null() {
+            drop(unsafe { Box::from_raw(this) });
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_frame_images_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(FrameImages::static_type()))
 }
 
 mod frame_imp {
@@ -246,6 +707,15 @@ unsafe impl Sync for Frame {}
 /// The `GObject` of each frame.
 static FRAME_OBJECTS: crate::runtime::object::Identity<api::values::Frame, Frame> =
     crate::runtime::object::Identity::new();
+
+/// The `GObject` of `object`: the one that holds it, or a new one.
+pub(crate) fn wrap_frame(object: api::values::Frame) -> Frame {
+    FRAME_OBJECTS.wrap(object, |object| {
+        let wrapper: Frame = glib::Object::new();
+        wrapper.imp().0.fill(object, "frame");
+        wrapper
+    })
+}
 
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn maplibre_frame_get_type() -> glib::ffi::GType {
@@ -305,6 +775,57 @@ pub(crate) extern "C" fn maplibre_map_get_type() -> glib::ffi::GType {
 }
 
 #[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_frame_get_images(
+    this: crate::runtime::object::Ptr<Frame>,
+    error: crate::runtime::ErrorOut,
+) -> *mut FrameImages {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let this = unsafe { crate::runtime::object::borrow::<Frame>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            let result = object.get_images()?;
+            Box::into_raw(Box::new(encode_frame_images(result)))
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_frame_present(
+    this: crate::runtime::object::Ptr<Frame>,
+    times: u32,
+    error: crate::runtime::ErrorOut,
+) -> glib::ffi::gboolean {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let this = unsafe { crate::runtime::object::borrow::<Frame>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            object.present(times)?;
+            this.imp().0.handle()?.consume();
+            glib::ffi::GTRUE
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_frame_discard(
+    this: crate::runtime::object::Ptr<Frame>,
+    error: crate::runtime::ErrorOut,
+) -> glib::ffi::gboolean {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let this = unsafe { crate::runtime::object::borrow::<Frame>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            object.discard()?;
+            this.imp().0.handle()?.consume();
+            glib::ffi::GTRUE
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn maplibre_map_new(
     surface: *const Surface,
     error: crate::runtime::ErrorOut,
@@ -323,6 +844,42 @@ pub(crate) unsafe extern "C" fn maplibre_map_new(
 }
 
 #[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_map_jump_to(
+    this: crate::runtime::object::Ptr<Map>,
+    options: crate::runtime::object::Ptr<CameraOptions>,
+    error: crate::runtime::ErrorOut,
+) -> glib::ffi::gboolean {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let options = unsafe { decode_camera_options(options, crate::runtime::Name::Arg("options")) }?;
+            let this = unsafe { crate::runtime::object::borrow::<Map>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            object.jump_to(options)?;
+            glib::ffi::GTRUE
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_map_pad(
+    this: crate::runtime::object::Ptr<Map>,
+    options: crate::runtime::object::Ptr<PaddingOptions>,
+    error: crate::runtime::ErrorOut,
+) -> glib::ffi::gboolean {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let options = unsafe { decode_padding_options(options, crate::runtime::Name::Arg("options")) }?;
+            let this = unsafe { crate::runtime::object::borrow::<Map>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            object.pad(options)?;
+            glib::ffi::GTRUE
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn maplibre_map_get_center(
     this: crate::runtime::object::Ptr<Map>,
     error: crate::runtime::ErrorOut,
@@ -333,6 +890,52 @@ pub(crate) unsafe extern "C" fn maplibre_map_get_center(
             let object = this.imp().0.get()?;
             let result = object.get_center();
             Box::into_raw(Box::new(encode_lat_lng(result)))
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_map_get_zoom(
+    this: crate::runtime::object::Ptr<Map>,
+    value: *mut f64,
+    error: crate::runtime::ErrorOut,
+) -> glib::ffi::gboolean {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let this = unsafe { crate::runtime::object::borrow::<Map>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            let result = object.get_zoom();
+            match result {
+                Some(inner) => {
+                    if !value.is_null() {
+                        unsafe { value.write(inner) };
+                    }
+                    glib::ffi::GTRUE
+                }
+                None => glib::ffi::GFALSE,
+            }
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_map_get_source_state(
+    this: crate::runtime::object::Ptr<Map>,
+    id: *const core::ffi::c_char,
+    error: crate::runtime::ErrorOut,
+) -> *mut SourceState {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let id = unsafe { crate::runtime::value::text(id, crate::runtime::Name::Arg("id")) }?;
+            let this = unsafe { crate::runtime::object::borrow::<Map>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            let result = object.get_source_state(&id)?;
+            match result {
+                Some(value) => Box::into_raw(Box::new(encode_source_state(value))),
+                None => core::ptr::null_mut(),
+            }
         })
     };
     unsafe { crate::runtime::export(error, call) }
@@ -405,6 +1008,30 @@ pub(crate) unsafe extern "C" fn maplibre_map_follow(
             let object = this.imp().0.get()?;
             object.follow(leader.as_ref())?;
             glib::ffi::GTRUE
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_map_acquire_frame(
+    this: crate::runtime::object::Ptr<Map>,
+    images: *const FrameImages,
+    error: crate::runtime::ErrorOut,
+) -> crate::runtime::object::Ptr<Frame> {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let images = decode_frame_images(
+                unsafe { crate::runtime::value::boxed(images, crate::runtime::Name::Arg("images")) }?,
+                crate::runtime::Name::Arg("images"),
+            )?;
+            let this = unsafe { crate::runtime::object::borrow::<Map>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            let result = object.acquire_frame(images)?;
+            match result {
+                Some(value) => glib::translate::IntoGlibPtr::into_glib_ptr(wrap_frame(value)),
+                None => core::ptr::null_mut(),
+            }
         })
     };
     unsafe { crate::runtime::export(error, call) }

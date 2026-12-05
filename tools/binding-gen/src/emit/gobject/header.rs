@@ -12,11 +12,11 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use mln_ffi_model::naming::upper;
-use mln_ffi_model::schema::{ErrorKind, Field, Prim, Role, TypeDef, TypeKind, TypeRef};
+use mln_ffi_model::schema::{ErrorKind, Field, IdWidth, Prim, Role, TypeDef, TypeKind, TypeRef};
 
 use super::docs::{self, Tag};
 use super::names::{self, CONSTANT_PREFIX, NAMESPACE, SYMBOL_PREFIX};
-use super::plan::{GFunction, GParam, Plan, Returns, Shape, Type, supplied};
+use super::plan::{Delivery, GFunction, ParamPlan, Plan, Returns, Shape, Type, scoped, supplied};
 
 /// The first line of the header.
 pub(crate) const BANNER: &str =
@@ -28,6 +28,7 @@ pub(crate) fn header(plan: &Plan<'_>) -> Result<String, String> {
     out.push_str("\n#pragma once\n\n#include <gio/gio.h>\n\nG_BEGIN_DECLS\n\n");
     errors(&mut out);
     stream_base(&mut out);
+    signal_class(&mut out);
     for constant in &plan.index.api.constants {
         let _ = write!(
             out,
@@ -216,6 +217,41 @@ fn stream_base(out: &mut String) {
     let _ = writeln!(out, "guint64 {SYMBOL_PREFIX}_stream_get_dropped ({NAMESPACE}Stream *self);\n");
 }
 
+/// The class of a host's wake, which the binding's runtime implements.
+fn signal_class(out: &mut String) {
+    let body = vec![
+        format!(
+            "The library's wakes, which a [class@{NAMESPACE}.Signal] emits as its \
+             [signal@{NAMESPACE}.Signal::wake] signal, on the main context that was thread-default where it was made. \
+             An options property that takes one tells the host that work is ready."
+        ),
+        "One emission stands for every wake that came since the last: wakes that come while one waits add none."
+            .to_owned(),
+    ];
+    let _ = write!(out, "{}", docs::block(&format!("{NAMESPACE}Signal"), &[], &[], &body, None));
+    let _ = writeln!(out, "{}\n", declare("signal", "GObject"));
+    let tags = [Tag::new("self", &[], "the signal")];
+    let body = vec!["Emitted once the library wakes the host, until the signal is closed.".to_owned()];
+    let _ = write!(out, "{}", docs::block(&format!("{NAMESPACE}Signal::wake"), &[], &tags, &body, None));
+    out.push('\n');
+    prototype(
+        out,
+        &format!("{SYMBOL_PREFIX}_signal_new"),
+        None,
+        &[],
+        Some((format!("{NAMESPACE}Signal *"), vec!["(transfer full)".to_owned()], "a new signal".to_owned())),
+        &["Creates a signal that no wake feeds yet.".to_owned()],
+    );
+    prototype(
+        out,
+        &format!("{SYMBOL_PREFIX}_signal_close"),
+        Some(CParam::new(format!("{NAMESPACE}Signal *"), "self", &[], "a signal")),
+        &[],
+        None,
+        &["Ends the signal: later wakes emit nothing.".to_owned()],
+    );
+}
+
 /// The doc block of a type: its doc, and, for a struct with public fields,
 /// each field's.
 fn type_block(plan: &Plan<'_>, ty: &Type<'_>) -> String {
@@ -365,16 +401,31 @@ fn plain(plan: &Plan<'_>, out: &mut String, ty: &Type<'_>) -> Result<(), String>
 
 /// The C type of a value of `ty` that a struct holds, a function returns
 /// by value or a getter of a plain value returns: a number, a boolean, an
-/// enum, flags or a plain record.
-fn value_type(plan: &Plan<'_>, ty: &TypeRef) -> Result<String, String> {
+/// enum, flags, an error kind, a platform object's ID or pointer, or a
+/// plain record.
+pub(crate) fn value_type(plan: &Plan<'_>, ty: &TypeRef) -> Result<String, String> {
+    if let Some((_, inner)) = plan.newtype(ty) {
+        return value_type(plan, inner);
+    }
     Ok(match ty {
         TypeRef::Prim(prim) => prim_type(*prim).to_owned(),
+        TypeRef::ErrorKind => format!("{NAMESPACE}Error"),
+        TypeRef::NativeId(width) => id_type(*width).to_owned(),
+        TypeRef::NativePointer => "gpointer".to_owned(),
         TypeRef::Ref(id) => match plan.ty(id).map(|ty| ty.shape) {
             Some(Shape::Enum | Shape::Flags | Shape::Plain) => names::type_name(id),
             _ => return Err(format!("`{id}` isn't a plain value")),
         },
         _ => return Err("a value that isn't plain".to_owned()),
     })
+}
+
+/// The C type of a platform object's ID.
+pub(crate) fn id_type(width: IdWidth) -> &'static str {
+    match width {
+        IdWidth::U32 => "guint32",
+        IdWidth::U64 => "guint64",
+    }
 }
 
 /// The C type of a primitive.
@@ -400,48 +451,88 @@ pub(crate) fn prim_type(prim: Prim) -> &'static str {
 pub(crate) struct CParam {
     pub(crate) ty: String,
     pub(crate) name: String,
-    pub(crate) annotations: Vec<&'static str>,
+    pub(crate) annotations: Vec<String>,
     pub(crate) text: String,
 }
 
 impl CParam {
-    fn new(
-        ty: impl Into<String>,
-        name: impl Into<String>,
-        annotations: &[&'static str],
-        text: impl Into<String>,
-    ) -> Self {
-        Self { ty: ty.into(), name: name.into(), annotations: annotations.to_vec(), text: text.into() }
+    fn new(ty: impl Into<String>, name: impl Into<String>, annotations: &[&str], text: impl Into<String>) -> Self {
+        Self {
+            ty: ty.into(),
+            name: name.into(),
+            annotations: annotations.iter().map(|annotation| (*annotation).to_owned()).collect(),
+            text: text.into(),
+        }
     }
 }
 
+/// How a list's items lie in a C array: by value, or as pointers to them.
+pub(crate) enum Items {
+    /// The values themselves, of the C type.
+    Values(String),
+    /// A pointer to each, of the C type that the pointer points to.
+    Pointers(String),
+    /// `NULL`-terminated strings.
+    Strings,
+}
+
+/// How the items of a list of `item` lie in a C array.
+pub(crate) fn items(plan: &Plan<'_>, item: &TypeRef) -> Result<Items, String> {
+    if let Some((_, inner)) = plan.newtype(item) {
+        return items(plan, inner);
+    }
+    Ok(match item {
+        TypeRef::String => Items::Strings,
+        TypeRef::Ref(id) => match plan.ty(id).map(|ty| ty.shape) {
+            Some(Shape::Enum | Shape::Flags | Shape::Plain) => Items::Values(names::type_name(id)),
+            Some(Shape::Record | Shape::Union | Shape::Class) => Items::Pointers(names::type_name(id)),
+            _ => return Err(format!("`{id}` has no GObject form")),
+        },
+        item => Items::Values(value_type(plan, item)?),
+    })
+}
+
 /// The C parameters of a value of `ty` named `name`, which a call takes:
-/// one, or a list's items and length.
+/// one, a list's items and length, or an optional number's flag and
+/// value.
 pub(crate) fn in_params(plan: &Plan<'_>, ty: &TypeRef, name: &str, text: &str) -> Result<Vec<CParam>, String> {
+    if let Some((_, inner)) = plan.newtype(ty) {
+        return in_params(plan, inner, name, text);
+    }
     let name = names::param(name);
+    if optional_plain(plan, ty) {
+        let TypeRef::Optional(inner) = ty else { return Err("not optional".to_owned()) };
+        return Ok(vec![
+            CParam::new("gboolean", format!("has_{name}"), &[], format!("whether @{name} holds a value")),
+            CParam::new(value_type(plan, inner)?, name, &[], text),
+        ]);
+    }
     let (inner, nullable) = match ty {
-        TypeRef::Optional(inner) => (&**inner, true),
+        TypeRef::Optional(inner) => (plan.newtype(inner).map_or(&**inner, |(_, inner)| inner), true),
         ty => (ty, false),
     };
-    let nullable_annotation: &[&'static str] = if nullable { &["(nullable)"] } else { &[] };
+    let nullable_annotation: &[&str] = if nullable { &["(nullable)"] } else { &[] };
     Ok(match inner {
-        TypeRef::Prim(prim) => vec![CParam::new(prim_type(*prim), name, &[], text)],
         TypeRef::String => vec![CParam::new("const gchar *", name, nullable_annotation, text)],
         TypeRef::Json => vec![CParam::new("GVariant *", name, nullable_annotation, text)],
         TypeRef::Bytes => vec![CParam::new("GBytes *", name, &[], text)],
-        TypeRef::List(item) => match &**item {
-            TypeRef::String => {
+        TypeRef::NativePointer => vec![CParam::new("gpointer", name, nullable_annotation, text)],
+        TypeRef::List(item) => match items(plan, item)? {
+            Items::Strings => {
                 vec![CParam::new("const gchar * const *", name, &["(array zero-terminated=1)", "(nullable)"], text)]
             }
-            TypeRef::Prim(prim) => {
+            Items::Values(c) | Items::Pointers(c) => {
                 let count = format!("n_{name}");
-                let length: &'static str = Box::leak(format!("(array length={count})").into_boxed_str());
+                let length = format!("(array length={count})");
+                let ty = match items(plan, item)? {
+                    Items::Pointers(_) => format!("{c} **"),
+                    _ => format!("const {c} *"),
+                };
                 vec![
-                    CParam::new(format!("const {} *", prim_type(*prim)), name.clone(), &[length, "(nullable)"], text),
+                    CParam::new(ty, name.clone(), &[length.as_str(), "(nullable)"], text),
                     CParam::new("gsize", count, &[], format!("the length of @{name}")),
                 ]
             }
-            _ => return Err("a list of other values".to_owned()),
         },
         TypeRef::Ref(id) => {
             let shape = plan.ty(id).map(|ty| ty.shape).ok_or_else(|| format!("`{id}` has no GObject form"))?;
@@ -455,7 +546,7 @@ pub(crate) fn in_params(plan: &Plan<'_>, ty: &TypeRef, name: &str, text: &str) -
                 }
             }
         }
-        _ => return Err("a value of another kind".to_owned()),
+        inner => vec![CParam::new(value_type(plan, inner)?, name, &[], text)],
     })
 }
 
@@ -467,23 +558,25 @@ pub(crate) fn out_type(
     ty: &TypeRef,
     name: &str,
     owned: bool,
-) -> Result<(String, Vec<&'static str>, Vec<CParam>), String> {
+) -> Result<(String, Vec<String>, Vec<CParam>), String> {
+    if let Some((_, inner)) = plan.newtype(ty) {
+        return out_type(plan, inner, name, owned);
+    }
     let (inner, nullable) = match ty {
-        TypeRef::Optional(inner) => (&**inner, true),
+        TypeRef::Optional(inner) => (plan.newtype(inner).map_or(&**inner, |(_, inner)| inner), true),
         ty => (ty, false),
     };
-    let transfer: &'static str = if owned { "(transfer full)" } else { "(transfer none)" };
-    let mut annotations: Vec<&'static str> = Vec::new();
-    let pointer = |annotations: &mut Vec<&'static str>| {
-        annotations.push(transfer);
+    let transfer = if owned { "(transfer full)" } else { "(transfer none)" };
+    let mut annotations: Vec<String> = Vec::new();
+    let pointer = |annotations: &mut Vec<String>| {
+        annotations.push(transfer.to_owned());
         if nullable {
-            annotations.push("(nullable)");
+            annotations.push("(nullable)".to_owned());
         }
     };
     let constness = if owned { "" } else { "const " };
     let mut extra = Vec::new();
     let c = match inner {
-        TypeRef::Prim(prim) => prim_type(*prim).to_owned(),
         TypeRef::String => {
             pointer(&mut annotations);
             format!("{constness}gchar *")
@@ -496,19 +589,31 @@ pub(crate) fn out_type(
             pointer(&mut annotations);
             "GBytes *".to_owned()
         }
-        TypeRef::List(item) => match &**item {
-            TypeRef::String => {
-                annotations.extend([transfer, "(array zero-terminated=1)"]);
+        TypeRef::NativePointer => {
+            if nullable {
+                annotations.push("(nullable)".to_owned());
+            }
+            "gpointer".to_owned()
+        }
+        TypeRef::List(item) => match items(plan, item)? {
+            Items::Strings => {
+                annotations.extend([transfer.to_owned(), "(array zero-terminated=1)".to_owned()]);
                 if owned { "gchar **".to_owned() } else { "const gchar * const *".to_owned() }
             }
-            TypeRef::Prim(prim) => {
+            Items::Values(c) => {
                 let count = format!("n_{name}");
-                let length: &'static str = Box::leak(format!("(array length={count})").into_boxed_str());
-                annotations.extend([transfer, length]);
+                annotations.extend([transfer.to_owned(), format!("(array length={count})")]);
                 extra.push(CParam::new("gsize *", count, &["(out)"], "where the list's length goes"));
-                format!("{constness}{} *", prim_type(*prim))
+                format!("{constness}{c} *")
             }
-            _ => return Err("a list of other values".to_owned()),
+            Items::Pointers(c) => {
+                let count = format!("n_{name}");
+                // A getter lends the items in an array of its own.
+                let transfer = if owned { "(transfer full)" } else { "(transfer container)" };
+                annotations.extend([transfer.to_owned(), format!("(array length={count})")]);
+                extra.push(CParam::new("gsize *", count, &["(out)"], "where the list's length goes"));
+                format!("{c} **")
+            }
         },
         TypeRef::Ref(id) => {
             let shape = plan.ty(id).map(|ty| ty.shape).ok_or_else(|| format!("`{id}` has no GObject form"))?;
@@ -524,43 +629,55 @@ pub(crate) fn out_type(
                 }
             }
         }
-        _ => return Err("a value of another kind".to_owned()),
+        inner => value_type(plan, inner)?,
     };
     Ok((c, annotations, extra))
 }
 
-/// Whether `ty` is an optional number, enum or flags value, which a getter
-/// returns through an out parameter beside whether it holds one.
+/// Whether `ty` is an optional number, enum, flags or error kind value,
+/// which crosses beside whether it holds one.
 pub(crate) fn optional_plain(plan: &Plan<'_>, ty: &TypeRef) -> bool {
     match ty {
-        TypeRef::Optional(inner) => match &**inner {
-            TypeRef::Prim(_) => true,
-            TypeRef::Ref(id) => matches!(plan.ty(id).map(|ty| ty.shape), Some(Shape::Enum | Shape::Flags)),
-            _ => false,
-        },
+        TypeRef::Optional(inner) => is_plain_value(plan, inner),
         _ => false,
     }
 }
+
+/// Whether `ty` is a number, an enum, flags or an error kind, which a
+/// getter returns through an out parameter where it's optional.
+pub(crate) fn is_plain_value(plan: &Plan<'_>, ty: &TypeRef) -> bool {
+    if let Some((_, inner)) = plan.newtype(ty) {
+        return is_plain_value(plan, inner);
+    }
+    match ty {
+        TypeRef::Prim(_) | TypeRef::ErrorKind => true,
+        TypeRef::Ref(id) => matches!(plan.ty(id).map(|ty| ty.shape), Some(Shape::Enum | Shape::Flags)),
+        _ => false,
+    }
+}
+
+/// What a function returns: its C type, the annotations and the text of
+/// its `Returns:` tag.
+type CReturn = (String, Vec<String>, String);
 
 /// A function's declaration: its doc block and its prototype.
 fn prototype(
     out: &mut String,
     symbol: &str,
-    annotations: &[String],
     self_param: Option<CParam>,
     params: &[CParam],
-    returns: Option<(String, Vec<&'static str>, String)>,
+    returns: Option<CReturn>,
     body: &[String],
 ) {
     let mut all: Vec<CParam> = self_param.into_iter().collect();
     all.extend(params.iter().cloned());
     let tags: Vec<Tag> =
-        all.iter().map(|param| Tag::new(param.name.clone(), &param.annotations, param.text.clone())).collect();
+        all.iter().map(|param| Tag::owned(param.name.clone(), param.annotations.clone(), param.text.clone())).collect();
     let (c_return, returns_tag) = match returns {
-        Some((ty, annotations, text)) => (ty, Some(Tag::new("", &annotations, text))),
+        Some((ty, annotations, text)) => (ty, Some(Tag::owned("", annotations, text))),
         None => ("void".to_owned(), None),
     };
-    let _ = write!(out, "{}", docs::block(symbol, annotations, &tags, body, returns_tag.as_ref()));
+    let _ = write!(out, "{}", docs::block(symbol, &[], &tags, body, returns_tag.as_ref()));
     let list: Vec<String> = all.iter().map(c_param).collect();
     let list = if list.is_empty() { "void".to_owned() } else { list.join(", ") };
     let _ = writeln!(out, "{c_return}{}{symbol} ({list});\n", if c_return.ends_with('*') { "" } else { " " });
@@ -583,24 +700,33 @@ fn self_param(id: &str, constant: bool) -> CParam {
 }
 
 /// The functions of a type: a record's constructor and getters, a union's
-/// constructors and getters, options' constructor, and a boxed type's copy
-/// and free.
+/// constructors and getters, options' constructor, a boxed type's copy and
+/// free, and the `_close` of an object that a scope holds.
 fn type_functions(plan: &Plan<'_>, out: &mut String, ty: &Type<'_>) -> Result<(), String> {
     let def = ty.def;
     let symbol = names::symbol(&def.id);
     let name = names::type_name(&def.id);
     let noun = docs::noun(&def.id);
     match (&def.kind, ty.shape) {
-        (_, Shape::Class | Shape::Enum | Shape::Flags) => {}
+        (_, Shape::Class) => {
+            if scoped(def) {
+                let body = vec![format!(
+                    "Ends the scope that {} holds. Dropping its last reference ends it too; later calls of its methods \
+                     fail with %{CONSTANT_PREFIX}_ERROR_INVALID_STATE.",
+                    a(&noun)
+                )];
+                prototype(out, &format!("{symbol}_close"), Some(self_param(&def.id, false)), &[], None, &body);
+            }
+        }
+        (_, Shape::Enum | Shape::Flags) => {}
         (TypeKind::Options { .. }, Shape::Options) => {
             let body = vec![format!("Creates {noun} at their defaults, which its properties change.")];
             prototype(
                 out,
                 &format!("{symbol}_new"),
-                &[],
                 None,
                 &[],
-                Some((format!("{name} *"), vec!["(transfer full)"], format!("new {noun}"))),
+                Some((format!("{name} *"), vec!["(transfer full)".to_owned()], format!("new {noun}"))),
                 &body,
             );
         }
@@ -608,17 +734,16 @@ fn type_functions(plan: &Plan<'_>, out: &mut String, ty: &Type<'_>) -> Result<()
             if ty.shape == Shape::Record && plan.decoded.contains(def.id.as_str()) {
                 let mut params = Vec::new();
                 for field in fields {
-                    params.extend(constructor_params(plan, field)?);
+                    params.extend(in_params(plan, &field.ty, &field.name, &field_text(plan, field))?);
                 }
                 params.push(error_param());
                 let body = vec![format!("Creates {}.", a(&noun))];
                 prototype(
                     out,
                     &format!("{symbol}_new"),
-                    &[],
                     None,
                     &params,
-                    Some((format!("{name} *"), vec!["(transfer full)"], format!("a new {noun}"))),
+                    Some((format!("{name} *"), vec!["(transfer full)".to_owned()], format!("a new {noun}"))),
                     &body,
                 );
             }
@@ -630,17 +755,15 @@ fn type_functions(plan: &Plan<'_>, out: &mut String, ty: &Type<'_>) -> Result<()
             copy_free(out, def);
         }
         (TypeKind::Union { variants, .. }, Shape::Union) => {
-            for variant in variants {
+            let kind = format!("{}_kind", def.id);
+            for variant in variants.iter().filter(|variant| plan.has_variant(def, &variant.name)) {
                 let mut params = Vec::new();
                 if let Some(payload) = &variant.payload {
                     params.extend(in_params(plan, payload, &variant.name, &variant_text(plan, variant))?);
                 }
                 params.push(error_param());
-                let mut body = vec![format!(
-                    "Creates {} of the kind %{}.",
-                    a(&noun),
-                    names::constant(&format!("{}_kind", def.id), &variant.name)
-                )];
+                let mut body =
+                    vec![format!("Creates {} of the kind %{}.", a(&noun), names::constant(&kind, &variant.name))];
                 body.extend(docs::paragraphs(plan, &variant.doc));
                 if let Some(platforms) = &variant.platforms {
                     body.push(docs::platforms(platforms));
@@ -648,39 +771,35 @@ fn type_functions(plan: &Plan<'_>, out: &mut String, ty: &Type<'_>) -> Result<()
                 prototype(
                     out,
                     &format!("{symbol}_new_{}", variant.name),
-                    &[],
                     None,
                     &params,
-                    Some((format!("{name} *"), vec!["(transfer full)"], format!("a new {noun}"))),
+                    Some((format!("{name} *"), vec!["(transfer full)".to_owned()], format!("a new {noun}"))),
                     &body,
                 );
             }
-            let kind = format!("{}_kind", def.id);
             prototype(
                 out,
                 &format!("{symbol}_get_kind"),
-                &[],
                 Some(self_param(&def.id, true)),
                 &[],
                 Some((names::type_name(&kind), vec![], "the kind of @self".to_owned())),
                 &[format!("Reads the kind of {}.", a(&noun))],
             );
-            for variant in variants {
+            for variant in variants.iter().filter(|variant| plan.has_variant(def, &variant.name)) {
                 let Some(payload) = &variant.payload else { continue };
                 let getter_symbol = format!("{symbol}_get_{}", variant.name);
                 let kind_constant = names::constant(&kind, &variant.name);
-                if is_plain_value(plan, payload) {
+                let body = vec![format!("Reads the payload of {} of the kind %{kind_constant}.", a(&noun))];
+                if is_plain_value(plan, payload) || matches!(payload, TypeRef::NativePointer | TypeRef::NativeId(_)) {
                     let out_param = CParam::new(
                         format!("{} *", value_type(plan, payload)?),
                         names::param(&variant.name),
                         &["(out)", "(optional)"],
                         "where the payload goes",
                     );
-                    let body = vec![format!("Reads the payload of {} of the kind %{kind_constant}.", a(&noun))];
                     prototype(
                         out,
                         &getter_symbol,
-                        &[],
                         Some(self_param(&def.id, true)),
                         &[out_param],
                         Some(("gboolean".to_owned(), vec![], format!("whether @self is of the kind %{kind_constant}"))),
@@ -689,11 +808,9 @@ fn type_functions(plan: &Plan<'_>, out: &mut String, ty: &Type<'_>) -> Result<()
                 } else {
                     let (c, annotations, extra) =
                         out_type(plan, &TypeRef::Optional(Box::new(payload.clone())), &variant.name, false)?;
-                    let body = vec![format!("Reads the payload of {} of the kind %{kind_constant}.", a(&noun))];
                     prototype(
                         out,
                         &getter_symbol,
-                        &[],
                         Some(self_param(&def.id, true)),
                         &extra,
                         Some((c, annotations, "the payload, or %NULL when @self is of another kind".to_owned())),
@@ -708,38 +825,10 @@ fn type_functions(plan: &Plan<'_>, out: &mut String, ty: &Type<'_>) -> Result<()
     Ok(())
 }
 
-/// Whether `ty` is a number, an enum or flags, which a getter returns
-/// through an out parameter where it's optional.
-fn is_plain_value(plan: &Plan<'_>, ty: &TypeRef) -> bool {
-    match ty {
-        TypeRef::Prim(_) => true,
-        TypeRef::Ref(id) => matches!(plan.ty(id).map(|ty| ty.shape), Some(Shape::Enum | Shape::Flags)),
-        _ => false,
-    }
-}
-
 /// A variant's doc, as its constructor's parameter's text.
 fn variant_text(plan: &Plan<'_>, variant: &mln_ffi_model::schema::Variant) -> String {
     let text = docs::inline(plan, &variant.doc);
     if text.is_empty() { "the payload".to_owned() } else { text }
-}
-
-/// The parameters of a record's constructor for `field`.
-fn constructor_params(plan: &Plan<'_>, field: &Field) -> Result<Vec<CParam>, String> {
-    let text = field_text(plan, field);
-    if optional_plain(plan, &field.ty) {
-        let TypeRef::Optional(inner) = &field.ty else { return Err("not optional".to_owned()) };
-        return Ok(vec![
-            CParam::new(
-                "gboolean",
-                format!("has_{}", field.name),
-                &[],
-                format!("whether @{} holds a value", field.name),
-            ),
-            CParam::new(value_type(plan, inner)?, names::param(&field.name), &[], text),
-        ]);
-    }
-    in_params(plan, &field.ty, &field.name, &text)
 }
 
 /// The getter of an opaque record's field.
@@ -759,7 +848,6 @@ fn getter(plan: &Plan<'_>, out: &mut String, def: &TypeDef, field: &Field) -> Re
         prototype(
             out,
             &symbol,
-            &[],
             Some(self_param(&def.id, true)),
             &[out_param],
             Some(("gboolean".to_owned(), vec![], format!("whether @self has a {}", docs::noun(&field.name)))),
@@ -771,7 +859,6 @@ fn getter(plan: &Plan<'_>, out: &mut String, def: &TypeDef, field: &Field) -> Re
     prototype(
         out,
         &symbol,
-        &[],
         Some(self_param(&def.id, true)),
         &extra,
         Some((c, annotations, format!("the {}", docs::noun(&field.name)))),
@@ -788,16 +875,14 @@ fn copy_free(out: &mut String, def: &TypeDef) {
     prototype(
         out,
         &format!("{symbol}_copy"),
-        &[],
         Some(self_param(&def.id, true)),
         &[],
-        Some((format!("{name} *"), vec!["(transfer full)"], "a copy of @self".to_owned())),
+        Some((format!("{name} *"), vec!["(transfer full)".to_owned()], "a copy of @self".to_owned())),
         &[format!("Copies {}.", a(&noun))],
     );
     prototype(
         out,
         &format!("{symbol}_free"),
-        &[],
         Some(CParam::new(format!("{name} *"), "self", &[], format!("a {noun}"))),
         &[],
         None,
@@ -809,7 +894,9 @@ fn copy_free(out: &mut String, def: &TypeDef) {
 fn properties(plan: &Plan<'_>, out: &mut String, ty: &Type<'_>) -> Result<(), String> {
     let TypeKind::Options { fields, .. } = &ty.def.kind else { return Err(format!("`{}` isn't options", ty.def.id)) };
     let name = names::type_name(&ty.def.id);
-    for field in fields.iter().filter(|field| !supplied(plan.index, &field.ty)) {
+    for field in
+        fields.iter().filter(|field| !supplied(plan.index, &field.ty) && plan.has_property(ty.def, &field.name))
+    {
         let mut body = docs::paragraphs(plan, &field.doc);
         if field.bit.get().is_some() {
             body.push(format!(
@@ -818,10 +905,24 @@ fn properties(plan: &Plan<'_>, out: &mut String, ty: &Type<'_>) -> Result<(), St
                 names::kebab(&field.name)
             ));
         }
-        if let TypeRef::List(item) = &field.ty
-            && let TypeRef::Prim(prim) = &**item
-        {
-            body.push(format!("A `GVariant` of the type `a{}`.", variant_code(*prim)));
+        let value = match &field.ty {
+            TypeRef::Optional(inner) => &**inner,
+            ty => ty,
+        };
+        let value = plan.newtype(value).map_or(value, |(_, inner)| inner);
+        match value {
+            TypeRef::List(item) => {
+                let item = plan.newtype(item).map_or(&**item, |(_, inner)| inner);
+                if let TypeRef::Prim(prim) = item {
+                    body.push(format!("A `GVariant` of the type `a{}`.", variant_code(*prim)));
+                }
+            }
+            TypeRef::Wake => body.push(format!(
+                "A [class@{NAMESPACE}.Signal] that emits [signal@{NAMESPACE}.Signal::wake] for the library's wakes, or \
+                 %NULL for none."
+            )),
+            TypeRef::ErrorKind => body.push(format!("A [error@{NAMESPACE}.Error].")),
+            _ => {}
         }
         let _ = write!(out, "{}", docs::block(&format!("{name}:{}", names::kebab(&field.name)), &[], &[], &body, None));
         if field.bit.get().is_some() {
@@ -862,38 +963,76 @@ fn a(noun: &str) -> String {
     format!("{article} {noun}")
 }
 
-/// A function of the surface: its declaration, or its `_async` and
-/// `_finish`.
-fn function_decl(plan: &Plan<'_>, out: &mut String, function: &GFunction<'_>) -> Result<(), String> {
-    let model = function.model;
-    let receiver = match (&model.owner, model.role) {
-        (Some(owner), Role::Method | Role::Release | Role::Dispose) => Some(self_param(owner, false)),
-        _ => None,
-    };
+/// The C parameters of a function's inputs, in their order: each value's,
+/// options' object, rules' record, and a registration's fields.
+fn function_params(plan: &Plan<'_>, function: &GFunction<'_>) -> Result<Vec<CParam>, String> {
     let mut params = Vec::new();
     for param in &function.params {
         match param {
-            GParam::Value(param) => {
-                let text = format!("the {}", docs::noun(&param.name));
-                params.extend(in_params(plan, &param.ty, &param.name, &text)?);
+            ParamPlan::Value { arg } => {
+                let input = &function.inputs[*arg];
+                let text = format!("the {}", docs::noun(input.name));
+                params.extend(in_params(plan, &input.ty, input.name, &text)?);
             }
-            GParam::Options { param, def } => params.push(CParam::new(
+            ParamPlan::Options { name, def, .. } => params.push(CParam::new(
                 format!("{} *", names::type_name(&def.id)),
-                names::param(&param.name),
+                names::param(name),
                 &["(nullable)"],
                 format!("the {}, or %NULL for their defaults", docs::noun(&def.id)),
             )),
-            GParam::Registration { fields, .. } => {
-                for field in *fields {
+            ParamPlan::Registration { delivery, fields, .. } => {
+                if let Delivery::Rules { def, .. } = delivery {
+                    let text = docs::inline(plan, &def.doc);
+                    let text = if text.is_empty() { "the rules".to_owned() } else { text };
+                    params.extend(in_params(plan, &TypeRef::Ref(def.id.clone()), "rules", &text)?);
+                }
+                for (field, _) in fields {
                     params.extend(in_params(plan, &field.ty, &field.name, &field_text(plan, field))?);
                 }
             }
         }
     }
+    Ok(params)
+}
+
+/// What a call returns for a value of `ty`, the caller's: its C type, its
+/// annotations and text, and the out parameters that it adds. An optional
+/// number goes to the out parameter `value`, and the call returns whether
+/// it has one.
+fn returned(plan: &Plan<'_>, ty: &TypeRef, text: &str) -> Result<(CReturn, Vec<CParam>), String> {
+    if optional_plain(plan, ty) {
+        let TypeRef::Optional(inner) = ty else { return Err("not optional".to_owned()) };
+        let out_param = CParam::new(
+            format!("{} *", value_type(plan, inner)?),
+            "value",
+            &["(out)", "(optional)"],
+            "where the value goes",
+        );
+        return Ok((("gboolean".to_owned(), vec![], "whether there is a value".to_owned()), vec![out_param]));
+    }
+    let (c, annotations, extra) = out_type(plan, ty, "result", true)?;
+    Ok(((c, annotations, text.to_owned()), extra))
+}
+
+/// A function of the surface: its declaration, or its `_async` and
+/// `_finish`.
+fn function_decl(plan: &Plan<'_>, out: &mut String, function: &GFunction<'_>) -> Result<(), String> {
+    let model = function.model;
+    let receiver = || function.receiver().map(|owner| self_param(owner, false));
+    let mut params = function_params(plan, function)?;
     let mut body = docs::paragraphs(plan, &model.doc);
     body.extend(docs::stream(plan, function));
     if let Some(platforms) = &model.platforms {
         body.push(docs::platforms(platforms));
+    }
+    if model.thread_bound {
+        body.push(format!(
+            "Call it on one thread: a call from another thread than the first fails with \
+             %{CONSTANT_PREFIX}_ERROR_WRONG_THREAD."
+        ));
+    }
+    if model.retires {
+        body.push("Once it succeeds, the object's later calls fail.".to_owned());
     }
     let errors: Vec<_> = model.errors.iter().chain(&model.completion_errors).collect();
     if function.is_async() {
@@ -908,35 +1047,39 @@ fn function_decl(plan: &Plan<'_>, out: &mut String, function: &GFunction<'_>) ->
         ));
         async_params.push(CParam::new("gpointer", "user_data", &[], "the data to pass to @callback"));
         let mut async_body = body.clone();
-        if function.is_command() {
-            async_body.push(format!(
+        match function.returns {
+            Returns::Started(_) => async_body.push(format!(
+                "Call {finish}() from @callback for the object once it's ready. Cancelling @cancellable drops the \
+                 object."
+            )),
+            _ if function.is_command() => async_body.push(format!(
                 "Sends the command before it returns. Call {finish}() from @callback to learn whether it failed."
-            ));
-        } else {
-            async_body.push(format!("Call {finish}() from @callback for the result."));
+            )),
+            _ => async_body.push(format!("Call {finish}() from @callback for the result.")),
         }
         async_body.push("@callback runs on the main context that was thread-default where you called this.".to_owned());
         // g-ir-scanner pairs `_async` with `_finish` by their names, and the
         // formatter would wrap a `(finish-func)` annotation that long.
-        prototype(out, &format!("{}_async", function.symbol), &[], receiver, &async_params, None, &async_body);
+        prototype(out, &format!("{}_async", function.symbol), receiver(), &async_params, None, &async_body);
         let mut finish_params =
             vec![CParam::new("GAsyncResult *", "result", &[], "the #GAsyncResult that @callback received")];
         let returns = match function.returns {
             Returns::Completion(Some(ty)) => {
-                let (c, annotations, extra) = out_type(plan, ty, "result", true)?;
+                let (returns, extra) = returned(plan, ty, "the result")?;
                 finish_params.extend(extra);
-                (c, annotations, "the result".to_owned())
+                returns
+            }
+            Returns::Started(ty) => {
+                let (returns, extra) = returned(plan, ty, "the object, once it's ready")?;
+                finish_params.extend(extra);
+                returns
             }
             _ => ("gboolean".to_owned(), vec![], "%TRUE when the call succeeded".to_owned()),
         };
         finish_params.push(error_param());
         let mut finish_body = vec![format!("Finishes {}_async().", function.symbol)];
         finish_body.extend(docs::errors(plan, &errors));
-        let receiver = match (&model.owner, model.role) {
-            (Some(owner), Role::Method | Role::Release | Role::Dispose) => Some(self_param(owner, false)),
-            _ => None,
-        };
-        prototype(out, &finish, &[], receiver, &finish_params, Some(returns), &finish_body);
+        prototype(out, &finish, receiver(), &finish_params, Some(returns), &finish_body);
         return Ok(());
     }
     let returns = match function.returns {
@@ -945,26 +1088,30 @@ fn function_decl(plan: &Plan<'_>, out: &mut String, function: &GFunction<'_>) ->
         }
         Returns::Nothing => None,
         Returns::Value(ty) => {
-            let (c, annotations, extra) = out_type(plan, ty, "result", true)?;
-            params.extend(extra);
             let text = if model.role == Role::Constructor {
                 format!("a new {}", docs::noun(model.owner.as_deref().unwrap_or_default()))
             } else {
                 "the result".to_owned()
             };
-            Some((c, annotations, text))
+            let ty = match (model.role, &model.owner) {
+                (Role::Constructor, Some(owner)) => TypeRef::Ref(owner.clone()),
+                _ => ty.clone(),
+            };
+            let (returns, extra) = returned(plan, &ty, &text)?;
+            params.extend(extra);
+            Some(returns)
         }
         Returns::Stream { stream, .. } => Some((
             format!("{}Stream *", names::type_name(&stream.item)),
-            vec!["(transfer full)"],
+            vec!["(transfer full)".to_owned()],
             "the stream".to_owned(),
         )),
-        Returns::Completion(_) => return Err("a completion that isn't async".to_owned()),
+        Returns::Completion(_) | Returns::Started(_) => return Err("a completion that isn't async".to_owned()),
     };
     if function.throws {
         params.push(error_param());
     }
     body.extend(docs::errors(plan, &errors));
-    prototype(out, &function.symbol, &[], receiver, &params, returns, &body);
+    prototype(out, &function.symbol, receiver(), &params, returns, &body);
     Ok(())
 }

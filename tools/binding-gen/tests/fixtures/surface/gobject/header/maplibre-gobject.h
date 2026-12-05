@@ -112,6 +112,44 @@ void maplibre_stream_close(MapLibreStream* self);
 guint64 maplibre_stream_get_dropped(MapLibreStream* self);
 
 /**
+ * MapLibreSignal:
+ *
+ * The library's wakes, which a [class@MapLibre.Signal] emits as its
+ * [signal@MapLibre.Signal::wake] signal, on the main context that was
+ * thread-default where it was made. An options property that takes one tells
+ * the host that work is ready.
+ *
+ * One emission stands for every wake that came since the last: wakes that come
+ * while one waits add none.
+ */
+#define MAPLIBRE_TYPE_SIGNAL (maplibre_signal_get_type())
+G_DECLARE_FINAL_TYPE(MapLibreSignal, maplibre_signal, MAPLIBRE, SIGNAL, GObject)
+
+/**
+ * MapLibreSignal::wake:
+ * @self: the signal
+ *
+ * Emitted once the library wakes the host, until the signal is closed.
+ */
+
+/**
+ * maplibre_signal_new:
+ *
+ * Creates a signal that no wake feeds yet.
+ *
+ * Returns: (transfer full): a new signal
+ */
+MapLibreSignal* maplibre_signal_new(void);
+
+/**
+ * maplibre_signal_close:
+ * @self: a signal
+ *
+ * Ends the signal: later wakes emit nothing.
+ */
+void maplibre_signal_close(MapLibreSignal* self);
+
+/**
  * MAPLIBRE_MAX_QUEUED_MESSAGES:
  *
  * The most messages that wait for a [class@MapLibre.LogMessageStream].
@@ -245,6 +283,16 @@ typedef struct _MapLibreRegion MapLibreRegion;
 GType maplibre_region_get_type(void);
 
 /**
+ * MapLibreRegionBatch:
+ *
+ * The regions that one download fetched.
+ */
+typedef struct _MapLibreRegionBatch MapLibreRegionBatch;
+
+#define MAPLIBRE_TYPE_REGION_BATCH (maplibre_region_batch_get_type())
+GType maplibre_region_batch_get_type(void);
+
+/**
  * MapLibreZoomLevels:
  *
  * The zoom levels that a runtime downloads, at most
@@ -277,14 +325,47 @@ typedef struct _MapLibreRequestHeader MapLibreRequestHeader;
 GType maplibre_request_header_get_type(void);
 
 /**
+ * MapLibreHeaderRules:
+ *
+ * The headers that every request gets, which decide for a `header_source` where
+ * a host's own code can't.
+ */
+typedef struct _MapLibreHeaderRules MapLibreHeaderRules;
+
+#define MAPLIBRE_TYPE_HEADER_RULES (maplibre_header_rules_get_type())
+GType maplibre_header_rules_get_type(void);
+
+/**
  * MapLibreQueryParameter:
  *
- * A query parameter that a `rewrite_rule` adds to a URL.
+ * A query parameter that a [struct@MapLibre.RewriteRule] adds to a URL.
  */
 typedef struct _MapLibreQueryParameter MapLibreQueryParameter;
 
 #define MAPLIBRE_TYPE_QUERY_PARAMETER (maplibre_query_parameter_get_type())
 GType maplibre_query_parameter_get_type(void);
+
+/**
+ * MapLibreRewriteRule:
+ *
+ * Query parameters to add to the URLs that start with a prefix.
+ */
+typedef struct _MapLibreRewriteRule MapLibreRewriteRule;
+
+#define MAPLIBRE_TYPE_REWRITE_RULE (maplibre_rewrite_rule_get_type())
+GType maplibre_rewrite_rule_get_type(void);
+
+/**
+ * MapLibreRewriteRules:
+ *
+ * The rules that rewrite URLs, which decide for a `url_rewriter` where a host's
+ * own code can't: the first rule whose prefix a URL starts with adds its
+ * parameters, and a URL that no rule matches keeps its URL.
+ */
+typedef struct _MapLibreRewriteRules MapLibreRewriteRules;
+
+#define MAPLIBRE_TYPE_REWRITE_RULES (maplibre_rewrite_rules_get_type())
+GType maplibre_rewrite_rules_get_type(void);
 
 /**
  * MapLibreRequestInfo:
@@ -317,6 +398,16 @@ typedef struct _MapLibreRuntimeEvent MapLibreRuntimeEvent;
 GType maplibre_runtime_event_get_type(void);
 
 /**
+ * MapLibreSourceState:
+ *
+ * What a source reports about itself.
+ */
+typedef struct _MapLibreSourceState MapLibreSourceState;
+
+#define MAPLIBRE_TYPE_SOURCE_STATE (maplibre_source_state_get_type())
+GType maplibre_source_state_get_type(void);
+
+/**
  * MapLibreSurface:
  *
  * Where a map draws.
@@ -335,6 +426,16 @@ typedef struct _MapLibreMapStatus MapLibreMapStatus;
 
 #define MAPLIBRE_TYPE_MAP_STATUS (maplibre_map_status_get_type())
 GType maplibre_map_status_get_type(void);
+
+/**
+ * MapLibreFrameImages:
+ *
+ * The images that a frame draws into.
+ */
+typedef struct _MapLibreFrameImages MapLibreFrameImages;
+
+#define MAPLIBRE_TYPE_FRAME_IMAGES (maplibre_frame_images_get_type())
+GType maplibre_frame_images_get_type(void);
 
 /**
  * MapLibreRegistry:
@@ -436,6 +537,38 @@ G_DECLARE_FINAL_TYPE(
  */
 
 /**
+ * MapLibreWatchOptions:
+ *
+ * How a runtime tells its host that its cache changed.
+ */
+#define MAPLIBRE_TYPE_WATCH_OPTIONS (maplibre_watch_options_get_type())
+G_DECLARE_FINAL_TYPE(
+  MapLibreWatchOptions, maplibre_watch_options, MAPLIBRE, WATCH_OPTIONS, GObject
+)
+
+/**
+ * MapLibreWatchOptions:wake:
+ *
+ * What the runtime calls once the cache changes.
+ *
+ * A [class@MapLibre.Signal] that emits [signal@MapLibre.Signal::wake] for the
+ * library's wakes, or %NULL for none.
+ */
+/**
+ * MapLibreWatchOptions:interval:
+ *
+ * The least time between two calls, in milliseconds.
+ *
+ * Setting it sets [property@MapLibre.WatchOptions:interval-set].
+ */
+/**
+ * MapLibreWatchOptions:interval-set:
+ *
+ * Whether [property@MapLibre.WatchOptions:interval] is set: unset, it holds its
+ * default.
+ */
+
+/**
  * MapLibreRequestQuestion:
  *
  * A question about a request, which its host answers, or drops for the default
@@ -451,12 +584,107 @@ G_DECLARE_FINAL_TYPE(
  * MapLibreHostWork:
  *
  * Work that a host runs on a thread of its own, which only its service
- * finishes.
+ * ([method@MapLibre.HostWork.service]) finishes.
  */
 #define MAPLIBRE_TYPE_HOST_WORK (maplibre_host_work_get_type())
 G_DECLARE_FINAL_TYPE(
   MapLibreHostWork, maplibre_host_work, MAPLIBRE, HOST_WORK, GObject
 )
+
+/**
+ * MapLibreEdges:
+ *
+ * Space around the map's center, in pixels.
+ */
+#define MAPLIBRE_TYPE_EDGES (maplibre_edges_get_type())
+G_DECLARE_FINAL_TYPE(MapLibreEdges, maplibre_edges, MAPLIBRE, EDGES, GObject)
+
+/**
+ * MapLibreEdges:top:
+ *
+ * Setting it sets [property@MapLibre.Edges:top-set].
+ */
+/**
+ * MapLibreEdges:top-set:
+ *
+ * Whether [property@MapLibre.Edges:top] is set: unset, it holds its default.
+ */
+/**
+ * MapLibreEdges:bottom:
+ *
+ * Setting it sets [property@MapLibre.Edges:bottom-set].
+ */
+/**
+ * MapLibreEdges:bottom-set:
+ *
+ * Whether [property@MapLibre.Edges:bottom] is set: unset, it holds its default.
+ */
+
+/**
+ * MapLibreCameraOptions:
+ *
+ * How the camera moves.
+ */
+#define MAPLIBRE_TYPE_CAMERA_OPTIONS (maplibre_camera_options_get_type())
+G_DECLARE_FINAL_TYPE(
+  MapLibreCameraOptions, maplibre_camera_options, MAPLIBRE, CAMERA_OPTIONS,
+  GObject
+)
+
+/**
+ * MapLibreCameraOptions:center:
+ *
+ * Where the camera looks, or none to keep its center.
+ *
+ * Setting it sets [property@MapLibre.CameraOptions:center-set].
+ */
+/**
+ * MapLibreCameraOptions:center-set:
+ *
+ * Whether [property@MapLibre.CameraOptions:center] is set: unset, it holds its
+ * default.
+ */
+/**
+ * MapLibreCameraOptions:padding:
+ */
+/**
+ * MapLibreCameraOptions:surface:
+ *
+ * Where the map draws from now on, or none to keep its surface.
+ *
+ * Setting it sets [property@MapLibre.CameraOptions:surface-set].
+ */
+/**
+ * MapLibreCameraOptions:surface-set:
+ *
+ * Whether [property@MapLibre.CameraOptions:surface] is set: unset, it holds its
+ * default.
+ */
+
+/**
+ * MapLibrePaddingOptions:
+ *
+ * How the camera is padded, each setting given or kept.
+ */
+#define MAPLIBRE_TYPE_PADDING_OPTIONS (maplibre_padding_options_get_type())
+G_DECLARE_FINAL_TYPE(
+  MapLibrePaddingOptions, maplibre_padding_options, MAPLIBRE, PADDING_OPTIONS,
+  GObject
+)
+
+/**
+ * MapLibrePaddingOptions:edges:
+ *
+ * The camera's padding.
+ *
+ * Setting it sets [property@MapLibre.PaddingOptions:edges-set].
+ */
+/**
+ * MapLibrePaddingOptions:edges-set:
+ *
+ * Whether [property@MapLibre.PaddingOptions:edges] is set: unset, it holds its
+ * default.
+ */
 
 /**
  * MapLibreFrame:
@@ -700,6 +928,39 @@ MapLibreRegion* maplibre_region_copy(const MapLibreRegion* self);
 void maplibre_region_free(MapLibreRegion* self);
 
 /**
+ * maplibre_region_batch_get_regions:
+ * @self: a region batch
+ * @n_regions: (out): where the list's length goes
+ *
+ * Reads the regions of a region batch.
+ *
+ * Returns: (transfer container) (array length=n_regions): the regions
+ */
+MapLibreRegion** maplibre_region_batch_get_regions(
+  const MapLibreRegionBatch* self, gsize* n_regions
+);
+
+/**
+ * maplibre_region_batch_copy:
+ * @self: a region batch
+ *
+ * Copies a region batch.
+ *
+ * Returns: (transfer full): a copy of @self
+ */
+MapLibreRegionBatch* maplibre_region_batch_copy(
+  const MapLibreRegionBatch* self
+);
+
+/**
+ * maplibre_region_batch_free:
+ * @self: a region batch
+ *
+ * Frees a region batch.
+ */
+void maplibre_region_batch_free(MapLibreRegionBatch* self);
+
+/**
  * maplibre_zoom_levels_new:
  * @levels: (array length=n_levels) (nullable): the levels
  * @n_levels: the length of @levels
@@ -743,6 +1004,48 @@ MapLibreZoomLevels* maplibre_zoom_levels_copy(const MapLibreZoomLevels* self);
  * Frees a zoom levels.
  */
 void maplibre_zoom_levels_free(MapLibreZoomLevels* self);
+
+/**
+ * maplibre_registry_load_async:
+ * @path: the path
+ * @cancellable: (nullable): a #GCancellable, or %NULL
+ * @callback: (scope async): what to call once the result is ready
+ * @user_data: the data to pass to @callback
+ *
+ * Loads the plugins at `path`, which the registry holds once it's ready.
+ *
+ * Call maplibre_registry_load_finish() from @callback for the object once it's
+ * ready. Cancelling @cancellable drops the object.
+ *
+ * @callback runs on the main context that was thread-default where you called
+ * this.
+ */
+void maplibre_registry_load_async(
+  const gchar* path, GCancellable* cancellable, GAsyncReadyCallback callback,
+  gpointer user_data
+);
+
+/**
+ * maplibre_registry_load_finish:
+ * @result: the #GAsyncResult that @callback received
+ * @error: return location for a #GError, or %NULL
+ *
+ * Finishes maplibre_registry_load_async().
+ *
+ * Returns: (transfer full): the object, once it's ready
+ */
+MapLibreRegistry* maplibre_registry_load_finish(
+  GAsyncResult* result, GError** error
+);
+
+/**
+ * maplibre_cache_view_close:
+ * @self: a cache view
+ *
+ * Ends the scope that a cache view holds. Dropping its last reference ends it
+ * too; later calls of its methods fail with %MAPLIBRE_ERROR_INVALID_STATE.
+ */
+void maplibre_cache_view_close(MapLibreCacheView* self);
 
 /**
  * maplibre_runtime_set_log_severity:
@@ -976,6 +1279,20 @@ gboolean maplibre_runtime_set_label(
 );
 
 /**
+ * maplibre_runtime_merge_into:
+ * @self: a runtime
+ * @other: the other
+ * @error: return location for a #GError, or %NULL
+ *
+ * Hands the runtime's maps to `other` and releases the runtime.
+ *
+ * Returns: %TRUE when the call succeeded
+ */
+gboolean maplibre_runtime_merge_into(
+  MapLibreRuntime* self, MapLibreRuntime* other, GError** error
+);
+
+/**
  * maplibre_runtime_begin_cache_view:
  * @self: a runtime
  * @error: return location for a #GError, or %NULL
@@ -986,6 +1303,20 @@ gboolean maplibre_runtime_set_label(
  */
 MapLibreCacheView* maplibre_runtime_begin_cache_view(
   MapLibreRuntime* self, GError** error
+);
+
+/**
+ * maplibre_runtime_take:
+ * @self: a runtime
+ * @registry: (nullable): the registry
+ * @error: return location for a #GError, or %NULL
+ *
+ * Takes over `registry`'s plugins, if there is one.
+ *
+ * Returns: %TRUE when the call succeeded
+ */
+gboolean maplibre_runtime_take(
+  MapLibreRuntime* self, MapLibreRegistry* registry, GError** error
 );
 
 /**
@@ -1003,6 +1334,59 @@ MapLibreMap* maplibre_runtime_create_map(
 );
 
 /**
+ * maplibre_runtime_set_request_filter:
+ * @self: a runtime
+ * @rules: The hosts that requests may go to, which decide for a
+ *   `request_filter` where a host's own code can't.
+ * @error: return location for a #GError, or %NULL
+ *
+ * Filters the runtime's requests.
+ *
+ * Returns: %TRUE when the call succeeded
+ */
+gboolean maplibre_runtime_set_request_filter(
+  MapLibreRuntime* self, const MapLibreRequestRules* rules, GError** error
+);
+
+/**
+ * maplibre_runtime_create_work:
+ * @self: a runtime
+ * @services: the services
+ * @rules: The hosts that requests may go to, which decide for a
+ *   `request_filter` where a host's own code can't.
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates work as [ctor@MapLibre.HostWork.new] does, whose requests a filter
+ * checks until the work ends.
+ *
+ * It sets @error to:
+ *
+ * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when `services` is the largest count,
+ *   which no service can count past.
+ *
+ * Returns: (transfer full): the result
+ */
+MapLibreHostWork* maplibre_runtime_create_work(
+  MapLibreRuntime* self, guint32 services, const MapLibreRequestRules* rules,
+  GError** error
+);
+
+/**
+ * maplibre_runtime_set_header_source:
+ * @self: a runtime
+ * @rules: The headers that every request gets, which decide for a
+ *   `header_source` where a host's own code can't.
+ * @error: return location for a #GError, or %NULL
+ *
+ * Adds headers to the runtime's requests.
+ *
+ * Returns: %TRUE when the call succeeded
+ */
+gboolean maplibre_runtime_set_header_source(
+  MapLibreRuntime* self, const MapLibreHeaderRules* rules, GError** error
+);
+
+/**
  * maplibre_runtime_prefetch:
  * @self: a runtime
  * @options: (nullable): the prefetch options, or %NULL for their defaults
@@ -1014,6 +1398,36 @@ MapLibreMap* maplibre_runtime_create_map(
  */
 gboolean maplibre_runtime_prefetch(
   MapLibreRuntime* self, MapLibrePrefetchOptions* options, GError** error
+);
+
+/**
+ * maplibre_runtime_watch:
+ * @self: a runtime
+ * @options: (nullable): the watch options, or %NULL for their defaults
+ * @error: return location for a #GError, or %NULL
+ *
+ * Watches the runtime's cache as [class@MapLibre.WatchOptions] say.
+ *
+ * Returns: %TRUE when the call succeeded
+ */
+gboolean maplibre_runtime_watch(
+  MapLibreRuntime* self, MapLibreWatchOptions* options, GError** error
+);
+
+/**
+ * maplibre_runtime_set_url_rewriter:
+ * @self: a runtime
+ * @rules: The rules that rewrite URLs, which decide for a `url_rewriter`
+ *   where a host's own code can't: the first rule whose prefix a URL starts
+ *   with adds its parameters, and a URL that no rule matches keeps its URL.
+ * @error: return location for a #GError, or %NULL
+ *
+ * Rewrites the URLs of the runtime's requests.
+ *
+ * Returns: %TRUE when the call succeeded
+ */
+gboolean maplibre_runtime_set_url_rewriter(
+  MapLibreRuntime* self, const MapLibreRewriteRules* rules, GError** error
 );
 
 /**
@@ -1176,6 +1590,40 @@ MapLibreRegion* maplibre_runtime_find_region_finish(
 );
 
 /**
+ * maplibre_runtime_list_regions_async:
+ * @self: a runtime
+ * @cancellable: (nullable): a #GCancellable, or %NULL
+ * @callback: (scope async): what to call once the result is ready
+ * @user_data: the data to pass to @callback
+ *
+ * Lists the runtime's regions once its pending commands have run.
+ *
+ * Call maplibre_runtime_list_regions_finish() from @callback for the result.
+ *
+ * @callback runs on the main context that was thread-default where you called
+ * this.
+ */
+void maplibre_runtime_list_regions_async(
+  MapLibreRuntime* self, GCancellable* cancellable,
+  GAsyncReadyCallback callback, gpointer user_data
+);
+
+/**
+ * maplibre_runtime_list_regions_finish:
+ * @self: a runtime
+ * @result: the #GAsyncResult that @callback received
+ * @n_result: (out): where the list's length goes
+ * @error: return location for a #GError, or %NULL
+ *
+ * Finishes maplibre_runtime_list_regions_async().
+ *
+ * Returns: (transfer full) (array length=n_result): the result
+ */
+MapLibreRegion** maplibre_runtime_list_regions_finish(
+  MapLibreRuntime* self, GAsyncResult* result, gsize* n_result, GError** error
+);
+
+/**
  * maplibre_runtime_read_settings_async:
  * @self: a runtime
  * @cancellable: (nullable): a #GCancellable, or %NULL
@@ -1206,6 +1654,33 @@ void maplibre_runtime_read_settings_async(
  */
 GVariant* maplibre_runtime_read_settings_finish(
   MapLibreRuntime* self, GAsyncResult* result, GError** error
+);
+
+/**
+ * maplibre_runtime_regions:
+ * @self: a runtime
+ * @n_result: (out): where the list's length goes
+ * @error: return location for a #GError, or %NULL
+ *
+ * The regions that the runtime knows of now.
+ *
+ * Returns: (transfer full) (array length=n_result): the result
+ */
+MapLibreRegion** maplibre_runtime_regions(
+  MapLibreRuntime* self, gsize* n_result, GError** error
+);
+
+/**
+ * maplibre_runtime_get_last_batch:
+ * @self: a runtime
+ * @error: return location for a #GError, or %NULL
+ *
+ * The regions that the runtime's last download fetched.
+ *
+ * Returns: (transfer full): the result
+ */
+MapLibreRegionBatch* maplibre_runtime_get_last_batch(
+  MapLibreRuntime* self, GError** error
 );
 
 /**
@@ -1282,6 +1757,19 @@ gboolean maplibre_runtime_request(
 MapLibreRuntimeOptions* maplibre_runtime_options_new(void);
 
 /**
+ * maplibre_request_rules_new:
+ * @allowed_hosts: (array zero-terminated=1) (nullable): the allowed hosts
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a request rules.
+ *
+ * Returns: (transfer full): a new request rules
+ */
+MapLibreRequestRules* maplibre_request_rules_new(
+  const gchar* const* allowed_hosts, GError** error
+);
+
+/**
  * maplibre_request_rules_get_allowed_hosts:
  * @self: a request rules
  *
@@ -1321,6 +1809,29 @@ void maplibre_request_rules_free(MapLibreRequestRules* self);
  * Returns: (transfer full): new prefetch options
  */
 MapLibrePrefetchOptions* maplibre_prefetch_options_new(void);
+
+/**
+ * maplibre_watch_options_new:
+ *
+ * Creates watch options at their defaults, which its properties change.
+ *
+ * Returns: (transfer full): new watch options
+ */
+MapLibreWatchOptions* maplibre_watch_options_new(void);
+
+/**
+ * maplibre_request_header_new:
+ * @name: the name
+ * @value: the value
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a request header.
+ *
+ * Returns: (transfer full): a new request header
+ */
+MapLibreRequestHeader* maplibre_request_header_new(
+  const gchar* name, const gchar* value, GError** error
+);
 
 /**
  * maplibre_request_header_get_name:
@@ -1367,6 +1878,69 @@ MapLibreRequestHeader* maplibre_request_header_copy(
 void maplibre_request_header_free(MapLibreRequestHeader* self);
 
 /**
+ * maplibre_header_rules_new:
+ * @headers: (array length=n_headers) (nullable): The headers, in order.
+ * @n_headers: the length of @headers
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a header rules.
+ *
+ * Returns: (transfer full): a new header rules
+ */
+MapLibreHeaderRules* maplibre_header_rules_new(
+  MapLibreRequestHeader** headers, gsize n_headers, GError** error
+);
+
+/**
+ * maplibre_header_rules_get_headers:
+ * @self: a header rules
+ * @n_headers: (out): where the list's length goes
+ *
+ * Reads the headers of a header rules.
+ *
+ * The headers, in order.
+ *
+ * Returns: (transfer container) (array length=n_headers): the headers
+ */
+MapLibreRequestHeader** maplibre_header_rules_get_headers(
+  const MapLibreHeaderRules* self, gsize* n_headers
+);
+
+/**
+ * maplibre_header_rules_copy:
+ * @self: a header rules
+ *
+ * Copies a header rules.
+ *
+ * Returns: (transfer full): a copy of @self
+ */
+MapLibreHeaderRules* maplibre_header_rules_copy(
+  const MapLibreHeaderRules* self
+);
+
+/**
+ * maplibre_header_rules_free:
+ * @self: a header rules
+ *
+ * Frees a header rules.
+ */
+void maplibre_header_rules_free(MapLibreHeaderRules* self);
+
+/**
+ * maplibre_query_parameter_new:
+ * @name: the name
+ * @value: the value
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a query parameter.
+ *
+ * Returns: (transfer full): a new query parameter
+ */
+MapLibreQueryParameter* maplibre_query_parameter_new(
+  const gchar* name, const gchar* value, GError** error
+);
+
+/**
  * maplibre_query_parameter_get_name:
  * @self: a query parameter
  *
@@ -1409,6 +1983,119 @@ MapLibreQueryParameter* maplibre_query_parameter_copy(
  * Frees a query parameter.
  */
 void maplibre_query_parameter_free(MapLibreQueryParameter* self);
+
+/**
+ * maplibre_rewrite_rule_new:
+ * @prefix: The start of the URLs to rewrite, as `https://example.com/` covers
+ *   <code>https://example.com/&ast;</code>.
+ * @parameters: (array length=n_parameters) (nullable): The parameters, in
+ *   order.
+ * @n_parameters: the length of @parameters
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a rewrite rule.
+ *
+ * Returns: (transfer full): a new rewrite rule
+ */
+MapLibreRewriteRule* maplibre_rewrite_rule_new(
+  const gchar* prefix, MapLibreQueryParameter** parameters, gsize n_parameters,
+  GError** error
+);
+
+/**
+ * maplibre_rewrite_rule_get_prefix:
+ * @self: a rewrite rule
+ *
+ * Reads the prefix of a rewrite rule.
+ *
+ * The start of the URLs to rewrite, as `https://example.com/` covers
+ * <code>https://example.com/&ast;</code>.
+ *
+ * Returns: (transfer none): the prefix
+ */
+const gchar* maplibre_rewrite_rule_get_prefix(const MapLibreRewriteRule* self);
+
+/**
+ * maplibre_rewrite_rule_get_parameters:
+ * @self: a rewrite rule
+ * @n_parameters: (out): where the list's length goes
+ *
+ * Reads the parameters of a rewrite rule.
+ *
+ * The parameters, in order.
+ *
+ * Returns: (transfer container) (array length=n_parameters): the parameters
+ */
+MapLibreQueryParameter** maplibre_rewrite_rule_get_parameters(
+  const MapLibreRewriteRule* self, gsize* n_parameters
+);
+
+/**
+ * maplibre_rewrite_rule_copy:
+ * @self: a rewrite rule
+ *
+ * Copies a rewrite rule.
+ *
+ * Returns: (transfer full): a copy of @self
+ */
+MapLibreRewriteRule* maplibre_rewrite_rule_copy(
+  const MapLibreRewriteRule* self
+);
+
+/**
+ * maplibre_rewrite_rule_free:
+ * @self: a rewrite rule
+ *
+ * Frees a rewrite rule.
+ */
+void maplibre_rewrite_rule_free(MapLibreRewriteRule* self);
+
+/**
+ * maplibre_rewrite_rules_new:
+ * @rules: (array length=n_rules) (nullable): the rules
+ * @n_rules: the length of @rules
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a rewrite rules.
+ *
+ * Returns: (transfer full): a new rewrite rules
+ */
+MapLibreRewriteRules* maplibre_rewrite_rules_new(
+  MapLibreRewriteRule** rules, gsize n_rules, GError** error
+);
+
+/**
+ * maplibre_rewrite_rules_get_rules:
+ * @self: a rewrite rules
+ * @n_rules: (out): where the list's length goes
+ *
+ * Reads the rules of a rewrite rules.
+ *
+ * Returns: (transfer container) (array length=n_rules): the rules
+ */
+MapLibreRewriteRule** maplibre_rewrite_rules_get_rules(
+  const MapLibreRewriteRules* self, gsize* n_rules
+);
+
+/**
+ * maplibre_rewrite_rules_copy:
+ * @self: a rewrite rules
+ *
+ * Copies a rewrite rules.
+ *
+ * Returns: (transfer full): a copy of @self
+ */
+MapLibreRewriteRules* maplibre_rewrite_rules_copy(
+  const MapLibreRewriteRules* self
+);
+
+/**
+ * maplibre_rewrite_rules_free:
+ * @self: a rewrite rules
+ *
+ * Frees a rewrite rules.
+ */
+void maplibre_rewrite_rules_free(MapLibreRewriteRules* self);
 
 /**
  * maplibre_request_question_block:
@@ -1631,6 +2318,48 @@ gboolean maplibre_host_work_release_finish(
 );
 
 /**
+ * maplibre_host_work_dispose:
+ * @self: a host work
+ * @error: return location for a #GError, or %NULL
+ *
+ * Ends the work in the background, once a service runs what it left.
+ *
+ * Returns: %TRUE when the call succeeded
+ */
+gboolean maplibre_host_work_dispose(MapLibreHostWork* self, GError** error);
+
+/**
+ * maplibre_host_work_service:
+ * @self: a host work
+ * @error: return location for a #GError, or %NULL
+ *
+ * Runs the work that's ready, and finishes a pending release or dispose; the
+ * result is how many services ran.
+ *
+ * Call it on one thread: a call from another thread than the first fails with
+ * %MAPLIBRE_ERROR_WRONG_THREAD.
+ *
+ * Returns: the result
+ */
+guint32 maplibre_host_work_service(MapLibreHostWork* self, GError** error);
+
+/**
+ * maplibre_host_work_get_service_count:
+ * @self: a host work
+ * @error: return location for a #GError, or %NULL
+ *
+ * How many services ran.
+ *
+ * Call it on one thread: a call from another thread than the first fails with
+ * %MAPLIBRE_ERROR_WRONG_THREAD.
+ *
+ * Returns: the result
+ */
+guint32 maplibre_host_work_get_service_count(
+  MapLibreHostWork* self, GError** error
+);
+
+/**
  * maplibre_lat_lng_copy:
  * @self: a lat lng
  *
@@ -1647,6 +2376,83 @@ MapLibreLatLng* maplibre_lat_lng_copy(const MapLibreLatLng* self);
  * Frees a lat lng.
  */
 void maplibre_lat_lng_free(MapLibreLatLng* self);
+
+/**
+ * maplibre_edges_new:
+ *
+ * Creates edges at their defaults, which its properties change.
+ *
+ * Returns: (transfer full): new edges
+ */
+MapLibreEdges* maplibre_edges_new(void);
+
+/**
+ * maplibre_camera_options_new:
+ *
+ * Creates camera options at their defaults, which its properties change.
+ *
+ * Returns: (transfer full): new camera options
+ */
+MapLibreCameraOptions* maplibre_camera_options_new(void);
+
+/**
+ * maplibre_padding_options_new:
+ *
+ * Creates padding options at their defaults, which its properties change.
+ *
+ * Returns: (transfer full): new padding options
+ */
+MapLibrePaddingOptions* maplibre_padding_options_new(void);
+
+/**
+ * maplibre_source_state_get_zoom:
+ * @self: a source state
+ * @zoom: (out) (optional): where the value goes
+ *
+ * Reads the zoom of a source state.
+ *
+ * The zoom that the source has loaded, if any.
+ *
+ * Returns: whether @self has a zoom
+ */
+gboolean maplibre_source_state_get_zoom(
+  const MapLibreSourceState* self, gdouble* zoom
+);
+
+/**
+ * maplibre_source_state_get_error:
+ * @self: a source state
+ * @error_: (out) (optional): where the value goes
+ *
+ * Reads the error of a source state.
+ *
+ * Why the source failed, or none.
+ *
+ * Returns: whether @self has a error
+ */
+gboolean maplibre_source_state_get_error(
+  const MapLibreSourceState* self, MapLibreError* error_
+);
+
+/**
+ * maplibre_source_state_copy:
+ * @self: a source state
+ *
+ * Copies a source state.
+ *
+ * Returns: (transfer full): a copy of @self
+ */
+MapLibreSourceState* maplibre_source_state_copy(
+  const MapLibreSourceState* self
+);
+
+/**
+ * maplibre_source_state_free:
+ * @self: a source state
+ *
+ * Frees a source state.
+ */
+void maplibre_source_state_free(MapLibreSourceState* self);
 
 /**
  * maplibre_surface_new_detached:
@@ -1761,6 +2567,114 @@ MapLibreMapStatus* maplibre_map_status_copy(const MapLibreMapStatus* self);
 void maplibre_map_status_free(MapLibreMapStatus* self);
 
 /**
+ * maplibre_frame_images_new:
+ * @color: The image of the frame's colors.
+ * @depth: The image of its depth, or none.
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a frame images.
+ *
+ * Returns: (transfer full): a new frame images
+ */
+MapLibreFrameImages* maplibre_frame_images_new(
+  guint64 color, guint64 depth, GError** error
+);
+
+/**
+ * maplibre_frame_images_get_color:
+ * @self: a frame images
+ *
+ * Reads the color of a frame images.
+ *
+ * The image of the frame's colors.
+ *
+ * Returns: the color
+ */
+guint64 maplibre_frame_images_get_color(const MapLibreFrameImages* self);
+
+/**
+ * maplibre_frame_images_get_depth:
+ * @self: a frame images
+ *
+ * Reads the depth of a frame images.
+ *
+ * The image of its depth, or none.
+ *
+ * Returns: the depth
+ */
+guint64 maplibre_frame_images_get_depth(const MapLibreFrameImages* self);
+
+/**
+ * maplibre_frame_images_copy:
+ * @self: a frame images
+ *
+ * Copies a frame images.
+ *
+ * Returns: (transfer full): a copy of @self
+ */
+MapLibreFrameImages* maplibre_frame_images_copy(
+  const MapLibreFrameImages* self
+);
+
+/**
+ * maplibre_frame_images_free:
+ * @self: a frame images
+ *
+ * Frees a frame images.
+ */
+void maplibre_frame_images_free(MapLibreFrameImages* self);
+
+/**
+ * maplibre_frame_get_images:
+ * @self: a frame
+ * @error: return location for a #GError, or %NULL
+ *
+ * Reads the images that the frame draws into.
+ *
+ * Only on Linux and Windows. Elsewhere, it fails with
+ * %MAPLIBRE_ERROR_UNSUPPORTED.
+ *
+ * Returns: (transfer full): the result
+ */
+MapLibreFrameImages* maplibre_frame_get_images(
+  MapLibreFrame* self, GError** error
+);
+
+/**
+ * maplibre_frame_present:
+ * @self: a frame
+ * @times: the times
+ * @error: return location for a #GError, or %NULL
+ *
+ * Gives the frame back once the host has shown it `times` times.
+ *
+ * Once it succeeds, the object's later calls fail.
+ *
+ * It sets @error to:
+ *
+ * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when `times` is 0, which leaves the frame
+ *   to give back again.
+ *
+ * Returns: %TRUE when the call succeeded
+ */
+gboolean maplibre_frame_present(
+  MapLibreFrame* self, guint32 times, GError** error
+);
+
+/**
+ * maplibre_frame_discard:
+ * @self: a frame
+ * @error: return location for a #GError, or %NULL
+ *
+ * Gives the frame back without showing it.
+ *
+ * Once it succeeds, the object's later calls fail.
+ *
+ * Returns: %TRUE when the call succeeded
+ */
+gboolean maplibre_frame_discard(MapLibreFrame* self, GError** error);
+
+/**
  * maplibre_map_new:
  * @surface: the surface
  * @error: return location for a #GError, or %NULL
@@ -1772,6 +2686,34 @@ void maplibre_map_status_free(MapLibreMapStatus* self);
 MapLibreMap* maplibre_map_new(const MapLibreSurface* surface, GError** error);
 
 /**
+ * maplibre_map_jump_to:
+ * @self: a map
+ * @options: (nullable): the camera options, or %NULL for their defaults
+ * @error: return location for a #GError, or %NULL
+ *
+ * Moves the camera.
+ *
+ * Returns: %TRUE when the call succeeded
+ */
+gboolean maplibre_map_jump_to(
+  MapLibreMap* self, MapLibreCameraOptions* options, GError** error
+);
+
+/**
+ * maplibre_map_pad:
+ * @self: a map
+ * @options: (nullable): the padding options, or %NULL for their defaults
+ * @error: return location for a #GError, or %NULL
+ *
+ * Pads the camera as [class@MapLibre.PaddingOptions] say.
+ *
+ * Returns: %TRUE when the call succeeded
+ */
+gboolean maplibre_map_pad(
+  MapLibreMap* self, MapLibrePaddingOptions* options, GError** error
+);
+
+/**
  * maplibre_map_get_center:
  * @self: a map
  * @error: return location for a #GError, or %NULL
@@ -1781,6 +2723,34 @@ MapLibreMap* maplibre_map_new(const MapLibreSurface* surface, GError** error);
  * Returns: (transfer full): the result
  */
 MapLibreLatLng* maplibre_map_get_center(MapLibreMap* self, GError** error);
+
+/**
+ * maplibre_map_get_zoom:
+ * @self: a map
+ * @value: (out) (optional): where the value goes
+ * @error: return location for a #GError, or %NULL
+ *
+ * Reads the map's zoom, if it has one.
+ *
+ * Returns: whether there is a value
+ */
+gboolean maplibre_map_get_zoom(
+  MapLibreMap* self, gdouble* value, GError** error
+);
+
+/**
+ * maplibre_map_get_source_state:
+ * @self: a map
+ * @id: the id
+ * @error: return location for a #GError, or %NULL
+ *
+ * Reads a source's state, or none when the map has no such source.
+ *
+ * Returns: (transfer full) (nullable): the result
+ */
+MapLibreSourceState* maplibre_map_get_source_state(
+  MapLibreMap* self, const gchar* id, GError** error
+);
 
 /**
  * maplibre_map_get_surface:
@@ -1827,6 +2797,21 @@ MapLibreMap* maplibre_map_get_leader(MapLibreMap* self, GError** error);
  */
 gboolean maplibre_map_follow(
   MapLibreMap* self, MapLibreMap* leader, GError** error
+);
+
+/**
+ * maplibre_map_acquire_frame:
+ * @self: a map
+ * @images: the images
+ * @error: return location for a #GError, or %NULL
+ *
+ * Lends the map's next frame, drawn into `images`, or none while the map has no
+ * surface to draw.
+ *
+ * Returns: (transfer full) (nullable): the result
+ */
+MapLibreFrame* maplibre_map_acquire_frame(
+  MapLibreMap* self, const MapLibreFrameImages* images, GError** error
 );
 
 /**
@@ -1889,106 +2874,49 @@ guint32 maplibre_values_max_maps(void);
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreLogMessage, maplibre_log_message_free)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreRuntimeInfo, maplibre_runtime_info_free)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreRegion, maplibre_region_free)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreRegionBatch, maplibre_region_batch_free)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreZoomLevels, maplibre_zoom_levels_free)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreRequestRules, maplibre_request_rules_free)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(
   MapLibreRequestHeader, maplibre_request_header_free
 )
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreHeaderRules, maplibre_header_rules_free)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(
   MapLibreQueryParameter, maplibre_query_parameter_free
 )
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreRewriteRule, maplibre_rewrite_rule_free)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreRewriteRules, maplibre_rewrite_rules_free)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreRequestInfo, maplibre_request_info_free)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreRequestAsked, maplibre_request_asked_free)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreRuntimeEvent, maplibre_runtime_event_free)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreLatLng, maplibre_lat_lng_free)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreSourceState, maplibre_source_state_free)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreSurface, maplibre_surface_free)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreMapStatus, maplibre_map_status_free)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreFrameImages, maplibre_frame_images_free)
 
 G_END_DECLS
 
 /*
  * Left out of the binding, with the reason:
  *
- * - region_batch: its field `regions` is a list of values other than numbers
- *   and text, which the GObject emitter generates no form for yet
- * - watch_options: its field `wake` is a property of this kind, which the
- *   GObject emitter generates no form for yet
- * - header_rules: its field `headers` is a list of values other than numbers
- *   and text, which the GObject emitter generates no form for yet
- * - rewrite_rule: its field `parameters` is a list of values other than
- *   numbers and text, which the GObject emitter generates no form for yet
- * - rewrite_rules: its field `rules` is a list of values other than numbers
- *   and text, which the GObject emitter generates no form for yet
  * - debug_overlays: the GObject emitter generates no form for flags of 64
  *   bits, which a GFlags can't hold yet
- * - edges: the GObject emitter generates no form for options inside other
- *   values yet
- * - camera_options: its field `center` is a property of this kind, which the
+ * - native_window: its field `canvas` is a web host's object, which the
  *   GObject emitter generates no form for yet
- * - padding_options: its field `edges` is a property of this kind, which the
- *   GObject emitter generates no form for yet
- * - source_state: its field `error` is an optional value of this kind, which
- *   the GObject emitter generates no form for yet
- * - native_window: its field `window` is a platform object, which the GObject
+ * - padding_options.zooms: its property is an optional list, which the GObject
  *   emitter generates no form for yet
- * - image_id: the GObject emitter generates no form for newtypes yet
- * - frame_images: its field `color` is the newtype `image_id`, which the
- *   GObject emitter generates no form for yet
- * - runtime.merge_into: the GObject emitter generates no form for a call that
- *   consumes an object yet
- * - runtime.take: the GObject emitter generates no form for a call that
- *   consumes an object yet
- * - runtime.set_request_filter: the GObject emitter generates no form for a
- *   callback other than a stream's yet
- * - runtime.create_work: the GObject emitter generates no form for a callback
- *   other than a stream's yet
- * - runtime.set_header_source: the GObject emitter generates no form for a
- *   callback other than a stream's yet
- * - runtime.watch: its options `watch_options` have no GObject form yet
- * - runtime.set_url_rewriter: the GObject emitter generates no form for a
- *   callback other than a stream's yet
- * - runtime.list_regions: its completion's value is a list of values other
- *   than numbers and text, which the GObject emitter generates no form for yet
- * - runtime.regions: its result is a list of values other than numbers and
- *   text, which the GObject emitter generates no form for yet
- * - runtime.get_last_batch: its result is `region_batch`, whose field
- *   `regions` is a list of values other than numbers and text, which the
- *   GObject emitter generates no form for yet
- * - registry.load: the GObject emitter generates no form for a started object
- *   yet
- * - host_work.dispose: the GObject emitter generates no form for a dispose
- *   whose teardown ends later yet
- * - host_work.service: the GObject emitter generates no form for a
- *   thread-bound, after-release or retiring method yet
- * - host_work.get_service_count: the GObject emitter generates no form for a
- *   thread-bound, after-release or retiring method yet
- * - frame.get_images: its result is `frame_images`, whose field `color` is the
- *   newtype `image_id`, which the GObject emitter generates no form for yet
- * - frame.present: the GObject emitter generates no form for a thread-bound,
- *   after-release or retiring method yet
- * - frame.discard: the GObject emitter generates no form for a thread-bound,
- *   after-release or retiring method yet
- * - map.jump_to: its options `camera_options` have no GObject form yet
- * - map.pad: its options `padding_options` have no GObject form yet
- * - map.set_center: its parameter `center` is an optional value of this kind,
+ * - map.set_center: its parameter `overlays` is the flags `debug_overlays`,
  *   which the GObject emitter generates no form for yet
- * - map.get_zoom: its result is an optional value of this kind, which the
- *   GObject emitter generates no form for yet
  * - map.get_debug: its result is the flags `debug_overlays`, which the GObject
  *   emitter generates no form for yet
- * - map.get_source_state: its result is `source_state`, whose field `error` is
- *   an optional value of this kind, which the GObject emitter generates no
- *   form for yet
- * - map.get_camera: its result is the options `camera_options`, which the
+ * - map.get_camera: its result is options as a result, which the GObject
+ *   emitter generates no form for yet
+ * - map.read_camera: its completion's value is options as a result, which the
  *   GObject emitter generates no form for yet
- * - map.read_camera: its completion's value is the options `camera_options`,
- *   which the GObject emitter generates no form for yet
  * - map.set_window: its parameter `window` is `native_window`, whose field
- *   `window` is a platform object, which the GObject emitter generates no form
- *   for yet
- * - map.get_window: its result is `native_window`, whose field `window` is a
- *   platform object, which the GObject emitter generates no form for yet
- * - map.acquire_frame: its parameter `images` is `frame_images`, whose field
- *   `color` is the newtype `image_id`, which the GObject emitter generates no
+ *   `canvas` is a web host's object, which the GObject emitter generates no
  *   form for yet
+ * - map.get_window: its result is `native_window`, whose field `canvas` is a
+ *   web host's object, which the GObject emitter generates no form for yet
  */

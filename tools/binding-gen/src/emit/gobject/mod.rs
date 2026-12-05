@@ -35,6 +35,9 @@ pub const ADAPTER_DIR: &str = "bindings/gobject/src/generated";
 /// The header that [`emit`] writes.
 pub const HEADER: &str = "maplibre-gobject.h";
 
+/// The binding's API dump, relative to the repository: the header's text.
+pub const API_DUMP: &str = "bindings/gobject/api.h";
+
 /// The introspection namespace and its version, as g-ir-scanner takes them.
 pub const NAMESPACE: (&str, &str) = (names::NAMESPACE, names::VERSION);
 
@@ -49,6 +52,18 @@ pub fn emit(api: &Api) -> Result<Vec<Output>, String> {
     Ok(vec![Output { path: PathBuf::from(HEADER), contents: header::header(&plan)? }])
 }
 
+/// The binding's API dump, [`API_DUMP`]: the header that [`emit`] writes,
+/// which `generate` formats as it does the header.
+///
+/// # Errors
+///
+/// When the surface has a form that the emitter doesn't generate.
+pub fn api_dump(api: &Api) -> Result<Output, String> {
+    let index = Index::new(api);
+    let plan = plan::Plan::new(&index)?;
+    Ok(Output { path: PathBuf::from(API_DUMP), contents: header::header(&plan)? })
+}
+
 /// The adapter's generated Rust, under [`ADAPTER_DIR`].
 ///
 /// # Errors
@@ -58,7 +73,7 @@ pub fn adapter(api: &Api) -> Result<Vec<Output>, String> {
     let index = Index::new(api);
     let plan = plan::Plan::new(&index)?;
     let dir = PathBuf::from(ADAPTER_DIR);
-    let mut outputs = vec![Output { path: dir.join("errors.rs"), contents: rust::errors_rs() }];
+    let mut outputs = vec![Output { path: dir.join("errors.rs"), contents: rust::errors_rs(plan.decodes_error_kind) }];
     let mut modules = Vec::new();
     for module in &api.modules {
         if let Some(contents) = rust::module(&plan, &module.name)? {

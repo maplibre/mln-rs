@@ -46,7 +46,7 @@ pub(crate) extern "C" fn maplibre_log_severities_get_type() -> glib::ffi::GType 
 
 /// The boxed type `MapLibreLogMessage`.
 #[derive(Clone, glib::Boxed)]
-#[boxed_type(name = "MapLibreLogMessage")]
+#[boxed_type(name = "MapLibreLogMessage", nullable)]
 pub(crate) struct LogMessage {
     pub(crate) severity: i32,
     pub(crate) code: Option<i64>,

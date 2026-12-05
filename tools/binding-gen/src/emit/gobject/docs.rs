@@ -35,6 +35,11 @@ impl Tag {
             text: text.into(),
         }
     }
+
+    /// A tag of the annotations `annotations`.
+    pub(crate) fn owned(name: impl Into<String>, annotations: Vec<String>, text: impl Into<String>) -> Self {
+        Self { name: name.into(), annotations, text: text.into() }
+    }
 }
 
 /// A gtk-doc comment block of `symbol`, with `annotations` of its own, its
@@ -55,7 +60,7 @@ pub(crate) fn block(
     }
     for paragraph in body {
         lines.push(" *".to_owned());
-        for paragraph in reflow(paragraph, WIDTH - 3) {
+        for paragraph in reflow(&commented(paragraph), WIDTH - 3) {
             lines.extend(paragraph.into_iter().map(|line| format!(" * {line}")));
         }
     }
@@ -79,7 +84,7 @@ fn tag_lines(name: &str, tag: &Tag) -> Vec<String> {
     if !tag.annotations.is_empty() {
         head.push(':');
     }
-    let text = format!("{head} {}", tag.text.trim());
+    let text = format!("{head} {}", commented(tag.text.trim()));
     let mut lines = Vec::new();
     for (index, line) in reflow(&text, WIDTH - 5).into_iter().flatten().enumerate() {
         lines.push(if index == 0 { format!(" * {line}") } else { format!(" *   {line}") });
@@ -273,4 +278,28 @@ pub(crate) fn stream(plan: &Plan<'_>, function: &GFunction<'_>) -> Vec<String> {
 /// The text of a value that names `id`'s type in prose, such as "runtime".
 pub(crate) fn noun(id: &str) -> String {
     words(id)
+}
+
+/// `text` as a block comment can hold it: a code span that would open or
+/// close the comment, as a URL glob does, becomes HTML code whose `*` is an
+/// entity, which gi-docgen renders as the same text.
+fn commented(text: &str) -> String {
+    if !text.contains("/*") && !text.contains("*/") {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    for (index, part) in text.split('`').enumerate() {
+        if index % 2 == 1 && (part.contains("/*") || part.contains("*/")) {
+            out.push_str("<code>");
+            out.push_str(&part.replace('*', "&ast;"));
+            out.push_str("</code>");
+        } else if index % 2 == 1 {
+            out.push('`');
+            out.push_str(part);
+            out.push('`');
+        } else {
+            out.push_str(&part.replace("/*", "/&ast;").replace("*/", "&ast;/"));
+        }
+    }
+    out
 }

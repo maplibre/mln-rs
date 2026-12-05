@@ -1,32 +1,39 @@
 //! The binding surface in `GObject`'s shapes, which the header and the Rust
-//! adapter both follow.
+//! adapter both follow, over the lowering that every direct Rust adapter
+//! shares ([`crate::emit::adapter`]).
 //!
-//! - An object is a final `GObject` class, and options a final class of one
-//!   property for each field that a host gives.
+//! - An object is a final `GObject` class, and options, inside a call's
+//!   parameters or another value, a final class of one property for each
+//!   field that a host gives.
 //! - A record of plain values that never grows, such as a point, is a boxed
 //!   struct with public fields; any other record is an opaque boxed type
 //!   with a constructor of its fields and a getter for each.
 //! - A union is an opaque boxed type with a constructor of each variant, its
-//!   kind as an enum and a getter of each variant's payload.
-//! - Enums are `GEnum`s and flags of 32 bits `GFlags`.
-//! - A function whose result is a completion is an `_async` and `_finish`
-//!   pair, as `GIO`'s are, and a function that takes a stream callback's
-//!   registration returns a stream class of the callback's items in its
-//!   place, which the function is named for.
+//!   kind as an enum and a getter of each variant's payload. A variant whose
+//!   payload has no form, such as a web host's object, keeps its kind but
+//!   has no constructor or getter.
+//! - Enums are `GEnum`s, flags of 32 bits `GFlags`, an error kind the codes
+//!   of the error domain, and a newtype its inner value.
+//! - A platform object's pointer is a `gpointer`, and its ID an integer.
+//! - A function whose result is a completion, or a started object, is an
+//!   `_async` and `_finish` pair, as `GIO`'s are. A function that takes a
+//!   stream callback's registration returns a stream class of the callback's
+//!   items in its place, which the function is named for, and a synchronous
+//!   callback gives way to its rules, a parameter of their own.
 //! - A function or type that has no `GObject` form yet is left out, and the
 //!   header's API dump lists it with the reason.
 //!
-//! [`Plan::decoded`] and [`Plan::encoded`] are the records and unions whose
-//! values cross into Rust and out of it, which the adapter converts.
+//! [`Plan::decoded`] and [`Plan::encoded`] are the types whose values cross
+//! into Rust and out of it, which the adapter converts.
 
 use std::collections::BTreeSet;
 
 use mln_ffi_model::index::Index;
-use mln_ffi_model::schema::{
-    Execution, Field, Function, Param, Pass, Phases, Prim, Repr, Role, Stream, TypeDef, TypeKind, TypeRef,
-};
+use mln_ffi_model::schema::{Execution, Function, Prim, Repr, Role, TypeDef, TypeKind, TypeRef};
 
 use super::names;
+use crate::emit::adapter::{self, Lowered, Projected};
+pub(crate) use crate::emit::adapter::{Delivery, Input, ParamPlan, Returns, scoped, supplied};
 
 /// The `GObject` form of the surface.
 pub(crate) struct Plan<'a> {
@@ -37,12 +44,18 @@ pub(crate) struct Plan<'a> {
     /// The stream classes, by their items' record, in the order that the
     /// functions that return them come.
     pub(crate) streams: Vec<StreamClass<'a>>,
-    /// The records and unions whose values cross from a host into Rust.
+    /// The types whose values cross from a host into Rust.
     pub(crate) decoded: BTreeSet<&'a str>,
-    /// The records and unions whose values cross from Rust to a host.
+    /// The types whose values cross from Rust to a host.
     pub(crate) encoded: BTreeSet<&'a str>,
-    /// The types and functions left out, by id, with the reason.
-    pub(crate) skipped: Vec<(&'a str, String)>,
+    /// The types and functions, and the fields and variants, left out, by
+    /// id, with the reason.
+    pub(crate) skipped: Vec<(String, String)>,
+    /// Whether a value that crosses from a host holds an error kind.
+    pub(crate) decodes_error_kind: bool,
+    /// The options that a function takes as a parameter of their own,
+    /// rather than inside another value.
+    pub(crate) taken_options: BTreeSet<&'a str>,
 }
 
 /// What a type of the surface is in `GObject`.
@@ -76,64 +89,57 @@ pub(crate) struct StreamClass<'a> {
     pub(crate) item: &'a TypeDef,
 }
 
-/// What a call returns.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Returns<'a> {
-    Nothing,
-    Value(&'a TypeRef),
-    /// An `_async` and `_finish` pair, whose `_finish` returns the
-    /// completion's value, if it has one.
-    Completion(Option<&'a TypeRef>),
-    /// A stream class of a stream callback's items.
-    Stream {
-        stream: &'a Stream,
-        /// What revokes the registration once its host ends the stream.
-        revoke: Option<&'a Function>,
-        /// Whether the function is a command, which the call sends, and
-        /// whose failure closes the stream with its error.
-        command: bool,
-    },
-}
-
-/// How a parameter of the model crosses.
-pub(crate) enum GParam<'a> {
-    /// A value, as C's parameter of the same name.
-    Value(&'a Param),
-    /// Options, as a nullable instance of their class: none for the
-    /// defaults.
-    Options { param: &'a Param, def: &'a TypeDef },
-    /// A stream callback's registration: its callback is the stream that
-    /// the function returns, and its other fields C's parameters.
-    Registration { param: &'a Param, def: &'a TypeDef, callback: &'a TypeDef, fields: &'a [Field] },
-}
-
 /// A function as `GObject` calls it.
 pub(crate) struct GFunction<'a> {
     pub(crate) model: &'a Function,
     /// Its C symbol, without the `_async` and `_finish` of a completion.
     pub(crate) symbol: String,
-    pub(crate) params: Vec<GParam<'a>>,
+    /// The values that the host gives, in the parameters' order: a
+    /// parameter's, a registration's field's, or its rules.
+    pub(crate) inputs: Vec<Input<'a>>,
+    /// How each parameter is made, by its inputs' indices in
+    /// [`GFunction::inputs`]. An options parameter is one C parameter of
+    /// its class, whatever its fields.
+    pub(crate) params: Vec<ParamPlan<'a, usize>>,
     pub(crate) returns: Returns<'a>,
     /// Whether it takes a `GError` location: everything but an infallible
     /// free function of plain values.
     pub(crate) throws: bool,
 }
 
+impl<'a> Projected<'a> for GFunction<'a> {
+    fn model(&self) -> &'a Function {
+        self.model
+    }
+
+    fn params(&self) -> &[ParamPlan<'a, usize>] {
+        &self.params
+    }
+}
+
 impl GFunction<'_> {
     /// Whether the call is an `_async` and `_finish` pair.
     pub(crate) fn is_async(&self) -> bool {
-        matches!(self.returns, Returns::Completion(_))
+        matches!(self.returns, Returns::Completion(_) | Returns::Started(_))
     }
 
     /// Whether the call sends a command before it returns.
     pub(crate) fn is_command(&self) -> bool {
         self.model.execution == Execution::Command
     }
+
+    /// The object that the function is a method of: its receiver.
+    pub(crate) fn receiver(&self) -> Option<&str> {
+        match (&self.model.owner, self.model.role) {
+            (Some(owner), Role::Method | Role::Release | Role::Dispose) => Some(owner),
+            _ => None,
+        }
+    }
 }
 
 /// Where a value crosses, which decides what forms it may take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Position {
+pub(crate) enum Position {
     Param,
     Result,
     /// A field of a record, or a union's payload.
@@ -152,27 +158,130 @@ impl<'a> Plan<'a> {
             decoded: BTreeSet::new(),
             encoded: BTreeSet::new(),
             skipped: Vec::new(),
+            decodes_error_kind: false,
+            taken_options: BTreeSet::new(),
         };
         for def in &index.api.types {
             match plan.shape(def) {
                 Ok(Some(shape)) => plan.types.push(Type { def, shape }),
                 Ok(None) => {}
-                Err(reason) => plan.skipped.push((&def.id, reason)),
+                Err(reason) => plan.skipped.push((def.id.clone(), reason)),
             }
         }
-        for function in &index.api.functions {
-            let saved = (plan.decoded.clone(), plan.encoded.clone(), plan.streams.len());
-            match plan.function(function) {
-                Ok(function) => plan.functions.push(function),
-                Err(reason) => {
-                    (plan.decoded, plan.encoded) = (saved.0, saved.1);
-                    plan.streams.truncate(saved.2);
-                    plan.skipped.push((&function.id, reason));
+        // The parts of a declared type that have no form of their own.
+        for ty in &plan.types {
+            match &ty.def.kind {
+                TypeKind::Options { fields, .. } => {
+                    for field in fields.iter().filter(|field| !supplied(index, &field.ty)) {
+                        if let Err(reason) = plan.check(&field.ty, Position::Property) {
+                            plan.skipped
+                                .push((format!("{}.{}", ty.def.id, field.name), format!("its property is {reason}")));
+                        }
+                    }
+                }
+                TypeKind::Union { variants, .. } => {
+                    for variant in variants {
+                        if let Some(payload) = &variant.payload
+                            && let Err(reason) = plan.check(payload, Position::Field)
+                        {
+                            plan.skipped
+                                .push((format!("{}.{}", ty.def.id, variant.name), format!("its payload is {reason}")));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let lowered = adapter::Plan::lower(index, "GObject", |lowered| plan.project(lowered));
+        plan.functions = lowered.functions;
+        plan.decoded = lowered.decoded;
+        plan.encoded = lowered.encoded;
+        plan.decodes_error_kind = lowered.error_kind.0;
+        plan.skipped.extend(lowered.skipped.into_iter().map(|(id, reason)| (id.to_owned(), reason)));
+        let mut streams: Vec<StreamClass<'a>> = Vec::new();
+        for function in &plan.functions {
+            if let Returns::Stream { stream, .. } = function.returns {
+                let item = index.ty(&stream.item)?;
+                if !streams.iter().any(|class| class.item.id == item.id) {
+                    streams.push(StreamClass { item });
                 }
             }
         }
+        plan.streams = streams;
+        (plan.decoded, plan.taken_options) = plan.reached();
         plan.check_symbols()?;
         Ok(plan)
+    }
+
+    /// The decoded types that a host's value reaches through the forms
+    /// the binding gives them, which leave out the fields and variants that
+    /// have none; and, in `taken_options`, the options that a function
+    /// takes as a parameter.
+    fn reached(&self) -> (BTreeSet<&'a str>, BTreeSet<&'a str>) {
+        let index: &'a Index<'a> = self.index;
+        let mut roots: Vec<&TypeRef> = Vec::new();
+        let mut taken = BTreeSet::new();
+        for function in &self.functions {
+            for param in &function.params {
+                match param {
+                    ParamPlan::Value { arg } => roots.push(&function.inputs[*arg].ty),
+                    ParamPlan::Options { def, .. } => {
+                        taken.insert(def.id.as_str());
+                    }
+                    ParamPlan::Registration { fields, delivery, .. } => {
+                        roots.extend(fields.iter().map(|(field, _)| &field.ty));
+                        if let Delivery::Rules { def, .. } = delivery {
+                            taken.insert(def.id.as_str());
+                        }
+                    }
+                }
+            }
+        }
+        for ty in &roots {
+            let mut ty = *ty;
+            while let TypeRef::Optional(inner) = ty {
+                ty = inner;
+            }
+            if let TypeRef::Ref(id) = ty
+                && let Ok(def) = index.ty(id)
+            {
+                taken.insert(def.id.as_str());
+            }
+        }
+        let mut reached = BTreeSet::new();
+        let mut stack = roots;
+        let mut ids: Vec<&'a TypeDef> = taken.iter().filter_map(|id| index.ty(id).ok()).collect();
+        loop {
+            while let Some(ty) = stack.pop() {
+                match ty {
+                    TypeRef::Optional(inner) | TypeRef::List(inner) => stack.push(inner),
+                    TypeRef::Ref(id) => ids.extend(index.ty(id).ok()),
+                    _ => {}
+                }
+            }
+            let Some(def) = ids.pop() else { break };
+            if !reached.insert(def.id.as_str()) {
+                continue;
+            }
+            match &def.kind {
+                TypeKind::Record { fields, .. } => stack.extend(fields.iter().map(|field| &field.ty)),
+                TypeKind::Options { fields, .. } => stack
+                    .extend(fields.iter().filter(|field| self.has_property(def, &field.name)).map(|field| &field.ty)),
+                TypeKind::Union { variants, .. } => stack.extend(
+                    variants
+                        .iter()
+                        .filter(|variant| self.has_variant(def, &variant.name))
+                        .filter_map(|variant| variant.payload.as_ref()),
+                ),
+                TypeKind::Newtype { inner } => stack.push(inner),
+                _ => {}
+            }
+        }
+        let taken = taken
+            .into_iter()
+            .filter(|id| index.ty(id).is_ok_and(|def| matches!(def.kind, TypeKind::Options { .. })))
+            .collect();
+        (self.decoded.intersection(&reached).copied().collect(), taken)
     }
 
     /// The type that the binding declares for `id`, if any.
@@ -196,8 +305,30 @@ impl<'a> Plan<'a> {
         self.streams.iter().find(|class| class.item.id == item)
     }
 
+    /// The inner type of the newtype `ty`, if it is one.
+    pub(crate) fn newtype(&self, ty: &TypeRef) -> Option<(&'a TypeDef, &'a TypeRef)> {
+        let TypeRef::Ref(id) = ty else { return None };
+        let def = self.index.ty(id).ok()?;
+        match &def.kind {
+            TypeKind::Newtype { inner } => Some((def, inner)),
+            _ => None,
+        }
+    }
+
+    /// Whether the variant `name` of the union `def` has a form: its payload
+    /// does, or it has none.
+    pub(crate) fn has_variant(&self, def: &TypeDef, name: &str) -> bool {
+        !self.skipped.iter().any(|(id, _)| *id == format!("{}.{name}", def.id))
+    }
+
+    /// Whether the options field `name` of `def` is a property.
+    pub(crate) fn has_property(&self, def: &TypeDef, name: &str) -> bool {
+        self.has_variant(def, name)
+    }
+
     /// The shape of `def`, `None` for a type that has no declaration of its
-    /// own, such as a callback, or why the binding leaves it out.
+    /// own, such as a callback or a newtype, or why the binding leaves it
+    /// out.
     fn shape(&self, def: &'a TypeDef) -> Result<Option<Shape>, String> {
         let unsupported = |what: &str| Err(format!("the GObject emitter generates no form for {what} yet"));
         Ok(Some(match &def.kind {
@@ -214,21 +345,12 @@ impl<'a> Plan<'a> {
                 }
                 if !sized && fields.iter().all(|field| self.plain(&field.ty)) { Shape::Plain } else { Shape::Record }
             }
-            TypeKind::Options { sized: true, fields } => {
-                for field in fields.iter().filter(|field| !supplied(self.index, &field.ty)) {
-                    self.check(&field.ty, Position::Property)
-                        .map_err(|reason| format!("its field `{}` is {reason}", field.name))?;
-                }
-                Shape::Options
+            TypeKind::Options { .. } => Shape::Options,
+            TypeKind::Union { .. } => Shape::Union,
+            TypeKind::Newtype { inner } => {
+                self.check(inner, Position::Field)?;
+                return Ok(None);
             }
-            TypeKind::Options { sized: false, .. } => return unsupported("options inside other values"),
-            TypeKind::Union { variants, .. } => {
-                for payload in variants.iter().filter_map(|variant| variant.payload.as_ref()) {
-                    self.check(payload, Position::Field).map_err(|reason| format!("a payload is {reason}"))?;
-                }
-                Shape::Union
-            }
-            TypeKind::Newtype { .. } => return unsupported("newtypes"),
             TypeKind::Callback { .. } | TypeKind::Registration { .. } => return Ok(None),
         }))
     }
@@ -249,248 +371,134 @@ impl<'a> Plan<'a> {
 
     /// Fails with why the binding can't carry a value of `ty` at
     /// `position` yet.
-    fn check(&self, ty: &TypeRef, position: Position) -> Result<(), String> {
+    pub(crate) fn check(&self, ty: &TypeRef, position: Position) -> Result<(), String> {
         let unsupported = |what: &str| Err(format!("{what}, which the GObject emitter generates no form for yet"));
-        if position == Position::Property {
-            let inner = match ty {
-                TypeRef::Optional(inner) => &**inner,
-                ty => ty,
-            };
-            let held = match inner {
-                TypeRef::Prim(_) | TypeRef::String | TypeRef::Json => true,
-                TypeRef::List(item) => {
-                    !matches!(&**item, TypeRef::Prim(Prim::Bool | Prim::I8 | Prim::Usize))
-                        && matches!(&**item, TypeRef::Prim(_) | TypeRef::String)
-                        && !matches!(ty, TypeRef::Optional(_))
-                }
-                TypeRef::Ref(id) => matches!(self.index.ty(id)?.kind, TypeKind::Object { .. }),
-                _ => false,
-            };
-            if !held {
-                return unsupported("a property of this kind");
-            }
+        if let Some((def, inner)) = self.newtype(ty) {
+            return self.check(inner, position).map_err(|reason| format!("the newtype `{}` of {reason}", def.id));
         }
         match ty {
-            TypeRef::Prim(_) | TypeRef::String | TypeRef::Json | TypeRef::Bytes => Ok(()),
-            TypeRef::List(item) => match &**item {
-                TypeRef::Prim(Prim::Bool) => unsupported("a list of booleans"),
-                TypeRef::Prim(_) | TypeRef::String => Ok(()),
-                _ => unsupported("a list of values other than numbers and text"),
-            },
-            TypeRef::Optional(inner) => match &**inner {
-                TypeRef::String | TypeRef::Json => Ok(()),
-                TypeRef::Prim(_) if matches!(position, Position::Field | Position::Property) => Ok(()),
-                TypeRef::Ref(id) => match self.index.ty(id)?.kind {
-                    TypeKind::Object { .. } => self.check(inner, position),
-                    TypeKind::Record { .. } | TypeKind::Union { .. } if position != Position::Param => {
-                        self.check(inner, position)
-                    }
-                    TypeKind::Enum { .. } | TypeKind::Flags { .. }
-                        if matches!(position, Position::Field | Position::Property) =>
+            TypeRef::Prim(_) | TypeRef::String | TypeRef::Json | TypeRef::NativePointer | TypeRef::NativeId(_) => {
+                Ok(())
+            }
+            TypeRef::ErrorKind if position == Position::Property => unsupported("an error kind as a property"),
+            TypeRef::Bytes | TypeRef::ErrorKind => Ok(()),
+            TypeRef::Wake if position == Position::Property => Ok(()),
+            TypeRef::Wake => unsupported("a wake outside options"),
+            TypeRef::List(item) => {
+                let item = self.newtype(item).map_or(&**item, |(_, inner)| inner);
+                match item {
+                    TypeRef::Prim(_) | TypeRef::String => Ok(()),
+                    _ if position == Position::Property => unsupported("a list of values other than numbers and text"),
+                    TypeRef::ErrorKind | TypeRef::NativePointer | TypeRef::NativeId(_) => Ok(()),
+                    TypeRef::Ref(id) => match &self.index.ty(id)?.kind {
+                        TypeKind::Object { .. } | TypeKind::Enum { .. } | TypeKind::Flags { repr: Repr::U32, .. } => {
+                            Ok(())
+                        }
+                        TypeKind::Record { .. } | TypeKind::Union { .. } => self.check(item, position),
+                        _ => unsupported("a list of values of this kind"),
+                    },
+                    _ => unsupported("a list of values of this kind"),
+                }
+            }
+            TypeRef::Optional(inner) => {
+                let inner = self.newtype(inner).map_or(&**inner, |(_, inner)| inner);
+                match inner {
+                    TypeRef::List(_) => unsupported("an optional list"),
+                    TypeRef::Optional(_) | TypeRef::Bytes => unsupported("an optional value of this kind"),
+                    TypeRef::Ref(id)
+                        if matches!(self.index.ty(id)?.kind, TypeKind::Options { .. })
+                            && position != Position::Property =>
                     {
-                        self.check(inner, position)
+                        unsupported("optional options inside a value")
                     }
-                    _ => unsupported("an optional value of this kind"),
-                },
-                _ => unsupported("an optional value of this kind"),
-            },
+                    inner => self.check(inner, position),
+                }
+            }
             TypeRef::Ref(id) => {
                 let def = self.index.ty(id)?;
                 match &def.kind {
-                    TypeKind::Object { .. } | TypeKind::Enum { .. } | TypeKind::Flags { repr: Repr::U32, .. } => Ok(()),
-                    TypeKind::Record { .. } | TypeKind::Union { .. } => self
-                        .shape(def)
-                        .map(drop)
-                        .map_err(|reason| format!("`{id}`, whose {}", reason.strip_prefix("its ").unwrap_or(&reason))),
-                    _ => unsupported(&format!("the {} `{id}`", kind_name(&def.kind))),
+                    TypeKind::Options { .. } if position == Position::Result => unsupported("options as a result"),
+                    TypeKind::Object { .. }
+                    | TypeKind::Enum { .. }
+                    | TypeKind::Flags { repr: Repr::U32, .. }
+                    | TypeKind::Options { .. } => Ok(()),
+                    TypeKind::Record { .. } | TypeKind::Union { .. } => match self.shape(def) {
+                        Ok(_) => Ok(()),
+                        Err(reason) => Err(format!("`{id}`, whose {}", reason.strip_prefix("its ").unwrap_or(&reason))),
+                    },
+                    _ => unsupported(&format!("the {} `{id}`", adapter::kind_name(&def.kind))),
                 }
             }
-            TypeRef::NativePointer | TypeRef::NativeId(_) | TypeRef::WebObject => unsupported("a platform object"),
-            TypeRef::ErrorKind => unsupported("an error kind"),
-            TypeRef::Wake => unsupported("a wake"),
+            TypeRef::WebObject => unsupported("a web host's object"),
             TypeRef::Completion(_) | TypeRef::Started(_) => unsupported("a completion inside a value"),
         }
     }
 
-    fn function(&mut self, function: &'a Function) -> Result<GFunction<'a>, String> {
-        let index = self.index;
+    /// `lowered` in `GObject`'s shapes, or why it has none.
+    fn project(&self, lowered: Lowered<'a>) -> Result<GFunction<'a>, String> {
+        let Lowered { model: function, inputs, params, returns, .. } = lowered;
         let unsupported = |what: &str| Err(format!("the GObject emitter generates no form for {what} yet"));
-        if function.consumes || function.params.iter().any(|param| param.pass == Pass::Consumed) {
-            return unsupported("a call that consumes an object");
-        }
-        if function.thread_bound || function.after_release || function.retires {
-            return unsupported("a thread-bound, after-release or retiring method");
-        }
         if let Some(owner) = &function.owner
             && !self.ty(owner).is_some_and(|ty| ty.shape == Shape::Class)
         {
             return unsupported("a function of an object that the binding leaves out");
         }
-        if let Some(owner) = &function.owner
-            && matches!(index.ty(owner)?.kind, TypeKind::Object { phases: Phases::One })
-            && index.ty(owner)?.c.release.as_ref().is_some_and(|release| *release != mln_ffi_model::c::release(owner))
-        {
-            return unsupported("a function of an object that a scope holds");
-        }
-        let mut params = Vec::new();
-        let mut stream = None;
-        for param in &function.params {
-            let def = match &param.ty {
-                TypeRef::Ref(id) => Some(index.ty(id)?),
-                _ => None,
-            };
-            match def.map(|def| (def, &def.kind)) {
-                Some((def, TypeKind::Options { .. })) => {
+        for param in &params {
+            match param {
+                ParamPlan::Value { arg } => {
+                    let input = &inputs[*arg];
+                    self.check(&input.ty, Position::Param)
+                        .map_err(|reason| format!("its parameter `{}` is {reason}", input.name))?;
+                    if let TypeRef::Optional(inner) = &input.ty
+                        && matches!(&**inner, TypeRef::Ref(id) if matches!(self.index.ty(id).map(|def| &def.kind), Ok(TypeKind::Options { .. })))
+                    {
+                        return unsupported("an optional options parameter");
+                    }
+                }
+                ParamPlan::Options { def, .. } => {
                     if self.ty(&def.id).is_none() {
                         return Err(format!("its options `{}` have no GObject form yet", def.id));
                     }
-                    params.push(GParam::Options { param, def });
                 }
-                Some((def, TypeKind::Registration { callback, fields, revoke, .. })) => {
-                    let callback = index.ty(callback)?;
-                    let TypeKind::Callback { stream: Some(callback_stream), returns: None, .. } = &callback.kind else {
-                        return unsupported("a callback other than a stream's");
-                    };
-                    if stream.is_some() {
-                        return unsupported("two stream callbacks");
-                    }
-                    for field in fields {
+                ParamPlan::Registration { fields, delivery, .. } => {
+                    for (field, _) in fields {
                         self.check(&field.ty, Position::Param)
                             .map_err(|reason| format!("its registration's field `{}` is {reason}", field.name))?;
                     }
-                    let revoke = match revoke {
-                        Some(revoke) => {
-                            let revoke = index
-                                .function(revoke)
-                                .ok_or_else(|| format!("`{}`'s `revoke` `{revoke}` isn't a function", def.id))?;
-                            if revoke.owner.is_some()
-                                && (revoke.owner != function.owner || function.role != Role::Method)
-                            {
-                                return unsupported("a revocation that is a method of another object");
+                    match delivery {
+                        Delivery::Stream(stream) => {
+                            if self.ty(&stream.item).is_none() {
+                                return Err(format!("its stream's item `{}` has no GObject form yet", stream.item));
                             }
-                            Some(revoke)
                         }
-                        None => None,
-                    };
-                    let item = index.ty(&callback_stream.item)?;
-                    if self.ty(&item.id).is_none() {
-                        return Err(format!("its stream's item `{}` has no GObject form yet", item.id));
-                    }
-                    stream = Some((callback, callback_stream, revoke, item));
-                    params.push(GParam::Registration { param, def, callback, fields });
-                }
-                Some((def, TypeKind::Callback { .. })) => {
-                    return Err(format!("it takes the bare callback `{}`", def.id));
-                }
-                _ => {
-                    self.check(&param.ty, Position::Param)
-                        .map_err(|reason| format!("its parameter `{}` is {reason}", param.name))?;
-                    params.push(GParam::Value(param));
-                }
-            }
-        }
-        let returns = match (&function.result, stream) {
-            (None, Some((_, stream, revoke, _))) => Returns::Stream { stream, revoke, command: false },
-            (Some(TypeRef::Completion(None)), Some((_, stream, revoke, _)))
-                if function.execution == Execution::Command =>
-            {
-                Returns::Stream { stream, revoke, command: true }
-            }
-            (Some(_), Some(_)) => return unsupported("a stream callback with a result but a command's"),
-            (None, None) => Returns::Nothing,
-            (Some(TypeRef::Completion(None)), None) if function.role == Role::Dispose => {
-                return unsupported("a dispose whose teardown ends later");
-            }
-            (Some(TypeRef::Completion(value)), None) => {
-                if let Some(value) = value {
-                    self.check(value, Position::Result)
-                        .map_err(|reason| format!("its completion's value is {reason}"))?;
-                }
-                Returns::Completion(value.as_deref())
-            }
-            (Some(TypeRef::Started(_)), None) => return unsupported("a started object"),
-            (Some(result), None) => {
-                if !matches!(function.role, Role::Constructor) {
-                    self.check(result, Position::Result).map_err(|reason| format!("its result is {reason}"))?;
-                }
-                Returns::Value(result)
-            }
-        };
-        if let Returns::Stream { .. } = returns
-            && let Some((_, _, _, item)) = stream
-        {
-            self.encode(&TypeRef::Ref(item.id.clone()));
-            if self.stream_class(&item.id).is_none() {
-                self.streams.push(StreamClass { item });
-            }
-        }
-        for param in &params {
-            match param {
-                GParam::Value(param) => self.decode(&param.ty),
-                GParam::Options { def, .. } => {
-                    if let TypeKind::Options { fields, .. } = &def.kind {
-                        for field in fields {
-                            self.decode(&field.ty);
+                        Delivery::Rules { def, .. } => {
+                            if self.ty(&def.id).is_none() {
+                                return Err(format!("its rules `{}` have no GObject form yet", def.id));
+                            }
                         }
-                    }
-                }
-                GParam::Registration { fields, .. } => {
-                    for field in *fields {
-                        self.decode(&field.ty);
                     }
                 }
             }
         }
         match returns {
-            Returns::Value(ty) | Returns::Completion(Some(ty)) => self.encode(ty),
+            Returns::Value(result) if function.role != Role::Constructor => {
+                self.check(result, Position::Result).map_err(|reason| format!("its result is {reason}"))?;
+            }
+            Returns::Completion(Some(value)) => {
+                self.check(value, Position::Result).map_err(|reason| format!("its completion's value is {reason}"))?;
+            }
+            Returns::Started(object) => {
+                self.check(object, Position::Result).map_err(|reason| format!("its started object is {reason}"))?;
+            }
             _ => {}
         }
         let throws = function.fallible
             || function.owner.is_some()
             || params.iter().any(|param| match param {
-                GParam::Value(param) => !infallible(&param.ty),
-                GParam::Options { .. } | GParam::Registration { .. } => true,
+                ParamPlan::Value { arg } => !infallible(&inputs[*arg].ty),
+                ParamPlan::Options { .. } | ParamPlan::Registration { .. } => true,
             });
-        Ok(GFunction { model: function, symbol: symbol(function), params, returns, throws })
-    }
-
-    /// Records the records and unions that values of `ty` hold as decoded.
-    fn decode(&mut self, ty: &TypeRef) {
-        let mut found = BTreeSet::new();
-        self.walk(ty, &mut found);
-        self.decoded.extend(found);
-    }
-
-    /// Records the records and unions that values of `ty` hold as encoded.
-    fn encode(&mut self, ty: &TypeRef) {
-        let mut found = BTreeSet::new();
-        self.walk(ty, &mut found);
-        self.encoded.extend(found);
-    }
-
-    fn walk(&self, ty: &TypeRef, found: &mut BTreeSet<&'a str>) {
-        match ty {
-            TypeRef::List(item) | TypeRef::Optional(item) | TypeRef::Completion(Some(item)) => self.walk(item, found),
-            TypeRef::Ref(id) => {
-                let Ok(def) = self.index.ty(id) else { return };
-                match &def.kind {
-                    TypeKind::Record { fields, .. } => {
-                        if found.insert(def.id.as_str()) {
-                            for field in fields {
-                                self.walk(&field.ty, found);
-                            }
-                        }
-                    }
-                    TypeKind::Union { variants, .. } if found.insert(def.id.as_str()) => {
-                        for payload in variants.iter().filter_map(|variant| variant.payload.as_ref()) {
-                            self.walk(payload, found);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            _ => {}
-        }
+        Ok(GFunction { model: function, symbol: symbol(function), inputs, params, returns, throws })
     }
 
     /// Fails when two declarations would take one C symbol.
@@ -525,38 +533,12 @@ fn infallible(ty: &TypeRef) -> bool {
 }
 
 /// The C symbol of `function`: its owner's or module's prefix, then its
-/// name, or the name of the stream that it returns.
+/// name, or the name of the stream that it returns. An object's one
+/// constructor is its class's `_new`.
 fn symbol(function: &Function) -> String {
     let name = function.stream_name.as_deref().unwrap_or(&function.name);
     match &function.owner {
         Some(owner) => format!("{}_{name}", names::symbol(owner)),
         None => format!("{}_{name}", names::symbol(&function.module)),
-    }
-}
-
-/// Whether `ty` is an options field that the adapter fills itself, which
-/// the binding doesn't expose: an `Option<Registration>`, which it leaves
-/// none, as a host's callback can't run on a library thread while the
-/// library waits for it.
-pub(crate) fn supplied(index: &Index<'_>, ty: &TypeRef) -> bool {
-    match ty {
-        TypeRef::Optional(inner) => matches!(&**inner, TypeRef::Ref(id)
-            if matches!(index.ty(id).map(|def| &def.kind), Ok(TypeKind::Registration { .. }))),
-        _ => false,
-    }
-}
-
-/// The kind's name in messages.
-fn kind_name(kind: &TypeKind) -> &'static str {
-    match kind {
-        TypeKind::Object { .. } => "object",
-        TypeKind::Record { .. } => "record",
-        TypeKind::Options { .. } => "options",
-        TypeKind::Enum { .. } => "enum",
-        TypeKind::Flags { .. } => "flags",
-        TypeKind::Union { .. } => "union",
-        TypeKind::Newtype { .. } => "newtype",
-        TypeKind::Callback { .. } => "callback",
-        TypeKind::Registration { .. } => "registration",
     }
 }
