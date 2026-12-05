@@ -2,11 +2,14 @@
 //! their events.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
-use mln_runtime::{EventMask, EventType};
+use mln_runtime::{EventMask, EventType, MapId};
 use mln_style::error::{Error, ErrorKind};
+use mln_style::hash::HashMap;
+use parking_lot::Mutex;
 
+use crate::api::map::{Map, MapInner};
 use crate::api::registry::Registry;
 use crate::vocab::Completion;
 use crate::{ffi, network, process_exit};
@@ -211,6 +214,27 @@ pub struct Runtime(Arc<RuntimeInner>);
 struct RuntimeInner {
     runtime: mln_runtime::Runtime,
     registry: Registry,
+    maps: RuntimeMaps,
+}
+
+/// The maps of a runtime, by the IDs that its events name them by. It holds
+/// neither the runtime nor its maps, so a runtime's event handler can keep
+/// one.
+#[derive(Clone, Default)]
+pub struct RuntimeMaps(Arc<Mutex<HashMap<MapId, Weak<MapInner>>>>);
+
+impl RuntimeMaps {
+    /// The map that the runtime's events name `id`, while anything holds it.
+    #[must_use]
+    pub fn get(&self, id: MapId) -> Option<Map> {
+        self.0.lock().get(&id).and_then(Weak::upgrade).map(Map::from_inner)
+    }
+}
+
+impl std::fmt::Debug for RuntimeMaps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.0.lock().keys()).finish()
+    }
 }
 
 /// Disposes of the runtime unless it was released or disposed, so that
@@ -261,7 +285,7 @@ impl Runtime {
         // Before the runtime's threads can call the host.
         process_exit::watch();
         let runtime = mln_runtime::Runtime::with_registry(&runtime_options, Arc::clone(registry.registry()))?;
-        Ok(Self(Arc::new(RuntimeInner { runtime, registry })))
+        Ok(Self(Arc::new(RuntimeInner { runtime, registry, maps: RuntimeMaps::default() })))
     }
 
     /// Runs a maintenance action on the runtime's cache database.
@@ -325,6 +349,25 @@ impl Runtime {
     pub fn registry(&self) -> &Registry {
         &self.0.registry
     }
+
+    /// The runtime's maps, by the IDs that its events name them by.
+    #[must_use]
+    pub fn maps(&self) -> RuntimeMaps {
+        self.0.maps.clone()
+    }
+
+    /// Creates a map with `create`, under the lock of the runtime's maps, so
+    /// that the events of the map's creation find it.
+    pub(crate) fn add_map(
+        &self,
+        create: impl FnOnce(&mln_runtime::Runtime) -> Result<(Arc<MapInner>, Completion<()>), Error>,
+    ) -> Result<(Map, Completion<()>), Error> {
+        let mut maps = self.0.maps.0.lock();
+        let (inner, created) = create(&self.0.runtime)?;
+        maps.retain(|_, map| map.strong_count() > 0);
+        maps.insert(inner.id(), Arc::downgrade(&inner));
+        Ok((Map::from_inner(inner), created))
+    }
 }
 
 impl std::fmt::Debug for Runtime {
@@ -339,7 +382,6 @@ mod tests {
 
     use mln_runtime::{MapOptions, RuntimeEvent};
     use mln_style::size::Size;
-    use parking_lot::Mutex;
 
     use super::*;
 

@@ -232,7 +232,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_provider(
         // since it may replace the provider, and drop it, before this call
         // returns.
         registration.accept();
-        let command = object.runtime.inner().set_resource_provider(HostProvider {
+        let command = object.inner().set_resource_provider(HostProvider {
             registration: Arc::clone(&registration),
             callback,
             routes,
@@ -259,7 +259,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_clear_resource_provider(
         let object = runtime::resolve(runtime)?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
-        runtime::complete_command(object.runtime.inner().clear_resource_provider(), pending)
+        runtime::complete_command(object.inner().clear_resource_provider(), pending)
     })
 }
 

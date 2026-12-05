@@ -3,11 +3,9 @@
 
 use std::sync::Arc;
 
-use ::mln_runtime::{MapId, RuntimeEvent};
+use ::mln_runtime::RuntimeEvent;
 use mln_engine::storage::network_status::Status;
 use mln_ffi_runtime::api::runtime::Runtime;
-use mln_style::hash::HashMap;
-use parking_lot::Mutex;
 
 use crate::abi;
 use crate::callback::Registration;
@@ -20,39 +18,27 @@ use crate::generated::types::{
 };
 use crate::handles::{self, CObject, HandleKind, HandleTable};
 
-/// The handles of a runtime's maps, by the runtime layer's IDs, which its
-/// events name. A map's entry goes once its release has delivered the map's
-/// last events.
-pub(crate) type MapHandles = Mutex<HashMap<MapId, u64>>;
-
-/// A runtime's entry in the handle table: the runtime, and the handles of its
-/// maps.
-pub(crate) struct RuntimeObject {
-    pub(crate) runtime: Runtime,
-    pub(crate) maps: Arc<MapHandles>,
-}
-
-static RUNTIMES: HandleTable<RuntimeObject> = HandleTable::new(HandleKind::Runtime);
+static RUNTIMES: HandleTable<Runtime> = HandleTable::new(HandleKind::Runtime);
 
 impl CObject for Runtime {
-    type Entry = RuntimeObject;
+    type Entry = Runtime;
 
-    fn table() -> &'static HandleTable<RuntimeObject> {
+    fn table() -> &'static HandleTable<Runtime> {
         &RUNTIMES
     }
 
-    fn object(entry: &RuntimeObject) -> Self {
-        entry.runtime.clone()
+    fn object(entry: &Runtime) -> Self {
+        entry.clone()
     }
 
-    fn adopt(runtime: Self) -> Result<RuntimeObject, Error> {
-        Ok(RuntimeObject { runtime, maps: Arc::new(Mutex::new(HashMap::default())) })
+    fn adopt(runtime: Self) -> Result<Runtime, Error> {
+        Ok(runtime)
     }
 }
 
 /// The runtime that `runtime` names.
-pub(crate) fn resolve(runtime: mln_runtime) -> Result<Arc<RuntimeObject>, Error> {
-    RUNTIMES.get(runtime)
+pub(crate) fn resolve(runtime: mln_runtime) -> Result<Runtime, Error> {
+    handles::resolve(runtime)
 }
 
 /// Releases `runtime` without waiting, as `mln_runtime_dispose()` does.
@@ -95,18 +81,26 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_event_handler(
         let registration = Arc::new(Registration::new(handler.user_data, handler.release_user_data, handler.queue)?);
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
-        let maps = Arc::clone(&object.maps);
+        let maps = object.maps();
         let delivery = Arc::clone(&registration);
         // The registration owns the user data from before the command goes
         // out, since the runtime may replace the handler, and drop it, before
         // this call returns.
         registration.accept();
-        let command = object.runtime.inner().set_event_handler(move |events: &[RuntimeEvent]| {
-            let batch = {
-                let maps = maps.lock();
-                EventBatch::new(events, runtime, |id| maps.get(&id).copied().unwrap_or(handles::NULL))
-            };
+        let command = object.inner().set_event_handler(move |events: &[RuntimeEvent]| {
+            // A map event names the map by its handle, or by one that the
+            // batch lends the host until its delivery when the map has none,
+            // as while its release is pending.
+            let mut lent = Vec::new();
+            let batch = EventBatch::new(events, runtime, |id| {
+                let Some(map) = maps.get(id) else { return handles::NULL };
+                let handle = handles::lend(&map);
+                let raw = handle.get();
+                lent.push(handle);
+                raw
+            });
             delivery.deliver(move |user_data| {
+                let _lent = &lent;
                 batch.lend(|view| {
                     // SAFETY: the host's event callback, with its user data
                     // and a batch that stays valid until it returns.
@@ -137,7 +131,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_maximum_ambient_cache_size(
         let object = resolve(runtime)?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
-        complete_command(object.runtime.inner().set_maximum_ambient_cache_size(size), Some(pending))
+        complete_command(object.inner().set_maximum_ambient_cache_size(size), Some(pending))
     })
 }
 

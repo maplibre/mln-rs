@@ -157,7 +157,7 @@ const _: unsafe extern "C" fn(
     *mut mln_gpu_device_vulkan_context_result,
     *mut mln_diagnostic,
 ) -> mln_status = crate::gpu_device::mln_gpu_device_get_vulkan_context;
-const _: unsafe extern "C" fn(mln_gpu_device) = crate::gpu_device::mln_gpu_device_release;
+const _: unsafe extern "C" fn(mln_gpu_device) = crate::exports::gpu_device::mln_gpu_device_release;
 const _: unsafe extern "C" fn(
     *const mln_d3d12_device_descriptor,
     *mut mln_gpu_device,
@@ -299,7 +299,7 @@ const _: unsafe extern "C" fn(
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::plugin_source::mln_map_clear_source_tiles;
-const _: unsafe extern "C" fn(mln_map, *mut mln_diagnostic) -> mln_status = crate::map::mln_map_dispose;
+const _: unsafe extern "C" fn(mln_map, *mut mln_diagnostic) -> mln_status = crate::exports::map::mln_map_dispose;
 const _: unsafe extern "C" fn(
     mln_map,
     *const mln_completion,
@@ -533,7 +533,7 @@ const _: unsafe extern "C" fn(
     mln_map,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::map::mln_map_release;
+) -> mln_status = crate::exports::map::mln_map_release;
 const _: unsafe extern "C" fn(
     mln_map,
     *const mln_feature_state_selector,
@@ -1631,8 +1631,8 @@ const _: unsafe extern "C" fn(
     mln_render_session,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::render_session::mln_render_session_detach;
-const _: unsafe extern "C" fn(mln_render_session, *mut mln_diagnostic) -> mln_status = crate::render_session::mln_render_session_dispose;
+) -> mln_status = crate::exports::render_session::mln_render_session_detach;
+const _: unsafe extern "C" fn(mln_render_session, *mut mln_diagnostic) -> mln_status = crate::exports::render_session::mln_render_session_dispose;
 const _: unsafe extern "C" fn(
     mln_render_session,
     *mut mln_render_frame_batch,
@@ -1712,7 +1712,7 @@ const _: unsafe extern "C" fn(
     mln_render_session,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::render_session::mln_render_session_release;
+) -> mln_status = crate::exports::render_session::mln_render_session_release;
 const _: unsafe extern "C" fn(
     mln_render_session,
     *const mln_completion,
@@ -1796,7 +1796,7 @@ const _: unsafe extern "C" fn(
     *mut mln_map,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::map::mln_runtime_create_map;
+) -> mln_status = crate::exports::map::mln_runtime_create_map;
 const _: unsafe extern "C" fn(
     mln_runtime,
     *const mln_offline_region_definition,

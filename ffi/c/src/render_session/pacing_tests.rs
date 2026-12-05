@@ -245,7 +245,7 @@ impl FakeDisplay {
 fn null_options_stop_pacing() {
     let (runtime, map, session) = settled_session();
     let (mut display, pacer) = FakeDisplay::pacer();
-    resolve(session).unwrap().session.set_frame_pacer(Some(Arc::clone(&pacer))).unwrap();
+    resolve(session).unwrap().inner().set_frame_pacer(Some(Arc::clone(&pacer))).unwrap();
     let generation = paint(map, "red");
     display.scheduled.recv().unwrap();
     display.refresh();

@@ -12,6 +12,7 @@ pub(crate) mod tests {
     use mln_ffi_runtime::vocab::Enumeration;
     use parking_lot::{Mutex, MutexGuard};
 
+    use crate::exports::gpu_device::mln_gpu_device_release;
     use crate::exports::logging::{mln_log_clear_callback, mln_log_set_async_severity_mask, mln_log_set_callback};
     use crate::generated::types::{
         MLN_LOG_EVENT_CRASH, MLN_LOG_EVENT_DATABASE, MLN_LOG_EVENT_GENERAL, MLN_LOG_EVENT_GLYPH,
@@ -22,7 +23,7 @@ pub(crate) mod tests {
         MLN_LOG_SEVERITY_WARNING, MLN_STATUS_OK, mln_buffer_view, mln_diagnostic, mln_log_event, mln_log_handler,
         mln_log_severity, mln_log_severity_flags, mln_status,
     };
-    use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_release};
+    use crate::gpu_device::mln_gpu_device_create;
 
     const NULL_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
 

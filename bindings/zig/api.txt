@@ -98,6 +98,10 @@ pub fn statusOf(err: ?Error) c.mln_status;
 
 // The generated source.
 
+pub const GpuDevice = struct {
+    handle: c.mln_gpu_device,
+    pub fn deinit(self: GpuDevice) void;
+};
 pub const LogSeverity = enum(u32) {
     info = 1,
     warning = 2,
@@ -318,9 +322,20 @@ pub const MapUpdate = struct {
     render_update_generation: u64,
     pub fn toC(self: MapUpdate) c.mln_map_update;
 };
+pub const Map = struct {
+    handle: c.mln_map,
+    pub fn release(self: Map, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn dispose(self: Map, diagnostic: ?*Diagnostic) Error!void;
+};
 pub const Registry = struct {
     handle: c.mln_registry,
     pub fn deinit(self: Registry) void;
+};
+pub const RenderSession = struct {
+    handle: c.mln_render_session,
+    pub fn detach(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn release(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn dispose(self: RenderSession, diagnostic: ?*Diagnostic) Error!void;
 };
 pub const texture_ring_max_depth: u32 = 8;
 pub const VulkanNonDispatchableHandle = enum(u64) { _ };
@@ -787,3 +802,7 @@ pub const StyleExpression = struct {
     pub fn getInfo(self: StyleExpression) StyleExpressionInfo;
     pub fn evaluate(self: StyleExpression, allocator: Allocator, inputs: StyleExpressionInputs, diagnostic: ?*Diagnostic) (Error || Allocator.Error)![]u8;
 };
+
+// Left out: the model's items that this binding has no form for yet, and why.
+// map_options: the Zig emitter has no default for an options field of Ref("logical_extent")
+// runtime.create_map: `map_options` is left out: the Zig emitter has no default for an options field of Ref("logical_extent")

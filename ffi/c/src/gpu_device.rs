@@ -4,6 +4,7 @@ use core::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ::mln_runtime::{Adapter, BackendType, Device, DeviceOptions, GlApi, SurfaceType, SyncKind, SyncKinds};
+use mln_ffi_runtime::api::gpu_device::GpuDevice;
 use mln_style::error::ErrorKind;
 
 use crate::abi::{self, Fields};
@@ -26,9 +27,25 @@ use crate::generated::types::{
     mln_render_target_kind_flags, mln_status, mln_user_data_release, mln_vulkan_device_descriptor,
     mln_web_gpu_context_descriptor,
 };
-use crate::handles::{self, HandleKind, HandleTable};
+use crate::handles::{self, CObject, HandleKind, HandleTable};
 
-static DEVICES: HandleTable<Device> = HandleTable::new(HandleKind::GpuDevice);
+static DEVICES: HandleTable<GpuDevice> = HandleTable::new(HandleKind::GpuDevice);
+
+impl CObject for GpuDevice {
+    type Entry = GpuDevice;
+
+    fn table() -> &'static HandleTable<GpuDevice> {
+        &DEVICES
+    }
+
+    fn object(entry: &GpuDevice) -> Self {
+        entry.clone()
+    }
+
+    fn adopt(device: Self) -> Result<GpuDevice, Error> {
+        Ok(device)
+    }
+}
 
 /// The backends that this build draws with on this platform, each with its
 /// `mln_render_backend` and its flag.
@@ -69,7 +86,7 @@ pub(crate) fn supported_backend_mask() -> mln_render_backend_flags {
 
 /// The device that `device` names, or `None` for the null handle.
 pub(crate) fn resolve(device: mln_gpu_device) -> Result<Option<Device>, Error> {
-    if device == handles::NULL { Ok(None) } else { Ok(Some(Device::clone(&*DEVICES.get(device)?))) }
+    Ok(handles::resolve_nullable::<GpuDevice>(device)?.map(|device| device.inner().clone()))
 }
 
 /// The callbacks run inside the queue's mutex, which a session on the same
@@ -302,7 +319,7 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_create(
         // SAFETY: the caller's contract.
         let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
         let (device, lock) = create(request)?;
-        *out_device = DEVICES.insert(device.into())?;
+        *out_device = handles::insert(GpuDevice::new(device))?;
         if let Some(lock) = lock {
             lock.accept();
         }
@@ -450,9 +467,9 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_get_capabilities(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, non_null(out_capabilities), {
-        let device = DEVICES.get(device)?;
+        let device = handles::resolve::<GpuDevice>(device)?;
         // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_capabilities, &capabilities(&device)) }
+        unsafe { abi::write_sized(out_capabilities, &capabilities(device.inner())) }
     })
 }
 
@@ -546,7 +563,7 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_vulkan(
             // SAFETY: the host's live objects, which outlive the device and
             // its sessions (the header's contract).
             let device = unsafe { mln_vulkan::Device::from_raw(host) }?;
-            *out_device = DEVICES.insert(Device::Vulkan(device).into())?;
+            *out_device = handles::insert(GpuDevice::new(Device::Vulkan(device)))?;
             // The user data is the caller's until the call succeeds.
             if let Some(lock) = lock {
                 lock.accept();
@@ -615,7 +632,7 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_metal(
         {
             // SAFETY: the host's device and queue, which the device retains.
             let device = unsafe { mln_mtl::Device::from_raw(descriptor.device, descriptor.command_queue) }?;
-            *out_device = DEVICES.insert(Device::Metal(device).into())?;
+            *out_device = handles::insert(GpuDevice::new(Device::Metal(device)))?;
             Ok(())
         }
         #[cfg(not(backend_metal))]
@@ -665,7 +682,7 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_d3d12(
                 ));
             };
             let device = mln_d3d12::Device::wrap(device, queue)?;
-            *out_device = DEVICES.insert(Device::D3d12(device).into())?;
+            *out_device = handles::insert(GpuDevice::new(Device::D3d12(device)))?;
             Ok(())
         }
         #[cfg(not(backend_d3d12))]
@@ -711,7 +728,7 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_open_gl(
                     egl.get_proc_address,
                 )
             }?;
-            *out_device = DEVICES.insert(Device::Gl(device).into())?;
+            *out_device = handles::insert(GpuDevice::new(Device::Gl(device)))?;
             return Ok(());
         }
         #[cfg(all(target_family = "wasm", feature = "gl"))]
@@ -719,7 +736,7 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_open_gl(
             // SAFETY: the variant that `platform` names, checked above.
             let handle = unsafe { context.data.web_gl.context };
             let context = crate::web::required(handle, "mln_open_gl_context_descriptor.data.web_gl.context")?;
-            *out_device = DEVICES.insert(Device::web_gl(&context)?.into())?;
+            *out_device = handles::insert(GpuDevice::new(Device::web_gl(&context)?))?;
             return Ok(());
         }
         #[cfg(all(backend_gl, windows))]
@@ -737,7 +754,7 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_open_gl(
                     wgl.get_proc_address,
                 )
             }?;
-            *out_device = DEVICES.insert(Device::Gl(device).into())?;
+            *out_device = handles::insert(GpuDevice::new(Device::Gl(device)))?;
             return Ok(());
         }
         let _ = out_device;
@@ -800,8 +817,8 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_get_vulkan_context(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, non_null(out_result), {
-        let device = DEVICES.get(device)?;
-        match &*device {
+        let device = handles::resolve::<GpuDevice>(device)?;
+        match device.inner() {
             #[cfg(backend_vulkan)]
             Device::Vulkan(vulkan) => {
                 use mln_vulkan::ash::vk::Handle as _;
@@ -838,8 +855,8 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_get_d3d12_context(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, non_null(out_result), {
-        let device = DEVICES.get(device)?;
-        match &*device {
+        let device = handles::resolve::<GpuDevice>(device)?;
+        match device.inner() {
             #[cfg(backend_d3d12)]
             Device::D3d12(d3d12) => {
                 use mln_d3d12::windows::core::Interface as _;
@@ -856,18 +873,10 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_get_d3d12_context(
     })
 }
 
-/// `mln_gpu_device_release()`. Sessions on the device hold it until they
-/// end.
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_gpu_device_release(device: mln_gpu_device) {
-    if device != handles::NULL {
-        crate::export::catch_and_log(|| drop(release(device)));
-    }
-}
-
-/// Releases `device`, as `mln_gpu_device_release()` does.
+/// Releases `device`, as `mln_gpu_device_release()` does. Sessions on the
+/// device hold it until they end.
 pub(crate) fn release(device: mln_gpu_device) -> Result<(), Error> {
-    DEVICES.remove(device).map(drop)
+    handles::remove::<GpuDevice>(device).map(drop)
 }
 
 #[cfg(test)]

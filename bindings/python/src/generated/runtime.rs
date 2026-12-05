@@ -8,6 +8,17 @@ use pyo3::types::{PyDict, PyTuple};
 
 use crate::runtime::{self, Name};
 
+/// `value`, an integer of `RuntimeEvents`'s bits.
+pub(crate) fn decode_runtime_events(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::RuntimeEvents> {
+    let bits = runtime::value::extract::<u32>(value, name)?;
+    let known = api::runtime::RuntimeEvents::from_bits_truncate(u32::MAX).bits();
+    runtime::value::flags(value.py(), bits, known, name)
+        .map(api::runtime::RuntimeEvents::from_bits_truncate)
+}
+
 /// A runtime: maps, and the resource loading, cache, and offline regions that they share.
 ///
 /// Creates a runtime.
@@ -148,6 +159,162 @@ impl PyRuntime {
         runtime::call(py, move || object.dispose())?;
         self.0.release();
         Ok(())
+    }
+
+    /// Creates a map on the runtime.
+    ///
+    /// Calls on the map before it's ready wait for it, and those that complete fail as invalid state
+    /// when its creation fails.
+    ///
+    /// Returns the object once it's ready.
+    ///
+    /// :param initial_extent: The map's first size, and its scale factor. The map's render sessions
+    ///     render at its scale factor.
+    /// :param event_mask: The events that the map reports. Without it, the map reports them all.
+    /// :param tile_cache_enabled: Whether the map keeps tiles in memory after they leave the view, so
+    ///     they show again without loading. Without it, the map keeps them.
+    /// :param fallback_font_faces: Fonts for the text that a style's own fonts don't draw. A JSON array
+    ///     of font files, each an object with a ``url`` and an optional ``unicode-range``, as in a font
+    ///     face of a style's ``font-faces``. They shape, in order, the text that glyph PBFs can't
+    ///     shape, such as Myanmar or Devanagari, or all the text of a style without glyph PBFs, and
+    ///     draw the glyphs that come from local fonts: those a style's PBFs lack, and CJK with
+    ///     :meth:`local ideographs <mln.runtime.Runtime.create_map>`. Without them, the system's fonts
+    ///     alone.
+    /// :param system_fonts_enabled: Whether the map draws from the system's fonts what the style's
+    ///     fonts and the :meth:`fallback font faces <mln.runtime.Runtime.create_map>` don't: fonts that
+    ///     the platform's font matcher picks for the font stack's names, or for the character and the
+    ///     user's preferred languages. It shapes with them the text that glyph PBFs can't shape, and
+    ///     all the text of a style without glyph PBFs. Without it, the map does. The first map that
+    ///     uses them waits for the matcher to load. In the browser, the browser draws those glyphs in
+    ///     the font stack's families, then its sans-serif font, one at a time.
+    /// :param local_ideographs_enabled: Whether CJK ideographs, kana and hangul come from local fonts
+    ///     (the :meth:`fallback font faces <mln.runtime.Runtime.create_map>`, then the system's) before
+    ///     glyph PBFs, rather than from a glyph PBF downloaded for every few characters. Without it,
+    ///     they do.
+    /// :param terrain_skirt_length: The terrain's skirts. Without it,
+    ///     :attr:`~mln.maps.TerrainSkirtLength.AUTO`.
+    /// :param terrain_drape_memory_limit: The most GPU memory, in bytes, for the layers drawn over the
+    ///     terrain. Past it, the terrain farthest from the center of the view looks blurrier. Without
+    ///     it, there's no limit.
+    /// :raises ~mln.errors.InvalidArgumentError: when the :meth:`initial extent
+    ///     <mln.runtime.Runtime.create_map>` has no area or a scale factor that isn't finite and
+    ///     positive, or the :meth:`fallback font faces <mln.runtime.Runtime.create_map>` aren't a list
+    ///     of font files.
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    #[pyo3(
+        signature = (
+            *,
+            initial_extent,
+            map_mode,
+            event_mask = None,
+            tile_cache_enabled = None,
+            fallback_font_faces = None,
+            system_fonts_enabled = None,
+            local_ideographs_enabled = None,
+            terrain_skirt_length = None,
+            terrain_drape_memory_limit = None
+        )
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is an argument of the Python function"
+    )]
+    async fn create_map(
+        &self,
+        initial_extent: Py<PyAny>,
+        map_mode: Py<PyAny>,
+        event_mask: Option<Py<PyAny>>,
+        tile_cache_enabled: Option<Py<PyAny>>,
+        fallback_font_faces: Option<Py<PyAny>>,
+        system_fonts_enabled: Option<Py<PyAny>>,
+        local_ideographs_enabled: Option<Py<PyAny>>,
+        terrain_skirt_length: Option<Py<PyAny>>,
+        terrain_drape_memory_limit: Option<Py<PyAny>>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let initial_extent = initial_extent.bind(py);
+            let map_mode = map_mode.bind(py);
+            let event_mask = event_mask.as_ref().map(|value| value.bind(py));
+            let tile_cache_enabled = tile_cache_enabled
+                .as_ref()
+                .map(|value| value.bind(py));
+            let fallback_font_faces = fallback_font_faces
+                .as_ref()
+                .map(|value| value.bind(py));
+            let system_fonts_enabled = system_fonts_enabled
+                .as_ref()
+                .map(|value| value.bind(py));
+            let local_ideographs_enabled = local_ideographs_enabled
+                .as_ref()
+                .map(|value| value.bind(py));
+            let terrain_skirt_length = terrain_skirt_length
+                .as_ref()
+                .map(|value| value.bind(py));
+            let terrain_drape_memory_limit = terrain_drape_memory_limit
+                .as_ref()
+                .map(|value| value.bind(py));
+            let initial_extent = crate::generated::map::decode_logical_extent(
+                initial_extent,
+                Name::Arg("initial_extent"),
+            )?;
+            let map_mode = runtime::value::enumeration(map_mode, Name::Arg("map_mode"))?;
+            let event_mask = runtime::value::optional_arg(
+                event_mask,
+                |value| decode_runtime_events(value, Name::Arg("event_mask")),
+            )?;
+            let tile_cache_enabled = runtime::value::optional_arg(
+                tile_cache_enabled,
+                |value| runtime::value::extract(value, Name::Arg("tile_cache_enabled")),
+            )?;
+            let fallback_font_faces = runtime::value::optional_arg(
+                fallback_font_faces,
+                |value| runtime::value::json(value, Name::Arg("fallback_font_faces")),
+            )?;
+            let system_fonts_enabled = runtime::value::optional_arg(
+                system_fonts_enabled,
+                |value| runtime::value::extract(value, Name::Arg("system_fonts_enabled")),
+            )?;
+            let local_ideographs_enabled = runtime::value::optional_arg(
+                local_ideographs_enabled,
+                |value| runtime::value::extract(
+                    value,
+                    Name::Arg("local_ideographs_enabled"),
+                ),
+            )?;
+            let terrain_skirt_length = runtime::value::optional_arg(
+                terrain_skirt_length,
+                |value| runtime::value::enumeration(
+                    value,
+                    Name::Arg("terrain_skirt_length"),
+                ),
+            )?;
+            let terrain_drape_memory_limit = runtime::value::optional_arg(
+                terrain_drape_memory_limit,
+                |value| runtime::value::extract(
+                    value,
+                    Name::Arg("terrain_drape_memory_limit"),
+                ),
+            )?;
+            let param_options = api::map::MapOptions {
+                initial_extent,
+                map_mode,
+                event_mask,
+                tile_cache_enabled,
+                fallback_font_faces,
+                system_fonts_enabled,
+                local_ideographs_enabled,
+                terrain_skirt_length,
+                terrain_drape_memory_limit,
+            };
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.create_map(param_options))
+        })?;
+        let ready = runtime::completion::settle(started.ready).await;
+        let object = started.object;
+        Python::attach(|py| {
+            ready.map_err(|error| runtime::raise(py, error))?;
+            Ok(crate::generated::map::encode_map(py, object)?.unbind())
+        })
     }
 
     /// Returns the runtime.

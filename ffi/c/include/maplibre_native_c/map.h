@@ -1456,6 +1456,7 @@ MLN_API mln_status mln_map_release(
  * Releases the map in any state, and finishes in the background.
  *
  * Use it from destructors and finalizers. Otherwise, use mln_map_release().
+ * A map that was released or disposed already is left as it is.
  */
 MLN_API mln_status
 mln_map_dispose(mln_map map, mln_diagnostic* out_diagnostic) MLN_NOEXCEPT;

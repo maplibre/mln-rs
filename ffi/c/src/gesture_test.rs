@@ -94,7 +94,7 @@ fn a_drag_moves_the_recognizers_map() {
     }
     // Held still past the release window, so no glide follows.
     handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 1, 40.0, 16.0), 1000.0);
-    let camera = map::resolve(map).unwrap().map.camera().and_then(Completion::wait).unwrap().camera;
+    let camera = map::resolve(map).unwrap().inner().camera().and_then(Completion::wait).unwrap().camera;
     assert!(camera.center.longitude() < 0.0, "{:?}", camera.center);
 
     mln_gesture_recognizer_release(recognizer);
@@ -111,7 +111,7 @@ fn tick(recognizer: mln_gesture_recognizer, time: f64) -> mln_gesture_result {
 }
 
 fn zoom(map: mln_map) -> f64 {
-    map::resolve(map).unwrap().map.camera().and_then(Completion::wait).unwrap().camera.zoom
+    map::resolve(map).unwrap().inner().camera().and_then(Completion::wait).unwrap().camera.zoom
 }
 
 /// A result asks for a tick every frame while something moves, at a time
@@ -408,7 +408,7 @@ fn deferred_drag_waits_for_host_decision() {
     assert_eq!((status, decided.handled, decided.pointer_gesture_active), (MLN_STATUS_OK, true, true));
     let (_, lifted) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 1, 30.0, 16.0), 1000.0);
     assert!(!lifted.pointer_gesture_active);
-    let camera = map::resolve(map).unwrap().map.camera().and_then(Completion::wait).unwrap().camera;
+    let camera = map::resolve(map).unwrap().inner().camera().and_then(Completion::wait).unwrap().camera;
     assert!(camera.center.longitude() < 0.0, "{:?}", camera.center);
 
     // Resolving to NONE keeps the camera where it was.
@@ -420,7 +420,7 @@ fn deferred_drag_waits_for_host_decision() {
     let (_, ignored_move) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 2, 70.0, 16.0), 1140.0);
     assert_eq!((ignored_move.handled, ignored_move.pointer_gesture_active), (false, false));
     handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 2, 70.0, 16.0), 2000.0);
-    let after = map::resolve(map).unwrap().map.camera().and_then(Completion::wait).unwrap().camera.center;
+    let after = map::resolve(map).unwrap().inner().camera().and_then(Completion::wait).unwrap().camera.center;
     assert_abs_diff_eq!(after.longitude(), before.longitude(), epsilon = 1e-9);
 
     mln_gesture_recognizer_release(recognizer);

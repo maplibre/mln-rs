@@ -87,7 +87,7 @@ pub(crate) unsafe fn fail_in_order(map: mln_map, completion: *const mln_completi
     let object = map::resolve(map)?;
     // SAFETY: the caller's contract.
     let pending = unsafe { PendingCompletion::optional(completion) }?;
-    let sent = object.map.with_core(|_| ())?;
+    let sent = object.inner().with_core(|_| ())?;
     completion::forward(sent, pending.map(PendingCompletion::accept), move |_| Err::<(), _>(error));
     Ok(())
 }
@@ -838,7 +838,7 @@ pub(crate) unsafe extern "C" fn mln_map_add_geo_json_source(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        let functions = Arc::clone(map::resolve(map)?.map.registry().functions());
+        let functions = Arc::clone(map::resolve(map)?.inner().registry().functions());
         // SAFETY: the caller's contract, for each input.
         let (id, attribution, mut options) = unsafe {
             (

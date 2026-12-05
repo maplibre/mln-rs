@@ -193,7 +193,7 @@ pub(crate) fn event_flags(mask: EventMask) -> mln_runtime_event_flags {
 impl EventBatch {
     /// The batch of `events`, which the runtime `runtime` raised: a map event
     /// names its map by the handle that `map_handle` gives.
-    pub(crate) fn new(events: &[RuntimeEvent], runtime: u64, map_handle: impl Fn(MapId) -> u64) -> Self {
+    pub(crate) fn new(events: &[RuntimeEvent], runtime: u64, mut map_handle: impl FnMut(MapId) -> u64) -> Self {
         let mut builder = Builder::default();
         let events = events
             .iter()

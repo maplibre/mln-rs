@@ -32,3 +32,125 @@ pub(crate) fn decode_lat_lng(
         )?,
     })
 }
+
+/// The class `mln.maps.LogicalExtent`.
+pub(crate) fn logical_extent_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "LogicalExtent")
+}
+
+/// `value`, an instance of `LogicalExtent`.
+pub(crate) fn decode_logical_extent(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::LogicalExtent> {
+    runtime::value::instance(value, logical_extent_class(value.py())?, name)?;
+    Ok(api::map::LogicalExtent {
+        width: runtime::value::extract(
+            &runtime::value::field(value, "width")?,
+            name.field("width"),
+        )?,
+        height: runtime::value::extract(
+            &runtime::value::field(value, "height")?,
+            name.field("height"),
+        )?,
+        scale_factor: runtime::value::extract(
+            &runtime::value::field(value, "scale_factor")?,
+            name.field("scale_factor"),
+        )?,
+    })
+}
+
+/// A map: a style, a camera, and the state that its render session draws.
+#[pyclass(frozen, weakref, module = "mln.maps", name = "Map")]
+pub(crate) struct PyMap(runtime::object::Handle<api::map::Map>);
+
+/// The Python object of each map.
+static MAP_OBJECTS: runtime::object::Identity<api::map::Map> = runtime::object::Identity::new();
+
+/// The Python object of `object`: the `Map` that holds it, or a new one.
+pub(crate) fn encode_map(
+    py: Python<'_>,
+    object: api::map::Map,
+) -> PyResult<Bound<'_, PyAny>> {
+    let python = MAP_OBJECTS
+        .wrap(py, object, |object| PyMap(runtime::object::Handle::new(object, "map")))?;
+    Ok(python.into_any())
+}
+
+#[pymethods]
+impl PyMap {
+    /// Releases a map.
+    ///
+    /// Detach the map's render session first.
+    ///
+    /// :raises ~mln.errors.StateError: while a render session that wasn't released is attached to the
+    ///     map, or when the map was released.
+    #[pyo3(signature = ())]
+    async fn release(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            let started = runtime::call(py, move || object.release())?;
+            self.0.release();
+            Ok(started)
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            result.map_err(|error| runtime::raise(py, error))?;
+            Ok(py.None())
+        })
+    }
+
+    /// Releases a map in any state, and finishes in the background.
+    ///
+    /// Use it from destructors and finalizers, and :meth:``release` <mln.maps.Map.release>` elsewhere.
+    /// A map that was released or disposed already is left as it is.
+    #[pyo3(signature = ())]
+    fn dispose(&self, py: Python<'_>) -> PyResult<()> {
+        let Some(object) = self.0.live() else { return Ok(()) };
+        runtime::call(py, move || object.dispose())?;
+        self.0.release();
+        Ok(())
+    }
+
+    /// Returns the map.
+    #[expect(
+        clippy::unused_async,
+        clippy::unused_async_trait_impl,
+        reason = "Python awaits `__aenter__`"
+    )]
+    async fn __aenter__(slf: Py<Self>) -> Py<Self> {
+        slf
+    }
+
+    /// Releases the map, as `release` does, unless it was released already. When the
+    /// block raised, a release that fails disposes of the map instead, so that the
+    /// block's exception propagates.
+    async fn __aexit__(
+        &self,
+        _exc_type: Py<PyAny>,
+        exc: Py<PyAny>,
+        _traceback: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        if !self.0.is_live() {
+            return Python::attach(|py| Ok(py.None()));
+        }
+
+        let released = self.release().await;
+        Python::attach(|py| match released {
+            Err(_) if !exc.is_none(py) => {
+                let _ = self.dispose(py);
+                Ok(py.None())
+            }
+
+            released => released,
+        })
+    }
+}
+
+/// Adds the module's classes and functions to the extension module.
+pub(crate) fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
+    let module = PyModule::new(parent.py(), "mln.maps")?;
+    module.add_class::<PyMap>()?;
+    parent.add("maps", module)
+}

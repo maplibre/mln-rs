@@ -1475,7 +1475,7 @@ unsafe fn source_command<T: Send + 'static>(
         Ok(())
     };
     let Some(pending) = pending else {
-        let sent = object.map.with_core(run)?;
+        let sent = object.inner().with_core(run)?;
         sent.on_complete(|result| {
             if let Err(error) = result.and_then(|inner| inner) {
                 completion::log_discarded(&error.into());
@@ -1483,8 +1483,8 @@ unsafe fn source_command<T: Send + 'static>(
         });
         return Ok(());
     };
-    let sent = object.map.with_core(run)?;
-    let handle = object.map.clone();
+    let sent = object.inner().with_core(run)?;
+    let handle = object.inner().clone();
     completion::forward(sent, Some(pending.accept()), move |result| {
         result.and_then(|inner| inner).map(|()| map::snapshot_update(&handle)).map_err(Error::from)
     });

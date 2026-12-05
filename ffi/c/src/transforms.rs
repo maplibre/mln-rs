@@ -127,10 +127,9 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_transform(
             let rules = unsafe { url_rules::query_rules(transform.rules, transform.rule_count) }?;
             // SAFETY: the caller's contract.
             let pending = unsafe { PendingCompletion::optional(completion) }?;
-            let command =
-                object.runtime.inner().set_resource_transform(move |kind, url: &str, finished: FinishedCallback| {
-                    finished(Ok(rules.apply(kind, url)));
-                });
+            let command = object.inner().set_resource_transform(move |kind, url: &str, finished: FinishedCallback| {
+                finished(Ok(rules.apply(kind, url)));
+            });
             return runtime::complete_command(command, pending);
         };
         if transform.rule_count != 0 {
@@ -143,8 +142,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_transform(
         // As for a resource provider, the runtime owns the user data from
         // before the command goes out.
         registration.accept();
-        let command =
-            object.runtime.inner().set_resource_transform(host_transform(Arc::clone(&registration), callback));
+        let command = object.inner().set_resource_transform(host_transform(Arc::clone(&registration), callback));
         if command.is_err() {
             registration.revoke();
         }
@@ -167,7 +165,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_clear_resource_transform(
         let object = runtime::resolve(runtime)?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
-        runtime::complete_command(object.runtime.inner().clear_resource_transform(), pending)
+        runtime::complete_command(object.inner().clear_resource_transform(), pending)
     })
 }
 
@@ -347,7 +345,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_http_header_transform(
             let rules = unsafe { url_rules::header_rules(transform.rules, transform.rule_count) }?;
             // SAFETY: the caller's contract.
             let pending = unsafe { PendingCompletion::optional(completion) }?;
-            let command = object.runtime.inner().set_http_header_transform(move |kind, url| rules.headers(kind, url));
+            let command = object.inner().set_http_header_transform(move |kind, url| rules.headers(kind, url));
             return runtime::complete_command(command, pending);
         };
         if transform.rule_count != 0 {
@@ -360,7 +358,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_http_header_transform(
         // As for a resource provider, the runtime owns the user data from
         // before the command goes out.
         host.registration.accept();
-        let command = object.runtime.inner().set_http_header_transform({
+        let command = object.inner().set_http_header_transform({
             let host = Arc::clone(&host);
             move |kind, url| host.headers(kind, url)
         });
@@ -386,7 +384,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_clear_http_header_transform(
         let object = runtime::resolve(runtime)?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
-        runtime::complete_command(object.runtime.inner().clear_http_header_transform(), pending)
+        runtime::complete_command(object.inner().clear_http_header_transform(), pending)
     })
 }
 

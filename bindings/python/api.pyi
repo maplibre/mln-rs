@@ -14,9 +14,11 @@ from typing import Self, final
 
 from mln import (
     errors,
+    gpu_device,
     log,
     maps,
     registry,
+    render_session,
     render_target,
     runtime,
     style,
@@ -95,9 +97,11 @@ __all__ = [
     "Signal",
     "Stream",
     "errors",
+    "gpu_device",
     "log",
     "maps",
     "registry",
+    "render_session",
     "render_target",
     "runtime",
     "style",
@@ -168,6 +172,27 @@ __all__ = [
     "StreamOverflowError",
     "WrongThreadError",
 ]
+
+# ---- mln.gpu_device ----
+
+"""The GPU devices that render sessions render on."""
+
+from typing import final
+
+__all__ = [
+    "GpuDevice",
+]
+
+@final
+class GpuDevice:
+    """A GPU, and the backend that render sessions render on it with.
+
+    Render sessions on the device keep using it until they detach, or their
+    release finishes. The library destroys a device of its own once every handle
+    of it is released and no session uses it, so destroy the objects that you
+    created with its context, such as Vulkan images, before then. A device that
+    wraps yours lets go of its queue lock then.
+    """
 
 # ---- mln.log ----
 
@@ -275,6 +300,8 @@ def set_async_severity_mask(mask: LogSeverities) -> None:
 
 import enum
 from dataclasses import dataclass
+from types import TracebackType
+from typing import Self, final
 
 __all__ = [
     "Camera",
@@ -286,6 +313,7 @@ __all__ = [
     "LatLngBounds",
     "LogicalExtent",
     "LogicalSize",
+    "Map",
     "MapMode",
     "MapUpdate",
     "MapView",
@@ -611,6 +639,41 @@ class MapUpdate:
     that includes the change.
     """
 
+@final
+class Map:
+    """A map: a style, a camera, and the state that its render session draws."""
+
+    async def release(self) -> None:
+        """Releases a map.
+
+        Detach the map's render session first.
+
+        :raises ~mln.errors.StateError: while a render session that wasn't
+            released is attached to the map, or when the map was released.
+        """
+
+    def dispose(self) -> None:
+        """Releases a map in any state, and finishes in the background.
+
+        Use it from destructors and finalizers, and
+        :meth:``release` <mln.maps.Map.release>` elsewhere. A map that was
+        released or disposed already is left as it is.
+        """
+
+    async def __aenter__(self) -> Self:
+        """Returns the map."""
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Releases the map, as :meth:`release` does, unless it was released already.
+        When the block raised, a release that fails disposes of the map instead,
+        so that the block's exception propagates.
+        """
+
 # ---- mln.registry ----
 
 """Build registries of layer types, source types, expression functions, and
@@ -628,6 +691,78 @@ class Registry:
     """An immutable set of layer types, source types, expression functions, and
     projections, which runtimes and style expressions use.
     """
+
+# ---- mln.render_session ----
+
+"""The life of a render session, its frame demands and results, and the work it runs
+on its driver.
+"""
+
+from types import TracebackType
+from typing import Self, final
+
+__all__ = [
+    "RenderSession",
+]
+
+@final
+class RenderSession:
+    """A render session: what draws a map's frames into a target, on a GPU device."""
+
+    async def detach(self) -> None:
+        """Detaches the session from its map and frees its graphics objects.
+
+        Release every acquired frame first. Pending frame demands finish as their
+        target not being ready. Once the detach completes, the library no longer
+        uses your graphics objects, and you can attach another session to the map.
+        Release the session afterward.
+
+        :raises ~mln.errors.StateError: when the session was released.
+        :raises ~mln.errors.TargetLostError: when the session loses its target
+            before the detach runs.
+        """
+
+    async def release(self) -> None:
+        """Releases the session, detaching it first when it is attached.
+
+        Pending frame demands finish as their target not being ready. Once the
+        release completes, the library no longer uses your graphics objects, and
+        you can attach another session to the map.
+
+        A session that your graphics thread drives detaches at your next service
+        of its driver work, so keep servicing it until the release completes. When
+        the session isn't attached, such as while it attaches or after it fails,
+        or when you release or dispose its map before that service, the release
+        abandons it.
+
+        :raises ~mln.errors.StateError: while you hold one of the session's
+            acquired frames, or when the session was released.
+        """
+
+    def dispose(self) -> None:
+        """Releases the session in any state, and finishes in the background.
+
+        Use it from destructors and finalizers, and
+        :meth:``release` <mln.render_session.RenderSession.release>` elsewhere. It
+        ends the session as a release does, except that it abandons a session
+        whose frames you hold, which ends those frames. Keep servicing a session
+        that your graphics thread drives until its driver work no longer accepts
+        it. A session that was released or disposed already is left as it is.
+        """
+
+    async def __aenter__(self) -> Self:
+        """Returns the render session."""
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Releases the render session, as :meth:`release` does, unless it was
+        released already. When the block raised, a release that fails disposes of
+        the render session instead, so that the block's exception propagates.
+        """
 
 # ---- mln.render_target ----
 
@@ -1501,6 +1636,8 @@ from collections.abc import Awaitable
 from types import TracebackType
 from typing import Self, final
 
+from mln import Json
+from mln.maps import LogicalExtent, Map, MapMode, TerrainSkirtLength
 from mln.registry import Registry
 
 __all__ = [
@@ -1715,6 +1852,68 @@ class Runtime:
 
         The runtime finishes its teardown after its maps are released. A runtime
         that was released or disposed already is left as it is.
+        """
+
+    async def create_map(
+        self,
+        *,
+        initial_extent: LogicalExtent,
+        map_mode: MapMode,
+        event_mask: RuntimeEvents | None = None,
+        tile_cache_enabled: bool | None = None,
+        fallback_font_faces: Json | None = None,
+        system_fonts_enabled: bool | None = None,
+        local_ideographs_enabled: bool | None = None,
+        terrain_skirt_length: TerrainSkirtLength | None = None,
+        terrain_drape_memory_limit: int | None = None,
+    ) -> Map:
+        """Creates a map on the runtime.
+
+        Calls on the map before it's ready wait for it, and those that complete
+        fail as invalid state when its creation fails.
+
+        Returns the object once it's ready.
+
+        :param initial_extent: The map's first size, and its scale factor. The
+            map's render sessions render at its scale factor.
+        :param event_mask: The events that the map reports. Without it, the map
+            reports them all.
+        :param tile_cache_enabled: Whether the map keeps tiles in memory after
+            they leave the view, so they show again without loading. Without it,
+            the map keeps them.
+        :param fallback_font_faces: Fonts for the text that a style's own fonts
+            don't draw. A JSON array of font files, each an object with a ``url``
+            and an optional ``unicode-range``, as in a font face of a style's
+            ``font-faces``. They shape, in order, the text that glyph PBFs can't
+            shape, such as Myanmar or Devanagari, or all the text of a style
+            without glyph PBFs, and draw the glyphs that come from local fonts:
+            those a style's PBFs lack, and CJK with :meth:`local ideographs
+            <mln.runtime.Runtime.create_map>`. Without them, the system's fonts
+            alone.
+        :param system_fonts_enabled: Whether the map draws from the system's fonts
+            what the style's fonts and the :meth:`fallback font faces
+            <mln.runtime.Runtime.create_map>` don't: fonts that the platform's
+            font matcher picks for the font stack's names, or for the character
+            and the user's preferred languages. It shapes with them the text that
+            glyph PBFs can't shape, and all the text of a style without glyph
+            PBFs. Without it, the map does. The first map that uses them waits for
+            the matcher to load. In the browser, the browser draws those glyphs in
+            the font stack's families, then its sans-serif font, one at a time.
+        :param local_ideographs_enabled: Whether CJK ideographs, kana and hangul
+            come from local fonts (the :meth:`fallback font faces
+            <mln.runtime.Runtime.create_map>`, then the system's) before glyph
+            PBFs, rather than from a glyph PBF downloaded for every few
+            characters. Without it, they do.
+        :param terrain_skirt_length: The terrain's skirts. Without it,
+            :attr:`~mln.maps.TerrainSkirtLength.AUTO`.
+        :param terrain_drape_memory_limit: The most GPU memory, in bytes, for the
+            layers drawn over the terrain. Past it, the terrain farthest from the
+            center of the view looks blurrier. Without it, there's no limit.
+        :raises ~mln.errors.InvalidArgumentError: when the :meth:`initial extent
+            <mln.runtime.Runtime.create_map>` has no area or a scale factor that
+            isn't finite and positive, or the :meth:`fallback font faces
+            <mln.runtime.Runtime.create_map>` aren't a list of font files.
+        :raises ~mln.errors.StateError: when the runtime was released.
         """
 
     async def __aenter__(self) -> Self:

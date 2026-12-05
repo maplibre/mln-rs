@@ -205,7 +205,8 @@ static void a_detached_session_frees_its_map_and_refuses_work(void) {
   MLN_TEST_INVALID_STATE(
     mln_render_session_get_snapshot(detached, &snapshot, NULL)
   );
-  MLN_TEST_INVALID_STATE(mln_render_session_dispose(detached, NULL));
+  // A dispose leaves a released session as it is.
+  MLN_TEST_OK(mln_render_session_dispose(detached, NULL));
   MLN_TEST_INVALID(
     mln_render_session_reduce_memory_use(MLN_HANDLE_NULL, &discard, NULL)
   );

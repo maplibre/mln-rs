@@ -126,6 +126,7 @@ mod tests {
         mln_acquired_frame_get_android_hardware_buffer, mln_acquired_frame_get_dma_buf,
         mln_acquired_frame_get_producer_sync, mln_acquired_frame_release, mln_render_session_acquire_frame,
     };
+    use crate::exports::gpu_device::mln_gpu_device_release;
     use crate::generated::types::{
         MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER,
         MLN_GPU_EXPORT_KIND_FLAG_ANDROID_HARDWARE_BUFFER, MLN_GPU_SYNC_KIND_CPU_COMPLETE,
@@ -139,7 +140,7 @@ mod tests {
         mln_gpu_device_options, mln_gpu_sync, mln_logical_size, mln_map, mln_render_session,
         mln_render_session_capabilities, mln_render_target, mln_render_target_data,
     };
-    use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
+    use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities};
     use crate::map::mln_map_set_style_json;
     use crate::map::tests::{create_map, options, release_map, view};
     use crate::render_session::mln_render_session_get_capabilities;

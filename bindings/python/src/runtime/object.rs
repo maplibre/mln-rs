@@ -159,7 +159,6 @@ impl<T: Clone + Eq + Hash + Send + Sync + 'static> Identity<T> {
 
     /// The Python object of `object`: the one that holds it already, or
     /// `make`'s, which becomes its Python object.
-    #[expect(dead_code, reason = "no function of the surface returns an object but a constructor yet")]
     pub(crate) fn wrap<'py, C: PyClass + PyTypeInfo>(
         &'static self,
         py: Python<'py>,

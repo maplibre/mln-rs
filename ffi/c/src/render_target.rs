@@ -733,7 +733,7 @@ pub(crate) unsafe extern "C" fn mln_map_attach(
     export!(out_diagnostic, {
         let map = map::resolve(map)?;
         // SAFETY: the caller's contract.
-        let target = unsafe { read_target(target, Some(map.map.scale_factor())) }?;
+        let target = unsafe { read_target(target, Some(map.inner().scale_factor())) }?;
         let device = gpu_device::resolve(device)?;
         // SAFETY: the caller's contract.
         let options = unsafe { render_session::attach_options(options) }?;
@@ -845,7 +845,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_target(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let object = render_session::resolve(session)?;
-        let scale_factor = object.session.snapshot()?.extent.scale_factor;
+        let scale_factor = object.inner().snapshot()?.extent.scale_factor;
         if let Some(size) = target.size() {
             physical_size(mln_logical_extent { width: size.width, height: size.height, scale_factor })?;
         }
@@ -869,7 +869,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_target(
                 // SAFETY: the caller's contract.
                 let ring = unsafe { ring.into_ring() };
                 return render_session::send_then(
-                    &object.session,
+                    object.inner(),
                     |session| session.set_ring(size, ring),
                     pending,
                     |result| result.map(|(_, sync)| Some(Plain(acquired_frame::c_sync(sync)))).map_err(Error::from),
@@ -882,7 +882,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_target(
             Target::Offscreen(_) => return Err(unsupported("an offscreen target replaces no window")),
         };
         render_session::send_then(
-            &object.session,
+            object.inner(),
             |session| session.set_surface(size, surface),
             pending,
             |result| result.map(|_| None::<Plain<mln_gpu_sync>>).map_err(Error::from),
@@ -1230,7 +1230,7 @@ mod tests {
             // SAFETY: local arguments.
             unsafe { mln_gpu_device_get_capabilities(device, &raw mut capabilities, core::ptr::null_mut()) };
             if capabilities.target_kinds & MLN_RENDER_TARGET_KIND_FLAG_OHOS_WINDOW == 0 {
-                gpu_device::mln_gpu_device_release(device);
+                crate::exports::gpu_device::mln_gpu_device_release(device);
                 continue;
             }
             // SAFETY: OpenHarmony's calls, whose image the test destroys.
@@ -1260,7 +1260,7 @@ mod tests {
                     core::ptr::null_mut(),
                 )
             };
-            gpu_device::mln_gpu_device_release(device);
+            crate::exports::gpu_device::mln_gpu_device_release(device);
             assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK), "{backend:?}");
             let mut session_capabilities = sized::<mln_render_session_capabilities>();
             // SAFETY: local capabilities.
@@ -1398,7 +1398,7 @@ mod tests {
                     core::ptr::null_mut(),
                 )
             };
-            gpu_device::mln_gpu_device_release(device);
+            crate::exports::gpu_device::mln_gpu_device_release(device);
             assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK), "device {index}");
             let mut capabilities = sized::<mln_render_session_capabilities>();
             // SAFETY: local capabilities.

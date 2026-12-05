@@ -201,8 +201,8 @@ pub(crate) unsafe extern "C" fn mln_map_projection_create(
         // SAFETY: the caller's contract.
         let out_projection = unsafe { handles::out_handle(out_projection, "out_projection") }?;
         let map = crate::map::resolve(map)?;
-        let view = view.map(|view| in_map_projection(view, &map.map)).transpose()?;
-        let projection = map.map.projection(view.as_ref())?;
+        let view = view.map(|view| in_map_projection(view, map.inner())).transpose()?;
+        let projection = map.inner().projection(view.as_ref())?;
         *out_projection = PROJECTIONS.insert(Arc::new(Mutex::new(projection)))?;
         Ok(())
     })

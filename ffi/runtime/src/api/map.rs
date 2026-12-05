@@ -1,8 +1,15 @@
 //! Maps, the types that describe their camera and view, and offline regions.
 
-use mln_style::error::Error;
+use std::sync::Arc;
 
-use crate::ffi;
+use mln_engine::map::TerrainOptions;
+use mln_runtime::{EventMask, MapId};
+use mln_style::error::{Error, ErrorKind};
+
+use crate::api::registry::KeepAlive;
+use crate::api::runtime::{Runtime, RuntimeEvents};
+use crate::vocab::{Completion, Json, Started};
+use crate::{ffi, map};
 
 /// A size in logical pixels, which the map's scale factor turns into pixels.
 #[ffi::remote(mln_style::size::Size)]
@@ -407,6 +414,57 @@ pub enum TerrainSkirtLength {
     None = 1,
 }
 
+/// Options for [`Runtime::create_map`].
+#[ffi::options]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MapOptions {
+    /// The map's first size, and its scale factor. The map's render sessions
+    /// render at its scale factor.
+    pub initial_extent: LogicalExtent,
+    pub map_mode: MapMode,
+    /// The events that the map reports. Without it, the map reports them all.
+    #[ffi(bit = 0)]
+    pub event_mask: Option<RuntimeEvents>,
+    /// Whether the map keeps tiles in memory after they leave the view, so
+    /// they show again without loading. Without it, the map keeps them.
+    #[ffi(bit = 1)]
+    pub tile_cache_enabled: Option<bool>,
+    /// Fonts for the text that a style's own fonts don't draw. A JSON array of
+    /// font files, each an object with a `url` and an optional
+    /// `unicode-range`, as in a font face of a style's `font-faces`. They
+    /// shape, in order, the text that glyph PBFs can't shape, such as Myanmar
+    /// or Devanagari, or all the text of a style without glyph PBFs, and draw
+    /// the glyphs that come from local fonts: those a style's PBFs lack, and
+    /// CJK with [local ideographs](MapOptions::local_ideographs_enabled). Without
+    /// them, the system's fonts alone.
+    pub fallback_font_faces: Option<Json>,
+    /// Whether the map draws from the system's fonts what the style's fonts
+    /// and the [fallback font faces](MapOptions::fallback_font_faces) don't: fonts
+    /// that the platform's font matcher picks for the font stack's names, or
+    /// for the character and the user's preferred languages. It shapes with
+    /// them the text that glyph PBFs can't shape, and all the text of a style
+    /// without glyph PBFs. Without it, the map does. The first map that uses
+    /// them waits for the matcher to load. In the browser, the browser draws
+    /// those glyphs in the font stack's families, then its sans-serif font,
+    /// one at a time.
+    #[ffi(bit = 2)]
+    pub system_fonts_enabled: Option<bool>,
+    /// Whether CJK ideographs, kana and hangul come from local fonts (the
+    /// [fallback font faces](MapOptions::fallback_font_faces), then the system's)
+    /// before glyph PBFs, rather than from a glyph PBF downloaded for every
+    /// few characters. Without it, they do.
+    #[ffi(bit = 3)]
+    pub local_ideographs_enabled: Option<bool>,
+    /// The terrain's skirts. Without it, [`TerrainSkirtLength::Auto`].
+    #[ffi(bit = 4)]
+    pub terrain_skirt_length: Option<TerrainSkirtLength>,
+    /// The most GPU memory, in bytes, for the layers drawn over the terrain.
+    /// Past it, the terrain farthest from the center of the view looks
+    /// blurrier. Without it, there's no limit.
+    #[ffi(bit = 5)]
+    pub terrain_drape_memory_limit: Option<u64>,
+}
+
 /// What a command of a map or its render session changed, which its
 /// completion resolves with.
 #[ffi::record]
@@ -425,9 +483,250 @@ impl From<mln_runtime::Applied> for MapUpdate {
     }
 }
 
+/// The runtime's options for a map, checked: a positive initial extent, and
+/// fallback font faces that are a list of font files.
+impl TryFrom<MapOptions> for mln_runtime::MapOptions {
+    type Error = Error;
+
+    fn try_from(options: MapOptions) -> Result<Self, Error> {
+        let MapOptions {
+            initial_extent,
+            map_mode,
+            event_mask,
+            tile_cache_enabled,
+            fallback_font_faces,
+            system_fonts_enabled,
+            local_ideographs_enabled,
+            terrain_skirt_length,
+            terrain_drape_memory_limit,
+        } = options;
+        let extent = mln_runtime::LogicalExtent::try_from(initial_extent)
+            .map_err(|error| Error::invalid_argument(format!("the initial extent is invalid: {}", error.message)))?;
+        let fallback_font_faces = match fallback_font_faces {
+            Some(Json(faces)) if !faces.is_empty() => {
+                // Checked here, so that the call fails rather than the map's
+                // creation.
+                map::check_fallback_font_faces(&faces, "fallback font faces")?;
+                Some(faces)
+            }
+            _ => None,
+        };
+        let terrain = TerrainOptions {
+            skirt_length: terrain_skirt_length.unwrap_or_default(),
+            drape_memory_limit: terrain_drape_memory_limit,
+        };
+        Ok(Self {
+            map: mln_engine::map::MapOptions {
+                map_mode,
+                size: extent.size,
+                pixel_ratio: extent.scale_factor as f32,
+                terrain,
+                ..Default::default()
+            },
+            event_mask: event_mask.map_or(EventMask::ALL, EventMask::from),
+            fallback_font_faces,
+            system_fonts: system_fonts_enabled.unwrap_or(true),
+            local_ideographs: local_ideographs_enabled.unwrap_or(true),
+            tile_cache_enabled: tile_cache_enabled.unwrap_or(true),
+        })
+    }
+}
+
+/// A map: a style, a camera, and the state that its render session draws.
+#[ffi::object]
+#[derive(Clone)]
+pub struct Map(Arc<MapInner>);
+
+/// What a map and its clones share.
+pub struct MapInner {
+    map: mln_runtime::Map,
+    /// The scale factor that the map was created with, which its views
+    /// report exactly rather than at the runtime's single precision.
+    initial_scale_factor: f64,
+    /// Keeps the state of the plugins of the runtime's registry while the
+    /// map lives.
+    _keep_alive: KeepAlive,
+}
+
+impl MapInner {
+    /// The ID that the runtime's events name the map by.
+    pub(crate) fn id(&self) -> MapId {
+        self.map.id()
+    }
+}
+
+#[ffi::export]
+impl Runtime {
+    /// Creates a map on the runtime.
+    ///
+    /// Calls on the map before it's ready wait for it, and those that
+    /// complete fail as invalid state when its creation fails.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidArgument`] when the
+    ///   [initial extent](MapOptions::initial_extent) has no area or a scale
+    ///   factor that isn't finite and positive, or the
+    ///   [fallback font faces](MapOptions::fallback_font_faces) aren't a list
+    ///   of font files.
+    /// - [`ErrorKind::InvalidState`] when the runtime was released.
+    #[ffi(execution = operation)]
+    pub fn create_map(&self, options: MapOptions) -> Result<Started<Map>, Error> {
+        let initial_scale_factor = options.initial_extent.scale_factor;
+        let options = mln_runtime::MapOptions::try_from(options)?;
+        let keep_alive = Arc::clone(self.registry().keep_alive());
+        let (map, created) = self.add_map(|runtime| {
+            let (map, created) = runtime.create_map(options)?;
+            let inner = MapInner { map, initial_scale_factor, _keep_alive: keep_alive };
+            Ok((Arc::new(inner), created.map(drop)))
+        })?;
+        Ok(Started { object: map, ready: created })
+    }
+}
+
+#[ffi::export]
+impl Map {
+    /// Releases a map.
+    ///
+    /// Detach the map's render session first.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] while a render session that wasn't
+    ///   released is attached to the map, or when the map was released.
+    pub fn release(&self) -> Result<Completion<()>, Error> {
+        self.0.map.release()
+    }
+
+    /// Releases a map in any state, and finishes in the background.
+    ///
+    /// Use it from destructors and finalizers, and [`release`](Self::release)
+    /// elsewhere. A map that was released or disposed already is left as it
+    /// is.
+    pub fn dispose(&self) -> Result<(), Error> {
+        match self.0.map.dispose() {
+            // The runtime finishes in the background.
+            Ok(_disposed) => Ok(()),
+            // The only error is that the map was released or disposed
+            // already, which leaves nothing to do.
+            Err(error) if error.kind == ErrorKind::InvalidState => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl Map {
+    pub(crate) fn from_inner(inner: Arc<MapInner>) -> Self {
+        Self(inner)
+    }
+
+    /// The wrapped map of mln-rs's Rust API, for adapter code outside the
+    /// binding surface.
+    #[must_use]
+    pub fn inner(&self) -> &mln_runtime::Map {
+        &self.0.map
+    }
+
+    /// The scale factor that the map was created with: its views report it
+    /// rather than the single-precision one that the runtime keeps, until a
+    /// resize changes it.
+    #[must_use]
+    pub fn initial_scale_factor(&self) -> f64 {
+        self.0.initial_scale_factor
+    }
+}
+
+impl std::fmt::Debug for Map {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Map").field(&self.0.map.id()).finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use mln_engine::map::TerrainSkirtLength as EngineSkirtLength;
+
     use super::*;
+    use crate::api::runtime::{RuntimeEventType, RuntimeOptions};
+
+    fn options() -> MapOptions {
+        MapOptions { initial_extent: LogicalExtent { width: 64, height: 32, scale_factor: 2.0 }, ..Default::default() }
+    }
+
+    fn checked(options: MapOptions) -> Result<mln_runtime::MapOptions, Error> {
+        mln_runtime::MapOptions::try_from(options)
+    }
+
+    #[test]
+    fn map_options_without_their_settings_take_the_defaults() {
+        let checked = checked(options()).unwrap();
+        assert_eq!(checked.map.size, mln_style::size::Size::new(64, 32));
+        assert_eq!(checked.map.terrain, TerrainOptions::default());
+        assert_eq!(checked.event_mask, EventMask::ALL);
+        assert_eq!(checked.fallback_font_faces, None);
+        assert!(checked.system_fonts && checked.local_ideographs && checked.tile_cache_enabled);
+    }
+
+    #[test]
+    fn map_options_carry_their_settings() {
+        let set = MapOptions {
+            event_mask: Some(RuntimeEvents::of(RuntimeEventType::MapIdle)),
+            tile_cache_enabled: Some(false),
+            system_fonts_enabled: Some(false),
+            local_ideographs_enabled: Some(false),
+            terrain_skirt_length: Some(TerrainSkirtLength::None),
+            terrain_drape_memory_limit: Some(1 << 20),
+            ..options()
+        };
+        let checked = checked(set).unwrap();
+        let terrain = TerrainOptions { skirt_length: EngineSkirtLength::None, drape_memory_limit: Some(1 << 20) };
+        assert_eq!(checked.map.terrain, terrain);
+        assert_eq!(checked.event_mask, EventMask::NONE.with(mln_runtime::EventType::MapIdle));
+        assert!(!checked.system_fonts && !checked.local_ideographs && !checked.tile_cache_enabled);
+    }
+
+    #[test]
+    fn map_options_reject_an_empty_extent_and_fallback_faces_that_arent_font_files() {
+        let cases = [
+            (
+                "no width",
+                MapOptions { initial_extent: LogicalExtent { width: 0, ..options().initial_extent }, ..options() },
+            ),
+            (
+                "no scale",
+                MapOptions {
+                    initial_extent: LogicalExtent { scale_factor: 0.0, ..options().initial_extent },
+                    ..options()
+                },
+            ),
+            (
+                "an infinite scale",
+                MapOptions {
+                    initial_extent: LogicalExtent { scale_factor: f64::INFINITY, ..options().initial_extent },
+                    ..options()
+                },
+            ),
+            ("faces that aren't JSON", MapOptions { fallback_font_faces: Some(Json("[".into())), ..options() }),
+        ];
+        for (name, options) in cases {
+            let error = checked(options).unwrap_err();
+            assert_eq!(error.kind, ErrorKind::InvalidArgument, "{name}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_runtime_finds_its_maps_by_their_ids_while_they_live() {
+        let runtime = Runtime::create(RuntimeOptions::default()).unwrap();
+        let created = runtime.create_map(options()).unwrap();
+        created.ready.wait().unwrap();
+        let map = created.object;
+        let id = map.inner().id();
+        assert_eq!(runtime.maps().get(id), Some(map.clone()));
+        map.release().unwrap().wait().unwrap();
+        drop(map);
+        assert_eq!(runtime.maps().get(id), None);
+        runtime.release().unwrap().wait().unwrap();
+    }
 
     #[test]
     fn coordinates_must_be_on_the_globe() {

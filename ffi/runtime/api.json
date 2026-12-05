@@ -3,6 +3,12 @@
   "epoch": 0,
   "modules": [
     {
+      "name": "gpu_device",
+      "doc": {
+        "summary": "The GPU devices that render sessions render on."
+      }
+    },
+    {
       "name": "logging",
       "doc": {
         "summary": "Log messages from the library."
@@ -18,6 +24,12 @@
       "name": "registry",
       "doc": {
         "summary": "Build registries of layer types, source types, expression functions, and projections for runtimes."
+      }
+    },
+    {
+      "name": "render_session",
+      "doc": {
+        "summary": "The life of a render session, its frame demands and results, and the work it runs on its driver."
       }
     },
     {
@@ -46,6 +58,22 @@
     }
   ],
   "types": [
+    {
+      "id": "gpu_device",
+      "module": "gpu_device",
+      "rust": "gpu_device::GpuDevice",
+      "c": {
+        "name": "mln_gpu_device",
+        "receiver": "device",
+        "release": "mln_gpu_device_release"
+      },
+      "doc": {
+        "summary": "A GPU, and the backend that render sessions render on it with.",
+        "body": "Render sessions on the device keep using it until they detach, or their\nrelease finishes. The library destroys a device of its own once every\nhandle of it is released and no session uses it, so destroy the objects\nthat you created with its context, such as Vulkan images, before then. A\ndevice that wraps yours lets go of its queue lock then."
+      },
+      "kind": "object",
+      "phases": "one"
+    },
     {
       "id": "log_severity",
       "module": "logging",
@@ -1441,6 +1469,141 @@
       ]
     },
     {
+      "id": "map_options",
+      "module": "map",
+      "rust": "map::MapOptions",
+      "c": {
+        "name": "mln_map_options",
+        "receiver": "options",
+        "field": "mln_map_option_field",
+        "fields": "mln_map_option_fields"
+      },
+      "doc": {
+        "summary": "Options for [[runtime.create_map]]."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "initial_extent",
+          "type": {
+            "ref": "logical_extent"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "The map's first size, and its scale factor. The map's render sessions render at its scale factor."
+          }
+        },
+        {
+          "name": "map_mode",
+          "type": {
+            "ref": "map_mode"
+          },
+          "bit": null
+        },
+        {
+          "name": "event_mask",
+          "type": {
+            "optional": {
+              "ref": "runtime_events"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_MAP_OPTION_EVENT_MASK"
+          },
+          "doc": {
+            "summary": "The events that the map reports. Without it, the map reports them all."
+          }
+        },
+        {
+          "name": "tile_cache_enabled",
+          "type": {
+            "optional": {
+              "prim": "bool"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_MAP_OPTION_TILE_CACHE_ENABLED"
+          },
+          "doc": {
+            "summary": "Whether the map keeps tiles in memory after they leave the view, so they show again without loading. Without it, the map keeps them."
+          }
+        },
+        {
+          "name": "fallback_font_faces",
+          "type": {
+            "optional": "json"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "Fonts for the text that a style's own fonts don't draw. A JSON array of font files, each an object with a `url` and an optional `unicode-range`, as in a font face of a style's `font-faces`. They shape, in order, the text that glyph PBFs can't shape, such as Myanmar or Devanagari, or all the text of a style without glyph PBFs, and draw the glyphs that come from local fonts: those a style's PBFs lack, and CJK with [[map_options.local_ideographs_enabled|local ideographs]]. Without them, the system's fonts alone."
+          }
+        },
+        {
+          "name": "system_fonts_enabled",
+          "type": {
+            "optional": {
+              "prim": "bool"
+            }
+          },
+          "bit": 2,
+          "c": {
+            "bit": "MLN_MAP_OPTION_SYSTEM_FONTS_ENABLED"
+          },
+          "doc": {
+            "summary": "Whether the map draws from the system's fonts what the style's fonts and the [[map_options.fallback_font_faces|fallback font faces]] don't: fonts that the platform's font matcher picks for the font stack's names, or for the character and the user's preferred languages. It shapes with them the text that glyph PBFs can't shape, and all the text of a style without glyph PBFs. Without it, the map does. The first map that uses them waits for the matcher to load. In the browser, the browser draws those glyphs in the font stack's families, then its sans-serif font, one at a time."
+          }
+        },
+        {
+          "name": "local_ideographs_enabled",
+          "type": {
+            "optional": {
+              "prim": "bool"
+            }
+          },
+          "bit": 3,
+          "c": {
+            "bit": "MLN_MAP_OPTION_LOCAL_IDEOGRAPHS_ENABLED"
+          },
+          "doc": {
+            "summary": "Whether CJK ideographs, kana and hangul come from local fonts (the [[map_options.fallback_font_faces|fallback font faces]], then the system's) before glyph PBFs, rather than from a glyph PBF downloaded for every few characters. Without it, they do."
+          }
+        },
+        {
+          "name": "terrain_skirt_length",
+          "type": {
+            "optional": {
+              "ref": "terrain_skirt_length"
+            }
+          },
+          "bit": 4,
+          "c": {
+            "bit": "MLN_MAP_OPTION_TERRAIN_SKIRT_LENGTH"
+          },
+          "doc": {
+            "summary": "The terrain's skirts. Without it, [[terrain_skirt_length.auto]]."
+          }
+        },
+        {
+          "name": "terrain_drape_memory_limit",
+          "type": {
+            "optional": {
+              "prim": "u64"
+            }
+          },
+          "bit": 5,
+          "c": {
+            "bit": "MLN_MAP_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT"
+          },
+          "doc": {
+            "summary": "The most GPU memory, in bytes, for the layers drawn over the terrain. Past it, the terrain farthest from the center of the view looks blurrier. Without it, there's no limit."
+          }
+        }
+      ]
+    },
+    {
       "id": "map_update",
       "module": "map",
       "rust": "map::MapUpdate",
@@ -1475,6 +1638,20 @@
       ]
     },
     {
+      "id": "map",
+      "module": "map",
+      "rust": "map::Map",
+      "c": {
+        "name": "mln_map",
+        "receiver": "map"
+      },
+      "doc": {
+        "summary": "A map: a style, a camera, and the state that its render session draws."
+      },
+      "kind": "object",
+      "phases": "two"
+    },
+    {
       "id": "registry",
       "module": "registry",
       "rust": "registry::Registry",
@@ -1488,6 +1665,20 @@
       },
       "kind": "object",
       "phases": "one"
+    },
+    {
+      "id": "render_session",
+      "module": "render_session",
+      "rust": "render_session::RenderSession",
+      "c": {
+        "name": "mln_render_session",
+        "receiver": "session"
+      },
+      "doc": {
+        "summary": "A render session: what draws a map's frames into a target, on a GPU device."
+      },
+      "kind": "object",
+      "phases": "two"
     },
     {
       "id": "vulkan_non_dispatchable_handle",
@@ -4436,6 +4627,160 @@
       "doc": {
         "summary": "Selects the severities that the library logs on a background thread.",
         "body": "The library logs other severities on the thread that logged them. `mask`\napplies to every runtime in the process."
+      }
+    },
+    {
+      "id": "runtime.create_map",
+      "name": "create_map",
+      "module": "map",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::create_map",
+      "c": "mln_runtime_create_map",
+      "role": "method",
+      "execution": "operation",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "map_options"
+          }
+        }
+      ],
+      "result": {
+        "started": {
+          "ref": "map"
+        }
+      },
+      "fallible": true,
+      "c_result": "map",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the [[map_options.initial_extent|initial extent]] has no area or a scale factor that isn't finite and positive, or the [[map_options.fallback_font_faces|fallback font faces]] aren't a list of font files."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        }
+      ],
+      "doc": {
+        "summary": "Creates a map on the runtime.",
+        "body": "Calls on the map before it's ready wait for it, and those that\ncomplete fail as invalid state when its creation fails."
+      }
+    },
+    {
+      "id": "map.release",
+      "name": "release",
+      "module": "map",
+      "owner": "map",
+      "rust": "map::Map::release",
+      "c": "mln_map_release",
+      "role": "release",
+      "execution": "lifecycle",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "while a render session that wasn't released is attached to the map, or when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Releases a map.",
+        "body": "Detach the map's render session first."
+      }
+    },
+    {
+      "id": "map.dispose",
+      "name": "dispose",
+      "module": "map",
+      "owner": "map",
+      "rust": "map::Map::dispose",
+      "c": "mln_map_dispose",
+      "role": "dispose",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Releases a map in any state, and finishes in the background.",
+        "body": "Use it from destructors and finalizers, and [[map.release|`release`]]\nelsewhere. A map that was released or disposed already is left as it\nis."
+      }
+    },
+    {
+      "id": "render_session.detach",
+      "name": "detach",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::detach",
+      "c": "mln_render_session_detach",
+      "role": "method",
+      "execution": "operation",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the session was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "target_lost",
+          "doc": "when the session loses its target before the detach runs."
+        }
+      ],
+      "doc": {
+        "summary": "Detaches the session from its map and frees its graphics objects.",
+        "body": "Release every acquired frame first. Pending frame demands finish as\ntheir target not being ready. Once the detach completes, the library no\nlonger uses your graphics objects, and you can attach another session\nto the map. Release the session afterward."
+      }
+    },
+    {
+      "id": "render_session.release",
+      "name": "release",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::release",
+      "c": "mln_render_session_release",
+      "role": "release",
+      "execution": "lifecycle",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "while you hold one of the session's acquired frames, or when the session was released."
+        }
+      ],
+      "doc": {
+        "summary": "Releases the session, detaching it first when it is attached.",
+        "body": "Pending frame demands finish as their target not being ready. Once the\nrelease completes, the library no longer uses your graphics objects,\nand you can attach another session to the map.\n\nA session that your graphics thread drives detaches at your next\nservice of its driver work, so keep servicing it until the release\ncompletes. When the session isn't attached, such as\nwhile it attaches or after it fails, or when you release or dispose its\nmap before that service, the release abandons it."
+      }
+    },
+    {
+      "id": "render_session.dispose",
+      "name": "dispose",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::dispose",
+      "c": "mln_render_session_dispose",
+      "role": "dispose",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Releases the session in any state, and finishes in the background.",
+        "body": "Use it from destructors and finalizers, and [[render_session.release|`release`]]\nelsewhere. It ends the session as a release does, except that it\nabandons a session whose frames you hold, which ends those frames. Keep\nservicing a session that your graphics thread drives until its driver\nwork no longer accepts it. A session that was released\nor disposed already is left as it is."
       }
     },
     {

@@ -756,7 +756,7 @@ pub(crate) unsafe extern "C" fn mln_gesture_recognizer_create(
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         let out_recognizer = unsafe { handles::out_handle(out_recognizer, "out_recognizer") }?;
-        let map = map::resolve(map)?.map.clone();
+        let map = map::resolve(map)?.inner().clone();
         let gesture_options = if options.is_null() {
             GestureOptions::default()
         } else {

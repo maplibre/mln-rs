@@ -12,9 +12,11 @@
 /// epoch.
 pub const EPOCH: u32 = 0;
 
+pub mod gpu_device;
 pub mod logging;
 pub mod map;
 pub mod registry;
+pub mod render_session;
 pub mod render_target;
 pub mod runtime;
 pub mod style;

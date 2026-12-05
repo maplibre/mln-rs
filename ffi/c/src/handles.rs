@@ -273,13 +273,6 @@ impl<T> HandleTable<T> {
     }
 
     /// The handle of the first object that `matches`, if any.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the exports of callbacks that pass objects call it, and no callback of the surface passes one yet"
-        )
-    )]
     pub(crate) fn find(&self, matches: impl Fn(&T) -> bool) -> Option<u64> {
         let table = self.slots.lock();
         table.slots.iter().enumerate().find_map(|(index, slot)| {
@@ -416,10 +409,6 @@ pub(crate) fn remove<T: CObject>(handle: u64) -> Result<Arc<T::Entry>, Error> {
 }
 
 /// The handle that names `object` already, if the host has one.
-#[expect(
-    dead_code,
-    reason = "the exports of callbacks that pass objects call it, and no callback of the surface passes one yet"
-)]
 pub(crate) fn find<T: CObject + PartialEq>(object: &T) -> Option<u64> {
     T::table().find(|entry| T::object(entry) == *object)
 }
@@ -427,10 +416,6 @@ pub(crate) fn find<T: CObject + PartialEq>(object: &T) -> Option<u64> {
 /// The handle of `object` for a call that lends it to the host, which the
 /// host can't release: the handle that names the object already, or a new
 /// one that this value retires as it drops, once the call returns.
-#[expect(
-    dead_code,
-    reason = "the exports of callbacks that pass objects call it, and no callback of the surface passes one yet"
-)]
 pub(crate) fn lend<T: CObject + PartialEq>(object: &T) -> LentHandle<T> {
     if let Some(handle) = find(object) {
         return LentHandle { handle, temporary: false, object: PhantomData };
@@ -441,10 +426,6 @@ pub(crate) fn lend<T: CObject + PartialEq>(object: &T) -> LentHandle<T> {
 }
 
 /// A handle that a call lends the host, from [`lend`].
-#[expect(
-    dead_code,
-    reason = "the exports of callbacks that pass objects call it, and no callback of the surface passes one yet"
-)]
 pub(crate) struct LentHandle<T: CObject> {
     handle: u64,
     /// Whether the handle is the call's own, which it retires.
@@ -454,10 +435,6 @@ pub(crate) struct LentHandle<T: CObject> {
 
 impl<T: CObject> LentHandle<T> {
     /// The handle.
-    #[expect(
-        dead_code,
-        reason = "the exports of callbacks that pass objects call it, and no callback of the surface passes one yet"
-    )]
     pub(crate) fn get(&self) -> u64 {
         self.handle
     }

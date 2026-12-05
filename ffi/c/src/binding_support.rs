@@ -212,6 +212,7 @@ pub(crate) unsafe extern "C" fn mln_binding_dart_wake_create(
 mod tests {
     use super::*;
     use crate::acquired_frame::{mln_acquired_frame_get_result, mln_render_session_acquire_frame};
+    use crate::exports::gpu_device::mln_gpu_device_release;
     use crate::generated::types::{
         MLN_FRAME_DEMAND_FORCE, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_RENDER_RESULT_RENDERED,
         MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK,
@@ -219,7 +220,7 @@ mod tests {
         mln_gpu_device_options, mln_logical_size, mln_map, mln_render_frame_result, mln_render_target,
         mln_render_target_data, mln_runtime,
     };
-    use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
+    use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities};
     use crate::map::tests::{create_map, options, release_map};
     use crate::render_session::abandon_result;
     use crate::render_session::tests::{attach_options, demand, release_session, sized, snapshot, wait_for_result};
