@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <!-- Tests are public methods of public classes, which need no docs. -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/MapLibre.Native/MapLibre.Native.csproj" />
+    <!-- The exit probe, which a test runs as a child process, builds beside
+         the tests. -->
+    <ProjectReference Include="../MapLibre.Native.ExitProbe/MapLibre.Native.ExitProbe.csproj" />
+  </ItemGroup>
+</Project>

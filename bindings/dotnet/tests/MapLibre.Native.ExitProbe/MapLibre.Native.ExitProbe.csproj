@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A program that returns from Main with the library's objects and
+       callbacks live, which a test runs to check that the process exits. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/MapLibre.Native/MapLibre.Native.csproj" />
+  </ItemGroup>
+</Project>

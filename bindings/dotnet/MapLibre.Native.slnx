@@ -3,6 +3,8 @@
     <Project Path="src/MapLibre.Native/MapLibre.Native.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/MapLibre.Native.ExitProbe/MapLibre.Native.ExitProbe.csproj" />
     <Project Path="tests/MapLibre.Native.Fixture/MapLibre.Native.Fixture.csproj" />
+    <Project Path="tests/MapLibre.Native.Tests/MapLibre.Native.Tests.csproj" />
   </Folder>
 </Solution>
