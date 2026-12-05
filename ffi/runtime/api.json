@@ -12969,6 +12969,72 @@
       }
     },
     {
+      "id": "render_target::physical_size",
+      "name": "physical_size",
+      "module": "render_target",
+      "rust": "render_target::physical_size",
+      "c": "mln_logical_extent_physical_size",
+      "role": "free",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "extent",
+          "type": {
+            "ref": "logical_extent"
+          }
+        }
+      ],
+      "result": {
+        "ref": "physical_size"
+      },
+      "fallible": true,
+      "c_result": "size",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the extent's size or scale factor isn't positive, or when the scaled size doesn't fit in 32 bits."
+        }
+      ],
+      "doc": {
+        "summary": "Computes the size in pixels of a target with a logical size and scale factor.",
+        "body": "This is the size at which the library draws a surface or exported target\nof `extent`. A dimension is zero for a target too small to cover a pixel,\nwhich the library draws no frames into."
+      }
+    },
+    {
+      "id": "render_target::supported_render_backends",
+      "name": "supported_render_backends",
+      "module": "render_target",
+      "rust": "render_target::supported_render_backends",
+      "c": "mln_supported_render_backend_mask",
+      "role": "free",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "render_backends"
+      },
+      "fallible": false,
+      "doc": {
+        "summary": "Returns the render backends that this build of the library draws with, and that a GPU device can render with."
+      }
+    },
+    {
+      "id": "render_target::open_gl_supported_context_providers",
+      "name": "open_gl_supported_context_providers",
+      "module": "render_target",
+      "rust": "render_target::open_gl_supported_context_providers",
+      "c": "mln_open_gl_supported_context_provider_mask",
+      "role": "free",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "open_gl_context_providers"
+      },
+      "fallible": false,
+      "doc": {
+        "summary": "Returns the platform APIs whose OpenGL contexts an OpenGL device of this build wraps."
+      }
+    },
+    {
       "id": "runtime.set_event_handler",
       "name": "set_event_handler",
       "module": "runtime",

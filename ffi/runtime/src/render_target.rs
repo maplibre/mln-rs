@@ -11,9 +11,10 @@ use mln_runtime::{CanvasFormat, ExportKind, ExportKinds, ExportedRing};
 use mln_style::error::Error;
 use mln_style::size::Size;
 
+use crate::api::map::LogicalExtent;
 use crate::api::render_target::{
     D3d12BorrowedTexturesTarget, ExportedRingTarget, GpuExportKind, GpuExportKinds, MetalBorrowedTexturesTarget,
-    OpenGlBorrowedTexturesTarget, RenderTarget, TEXTURE_RING_MAX_DEPTH, VulkanBorrowedTexture,
+    OpenGlBorrowedTexturesTarget, PhysicalSize, RenderTarget, TEXTURE_RING_MAX_DEPTH, VulkanBorrowedTexture,
     VulkanBorrowedTexturesTarget, WebCanvasTarget, WebGlBorrowedTexturesTarget, WebGpuBorrowedTexturesTarget,
 };
 
@@ -23,6 +24,21 @@ const GL_TEXTURE_2D: u32 = 0x0DE1;
 /// `VK_IMAGE_LAYOUT_PREINITIALIZED`, which, like `VK_IMAGE_LAYOUT_UNDEFINED`
 /// (0), no render pass leaves an image in.
 const VK_IMAGE_LAYOUT_PREINITIALIZED: u32 = 8;
+
+/// The pixels that `extent` covers, by the rule that the runtime sizes its
+/// targets by ([`mln_runtime::LogicalExtent::physical_size`]).
+///
+/// # Errors
+///
+/// Fails with `ErrorKind::InvalidArgument` when the extent's size or scale
+/// factor isn't positive, or when the scaled size doesn't fit in a `u32`.
+pub fn physical_size(extent: LogicalExtent) -> Result<PhysicalSize, Error> {
+    let extent = mln_runtime::LogicalExtent::try_from(extent)?;
+    let size = extent
+        .physical_size()
+        .ok_or_else(|| Error::invalid_argument("the extent's scaled size doesn't fit in 32 bits"))?;
+    Ok(PhysicalSize { width: size.width, height: size.height })
+}
 
 impl RenderTarget {
     /// The target's size in logical pixels, which sets the map's size.

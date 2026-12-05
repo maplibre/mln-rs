@@ -1,7 +1,11 @@
 //! The targets that render sessions render into, and the options,
 //! capabilities, graphics contexts, and GPU synchronization that they share.
 
-use crate::api::map::LogicalSize;
+use mln_style::error::Error;
+#[cfg(doc)]
+use mln_style::error::ErrorKind;
+
+use crate::api::map::{LogicalExtent, LogicalSize};
 use crate::ffi;
 use crate::vocab::{NativeId, NativePointer, WebObject};
 
@@ -802,6 +806,41 @@ pub struct ExportedRingTarget {
     /// More `AHARDWAREBUFFER_USAGE_*` bits that your reads of a hardware buffer
     /// need, such as `AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN`, or zero.
     pub android_hardware_buffer_usage: u64,
+}
+
+/// Computes the size in pixels of a target with a logical size and scale
+/// factor.
+///
+/// This is the size at which the library draws a surface or exported target
+/// of `extent`. A dimension is zero for a target too small to cover a pixel,
+/// which the library draws no frames into.
+///
+/// # Errors
+///
+/// - [`ErrorKind::InvalidArgument`] when the extent's size or scale factor
+///   isn't positive, or when the scaled size doesn't fit in 32 bits.
+#[ffi::export]
+#[ffi(c_name = "logical_extent_physical_size")]
+pub fn physical_size(extent: LogicalExtent) -> Result<PhysicalSize, Error> {
+    crate::render_target::physical_size(extent)
+}
+
+/// Returns the render backends that this build of the library draws with,
+/// and that a GPU device can render with.
+#[ffi::export]
+#[ffi(c_name = "supported_render_backend_mask")]
+#[must_use]
+pub fn supported_render_backends() -> RenderBackends {
+    crate::gpu_device::supported_backends()
+}
+
+/// Returns the platform APIs whose OpenGL contexts an OpenGL device of this
+/// build wraps.
+#[ffi::export]
+#[ffi(c_name = "open_gl_supported_context_provider_mask")]
+#[must_use]
+pub fn open_gl_supported_context_providers() -> OpenGlContextProviders {
+    crate::gpu_device::open_gl_context_providers()
 }
 
 #[cfg(test)]

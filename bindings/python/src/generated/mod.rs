@@ -28,6 +28,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     projection::register(module)?;
     registry::register(module)?;
     render_session::register(module)?;
+    render_target::register(module)?;
     runtime::register(module)?;
     style_expression::register(module)?;
     Ok(())

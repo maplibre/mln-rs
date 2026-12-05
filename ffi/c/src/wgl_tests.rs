@@ -23,6 +23,7 @@ use crate::acquired_frame::{
     mln_acquired_frame_get_open_gl_texture, mln_acquired_frame_release, mln_render_session_acquire_frame,
 };
 use crate::exports::map::mln_map_set_style_json;
+use crate::exports::render_target::mln_open_gl_supported_context_provider_mask;
 use crate::generated::types::{
     MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API,
     MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_OPEN_GL_CLIENT_API_GL,
@@ -47,7 +48,7 @@ use crate::render_session::mln_render_session_get_capabilities;
 use crate::render_session::tests::{
     attach_options, demand, offscreen_target, read_pixel, release_session, sized, wait_for_result,
 };
-use crate::render_target::{mln_map_attach, mln_open_gl_supported_context_provider_mask};
+use crate::render_target::mln_map_attach;
 use crate::runtime::tests::{Waiter, create, release};
 
 const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();

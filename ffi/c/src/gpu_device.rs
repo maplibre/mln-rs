@@ -79,11 +79,6 @@ pub(crate) const SURFACE_KINDS: &[(SurfaceType, mln_render_target_kind_flags)] =
     (SurfaceType::OhosNdk, types::MLN_RENDER_TARGET_KIND_FLAG_OHOS_WINDOW),
 ];
 
-/// `mln_supported_render_backend_mask()`'s value.
-pub(crate) fn supported_backend_mask() -> mln_render_backend_flags {
-    BACKENDS.iter().fold(0, |mask, (_, _, flag)| mask | flag)
-}
-
 /// The device that `device` names, or `None` for the null handle.
 pub(crate) fn resolve(device: mln_gpu_device) -> Result<Option<Device>, Error> {
     Ok(handles::resolve_nullable::<GpuDevice>(device)?.map(|device| device.inner().clone()))
@@ -948,13 +943,5 @@ mod tests {
         assert_eq!(request.options.gl_api, GlApi::Gl);
         assert!(request.options.gl_single_context);
         assert_eq!(checked(&options(0)).unwrap().options, DeviceOptions::default());
-    }
-
-    #[test]
-    fn the_mask_names_each_backend_once() {
-        let mask = supported_backend_mask();
-        assert_eq!(mask.count_ones() as usize, BACKENDS.len());
-        let metal = types::MLN_RENDER_BACKEND_FLAG_METAL;
-        assert_eq!(mask & metal != 0, cfg!(backend_metal));
     }
 }

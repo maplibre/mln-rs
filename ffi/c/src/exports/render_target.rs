@@ -3,13 +3,13 @@
 //! `render_target.h`: the targets that render sessions render into, and the options, capabilities,
 //! graphics contexts, and GPU synchronization that they share.
 
-use mln_ffi_runtime::api::map::LogicalSize;
+use mln_ffi_runtime::api::map::{LogicalExtent, LogicalSize};
 use mln_ffi_runtime::api::render_target::{
-    AndroidWindowTarget, D3d12BorrowedTexture, D3d12BorrowedTexturesTarget,
+    self, AndroidWindowTarget, D3d12BorrowedTexture, D3d12BorrowedTexturesTarget,
     D3d12CompositionTarget, DmaBufFormat, ExportedRingTarget, GpuExportKinds,
     MetalBorrowedTexture, MetalBorrowedTexturesTarget, MetalLayerTarget, OffscreenTarget,
     OhosWindowTarget, OpenGlBorrowedTexture, OpenGlBorrowedTexturesTarget,
-    OpenGlSurfaceTarget, RenderTarget, VulkanBorrowedTexture,
+    OpenGlSurfaceTarget, PhysicalSize, RenderTarget, VulkanBorrowedTexture,
     VulkanBorrowedTexturesTarget, VulkanNonDispatchableHandle, VulkanSurfaceTarget,
     WaylandSurfaceTarget, WebCanvasTarget, WebGlBorrowedTexture,
     WebGlBorrowedTexturesTarget, WebGpuBorrowedTexture, WebGpuBorrowedTexturesTarget,
@@ -19,6 +19,7 @@ use mln_ffi_runtime::api::render_target::{
 use crate::abi;
 use crate::buffer;
 use crate::error::Error;
+use crate::export::catch_and_log;
 use crate::generated::types::{
     MLN_RENDER_TARGET_KIND_ANDROID_WINDOW,
     MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES,
@@ -33,16 +34,17 @@ use crate::generated::types::{
     MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES,
     MLN_RENDER_TARGET_KIND_WIN32_WINDOW, MLN_RENDER_TARGET_KIND_XLIB_WINDOW,
     mln_android_window_target, mln_d3d12_borrowed_texture,
-    mln_d3d12_borrowed_textures_target, mln_d3d12_composition_target, mln_dma_buf_format,
-    mln_exported_ring_target, mln_logical_size, mln_metal_borrowed_texture,
-    mln_metal_borrowed_textures_target, mln_metal_layer_target, mln_offscreen_target,
-    mln_ohos_window_target, mln_open_gl_borrowed_texture,
-    mln_open_gl_borrowed_textures_target, mln_open_gl_surface_target, mln_render_target,
-    mln_vulkan_borrowed_texture, mln_vulkan_borrowed_textures_target,
-    mln_vulkan_surface_target, mln_wayland_surface_target, mln_web_canvas_target,
-    mln_web_gl_borrowed_texture, mln_web_gl_borrowed_textures_target,
-    mln_web_gpu_borrowed_texture, mln_web_gpu_borrowed_textures_target,
-    mln_win32_window_target, mln_xlib_window_target,
+    mln_d3d12_borrowed_textures_target, mln_d3d12_composition_target, mln_diagnostic,
+    mln_dma_buf_format, mln_exported_ring_target, mln_logical_extent, mln_logical_size,
+    mln_metal_borrowed_texture, mln_metal_borrowed_textures_target,
+    mln_metal_layer_target, mln_offscreen_target, mln_ohos_window_target,
+    mln_open_gl_borrowed_texture, mln_open_gl_borrowed_textures_target,
+    mln_open_gl_context_provider_flags, mln_open_gl_surface_target, mln_physical_size,
+    mln_render_backend_flags, mln_render_target, mln_status, mln_vulkan_borrowed_texture,
+    mln_vulkan_borrowed_textures_target, mln_vulkan_surface_target,
+    mln_wayland_surface_target, mln_web_canvas_target, mln_web_gl_borrowed_texture,
+    mln_web_gl_borrowed_textures_target, mln_web_gpu_borrowed_texture,
+    mln_web_gpu_borrowed_textures_target, mln_win32_window_target, mln_xlib_window_target,
 };
 
 /// Reads a caller's `mln_render_target`: the variant that its kind names.
@@ -173,6 +175,15 @@ pub(crate) unsafe fn read_render_target(
             Ok(RenderTarget::WebGlBorrowedTextures(data))
         }
         kind => Err(abi::unknown(kind, "mln_render_target.kind")),
+    }
+}
+
+/// Decodes a caller's `mln_logical_extent`.
+fn decode_logical_extent(value: mln_logical_extent) -> LogicalExtent {
+    LogicalExtent {
+        width: value.width,
+        height: value.height,
+        scale_factor: value.scale_factor,
     }
 }
 
@@ -786,4 +797,66 @@ fn decode_web_gl_borrowed_texture(
 ) -> Result<WebGlBorrowedTexture, Error> {
     let texture = abi::web_object(value.texture, "mln_web_gl_borrowed_texture.texture")?;
     Ok(WebGlBorrowedTexture { texture })
+}
+
+/// Encodes a `mln_physical_size` for the caller.
+fn encode_physical_size(value: PhysicalSize) -> mln_physical_size {
+    mln_physical_size {
+        width: value.width,
+        height: value.height,
+    }
+}
+
+/// Computes the size in pixels of a target with a logical size and scale factor.
+///
+/// This is the size at which the library draws a surface or exported target of `extent`. A
+/// dimension is zero for a target too small to cover a pixel, which the library draws no frames
+/// into.
+///
+/// # Safety
+///
+/// `out_size` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_logical_extent_physical_size(
+    extent: mln_logical_extent,
+    out_size: *mut mln_physical_size,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        if out_size.is_null() {
+            return Err(Error::invalid_argument("out_size must not be null"));
+        }
+        let extent = decode_logical_extent(extent);
+        let size = render_target::physical_size(extent)?;
+        // SAFETY: the caller's contract.
+        unsafe { out_size.write(encode_physical_size(size)) };
+        Ok(())
+    })
+}
+
+/// Returns the render backends that this build of the library draws with, and that a GPU device can
+/// render with.
+///
+/// A panic is logged, and returns zero.
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn mln_supported_render_backend_mask() -> mln_render_backend_flags {
+    let mut result = <mln_render_backend_flags>::default();
+    catch_and_log(|| {
+        let value = render_target::supported_render_backends();
+        result = value.bits();
+    });
+    result
+}
+
+/// Returns the platform APIs whose OpenGL contexts an OpenGL device of this build wraps.
+///
+/// A panic is logged, and returns zero.
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn mln_open_gl_supported_context_provider_mask() -> mln_open_gl_context_provider_flags {
+    let mut result = <mln_open_gl_context_provider_flags>::default();
+    catch_and_log(|| {
+        let value = render_target::open_gl_supported_context_providers();
+        result = value.bits();
+    });
+    result
 }

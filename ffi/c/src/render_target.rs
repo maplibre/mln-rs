@@ -16,9 +16,8 @@ use crate::completion::{self, PendingCompletion, Plain};
 use crate::error::Error;
 use crate::exports::render_target::read_render_target;
 use crate::generated::types::{
-    mln_completion, mln_diagnostic, mln_gpu_device, mln_gpu_sync, mln_logical_extent, mln_map,
-    mln_open_gl_context_provider_flags, mln_physical_size, mln_render_session, mln_render_session_attach_options, mln_render_target,
-    mln_status,
+    mln_completion, mln_diagnostic, mln_gpu_device, mln_gpu_sync, mln_logical_extent, mln_map, mln_render_session,
+    mln_render_session_attach_options, mln_render_target, mln_status,
 };
 use crate::{acquired_frame, gpu_device, handles, map, render_session};
 
@@ -890,41 +889,6 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_target(
     })
 }
 
-/// `mln_logical_extent_physical_size()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_logical_extent_physical_size(
-    extent: mln_logical_extent,
-    out_size: *mut mln_physical_size,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_size), {
-        let (width, height) = physical_size(extent)?;
-        // SAFETY: non-null, and the caller's contract.
-        unsafe { out_size.write(mln_physical_size { width, height }) };
-        Ok(())
-    })
-}
-
-/// `mln_open_gl_supported_context_provider_mask()`: EGL on Linux, FreeBSD,
-/// macOS (ANGLE), Android and `OpenHarmony`, WGL on Windows, and WebGL in a
-/// browser build that draws with OpenGL.
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_open_gl_supported_context_provider_mask() -> mln_open_gl_context_provider_flags {
-    if cfg!(all(target_family = "wasm", feature = "gl", not(feature = "webgpu"))) {
-        crate::generated::types::MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL
-    } else if cfg!(all(backend_gl, windows)) {
-        crate::generated::types::MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL
-    } else if cfg!(all(backend_gl, unix)) {
-        crate::generated::types::MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL
-    } else {
-        0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1430,19 +1394,5 @@ mod tests {
 
         release_map(map);
         release(runtime);
-    }
-
-    #[test]
-    fn each_platform_has_one_open_gl_provider() {
-        let egl = crate::generated::types::MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL;
-        let wgl = crate::generated::types::MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL;
-        let expected = if cfg!(all(backend_gl, windows)) {
-            wgl
-        } else if cfg!(all(backend_gl, unix)) {
-            egl
-        } else {
-            0
-        };
-        assert_eq!(mln_open_gl_supported_context_provider_mask(), expected);
     }
 }

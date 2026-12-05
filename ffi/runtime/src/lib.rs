@@ -28,6 +28,8 @@
 //! - `offline`: the checks on an offline region's definition;
 //! - `render_target`: the checks of the render targets that callers
 //!   describe, and their conversions that need no platform's objects;
+//! - `gpu_device`: the backends that this build draws with, and the GPU
+//!   devices that render sessions render on;
 //! - the process-wide services: what happens at process exit
 //!   (`process_exit`), the thread that parses for callers that wait
 //!   (`parse_thread`), the network status that every runtime follows
@@ -55,6 +57,7 @@ pub mod custom_source;
 pub mod geojson_source;
 pub mod geometry;
 pub mod gesture;
+pub mod gpu_device;
 pub mod logging;
 pub mod map;
 pub mod network;

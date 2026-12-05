@@ -7,7 +7,31 @@ use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyTuple, PyType};
 
-use crate::runtime;
+use crate::runtime::{self, Name};
+
+/// The class `mln.render_target.PhysicalSize`.
+pub(crate) fn physical_size_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "PhysicalSize")
+}
+
+/// `value` as an instance of `PhysicalSize`.
+pub(crate) fn encode_physical_size(
+    py: Python<'_>,
+    value: api::render_target::PhysicalSize,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.width)?,
+        runtime::value::encode(py, value.height)?,
+    ];
+    physical_size_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.render_target.RenderBackends`.
+pub(crate) fn render_backends_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "RenderBackends")
+}
 
 /// The class `mln.render_target.GpuSyncKind`.
 pub(crate) fn gpu_sync_kind_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
@@ -32,4 +56,67 @@ pub(crate) fn encode_gpu_sync(
         runtime::value::encode(py, value.value)?,
     ];
     gpu_sync_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.render_target.OpenGlContextProviders`.
+pub(crate) fn open_gl_context_providers_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "OpenGlContextProviders")
+}
+
+/// Computes the size in pixels of a target with a logical size and scale factor.
+///
+/// This is the size at which the library draws a surface or exported target of ``extent``. A
+/// dimension is zero for a target too small to cover a pixel, which the library draws no frames
+/// into.
+///
+/// :raises ~mln.errors.InvalidArgumentError: when the extent's size or scale factor isn't positive,
+///     or when the scaled size doesn't fit in 32 bits.
+#[pyfunction]
+#[pyo3(signature = (extent))]
+fn physical_size<'py>(
+    py: Python<'py>,
+    extent: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let extent = crate::generated::map::decode_logical_extent(
+        extent,
+        Name::Arg("extent"),
+    )?;
+    let result = runtime::call(py, move || api::render_target::physical_size(extent))?;
+    encode_physical_size(py, result)
+}
+
+/// Returns the render backends that this build of the library draws with, and that a GPU device can
+/// render with.
+#[pyfunction]
+#[pyo3(signature = ())]
+fn supported_render_backends(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+    let result = runtime::call(
+        py,
+        move || Ok(api::render_target::supported_render_backends()),
+    )?;
+    render_backends_class(py)?.call1((result.bits(),))
+}
+
+/// Returns the platform APIs whose OpenGL contexts an OpenGL device of this build wraps.
+#[pyfunction]
+#[pyo3(signature = ())]
+fn open_gl_supported_context_providers(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+    let result = runtime::call(
+        py,
+        move || Ok(api::render_target::open_gl_supported_context_providers()),
+    )?;
+    open_gl_context_providers_class(py)?.call1((result.bits(),))
+}
+
+/// Adds the module's classes and functions to the extension module.
+pub(crate) fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
+    let module = PyModule::new(parent.py(), "mln.render_target")?;
+    module.add_function(wrap_pyfunction!(physical_size, &module)?)?;
+    module.add_function(wrap_pyfunction!(supported_render_backends, &module)?)?;
+    module
+        .add_function(wrap_pyfunction!(open_gl_supported_context_providers, &module)?)?;
+    parent.add("render_target", module)
 }

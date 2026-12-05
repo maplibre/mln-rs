@@ -3290,7 +3290,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, NewType
 
-from mln.maps import LogicalSize
+from mln.maps import LogicalExtent, LogicalSize
 
 __all__ = [
     "AndroidWindowTarget",
@@ -3337,6 +3337,9 @@ __all__ = [
     "WebGpuBorrowedTexturesTarget",
     "Win32WindowTarget",
     "XlibWindowTarget",
+    "open_gl_supported_context_providers",
+    "physical_size",
+    "supported_render_backends",
 ]
 
 VulkanNonDispatchableHandle = NewType("VulkanNonDispatchableHandle", int)
@@ -4139,6 +4142,27 @@ class ExportedRingTarget:
 
 TEXTURE_RING_MAX_DEPTH: Final = 8
 """The most textures that a borrowed or exported ring holds."""
+
+def physical_size(extent: LogicalExtent) -> PhysicalSize:
+    """Computes the size in pixels of a target with a logical size and scale factor.
+
+    This is the size at which the library draws a surface or exported target of
+    ``extent``. A dimension is zero for a target too small to cover a pixel, which
+    the library draws no frames into.
+
+    :raises ~mln.errors.InvalidArgumentError: when the extent's size or scale
+        factor isn't positive, or when the scaled size doesn't fit in 32 bits.
+    """
+
+def supported_render_backends() -> RenderBackends:
+    """Returns the render backends that this build of the library draws with, and
+    that a GPU device can render with.
+    """
+
+def open_gl_supported_context_providers() -> OpenGlContextProviders:
+    """Returns the platform APIs whose OpenGL contexts an OpenGL device of this build
+    wraps.
+    """
 
 # ---- mln.runtime ----
 

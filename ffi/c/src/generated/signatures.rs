@@ -206,7 +206,7 @@ const _: unsafe extern "C" fn(
     mln_logical_extent,
     *mut mln_physical_size,
     *mut mln_diagnostic,
-) -> mln_status = crate::render_target::mln_logical_extent_physical_size;
+) -> mln_status = crate::exports::render_target::mln_logical_extent_physical_size;
 const _: unsafe extern "C" fn(
     mln_map,
     mln_buffer_view,
@@ -731,7 +731,7 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::exports::camera::mln_map_update_camera;
 const _: unsafe extern "C" fn() -> mln_network_status = crate::exports::runtime::mln_network_get_status;
 const _: unsafe extern "C" fn(mln_network_status, *mut mln_diagnostic) -> mln_status = crate::exports::runtime::mln_network_set_status;
-const _: unsafe extern "C" fn() -> mln_open_gl_context_provider_flags = crate::render_target::mln_open_gl_supported_context_provider_mask;
+const _: unsafe extern "C" fn() -> mln_open_gl_context_provider_flags = crate::exports::render_target::mln_open_gl_supported_context_provider_mask;
 const _: unsafe extern "C" fn(
     *const mln_plugin_after_gpu,
 ) -> *mut mln_plugin_after_gpu = crate::plugin_layer::resources::mln_plugin_after_gpu_clone;
@@ -1928,7 +1928,7 @@ const _: unsafe extern "C" fn(
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::style_expression::mln_style_expression_get_info;
 const _: unsafe extern "C" fn(mln_style_expression) = crate::exports::style_expression::mln_style_expression_release;
-const _: unsafe extern "C" fn() -> mln_render_backend_flags = crate::base::mln_supported_render_backend_mask;
+const _: unsafe extern "C" fn() -> mln_render_backend_flags = crate::exports::render_target::mln_supported_render_backend_mask;
 const _: unsafe extern "C" fn(
     mln_tile_request,
     *const mln_plugin_tile_response,

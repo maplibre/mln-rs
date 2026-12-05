@@ -274,7 +274,7 @@ fn render_and_acquire(session: u64, token: u64) -> u64 {
 // its D3D12 objects, but no Vulkan ones.
 #[test]
 fn a_d3d12_device_reports_its_targets_and_objects() {
-    assert_ne!(0, crate::base::mln_supported_render_backend_mask() & MLN_RENDER_BACKEND_FLAG_D3D12);
+    assert_ne!(0, crate::exports::render_target::mln_supported_render_backend_mask() & MLN_RENDER_BACKEND_FLAG_D3D12);
     let Some(device) = d3d12_device() else { return };
     let mut capabilities = sized::<mln_gpu_device_capabilities>();
     // SAFETY: local arguments.
