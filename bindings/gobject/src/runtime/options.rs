@@ -2,7 +2,7 @@
 //!
 //! A generated options class has a property for each of its fields that a
 //! host gives, whose value the class's [`Store`] keeps until a call decodes
-//! the options. A field that is optional by its bit, such as a limit that
+//! the options, or that the library set in options that it returns. A field that is optional by its bit, such as a limit that
 //! none leaves to the library, also has a `<name>-set` property, as GTK's
 //! `GtkTextTag` has for its own: setting the field sets it, and setting it
 //! to `FALSE` unsets the field, which then holds its default.
