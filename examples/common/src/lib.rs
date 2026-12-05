@@ -9,10 +9,8 @@ pub mod theme;
 use std::sync::Arc;
 
 use mln_camera_scale::CameraScalePlugin;
-use mln_color_expressions::{ContrastColorPlugin, MixColorPlugin};
 use mln_debug_overlays::{CollisionBoxesPlugin, TileBoundariesPlugin, TileDebugColorPlugin};
 use mln_location_puck::LocationPuckPlugin;
-use mln_ngon::NgonPlugin;
 use mln_opening_hours::IsOpenNowPlugin;
 pub use mln_opening_hours::{IS_OPEN_NOW_EXPRESSION, OpeningHoursClock};
 use mln_projections::{Epsg3413Plugin, Epsg4326Plugin, PlanarPlugin};
@@ -61,13 +59,10 @@ pub fn registry_with_clock(clock: OpeningHoursClock) -> Arc<Registry> {
     builder.add_layer_plugin(CollisionBoxesPlugin::new()).expect("collision-boxes registers once");
     builder.add_layer_plugin(TileBoundariesPlugin::new()).expect("tile-boundaries registers once");
     builder.add_layer_plugin(LocationPuckPlugin::new()).expect("location-puck registers once");
-    builder.add_layer_plugin(NgonPlugin::new()).expect("ngon registers once");
     mln_image_process::register(&mut builder).expect("image-process registers once");
 
     // Expression plugins
     builder.add_expression_plugin(CameraScalePlugin::new()).expect("camera-scale registers once");
-    builder.add_expression_plugin(MixColorPlugin::new()).expect("mix-color registers once");
-    builder.add_expression_plugin(ContrastColorPlugin::new()).expect("contrast-color registers once");
     builder.add_expression_plugin(TileDebugColorPlugin::new()).expect("tile-debug-color registers once");
     let regex_cache = RegexCache::new();
     builder
@@ -113,11 +108,8 @@ mod tests {
         assert!(style.layer_type(mln_debug_overlays::COLLISION_BOXES_LAYER_TYPE).is_some());
         assert!(style.layer_type(mln_debug_overlays::TILE_BOUNDARIES_LAYER_TYPE).is_some());
         assert!(style.layer_type(mln_location_puck::LAYER_TYPE).is_some());
-        assert!(style.layer_type(mln_ngon::LAYER_TYPE).is_some());
         assert!(style.layer_type(mln_image_process::LAYER_TYPE).is_some());
         assert!(style.functions().get(mln_camera_scale::CAMERA_SCALE_EXPRESSION).is_some());
-        assert!(style.functions().get(mln_color_expressions::MIX_COLOR_EXPRESSION).is_some());
-        assert!(style.functions().get(mln_color_expressions::CONTRAST_COLOR_EXPRESSION).is_some());
         assert!(style.functions().get(mln_debug_overlays::TILE_DEBUG_COLOR_EXPRESSION).is_some());
         assert!(style.functions().get(mln_regex::REGEX_MATCH_EXPRESSION).is_some());
         assert!(style.functions().get(mln_regex::REGEX_REPLACE_EXPRESSION).is_some());

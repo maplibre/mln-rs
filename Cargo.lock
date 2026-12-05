@@ -2889,12 +2889,10 @@ version = "0.0.23"
 dependencies = [
  "geo-types",
  "mln-rs-camera-scale",
- "mln-rs-color-expressions",
  "mln-rs-debug-overlays",
  "mln-rs-engine",
  "mln-rs-image-process",
  "mln-rs-location-puck",
- "mln-rs-ngon",
  "mln-rs-opening-hours",
  "mln-rs-plugin",
  "mln-rs-projections",

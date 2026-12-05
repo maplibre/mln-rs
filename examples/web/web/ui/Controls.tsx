@@ -21,8 +21,6 @@ function liveCameraValue(field: CameraField, full: CameraFull): number {
       return full[5];
     case "fov":
       return full[6];
-    case "padding":
-      return full[7];
   }
 }
 
@@ -44,57 +42,6 @@ export function ShowcaseControl({
   switch (control.type) {
     case "segmented": {
       const compact = control.style === "compact";
-      const multi = control.multi === true;
-      const activeSet = new Set(
-        multi ? (control.values ?? []) : [control.value],
-      );
-
-      if (multi) {
-        return (
-          <div className="space-y-1.5">
-            {control.label && (
-              <div className="text-[12px] font-medium text-ink-muted">
-                {control.label}
-              </div>
-            )}
-            <ToggleGroup.Root
-              type="multiple"
-              value={control.values ?? []}
-              onValueChange={(next) => {
-                // Diff single toggled value for Rust Lab::set_control.
-                const prev = control.values ?? [];
-                const toggled =
-                  next.find((v) => !prev.includes(v)) ??
-                  prev.find((v) => !next.includes(v));
-                if (toggled !== undefined) {
-                  onChange(control.id, { type: "string", value: toggled });
-                }
-              }}
-              className="grid grid-flow-col auto-cols-fr gap-1 rounded-[8px] bg-well p-1"
-            >
-              {control.options.map((opt) => {
-                const selected = activeSet.has(opt.value);
-                return (
-                  <ToggleGroup.Item
-                    key={opt.value}
-                    value={opt.value}
-                    className={`flex h-8 items-center justify-center gap-1.5 rounded-[6px] px-2 text-[12px] font-medium transition-colors ${
-                      selected
-                        ? "bg-surface text-ink ring-1 ring-rule"
-                        : "text-ink-muted hover:text-ink"
-                    }`}
-                  >
-                    {opt.icon && (
-                      <ShowcaseIcon name={opt.icon} className="size-3.5" />
-                    )}
-                    <span className="truncate">{opt.label}</span>
-                  </ToggleGroup.Item>
-                );
-              })}
-            </ToggleGroup.Root>
-          </div>
-        );
-      }
 
       return (
         <div className="space-y-1.5">
@@ -349,16 +296,6 @@ export function ShowcaseControl({
       return (
         <div className="flex items-center justify-between gap-2 rounded-[8px] bg-well px-3 py-2 text-[12px] text-ink-muted">
           <span className="tabular-nums">{control.text}</span>
-          {control.clear_id && (
-            <button
-              type="button"
-              aria-label="Clear"
-              onClick={() => onChange(control.clear_id!, { type: "trigger" })}
-              className="flex size-5 shrink-0 items-center justify-center rounded text-ink-muted hover:bg-hover hover:text-ink"
-            >
-              <X className="size-3" />
-            </button>
-          )}
         </div>
       );
   }

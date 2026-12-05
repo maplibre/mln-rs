@@ -48,8 +48,7 @@ use mln_engine::query::RenderedQueryOptions;
 use mln_engine::storage::constants::DEFAULT_MAX_CACHE_SIZE;
 use mln_example_common::catalog::{self, ProjectionOverride, StyleEntry, StyleSource};
 use mln_example_common::lab::{
-    HostCapabilities, HostState, Lab, LabEffect, LabSnapshot, LiveCamera, QueryHit, TapEvent,
-    gesture_options_for_follow,
+    Lab, LabEffect, LabSnapshot, LiveCamera, QueryHit, TapEvent, gesture_options_for_follow,
 };
 use mln_example_common::style::add_terrain;
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
@@ -239,7 +238,8 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     };
 
     let initial_probe = args.probe.clone();
-    let lab = Lab::new(HostCapabilities { network_and_cache: true });
+    let mut lab = Lab::new();
+    lab.set_free_bearing(settings.free_bearing);
     let mut controls = Controls::default();
     if initial_probe.is_some() {
         controls.open_lab();
@@ -256,7 +256,6 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         plugin_handles,
         network,
         cache_disabled: settings.cache_disabled,
-        free_bearing: settings.free_bearing,
         map: map.clone(),
         surfaces,
         kind: window.kind(),
@@ -304,7 +303,6 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         readback_path: args.readback.as_ref().map(PathBuf::from),
         quit_at: args.quit_after.map(|s| Instant::now() + Duration::from_secs_f64(s)),
     };
-    view.sync_lab_host_state();
     if let Some(benchmark) = &view.benchmark {
         log_failure(view.map.set_style_json(benchmark.style()));
         let title = format!("mln-rs: benchmark, {} path", benchmark.name());
@@ -412,8 +410,6 @@ struct View {
     network: Network,
     /// Whether the cache database keeps nothing the map loads.
     cache_disabled: bool,
-    /// Whether drags and zooms on the globe turn the bearing.
-    free_bearing: bool,
     map: Map,
     surfaces: WindowSurfaces,
     /// The backend the map renders with.
@@ -552,7 +548,6 @@ impl View {
     fn live_camera(&self) -> LiveCamera {
         let camera = self.map.snapshot().ok().map(|s| CameraOptions::from(s.view.camera)).unwrap_or_default();
         let center = camera.center.unwrap_or_default();
-        let padding = camera.padding.map_or(0.0, |p| p.top);
         LiveCamera {
             latitude: center.latitude(),
             longitude: center.longitude(),
@@ -561,18 +556,7 @@ impl View {
             bearing: camera.bearing.unwrap_or_default(),
             roll: camera.roll.unwrap_or_default(),
             fov: camera.fov.unwrap_or(36.87),
-            padding,
         }
-    }
-
-    fn sync_lab_host_state(&mut self) {
-        self.lab.set_host_state(HostState {
-            projection: self.projection.key().to_owned(),
-            free_bearing: self.free_bearing,
-            network: self.network.key().to_owned(),
-            cache_disabled: self.cache_disabled,
-            camera: self.live_camera(),
-        });
     }
 
     fn run_lab_effects(&mut self, effects: Vec<LabEffect>) {
@@ -608,12 +592,10 @@ impl View {
                     self.projection = spec.as_deref().map_or(ProjectionOverride::Style, ProjectionOverride::from_key);
                     let projection = self.projection;
                     log_edit_failure(self.map.with_core(move |map| projection.apply(map)));
-                    self.sync_lab_host_state();
                 }
                 LabEffect::SetFreeBearing(on) => {
-                    self.free_bearing = on;
                     log_failure(self.map.set_viewport_options(free_bearing_options(on)));
-                    self.sync_lab_host_state();
+                    self.lab.set_free_bearing(on);
                 }
                 LabEffect::SetCenterAnchoredZoom(on) => {
                     self.center_anchored_zoom = on;
@@ -1106,7 +1088,6 @@ impl View {
             Action::SetProjection(projection) => {
                 self.projection = projection;
                 log_edit_failure(self.map.with_core(move |map| projection.apply(map)));
-                self.sync_lab_host_state();
             }
             Action::SelectProbe(id) => {
                 let effects = self.lab.select_probe(id.as_deref(), &self.map);
@@ -1130,13 +1111,11 @@ impl View {
             Action::SetNetwork(network) => {
                 self.network = network;
                 log_failure(network.apply(&self.runtime));
-                self.sync_lab_host_state();
             }
             Action::SetCacheDisabled(disabled) => {
                 self.cache_disabled = disabled;
                 let size = if disabled { 0 } else { DEFAULT_MAX_CACHE_SIZE };
                 log_failure(self.runtime.set_maximum_ambient_cache_size(size));
-                self.sync_lab_host_state();
             }
             Action::ResetCache => self.reset_cache(),
             Action::SetBackend(kind) => {

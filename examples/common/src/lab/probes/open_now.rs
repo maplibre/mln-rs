@@ -41,39 +41,15 @@ const VENUES: &[Venue] = &[
         lon: 4.8811,
         lat: 52.3584,
     },
-    Venue { name: "Stedelijk Museum", category: "Museum", hours: "Mo-Su 10:00-18:00", lon: 4.8798, lat: 52.3580 },
     Venue { name: "Anne Frank House", category: "Museum", hours: "Mo-Su 09:00-22:00", lon: 4.8840, lat: 52.3752 },
-    Venue { name: "Huis Marseille", category: "Photography", hours: "Tu-Su 10:00-18:00", lon: 4.8846, lat: 52.3688 },
-    Venue {
-        name: "FOAM Museum",
-        category: "Photography",
-        hours: "Mo-We,Sa-Su 10:00-18:00; Th-Fr 10:00-21:00",
-        lon: 4.8932,
-        lat: 52.3638,
-    },
     Venue { name: "NEMO Science Museum", category: "Museum", hours: "Tu-Su 10:00-17:30", lon: 4.9123, lat: 52.3742 },
     Venue { name: "Eye Filmmuseum", category: "Cinema", hours: "Mo-Su 10:00-22:00", lon: 4.9009, lat: 52.3843 },
-    Venue { name: "Hortus Botanicus", category: "Garden", hours: "Mo-Su 10:00-17:00", lon: 4.9082, lat: 52.3669 },
     Venue {
         name: "Winkel 43",
         category: "Café",
         hours: "Mo 07:00-01:00; Tu-Th 08:00-01:00; Fr 08:00-03:00; Sa 07:00-03:00; Su 10:00-01:00",
         lon: 4.8860,
         lat: 52.3795,
-    },
-    Venue {
-        name: "Café 't Smalle",
-        category: "Bar",
-        hours: "Mo-Th 10:00-01:00; Fr-Sa 10:00-02:00; Su 10:00-01:00",
-        lon: 4.8819,
-        lat: 52.3746,
-    },
-    Venue {
-        name: "Café Papeneiland",
-        category: "Bar",
-        hours: "Mo-Th 10:00-00:00; Fr-Sa 10:00-01:00; Su 11:00-00:00",
-        lon: 4.8878,
-        lat: 52.3794,
     },
     Venue {
         name: "Café Hoppe",
@@ -91,13 +67,6 @@ const VENUES: &[Venue] = &[
     },
     Venue { name: "Fort Negen", category: "Bakery", hours: "We-Su 08:00-17:00", lon: 4.8648, lat: 52.3708 },
     Venue {
-        name: "De Kaaskamer",
-        category: "Deli",
-        hours: "Mo-Sa 09:00-18:00; Su 11:00-17:00",
-        lon: 4.8842,
-        lat: 52.3689,
-    },
-    Venue {
         name: "Noordermarkt",
         category: "Market",
         hours: "Mo 09:00-14:00; Sa 09:00-16:00",
@@ -105,13 +74,6 @@ const VENUES: &[Venue] = &[
         lat: 52.3792,
     },
     Venue { name: "Albert Cuyp Market", category: "Market", hours: "Mo-Sa 09:00-17:00", lon: 4.8950, lat: 52.3558 },
-    Venue {
-        name: "Athenaeum Books",
-        category: "Bookshop",
-        hours: "Mo-Sa 09:30-18:30; Su 12:00-18:00",
-        lon: 4.8891,
-        lat: 52.3689,
-    },
     Venue {
         name: "Scheltema Books",
         category: "Bookshop",
@@ -128,29 +90,7 @@ const VENUES: &[Venue] = &[
     },
     Venue { name: "Brouwerij 't IJ", category: "Brewery", hours: "Mo-Su 14:00-20:00", lon: 4.9264, lat: 52.3667 },
     Venue { name: "Paradiso", category: "Venue", hours: "Mo-Su 19:00-04:00", lon: 4.8839, lat: 52.3622 },
-    Venue { name: "Melkweg", category: "Venue", hours: "Mo-Su 19:30-03:00", lon: 4.8812, lat: 52.3647 },
     Venue { name: "OLVG Apotheek", category: "Pharmacy", hours: "24/7", lon: 4.9209, lat: 52.3578 },
-    Venue {
-        name: "Stadsarchief",
-        category: "Archive",
-        hours: "Tu-Fr 10:00-17:00; Sa-Su 12:00-17:00",
-        lon: 4.8924,
-        lat: 52.3646,
-    },
-    Venue {
-        name: "Lot61 Coffee",
-        category: "Coffee",
-        hours: "Mo-Fr 07:30-16:30; Sa-Su 08:30-17:00",
-        lon: 4.8699,
-        lat: 52.3678,
-    },
-    Venue {
-        name: "Pllek",
-        category: "Restaurant",
-        hours: "Mo-Th 09:30-01:00; Fr-Sa 09:30-03:00; Su 09:30-01:00",
-        lon: 4.8927,
-        lat: 52.3992,
-    },
 ];
 
 pub(crate) struct OpenNowProbe {

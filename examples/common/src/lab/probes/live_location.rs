@@ -38,7 +38,7 @@ fn shortest_angle_delta(current_deg: f64, target_deg: f64) -> f64 {
     (target_deg - current_deg + 540.0).rem_euclid(360.0) - 180.0
 }
 
-pub(crate) struct YourLocationProbe {
+pub(crate) struct LiveLocationProbe {
     place: String,
     follow: String,
     signal: String,
@@ -50,7 +50,7 @@ pub(crate) struct YourLocationProbe {
     recenter_ms: f64,
 }
 
-impl Default for YourLocationProbe {
+impl Default for LiveLocationProbe {
     fn default() -> Self {
         let start = BROOKLYN_WALK[0];
         Self {
@@ -66,7 +66,7 @@ impl Default for YourLocationProbe {
     }
 }
 
-impl YourLocationProbe {
+impl LiveLocationProbe {
     fn is_following(&self) -> bool {
         self.follow != "free"
     }
@@ -205,7 +205,7 @@ impl YourLocationProbe {
     }
 }
 
-impl Probe for YourLocationProbe {
+impl Probe for LiveLocationProbe {
     fn meta(&self) -> ProbeMeta {
         ProbeMeta {
             id: "live-location",

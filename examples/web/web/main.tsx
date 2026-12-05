@@ -184,7 +184,7 @@ const initialCamera: Camera = cameraFromHash(location.hash) ?? [
   number("pitch", 0),
 ];
 let latestCamera: Camera = initialCamera;
-let latestCameraFull: CameraFull = [...initialCamera, 0, 36.87, 0];
+let latestCameraFull: CameraFull = [...initialCamera, 0, 36.87];
 
 const { source: initialStyle, terrain: initialTerrain } = current;
 toMap({ type: "preload", style: initialStyle, ratio, zoom: initialCamera[2] });

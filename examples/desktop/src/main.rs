@@ -45,6 +45,7 @@ mod ui;
 mod view;
 #[cfg(not(target_vendor = "apple"))]
 mod vulkan_overlay;
+mod widgets;
 #[cfg(windows)]
 mod win32_window;
 

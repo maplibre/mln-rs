@@ -29,21 +29,21 @@ mice and trackpads in each browser yet.
 Serve dist/ over HTTP and open `index.html`. It takes these URL parameters
 (web/map-bridge.ts):
 
-| Parameter                                | Effect                                                                                                                      |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `style=<key or URL>`                     | a style from [examples/styles.json](../styles.json), or any style URL (default: OpenFreeMap Liberty)                        |
-| `probe=<id>`                             | open the Showcases sheet directly on a showcase (e.g. `open-now`, `night-lines`, `true-width`, `earthquakes`, `floor-plan`) |
-| `lat`, `lon`, `zoom`, `bearing`, `pitch` | the starting camera, unless the URL hash has one (`#zoom/lat/lon[/bearing/pitch]`)                                          |
-| `backend=webgpu` or `webgl2`             | the renderer (default: WebGPU where the browser has it)                                                                     |
-| `workers=<n>`                            | the number of tile workers (default: up to 4)                                                                               |
-| `width`, `height`, `ratio`               | a fixed map size in CSS pixels, and pixel ratio                                                                             |
-| `compare`                                | overlay MapLibre GL JS's map of the same style, right of a draggable divider                                                |
-| `debug`                                  | the performance strip: frame rate, frame time by phase, draw calls, memory, requests                                        |
-| `projection=flat`, `globe` or `handoff`  | Mercator, the sphere at every zoom, or the sphere until zoom 11–12, over the style's                                        |
-| `freeBearing`                            | free bearing on the globe                                                                                                   |
-| `localIdeographFontFamily=false`         | download CJK glyphs rather than draw them with the browser's fonts                                                          |
-| `fallbackFontFaces=<json>`               | font files that every font stack falls back to, as a style's `font-faces` entry, unnamed                                    |
-| `panic=map` or `panic=tile`              | make the map's or the first tile worker's wasm instance panic at startup, for the check (requires `web:build --gpu-check`)  |
+| Parameter                                | Effect                                                                                                                        |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `style=<key or URL>`                     | a style from [examples/styles.json](../styles.json), or any style URL (default: OpenFreeMap Liberty)                          |
+| `probe=<id>`                             | open the Showcases sheet directly on a showcase (e.g. `live-location`, `night-lines`, `true-width`, `open-now`, `floor-plan`) |
+| `lat`, `lon`, `zoom`, `bearing`, `pitch` | the starting camera, unless the URL hash has one (`#zoom/lat/lon[/bearing/pitch]`)                                            |
+| `backend=webgpu` or `webgl2`             | the renderer (default: WebGPU where the browser has it)                                                                       |
+| `workers=<n>`                            | the number of tile workers (default: up to 4)                                                                                 |
+| `width`, `height`, `ratio`               | a fixed map size in CSS pixels, and pixel ratio                                                                               |
+| `compare`                                | overlay MapLibre GL JS's map of the same style, right of a draggable divider                                                  |
+| `debug`                                  | the performance strip: frame rate, frame time by phase, draw calls, memory, requests                                          |
+| `projection=flat`, `globe` or `handoff`  | Mercator, the sphere at every zoom, or the sphere until zoom 11–12, over the style's                                          |
+| `freeBearing`                            | free bearing on the globe                                                                                                     |
+| `localIdeographFontFamily=false`         | download CJK glyphs rather than draw them with the browser's fonts                                                            |
+| `fallbackFontFaces=<json>`               | font files that every font stack falls back to, as a style's `font-faces` entry, unnamed                                      |
+| `panic=map` or `panic=tile`              | make the map's or the first tile worker's wasm instance panic at startup, for the check (requires `web:build --gpu-check`)    |
 
 The page draws a React + Tailwind v4 + Radix UI shell over the map: a top-left
 Dock that expands into a two-tab Sheet (`Showcases` driven by the shared Rust
@@ -56,10 +56,10 @@ performance strip, a collapsible attribution pill, and anchored map popups on
 taps. Its Satellite 3D and Liberty 3D are VersaTiles' Satellite and
 OpenFreeMap's Liberty with [Mapterhorn](https://mapterhorn.com)'s terrain added
 once they load, and Liberty 3D with a hillshade of it and a sky (web/styles.ts).
-Its Arctic draws NASA GIBS's imagery in EPSG:3413, a polar stereographic
-projection that the demo registers ([examples/common](../common)), and opens
-over Greenland. The camera tilts up to 85°, past the map's default of 60°, to
-look across terrain.
+Its Blue Marble and Arctic styles draw NASA GIBS's imagery in `EPSG:4326` and
+`EPSG:3413`, projections that the demo registers ([examples/common](../common)).
+The camera tilts up to 85°, past the map's default of 60°, to look across
+terrain.
 
 ## How it runs
 

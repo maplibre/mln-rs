@@ -564,18 +564,8 @@ async function run({
       pitch = 0,
       roll = 0,
       fov = 36.87,
-      padding = 0,
     ] = map.camera_full();
-    const full: CameraFull = [
-      lat,
-      lon,
-      zoom,
-      bearing,
-      pitch,
-      roll,
-      fov,
-      padding,
-    ];
+    const full: CameraFull = [lat, lon, zoom, bearing, pitch, roll, fov];
     const next = full.join();
     const camera: Camera = [lat, lon, zoom, bearing, pitch];
     if (next !== shownCamera) {

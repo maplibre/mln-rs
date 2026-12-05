@@ -23,10 +23,8 @@ use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{DragAction, GestureEvent, GestureRecognizer, Input, Modes, PointerFlags, PointerKind};
 use mln_engine::map::{CameraChange, CameraChangeSource, MapEvent};
 use mln_engine::query::RenderedQueryOptions;
-use mln_example_common::catalog::ProjectionOverride;
 use mln_example_common::lab::{
-    ControlValue, HostCapabilities, HostState, Lab, LabEffect, LiveCamera, QueryHit, TapEvent,
-    gesture_options_for_follow,
+    ControlValue, Lab, LabEffect, LiveCamera, QueryHit, TapEvent, gesture_options_for_follow,
 };
 use mln_example_common::style::{Terrain, add_terrain, set_projection};
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
@@ -186,8 +184,6 @@ pub struct WebMap {
     /// The projection type the page draws with, or `None` for the style's
     /// own (`set_projection`).
     projection: Option<String>,
-    /// Whether globe free bearing is enabled.
-    free_bearing: bool,
     /// Shared Lab state machine for probes and global overlays.
     lab: Lab,
     /// Pending host-side effects emitted by `lab` for `map-worker.ts`.
@@ -313,8 +309,7 @@ impl WebMap {
             gpu_check: GpuCheck::default(),
             terrain: None,
             projection: None,
-            free_bearing: false,
-            lab: Lab::new(HostCapabilities { network_and_cache: false }),
+            lab: Lab::new(),
             lab_effects: Vec::new(),
             pending_queries: Arc::new(Mutex::new(Vec::new())),
             last_lab_tick: None,
@@ -344,7 +339,6 @@ impl WebMap {
     /// the style's own.
     pub fn set_projection(&mut self, projection: Option<String>) {
         self.projection = projection.clone();
-        self.sync_lab_host_state();
         sent(self.map.with_core(move |map| {
             if let Err(error) = set_projection(map, projection.as_deref()) {
                 log_refused(&error);
@@ -372,11 +366,11 @@ impl WebMap {
     }
 
     /// The full live camera as
-    /// `[latitude, longitude, zoom, bearing, pitch, roll, fov, padding]`.
+    /// `[latitude, longitude, zoom, bearing, pitch, roll, fov]`.
     #[must_use]
     pub fn camera_full(&self) -> Vec<f64> {
         let cam = self.live_camera();
-        vec![cam.latitude, cam.longitude, cam.zoom, cam.bearing, cam.pitch, cam.roll, cam.fov, cam.padding]
+        vec![cam.latitude, cam.longitude, cam.zoom, cam.bearing, cam.pitch, cam.roll, cam.fov]
     }
 
     /// Eases the bearing and pitch back to zero, as a step of the page's
@@ -396,8 +390,7 @@ impl WebMap {
     /// (`mln_engine::camera::Viewport::globe_free_bearing`). Off, as the map starts,
     /// they keep north up.
     pub fn set_globe_free_bearing(&mut self, free_bearing: bool) {
-        self.free_bearing = free_bearing;
-        self.sync_lab_host_state();
+        self.lab.set_free_bearing(free_bearing);
         let options = ViewportOptions { globe_free_bearing: Some(free_bearing), ..Default::default() };
         sent(self.map.set_viewport_options(options));
     }
@@ -908,7 +901,6 @@ impl WebMap {
     fn live_camera(&self) -> LiveCamera {
         let camera = self.map.snapshot().map(|snapshot| CameraOptions::from(snapshot.view.camera)).unwrap_or_default();
         let center = camera.center.unwrap_or_default();
-        let padding = camera.padding.map_or(0.0, |p| p.top);
         LiveCamera {
             latitude: center.latitude(),
             longitude: center.longitude(),
@@ -917,19 +909,7 @@ impl WebMap {
             bearing: camera.bearing.unwrap_or_default(),
             roll: camera.roll.unwrap_or_default(),
             fov: camera.fov.unwrap_or(36.87),
-            padding,
         }
-    }
-
-    fn sync_lab_host_state(&mut self) {
-        let proj_key = self.projection.as_deref().map_or("style", |spec| ProjectionOverride::from_key(spec).key());
-        self.lab.set_host_state(HostState {
-            projection: proj_key.to_owned(),
-            free_bearing: self.free_bearing,
-            network: "online".to_owned(),
-            cache_disabled: false,
-            camera: self.live_camera(),
-        });
     }
 
     fn run_lab_effects(&mut self, effects: Vec<LabEffect>) {

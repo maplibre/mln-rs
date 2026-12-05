@@ -20,7 +20,7 @@ export interface SegmentOption {
 }
 
 /** Camera field bound to a live-synced slider. */
-export type CameraField = "pitch" | "bearing" | "roll" | "fov" | "padding";
+export type CameraField = "pitch" | "bearing" | "roll" | "fov";
 
 /** One destination row in a places list. */
 export interface PlaceItem {
@@ -36,9 +36,7 @@ export type LabControl =
       label: string;
       type: "segmented";
       value: string;
-      values?: string[];
       options: SegmentOption[];
-      multi?: boolean;
       style?: "pills" | "compact";
     }
   | {
@@ -88,7 +86,6 @@ export type LabControl =
       label: string;
       type: "stat";
       text: string;
-      clear_id?: string;
     };
 
 /** Value sent back to Rust when the user interacts with a showcase control. */
@@ -136,7 +133,7 @@ export interface LabSnapshot {
   popup?: MapPopup;
 }
 
-/** Full live camera including roll, FOV, and edge padding. */
+/** Full live camera including roll and FOV. */
 export type CameraFull = [
   lat: number,
   lon: number,
@@ -145,7 +142,6 @@ export type CameraFull = [
   pitch: number,
   roll: number,
   fov: number,
-  padding: number,
 ];
 
 /** Host-level effect emitted by the Rust Lab inside the map worker. */
