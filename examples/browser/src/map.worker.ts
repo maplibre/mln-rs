@@ -117,9 +117,9 @@ class MapApp {
       },
     );
     const app = new MapApp(runtime, map, session, message.scaleFactor);
-    void app.#drawFrames(redraw);
-    void app.#checkFrames(frames);
-    void app.#watchEvents();
+    app.#drawFrames(redraw).catch(reportError);
+    app.#checkFrames(frames).catch(reportError);
+    app.#watchEvents().catch(reportError);
     post({ type: "ready", backend });
     app.setStyle(message.style);
     return app;
