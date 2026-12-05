@@ -86,6 +86,23 @@ extension MapLibreNativeTests {
       #expect(stream.dropped == dropped)
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func anItemThatLeavesTheStreamIsReleasedAtOnce() async throws {
+      let stream = EventStream<Probe>(capacity: 2, overflow: .dropOldest)
+      var released: [Pending<Void>] = []
+      for _ in 0..<3 {
+        let probe = Probe()
+        released.append(probe.dropped)
+        stream.queue.send(probe)
+      }
+      // The third item dropped the first, and the consumer takes the second
+      // while the third waits.
+      try await released[0].value
+      var iterator = stream.makeAsyncIterator()
+      _ = try await iterator.next()
+      try await released[1].value
+    }
+
     @Test func aFailedRegistrationEndsTheStreamWithItsError() async throws {
       let stream = EventStream<Int>(capacity: 4, overflow: .fail)
       let pending = Pending<Void>()

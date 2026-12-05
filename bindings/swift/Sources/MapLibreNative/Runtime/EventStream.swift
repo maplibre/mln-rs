@@ -133,7 +133,9 @@ enum StreamOverflow {
 /// The items of a stream that wait for its consumer.
 final class StreamQueue<Element: Sendable>: Sendable {
   struct State {
-    var items: [Element] = []
+    /// The items that wait from `head` on. A slot empties as its item
+    /// leaves, so that an item that holds an object releases it at once.
+    var items: [Element?] = []
     var head = 0
     /// Whether the library dropped the callback.
     var closed = false
@@ -167,11 +169,16 @@ final class StreamQueue<Element: Sendable>: Sendable {
 
   /// Queues `item`, or drops it as the stream's overflow says.
   func send(_ item: Element) {
+    // Dropped outside the lock: an item may hold an object whose deinit
+    // calls the library.
+    var dropped: Element?
+    defer { _ = dropped }
     let waiter = state.withLock { state -> CheckedContinuation<Void, Never>? in
       guard !state.ended, state.failure == nil else { return nil }
       if state.count >= capacity {
         switch overflow {
         case .dropOldest:
+          dropped = state.items[state.head].take()
           state.head += 1
           state.dropped += 1
         case .dropNewest:
@@ -233,7 +240,7 @@ final class StreamQueue<Element: Sendable>: Sendable {
   /// Ends the stream for its consumer, and drops the items that wait.
   func end() {
     let (waiter, items) = state.withLock {
-      state -> (CheckedContinuation<Void, Never>?, [Element]) in
+      state -> (CheckedContinuation<Void, Never>?, [Element?]) in
       state.ended = true
       let items = state.items
       state.items = []
@@ -264,8 +271,7 @@ final class StreamQueue<Element: Sendable>: Sendable {
         }
       }
       return state.withLock { state -> Outcome in
-        if state.count > 0 {
-          let item = state.items[state.head]
+        if state.count > 0, let item = state.items[state.head].take() {
           state.head += 1
           if state.head == state.items.count {
             state.items.removeAll(keepingCapacity: true)
