@@ -727,7 +727,7 @@ pub(crate) mod tests {
         let converted = frame_result(&result, 2.0);
         let fields = (converted.disposition, converted.token, converted.map_update_generation);
         assert_eq!(fields, (MLN_RENDER_RESULT_SUPERSEDED, 3, 4));
-        assert_eq!((converted.fields, converted.view.size), (0, 0));
+        assert_eq!(converted.fields, 0);
         assert_eq!(converted.frame_projection.clip_depth_range, 0);
     }
 }

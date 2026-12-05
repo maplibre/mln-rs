@@ -826,13 +826,8 @@ pub union mln_offline_region_definition_data {
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct mln_offline_region_definition {
-    pub size: u32,
     pub kind: mln_offline_region_definition_kind,
     pub data: mln_offline_region_definition_data,
-}
-const _: () = assert!(core::mem::offset_of!(mln_offline_region_definition, size) == 0);
-unsafe impl crate::abi::Versioned for mln_offline_region_definition {
-    const NAME: &'static str = "mln_offline_region_definition";
 }
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -1009,16 +1004,11 @@ pub struct mln_projection_definition {
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_map_view {
-    pub size: u32,
     pub camera: mln_camera,
     pub extent: mln_logical_extent,
     pub projection_mode: mln_projection_mode,
     pub viewport: mln_map_viewport,
     pub projection: mln_projection_definition,
-}
-const _: () = assert!(core::mem::offset_of!(mln_map_view, size) == 0);
-unsafe impl crate::abi::Versioned for mln_map_view {
-    const NAME: &'static str = "mln_map_view";
 }
 pub type mln_clip_depth_range = u32;
 pub const MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE: mln_clip_depth_range = 1;

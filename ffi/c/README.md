@@ -217,15 +217,17 @@ typedef struct mln_lat_lng { // No size: this type never changes.
 - An enum declares a fixed underlying type, usually `uint32_t`. A later release
   can add values, so code that reads an enum from the library must accept values
   its headers don't name.
-- A struct passed by pointer begins with `uint32_t size`, and a later release
-  adds members only at its end. The side that allocates the struct sets `size`
-  to its `sizeof`, and the other side reads or writes only the members within
-  that size.
-- A struct that is only ever embedded by value in another struct has no `size`.
-  Its container's `size` versions it.
-- A struct that is also passed by pointer on its own keeps its `size` when
-  another struct embeds it, as `mln_map_snapshot` embeds `mln_map_view`. The
-  library ignores the embedded `size`.
+- A struct that can grow begins with `uint32_t size`, and a later release adds
+  members only at its end. The side that allocates the struct sets `size` to its
+  `sizeof`, and the other side reads or writes only the members within that
+  size. Such a struct crosses only on its own, behind a pointer, or as an item
+  of a list that gives its stride.
+- A struct or union that another struct embeds by value never grows, and has no
+  `size`: growing it would move every member after it. A later release extends
+  the struct that holds it instead, as `mln_map_snapshot` could gain members
+  beside its `mln_map_view`. tools/binding-gen rejects a sized type embedded by
+  value. A function takes such a struct by pointer only as an optional
+  parameter, whose null is none, or as a union.
 - A small value type that is not intended to grow, such as a coordinate or an
   ID, does not need `size`.
 

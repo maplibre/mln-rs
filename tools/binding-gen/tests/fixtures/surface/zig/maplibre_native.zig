@@ -1592,7 +1592,6 @@ pub const Surface = union(Surface.Kind) {
     /// The C value of `self`.
     pub fn toC(self: Surface) c.mln_surface {
         var raw = std.mem.zeroes(c.mln_surface);
-        raw.size = @sizeOf(c.mln_surface);
         raw.kind = @backingInt(std.meta.activeTag(self));
         switch (self) {
             .detached => {},
@@ -1773,7 +1772,6 @@ pub const Map = struct {
     /// C: `mln_map_get_surface`
     pub fn getSurface(self: Map, diagnostic: ?*Diagnostic) Error!Surface {
         var out = std.mem.zeroes(c.mln_surface);
-        out.size = @sizeOf(c.mln_surface);
         try support.call(c.mln_map_get_surface, .{ self.handle, &out }, diagnostic);
         return try Surface.fromC(out);
     }

@@ -29,6 +29,7 @@ use mln_ffi_model::index::{Index, Segment, Target};
 use mln_ffi_model::schema::Api;
 
 use crate::Output;
+use crate::emit::c_abi;
 
 /// The directory of the exports, relative to the repository.
 pub const EXPORTS_DIR: &str = "ffi/c/src/exports";
@@ -80,6 +81,7 @@ pub fn headers(api: &Api, handwritten: &BTreeMap<String, Handwritten>) -> Result
         return Err(format!("{HANDWRITTEN_DIR}/{name}.h is the fragment of no module of the binding model"));
     }
     let model = Index::new(api);
+    c_abi::check_embedding(&model)?;
     api.modules
         .iter()
         .map(|module| {

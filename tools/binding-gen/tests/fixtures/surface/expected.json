@@ -1441,7 +1441,7 @@
       },
       "kind": "union",
       "repr": "u32",
-      "sized": true,
+      "sized": false,
       "variants": [
         {
           "name": "detached",

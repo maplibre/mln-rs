@@ -185,7 +185,9 @@ own terms:
   it by value. Options with `unsized` have no size of their own, so they cross
   only inside what holds them, as a field or a union's payload. A union is sized
   when it can grow; its kind enum selects the member of its data, which a
-  variant without a payload leaves out.
+  variant without a payload leaves out. A record, options type or union that a
+  field or a payload holds is unsized, as growing it would move what follows it
+  in C's struct: a later release grows what holds it instead.
 - A result of a primitive, enum, flags or newtype goes to C's `T* out_<word>`.
   An infallible free function of no parameters returns it directly.
 - Bytes are `Vec<u8>`, or `&[u8]` in a parameter. C passes them as a pointer and

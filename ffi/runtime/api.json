@@ -3962,7 +3962,7 @@
       },
       "kind": "union",
       "repr": "u32",
-      "sized": true,
+      "sized": false,
       "variants": [
         {
           "name": "tile_pyramid",
@@ -4980,7 +4980,7 @@
         "summary": "One view of a map: its camera, size, and projection."
       },
       "kind": "record",
-      "sized": true,
+      "sized": false,
       "fields": [
         {
           "name": "camera",

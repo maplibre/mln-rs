@@ -1030,7 +1030,6 @@ static void an_observed_offline_download_reports_status_and_errors(void) {
   deny_requests(runtime);
 
   const mln_offline_region_definition definition = {
-    .size = sizeof(mln_offline_region_definition),
     .kind = MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID,
     .data.tile_pyramid = {
       .style_url = mln_buffer_view_from_cstr(offline_style_url),

@@ -302,7 +302,6 @@ pub struct mln_projection_definition {
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_map_view {
-    pub size: u32,
     pub camera: mln_camera,
     pub extent: mln_logical_extent,
     pub projection_mode: mln_projection_mode,

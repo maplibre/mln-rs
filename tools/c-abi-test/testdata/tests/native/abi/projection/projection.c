@@ -227,9 +227,6 @@ static void null_map(void* call) {
 static void null_view(void* call) {
   ((projection_call*)call)->null_view = true;
 }
-static void undersized(void* call) {
-  ((projection_call*)call)->view.size = sizeof(mln_map_view) - 1;
-}
 static void latitude_past_the_pole(void* call) {
   ((projection_call*)call)->view.camera.center.latitude = 90.5;
 }
@@ -320,7 +317,6 @@ static void creation_rejects_invalid_views(void) {
     {"a snapshot's view", NULL, MLN_STATUS_OK, NULL},
     {"the map's view", null_view, MLN_STATUS_OK, NULL},
     {"null map", null_map, MLN_STATUS_INVALID_ARGUMENT, "must not be null"},
-    {"undersized view", undersized, MLN_STATUS_INVALID_ARGUMENT, "size"},
     {"latitude past the pole", latitude_past_the_pole,
      MLN_STATUS_INVALID_ARGUMENT, "within [-90, 90]"},
     {"negative padding", negative_padding, MLN_STATUS_INVALID_ARGUMENT,

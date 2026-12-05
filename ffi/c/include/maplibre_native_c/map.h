@@ -80,7 +80,6 @@ typedef union mln_offline_region_definition_data {
 
 /** The area, zoom range, and style that an offline region covers. */
 typedef struct mln_offline_region_definition {
-  uint32_t size;
   mln_offline_region_definition_kind kind;
   mln_offline_region_definition_data data;
 } mln_offline_region_definition;
@@ -364,7 +363,6 @@ typedef struct mln_projection_definition {
 
 /** One view of a map: its camera, size, and projection. */
 typedef struct mln_map_view {
-  uint32_t size;
   mln_camera camera;
   mln_logical_extent extent;
   mln_projection_mode projection_mode;

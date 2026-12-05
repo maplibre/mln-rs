@@ -75,7 +75,6 @@ typedef union mln_surface_data {
 
 /** Where a map draws. */
 typedef struct mln_surface {
-  uint32_t size;
   mln_surface_kind kind;
   mln_surface_data data;
 } mln_surface;

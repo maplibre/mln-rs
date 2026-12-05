@@ -310,7 +310,7 @@ pub struct ProjectionDefinition {
 }
 
 /// One view of a map: its camera, size, and projection.
-#[ffi::record(sized)]
+#[ffi::record]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MapView {
     pub camera: Camera,

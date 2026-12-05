@@ -22,7 +22,6 @@ static const char line_geometry[] =
 
 static mln_offline_region_definition tile_definition(void) {
   return (mln_offline_region_definition){
-    .size = sizeof(mln_offline_region_definition),
     .kind = MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID,
     .data.tile_pyramid = {
       .style_url = mln_buffer_view_from_cstr(offline_style_url),
@@ -41,7 +40,6 @@ static mln_offline_region_definition tile_definition(void) {
 
 static mln_offline_region_definition geometry_definition(void) {
   return (mln_offline_region_definition){
-    .size = sizeof(mln_offline_region_definition),
     .kind = MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY,
     .data.geometry = {
       .style_url = mln_buffer_view_from_cstr(offline_style_url),
@@ -76,10 +74,6 @@ static void with_unknown_kind(void* descriptor) {
   ((mln_offline_region_definition*)descriptor)->kind = 999;
 }
 
-static void with_zero_size(void* descriptor) {
-  ((mln_offline_region_definition*)descriptor)->size = 0;
-}
-
 static void pyramid_without_style(void* descriptor) {
   ((mln_offline_region_definition*)descriptor)->data.tile_pyramid.style_url =
     (mln_buffer_view){.data = NULL, .size = 1};
@@ -111,7 +105,6 @@ static void as_geometry_that_is_not_json(void* descriptor) {
 
 static const mln_test_validation_case definition_cases[] = {
   {"a tile pyramid", NULL, MLN_STATUS_OK, NULL},
-  {"a zero size", with_zero_size, MLN_STATUS_INVALID_ARGUMENT, NULL},
   {"an unknown kind", with_unknown_kind, MLN_STATUS_INVALID_ARGUMENT, NULL},
   {"a pyramid without a style", pyramid_without_style,
    MLN_STATUS_INVALID_ARGUMENT, NULL},

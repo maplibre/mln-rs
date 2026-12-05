@@ -160,8 +160,11 @@ unsafe fn decode_edges(edges: *const mln_edges) -> Result<Edges, Error> {
 pub(crate) unsafe fn read_surface(
     surface: *const mln_surface,
 ) -> Result<Surface, Error> {
+    if surface.is_null() {
+        return Err(Error::invalid_argument("surface must not be null"));
+    }
     // SAFETY: the caller's contract.
-    let surface = unsafe { abi::read_sized(surface) }?;
+    let surface = unsafe { surface.read() };
     match surface.kind {
         MLN_SURFACE_KIND_DETACHED => Ok(Surface::Detached),
         MLN_SURFACE_KIND_ANCHORED => {
@@ -213,13 +216,11 @@ fn encode_source_state(value: SourceState) -> mln_source_state {
     }
 }
 
-/// Encodes a `mln_surface` for the caller. Its `size` stays the caller's, as `abi::write_sized`
-/// writes it.
+/// Encodes a `mln_surface` for the caller.
 fn encode_surface(value: Surface) -> mln_surface {
     match value {
         Surface::Detached => {
             mln_surface {
-                size: 0,
                 kind: MLN_SURFACE_KIND_DETACHED,
                 data: {
                     // SAFETY: zero is a valid value of a header union.
@@ -229,7 +230,6 @@ fn encode_surface(value: Surface) -> mln_surface {
         }
         Surface::Anchored(payload) => {
             mln_surface {
-                size: 0,
                 kind: MLN_SURFACE_KIND_ANCHORED,
                 data: {
                     // SAFETY: zero is a valid value of a header union.
@@ -259,11 +259,7 @@ fn encode_camera_options(value: CameraOptions) -> mln_camera_options {
         },
         padding: encode_edges(value.padding),
         surface: if let Some(value) = value.surface {
-            {
-                let mut encoded = encode_surface(value);
-                encoded.size = size_of::<mln_surface>() as u32;
-                encoded
-            }
+            encode_surface(value)
         } else {
             {
                 // SAFETY: zero is a valid value of a header struct.
@@ -279,11 +275,7 @@ fn encode_map_status(value: MapStatus, memory: &mut Memory) -> mln_map_status {
     let MapStatus { surface, leader } = value;
     mln_map_status {
         size: 0,
-        surface: {
-            let mut encoded = encode_surface(surface);
-            encoded.size = size_of::<mln_surface>() as u32;
-            encoded
-        },
+        surface: encode_surface(surface),
         leader: if let Some(value) = leader {
             memory.handle(&value)
         } else {
@@ -566,12 +558,13 @@ pub(crate) unsafe extern "C" fn mln_map_get_surface(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { abi::check_out_size(out_surface) }?;
+        if out_surface.is_null() {
+            return Err(Error::invalid_argument("out_surface must not be null"));
+        }
         let map = handles::resolve::<Map>(map)?;
         let surface = map.get_surface();
         // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_surface, &encode_surface(surface)) }?;
+        unsafe { out_surface.write(encode_surface(surface)) };
         Ok(())
     })
 }

@@ -165,11 +165,7 @@ fn encode_render_frame_result(value: RenderFrameResult) -> mln_render_frame_resu
         frame_generation: value.frame_generation,
         needs_repaint: value.needs_repaint,
         view: if let Some(value) = value.view {
-            {
-                let mut encoded = encode_map_view(value);
-                encoded.size = size_of::<mln_map_view>() as u32;
-                encoded
-            }
+            encode_map_view(value)
         } else {
             {
                 // SAFETY: zero is a valid value of a header struct.
@@ -216,11 +212,9 @@ fn encode_logical_extent(value: LogicalExtent) -> mln_logical_extent {
     }
 }
 
-/// Encodes a `mln_map_view` for the caller. Its `size` stays the caller's, as `abi::write_sized`
-/// writes it.
+/// Encodes a `mln_map_view` for the caller.
 fn encode_map_view(value: MapView) -> mln_map_view {
     mln_map_view {
-        size: 0,
         camera: encode_camera(value.camera),
         extent: encode_logical_extent(value.extent),
         projection_mode: encode_projection_mode(value.projection_mode),

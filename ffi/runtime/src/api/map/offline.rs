@@ -48,7 +48,7 @@ pub struct OfflineGeometryRegionDefinition {
 }
 
 /// The area, zoom range, and style that an offline region covers.
-#[ffi::union(sized)]
+#[ffi::union]
 #[derive(Clone, Debug, PartialEq)]
 #[repr(u32)]
 pub enum OfflineRegionDefinition {

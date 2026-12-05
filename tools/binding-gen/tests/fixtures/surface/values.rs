@@ -81,7 +81,7 @@ pub struct SourceState {
 }
 
 /// Where a map draws.
-#[ffi::union(sized, c_kind = "surface_kind")]
+#[ffi::union(c_kind = "surface_kind")]
 #[derive(Clone, Copy)]
 #[repr(u32)]
 pub enum Surface {

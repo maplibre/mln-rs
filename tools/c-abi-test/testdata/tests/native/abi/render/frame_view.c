@@ -38,7 +38,7 @@ static mln_render_frame_result render_frame(
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
   mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
-  TEST_ASSERT_EQUAL_UINT32(sizeof(mln_map_view), result.view.size);
+  TEST_ASSERT_BITS_HIGH(MLN_RENDER_FRAME_RESULT_VIEW, result.fields);
   return result;
 }
 
@@ -307,7 +307,7 @@ static void a_frame_view_places_coordinates_where_the_frame_drew_them(void) {
     mln_test_render_batch_result(batch, 0);
   mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_NO_UPDATE, unchanged.disposition);
-  TEST_ASSERT_EQUAL_UINT32(0, unchanged.view.size);
+  TEST_ASSERT_BITS_LOW(MLN_RENDER_FRAME_RESULT_VIEW, unchanged.fields);
 
   const mln_logical_size resized = {.width = 48, .height = 32};
   MLN_TEST_RENDER_AWAIT(

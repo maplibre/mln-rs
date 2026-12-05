@@ -160,8 +160,11 @@ unsafe fn read_map_options(
 pub(crate) unsafe fn read_offline_region_definition(
     definition: *const mln_offline_region_definition,
 ) -> Result<OfflineRegionDefinition, Error> {
+    if definition.is_null() {
+        return Err(Error::invalid_argument("definition must not be null"));
+    }
     // SAFETY: the caller's contract.
-    let definition = unsafe { abi::read_sized(definition) }?;
+    let definition = unsafe { definition.read() };
     match definition.kind {
         MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID => {
             // SAFETY: `kind` names the member of `data` that the caller initialized.
@@ -361,11 +364,7 @@ fn encode_offline_region_info(
     let (metadata, metadata_size) = memory.items(metadata);
     mln_offline_region_info {
         id: id.0,
-        definition: {
-            let mut encoded = encode_offline_region_definition(definition, memory);
-            encoded.size = size_of::<mln_offline_region_definition>() as u32;
-            encoded
-        },
+        definition: encode_offline_region_definition(definition, memory),
         metadata,
         metadata_size,
     }
@@ -426,11 +425,7 @@ fn encode_map_snapshot(value: MapSnapshot) -> mln_map_snapshot {
         tile: encode_map_tile_settings(value.tile),
         bounds: encode_camera_bounds(value.bounds),
         free_camera: encode_free_camera(value.free_camera),
-        view: {
-            let mut encoded = encode_map_view(value.view);
-            encoded.size = size_of::<mln_map_view>() as u32;
-            encoded
-        },
+        view: encode_map_view(value.view),
         globe_rendering: value.globe_rendering,
     }
 }
@@ -444,7 +439,7 @@ fn encode_map_update(value: MapUpdate) -> mln_map_update {
 }
 
 /// Encodes a `mln_offline_region_definition` for the caller, copying what it points to into
-/// `memory`. Its `size` stays the caller's, as `abi::write_sized` writes it.
+/// `memory`.
 fn encode_offline_region_definition(
     value: OfflineRegionDefinition,
     memory: &mut Memory,
@@ -452,7 +447,6 @@ fn encode_offline_region_definition(
     match value {
         OfflineRegionDefinition::TilePyramid(payload) => {
             mln_offline_region_definition {
-                size: 0,
                 kind: MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID,
                 data: {
                     // SAFETY: zero is a valid value of a header union.
@@ -469,7 +463,6 @@ fn encode_offline_region_definition(
         }
         OfflineRegionDefinition::Geometry(payload) => {
             mln_offline_region_definition {
-                size: 0,
                 kind: MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY,
                 data: {
                     // SAFETY: zero is a valid value of a header union.
@@ -519,11 +512,9 @@ fn encode_free_camera(value: FreeCamera) -> mln_free_camera {
     }
 }
 
-/// Encodes a `mln_map_view` for the caller. Its `size` stays the caller's, as `abi::write_sized`
-/// writes it.
+/// Encodes a `mln_map_view` for the caller.
 fn encode_map_view(value: MapView) -> mln_map_view {
     mln_map_view {
-        size: 0,
         camera: encode_camera(value.camera),
         extent: encode_logical_extent(value.extent),
         projection_mode: encode_projection_mode(value.projection_mode),

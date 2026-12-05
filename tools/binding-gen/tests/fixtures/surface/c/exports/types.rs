@@ -374,13 +374,8 @@ pub union mln_surface_data {
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct mln_surface {
-    pub size: u32,
     pub kind: mln_surface_kind,
     pub data: mln_surface_data,
-}
-const _: () = assert!(core::mem::offset_of!(mln_surface, size) == 0);
-unsafe impl crate::abi::Versioned for mln_surface {
-    const NAME: &'static str = "mln_surface";
 }
 pub type mln_camera_option_field = u32;
 pub const MLN_CAMERA_OPTION_CENTER: mln_camera_option_field = 1;

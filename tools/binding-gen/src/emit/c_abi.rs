@@ -937,6 +937,63 @@ pub(crate) enum ModuleFunction<'a> {
     Release(&'a TypeDef),
 }
 
+/// Checks that no struct of the C API holds a sized record, options type
+/// or union by value, as a field, an item of a fixed list or a union's
+/// payload: a sized type can grow, which would move every member after it,
+/// so a struct embeds only types that never grow, and a later release
+/// extends the struct that holds one instead. A record that C flattens
+/// ([`flattened_only`]) is no struct.
+///
+/// # Errors
+///
+/// For each struct that holds a sized type by value, the first.
+pub(crate) fn check_embedding(model: &Model<'_>) -> Result<(), String> {
+    let sized = |ty: &TypeRef| -> Option<String> {
+        let TypeRef::Ref(id) = (match ty {
+            TypeRef::Optional(inner) => &**inner,
+            ty => ty,
+        }) else {
+            return None;
+        };
+        match model.ty(id).ok()?.kind {
+            TypeKind::Record { sized: true, .. }
+            | TypeKind::Options { sized: true, .. }
+            | TypeKind::Union { sized: true, .. } => Some(id.clone()),
+            _ => None,
+        }
+    };
+    for def in &model.api.types {
+        let held: Vec<(&str, &TypeRef)> = match &def.kind {
+            TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } => {
+                if flattened_only(model, def) {
+                    continue;
+                }
+                fields
+                    .iter()
+                    .map(|field| match (&field.ty, &field.capacity) {
+                        (TypeRef::List(item), Some(_)) => (field.name.as_str(), &**item),
+                        (ty, _) => (field.name.as_str(), ty),
+                    })
+                    .collect()
+            }
+            TypeKind::Union { variants, .. } => {
+                variants.iter().filter_map(|variant| Some((variant.name.as_str(), variant.payload.as_ref()?))).collect()
+            }
+            _ => continue,
+        };
+        for (name, ty) in held {
+            if let Some(id) = sized(ty) {
+                return Err(format!(
+                    "`{}.{name}` holds a sized `{id}` by value, which couldn't grow without moving what follows it: \
+                     make `{id}` unsized, and grow what holds it instead",
+                    def.id
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Whether `def` is a record that C flattens wherever it appears, and no
 /// other item names, so that it has no C form: a stream's item, as C calls
 /// the stream's callback with each item's fields as its parameters, or a

@@ -76,7 +76,6 @@ pub(crate) fn c_map_view(view: &MapView) -> mln_map_view {
         right: insets.right,
     };
     mln_map_view {
-        size: size_of::<mln_map_view>() as u32,
         camera: mln_camera {
             center: mln_lat_lng { latitude, longitude },
             center_altitude,

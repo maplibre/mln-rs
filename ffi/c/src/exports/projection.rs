@@ -288,8 +288,8 @@ pub(crate) unsafe extern "C" fn mln_map_projection_create(
         let view = if view.is_null() {
             None
         } else {
-            // SAFETY: the caller's contract.
-            let view = unsafe { abi::read_sized(view) }?;
+            // SAFETY: the caller's contract: a pointer that isn't null is readable.
+            let view = unsafe { view.read() };
             let view = decode_map_view(view)?;
             Some(view)
         };

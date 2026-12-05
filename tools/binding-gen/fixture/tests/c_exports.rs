@@ -332,7 +332,12 @@ struct Asker {
     released: AtomicUsize,
 }
 
-unsafe extern "C" fn ask(user_data: *mut c_void, info: *const mln_request_info, question: mln_request_question, source: u64) {
+unsafe extern "C" fn ask(
+    user_data: *mut c_void,
+    info: *const mln_request_info,
+    question: mln_request_question,
+    source: u64,
+) {
     // SAFETY: the `Asker` that the test registered, and a URL valid until the callback returns.
     let (asker, url) = unsafe { (&*user_data.cast::<Asker>(), text((*info).url)) };
     asker.asked.lock().push((url, source));
@@ -626,7 +631,6 @@ fn an_options_registration_is_optional_and_the_library_releases_one_it_accepts()
 #[test]
 fn optional_values_cross_as_pointers_and_presence() {
     let surface = mln_surface {
-        size: size_of::<mln_surface>() as u32,
         kind: MLN_SURFACE_KIND_ANCHORED,
         data: mln_surface_data { anchored: mln_lat_lng { latitude: 1.0, longitude: 2.0 } },
     };
@@ -658,7 +662,6 @@ fn optional_values_cross_as_pointers_and_presence() {
 #[test]
 fn an_object_result_is_a_new_handle_that_the_caller_releases() {
     let surface = mln_surface {
-        size: size_of::<mln_surface>() as u32,
         kind: MLN_SURFACE_KIND_DETACHED,
         data: mln_surface_data { anchored: mln_lat_lng { latitude: 0.0, longitude: 0.0 } },
     };
@@ -715,7 +718,6 @@ fn a_platform_objects_none_is_null_or_zero_and_a_required_one_is_never() {
 
 fn new_map(anchor: Option<mln_lat_lng>) -> mln_map {
     let surface = mln_surface {
-        size: size_of::<mln_surface>() as u32,
         kind: if anchor.is_some() { MLN_SURFACE_KIND_ANCHORED } else { MLN_SURFACE_KIND_DETACHED },
         data: mln_surface_data { anchored: anchor.unwrap_or(mln_lat_lng { latitude: 0.0, longitude: 0.0 }) },
     };
@@ -730,7 +732,6 @@ fn returned_unions_and_options_carry_their_kind_and_the_bits_of_their_values() {
     let map = new_map(Some(mln_lat_lng { latitude: 1.0, longitude: 2.0 }));
     // SAFETY: zero is a valid value of the header structs.
     let (mut surface, mut camera): (mln_surface, mln_camera_options) = unsafe { core::mem::zeroed() };
-    surface.size = size_of::<mln_surface>() as u32;
     camera.size = size_of::<mln_camera_options>() as u32;
     let options = mln_camera_options {
         size: size_of::<mln_camera_options>() as u32,
@@ -767,16 +768,15 @@ fn an_optional_union_in_options_is_read_only_when_its_bit_is_set() {
         fields: 0,
         center: mln_lat_lng { latitude: 0.0, longitude: 0.0 },
         padding: mln_edges { fields: 0, top: 0.0, bottom: 0.0 },
-        // An undersized union, which only its bit makes the export read.
+        // A union of a kind that the library doesn't know, which only its
+        // bit makes the export read.
         surface: mln_surface {
-            size: 0,
-            kind: MLN_SURFACE_KIND_DETACHED,
+            kind: 99,
             data: mln_surface_data { anchored: mln_lat_lng { latitude: 0.0, longitude: 0.0 } },
         },
     };
     // SAFETY: zero is a valid value of the header struct.
     let mut surface: mln_surface = unsafe { core::mem::zeroed() };
-    surface.size = size_of::<mln_surface>() as u32;
     // SAFETY: valid arguments.
     unsafe {
         assert_eq!(mln_map_jump_to(map, &raw const options, null_mut()), MLN_STATUS_OK);
@@ -786,7 +786,7 @@ fn an_optional_union_in_options_is_read_only_when_its_bit_is_set() {
     options.fields = MLN_CAMERA_OPTION_SURFACE;
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_map_jump_to(map, &raw const options, null_mut()) }, MLN_STATUS_INVALID_ARGUMENT);
-    options.surface.size = size_of::<mln_surface>() as u32;
+    options.surface.kind = MLN_SURFACE_KIND_DETACHED;
     // SAFETY: valid arguments.
     unsafe {
         assert_eq!(mln_map_jump_to(map, &raw const options, null_mut()), MLN_STATUS_OK);
