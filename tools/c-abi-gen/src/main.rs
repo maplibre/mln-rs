@@ -20,8 +20,8 @@
 //!   functions in the module's function table.
 //!
 //! It also generates `ffi/plugin-c/src/sys/generated.rs`: bindgen's output for
-//! `registry.h`, `plugin_layer.h` and `plugin_source.h`, with the types they
-//! use from other headers; and `tools/binding-gen/fixture/src/generated`, the
+//! `registry.h`, `style.h` and the plugin headers, with the types they use
+//! from other headers; and `tools/binding-gen/fixture/src/generated`, the
 //! `types.rs`, `abi.rs` and `signatures.rs` of the headers that
 //! tools/binding-gen writes for its fixture surface, with the handwritten
 //! headers that every module includes, which the fixture crate compiles the
@@ -111,7 +111,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let plugin_items = bindgen_items(&Bindgen::headers(
         &include_dir,
         &headers,
-        r"maplibre_native_c[/\\](base|registry|plugin_layer|plugin_source|plugin_expression|plugin_projection)\.h",
+        r"maplibre_native_c[/\\](base|registry|style|plugin_layer|plugin_source|plugin_expression|plugin_projection)\.h",
     ))?;
     write(&crate_dir.join("../plugin-c/src/sys/generated.rs"), "", plugin_items)?;
     fixture(&crate_dir.join("../.."))?;

@@ -3,16 +3,19 @@
 //! [`extract()`] reads the binding surface, the annotated Rust sources in
 //! `ffi/runtime/src/api`, into the model of `mln_ffi_model::schema`, which
 //! [`generate`] writes as `ffi/runtime/api.json`, with the outputs of the
-//! emitters ([`emit`]) that are committed: the C library's exports in
+//! emitters ([`emit`]) that are committed: the C library's headers of the
+//! model's modules in `ffi/c/include` and its exports in
 //! `ffi/c/src/exports`, the Python binding's extension module in
 //! `bindings/python/src/generated`, and the Python and Zig bindings' public
-//! API dumps. Emitters read only that model, never the Rust sources.
+//! API dumps. Emitters read only that model, never the Rust sources, but
+//! for the handwritten ends of C headers (`ffi/c/handwritten`).
 
 pub mod emit;
 pub mod extract;
 #[cfg(test)]
 mod snapshot;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use mln_ffi_model::schema::Api;
@@ -61,9 +64,14 @@ pub fn generate(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
     let api = extract(repo)?;
     let support = std::fs::read_to_string(repo.join(emit::zig::SUPPORT))
         .map_err(|error| extract::Errors(vec![format!("{}: {error}", emit::zig::SUPPORT)]))?;
+    let handwritten = handwritten_headers(repo).map_err(|error| extract::Errors(vec![error]))?;
     let mut outputs = vec![Output { path: PathBuf::from(API_JSON), contents: api_json(&api) }];
     let emitted = || -> Result<Vec<Output>, String> {
-        let mut outputs = emit::c::exports(&api)?;
+        let mut outputs: Vec<Output> = emit::c::headers(&api, &handwritten)?
+            .into_iter()
+            .map(|output| Output { path: Path::new(emit::c::INCLUDE_DIR).join(output.path), contents: output.contents })
+            .collect();
+        outputs.extend(emit::c::exports(&api)?);
         outputs.extend(emit::python::adapter(&api)?);
         outputs.push(emit::python::api_dump(&api)?);
         outputs.push(emit::zig::api_dump(&api, &support)?);
@@ -73,19 +81,50 @@ pub fn generate(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
     Ok(outputs)
 }
 
+/// The handwritten fragments of the generated C headers in the repository
+/// at `repo`, by module.
+fn handwritten_headers(repo: &Path) -> Result<BTreeMap<String, emit::c::Handwritten>, String> {
+    let mut fragments = BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir(repo.join(emit::c::HANDWRITTEN_DIR)) else { return Ok(fragments) };
+    for entry in entries {
+        let path = entry.map_err(|error| format!("{}: {error}", emit::c::HANDWRITTEN_DIR))?.path();
+        let (Some(module), Some("h")) =
+            (path.file_stem().and_then(|stem| stem.to_str()), path.extension().and_then(|extension| extension.to_str()))
+        else {
+            continue;
+        };
+        let name = format!("{}/{module}.h", emit::c::HANDWRITTEN_DIR);
+        let text = std::fs::read_to_string(&path).map_err(|error| format!("{name}: {error}"))?;
+        fragments.insert(module.to_owned(), emit::c::Handwritten::parse(&name, &text));
+    }
+    Ok(fragments)
+}
+
 /// The files in the generator's own directories of the repository at
-/// `repo`, such as `ffi/c/src/exports`, that `outputs` leave out.
+/// `repo`, such as `ffi/c/src/exports`, and the generated headers among the
+/// handwritten ones, that `outputs` leave out.
 #[must_use]
 pub fn orphans(repo: &Path, outputs: &[Output]) -> Vec<PathBuf> {
+    let files = |dir: &'static str| {
+        std::fs::read_dir(repo.join(dir))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(move |entry| Path::new(dir).join(entry.file_name()))
+    };
+    let headers = Path::new(emit::c::INCLUDE_DIR).join("maplibre_native_c");
+    let generated_headers = std::fs::read_dir(repo.join(&headers))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| headers.join(entry.file_name()))
+        .filter(|path| {
+            std::fs::read_to_string(repo.join(path)).is_ok_and(|text| text.starts_with(emit::c::MARKER))
+        });
     OWNED_DIRS
         .iter()
-        .flat_map(|dir| {
-            std::fs::read_dir(repo.join(dir))
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|entry| Path::new(dir).join(entry.file_name()))
-        })
+        .flat_map(|dir| files(dir))
+        .chain(generated_headers)
         .filter(|path| !outputs.iter().any(|output| &output.path == path))
         .collect()
 }

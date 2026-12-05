@@ -29,6 +29,21 @@ unsafe extern "C" fn mln_runtime_event_callback(
         &[JsValue::from(user_data as usize), JsValue::from(events as usize)],
     );
 }
+/// `mln_resource_provider_callback`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_resource_provider_callback(
+    user_data: *mut ::core::ffi::c_void,
+    info: mln_resource_request_info,
+    request: mln_resource_request,
+) {
+    let _ = dispatch(
+        "mln_resource_provider_callback",
+        &[
+            JsValue::from(user_data as usize),
+            JsValue::from(&raw const info as usize),
+            JsValue::from(request),
+        ],
+    );
+}
 /// `mln_resource_transform_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_resource_transform_callback(
     user_data: *mut ::core::ffi::c_void,
@@ -66,21 +81,6 @@ unsafe extern "C" fn mln_http_header_transform_callback(
         )
         .as_f64()
         .unwrap_or(0.0) as mln_status
-}
-/// `mln_resource_provider_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_resource_provider_callback(
-    user_data: *mut ::core::ffi::c_void,
-    info: mln_resource_request_info,
-    request: mln_resource_request,
-) {
-    let _ = dispatch(
-        "mln_resource_provider_callback",
-        &[
-            JsValue::from(user_data as usize),
-            JsValue::from(&raw const info as usize),
-            JsValue::from(request),
-        ],
-    );
 }
 /// `mln_wake_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_wake_callback(user_data: *mut ::core::ffi::c_void) {
@@ -477,14 +477,14 @@ pub(crate) fn pointer(name: &str) -> Option<usize> {
         "mln_runtime_event_callback" => {
             Some(mln_runtime_event_callback as *const () as usize)
         }
+        "mln_resource_provider_callback" => {
+            Some(mln_resource_provider_callback as *const () as usize)
+        }
         "mln_resource_transform_callback" => {
             Some(mln_resource_transform_callback as *const () as usize)
         }
         "mln_http_header_transform_callback" => {
             Some(mln_http_header_transform_callback as *const () as usize)
-        }
-        "mln_resource_provider_callback" => {
-            Some(mln_resource_provider_callback as *const () as usize)
         }
         "mln_wake_callback" => Some(mln_wake_callback as *const () as usize),
         "mln_queue_lock_callback" => Some(mln_queue_lock_callback as *const () as usize),

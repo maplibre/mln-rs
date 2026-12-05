@@ -43,7 +43,7 @@ fn main() -> ExitCode {
             (outputs, repo)
         }
         ["emit", "c", "--headers", dir] => {
-            (read_api(&repo.join(API_JSON)).and_then(|api| binding_gen::emit::c::headers(&api)), PathBuf::from(dir))
+            (read_api(&repo.join(API_JSON)).and_then(|api| binding_gen::emit::c::headers(&api, &std::collections::BTreeMap::new())), PathBuf::from(dir))
         }
         ["emit", "zig", "--out", dir] => (emit_zig(&repo, &repo.join(API_JSON)), PathBuf::from(dir)),
         ["emit", "zig", "--out", dir, "--model", model] => (emit_zig(&repo, Path::new(model)), PathBuf::from(dir)),

@@ -9,22 +9,26 @@ platform, and generates bindings for other languages from the headers here.
 
 ## Changing the API
 
-- After editing a header, run `mise run generate:c-abi`. `src/lib.rs` explains
-  what it generates and how to implement a function.
-- The functions of the binding surface, the annotated items in
-  ffi/runtime/src/api, have exports that `mise run generate:bindings` writes in
-  `src/exports`. Change those functions there, not in `src/exports`, and run
-  `mise run generate:bindings` and then `mise run generate:c-abi`.
-  `mise run check:c-parity` checks the headers that the binding model generates
-  against the ones in `include/`, which define the API.
+- The binding surface, the annotated items in ffi/runtime/src/api, defines most
+  of the API: `mise run generate:bindings` writes a header in `include/` for
+  each of its modules, and their exports in `src/exports`. Change the surface,
+  not a generated header or export, and run `mise run generate:bindings` and
+  then `mise run generate:c-abi`. Its rustdoc is the headers' reference.
+- What a module's header declares that the surface doesn't hold yet is
+  handwritten in `handwritten/<module>.h`, which the generator copies to the end
+  of the header. Its `#include` lines join the header's own.
+- The other headers are handwritten: the native-only plugin headers and C's own
+  primitives (below). After editing one, or a fragment in `handwritten/`, run
+  `mise run generate:bindings` and then `mise run generate:c-abi`. `src/lib.rs`
+  explains what it generates and how to implement a function.
 - The exports name an object of the binding surface by handle through
   `handles::CObject`, which each object's table implements by hand. Its entry
   can hold state that only the C API needs, and handwritten functions resolve
   and store objects through the same trait.
-- A header can be generated in part. `src/exports` also holds a reader for each
-  union of the surface, such as `read_render_target`, which handwritten exports
-  call to decode their arguments into the surface's types before they act on
-  them, as `mln_map_attach()` does with its target.
+- `src/exports` also holds a reader for each union of the surface, such as
+  `read_render_target`, which handwritten exports call to decode their arguments
+  into the surface's types before they act on them, as `mln_map_attach()` does
+  with its target.
 - Put logic that isn't particular to C, which other language bindings would
   share, in the internal FFI runtime (ffi/runtime) instead of this crate.
 - Wrap every non-trivial `extern "C"` entry point in `export!` (for
@@ -33,14 +37,14 @@ platform, and generates bindings for other languages from the headers here.
 - Test what the API adds in this crate's tests, and its behavior as a C caller
   sees it in the ABI suite (tools/c-abi-test), which `mise run test:c-abi` runs
   against the library.
-- Follow the guidelines below when you design or review a change to the headers.
+- Follow the guidelines below when you design or review a change to the API.
 
 ## The binding model and the headers
 
 The functions and types of the binding surface get their C form from the binding
 model's rules (ffi/runtime/README.md, and the lowering in tools/binding-gen's
-`emit::c_abi`). A header that the model generates follows them, and a
-handwritten header changes to follow them when the model starts to generate it:
+`emit::c_abi`). The generated headers follow them, and a handwritten declaration
+changes to follow them when the model takes it over:
 
 - A union is a struct of its `size`, when it can grow, its `kind`, and its
   `data`, the union of its payloads. The tag is named `kind`, and a separate
@@ -60,13 +64,14 @@ handwritten header changes to follow them when the model starts to generate it:
 - A scope that a function begins is a handle, which a function of its own ends.
 - A struct has no reserved members: its `size` versions it.
 
-Some of the API stays outside the model and handwritten: the native-only plugin
-headers (`plugin_layer.h`, `plugin_projection.h`, and the registration and
-evaluation API of `plugin_expression.h`), and C's own primitives, which every
-generated header uses: `mln_status`, whose values `mln_ffi_model::c::Status`
-lists, `mln_diagnostic`, `mln_buffer_view`, `MLN_HANDLE_NULL`, completions,
-delivery queues, `mln_wake`, `binding_support.h`, the web glue, Android's
-`mln_android_init`, and the inline helpers.
+Some of the API stays outside the model and handwritten in headers of its own:
+the native-only plugin headers (`plugin_layer.h`, `plugin_projection.h`, and the
+registration and evaluation API of `plugin_expression.h`), and C's own
+primitives, which every generated header uses: `mln_status`, whose values
+`mln_ffi_model::c::Status` lists, `mln_diagnostic`, `mln_buffer_view`,
+`MLN_HANDLE_NULL`, completions, delivery queues, `mln_wake`,
+`binding_support.h`, the web glue, Android's `mln_android_init`, and the inline
+helpers.
 
 ## API guidelines
 
