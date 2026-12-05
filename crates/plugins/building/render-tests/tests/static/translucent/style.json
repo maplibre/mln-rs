@@ -1,0 +1,92 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "allowed": 0.002
+    }
+  },
+  "center": [0.0, 0.0],
+  "zoom": 16.5,
+  "pitch": 55,
+  "bearing": 30,
+  "sources": {
+    "buildings": {
+      "type": "geojson",
+      "buffer": 256,
+      "tolerance": 0,
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "gabled",
+              "height": 42,
+              "roof_height": 14,
+              "roof_color": "#c05638"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [-0.00045, -0.00028000000000000003],
+                  [4.9999999999999996e-5, -0.00028000000000000003],
+                  [4.9999999999999996e-5, 8e-5],
+                  [-0.00045, 8e-5],
+                  [-0.00045, -0.00028000000000000003]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "hipped",
+              "height": 30,
+              "roof_height": 10,
+              "roof_color": "#3d7a8a"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [-1.9999999999999998e-5, -3.0000000000000024e-5],
+                  [0.00046, -3.0000000000000024e-5],
+                  [0.00046, 0.00033],
+                  [-1.9999999999999998e-5, 0.00033],
+                  [-1.9999999999999998e-5, -3.0000000000000024e-5]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "bg",
+      "type": "background",
+      "paint": {
+        "background-color": "#dce6f0"
+      }
+    },
+    {
+      "id": "buildings",
+      "type": "org.maplibre.building",
+      "source": "buildings",
+      "layout": {
+        "building-roof-shape": ["get", "shape"]
+      },
+      "paint": {
+        "building-height": ["get", "height"],
+        "building-roof-height": ["get", "roof_height"],
+        "building-color": "#e6dfd2",
+        "building-roof-color": ["get", "roof_color"],
+        "building-opacity": 0.6
+      }
+    }
+  ]
+}

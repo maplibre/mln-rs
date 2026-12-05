@@ -2659,6 +2659,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-building"
+version = "0.0.23"
+dependencies = [
+ "approx",
+ "bytemuck",
+ "earcut",
+ "glam",
+ "mln-rs-plugin",
+ "mln-rs-render-test",
+]
+
+[[package]]
 name = "mln-rs-builtins"
 version = "0.0.23"
 dependencies = [

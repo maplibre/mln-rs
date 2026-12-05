@@ -1,0 +1,123 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 192,
+      "allowed": 0.002
+    }
+  },
+  "center": [2.8125, 1.4114],
+  "zoom": 6.5,
+  "pitch": 68,
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": ["local://tiles/hill.terrain.png"],
+      "maxzoom": 6,
+      "tileSize": 256
+    },
+    "buildings": {
+      "type": "geojson",
+      "buffer": 256,
+      "tolerance": 0,
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "gabled",
+              "color": "#b55b3c"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [2.2925, 2.5513999999999997],
+                  [2.7325000000000004, 2.5513999999999997],
+                  [2.7325000000000004, 2.8714],
+                  [2.2925, 2.8714],
+                  [2.2925, 2.5513999999999997]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "hipped",
+              "color": "#4f6d8a"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [2.9324999999999997, 2.1513999999999998],
+                  [3.3725, 2.1513999999999998],
+                  [3.3725, 2.4714],
+                  [2.9324999999999997, 2.4714],
+                  [2.9324999999999997, 2.1513999999999998]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "dome",
+              "color": "#5f9384"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [2.6125, 1.3114000000000001],
+                  [3.0125, 1.3114000000000001],
+                  [3.0125, 1.7114],
+                  [2.6125, 1.7114],
+                  [2.6125, 1.3114000000000001]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "terrain": {
+    "source": "dem",
+    "exaggeration": 1
+  },
+  "layers": [
+    {
+      "id": "bg",
+      "type": "background",
+      "paint": {
+        "background-color": "#eef2f7"
+      }
+    },
+    {
+      "id": "hillshade",
+      "type": "hillshade",
+      "source": "dem",
+      "paint": {
+        "hillshade-exaggeration": 0.3
+      }
+    },
+    {
+      "id": "buildings",
+      "type": "org.maplibre.building",
+      "source": "buildings",
+      "layout": {
+        "building-roof-shape": ["get", "shape"]
+      },
+      "paint": {
+        "building-height": 28000,
+        "building-roof-height": 12000,
+        "building-color": "#e4dccf",
+        "building-roof-color": ["get", "color"]
+      }
+    }
+  ]
+}
