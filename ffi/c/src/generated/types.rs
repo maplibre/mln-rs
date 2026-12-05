@@ -170,8 +170,8 @@ pub const MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID: mln_offline_region_definit
 pub const MLN_OFFLINE_REGION_DEFINITION_GEOMETRY: mln_offline_region_definition_type = 2;
 /// The shape of an offline region.
 pub type mln_offline_region_definition_type = u32;
-pub const MLN_OFFLINE_REGION_DOWNLOAD_INACTIVE: mln_offline_region_download_state = 0;
-pub const MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE: mln_offline_region_download_state = 1;
+pub const MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE: mln_offline_region_download_state = 0;
+pub const MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE: mln_offline_region_download_state = 1;
 /// Whether an offline region is downloading.
 pub type mln_offline_region_download_state = u32;
 /// The download progress of an offline region.

@@ -15,11 +15,11 @@ use crate::error::Error;
 use crate::events::offline_status;
 use crate::generated::types::{
     MLN_OFFLINE_REGION_DEFINITION_GEOMETRY, MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID,
-    MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE, MLN_OFFLINE_REGION_DOWNLOAD_INACTIVE, MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER,
-    MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL, mln_buffer_view, mln_completion, mln_diagnostic,
-    mln_lat_lng_bounds, mln_offline_geometry_region_definition, mln_offline_region_definition,
-    mln_offline_region_definition_data, mln_offline_region_download_state, mln_offline_region_expiry,
-    mln_offline_region_id, mln_offline_region_info, mln_offline_region_status,
+    MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE, MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE,
+    MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER, MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL, mln_buffer_view,
+    mln_completion, mln_diagnostic, mln_lat_lng_bounds, mln_offline_geometry_region_definition,
+    mln_offline_region_definition, mln_offline_region_definition_data, mln_offline_region_download_state,
+    mln_offline_region_expiry, mln_offline_region_id, mln_offline_region_info, mln_offline_region_status,
     mln_offline_tile_pyramid_region_definition, mln_runtime, mln_runtime_event_flags, mln_status,
 };
 use crate::lend::Memory;
@@ -430,10 +430,10 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_offline_region_download_state(
     export!(out_diagnostic, {
         let state = match abi::enum_value(
             state,
-            MLN_OFFLINE_REGION_DOWNLOAD_INACTIVE..=MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE,
+            MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE..=MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE,
             "offline region download state",
         )? {
-            MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE => OfflineRegionDownloadState::Active,
+            MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE => OfflineRegionDownloadState::Active,
             _ => OfflineRegionDownloadState::Inactive,
         };
         // SAFETY: the caller's contract.

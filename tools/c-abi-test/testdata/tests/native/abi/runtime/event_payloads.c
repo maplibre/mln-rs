@@ -357,7 +357,7 @@ static void check_offline_status(
     &record->event.payload.offline_region_status;
   TEST_ASSERT_EQUAL_INT64(context->region_id, status->region_id);
   TEST_ASSERT_LESS_OR_EQUAL_UINT32(
-    MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE, status->status.download_state
+    MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE, status->status.download_state
   );
 }
 
@@ -1058,7 +1058,7 @@ static void an_observed_offline_download_reports_status_and_errors(void) {
     &completion.descriptor, NULL
   ));
   MLN_TEST_AWAIT_OK(mln_runtime_set_offline_region_download_state(
-    runtime, info.id, MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE,
+    runtime, info.id, MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE,
     &completion.descriptor, NULL
   ));
   TEST_ASSERT_TRUE(mln_test_await(
@@ -1067,7 +1067,7 @@ static void an_observed_offline_download_reports_status_and_errors(void) {
   ));
   log_drain(runtime, &scenario_log);
   MLN_TEST_AWAIT_OK(mln_runtime_set_offline_region_download_state(
-    runtime, info.id, MLN_OFFLINE_REGION_DOWNLOAD_INACTIVE,
+    runtime, info.id, MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE,
     &completion.descriptor, NULL
   ));
   log_drain(runtime, &scenario_log);

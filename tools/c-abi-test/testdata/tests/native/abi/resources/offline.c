@@ -428,7 +428,7 @@ static void an_offline_region_lives_from_creation_to_deletion(void) {
   mln_offline_region_status status = {0};
   MLN_TEST_OK(get_region_status(runtime, id, &status));
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_OFFLINE_REGION_DOWNLOAD_INACTIVE, status.download_state
+    MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE, status.download_state
   );
   TEST_ASSERT_FALSE(status.complete);
 
@@ -489,7 +489,7 @@ static mln_status download_missing(
   const mln_completion* completion
 ) {
   return mln_runtime_set_offline_region_download_state(
-    runtime, region, MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE, completion, NULL
+    runtime, region, MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE, completion, NULL
   );
 }
 
@@ -731,7 +731,7 @@ static bool download_completed(const mln_runtime_event* event, void* context) {
   watch->status = event->payload.offline_region_status.status;
   watch->complete =
     watch->status.complete &&
-    watch->status.download_state == MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE;
+    watch->status.download_state == MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE;
   return watch->complete;
 }
 
@@ -739,7 +739,7 @@ static void download_until_complete(
   mln_runtime runtime, mln_offline_region_id id, download_watch* watch
 ) {
   MLN_TEST_AWAIT_OK(mln_runtime_set_offline_region_download_state(
-    runtime, id, MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE, &completion.descriptor,
+    runtime, id, MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE, &completion.descriptor,
     NULL
   ));
   *watch = (download_watch){.region = id};
@@ -804,7 +804,7 @@ static void a_download_completes_from_provider_served_resources(void) {
   TEST_ASSERT_EQUAL_UINT64(1, status.completed_tile_count);
 
   MLN_TEST_AWAIT_OK(mln_runtime_set_offline_region_download_state(
-    runtime, id, MLN_OFFLINE_REGION_DOWNLOAD_INACTIVE, &completion.descriptor,
+    runtime, id, MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE, &completion.descriptor,
     NULL
   ));
 
@@ -987,7 +987,7 @@ static bool downloads_settled(void* context) {
       if (!atomic_load(&query->done)) return false;
       const bool inactive =
         query->status == MLN_STATUS_OK &&
-        query->value.download_state == MLN_OFFLINE_REGION_DOWNLOAD_INACTIVE;
+        query->value.download_state == MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE;
       free(query);
       downloads->query = NULL;
       if (inactive) {
@@ -1034,7 +1034,7 @@ static void run_downloads(observed_downloads* downloads) {
     downloads->regions[index].response_errors = 0;
     MLN_TEST_AWAIT_OK(mln_runtime_set_offline_region_download_state(
       downloads->runtime, downloads->regions[index].region,
-      MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE, &completion.descriptor, NULL
+      MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE, &completion.descriptor, NULL
     ));
   }
   downloads->settled = 0;
