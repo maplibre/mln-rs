@@ -55,4 +55,12 @@ internal object JniRuntime {
     /** Gives the library the application's [context], an Android `Context`. */
     @JvmStatic
     external fun androidInit(context: Any)
+
+    /** The `ANativeWindow*` of [surface], an Android `Surface`, with a reference of its own. */
+    @JvmStatic
+    external fun nativeWindowFromSurface(surface: Any): Long
+
+    /** Gives back the reference to [window] that [nativeWindowFromSurface] took. */
+    @JvmStatic
+    external fun releaseNativeWindow(window: Long)
 }

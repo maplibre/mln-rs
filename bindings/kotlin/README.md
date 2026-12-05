@@ -30,7 +30,7 @@ browser package (bindings/typescript).
 - `src/jniMain` is the JNI backend's handwritten runtime, which Android and
   `jni-host` share: the bytes that a call's values cross as, the objects that
   the library calls back, and the handles of the library's objects.
-  `src/androidMain` holds `MapLibre.init`.
+  `src/androidMain` holds Android's own API: `MapLibre.init` and `NativeWindow`.
 - `android` is the Cargo package of the Android target's JNI library,
   `libmln_kotlin`, whose generated exports (`src/generated`) are committed,
   which the build compiles for each ABI and packages. `jni-host` builds the same
@@ -127,6 +127,21 @@ generated calls convert a value as the JVM's do.
 An Android app calls `MapLibre.init(context)` once before any other call: the
 library fetches HTTP(S) through the app's Java VM, loads `asset://` URLs from
 its assets and looks up the system's fonts for its languages.
+
+A render session presents to a `Surface`, such as a `SurfaceView`'s, through the
+surface's `NativeWindow`, whose `target` is the session's render target:
+
+```kotlin
+val session =
+    NativeWindow(holder.surface).use { window ->
+        map.attach(
+            target = window.target(LogicalSize(width, height)),
+            driver = RenderDriverKind.CORE_WORKER,
+            producerSyncKinds = GpuSyncKinds.NONE,
+            keepDepth = false,
+        )
+    }
+```
 
 Android calls the library through JNI, not java.lang.foreign: Android's runtime
 has no Panama, and its Java can't call a C function without a JNI library. So
