@@ -3,8 +3,9 @@
 The `maplibre_native` package: mln-rs's C API for Dart 3.10 and later, through
 `dart:ffi`.
 
-The package is for Dart programs. A Flutter integration, a plugin with a texture
-widget, comes later with the examples.
+The package is for Dart programs and Flutter apps: `examples/flutter` is a
+Flutter app over it, on macOS and Android. A Flutter plugin with a texture
+widget, which would composite the map's frames without a copy, is still to come.
 
 ```dart
 import 'package:maplibre_native/maplibre_native.dart';
@@ -49,7 +50,9 @@ package exports beside the generated surface (`public.dart`).
 The package's build hook, `hook/build.dart`, bundles the C library as the code
 asset that the `@Native` declarations resolve: the one that
 `mise run dart:build` copies to `.dart_tool/maplibre_native`, or the one at the
-user-define `library`.
+user-define `library`. An app that builds for several targets, as a Flutter app
+for Android's ABIs does, names each one's library with the user-define
+`library_<os>_<architecture>`, such as `library_android_arm64`.
 
 The generation is a mise task rather than part of the hook because it runs
 binding-gen and Cargo from this checkout, which a package's hook can't count on;
