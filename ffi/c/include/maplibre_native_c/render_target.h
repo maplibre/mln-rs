@@ -29,6 +29,12 @@ typedef uint64_t mln_vulkan_non_dispatchable_handle
 /** The most textures that a render session's texture ring can have. */
 #define MLN_TEXTURE_RING_MAX_DEPTH 8u
 
+/** A size in physical pixels. */
+typedef struct mln_physical_size {
+  uint32_t width;
+  uint32_t height;
+} mln_physical_size;
+
 /** A render backend, as a bit in a set. */
 typedef enum MLN_BINDING("kind=bitmask") mln_render_backend_flag : uint32_t {
   MLN_RENDER_BACKEND_FLAG_METAL = 1u << 0u,

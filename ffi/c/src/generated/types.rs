@@ -2906,6 +2906,13 @@ pub struct mln_gesture_result {
 pub type mln_web_object = u32;
 /// A Vulkan non-dispatchable handle, such as a `VkImage`, as an integer.
 pub type mln_vulkan_non_dispatchable_handle = u64;
+/// A size in physical pixels.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_physical_size {
+    pub width: u32,
+    pub height: u32,
+}
 pub const MLN_RENDER_BACKEND_FLAG_METAL: mln_render_backend_flag = 1;
 pub const MLN_RENDER_BACKEND_FLAG_VULKAN: mln_render_backend_flag = 2;
 pub const MLN_RENDER_BACKEND_FLAG_OPEN_GL: mln_render_backend_flag = 4;
