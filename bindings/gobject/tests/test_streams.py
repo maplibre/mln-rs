@@ -2,6 +2,7 @@
 `MapLibreStream`, on the main context that was thread-default where it was
 made, with `closed` once the library stops sending them."""
 
+import gc
 from pathlib import Path
 
 import pytest
@@ -133,6 +134,19 @@ def test_closing_a_stream_revokes_its_callback(
     # A host that ends a stream hears nothing more from it.
     messages.close()
     assert received.closed == []
+
+
+def test_dropping_a_streams_last_reference_revokes_its_callback(
+    corrupt_cache: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    messages = MapLibre.logging_messages(NONE)
+    del messages
+    gc.collect()
+    capfd.readouterr()
+    open_cache(corrupt_cache)
+    drain(GLib.MainContext.default())
+    # Without a callback, the messages go to the platform's log.
+    assert "file is not a database" in capfd.readouterr().err
 
 
 def test_closing_a_replaced_stream_keeps_its_replacement(corrupt_cache: Path) -> None:
