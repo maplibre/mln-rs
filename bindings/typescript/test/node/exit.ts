@@ -25,7 +25,7 @@ const EXITS: Record<string, Exit> = {
   "live objects, and a stream and a signal that nobody waits on": {
     body: `
       log.messages({ platformSeverities: LogSeverities.ALL });
-      const signal = new Signal();
+      const signal = new Wake();
       const runtimes = Array.from({ length: 8 }, () => new Runtime({ cachePath: cache }));
     `,
     output: "",
@@ -105,7 +105,7 @@ test("the process exits with the library live", async () => {
     writeFileSync(cache, "not a database".repeat(100));
     const { code, signal, stdout, stderr } = await runScript(
       [
-        `import { log, LogSeverities, Runtime, Signal } from ${JSON.stringify(ENTRY)};`,
+        `import { log, LogSeverities, Runtime, Wake } from ${JSON.stringify(ENTRY)};`,
         `const cache = ${JSON.stringify(cache)};`,
         body,
       ].join("\n"),

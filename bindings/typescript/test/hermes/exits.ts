@@ -1,7 +1,7 @@
 // The scripts that test/hermes/exit.ts runs in a host of their own, each of
 // which leaves the library live as it ends, and what each prints.
 
-import { log, LogSeverities, Runtime, Signal } from "../../src/hermes.ts";
+import { log, LogSeverities, Runtime, Wake } from "../../src/hermes.ts";
 
 /** A script, which runs with a cache that isn't a database, and its output. */
 export interface Exit {
@@ -13,7 +13,7 @@ export const EXITS: Record<string, Exit> = {
   "live objects, and a stream and a signal that nobody waits on": {
     run: (cache) => {
       log.messages({ platformSeverities: LogSeverities.ALL });
-      void new Signal();
+      void new Wake();
       for (let index = 0; index < 8; index += 1) {
         void new Runtime({ cachePath: cache });
       }

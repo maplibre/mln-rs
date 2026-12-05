@@ -19,10 +19,10 @@ cat >package.json <<'JSON'
 JSON
 npm install --offline --no-audit --no-fund --no-package-lock "${tarballs[0]}" >/dev/null
 cat >check.ts <<'TS'
-import { MapLibreError, Runtime, Signal, type Stream } from "@maplibre/native";
+import { MapLibreError, Runtime, Wake, type Stream } from "@maplibre/native";
 
 const stream: Stream<unknown> | undefined = undefined;
-console.log(typeof Runtime, typeof Signal, typeof MapLibreError, stream);
+console.log(typeof Runtime, typeof Wake, typeof MapLibreError, stream);
 TS
 cat >tsconfig.json <<JSON
 {
@@ -40,9 +40,9 @@ cat >tsconfig.json <<JSON
 JSON
 "$package/node_modules/.bin/tsc" -p tsconfig.json
 cat >check.mjs <<'JS'
-import { MapLibreError, Runtime, Signal } from "@maplibre/native";
+import { MapLibreError, Runtime, Wake } from "@maplibre/native";
 
-const loaded = [Runtime, Signal, MapLibreError].every((value) => typeof value === "function");
+const loaded = [Runtime, Wake, MapLibreError].every((value) => typeof value === "function");
 if (!loaded) {
   throw new Error("the package's entry didn't load its API");
 }

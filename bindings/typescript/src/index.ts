@@ -4,5 +4,5 @@
 
 export * from "./generated/index.ts";
 export type { Abortable } from "./runtime/abort.ts";
-export { Signal } from "./runtime/signal.ts";
+export { Wake } from "./runtime/wake.ts";
 export { Stream } from "./runtime/stream.ts";

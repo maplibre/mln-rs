@@ -11,7 +11,7 @@ import {
   type RenderTarget,
   Runtime,
   renderTarget,
-  Signal,
+  Wake,
 } from "../src/index.ts";
 import * as assert from "./assert.ts";
 import { test, skip, throwsKind } from "./harness.ts";
@@ -35,7 +35,7 @@ const FINISHED: GpuSync = { kind: "cpu-complete", handle: 0n, value: 0n };
 /** Demands a frame of `token`, and waits for its result. */
 async function render(
   session: RenderSession,
-  frames: Signal,
+  frames: Wake,
   token: bigint,
 ): Promise<void> {
   session.demandFrame({ flags: 0x1, token });
@@ -91,7 +91,7 @@ test("a still image renders offscreen and reads back", async () => {
 
 test("a continuous map's demanded frame wakes its signal and reads back", async () => {
   await using runtime = new Runtime();
-  await using frames = new Signal();
+  await using frames = new Wake();
   await using map = await runtime.createMap({
     initialExtent: EXTENT,
     mapMode: "continuous",
@@ -130,7 +130,7 @@ function textureSize(
 
 test("an exported ring lends its frames until a release or discard", async () => {
   await using runtime = new Runtime();
-  await using frames = new Signal();
+  await using frames = new Wake();
   await using map = await runtime.createMap({
     initialExtent: EXTENT,
     mapMode: "continuous",
@@ -261,7 +261,7 @@ test("a borrowed ring of WebGL2 textures lends each frame's texture as the host'
   gl.bindTexture(gl.TEXTURE_2D, null);
 
   await using runtime = new Runtime();
-  await using frames = new Signal();
+  await using frames = new Wake();
   await using map = await runtime.createMap({
     initialExtent: EXTENT,
     mapMode: "continuous",

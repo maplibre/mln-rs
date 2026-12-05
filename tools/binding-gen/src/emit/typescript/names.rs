@@ -20,10 +20,10 @@ const TAKEN: &[&str] = &[
     "MapLibreError",
     "Object",
     "Promise",
-    "Signal",
     "Stream",
     "Symbol",
     "Uint8Array",
+    "Wake",
 ];
 
 /// JavaScript's reserved words, and strict mode's, which a parameter can't
@@ -184,7 +184,7 @@ mod tests {
     fn types_take_no_name_of_the_packages() {
         assert!(check_type("runtime").is_ok());
         assert!(check_type("map").is_ok());
-        for id in ["stream", "signal", "error_kind", "promise"] {
+        for id in ["stream", "wake", "error_kind", "promise"] {
             assert!(check_type(id).unwrap_err().contains("would take"), "{id}");
         }
     }

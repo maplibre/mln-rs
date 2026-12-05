@@ -3891,19 +3891,19 @@ export interface RenderSessionAttachOptions {
    * RenderSession.drainFrameResults}. It isn't called again until a drain takes
    * them.
    *
-   * The library feeds the {@link Signal} once it has work ready for you. Leave
-   * it out to turn it off.
+   * The library feeds the {@link Wake} once it has work ready for you. Leave it
+   * out to turn it off.
    */
-  readonly frameWake?: Signal;
+  readonly frameWake?: Wake;
   /**
    * Called when the session has something new to draw. Demand a frame at your
    * next display refresh. It isn't called again until you demand a frame, or
    * while the session has no target.
    *
-   * The library feeds the {@link Signal} once it has work ready for you. Leave
-   * it out to turn it off.
+   * The library feeds the {@link Wake} once it has work ready for you. Leave it
+   * out to turn it off.
    */
-  readonly redrawWake?: Signal;
+  readonly redrawWake?: Wake;
   /**
    * Called when a session driven by `"caller-graphics-thread"` has work for
    * {@link RenderSession.serviceDriverWork}. It isn't called again until a
@@ -3911,10 +3911,10 @@ export interface RenderSessionAttachOptions {
    * the service runs the work that comes while it runs, so you can service the
    * session from the wake.
    *
-   * The library feeds the {@link Signal} once it has work ready for you. Leave
-   * it out to turn it off.
+   * The library feeds the {@link Wake} once it has work ready for you. Leave it
+   * out to turn it off.
    */
-  readonly driverWorkWake?: Signal;
+  readonly driverWorkWake?: Wake;
   /**
    * Whether an exported ring keeps the depth and stencil of each frame for you,
    * so that you can draw into the frame depth-tested against the map, as its
@@ -8006,17 +8006,17 @@ export interface Abortable {
 /**
  * The wakes that the library sends you, as an async iterator: its one
  * item stands for every wake that came since you took the last. Give it
- * where an options field takes a signal.
+ * where an options field takes a wake.
  */
-export declare class Signal
+export declare class Wake
   implements AsyncIterableIterator<void, undefined>, AsyncDisposable
 {
   constructor();
   next(): Promise<IteratorResult<void, undefined>>;
-  /** Ends the signal: later wakes are dropped. */
+  /** Ends it: later wakes are dropped. */
   return(): Promise<IteratorResult<void, undefined>>;
   [Symbol.asyncIterator](): this;
-  /** Ends the signal, as {@link Signal.return} does. */
+  /** Ends the wake, as {@link Wake.return} does. */
   [Symbol.asyncDispose](): Promise<void>;
 }
 

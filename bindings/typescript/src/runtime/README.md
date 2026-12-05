@@ -11,7 +11,7 @@ host gets the same native table.
 - `object.rs`: an object's one JavaScript object, its handle and teardown, and
   the identities that map the library's objects to their JavaScript objects.
 - `completion.rs`: completions as promises.
-- `stream.rs`, `wake.rs`: callbacks as `Stream`s, and wakes as `Signal`s, with
+- `stream.rs`, `wake.rs`: callbacks as `Stream`s, and wakes as `Wake`s, with
   their bounded queues.
 - `value.rs`: the binding vocabulary's values in JavaScript's types.
 - `testing.rs`: sources of items, wakes and completions that the package's tests
@@ -26,7 +26,7 @@ host gets the same native table.
   runs what the library hands back once the code that runs returns.
 
 The handwritten TypeScript beside it (`*.ts`) holds the classes that the native
-table makes: `Stream`, `Signal`, and the hooks that bind the table.
+table makes: `Stream`, `Wake`, and the hooks that bind the table.
 
 ## The browser
 

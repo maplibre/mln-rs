@@ -33,7 +33,7 @@ extern "C" {
 /// What the package's TypeScript gives the module at `init`.
 struct Hooks {
     /// `create(id)`: a new instance of the class of the object type, stream
-    /// or signal `id`, whose constructor doesn't run.
+    /// or wake `id`, whose constructor doesn't run.
     create: Function,
     /// The class `MapLibreError`.
     error: Function,

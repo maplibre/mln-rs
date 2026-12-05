@@ -1,24 +1,24 @@
-// A host's wake as a signal: an async iterator of the library's wakes.
+// The wakes that a host takes from the library, as an async iterator.
 
 import { native } from "./native.ts";
 
 /**
  * The wakes that the library sends you, as an async iterator: its one
  * item stands for every wake that came since you took the last. Give it
- * where an options field takes a signal.
+ * where an options field takes a wake.
  */
-export class Signal
+export class Wake
   implements AsyncIterableIterator<void, undefined>, AsyncDisposable
 {
   constructor() {
-    native.signalCreate(this);
+    native.wakeCreate(this);
   }
 
   async next(): Promise<IteratorResult<void, undefined>> {
     return native.streamNext<void>(this);
   }
 
-  /** Ends the signal: later wakes are dropped. */
+  /** Ends it: later wakes are dropped. */
   async return(): Promise<IteratorResult<void, undefined>> {
     return native.streamReturn<void>(this);
   }
@@ -27,7 +27,7 @@ export class Signal
     return this;
   }
 
-  /** Ends the signal, as {@link Signal.return} does. */
+  /** Ends the wake, as {@link Wake.return} does. */
   async [Symbol.asyncDispose](): Promise<void> {
     await this.return();
   }

@@ -475,20 +475,20 @@ pub(crate) fn open(cx: &mut Cx, stream: Stream) -> JsResult<Value> {
     Ok(instance)
 }
 
-/// The stream that `value`, a `Stream` or `Signal`, holds.
+/// The stream that `value`, a `Stream` or `Wake`, holds.
 fn stream_of(cx: &mut Cx, value: Value) -> JsResult<Arc<dyn AsStream>> {
     let wrapped = cx.unwrap(value)?.map(Wrappable::as_any);
     let stream: Option<Arc<dyn AsStream>> = match wrapped {
         Some(any) => match any.downcast::<Stream>() {
             Ok(stream) => Some(stream),
-            Err(any) => any.downcast::<super::wake::Signal>().ok().map(|signal| -> Arc<dyn AsStream> { signal }),
+            Err(any) => any.downcast::<super::wake::WakeStream>().ok().map(|wake| -> Arc<dyn AsStream> { wake }),
         },
         None => None,
     };
-    stream.ok_or_else(|| cx.type_error("the receiver must be a Stream or Signal"))
+    stream.ok_or_else(|| cx.type_error("the receiver must be a Stream or Wake"))
 }
 
-/// What holds a stream: a stream itself, or a signal.
+/// What holds a stream: a stream itself, or a wake.
 pub(crate) trait AsStream: Send + Sync {
     fn stream(&self) -> &Stream;
 }

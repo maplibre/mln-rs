@@ -5,7 +5,7 @@
 //! `napi` for Node-API's hosts, and `web` for a browser's, through
 //! wasm-bindgen. A call from JavaScript runs on its environment's thread,
 //! and calls into the library there ([`call`]); what the library hands back
-//! later, a completion's result or a stream's or signal's wake, goes through
+//! later, a completion's result or a stream's or wake's wake, goes through
 //! the environment's dispatcher, which runs it on that thread once the call
 //! that's running there returns. Values cross by copy.
 //!
@@ -13,7 +13,7 @@
 //! - [`stream`]: a stream callback's calls as an async iterator.
 //! - [`object`]: an object's handle, and the one JavaScript object of each.
 //! - [`value`]: the binding vocabulary's values in JavaScript's types.
-//! - [`wake`]: a host's wake as a signal that it iterates.
+//! - [`wake`]: the wakes that a host takes from the library, as an async iterator.
 //! - [`testing`]: what the binding's own tests call.
 
 pub(crate) mod completion;
@@ -52,7 +52,7 @@ pub(crate) const FUNCTIONS: &[Export] = &[
     ("streamNext", stream::next),
     ("streamReturn", stream::close),
     ("streamDropped", stream::dropped),
-    ("signalCreate", wake::create),
+    ("wakeCreate", wake::create),
     ("testingStream", testing::stream),
     ("testingRegistered", testing::registered),
     ("testingWake", testing::wake),

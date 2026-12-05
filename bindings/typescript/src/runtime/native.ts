@@ -3,7 +3,7 @@
 
 import type { MapLibreError } from "../generated/errors.ts";
 import type { Native } from "../generated/native.ts";
-import type { Signal } from "./signal.ts";
+import type { Wake } from "./wake.ts";
 import type { Stream } from "./stream.ts";
 
 /** The runtime's own functions of the native table. */
@@ -13,23 +13,23 @@ export interface RuntimeNative {
    * by its id, without its constructor, and the class of its errors.
    */
   init(create: (id: string) => object, error: typeof MapLibreError): void;
-  /** Whether a wrapped object still holds its object, stream or signal. */
+  /** Whether a wrapped object still holds its object, stream or wake. */
   objectIsLive(object: object): boolean;
   /** Ends a wrapped object now, as a scope's `close` does. */
   objectClose(object: object): void;
   streamNext<T>(
-    stream: Stream<T> | Signal,
+    stream: Stream<T> | Wake,
   ): IteratorResult<T, undefined> | Promise<IteratorResult<T, undefined>>;
-  streamReturn<T>(stream: Stream<T> | Signal): IteratorResult<T, undefined>;
+  streamReturn<T>(stream: Stream<T> | Wake): IteratorResult<T, undefined>;
   streamDropped(stream: Stream<unknown>): number;
-  signalCreate(signal: Signal): void;
+  wakeCreate(wake: Wake): void;
   testingStream(
     capacity: number,
     overflow: "drop-oldest" | "drop-newest" | "fail",
     items: readonly string[],
   ): Stream<string>;
   testingRegistered(items: readonly string[], failure?: string): Stream<string>;
-  testingWake(signal: Signal, count: number): void;
+  testingWake(wake: Wake, count: number): void;
   testingReady(value: string): Promise<string>;
   testingFailed(message: string): Promise<void>;
   /**

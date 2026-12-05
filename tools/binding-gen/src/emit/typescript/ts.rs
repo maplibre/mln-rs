@@ -261,8 +261,8 @@ impl<'p, 'a> Writer<'p, 'a> {
                 "ErrorKind".to_owned()
             }
             TypeRef::Wake => {
-                self.use_runtime("signal", "Signal", true);
-                "Signal".to_owned()
+                self.use_runtime("wake", "Wake", true);
+                "Wake".to_owned()
             }
             TypeRef::Completion(value) => {
                 let value = value.as_deref().map_or_else(|| "void".to_owned(), |value| self.ty(value));
@@ -377,7 +377,7 @@ impl<'p, 'a> Writer<'p, 'a> {
                     let mut extra = Vec::new();
                     if field.ty == TypeRef::Wake {
                         extra.push(
-                            "The library feeds the {@link Signal} once it has work ready for you. Leave it out to \
+                            "The library feeds the {@link Wake} once it has work ready for you. Leave it out to \
                              turn it off."
                                 .to_owned(),
                         );

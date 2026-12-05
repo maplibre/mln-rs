@@ -1,5 +1,5 @@
 //! What the binding's own tests call (`testing*` in the native table), to
-//! check the runtime's streams, signals and promises without the library's
+//! check the runtime's streams, wakes and promises without the library's
 //! work. Each sends from a thread of its own, as a library thread would, or
 //! in the browser build, which has one thread, from the call itself, as the
 //! library's own tasks there do.
@@ -54,10 +54,10 @@ pub(crate) fn registered(cx: &mut Cx, args: &Args) -> JsResult<Value> {
     stream::open(cx, stream.registered_by(Completion::ready(result)))
 }
 
-/// `testingWake(signal, count)`: feeds `signal` `count` wakes from another
+/// `testingWake(wake, count)`: feeds `wake` `count` wakes from another
 /// thread, as the library would.
 pub(crate) fn wake(cx: &mut Cx, args: &Args) -> JsResult<Value> {
-    let wake = wake::decode(cx, &args.get(0), Name::Arg("signal"))?;
+    let wake = wake::decode(cx, &args.get(0), Name::Arg("wake"))?;
     let count: u32 = value::decode(cx, &args.get(1), Name::Arg("count"))?;
     on_library_thread(move || {
         for _ in 0..count {

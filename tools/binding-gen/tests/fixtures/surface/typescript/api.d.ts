@@ -470,10 +470,10 @@ export interface WatchOptions {
   /**
    * What the runtime calls once the cache changes.
    *
-   * The library feeds the {@link Signal} once it has work ready for you. Leave
-   * it out to turn it off.
+   * The library feeds the {@link Wake} once it has work ready for you. Leave it
+   * out to turn it off.
    */
-  readonly wake?: Signal;
+  readonly wake?: Wake;
   /** The least time between two calls, in milliseconds. */
   readonly interval?: number;
 }
@@ -855,17 +855,17 @@ export interface Abortable {
 /**
  * The wakes that the library sends you, as an async iterator: its one
  * item stands for every wake that came since you took the last. Give it
- * where an options field takes a signal.
+ * where an options field takes a wake.
  */
-export declare class Signal
+export declare class Wake
   implements AsyncIterableIterator<void, undefined>, AsyncDisposable
 {
   constructor();
   next(): Promise<IteratorResult<void, undefined>>;
-  /** Ends the signal: later wakes are dropped. */
+  /** Ends it: later wakes are dropped. */
   return(): Promise<IteratorResult<void, undefined>>;
   [Symbol.asyncIterator](): this;
-  /** Ends the signal, as {@link Signal.return} does. */
+  /** Ends the wake, as {@link Wake.return} does. */
   [Symbol.asyncDispose](): Promise<void>;
 }
 

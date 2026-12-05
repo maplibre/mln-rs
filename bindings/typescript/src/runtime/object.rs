@@ -30,7 +30,7 @@ use parking_lot::Mutex;
 use super::{Args, Cx, JsResult, Name, Ref, Throw, Value, throw};
 
 /// What a JavaScript object of the module wraps: an object's handle, a
-/// stream or a signal.
+/// stream or a wake.
 pub(crate) trait Wrappable: Any + Send + Sync {
     /// The handle, to downcast to its type.
     fn as_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync>;

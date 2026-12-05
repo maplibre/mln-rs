@@ -37,7 +37,7 @@ tools/binding-gen generates the binding from ffi/runtime/api.json
   doesn't.
 
 `src/runtime` is the handwritten part (src/runtime/README.md): the native
-module's runtime, over Node-API or wasm-bindgen, and the `Stream` and `Signal`
+module's runtime, over Node-API or wasm-bindgen, and the `Stream` and `Wake`
 classes. `src/index.ts` is the package's API, which each host's entry binds and
 re-exports:
 
@@ -132,16 +132,16 @@ it on that environment's thread.
 - A callback that the library calls and waits for, such as a resource transform,
   is a value of rules that the library applies on its own threads, since no host
   lets a library thread wait for JavaScript without risking a deadlock.
-- A host's wake is a `Signal`, whose one item stands for every wake since its
+- A host's wake is a `Wake`, whose one item stands for every wake since its
   consumer took the last.
 - In a browser, the library runs on the thread that loaded it, in tasks of its
   own between the page's or worker's, and never blocks it. What it hands back
   runs in a microtask once the code that runs returns, so no callback runs
   inside the call that started it.
 - Only a pending promise keeps the event loop alive: a completion's, or a
-  stream's or signal's `next()` while it waits for an item, as a socket's
+  stream's or wake's `next()` while it waits for an item, as a socket's
   pending read does. The dispatcher holds the loop while any is pending and lets
-  it go when the last settles. Objects, streams and signals that nobody waits on
+  it go when the last settles. Objects, streams and wakes that nobody waits on
   don't, so the process exits with them live: the environment's cleanup hook
   stops the dispatcher, which drops what the library delivers after, and the
   library calls no callback once the process has begun to exit.

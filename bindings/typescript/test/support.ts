@@ -7,7 +7,7 @@ import {
   type RenderSession,
   type RenderTarget,
   Runtime,
-  type Signal,
+  type Wake,
 } from "../src/index.ts";
 import { files, host } from "./host.ts";
 
@@ -140,7 +140,7 @@ export function stillTarget(width: number, height: number): RenderTarget {
 export async function attach(
   map: Map,
   target: RenderTarget,
-  frameWake?: Signal,
+  frameWake?: Wake,
 ): Promise<RenderSession> {
   return map.attach(target, {
     driver: "core-worker",

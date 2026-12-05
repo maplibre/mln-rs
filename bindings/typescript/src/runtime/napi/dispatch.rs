@@ -4,7 +4,7 @@
 //!
 //! The thread-safe function keeps the environment's loop alive only while a
 //! promise is pending ([`Poster::hold`]): a completion's, or a stream's or
-//! signal's `next()`, as a socket's pending read does. A stream that nobody
+//! wake's `next()`, as a socket's pending read does. A stream that nobody
 //! waits on doesn't. The environment's cleanup hook stops the dispatcher,
 //! after which jobs are dropped.
 

@@ -5,8 +5,8 @@
 import { type Abortable, abortable } from "../runtime/abort.ts";
 import { native } from "../runtime/native.ts";
 import { register, teardown } from "../runtime/object.ts";
-import type { Signal } from "../runtime/signal.ts";
 import type { Stream } from "../runtime/stream.ts";
+import type { Wake } from "../runtime/wake.ts";
 import type { LogSeverity } from "./logging.ts";
 import type { Map, Surface } from "./values.ts";
 
@@ -435,10 +435,10 @@ export interface WatchOptions {
   /**
    * What the runtime calls once the cache changes.
    *
-   * The library feeds the {@link Signal} once it has work ready for you. Leave
-   * it out to turn it off.
+   * The library feeds the {@link Wake} once it has work ready for you. Leave it
+   * out to turn it off.
    */
-  readonly wake?: Signal;
+  readonly wake?: Wake;
   /** The least time between two calls, in milliseconds. */
   readonly interval?: number;
 }

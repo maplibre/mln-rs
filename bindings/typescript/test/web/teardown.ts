@@ -2,7 +2,7 @@
 // map whose style is loading, a stream whose consumer waits, a signal, and a
 // pending promise. It posts once they are.
 
-import { init, log, Runtime, Signal } from "../../src/browser.ts";
+import { init, log, Runtime, Wake } from "../../src/browser.ts";
 
 const query = new URL(self.location.href).searchParams;
 await init({
@@ -11,7 +11,7 @@ await init({
 
 const messages = log.messages({ platformSeverities: 0 });
 void messages.next();
-const signal = new Signal();
+const signal = new Wake();
 void signal.next();
 const runtime = new Runtime();
 const map = await runtime.createMap({
