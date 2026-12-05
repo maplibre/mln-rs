@@ -100,6 +100,13 @@ dart = "3.14.2"
 "brew:vulkan-loader" = { version = "latest", os = "macos" }
 "brew:vulkan-validationlayers" = { version = "latest", os = "macos" }
 "brew:vulkan-headers" = { version = "latest", os = "macos" }
+# GLib, GObject Introspection and pkg-config, which the GObject binding builds,
+# introspects and tests against (`mise run gobject:fixture`), and cairo, which
+# its test host's PyGObject builds pycairo against.
+"brew:cairo" = { version = "latest", os = "macos" }
+"brew:glib" = { version = "latest", os = "macos" }
+"brew:gobject-introspection" = { version = "latest", os = "macos" }
+"brew:pkgconf" = { version = "latest", os = "macos" }
 
 [deps.pnpm]
 auto = true
