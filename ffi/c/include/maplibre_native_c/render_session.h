@@ -160,7 +160,6 @@ typedef struct mln_render_abandon_result {
   uint32_t size;
   mln_render_abandon_disposition disposition;
   uint32_t quarantined_resource_count;
-  uint32_t reserved MLN_BINDING("kind=reserved");
 } mln_render_abandon_result;
 
 /**

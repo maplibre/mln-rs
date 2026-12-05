@@ -214,7 +214,7 @@ const scratch = new OffscreenCanvas(SIZE, SIZE).getContext("2d", {
 });
 const batch = alloc(8);
 const results = alloc(16);
-const abandoned = alloc(16);
+const abandoned = alloc(12);
 const failure = alloc(1024, 1);
 const failureLength = alloc(8);
 const wake = glue.mlnWebUpcallPointer("mln_wake_callback");
@@ -374,7 +374,7 @@ async function show(label, end) {
     );
     check(await detached.done, `${label}: the detach`);
   } else {
-    view().setUint32(abandoned, 16, true);
+    view().setUint32(abandoned, 12, true);
     check(
       wasm.mln_render_session_abandon(session, abandoned, prepare()),
       `${label}: mln_render_session_abandon`,

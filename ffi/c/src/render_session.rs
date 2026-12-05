@@ -539,7 +539,6 @@ pub(crate) fn abandon_result(kept: u32) -> mln_render_abandon_result {
             MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED
         },
         quarantined_resource_count: kept,
-        reserved: 0,
     }
 }
 

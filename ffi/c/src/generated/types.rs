@@ -6318,7 +6318,6 @@ pub struct mln_render_abandon_result {
     pub size: u32,
     pub disposition: mln_render_abandon_disposition,
     pub quarantined_resource_count: u32,
-    pub reserved: u32,
 }
 pub const MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND: mln_frame_pacing_option_field = 1;
 pub const MLN_FRAME_PACING_OPTION_VIEW: mln_frame_pacing_option_field = 2;
