@@ -532,9 +532,8 @@ MLN_API mln_status mln_runtime_create_map(
 /**
  * Resets every runtime, unlike mln_logging_reset(); see mln_runtime_reset().
  */
-MLN_API mln_status mln_runtime_reset(
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
+MLN_API mln_status
+mln_runtime_reset(mln_diagnostic* out_diagnostic) MLN_NOEXCEPT;
 
 /** Filters the runtime's requests. */
 MLN_API mln_status mln_runtime_set_request_filter(

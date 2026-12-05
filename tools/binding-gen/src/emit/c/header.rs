@@ -526,7 +526,13 @@ impl Header<'_> {
         let summary = format!("The answer that a {} fills with {function}().", def.c.name);
         let body = "The library makes each one, for one call of the callback.".to_owned();
         self.doc(&Doc { summary, body, ..Doc::default() }, "");
-        let _ = writeln!(self.body, "typedef struct {response} {response};\n");
+        let declaration = format!("typedef struct {response} {response};");
+        let declaration = if declaration.len() <= WIDTH {
+            declaration
+        } else {
+            format!("typedef struct {response}\n  {response};")
+        };
+        let _ = writeln!(self.body, "{declaration}\n");
         let summary = match answering {
             c_abi::Answering::Push => {
                 format!("Adds a copy of `item` to the answer of the {} that received `{out}`.", def.c.name)
@@ -562,7 +568,7 @@ impl Header<'_> {
         };
         let params = self.declare_all(&signature.params);
         let params = if params.is_empty() { vec!["void".to_owned()] } else { params };
-        let declaration = call_like(&format!("MLN_API {returns} {name}"), &params, " MLN_NOEXCEPT;");
+        let declaration = function_like(&returns, name, &params);
         let _ = writeln!(self.body, "{declaration}\n");
     }
 
@@ -595,7 +601,7 @@ impl Header<'_> {
         let _ = writeln!(self.body, "typedef enum {name} : {int} {{");
         for (doc, constant) in constants {
             self.doc(doc, "  ");
-            let _ = writeln!(self.body, "{},", wrap_terms(&format!("  {constant}")));
+            let _ = writeln!(self.body, "{},", wrap_constant(constant));
         }
         let _ = writeln!(self.body, "}} {name};\n");
     }
@@ -894,29 +900,57 @@ fn call_like(prefix: &str, params: &[String], suffix: &str) -> String {
     format!("{prefix}(\n{}\n){suffix}", lines.join("\n"))
 }
 
-/// A constant's line, with an expression of `|` terms wrapped onto
-/// continuation lines when it would pass the width.
-fn wrap_terms(line: &str) -> String {
-    if line.len() < WIDTH {
-        return line.to_owned();
+/// A function's declaration, `MLN_API returns name(params) MLN_NOEXCEPT;`,
+/// laid out as clang-format lays out the handwritten headers: on one line
+/// when it fits, and otherwise with a break after a return type other than
+/// `void` when the rest then fits on a line, or as [`call_like`] has it.
+fn function_like(returns: &str, name: &str, params: &[String]) -> String {
+    let suffix = " MLN_NOEXCEPT;";
+    let one_line = format!("MLN_API {returns} {name}({}){suffix}", params.join(", "));
+    if one_line.len() <= WIDTH {
+        return one_line;
     }
-    let mut out = String::new();
-    let mut current = String::new();
-    for (index, term) in line.split(" | ").enumerate() {
-        let piece = if index == 0 { term.to_owned() } else { format!(" {term}") };
-        if !current.is_empty() && current.len() + piece.len() + 2 > WIDTH {
-            out.push_str(&current);
-            out.push_str(" |\n");
-            current = format!("    {}", piece.trim_start());
+    let rest = format!("{name}({}){suffix}", params.join(", "));
+    if returns != "void" && rest.len() <= WIDTH {
+        return format!("MLN_API {returns}\n{rest}");
+    }
+    call_like(&format!("MLN_API {returns} {name}"), params, suffix)
+}
+
+/// An enum constant's line, `  NAME = value`, without its comma, wrapped as
+/// clang-format wraps it when it would pass the width: a shift breaks before
+/// its `<<`, and a set of `|` terms after each `|` that ends a full line,
+/// starting on a line of its own when its first term doesn't fit after the
+/// `=`.
+fn wrap_constant(constant: &str) -> String {
+    let line = format!("  {constant}");
+    // The comma that follows.
+    if line.len() < WIDTH {
+        return line;
+    }
+    let Some((name, value)) = line.split_once(" = ") else { return line };
+    if let Some((left, right)) = value.split_once(" << ") {
+        return format!("{name} = {left}\n    << {right}");
+    }
+    let terms: Vec<&str> = value.split(" | ").collect();
+    let mut lines: Vec<String> = Vec::new();
+    let mut current = format!("{name} = {}", terms[0]);
+    if current.len() + 2 > WIDTH {
+        lines.push(format!("{name} ="));
+        current = format!("      {}", terms[0]);
+    }
+    for (index, term) in terms.iter().enumerate().skip(1) {
+        // ` |` ends a line, and `,` the last.
+        let end = if index + 1 == terms.len() { 1 } else { 2 };
+        if current.len() + 3 + term.len() + end > WIDTH {
+            lines.push(format!("{current} |"));
+            current = format!("    {term}");
         } else {
-            if index > 0 {
-                current.push_str(" |");
-            }
-            current.push_str(&piece);
+            current = format!("{current} | {term}");
         }
     }
-    out.push_str(&current);
-    out
+    lines.push(current);
+    lines.join("\n")
 }
 
 #[cfg(test)]
@@ -943,11 +977,37 @@ mod tests {
     }
 
     #[test]
-    fn long_constants_wrap_after_their_operators() {
-        let line = "  MLN_LOG_SEVERITY_FLAG_ALL = MLN_LOG_SEVERITY_FLAG_INFO | MLN_LOG_SEVERITY_FLAG_WARNING | MLN_LOG_SEVERITY_FLAG_ERROR";
+    fn long_constants_wrap_as_clang_format_wraps_them() {
+        let cases = [
+            (
+                "MLN_LOG_SEVERITY_FLAG_ALL = MLN_LOG_SEVERITY_FLAG_INFO | MLN_LOG_SEVERITY_FLAG_WARNING | MLN_LOG_SEVERITY_FLAG_ERROR",
+                "  MLN_LOG_SEVERITY_FLAG_ALL = MLN_LOG_SEVERITY_FLAG_INFO |\n    MLN_LOG_SEVERITY_FLAG_WARNING | MLN_LOG_SEVERITY_FLAG_ERROR",
+            ),
+            (
+                "MLN_RUNTIME_EVENT_FLAG_ALL_MAP_EVENTS = MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_WILL_CHANGE | MLN_RUNTIME_EVENT_FLAG_MAP_IDLE",
+                "  MLN_RUNTIME_EVENT_FLAG_ALL_MAP_EVENTS =\n      MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_WILL_CHANGE |\n    MLN_RUNTIME_EVENT_FLAG_MAP_IDLE",
+            ),
+            (
+                "MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_WILL_CHANGE = 1U << MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_WILL_CHANGE",
+                "  MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_WILL_CHANGE = 1U\n    << MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_WILL_CHANGE",
+            ),
+        ];
+        for (constant, wrapped) in cases {
+            assert_eq!(wrap_constant(constant), wrapped);
+        }
+    }
+
+    #[test]
+    fn long_functions_break_after_a_return_type_when_the_rest_fits() {
+        let params = ["mln_diagnostic* out_diagnostic".to_owned()];
         assert_eq!(
-            wrap_terms(line),
-            "  MLN_LOG_SEVERITY_FLAG_ALL = MLN_LOG_SEVERITY_FLAG_INFO |\n    MLN_LOG_SEVERITY_FLAG_WARNING | MLN_LOG_SEVERITY_FLAG_ERROR"
+            function_like("mln_status", "mln_log_clear_callback", &params),
+            "MLN_API mln_status\nmln_log_clear_callback(mln_diagnostic* out_diagnostic) MLN_NOEXCEPT;"
+        );
+        let params = ["mln_registry_builder builder".to_owned()];
+        assert_eq!(
+            function_like("void", "mln_registry_builder_release_with_a_longer_name", &params),
+            "MLN_API void mln_registry_builder_release_with_a_longer_name(\n  mln_registry_builder builder\n) MLN_NOEXCEPT;"
         );
     }
 }
