@@ -109,6 +109,7 @@ class PlanTest(unittest.TestCase):
             ["swift"],
             ["python"],
             ["go"],
+            ["dotnet"],
             ["linux-x64"],
         ):
             with self.subTest(units=units):

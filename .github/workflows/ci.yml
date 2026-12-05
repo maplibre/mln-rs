@@ -639,6 +639,31 @@ jobs:
       - name: Test the Go binding
         run: mise run go:test
 
+  # The .NET binding (`mise run dotnet:test`, bindings/dotnet/README.md): its
+  # source, generated from the binding model at build time, built against the C
+  # library of Cargo's dev profile with its analyzers' warnings as errors,
+  # `dotnet format`'s check of its handwritten and generated source, and its
+  # xUnit tests, which include the process's exit with the library live. Its
+  # tests render offscreen with Vulkan, on lavapipe.
+  dotnet:
+    name: dotnet
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'dotnet') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test the .NET binding
+        run: mise run dotnet:test
+
   # The browser build in headless Chromium (`mise run web:check --profile
   # release`, examples/web/README.md): views of the render suite, served offline from
   # its cache database to the page with its tile workers in Web Workers, each
@@ -993,6 +1018,7 @@ jobs:
         swift,
         python,
         go,
+        dotnet,
         web,
         web-preview,
         bench,

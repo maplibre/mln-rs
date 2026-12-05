@@ -351,6 +351,26 @@ ci:
               - ffi/c/include/**
               - .config/mise/tasks/go/**
           then: apply
+    dotnet:
+      covers: >-
+        Builds the .NET binding (bindings/dotnet), whose source binding-gen
+        generates from the binding model at build time, against the C library of
+        Cargo's dev profile on Linux x64, checks its format with `dotnet
+        format`, and runs its xUnit tests (`mise run dotnet:test`): its tasks,
+        streams, objects, values and exceptions, rendering, and the process's
+        exit with the library live. Catches changes to the binding model, its C
+        names, the C# emitter, the binding's handwritten runtime or the C
+        library that break the .NET binding.
+      rules:
+        - if:
+            files:
+              - bindings/dotnet/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/**
+              - .config/mise/tasks/dotnet/**
+          then: apply
     package:
       covers: >-
         Runs `cargo package --locked` for every publishable crate and builds all
