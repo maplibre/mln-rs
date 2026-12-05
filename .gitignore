@@ -18,3 +18,6 @@ zig-out/
 /bindings/python/python/
 /bindings/python/.venv/
 /bindings/python/.pytest_cache/
+# The Go binding's generated sources, which `go generate` writes
+# (bindings/go).
+/bindings/go/mln/*_gen.go
