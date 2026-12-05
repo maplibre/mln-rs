@@ -1,0 +1,19 @@
+name: maplibre_native
+description: >-
+  MapLibre Native for Dart: the binding of mln-rs's C API, a MapLibre map
+  renderer written in Rust.
+version: 0.0.0
+publish_to: none
+repository: https://github.com/maplibre/mln-rs
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  code_assets: ^2.1.0
+  ffi: ^2.2.0
+  hooks: ^2.2.0
+
+dev_dependencies:
+  lints: ^6.1.0
+  test: ^1.33.0

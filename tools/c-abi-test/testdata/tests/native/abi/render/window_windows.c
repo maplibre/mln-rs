@@ -188,7 +188,7 @@ static void attach(
 ) {
   mln_test_completion completion = mln_test_completion_default(0);
   MLN_TEST_OK(start_attach(
-    map, window->window, MLN_HANDLE_NULL, MLN_RENDER_DRIVER_CORE_WORKER,
+    map, window->window, MLN_HANDLE_NULL, MLN_RENDER_DRIVER_KIND_CORE_WORKER,
     &completion, fixture
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &completion));
@@ -197,10 +197,10 @@ static void attach(
 
 static mln_render_result render_frame(const mln_test_render_fixture* fixture) {
   mln_test_render_demand_forced(fixture, 0);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   return result.disposition;
 }
 
@@ -329,7 +329,7 @@ static void a_minimized_window_is_rejected(void) {
     MLN_TEST_STATUS(
       MLN_STATUS_INVALID_STATE,
       start_attach(
-        map, windows[0].window, MLN_HANDLE_NULL, MLN_RENDER_DRIVER_CORE_WORKER,
+        map, windows[0].window, MLN_HANDLE_NULL, MLN_RENDER_DRIVER_KIND_CORE_WORKER,
         &rejected, &fixture
       )
     );
@@ -366,7 +366,7 @@ static void a_win32_window_rejects_the_callers_graphics_thread(void) {
       MLN_STATUS_UNSUPPORTED,
       start_attach(
         map, windows[0].window, MLN_HANDLE_NULL,
-        MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, &completion, &fixture
+        MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, &completion, &fixture
       )
     );
     mln_test_completion_destroy(&completion);
@@ -426,7 +426,7 @@ static void a_window_with_another_pixel_format_is_rejected(void) {
     MLN_TEST_STATUS(
       MLN_STATUS_INVALID_ARGUMENT,
       start_attach(
-        map, windows[0].window, MLN_HANDLE_NULL, MLN_RENDER_DRIVER_CORE_WORKER,
+        map, windows[0].window, MLN_HANDLE_NULL, MLN_RENDER_DRIVER_KIND_CORE_WORKER,
         &completion, &fixture
       )
     );

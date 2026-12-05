@@ -22,23 +22,14 @@ static void restoring_network_status(void (*body)(void)) {
   static void name(void) { restoring_network_status(name##_body); } \
   static void name##_body(void)
 
-static uint32_t current_network_status(void) {
-  uint32_t status = 0;
-  MLN_TEST_OK(mln_network_get_status(&status, NULL));
-  return status;
-}
-
 NETWORK_STATUS_CASE(the_network_status_rejects_a_value_that_names_no_status) {
   MLN_TEST_OK(mln_network_set_status(MLN_NETWORK_STATUS_OFFLINE, NULL));
   mln_diagnostic diagnostic = {.size = sizeof(diagnostic)};
   MLN_TEST_INVALID(mln_network_set_status(0, &diagnostic));
-  TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "network status"));
+  TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "status is invalid"));
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_NETWORK_STATUS_OFFLINE, current_network_status()
+    MLN_NETWORK_STATUS_OFFLINE, mln_network_get_status()
   );
-
-  MLN_TEST_INVALID(mln_network_get_status(NULL, &diagnostic));
-  TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "out_status"));
 }
 
 #if MLN_TEST_PLATFORM_HTTP

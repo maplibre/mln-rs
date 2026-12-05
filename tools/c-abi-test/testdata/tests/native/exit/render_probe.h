@@ -121,7 +121,7 @@ static inline void probe_demand_frame(mln_render_session session) {
     mln_render_session_demand_frame(
       session,
       &(mln_frame_demand){
-        .size = sizeof(mln_frame_demand), .flags = MLN_FRAME_DEMAND_FORCE
+        .size = sizeof(mln_frame_demand), .flags = MLN_FRAME_DEMAND_FLAG_FORCE
       },
       NULL
     ),
@@ -130,20 +130,17 @@ static inline void probe_demand_frame(mln_render_session session) {
 }
 
 static inline bool probe_drain_rendered(mln_render_session session) {
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
-  mln_render_frame_batch_view view = {.size = sizeof(view)};
+  mln_render_frame_result_list view = {.size = sizeof(view)};
   const mln_status status =
-    mln_render_session_drain_frame_results(session, &batch, &view, NULL);
+    mln_render_session_drain_frame_results(session, &view, NULL);
   probe_require(status, "draining frame results");
-  if (batch == MLN_HANDLE_NULL) return false;
   bool rendered = false;
-  for (size_t index = 0; index < view.result_count; index += 1) {
+  for (size_t index = 0; index < view.count; index += 1) {
     const mln_render_frame_result* result =
-      (const mln_render_frame_result*)((const char*)view.results +
-                                       (index * view.result_size));
+      (const mln_render_frame_result*)((const char*)view.items +
+                                       (index * view.item_size));
     rendered = rendered || result->disposition == MLN_RENDER_RESULT_RENDERED;
   }
-  mln_render_frame_batch_release(batch);
   return rendered;
 }
 
@@ -244,7 +241,7 @@ static inline void probe_attach_rendering(
   };
   options.driver = driver;
   options.frame_wake = probe_signal_wake(&probe->frames);
-  if (driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD) {
+  if (driver == MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD) {
     options.driver_work_wake = probe_signal_wake(&probe->driver_work);
   }
 
@@ -257,7 +254,7 @@ static inline void probe_attach_rendering(
     ),
     "attaching the render session"
   );
-  if (driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD) {
+  if (driver == MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD) {
     probe_start_driving(probe);
   }
   probe_require(probe_latch_wait(&latch), "attaching the render session");
@@ -291,11 +288,11 @@ static inline int probe_exit_after_abandoning(
   static probe_session caller_driven;
   probe_attach_rendering(
     &core_worker, probe_create_map(runtime), graphics_backend, attach,
-    MLN_RENDER_DRIVER_CORE_WORKER
+    MLN_RENDER_DRIVER_KIND_CORE_WORKER
   );
   probe_attach_rendering(
     &caller_driven, probe_create_map(runtime), graphics_backend, attach,
-    MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD
+    MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD
   );
   for (int frame = 0; frame < 64; frame += 1) {
     probe_demand_frame(core_worker.session);

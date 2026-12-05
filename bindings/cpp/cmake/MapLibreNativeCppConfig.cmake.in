@@ -1,0 +1,30 @@
+# MapLibreNative::cpp, the C++ binding of mln-rs's C API, and
+# MapLibreNative::c, the C library that it links.
+@PACKAGE_INIT@
+
+if(NOT TARGET MapLibreNative::c)
+  add_library(MapLibreNative::c SHARED IMPORTED)
+  set_target_properties(
+    MapLibreNative::c
+    PROPERTIES IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/@native_runtime@"
+               INTERFACE_INCLUDE_DIRECTORIES
+               "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_INCLUDEDIR@"
+  )
+  if(WIN32)
+    set_target_properties(
+      MapLibreNative::c PROPERTIES IMPORTED_IMPLIB
+                                   "${PACKAGE_PREFIX_DIR}/@native_implib@"
+    )
+  endif()
+endif()
+
+if(NOT TARGET MapLibreNative::cpp)
+  add_library(MapLibreNative::cpp INTERFACE IMPORTED)
+  set_target_properties(
+    MapLibreNative::cpp
+    PROPERTIES INTERFACE_COMPILE_FEATURES cxx_std_20
+               INTERFACE_LINK_LIBRARIES MapLibreNative::c
+  )
+endif()
+
+check_required_components(MapLibreNativeCpp)

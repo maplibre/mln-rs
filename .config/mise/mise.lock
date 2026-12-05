@@ -2,6 +2,70 @@
 
 lockfile_version = 4
 
+[conda-packages.linux-arm64."_openmp_mutex-4.5-20_gnu@c0a10c7ebd82c33a94bf80669094e8e6"]
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/_openmp_mutex-4.5-20_gnu.conda"
+checksum = "sha256:a2527b1d81792a0ccd2c05850960df119c2b6d8f5fdec97f2db7d25dc23b1068"
+
+[conda-packages.linux-arm64."libgcc-16.2.0-h205dda4_7@c0a10c7ebd82c33a94bf80669094e8e6"]
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libgcc-16.2.0-h205dda4_7.conda"
+checksum = "sha256:eae7a3449d5a3b5351c5427137c076cc3fc826645c7bfc42dc10772b783826f1"
+
+[conda-packages.linux-arm64."libgomp-16.2.0-h8acb6b2_7@c0a10c7ebd82c33a94bf80669094e8e6"]
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libgomp-16.2.0-h8acb6b2_7.conda"
+checksum = "sha256:4406fd67c5beeb99b9372f9bf07aa3e40ca141e337eceebac3ff64aa72799494"
+
+[conda-packages.linux-arm64."libiconv-1.18-h1ea5142_3@c0a10c7ebd82c33a94bf80669094e8e6"]
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libiconv-1.18-h1ea5142_3.conda"
+checksum = "sha256:d22c666eb887afd2119aac2110e23a0e817e9391bda99293421f7c46dab1564c"
+
+[conda-packages.linux-arm64."liblzma-5.8.3-he30d5cf_1@c0a10c7ebd82c33a94bf80669094e8e6"]
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/liblzma-5.8.3-he30d5cf_1.conda"
+checksum = "sha256:f760669fd1cea27f689f411c0d5488e26ce50e382c9b63e4ad348f959850124a"
+
+[conda-packages.linux-arm64."libzlib-1.3.2-hef77f89_4@c0a10c7ebd82c33a94bf80669094e8e6"]
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libzlib-1.3.2-hef77f89_4.conda"
+checksum = "sha256:faeb5886b73b781af423464b431bdcf30aa2c59cda04f9861a7c404b5d1769bf"
+
+[conda-packages.linux-x64."_openmp_mutex-4.5-20_gnu@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda"
+checksum = "sha256:1dd3fffd892081df9726d7eb7e0dea6198962ba775bd88842135a4ddb4deb3c9"
+
+[conda-packages.linux-x64."icu-75.1-he02047a_0@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/icu-75.1-he02047a_0.conda"
+checksum = "sha256:71e750d509f5fa3421087ba88ef9a7b9be11c53174af3aa4d06aff4c18b38e8e"
+
+[conda-packages.linux-x64."libgcc-16.2.0-ha9f2e26_7@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/libgcc-16.2.0-ha9f2e26_7.conda"
+checksum = "sha256:e031634c3a928f9594eba868bc46ef5230d6571a364a0c63215b06c4563bfcea"
+
+[conda-packages.linux-x64."libgcc-ng-16.2.0-h69a702a_7@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/libgcc-ng-16.2.0-h69a702a_7.conda"
+checksum = "sha256:03b54d7008de080a17cc2174b0e4acd6d06e1c981b2eb19846f46d8f59966034"
+
+[conda-packages.linux-x64."libgomp-16.2.0-he0feb66_7@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/libgomp-16.2.0-he0feb66_7.conda"
+checksum = "sha256:92a0bb350c7be6a4eedcb4e111c60aefd176018e6b1c009a6e025dbe9bbcd758"
+
+[conda-packages.linux-x64."libiconv-1.18-h0cb94f2_3@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/libiconv-1.18-h0cb94f2_3.conda"
+checksum = "sha256:f943117edb9cd4d9c61cc972eee5a34291dc55ea7a6e9e38da104995841cbcb6"
+
+[conda-packages.linux-x64."liblzma-5.8.3-hb03c661_1@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/liblzma-5.8.3-hb03c661_1.conda"
+checksum = "sha256:9787df8c22a59c9a70d3e5a10db9ad663485e75e9ccc3f09bd092cb7b95e0dab"
+
+[conda-packages.linux-x64."libstdcxx-16.2.0-h934c35e_7@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/libstdcxx-16.2.0-h934c35e_7.conda"
+checksum = "sha256:fa7018298629fc429971fffd6ecba3d27a7b02e4e890d6a93ea01ffebe8cb745"
+
+[conda-packages.linux-x64."libstdcxx-ng-16.2.0-hdf11a46_7@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/libstdcxx-ng-16.2.0-hdf11a46_7.conda"
+checksum = "sha256:337f481db36cc357884f05f404ccd1b3a7e0fc1ee48ec5c884e4281d213bc863"
+
+[conda-packages.linux-x64."libzlib-1.3.2-hc0fcb76_4@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/libzlib-1.3.2-hc0fcb76_4.conda"
+checksum = "sha256:0b0ff174da9faea7d76cbb844cc6bc566a1bb2ab7a03d1d4d2959ea984d247c3"
+
 [[tools."aqua:EmbarkStudios/cargo-deny"]]
 version = "0.20.2"
 backend = "aqua:EmbarkStudios/cargo-deny"
@@ -101,6 +165,41 @@ checksum_source = "mise-versions"
 url = "https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-windows.tar.gz"
 url_api = "https://api.github.com/repos/WebAssembly/binaryen/releases/assets/580050907"
 
+[[tools."aqua:astral-sh/uv"]]
+version = "0.13.12"
+backend = "aqua:astral-sh/uv"
+specifiers = ["0.13.12"]
+
+[tools."aqua:astral-sh/uv"."platforms.linux-arm64"]
+checksum = "sha256:33566e9a9736a658745e843cae59e9d749c46b370ec1a96394a1bbae4cfc64bc"
+url = "https://github.com/astral-sh/uv/releases/download/0.13.12/uv-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/819508499"
+provenance = "github-attestations"
+
+[tools."aqua:astral-sh/uv"."platforms.linux-x64"]
+checksum = "sha256:0bc2e0afabc7791518b20545e54bc5dec8c401b4063ce4b5060133a73210f8ee"
+url = "https://github.com/astral-sh/uv/releases/download/0.13.12/uv-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/819508815"
+provenance = "github-attestations"
+
+[tools."aqua:astral-sh/uv"."platforms.macos-arm64"]
+checksum = "sha256:d905e1a64548255c3ed1235fc933e5f7d0d5b7351d2b458c715d47577fe1412c"
+url = "https://github.com/astral-sh/uv/releases/download/0.13.12/uv-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/819508470"
+provenance = "github-attestations"
+
+[tools."aqua:astral-sh/uv"."platforms.windows-arm64"]
+checksum = "sha256:12c4aa5774d2924cbc8b9b7a6b351951f9dfc5d7f11995742ed558434114bd1d"
+url = "https://github.com/astral-sh/uv/releases/download/0.13.12/uv-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/819508799"
+provenance = "github-attestations"
+
+[tools."aqua:astral-sh/uv"."platforms.windows-x64"]
+checksum = "sha256:12c4aa5774d2924cbc8b9b7a6b351951f9dfc5d7f11995742ed558434114bd1d"
+url = "https://github.com/astral-sh/uv/releases/download/0.13.12/uv-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/819508799"
+provenance = "github-attestations"
+
 [[tools."aqua:dprint/dprint"]]
 version = "0.64.3"
 backend = "aqua:dprint/dprint"
@@ -134,6 +233,41 @@ provenance = "github-attestations"
 checksum = "sha256:3beb87a2582f1e43a301efd0840565518484e53f8c7b0ad27b857eee08e0745f"
 url = "https://github.com/dprint/dprint/releases/download/0.64.3/dprint-x86_64-pc-windows-msvc.zip"
 url_api = "https://api.github.com/repos/dprint/dprint/releases/assets/667629154"
+provenance = "github-attestations"
+
+[[tools."aqua:golangci/golangci-lint"]]
+version = "2.15.0"
+backend = "aqua:golangci/golangci-lint"
+specifiers = ["2.15.0"]
+
+[tools."aqua:golangci/golangci-lint"."platforms.linux-arm64"]
+checksum = "sha256:b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998"
+url = "https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/golangci/golangci-lint/releases/assets/647132775"
+provenance = "github-attestations"
+
+[tools."aqua:golangci/golangci-lint"."platforms.linux-x64"]
+checksum = "sha256:9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea"
+url = "https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-linux-amd64.tar.gz"
+url_api = "https://api.github.com/repos/golangci/golangci-lint/releases/assets/647132535"
+provenance = "github-attestations"
+
+[tools."aqua:golangci/golangci-lint"."platforms.macos-arm64"]
+checksum = "sha256:d1e409481a8ca846c4bc97e781eb5cb1bd5c23353a0b3977a1cbda1b1b6447d5"
+url = "https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/golangci/golangci-lint/releases/assets/647132534"
+provenance = "github-attestations"
+
+[tools."aqua:golangci/golangci-lint"."platforms.windows-arm64"]
+checksum = "sha256:4fb8988abf186158e30af1b8a0fb3671cf2cb02bc91d7e6ce6996f4c1e922e9a"
+url = "https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-windows-arm64.zip"
+url_api = "https://api.github.com/repos/golangci/golangci-lint/releases/assets/647132633"
+provenance = "github-attestations"
+
+[tools."aqua:golangci/golangci-lint"."platforms.windows-x64"]
+checksum = "sha256:cd7ea6063c95de245e17e5246e42bdc14bb221792c429dbd239ab3a6ade6ca6a"
+url = "https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-windows-amd64.zip"
+url_api = "https://api.github.com/repos/golangci/golangci-lint/releases/assets/647132900"
 provenance = "github-attestations"
 
 [[tools."aqua:jdx/hk"]]
@@ -346,6 +480,107 @@ url = "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.1/cargo-
 url_api = "https://api.github.com/repos/taiki-e/cargo-llvm-cov/releases/assets/547404213"
 provenance = "github-attestations"
 
+[[tools."conda:libxml2"]]
+version = "2.13.9"
+backend = "conda:libxml2"
+specifiers = ["2.13.9"]
+
+[tools."conda:libxml2".options]
+channel = "conda-forge"
+
+[tools."conda:libxml2"."platforms.linux-arm64"]
+checksum = "sha256:d403159e2c0c0cb854a98096290c4565a143eb940594ddccc04bef1227b42a91"
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libxml2-2.13.9-h72433aa_0.conda"
+conda_deps = [
+    "libgcc-16.2.0-h205dda4_7@c0a10c7ebd82c33a94bf80669094e8e6",
+    "libiconv-1.18-h1ea5142_3@c0a10c7ebd82c33a94bf80669094e8e6",
+    "liblzma-5.8.3-he30d5cf_1@c0a10c7ebd82c33a94bf80669094e8e6",
+    "libzlib-1.3.2-hef77f89_4@c0a10c7ebd82c33a94bf80669094e8e6",
+    "_openmp_mutex-4.5-20_gnu@c0a10c7ebd82c33a94bf80669094e8e6",
+    "libgomp-16.2.0-h8acb6b2_7@c0a10c7ebd82c33a94bf80669094e8e6",
+]
+
+[tools."conda:libxml2"."platforms.linux-x64"]
+checksum = "sha256:5d12e993894cb8e9f209e2e6bef9c90fa2b7a339a1f2ab133014b71db81f5d88"
+url = "https://conda.anaconda.org/conda-forge/linux-64/libxml2-2.13.9-h04c0eec_0.conda"
+conda_deps = [
+    "icu-75.1-he02047a_0@5ccb58a007fe5626d5765256a0c18b6f",
+    "libgcc-16.2.0-ha9f2e26_7@5ccb58a007fe5626d5765256a0c18b6f",
+    "libgcc-ng-16.2.0-h69a702a_7@5ccb58a007fe5626d5765256a0c18b6f",
+    "libiconv-1.18-h0cb94f2_3@5ccb58a007fe5626d5765256a0c18b6f",
+    "liblzma-5.8.3-hb03c661_1@5ccb58a007fe5626d5765256a0c18b6f",
+    "libzlib-1.3.2-hc0fcb76_4@5ccb58a007fe5626d5765256a0c18b6f",
+    "libstdcxx-ng-16.2.0-hdf11a46_7@5ccb58a007fe5626d5765256a0c18b6f",
+    "libstdcxx-16.2.0-h934c35e_7@5ccb58a007fe5626d5765256a0c18b6f",
+    "_openmp_mutex-4.5-20_gnu@5ccb58a007fe5626d5765256a0c18b6f",
+    "libgomp-16.2.0-he0feb66_7@5ccb58a007fe5626d5765256a0c18b6f",
+]
+
+[[tools.dart]]
+version = "3.14.2"
+backend = "http:dart"
+specifiers = ["3.14.2"]
+
+[tools.dart."platforms.linux-arm64"]
+checksum = "sha256:f650677bdd7686bf8bc56932b57e21983a570f327a3c089a24a3e8a62b22eb53"
+url = "https://storage.googleapis.com/dart-archive/channels/stable/release/3.14.2/sdk/dartsdk-linux-arm64-release.zip"
+
+[tools.dart."platforms.linux-x64"]
+checksum = "sha256:0cd47a07ebb8dc45d97ad8451448c08db545441005b4592773441e58640acd61"
+url = "https://storage.googleapis.com/dart-archive/channels/stable/release/3.14.2/sdk/dartsdk-linux-x64-release.zip"
+
+[tools.dart."platforms.macos-arm64"]
+checksum = "sha256:2d8893eacca70a7bdfdad82be71de5b8a36db6fbd2f05fd04011f4c7b7162679"
+url = "https://storage.googleapis.com/dart-archive/channels/stable/release/3.14.2/sdk/dartsdk-macos-arm64-release.zip"
+
+[tools.dart."platforms.windows-arm64"]
+checksum = "sha256:20fb8fbfebb41936cf336a9faee97ef04084e2a748471807a7e9bf94e2f0f278"
+url = "https://storage.googleapis.com/dart-archive/channels/stable/release/3.14.2/sdk/dartsdk-windows-arm64-release.zip"
+
+[tools.dart."platforms.windows-x64"]
+checksum = "sha256:8b30218b7fa0c138c86b10b2d235cf10d1cfddd78470bc28e27cea3b793c9ad5"
+url = "https://storage.googleapis.com/dart-archive/channels/stable/release/3.14.2/sdk/dartsdk-windows-x64-release.zip"
+
+[[tools.dotnet]]
+version = "10.0.403"
+backend = "core:dotnet"
+specifiers = ["10.0.403"]
+
+[[tools."github:PyO3/maturin"]]
+version = "1.16.0"
+backend = "github:PyO3/maturin"
+specifiers = ["1.16.0"]
+
+[tools."github:PyO3/maturin"."platforms.linux-arm64"]
+checksum = "sha256:7b7321340805f90d65f138ba8831c789b706086153f1cfb97d915c5ac6ad6c4d"
+url = "https://github.com/PyO3/maturin/releases/download/v1.16.0/maturin-aarch64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/PyO3/maturin/releases/assets/688760471"
+provenance = "github-attestations"
+
+[tools."github:PyO3/maturin"."platforms.linux-x64"]
+checksum = "sha256:804add817bf3b8a3760324ace2e2c39c345f7a99b3ace1296aeed1abc3a1d8c4"
+url = "https://github.com/PyO3/maturin/releases/download/v1.16.0/maturin-x86_64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/PyO3/maturin/releases/assets/688760466"
+provenance = "github-attestations"
+
+[tools."github:PyO3/maturin"."platforms.macos-arm64"]
+checksum = "sha256:1abe6c9d188b674103a4c3d9bbaa6817cc45c4b7e2ecd5908643624ff5cbf657"
+url = "https://github.com/PyO3/maturin/releases/download/v1.16.0/maturin-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/PyO3/maturin/releases/assets/688760470"
+provenance = "github-attestations"
+
+[tools."github:PyO3/maturin"."platforms.windows-arm64"]
+checksum = "sha256:7c1c68ee355abfef3dd59bd9a970c3b2e1781169d6ce16571d9186233535e012"
+url = "https://github.com/PyO3/maturin/releases/download/v1.16.0/maturin-aarch64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/PyO3/maturin/releases/assets/688760475"
+provenance = "github-attestations"
+
+[tools."github:PyO3/maturin"."platforms.windows-x64"]
+checksum = "sha256:ca9fa03d2b37bbfc2851a62a787f1b6948b33ebd9cc6856376244a340377961b"
+url = "https://github.com/PyO3/maturin/releases/download/v1.16.0/maturin-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/PyO3/maturin/releases/assets/688760479"
+provenance = "github-attestations"
+
 [[tools."github:est31/cargo-udeps"]]
 version = "0.1.61"
 backend = "github:est31/cargo-udeps"
@@ -496,6 +731,31 @@ url = "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wa
 url_api = "https://api.github.com/repos/wasm-bindgen/wasm-bindgen/releases/assets/691140662"
 provenance = "github-attestations"
 
+[[tools.go]]
+version = "1.27.4"
+backend = "core:go"
+specifiers = ["1.27.4"]
+
+[tools.go."platforms.linux-arm64"]
+checksum = "sha256:3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92"
+url = "https://dl.google.com/go/go1.27.4.linux-arm64.tar.gz"
+
+[tools.go."platforms.linux-x64"]
+checksum = "sha256:7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+url = "https://dl.google.com/go/go1.27.4.linux-amd64.tar.gz"
+
+[tools.go."platforms.macos-arm64"]
+checksum = "sha256:91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4"
+url = "https://dl.google.com/go/go1.27.4.darwin-arm64.tar.gz"
+
+[tools.go."platforms.windows-arm64"]
+checksum = "sha256:9e7a72565792b8ab370b37ac9ac109799237abacb39ff2f541c438b963c0cc64"
+url = "https://dl.google.com/go/go1.27.4.windows-arm64.zip"
+
+[tools.go."platforms.windows-x64"]
+checksum = "sha256:178ab98950ac69ab25069307dc6ade79f3816e414cce95b4da166a115cde1e7e"
+url = "https://dl.google.com/go/go1.27.4.windows-amd64.zip"
+
 [[tools.node]]
 version = "24.22.2"
 backend = "core:node"
@@ -521,6 +781,42 @@ url = "https://nodejs.org/dist/v24.22.2/node-v24.22.2-win-arm64.zip"
 checksum = "sha256:ca1bff5d8ead13c9f2ea404a176db46bd430704d5b5113734049fa365e7799e2"
 url = "https://nodejs.org/dist/v24.22.2/node-v24.22.2-win-x64.zip"
 
+[[tools."pipx:clang-tidy"]]
+version = "23.1.6"
+backend = "pipx:clang-tidy"
+specifiers = ["23.1.6"]
+uv = { path = "locks/pipx-clang-tidy/23.1.6", digest = "sha256:cbf9edb0f146bcf49420cb08c3f90e1cf1eb34b0c3b47004637273c420073994" }
+
+[[tools.python]]
+version = "3.14.10"
+backend = "core:python"
+specifiers = ["3.14.10"]
+
+[tools.python."platforms.linux-arm64"]
+checksum = "sha256:c621a9b25eeca6cd6f5d0d7c5b555c3a5d6035703986b0e14625cc181e83a34c"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.14.10+20261201-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz"
+provenance = "github-attestations"
+
+[tools.python."platforms.linux-x64"]
+checksum = "sha256:5fb0ad8fb10728de5e0edc7d70b816263cbeed6760cea9d0bcd9846fd2039589"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.14.10+20261201-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+provenance = "github-attestations"
+
+[tools.python."platforms.macos-arm64"]
+checksum = "sha256:3106ec6408d5b9ebbb759ca09a1206e5191223d571af57de5fb34fe8c30fa703"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.14.10+20261201-aarch64-apple-darwin-install_only_stripped.tar.gz"
+provenance = "github-attestations"
+
+[tools.python."platforms.windows-arm64"]
+checksum = "sha256:aa7635583fd271db50458c1ba63b34353b5d728224a7fc5568602bfcd3cfff8b"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.14.10+20261201-aarch64-pc-windows-msvc-install_only_stripped.tar.gz"
+provenance = "github-attestations"
+
+[tools.python."platforms.windows-x64"]
+checksum = "sha256:9da2532eff1a9e6615487c342e62dfc023ade01e7c1d55e87ad68b2a034599d3"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.14.10+20261201-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
+provenance = "github-attestations"
+
 [[tools.rust]]
 version = "1.99.1"
 backend = "core:rust"
@@ -530,6 +826,22 @@ specifiers = ["1.99.1"]
 components = "clippy,rustfmt"
 profile = "minimal"
 targets = "wasm32-unknown-unknown"
+
+[[tools.swift]]
+version = "6.3.1"
+backend = "core:swift"
+specifiers = ["6.3.1"]
+
+[tools.swift.options]
+swift_platform = "ubuntu24.04"
+
+[tools.swift."platforms.linux-arm64"]
+checksum = "sha256:fd34dc151e360c3f474dde9ace9b79f7ebfd33882e5b7f5503892519603d7d34"
+url = "https://download.swift.org/swift-6.3.1-release/ubuntu2404-aarch64/swift-6.3.1-RELEASE/swift-6.3.1-RELEASE-ubuntu24.04-aarch64.tar.gz"
+
+[tools.swift."platforms.linux-x64"]
+checksum = "sha256:c7928abfda6b916d812d231a5c724a6a6bdf25878298f6bdece451f585ab9a5f"
+url = "https://download.swift.org/swift-6.3.1-release/ubuntu2404/swift-6.3.1-RELEASE/swift-6.3.1-RELEASE-ubuntu24.04.tar.gz"
 
 [[tools.zig]]
 version = "0.17.1"

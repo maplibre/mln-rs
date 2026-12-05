@@ -1,0 +1,5 @@
+error: only a list or bytes have a C count
+  --> tests/ui/fail/c_count_on_scalar.rs:13:21
+   |
+13 |     #[ffi(c_count = "width_count")]
+   |                     ^^^^^^^^^^^^^

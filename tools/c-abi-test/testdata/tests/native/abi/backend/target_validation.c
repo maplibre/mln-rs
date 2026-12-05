@@ -66,7 +66,7 @@ TARGET_NULL_EDIT(open_gl_surface, surface)
 
 static void vulkan_surface_without_surface(void* call) {
   ((mln_test_target_call*)call)->descriptor.target.data.vulkan_surface.surface =
-    MLN_VULKAN_NON_DISPATCHABLE_HANDLE_NULL;
+    0;
 }
 
 static void xlib_window_without_window(void* call) {
@@ -256,7 +256,7 @@ static void attach_rejects_malformed_targets(void) {
   mln_map map = mln_test_create_target_map(runtime);
   for (size_t index = 0; index < kind_count; index += 1) {
     mln_test_target_call call =
-      mln_test_target_call_default(map, MLN_RENDER_DRIVER_CORE_WORKER);
+      mln_test_target_call_default(map, MLN_RENDER_DRIVER_KIND_CORE_WORKER);
     call.descriptor.target = describe(every_kind[index].kind);
     if (index == 0) {
       mln_test_run_attach_table(
@@ -266,7 +266,7 @@ static void attach_rejects_malformed_targets(void) {
       static const mln_test_validation_case attach_rows[] = {
         {"stale device", stale_device, MLN_STATUS_INVALID_ARGUMENT, NULL},
         {"zero driver", mln_test_call_with_zero_driver,
-         MLN_STATUS_INVALID_ARGUMENT, "render driver kind"},
+         MLN_STATUS_INVALID_ARGUMENT, "driver is invalid"},
       };
       mln_test_run_validation_table(
         attach_rows, sizeof(attach_rows) / sizeof(attach_rows[0]), &call,
@@ -286,17 +286,20 @@ static void attach_rejects_malformed_targets(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-// set_target checks its target before the session, so each row gets its
-// edit's status from a disposed session. A well-formed window then reaches
-// the session, and an offscreen target is never a replacement.
+// set_target resolves its session before it reads its target, so each row
+// gets its edit's status from a live offscreen session. A well-formed window
+// then reaches a disposed session, and an offscreen target is never a
+// replacement.
 static void set_target_rejects_malformed_targets(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_target_map(runtime);
   const mln_render_session disposed = mln_test_create_disposed_session(map);
+  mln_test_render_fixture fixture = {0};
+  TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
   for (size_t index = 0; index < kind_count; index += 1) {
     mln_test_target_call call =
-      mln_test_target_call_default(map, MLN_RENDER_DRIVER_CORE_WORKER);
-    call.session = disposed;
+      mln_test_target_call_default(map, MLN_RENDER_DRIVER_KIND_CORE_WORKER);
+    call.session = fixture.session;
     call.descriptor.target = describe(every_kind[index].kind);
     if (index == 0) {
       static const mln_test_validation_case null_target = {
@@ -316,19 +319,21 @@ static void set_target_rejects_malformed_targets(void) {
       every_kind[index].rows, every_kind[index].row_count, &call, sizeof(call),
       mln_test_submit_target_set_target, NULL
     );
-    const mln_test_validation_case well_formed =
-      every_kind[index].kind == MLN_RENDER_TARGET_KIND_OFFSCREEN
-        ? (
-            mln_test_validation_case
-          ){"an offscreen target", NULL, MLN_STATUS_UNSUPPORTED, NULL}
-        : (mln_test_validation_case){
-            "a well-formed target", NULL, MLN_STATUS_INVALID_STATE, NULL
-          };
+    mln_test_validation_case well_formed = {
+      "an offscreen target", NULL, MLN_STATUS_UNSUPPORTED, NULL
+    };
+    if (every_kind[index].kind != MLN_RENDER_TARGET_KIND_OFFSCREEN) {
+      call.session = disposed;
+      well_formed = (mln_test_validation_case){
+        "a well-formed target", NULL, MLN_STATUS_INVALID_STATE, NULL
+      };
+    }
     mln_test_run_validation_table(
       &well_formed, 1, &call, sizeof(call), mln_test_submit_target_set_target,
       NULL
     );
   }
+  mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -351,7 +356,7 @@ static void attach_refuses_the_kinds_that_the_device_lacks(void) {
   for (size_t index = 0; index < kind_count; index += 1) {
     if ((capabilities.target_kinds & every_kind[index].flag) != 0) continue;
     mln_test_target_call call =
-      mln_test_target_call_default(map, MLN_RENDER_DRIVER_CORE_WORKER);
+      mln_test_target_call_default(map, MLN_RENDER_DRIVER_KIND_CORE_WORKER);
     call.device = device;
     call.descriptor.target = describe(every_kind[index].kind);
     const mln_test_validation_case refused = {

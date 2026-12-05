@@ -58,6 +58,7 @@ jobs:
       backend: ${{ steps.plan.outputs.backend }}
       target: ${{ steps.plan.outputs.target }}
       prepare-device-tests: ${{ steps.plan.outputs.prepare-device-tests }}
+      native-package: ${{ steps.plan.outputs.native-package }}
     steps:
       - name: Plan coverage
         id: rubberstamp
@@ -474,6 +475,219 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  # The C library's archive for each platform (`mise run package:native`,
+  # tools/package/README.md): the release build, checked to make exactly the C
+  # API's functions visible, with its headers, licenses and manifest. Linux's
+  # links against glibc 2.17.
+  native-package:
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'native-package') }}
+    name: native-package (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.native-package) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          llvm-tools: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Package
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run:
+          mise run package:native "$PLATFORM" --out
+          "$RUNNER_TEMP/native-package"
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-package-${{ matrix.platform }}
+          path: ${{ runner.temp }}/native-package
+          retention-days: 7
+          # The archive is compressed already.
+          compression-level: 0
+          if-no-files-found: error
+
+  # The Zig binding (`mise run zig:test`, bindings/zig/README.md): its source,
+  # generated from the binding model, built against the C library's archive with
+  # Cargo's dev profile, its tests, and `zig fmt --check`. Its tests render
+  # offscreen with Vulkan, on lavapipe.
+  zig:
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'zig') }}
+    name: zig
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          llvm-tools: "true"
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test the Zig binding
+        run: mise run zig:test
+
+  # The C++ binding (`mise run cpp:test`, bindings/cpp/README.md): its headers,
+  # generated from the binding model as CMake builds it against the C library's
+  # archive with Cargo's dev profile, its doctest suite, and the projects that
+  # consume it through add_subdirectory() and find_package(). Its tests render
+  # offscreen with Vulkan, on lavapipe.
+  cpp:
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'cpp') }}
+    name: cpp
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          llvm-tools: "true"
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test the C++ binding
+        run: mise run cpp:test
+
+  # The Swift binding (`mise run swift:test`, bindings/swift/README.md): its
+  # sources, generated from the binding model, built with SwiftPM against the C
+  # library's archive with Cargo's dev profile, its Swift Testing suite,
+  # swift-format's lint, and binding-gen's fixture binding type-checked. Its
+  # tests render offscreen with Vulkan, on lavapipe.
+  swift:
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'swift') }}
+    name: swift
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          llvm-tools: "true"
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test the Swift binding
+        run: mise run swift:test
+
+  # The Python binding (`mise run python:test`, bindings/python/README.md): its
+  # package generated from the binding model, built with maturin into the uv
+  # environment of its lockfile, and its pytest suite, which includes the
+  # interpreter's exit with the library live. Its tests render offscreen with
+  # Vulkan, on lavapipe.
+  python:
+    name: python
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'python') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test
+        run: mise run python:test
+
+  # The Go binding (`mise run go:test`, bindings/go/README.md): its sources,
+  # generated from the binding model by `go generate`, built with cgo against
+  # the C library's archive with Cargo's dev profile, gofmt, go vet,
+  # golangci-lint and its tests, which include the process's exit with the
+  # library live; then the emitter's fixture snapshot, built with the
+  # binding's runtime. Its tests render offscreen with Vulkan, on lavapipe.
+  go:
+    name: go
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'go') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          llvm-tools: "true"
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test the Go binding
+        run: mise run go:test
+
+  # The .NET binding (`mise run dotnet:test`, bindings/dotnet/README.md): its
+  # source, generated from the binding model at build time, built against the C
+  # library of Cargo's dev profile with its analyzers' warnings as errors,
+  # `dotnet format`'s check of its handwritten and generated source, and its
+  # xUnit tests, which include the process's exit with the library live. Its
+  # tests render offscreen with Vulkan, on lavapipe.
+  dotnet:
+    name: dotnet
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'dotnet') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test the .NET binding
+        run: mise run dotnet:test
+
+  # The Dart binding (`mise run dart:test`, bindings/dart/README.md): its
+  # libraries generated from the binding model, the C library of Cargo's dev
+  # profile, which its build hook bundles, `dart format`, `dart analyze` and its
+  # tests, which include the process's exit with the library live. Its tests
+  # render offscreen with Vulkan, on lavapipe.
+  dart:
+    name: dart
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'dart') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test
+        run: mise run dart:test
+
   # The browser build in headless Chromium (`mise run web:check --profile
   # release`, examples/web/README.md): views of the render suite, served offline from
   # its cache database to the page with its tile workers in Web Workers, each
@@ -822,6 +1036,14 @@ jobs:
         backend,
         target,
         prepare-device-tests,
+        native-package,
+        zig,
+        cpp,
+        swift,
+        python,
+        go,
+        dotnet,
+        dart,
         web,
         web-preview,
         bench,

@@ -1,0 +1,5 @@
+error: a stream's name is in snake case
+  --> tests/ui/fail/stream_name_not_snake_case.rs:31:16
+   |
+31 | #[ffi(stream = "Messages")]
+   |                ^^^^^^^^^^

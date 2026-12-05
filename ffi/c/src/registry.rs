@@ -1,283 +1,90 @@
-//! `registry.h`: build immutable registries of layer types, source types, and
-//! expression functions for runtimes.
+//! `registry.h`: the C handles of registry builders and registries, which
+//! the plugin headers' registrations take too.
 
 use std::any::Any;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
-use mln_builtins::register_builtins;
-use mln_engine::layer::dynamic::DynamicLayerType;
-use mln_engine::{Registry, RegistryBuilder};
-use mln_style::error::ErrorKind;
-use mln_style::expression::functions::RegisterError;
-use parking_lot::Mutex;
+use mln_engine::RegistryBuilder as Registrations;
+use mln_ffi_runtime::api::registry::{Registry, RegistryBuilder};
 
 use crate::error::Error;
-use crate::generated::types::{mln_diagnostic, mln_registry, mln_registry_builder, mln_status};
-use crate::handles::{self, HandleKind, HandleTable};
+use crate::generated::types::mln_registry_builder;
+use crate::handles::{self, CObject, HandleKind, HandleTable};
 
-/// Type-erased callback registrations held alive by a registry builder,
-/// built registry, runtime, or map so `release_user_data` runs once after
-/// every owner drops.
-pub(crate) type KeepAlive = Arc<Vec<Arc<dyn Any + Send + Sync>>>;
+static BUILDERS: HandleTable<RegistryBuilder> = HandleTable::new(HandleKind::RegistryBuilder);
+static REGISTRIES: HandleTable<Registry> = HandleTable::new(HandleKind::Registry);
 
-struct BuilderState {
-    builder: Option<RegistryBuilder>,
-    builtins_registered: bool,
-    keep_alive: Vec<Arc<dyn Any + Send + Sync>>,
-}
+impl CObject for RegistryBuilder {
+    type Entry = Self;
 
-pub(crate) struct RegistryEntry {
-    pub(crate) registry: Arc<Registry>,
-    pub(crate) keep_alive: KeepAlive,
-}
+    fn table() -> &'static HandleTable<Self> {
+        &BUILDERS
+    }
 
-static BUILDERS: HandleTable<Mutex<BuilderState>> = HandleTable::new(HandleKind::RegistryBuilder);
-static REGISTRIES: HandleTable<RegistryEntry> = HandleTable::new(HandleKind::Registry);
+    fn object(entry: &Self) -> Self {
+        entry.clone()
+    }
 
-/// Built-in style-spec layer type names registered by `mln_builtins`.
-const STYLE_SPEC_LAYER_NAMES: [&str; 10] = [
-    "fill",
-    "line",
-    "circle",
-    "raster",
-    "background",
-    "hillshade",
-    "color-relief",
-    "fill-extrusion",
-    "heatmap",
-    "symbol",
-];
-
-/// Layer plugin type names bundled as built-ins in `libmaplibre_native_c`.
-const BUNDLED_PLUGIN_LAYER_NAMES: [&str; 1] = [mln_location_puck::LAYER_TYPE];
-
-/// Built-in style-spec source type names registered by `mln_builtins`.
-const BUILTIN_SOURCE_NAMES: [&str; 5] = ["vector", "raster", "raster-dem", "geojson", "image"];
-
-/// Lazily initialized, reusable layer type for the bundled
-/// `org.maplibre.location-puck` plugin.
-fn location_puck_layer_type() -> Result<&'static DynamicLayerType, Error> {
-    static LAYER_TYPE: LazyLock<Result<&'static DynamicLayerType, String>> = LazyLock::new(|| {
-        mln_engine::plugin::build_layer_type(mln_location_puck::LocationPuckPlugin::new())
-            .map_err(|err| err.to_string())
-    });
-    match &*LAYER_TYPE {
-        Ok(layer_type) => Ok(*layer_type),
-        Err(msg) => Err(Error::failed(msg.clone())),
+    fn adopt(object: Self) -> Self {
+        object
     }
 }
 
-/// Registers the style-spec built-ins plus `libmaplibre_native_c`'s bundled
-/// layer plugins (`org.maplibre.location-puck`).
-fn register_c_builtins(builder: &mut RegistryBuilder) -> Result<(), Error> {
-    register_builtins(builder).map_err(map_register_error)?;
-    builder.add_dynamic_layer_type(location_puck_layer_type()?).map_err(map_register_error)?;
-    Ok(())
+impl CObject for Registry {
+    type Entry = Self;
+
+    fn table() -> &'static HandleTable<Self> {
+        &REGISTRIES
+    }
+
+    fn object(entry: &Self) -> Self {
+        entry.clone()
+    }
+
+    fn adopt(object: Self) -> Self {
+        object
+    }
 }
 
-/// Empty keep-alive list shared by the default registry.
-pub(crate) fn empty_keep_alive() -> KeepAlive {
-    static EMPTY: LazyLock<KeepAlive> = LazyLock::new(|| Arc::new(Vec::new()));
-    Arc::clone(&EMPTY)
-}
-
-/// The default registry used when `mln_runtime_options.registry` is
-/// `MLN_HANDLE_NULL`: the MapLibre Style Spec built-ins plus bundled layer
-/// plugins (`org.maplibre.location-puck`).
-pub(crate) fn registry() -> Arc<Registry> {
-    static REGISTRY: LazyLock<Arc<Registry>> = LazyLock::new(|| {
-        let mut builder = RegistryBuilder::new();
-        // Into an empty builder, the built-ins register cleanly.
-        let registered = register_c_builtins(&mut builder);
-        debug_assert!(registered.is_ok(), "built-in registration failed: {registered:?}");
-        builder.build()
-    });
-    Arc::clone(&REGISTRY)
-}
-
-/// Resolves a live `mln_registry` handle to its `RegistryEntry`.
-pub(crate) fn resolve(handle: mln_registry) -> Result<Arc<RegistryEntry>, Error> {
-    REGISTRIES.get(handle)
-}
-
-/// Borrows the mutable `RegistryBuilder` behind `handle`, returning
-/// `MLN_STATUS_INVALID_STATE` if the builder has already been built.
+/// Runs `f` on the registrations of the builder that `handle` names,
+/// failing with `MLN_STATUS_INVALID_STATE` once it was built.
 pub(crate) fn with_builder<R>(
     handle: mln_registry_builder,
-    f: impl FnOnce(&mut RegistryBuilder) -> Result<R, Error>,
+    f: impl FnOnce(&mut Registrations) -> Result<R, Error>,
 ) -> Result<R, Error> {
     with_builder_and_keep_alive(handle, |builder, _| f(builder))
 }
 
-/// Borrows the mutable `RegistryBuilder` and its callback keep-alive list
-/// behind `handle`, returning `MLN_STATUS_INVALID_STATE` if already built.
+/// Runs `f` on the registrations of the builder that `handle` names and on
+/// what its registry will keep alive, failing with
+/// `MLN_STATUS_INVALID_STATE` once it was built.
 pub(crate) fn with_builder_and_keep_alive<R>(
     handle: mln_registry_builder,
-    f: impl FnOnce(&mut RegistryBuilder, &mut Vec<Arc<dyn Any + Send + Sync>>) -> Result<R, Error>,
+    f: impl FnOnce(&mut Registrations, &mut Vec<Arc<dyn Any + Send + Sync>>) -> Result<R, Error>,
 ) -> Result<R, Error> {
-    let entry = BUILDERS.get(handle)?;
-    let mut state = entry.lock();
-    let BuilderState { builder, keep_alive, .. } = &mut *state;
-    let Some(builder) = builder.as_mut() else {
-        return Err(Error::invalid_state("mln_registry_builder has already been built"));
-    };
-    f(builder, keep_alive)
+    handles::resolve::<RegistryBuilder>(handle)?.with_builder(f)
 }
 
-fn map_register_error(err: RegisterError) -> Error {
-    match err {
-        RegisterError::Duplicate(name) => {
-            Error::new(ErrorKind::AlreadyExists, format!("registration '{name}' already exists"))
-        }
-        other => Error::invalid_argument(other.to_string()),
-    }
-}
-
-/// `mln_registry_builder_create()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_registry_builder_create(
-    out_builder: *mut mln_registry_builder,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let out_builder = unsafe { handles::out_handle(out_builder, "out_builder") }?;
-        let state =
-            BuilderState { builder: Some(RegistryBuilder::new()), builtins_registered: false, keep_alive: Vec::new() };
-        *out_builder = BUILDERS.insert(Arc::new(Mutex::new(state)))?;
-        Ok(())
-    })
-}
-
-/// `mln_registry_builder_release()`.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_registry_builder_release(builder: mln_registry_builder) {
-    crate::export::catch_and_log(|| drop(release_builder(builder)));
-}
-
-pub(crate) fn release_builder(builder: mln_registry_builder) -> Result<(), Error> {
-    BUILDERS.remove(builder)?;
-    Ok(())
-}
-
-fn register_builtins_on_builder(builder: mln_registry_builder, include_bundled_plugins: bool) -> Result<(), Error> {
-    let entry = BUILDERS.get(builder)?;
-    let mut state = entry.lock();
-    if state.builder.is_none() {
-        return Err(Error::invalid_state("mln_registry_builder has already been built"));
-    }
-    if state.builtins_registered {
-        return Err(Error::new(ErrorKind::AlreadyExists, "built-ins have already been registered on this builder"));
-    }
-    let Some(inner) = state.builder.as_mut() else {
-        return Err(Error::invalid_state("mln_registry_builder has already been built"));
-    };
-    // Pre-check all names so a collision leaves the builder unchanged.
-    for name in STYLE_SPEC_LAYER_NAMES {
-        if inner.has_layer_type(name) {
-            return Err(Error::new(ErrorKind::AlreadyExists, format!("layer type '{name}' is already registered")));
-        }
-    }
-    if include_bundled_plugins {
-        for name in BUNDLED_PLUGIN_LAYER_NAMES {
-            if inner.has_layer_type(name) {
-                return Err(Error::new(ErrorKind::AlreadyExists, format!("layer type '{name}' is already registered")));
-            }
-        }
-    }
-    for name in BUILTIN_SOURCE_NAMES {
-        if inner.has_source_type(name) {
-            return Err(Error::new(ErrorKind::AlreadyExists, format!("source type '{name}' is already registered")));
-        }
-    }
-    for name in mln_style::expression::Functions::with_builtins().names() {
-        if inner.has_function(name) {
-            return Err(Error::new(
-                ErrorKind::AlreadyExists,
-                format!("expression function '{name}' is already registered"),
-            ));
-        }
-    }
-    if include_bundled_plugins {
-        register_c_builtins(inner)?;
-    } else {
-        register_builtins(inner).map_err(map_register_error)?;
-    }
-    state.builtins_registered = true;
-    Ok(())
-}
-
-/// Registers only the MapLibre Style Spec built-ins (`mln_builtins`), without
-/// `libmaplibre_native_c`'s bundled layer plugins. Used by in-repo C plugin ABI
-/// tests that register a bundled plugin through `plugin_layer.h` instead.
+/// Registers only the MapLibre Style Spec built-ins, without the bundled
+/// layer plugins, for in-repo C plugin ABI tests that register a bundled
+/// plugin through `plugin_layer.h` instead.
 pub(crate) fn register_style_spec_builtins(builder: mln_registry_builder) -> Result<(), Error> {
-    register_builtins_on_builder(builder, false)
-}
-
-/// `mln_registry_builder_register_builtins()`.
-///
-/// # Safety
-///
-/// `out_diagnostic` is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_registry_builder_register_builtins(
-    builder: mln_registry_builder,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, { register_builtins_on_builder(builder, true) })
-}
-
-/// `mln_registry_builder_build()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_registry_builder_build(
-    builder: mln_registry_builder,
-    out_registry: *mut mln_registry,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // Validate `out_registry` before consuming the inner builder so an
-        // invalid out-pointer leaves the builder intact.
-        // SAFETY: the caller's contract.
-        let out_registry = unsafe { handles::out_handle(out_registry, "out_registry") }?;
-        let entry = BUILDERS.get(builder)?;
-        let mut state = entry.lock();
-        let Some(inner) = state.builder.take() else {
-            return Err(Error::invalid_state("mln_registry_builder has already been built"));
-        };
-        let keep_alive = Arc::new(core::mem::take(&mut state.keep_alive));
-        let built = inner.build();
-        *out_registry = REGISTRIES.insert(Arc::new(RegistryEntry { registry: built, keep_alive }))?;
-        Ok(())
-    })
-}
-
-/// `mln_registry_release()`.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_registry_release(registry: mln_registry) {
-    crate::export::catch_and_log(|| drop(release(registry)));
-}
-
-pub(crate) fn release(registry: mln_registry) -> Result<(), Error> {
-    REGISTRIES.remove(registry)?;
-    Ok(())
+    Ok(handles::resolve::<RegistryBuilder>(builder)?.register_style_spec_builtins()?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exports::registry::{
+        mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
+        mln_registry_builder_release, mln_registry_release,
+    };
+    use crate::exports::runtime::mln_runtime_create;
     use crate::generated::types::{
         MLN_STATUS_ALREADY_EXISTS, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK,
-        mln_buffer_view, mln_runtime, mln_runtime_options,
+        mln_buffer_view, mln_diagnostic, mln_runtime, mln_runtime_options,
     };
-    use crate::runtime::{mln_runtime_create, tests as runtime_tests};
+    use crate::runtime::tests as runtime_tests;
 
     const NO_DIAG: *mut mln_diagnostic = core::ptr::null_mut();
 
@@ -336,13 +143,10 @@ mod tests {
         assert!(with_builder(builder, |_| Ok(())).is_err());
 
         // Release both handles; repeated release is harmless.
-        // SAFETY: live handles.
-        unsafe {
-            mln_registry_builder_release(builder);
-            mln_registry_builder_release(builder);
-            mln_registry_release(reg);
-            mln_registry_release(reg);
-        }
+        mln_registry_builder_release(builder);
+        mln_registry_builder_release(builder);
+        mln_registry_release(reg);
+        mln_registry_release(reg);
     }
 
     #[test]
@@ -352,7 +156,7 @@ mod tests {
             _: *const crate::generated::types::mln_plugin_tile_fetch_info,
             req: crate::generated::types::mln_tile_request,
         ) {
-            crate::plugin_source::mln_tile_request_release(req);
+            crate::exports::plugin_source::mln_tile_request_release(req);
         }
 
         let mut builder = handles::NULL;
@@ -364,15 +168,15 @@ mod tests {
         let mut opts: crate::generated::types::mln_plugin_source_type_options = unsafe { core::mem::zeroed() };
         opts.size = size_of::<crate::generated::types::mln_plugin_source_type_options>() as u32;
         opts.name = mln_buffer_view { data: b"vector".as_ptr().cast(), size: 6 };
-        opts.kind = crate::generated::types::MLN_PLUGIN_SOURCE_KIND_GEOMETRY;
+        opts.kind.kind = crate::generated::types::MLN_PLUGIN_SOURCE_KIND_GEOMETRY;
         // SAFETY: plain-old-data C struct.
         let mut handler: crate::generated::types::mln_plugin_source_handler = unsafe { core::mem::zeroed() };
         handler.size = size_of::<crate::generated::types::mln_plugin_source_handler>() as u32;
-        handler.fetch_tile = Some(noop_fetch);
+        handler.callback = Some(noop_fetch);
         // SAFETY: local options, handler, and live builder.
         assert_eq!(
             unsafe {
-                crate::plugin_source::mln_registry_builder_register_source_type(
+                crate::exports::plugin_source::mln_registry_builder_register_source_type(
                     builder,
                     &raw const opts,
                     &raw const handler,
@@ -394,39 +198,7 @@ mod tests {
         })
         .unwrap();
 
-        // SAFETY: live builder handle.
-        unsafe { mln_registry_builder_release(builder) };
-    }
-
-    #[test]
-    fn default_registry_includes_location_puck() {
-        let default_reg = registry();
-        assert!(default_reg.style().layer_type(mln_location_puck::LAYER_TYPE).is_some());
-    }
-
-    #[test]
-    fn register_builtins_rejects_colliding_location_puck_atomically() {
-        let mut builder = handles::NULL;
-        // SAFETY: valid out-handle initialized to MLN_HANDLE_NULL.
-        assert_eq!(unsafe { mln_registry_builder_create(&raw mut builder, NO_DIAG) }, MLN_STATUS_OK);
-
-        with_builder(builder, |inner| {
-            inner.add_dynamic_layer_type(location_puck_layer_type()?).map_err(map_register_error)
-        })
-        .unwrap();
-
-        // SAFETY: live builder handle.
-        assert_eq!(unsafe { mln_registry_builder_register_builtins(builder, NO_DIAG) }, MLN_STATUS_ALREADY_EXISTS);
-        with_builder(builder, |inner| {
-            assert!(inner.has_layer_type(mln_location_puck::LAYER_TYPE));
-            assert!(!inner.has_layer_type("fill"));
-            assert!(!inner.has_source_type("vector"));
-            Ok(())
-        })
-        .unwrap();
-
-        // SAFETY: live builder handle.
-        unsafe { mln_registry_builder_release(builder) };
+        mln_registry_builder_release(builder);
     }
 
     #[test]
@@ -454,8 +226,7 @@ mod tests {
         assert_ne!(runtime, handles::NULL);
 
         // Releasing the registry handle does not tear down the running runtime.
-        // SAFETY: live registry handle.
-        unsafe { mln_registry_release(reg) };
+        mln_registry_release(reg);
 
         // Creating another runtime with the released registry handle fails.
         let mut runtime2: mln_runtime = handles::NULL;

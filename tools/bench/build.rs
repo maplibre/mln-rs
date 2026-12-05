@@ -61,7 +61,7 @@ fn collect_bench_modules(workspace: &Path, dir: &Path, modules: &mut Vec<PathBuf
 /// `mln-bench compare` from before they had them builds without them, and
 /// reports no GPU time on those backends.
 fn backend_timers(workspace: &Path) {
-    let manifest = ["ffi/runtime/Cargo.toml", "crates/mln_runtime/Cargo.toml"]
+    let manifest = ["crates/core/runtime/Cargo.toml", "ffi/runtime/Cargo.toml", "crates/mln_runtime/Cargo.toml"]
         .into_iter()
         .map(|rel| workspace.join(rel))
         .find(|path| path.is_file())

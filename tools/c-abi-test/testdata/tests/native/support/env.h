@@ -81,6 +81,16 @@ mln_runtime mln_test_create_runtime_with_options(mln_runtime_options options);
 // publishes nothing and cannot fence work that the runtime worker starts on
 // its own, such as handling a frame that a render session finished.
 mln_status mln_test_map_fence(mln_map map);
+// Moves the camera, then fences the map as mln_test_map_fence() does. The
+// command has no completion, which an animation would hold until it ends.
+mln_status mln_test_update_camera(
+  mln_map map, mln_camera_update_mode mode, const mln_camera_options* camera,
+  const mln_animation_options* animation
+);
+// Jumps the camera to `camera` as mln_test_update_camera() does, and returns
+// the render update generation of the map's snapshot after the jump, which
+// shows it, or 0 when the jump failed.
+uint64_t mln_test_jump_camera(mln_map map, const mln_camera_options* camera);
 // Parks the map's runtime worker on `gate`, inside the completion of a command
 // that sets the map's debug flags to none, as mln_test_gate_park_worker() does.
 bool mln_test_park_map_worker(mln_map map, mln_test_gate* gate);
@@ -109,12 +119,16 @@ mln_status mln_test_map_release(mln_map map);
 mln_status mln_test_map_start_release(
   mln_map map, mln_test_completion* teardown
 );
-mln_status mln_test_map_get_event_mask(mln_map map, uint64_t* out_mask);
+mln_status mln_test_map_get_event_mask(
+  mln_map map, mln_runtime_event_flags* out_mask
+);
 mln_status mln_test_map_get_camera(mln_map map, mln_camera* out_camera);
 // Creates a projection of the map's current view.
 mln_map_projection mln_test_map_create_projection(mln_map map);
 mln_status mln_test_map_request_repaint(mln_map map);
-mln_status mln_test_map_set_event_mask(mln_map map, uint64_t mask);
+mln_status mln_test_map_set_events(
+  mln_map map, mln_runtime_event_flags events
+);
 mln_status mln_test_map_set_style_json(mln_map map, mln_buffer_view json);
 mln_status mln_test_map_set_style_url(mln_map map, const char* url);
 void mln_test_destroy_runtime(mln_runtime runtime);

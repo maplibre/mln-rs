@@ -9,23 +9,23 @@
 
 static mln_gesture_input pointer_down(uint32_t id, double x, double y) {
   mln_gesture_input input = {
-    .size = sizeof(mln_gesture_input), .type = MLN_GESTURE_INPUT_POINTER_DOWN
+    .size = sizeof(mln_gesture_input), .kind = MLN_GESTURE_INPUT_KIND_POINTER_DOWN
   };
   input.data.pointer_down = (mln_gesture_pointer_down){
     .id = id,
     .kind = MLN_POINTER_KIND_MOUSE,
     .position = {.x = x, .y = y},
-    .drag_action = MLN_GESTURE_DRAG_PAN,
+    .drag_action = MLN_GESTURE_DRAG_ACTION_PAN,
   };
   return input;
 }
 
 static mln_gesture_input pointer(
-  mln_gesture_input_type type, uint32_t id, double x, double y
+  mln_gesture_input_kind kind, uint32_t id, double x, double y
 ) {
-  mln_gesture_input input = {.size = sizeof(mln_gesture_input), .type = type};
+  mln_gesture_input input = {.size = sizeof(mln_gesture_input), .kind = kind};
   const mln_gesture_pointer moved = {.id = id, .position = {.x = x, .y = y}};
-  if (type == MLN_GESTURE_INPUT_POINTER_MOVE) {
+  if (kind == MLN_GESTURE_INPUT_KIND_POINTER_MOVE) {
     input.data.pointer_move = moved;
   } else {
     input.data.pointer_up = moved;
@@ -38,7 +38,7 @@ static mln_gesture_result handle(
 ) {
   mln_gesture_result result = {.size = sizeof(mln_gesture_result)};
   MLN_TEST_OK(
-    mln_gesture_recognizer_handle(recognizer, &input, time_ms, &result, NULL)
+    mln_gesture_recognizer_handle_input(recognizer, &input, time_ms, &result, NULL)
   );
   return result;
 }
@@ -52,35 +52,35 @@ static void taps_and_box_zooms_come_back_in_results(void) {
   mln_gesture_result result = handle(recognizer, pointer_down(1, 20, 20), 0);
   TEST_ASSERT_TRUE(result.handled);
   result = handle(
-    recognizer, pointer(MLN_GESTURE_INPUT_POINTER_UP, 1, 20, 20), 50
+    recognizer, pointer(MLN_GESTURE_INPUT_KIND_POINTER_UP, 1, 20, 20), 50
   );
   TEST_ASSERT_EQUAL_size_t(1, result.event_count);
-  TEST_ASSERT_EQUAL_UINT32(MLN_GESTURE_EVENT_TAP, result.events[0].type);
+  TEST_ASSERT_EQUAL_UINT32(MLN_GESTURE_EVENT_KIND_TAP, result.events[0].kind);
   TEST_ASSERT_EQUAL_UINT32(1, result.events[0].data.tap.id);
   TEST_ASSERT_EQUAL_DOUBLE(20.0, result.events[0].data.tap.position.x);
 
   handle(recognizer, pointer_down(1, 20, 20), 100);
   result = handle(
-    recognizer, pointer(MLN_GESTURE_INPUT_POINTER_UP, 1, 20, 20), 150
+    recognizer, pointer(MLN_GESTURE_INPUT_KIND_POINTER_UP, 1, 20, 20), 150
   );
   TEST_ASSERT_EQUAL_size_t(2, result.event_count);
-  TEST_ASSERT_EQUAL_UINT32(MLN_GESTURE_EVENT_DOUBLE_TAP, result.events[1].type);
+  TEST_ASSERT_EQUAL_UINT32(MLN_GESTURE_EVENT_KIND_DOUBLE_TAP, result.events[1].kind);
 
   mln_gesture_input box = pointer_down(2, 10, 10);
-  box.data.pointer_down.drag_action = MLN_GESTURE_DRAG_BOX_ZOOM;
+  box.data.pointer_down.drag_action = MLN_GESTURE_DRAG_ACTION_BOX_ZOOM;
   handle(recognizer, box, 1000);
   result = handle(
-    recognizer, pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 2, 40, 30), 1016
+    recognizer, pointer(MLN_GESTURE_INPUT_KIND_POINTER_MOVE, 2, 40, 30), 1016
   );
-  TEST_ASSERT_TRUE(result.box_zoom_active);
+  TEST_ASSERT_TRUE(result.fields & MLN_GESTURE_RESULT_BOX_ZOOM);
   TEST_ASSERT_EQUAL_DOUBLE(10.0, result.box_zoom.min.x);
   TEST_ASSERT_EQUAL_DOUBLE(40.0, result.box_zoom.max.x);
   mln_gesture_input cancel = {
-    .size = sizeof(mln_gesture_input), .type = MLN_GESTURE_INPUT_POINTER_CANCEL
+    .size = sizeof(mln_gesture_input), .kind = MLN_GESTURE_INPUT_KIND_POINTER_CANCEL
   };
   cancel.data.pointer_cancel.id = 2;
   result = handle(recognizer, cancel, 1032);
-  TEST_ASSERT_FALSE(result.box_zoom_active);
+  TEST_ASSERT_FALSE(result.fields & MLN_GESTURE_RESULT_BOX_ZOOM);
 
   mln_gesture_recognizer_release(recognizer);
   mln_test_destroy_map(map);
@@ -90,8 +90,8 @@ static void taps_and_box_zooms_come_back_in_results(void) {
 static bool is_gesture_change(const mln_runtime_event* event, void* context) {
   mln_runtime_event* out = context;
   if (
-    event->type != MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE ||
-    event->payload.camera_change.source != MLN_CAMERA_CHANGE_SOURCE_GESTURE
+    event->event_type != MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE ||
+    event->payload.data.camera_change.source != MLN_CAMERA_CHANGE_SOURCE_GESTURE
   ) {
     return false;
   }
@@ -107,13 +107,13 @@ static void a_drag_reports_that_it_pans(void) {
   mln_test_drain_all(runtime);
 
   handle(recognizer, pointer_down(1, 20, 20), 0);
-  handle(recognizer, pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 1, 60, 20), 16);
+  handle(recognizer, pointer(MLN_GESTURE_INPUT_KIND_POINTER_MOVE, 1, 60, 20), 16);
   mln_runtime_event change = {0};
   TEST_ASSERT_TRUE(mln_test_await_event_matching(
     runtime, is_gesture_change, &change, mln_test_deadline_default()
   ));
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_CAMERA_CHANGE_PART_PAN, change.payload.camera_change.parts
+    MLN_CAMERA_CHANGE_PART_FLAG_PAN, change.payload.data.camera_change.parts
   );
 
   mln_gesture_recognizer_release(recognizer);
@@ -128,26 +128,26 @@ static void deltas_end_with_a_fling_or_a_cancel(void) {
   MLN_TEST_OK(mln_gesture_recognizer_create(map, NULL, &recognizer, NULL));
 
   mln_gesture_input delta = {
-    .size = sizeof(mln_gesture_input), .type = MLN_GESTURE_INPUT_DELTA
+    .size = sizeof(mln_gesture_input), .kind = MLN_GESTURE_INPUT_KIND_DELTA
   };
   delta.data.delta.pan = (mln_screen_point){.x = 10.0};
   TEST_ASSERT_TRUE(handle(recognizer, delta, 0).handled);
   mln_gesture_input end = {
-    .size = sizeof(mln_gesture_input), .type = MLN_GESTURE_INPUT_DELTA_END
+    .size = sizeof(mln_gesture_input), .kind = MLN_GESTURE_INPUT_KIND_DELTA_END
   };
-  end.data.delta_end.has_fling = true;
+  end.data.delta_end.fields = MLN_GESTURE_DELTA_END_FLING;
   end.data.delta_end.fling.pan = (mln_screen_point){.x = 1000.0};
   TEST_ASSERT_TRUE(handle(recognizer, end, 16).handled);
 
   // A cancel carries nothing, and with nothing under way does nothing.
   const mln_gesture_input cancel = {
-    .size = sizeof(mln_gesture_input), .type = MLN_GESTURE_INPUT_DELTA_CANCEL
+    .size = sizeof(mln_gesture_input), .kind = MLN_GESTURE_INPUT_KIND_DELTA_CANCEL
   };
   TEST_ASSERT_FALSE(handle(recognizer, cancel, 32).handled);
   end.data.delta_end.fling.zoom = NAN;
   mln_gesture_result result = {.size = sizeof(mln_gesture_result)};
   MLN_TEST_INVALID(
-    mln_gesture_recognizer_handle(recognizer, &end, 48, &result, NULL)
+    mln_gesture_recognizer_handle_input(recognizer, &end, 48, &result, NULL)
   );
 
   mln_gesture_recognizer_release(recognizer);
@@ -215,15 +215,15 @@ static void deferred_drag_waits_for_a_decision(void) {
   mln_test_drain_all(runtime);
 
   mln_gesture_input down = pointer_down(1, 20, 20);
-  down.data.pointer_down.drag_action = MLN_GESTURE_DRAG_DEFER;
+  down.data.pointer_down.drag_action = MLN_GESTURE_DRAG_ACTION_DEFER;
   TEST_ASSERT_FALSE(handle(recognizer, down, 0).pointer_gesture_active);
   mln_gesture_result pending = handle(
-    recognizer, pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 1, 60, 20), 16
+    recognizer, pointer(MLN_GESTURE_INPUT_KIND_POINTER_MOVE, 1, 60, 20), 16
   );
   TEST_ASSERT_FALSE(pending.pointer_gesture_active);
   TEST_ASSERT_EQUAL_size_t(1, pending.event_count);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_GESTURE_EVENT_DRAG_PENDING, pending.events[0].type
+    MLN_GESTURE_EVENT_KIND_DRAG_PENDING, pending.events[0].kind
   );
   TEST_ASSERT_EQUAL_UINT32(1, pending.events[0].data.drag_pending.id);
   TEST_ASSERT_EQUAL_DOUBLE(20.0, pending.events[0].data.drag_pending.origin.x);
@@ -233,24 +233,24 @@ static void deferred_drag_waits_for_a_decision(void) {
 
   mln_gesture_input invalid = {
     .size = sizeof(mln_gesture_input),
-    .type = MLN_GESTURE_INPUT_DRAG_DECISION,
+    .kind = MLN_GESTURE_INPUT_KIND_DRAG_DECISION,
   };
   invalid.data.drag_decision = (mln_gesture_drag_decision){
     .id = 1,
-    .drag_action = MLN_GESTURE_DRAG_DEFER,
+    .drag_action = MLN_GESTURE_DRAG_ACTION_DEFER,
   };
   mln_gesture_result result = {.size = sizeof(mln_gesture_result)};
   MLN_TEST_INVALID(
-    mln_gesture_recognizer_handle(recognizer, &invalid, 20, &result, NULL)
+    mln_gesture_recognizer_handle_input(recognizer, &invalid, 20, &result, NULL)
   );
 
   mln_gesture_input decide = {
     .size = sizeof(mln_gesture_input),
-    .type = MLN_GESTURE_INPUT_DRAG_DECISION,
+    .kind = MLN_GESTURE_INPUT_KIND_DRAG_DECISION,
   };
   decide.data.drag_decision = (mln_gesture_drag_decision){
     .id = 1,
-    .drag_action = MLN_GESTURE_DRAG_PAN,
+    .drag_action = MLN_GESTURE_DRAG_ACTION_PAN,
   };
   mln_gesture_result decided = handle(recognizer, decide, 24);
   TEST_ASSERT_TRUE(decided.handled);
@@ -260,10 +260,10 @@ static void deferred_drag_waits_for_a_decision(void) {
     runtime, is_gesture_change, &change, mln_test_deadline_default()
   ));
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_CAMERA_CHANGE_PART_PAN, change.payload.camera_change.parts
+    MLN_CAMERA_CHANGE_PART_FLAG_PAN, change.payload.data.camera_change.parts
   );
   TEST_ASSERT_FALSE(
-    handle(recognizer, pointer(MLN_GESTURE_INPUT_POINTER_UP, 1, 60, 20), 40)
+    handle(recognizer, pointer(MLN_GESTURE_INPUT_KIND_POINTER_UP, 1, 60, 20), 40)
       .pointer_gesture_active
   );
 

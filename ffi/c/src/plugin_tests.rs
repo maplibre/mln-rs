@@ -7,13 +7,26 @@ use std::sync::mpsc;
 use parking_lot::{Condvar, Mutex};
 
 use crate::delivery::{mln_delivery_queue_create, mln_delivery_queue_dispatch, mln_delivery_queue_release};
+use crate::exports::map::mln_map_set_style_json;
+use crate::exports::plugin_source::{
+    mln_map_clear_source_tiles, mln_map_invalidate_source_region, mln_map_invalidate_source_tile,
+    mln_registry_builder_register_source_type, mln_tile_request_deliver, mln_tile_request_release,
+};
+use crate::exports::query::mln_render_session_query_rendered_features;
+use crate::exports::registry::{
+    mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
+    mln_registry_builder_release, mln_registry_release,
+};
+use crate::exports::render_session::{mln_map_attach, mln_render_session_abandon};
+use crate::exports::runtime::mln_runtime_create;
+use crate::exports::style::mln_map_remove_style_layer;
 use crate::generated::types::{
-    MLN_FRAME_DEMAND_FORCE, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, MLN_PLUGIN_ATTRIBUTE_FLOAT2, MLN_PLUGIN_ATTRIBUTE_FLOAT4,
-    MLN_PLUGIN_ATTRIBUTE_SHORT2, MLN_PLUGIN_BLOCK_MEMBER_FLOAT, MLN_PLUGIN_BLOCK_MEMBER_MAT4,
-    MLN_PLUGIN_BLOCK_MEMBER_VEC2, MLN_PLUGIN_BLOCK_MEMBER_VEC4, MLN_PLUGIN_BLOCK_MEMBER_VEC4_ARRAY,
-    MLN_PLUGIN_BUFFER_KIND_DRAW_UNIFORM, MLN_PLUGIN_BUFFER_KIND_STORAGE, MLN_PLUGIN_BUFFER_KIND_UNIFORM,
-    MLN_PLUGIN_BUFFER_KIND_VERTICES_FLOAT, MLN_PLUGIN_COLOR_MODE_UNBLENDED, MLN_PLUGIN_DEPTH_MODE_OFF,
-    MLN_PLUGIN_DRAW_MODE_TRIANGLES, MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER,
+    MLN_FRAME_DEMAND_FLAG_FORCE, MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE, MLN_PLUGIN_ATTRIBUTE_FLOAT2,
+    MLN_PLUGIN_ATTRIBUTE_FLOAT4, MLN_PLUGIN_ATTRIBUTE_SHORT2, MLN_PLUGIN_BLOCK_MEMBER_FLOAT,
+    MLN_PLUGIN_BLOCK_MEMBER_MAT4, MLN_PLUGIN_BLOCK_MEMBER_VEC2, MLN_PLUGIN_BLOCK_MEMBER_VEC4,
+    MLN_PLUGIN_BLOCK_MEMBER_VEC4_ARRAY, MLN_PLUGIN_BUFFER_KIND_DRAW_UNIFORM, MLN_PLUGIN_BUFFER_KIND_STORAGE,
+    MLN_PLUGIN_BUFFER_KIND_UNIFORM, MLN_PLUGIN_BUFFER_KIND_VERTICES_FLOAT, MLN_PLUGIN_COLOR_MODE_UNBLENDED,
+    MLN_PLUGIN_DEPTH_MODE_OFF, MLN_PLUGIN_DRAW_MODE_TRIANGLES, MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER,
     MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE, MLN_PLUGIN_GLSL_PRECISION_HIGH, MLN_PLUGIN_GPU_END_COMPLETED,
     MLN_PLUGIN_GPU_END_CONTEXT_LOST, MLN_PLUGIN_HIT_IN_PLACE, MLN_PLUGIN_LAYER_INPUT_FRAME,
     MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES, MLN_PLUGIN_LEND_AT_BEFORE_PASSES, MLN_PLUGIN_LEND_AT_PASS,
@@ -28,36 +41,35 @@ use crate::generated::types::{
     MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS, MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM,
     MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM, MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME,
     MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE, MLN_PLUGIN_TERRAIN_FLAT, MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE,
-    MLN_PLUGIN_TEXTURE_READ_FILTERED, MLN_PLUGIN_TILE_ORDER_BY_ID, MLN_PLUGIN_TILE_RESPONSE_EMPTY,
-    MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE, MLN_PLUGIN_TILE_RESPONSE_ERROR, MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
-    MLN_PLUGIN_TILE_RESPONSE_MISSING, MLN_PLUGIN_TILE_RESPONSE_MLT, MLN_PLUGIN_TILE_RESPONSE_MVT,
-    MLN_PLUGIN_TILE_TIMES_EXPIRES, MLN_PLUGIN_TILE_TIMES_MODIFIED, MLN_PLUGIN_VARIANTS_ALL, MLN_RENDER_RESULT_RENDERED,
-    MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT, MLN_STATUS_ALREADY_EXISTS, MLN_STATUS_INVALID_ARGUMENT,
-    MLN_STATUS_INVALID_STATE, MLN_STATUS_NOT_FOUND, MLN_STATUS_OK, mln_buffer_view, mln_canonical_tile_id,
-    mln_completion_result, mln_delivery_queue_options, mln_diagnostic, mln_lat_lng, mln_lat_lng_bounds, mln_map,
-    mln_plugin_after_gpu, mln_plugin_attribute_desc, mln_plugin_block_desc, mln_plugin_block_member,
-    mln_plugin_buffer_desc, mln_plugin_color, mln_plugin_color_mode, mln_plugin_cull_face_mode, mln_plugin_draw_group,
-    mln_plugin_draw_options, mln_plugin_draw_range, mln_plugin_draws, mln_plugin_enum_default, mln_plugin_evaluate_cx,
-    mln_plugin_evaluated_layer, mln_plugin_evaluation_result, mln_plugin_frame_query_cx,
-    mln_plugin_geometry_source_options, mln_plugin_glsl_es_attribute_precision, mln_plugin_glsl_es_member_precision,
-    mln_plugin_glsl_es_source, mln_plugin_glsl_source, mln_plugin_gpu_end, mln_plugin_gpu_end_handler, mln_plugin_hit,
-    mln_plugin_hit_cx, mln_plugin_hit_info, mln_plugin_index_buffer, mln_plugin_layer_type_desc,
-    mln_plugin_layer_vtable, mln_plugin_lend_parameters, mln_plugin_mesh, mln_plugin_mesh_desc, mln_plugin_msl_source,
-    mln_plugin_paint_attributes, mln_plugin_prepare_cx, mln_plugin_program, mln_plugin_program_desc,
-    mln_plugin_projection_ubo, mln_plugin_property_default, mln_plugin_property_desc, mln_plugin_resource_builder,
-    mln_plugin_resource_decode_cx, mln_plugin_resource_default, mln_plugin_source_handler,
-    mln_plugin_source_kind_options, mln_plugin_source_type_options, mln_plugin_target, mln_plugin_texture_desc,
-    mln_plugin_tile_build_cx, mln_plugin_tile_bytes, mln_plugin_tile_cancel_info, mln_plugin_tile_cx,
-    mln_plugin_tile_error, mln_plugin_tile_fetch_info, mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder,
-    mln_plugin_tile_json, mln_plugin_tile_response, mln_plugin_tile_response_data, mln_plugin_tile_times,
-    mln_plugin_vec2, mln_plugin_vertex_attribute, mln_plugin_vertex_binding, mln_plugin_vertex_buffer,
-    mln_plugin_wgsl_source, mln_registry, mln_registry_builder, mln_render_abandon_result, mln_render_session,
-    mln_rendered_feature, mln_rendered_feature_query_options, mln_rendered_query_geometry,
-    mln_rendered_query_geometry_data, mln_runtime, mln_runtime_options, mln_screen_point, mln_status, mln_tile_id,
-    mln_tile_request,
+    MLN_PLUGIN_TEXTURE_READ_FILTERED, MLN_PLUGIN_TILE_ORDER_BY_ID, MLN_PLUGIN_TILE_RESPONSE_KIND_EMPTY,
+    MLN_PLUGIN_TILE_RESPONSE_KIND_ENCODED_IMAGE, MLN_PLUGIN_TILE_RESPONSE_KIND_ERROR,
+    MLN_PLUGIN_TILE_RESPONSE_KIND_GEO_JSON, MLN_PLUGIN_TILE_RESPONSE_KIND_MISSING, MLN_PLUGIN_TILE_RESPONSE_KIND_MLT,
+    MLN_PLUGIN_TILE_RESPONSE_KIND_MVT, MLN_PLUGIN_TILE_TIMES_EXPIRES_UNIX_MS, MLN_PLUGIN_TILE_TIMES_MODIFIED_UNIX_MS,
+    MLN_PLUGIN_VARIANTS_ALL, MLN_RENDER_RESULT_RENDERED, MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
+    MLN_STATUS_ALREADY_EXISTS, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_NOT_FOUND,
+    MLN_STATUS_OK, mln_buffer_view, mln_canonical_tile_id, mln_completion_result, mln_delivery_queue_options,
+    mln_diagnostic, mln_lat_lng, mln_lat_lng_bounds, mln_map, mln_plugin_after_gpu, mln_plugin_attribute_desc,
+    mln_plugin_block_desc, mln_plugin_block_member, mln_plugin_buffer_desc, mln_plugin_color, mln_plugin_color_mode,
+    mln_plugin_cull_face_mode, mln_plugin_draw_group, mln_plugin_draw_options, mln_plugin_draw_range, mln_plugin_draws,
+    mln_plugin_enum_default, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer, mln_plugin_evaluation_result,
+    mln_plugin_frame_query_cx, mln_plugin_geometry_source_options, mln_plugin_glsl_es_attribute_precision,
+    mln_plugin_glsl_es_member_precision, mln_plugin_glsl_es_source, mln_plugin_glsl_source, mln_plugin_gpu_end,
+    mln_plugin_gpu_end_handler, mln_plugin_hit, mln_plugin_hit_cx, mln_plugin_hit_info, mln_plugin_index_buffer,
+    mln_plugin_layer_type_desc, mln_plugin_layer_vtable, mln_plugin_lend_parameters, mln_plugin_mesh,
+    mln_plugin_mesh_desc, mln_plugin_msl_source, mln_plugin_paint_attributes, mln_plugin_prepare_cx,
+    mln_plugin_program, mln_plugin_program_desc, mln_plugin_projection_ubo, mln_plugin_property_default,
+    mln_plugin_property_desc, mln_plugin_resource_builder, mln_plugin_resource_decode_cx, mln_plugin_resource_default,
+    mln_plugin_source_handler, mln_plugin_source_kind, mln_plugin_source_kind_options,
+    mln_plugin_source_kind_options_data, mln_plugin_source_type_options, mln_plugin_target, mln_plugin_texture_desc,
+    mln_plugin_tile_build_cx, mln_plugin_tile_bytes, mln_plugin_tile_cx, mln_plugin_tile_error,
+    mln_plugin_tile_fetch_info, mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder, mln_plugin_tile_json,
+    mln_plugin_tile_response, mln_plugin_tile_response_data, mln_plugin_tile_times, mln_plugin_vec2,
+    mln_plugin_vertex_attribute, mln_plugin_vertex_binding, mln_plugin_vertex_buffer, mln_plugin_wgsl_source,
+    mln_registry, mln_registry_builder, mln_render_abandon_result, mln_render_session, mln_rendered_feature,
+    mln_rendered_feature_query_options, mln_rendered_query_geometry, mln_rendered_query_geometry_data, mln_runtime,
+    mln_runtime_options, mln_screen_point, mln_status, mln_tile_id, mln_tile_request,
 };
 use crate::handles;
-use crate::map::mln_map_set_style_json;
 use crate::map::tests::{create_map, options as map_options, release_map};
 use crate::plugin_layer::context::{
     mln_plugin_evaluate_cx_evaluated, mln_plugin_evaluate_cx_time_point_ns, mln_plugin_evaluated_layer_paint_bool,
@@ -95,23 +107,10 @@ use crate::plugin_layer::resources::{
     mln_plugin_resources_create_target, mln_plugin_resources_create_vertices, mln_plugin_target_release,
     mln_plugin_vertex_buffer_release,
 };
-use crate::plugin_source::{
-    mln_map_clear_source_tiles, mln_map_invalidate_source_region, mln_map_invalidate_source_tile,
-    mln_registry_builder_register_source_type, mln_tile_request_deliver, mln_tile_request_release,
-};
-use crate::query::mln_render_session_query_rendered_features;
-use crate::registry::{
-    mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
-    mln_registry_builder_release, mln_registry_release,
-};
-use crate::render_session::mln_render_session_abandon;
 use crate::render_session::tests::{
     attach_options, demand, offscreen_target, read_pixel, release_session, wait_for_result,
 };
-use crate::render_target::mln_map_attach;
-use crate::runtime::mln_runtime_create;
 use crate::runtime::tests::{Waiter, channel_completion, release as release_runtime};
-use crate::style::mln_map_remove_style_layer;
 
 const NO_DIAG: *mut mln_diagnostic = core::ptr::null_mut();
 
@@ -132,6 +131,19 @@ fn zeroed<T>() -> T {
     unsafe { core::mem::zeroed() }
 }
 
+/// A source kind without kind-specific defaults.
+fn source_kind(kind: mln_plugin_source_kind) -> mln_plugin_source_kind_options {
+    mln_plugin_source_kind_options { kind, data: zeroed() }
+}
+
+/// The geometry source kind with `options`.
+fn geometry_kind(options: mln_plugin_geometry_source_options) -> mln_plugin_source_kind_options {
+    mln_plugin_source_kind_options {
+        kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+        data: mln_plugin_source_kind_options_data { geometry: options },
+    }
+}
+
 unsafe fn deliver_response(request: mln_tile_request, response: mln_plugin_tile_response) -> mln_status {
     // SAFETY: caller upholds handle validity.
     unsafe { mln_tile_request_deliver(request, &raw const response, NO_DIAG) }
@@ -140,33 +152,37 @@ unsafe fn deliver_response(request: mln_tile_request, response: mln_plugin_tile_
 fn tile_response_geojson(json: &str, times: mln_plugin_tile_times) -> mln_plugin_tile_response {
     mln_plugin_tile_response {
         size: size_of::<mln_plugin_tile_response>() as u32,
-        kind: MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
-        data: mln_plugin_tile_response_data { geojson: mln_plugin_tile_json { json: bv(json), times } },
+        kind: MLN_PLUGIN_TILE_RESPONSE_KIND_GEO_JSON,
+        data: mln_plugin_tile_response_data { geo_json: mln_plugin_tile_json { json: bv(json), times } },
     }
 }
 
 fn tile_response_mvt(bytes: &[u8], times: mln_plugin_tile_times) -> mln_plugin_tile_response {
     mln_plugin_tile_response {
         size: size_of::<mln_plugin_tile_response>() as u32,
-        kind: MLN_PLUGIN_TILE_RESPONSE_MVT,
-        data: mln_plugin_tile_response_data { mvt: mln_plugin_tile_bytes { bytes: bytes_view(bytes), times } },
+        kind: MLN_PLUGIN_TILE_RESPONSE_KIND_MVT,
+        data: mln_plugin_tile_response_data {
+            mvt: mln_plugin_tile_bytes { bytes: bytes.as_ptr(), bytes_size: bytes.len(), times },
+        },
     }
 }
 
 fn tile_response_mlt(bytes: &[u8], times: mln_plugin_tile_times) -> mln_plugin_tile_response {
     mln_plugin_tile_response {
         size: size_of::<mln_plugin_tile_response>() as u32,
-        kind: MLN_PLUGIN_TILE_RESPONSE_MLT,
-        data: mln_plugin_tile_response_data { mlt: mln_plugin_tile_bytes { bytes: bytes_view(bytes), times } },
+        kind: MLN_PLUGIN_TILE_RESPONSE_KIND_MLT,
+        data: mln_plugin_tile_response_data {
+            mlt: mln_plugin_tile_bytes { bytes: bytes.as_ptr(), bytes_size: bytes.len(), times },
+        },
     }
 }
 
 fn tile_response_encoded_image(bytes: &[u8], times: mln_plugin_tile_times) -> mln_plugin_tile_response {
     mln_plugin_tile_response {
         size: size_of::<mln_plugin_tile_response>() as u32,
-        kind: MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE,
+        kind: MLN_PLUGIN_TILE_RESPONSE_KIND_ENCODED_IMAGE,
         data: mln_plugin_tile_response_data {
-            encoded_image: mln_plugin_tile_bytes { bytes: bytes_view(bytes), times },
+            encoded_image: mln_plugin_tile_bytes { bytes: bytes.as_ptr(), bytes_size: bytes.len(), times },
         },
     }
 }
@@ -174,7 +190,7 @@ fn tile_response_encoded_image(bytes: &[u8], times: mln_plugin_tile_times) -> ml
 fn tile_response_empty(times: mln_plugin_tile_times) -> mln_plugin_tile_response {
     mln_plugin_tile_response {
         size: size_of::<mln_plugin_tile_response>() as u32,
-        kind: MLN_PLUGIN_TILE_RESPONSE_EMPTY,
+        kind: MLN_PLUGIN_TILE_RESPONSE_KIND_EMPTY,
         data: mln_plugin_tile_response_data { empty: times },
     }
 }
@@ -182,7 +198,7 @@ fn tile_response_empty(times: mln_plugin_tile_times) -> mln_plugin_tile_response
 fn tile_response_missing() -> mln_plugin_tile_response {
     mln_plugin_tile_response {
         size: size_of::<mln_plugin_tile_response>() as u32,
-        kind: MLN_PLUGIN_TILE_RESPONSE_MISSING,
+        kind: MLN_PLUGIN_TILE_RESPONSE_KIND_MISSING,
         data: zeroed(),
     }
 }
@@ -190,7 +206,7 @@ fn tile_response_missing() -> mln_plugin_tile_response {
 fn tile_response_error(message: &str, retrying: bool) -> mln_plugin_tile_response {
     mln_plugin_tile_response {
         size: size_of::<mln_plugin_tile_response>() as u32,
-        kind: MLN_PLUGIN_TILE_RESPONSE_ERROR,
+        kind: MLN_PLUGIN_TILE_RESPONSE_KIND_ERROR,
         data: mln_plugin_tile_response_data { error: mln_plugin_tile_error { message: bv(message), retrying } },
     }
 }
@@ -202,7 +218,7 @@ fn tile_response_error(message: &str, retrying: bool) -> mln_plugin_tile_respons
 fn render_until_pixel(session: mln_render_session, token: &mut u64, size: u32, color: [u8; 4]) {
     while read_pixel(session) != (MLN_STATUS_OK, Some((size, size, color))) {
         *token += 1;
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, *token), MLN_STATUS_OK);
+        assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE, *token), MLN_STATUS_OK);
         let _ = wait_for_result(session);
     }
 }
@@ -293,7 +309,7 @@ unsafe extern "C" fn collect_queried_features(user_data: *mut c_void, result: *c
 fn query_point(session: mln_render_session, x: f64, y: f64) -> Vec<String> {
     let geom = mln_rendered_query_geometry {
         size: size_of::<mln_rendered_query_geometry>() as u32,
-        type_: MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
+        kind: MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
         data: mln_rendered_query_geometry_data { point: mln_screen_point { x, y } },
     };
     let opts =
@@ -859,8 +875,7 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
         // Source validation: rejected calls must not invoke `release_user_data`.
         let valid_handler = mln_plugin_source_handler {
             size: size_of::<mln_plugin_source_handler>() as u32,
-            fetch_tile: Some(dummy_source_fetch),
-            cancel_tile: None,
+            callback: Some(dummy_source_fetch),
             user_data: (&raw const source_releases).cast_mut().cast(),
             release_user_data: Some(count_release_user_data),
             queue: handles::NULL,
@@ -868,7 +883,7 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
         let valid_src = mln_plugin_source_type_options {
             size: size_of::<mln_plugin_source_type_options>() as u32,
             name: bv("test.valid-source"),
-            kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+            kind: source_kind(MLN_PLUGIN_SOURCE_KIND_GEOMETRY),
             ..zeroed()
         };
 
@@ -880,12 +895,12 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
             mln_registry_builder_register_source_type(builder, &raw const valid_src, core::ptr::null(), NO_DIAG),
             MLN_STATUS_INVALID_ARGUMENT
         );
-        let no_fetch = mln_plugin_source_handler { fetch_tile: None, ..valid_handler };
+        let no_fetch = mln_plugin_source_handler { callback: None, ..valid_handler };
         assert_eq!(
             mln_registry_builder_register_source_type(builder, &raw const valid_src, &raw const no_fetch, NO_DIAG),
             MLN_STATUS_INVALID_ARGUMENT
         );
-        let bad_kind = mln_plugin_source_type_options { kind: 0, ..valid_src };
+        let bad_kind = mln_plugin_source_type_options { kind: source_kind(0), ..valid_src };
         assert_eq!(
             mln_registry_builder_register_source_type(builder, &raw const bad_kind, &raw const valid_handler, NO_DIAG),
             MLN_STATUS_INVALID_ARGUMENT
@@ -962,13 +977,11 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
             MLN_STATUS_INVALID_ARGUMENT
         );
         let bad_buffer = mln_plugin_source_type_options {
-            kind_options: mln_plugin_source_kind_options {
-                geometry: mln_plugin_geometry_source_options {
-                    fields: MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER,
-                    buffer: 10000,
-                    ..zeroed()
-                },
-            },
+            kind: geometry_kind(mln_plugin_geometry_source_options {
+                fields: MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER,
+                buffer: 10000,
+                ..zeroed()
+            }),
             ..valid_src
         };
         assert_eq!(
@@ -981,13 +994,11 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
             MLN_STATUS_INVALID_ARGUMENT
         );
         let bad_tolerance = mln_plugin_source_type_options {
-            kind_options: mln_plugin_source_kind_options {
-                geometry: mln_plugin_geometry_source_options {
-                    fields: MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE,
-                    tolerance: -1.0,
-                    ..zeroed()
-                },
-            },
+            kind: geometry_kind(mln_plugin_geometry_source_options {
+                fields: MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE,
+                tolerance: -1.0,
+                ..zeroed()
+            }),
             ..valid_src
         };
         assert_eq!(
@@ -1525,7 +1536,7 @@ fn no_source_plugin_layer_renders_evaluates_properties_and_handles_frame_query()
     assert_eq!((status, styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
     let session = attach_offscreen(map, 16, 16);
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
 
     assert!(type_state.evaluated_ok.load(Ordering::SeqCst), "all 8 property getters should match style JSON");
@@ -2036,7 +2047,6 @@ unsafe extern "C" fn geom_hit(
 
 struct TestSourceState {
     fetches: AtomicUsize,
-    cancels: AtomicUsize,
     releases: Releases,
     saw_color_tag: AtomicBool,
 }
@@ -2068,13 +2078,6 @@ unsafe extern "C" fn test_source_fetch(
     }
 }
 
-unsafe extern "C" fn test_source_cancel(ud: *mut c_void, _info: *const mln_plugin_tile_cancel_info) {
-    // SAFETY: `ud` is `&TestSourceState`.
-    unsafe {
-        (*ud.cast::<TestSourceState>()).cancels.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
 unsafe extern "C" fn test_source_release(ud: *mut c_void) {
     // SAFETY: `ud` is `&TestSourceState`.
     unsafe {
@@ -2096,7 +2099,6 @@ fn geometry_plugin_layer_and_plugin_source_render_and_query_end_to_end() {
     }));
     let source_state: &'static TestSourceState = Box::leak(Box::new(TestSourceState {
         fetches: AtomicUsize::new(0),
-        cancels: AtomicUsize::new(0),
         releases: Releases::default(),
         saw_color_tag: AtomicBool::new(false),
     }));
@@ -2180,15 +2182,14 @@ fn geometry_plugin_layer_and_plugin_source_render_and_query_end_to_end() {
         size: size_of::<mln_plugin_source_type_options>() as u32,
         fields: MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM | MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE,
         name: bv("test.plugin-source"),
-        kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+        kind: source_kind(MLN_PLUGIN_SOURCE_KIND_GEOMETRY),
         max_zoom: 4.0,
         tile_size: 512,
         ..zeroed()
     };
     let source_handler = mln_plugin_source_handler {
         size: size_of::<mln_plugin_source_handler>() as u32,
-        fetch_tile: Some(test_source_fetch),
-        cancel_tile: Some(test_source_cancel),
+        callback: Some(test_source_fetch),
         user_data: core::ptr::from_ref(source_state).cast_mut().cast(),
         release_user_data: Some(test_source_release),
         queue: handles::NULL,
@@ -2229,7 +2230,7 @@ fn geometry_plugin_layer_and_plugin_source_render_and_query_end_to_end() {
     let status = unsafe { mln_map_set_style_json(map, bv(bad_style), &raw const bad_styled.descriptor, NO_DIAG) };
     assert_eq!((status, bad_styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
     let session = attach_offscreen(map, 16, 16);
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
     assert_eq!(source_state.fetches.load(Ordering::SeqCst), 0, "rejected source must not fetch tiles");
 
@@ -2267,7 +2268,7 @@ fn geometry_plugin_layer_and_plugin_source_render_and_query_end_to_end() {
     assert_eq!((status, styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
     let mut token = 2u64;
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
 
     render_until_pixel(session, &mut token, 16, [0, 0, 255, 255]);
@@ -2362,12 +2363,12 @@ fn failed_create_instance_falls_back_without_panicking() {
     let source_options = mln_plugin_source_type_options {
         size: size_of::<mln_plugin_source_type_options>() as u32,
         name: bv("test.noop-source"),
-        kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+        kind: source_kind(MLN_PLUGIN_SOURCE_KIND_GEOMETRY),
         ..zeroed()
     };
     let source_handler = mln_plugin_source_handler {
         size: size_of::<mln_plugin_source_handler>() as u32,
-        fetch_tile: Some(dummy_source_fetch),
+        callback: Some(dummy_source_fetch),
         ..zeroed()
     };
 
@@ -2407,7 +2408,7 @@ fn failed_create_instance_falls_back_without_panicking() {
     assert_eq!((status, styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
     let session = attach_offscreen(map, 16, 16);
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
     assert_eq!(read_pixel(session), (MLN_STATUS_OK, Some((16, 16, [255, 0, 0, 255]))));
 
@@ -2415,7 +2416,7 @@ fn failed_create_instance_falls_back_without_panicking() {
     release_map(map);
     release_runtime(runtime);
     // SAFETY: live handle.
-    unsafe { mln_registry_release(reg) };
+    mln_registry_release(reg);
 }
 
 // ---------------------------------------------------------------------------
@@ -2624,7 +2625,7 @@ fn plugin_layer_lend_and_after_gpu_lifecycle() {
 
     // Session 1: render, remove layer -> COMPLETED fires on next frame.
     let session1 = attach_offscreen(map, 32, 32);
-    assert_eq!(demand(session1, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(demand(session1, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session1).disposition, MLN_RENDER_RESULT_RENDERED);
     assert!(state.frame_ok.load(Ordering::SeqCst));
     #[cfg(backend_metal)]
@@ -2634,7 +2635,7 @@ fn plugin_layer_lend_and_after_gpu_lifecycle() {
     // SAFETY: local arguments.
     let status = unsafe { mln_map_remove_style_layer(map, bv("lender"), &raw const removed.descriptor, NO_DIAG) };
     assert_eq!((status, removed.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
-    assert_eq!(demand(session1, MLN_FRAME_DEMAND_FORCE, 2), MLN_STATUS_OK);
+    assert_eq!(demand(session1, MLN_FRAME_DEMAND_FLAG_FORCE, 2), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session1).disposition, MLN_RENDER_RESULT_RENDERED);
     release_session(session1);
 
@@ -2652,7 +2653,7 @@ fn plugin_layer_lend_and_after_gpu_lifecycle() {
     let status = unsafe { mln_map_set_style_json(map, bv(style), &raw const restyled.descriptor, NO_DIAG) };
     assert_eq!((status, restyled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
     let session2 = attach_offscreen(map, 32, 32);
-    assert_eq!(demand(session2, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(demand(session2, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session2).disposition, MLN_RENDER_RESULT_RENDERED);
     let mut abandoned = mln_render_abandon_result { size: size_of::<mln_render_abandon_result>() as u32, ..zeroed() };
     // SAFETY: live session and local output struct.
@@ -2666,7 +2667,7 @@ fn plugin_layer_lend_and_after_gpu_lifecycle() {
     release_map(map);
     release_runtime(runtime);
     // SAFETY: live handle.
-    unsafe { mln_registry_release(reg) };
+    mln_registry_release(reg);
 }
 
 // ---------------------------------------------------------------------------
@@ -2681,7 +2682,6 @@ const MVT_POINT_TILE: &[u8] = &[
 
 struct QueuedSourceState {
     pending: Mutex<Vec<(mln_canonical_tile_id, mln_tile_request)>>,
-    cancels: AtomicUsize,
     releases: AtomicUsize,
 }
 
@@ -2690,13 +2690,6 @@ unsafe extern "C" fn queued_fetch(ud: *mut c_void, info: *const mln_plugin_tile_
     unsafe {
         let state = &*ud.cast::<QueuedSourceState>();
         state.pending.lock().push(((*info).tile_id, request));
-    }
-}
-
-unsafe extern "C" fn queued_cancel(ud: *mut c_void, _info: *const mln_plugin_tile_cancel_info) {
-    // SAFETY: `ud` is `&QueuedSourceState`.
-    unsafe {
-        (*ud.cast::<QueuedSourceState>()).cancels.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -2709,11 +2702,8 @@ unsafe extern "C" fn queued_release(ud: *mut c_void) {
 
 #[test]
 fn plugin_source_delivery_queue_formats_and_invalidation() {
-    let state: &'static QueuedSourceState = Box::leak(Box::new(QueuedSourceState {
-        pending: Mutex::new(Vec::new()),
-        cancels: AtomicUsize::new(0),
-        releases: AtomicUsize::new(0),
-    }));
+    let state: &'static QueuedSourceState =
+        Box::leak(Box::new(QueuedSourceState { pending: Mutex::new(Vec::new()), releases: AtomicUsize::new(0) }));
 
     let mut queue = handles::NULL;
     let queue_opts = mln_delivery_queue_options { size: size_of::<mln_delivery_queue_options>() as u32, ..zeroed() };
@@ -2726,13 +2716,12 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
         let opts = mln_plugin_source_type_options {
             size: size_of::<mln_plugin_source_type_options>() as u32,
             name: bv("test.queued-source"),
-            kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+            kind: source_kind(MLN_PLUGIN_SOURCE_KIND_GEOMETRY),
             ..zeroed()
         };
         let handler = mln_plugin_source_handler {
             size: size_of::<mln_plugin_source_handler>() as u32,
-            fetch_tile: Some(queued_fetch),
-            cancel_tile: Some(queued_cancel),
+            callback: Some(queued_fetch),
             user_data: core::ptr::from_ref(state).cast_mut().cast(),
             release_user_data: Some(queued_release),
             queue,
@@ -2762,7 +2751,7 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
 
     let session = attach_offscreen(map, 32, 32);
     let mut token = 1u64;
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
 
     // Fetch callback must NOT have run before dispatching the delivery queue!
@@ -2790,7 +2779,7 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
 
     // Pump frame & dispatch until refetch arrives.
     token += 1;
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     let _ = wait_for_result(session);
     while state.pending.lock().is_empty() {
         // SAFETY: live queue handle.
@@ -2816,7 +2805,7 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
     assert_eq!((status, inv_region.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
     token += 1;
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     let _ = wait_for_result(session);
     while state.pending.lock().is_empty() {
         // SAFETY: live queue handle.
@@ -2829,7 +2818,7 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
     // 3. Answer with MVT point tile + tile times; verify circle renders green.
     let (_, req3) = state.pending.lock().remove(0);
     let times = mln_plugin_tile_times {
-        fields: MLN_PLUGIN_TILE_TIMES_MODIFIED | MLN_PLUGIN_TILE_TIMES_EXPIRES,
+        fields: MLN_PLUGIN_TILE_TIMES_MODIFIED_UNIX_MS | MLN_PLUGIN_TILE_TIMES_EXPIRES_UNIX_MS,
         modified_unix_ms: 1_700_000_000_000,
         expires_unix_ms: 1_800_000_000_000,
     };
@@ -2845,7 +2834,7 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
     assert_eq!((status, cleared.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
     token += 1;
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     let _ = wait_for_result(session);
     while state.pending.lock().is_empty() {
         // SAFETY: live queue handle.
@@ -2866,8 +2855,8 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
     release_map(map);
     release_runtime(runtime);
     // SAFETY: live handle.
-    unsafe { mln_registry_release(reg) };
-    // Drain any queued cancels + release_user_data.
+    mln_registry_release(reg);
+    // Drain the queued release_user_data.
     while state.releases.load(Ordering::SeqCst) == 0 {
         // SAFETY: live queue handle.
         assert_eq!(unsafe { mln_delivery_queue_dispatch(queue, NO_DIAG) }, MLN_STATUS_OK);
@@ -2876,7 +2865,6 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
         }
     }
     assert_eq!(state.releases.load(Ordering::SeqCst), 1, "release_user_data must run once on the delivery queue");
-    assert!(state.cancels.load(Ordering::SeqCst) >= 1, "cancel_tile should have fired on invalidation/clear");
     mln_delivery_queue_release(queue);
 }
 
@@ -2929,14 +2917,13 @@ fn plugin_source_raster_delivers_encoded_image() {
             size: size_of::<mln_plugin_source_type_options>() as u32,
             fields: MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE,
             name: bv("test.raster-plugin"),
-            kind: MLN_PLUGIN_SOURCE_KIND_RASTER,
+            kind: source_kind(MLN_PLUGIN_SOURCE_KIND_RASTER),
             tile_size: 256,
             ..zeroed()
         };
         let handler = mln_plugin_source_handler {
             size: size_of::<mln_plugin_source_handler>() as u32,
-            fetch_tile: Some(raster_source_fetch),
-            cancel_tile: None,
+            callback: Some(raster_source_fetch),
             user_data: core::ptr::from_ref(state).cast_mut().cast(),
             release_user_data: Some(raster_source_release),
             queue: handles::NULL,
@@ -2966,7 +2953,7 @@ fn plugin_source_raster_delivers_encoded_image() {
 
     let session = attach_offscreen(map, 16, 16);
     let mut token = 1u64;
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
 
     render_until_pixel(session, &mut token, 16, [0, 255, 0, 255]);
@@ -2976,7 +2963,7 @@ fn plugin_source_raster_delivers_encoded_image() {
     release_map(map);
     release_runtime(runtime);
     // SAFETY: live handle.
-    unsafe { mln_registry_release(reg) };
+    mln_registry_release(reg);
     assert_eq!(state.releases.wait(), 1);
 }
 
@@ -3019,12 +3006,12 @@ fn plugin_source_restyle_with_changed_custom_json_clears_tiles_and_updates_optio
         let opts = mln_plugin_source_type_options {
             size: size_of::<mln_plugin_source_type_options>() as u32,
             name: bv("test.custom-json-source"),
-            kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+            kind: source_kind(MLN_PLUGIN_SOURCE_KIND_GEOMETRY),
             ..zeroed()
         };
         let handler = mln_plugin_source_handler {
             size: size_of::<mln_plugin_source_handler>() as u32,
-            fetch_tile: Some(custom_json_fetch),
+            callback: Some(custom_json_fetch),
             ..zeroed()
         };
         assert_eq!(
@@ -3066,7 +3053,7 @@ fn plugin_source_restyle_with_changed_custom_json_clears_tiles_and_updates_optio
 
     let session = attach_offscreen(map, 16, 16);
     let mut token = 1u64;
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
     render_until_pixel(session, &mut token, 16, [0, 0, 255, 255]);
 
@@ -3079,7 +3066,7 @@ fn plugin_source_restyle_with_changed_custom_json_clears_tiles_and_updates_optio
     assert_eq!((status, styled2.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
     token += 1;
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     let _ = wait_for_result(session);
     render_until_pixel(session, &mut token, 16, [0, 255, 0, 255]);
 
@@ -3087,7 +3074,7 @@ fn plugin_source_restyle_with_changed_custom_json_clears_tiles_and_updates_optio
     release_map(map);
     release_runtime(runtime);
     // SAFETY: live handle.
-    unsafe { mln_registry_release(reg) };
+    mln_registry_release(reg);
 }
 
 #[test]
@@ -3100,13 +3087,12 @@ fn extract_registry_retains_source_callbacks_after_handle_release() {
         let opts = mln_plugin_source_type_options {
             size: size_of::<mln_plugin_source_type_options>() as u32,
             name: bv("test.extracted-source"),
-            kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+            kind: source_kind(MLN_PLUGIN_SOURCE_KIND_GEOMETRY),
             ..zeroed()
         };
         let handler = mln_plugin_source_handler {
             size: size_of::<mln_plugin_source_handler>() as u32,
-            fetch_tile: Some(dummy_source_fetch),
-            cancel_tile: None,
+            callback: Some(dummy_source_fetch),
             user_data: (&raw const releases).cast_mut().cast(),
             release_user_data: Some(count_release_user_data),
             queue: handles::NULL,
@@ -3121,7 +3107,7 @@ fn extract_registry_retains_source_callbacks_after_handle_release() {
 
     let extracted = crate::extract_registry(reg).expect("extract live registry");
     // SAFETY: live handle.
-    unsafe { mln_registry_release(reg) };
+    mln_registry_release(reg);
     assert_eq!(
         releases.load(Ordering::SeqCst),
         0,
@@ -3271,7 +3257,7 @@ fn offscreen_draw_group_pointers_stay_stable_when_adding_more_targets() {
     let status = unsafe { mln_map_set_style_json(map, bv(style), &raw const styled.descriptor, NO_DIAG) };
     assert_eq!((status, styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
     assert!(state.verified.load(Ordering::SeqCst), "prepare callback did not run");
 

@@ -211,9 +211,9 @@ void mln_test_backend_destroy(void* opaque_state) {
 
 uint32_t mln_test_backend_driver(void) {
 #if defined(HOST_OPENGL)
-  return MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD;
+  return MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD;
 #else
-  return MLN_RENDER_DRIVER_CORE_WORKER;
+  return MLN_RENDER_DRIVER_KIND_CORE_WORKER;
 #endif
 }
 
@@ -260,31 +260,32 @@ static mln_gpu_device host_device(
   (void)state;
   mln_buffer_view extensions[8];
   const size_t extension_count = vulkan_extension_views(context, extensions);
-  mln_vulkan_device_descriptor descriptor = {
+  const mln_vulkan_device_descriptor descriptor = {
     .size = sizeof(mln_vulkan_device_descriptor),
-    .context =
-      {
-        .instance = context->vulkan_instance,
-        .physical_device = context->vulkan_physical_device,
-        .device = context->vulkan_device,
-        .graphics_queue = context->vulkan_queue,
-        .graphics_queue_family_index = context->vulkan_queue_family_index,
-        .get_instance_proc_addr = context->vulkan_get_instance_proc_addr,
-        .get_device_proc_addr =
-          wrap_device_proc_addr == NULL
-            ? context->vulkan_get_device_proc_addr
-            : wrap_device_proc_addr(context->vulkan_get_device_proc_addr),
-      },
+    .instance = context->vulkan_instance,
+    .physical_device = context->vulkan_physical_device,
+    .device = context->vulkan_device,
+    .graphics_queue = context->vulkan_queue,
+    .graphics_queue_family_index = context->vulkan_queue_family_index,
+    .get_instance_proc_addr = context->vulkan_get_instance_proc_addr,
+    .get_device_proc_addr =
+      wrap_device_proc_addr == NULL
+        ? context->vulkan_get_device_proc_addr
+        : wrap_device_proc_addr(context->vulkan_get_device_proc_addr),
+  };
+  const mln_vulkan_device_options options = {
+    .size = sizeof(mln_vulkan_device_options),
     .enabled_extensions = extensions,
     .enabled_extension_count = extension_count,
+    .queue_lock = attach_queue_lock,
   };
-  if (attach_queue_lock != NULL) descriptor.queue_lock = *attach_queue_lock;
-  status =
-    mln_gpu_device_wrap_vulkan(&descriptor, &device, MLN_TEST_DIAGNOSTIC);
+  status = mln_gpu_device_wrap_vulkan(
+    &descriptor, &options, &device, MLN_TEST_DIAGNOSTIC
+  );
 #elif defined(MLN_FFI_TEST_OPENGL_WGL)
   (void)state;
   const mln_open_gl_context_descriptor descriptor = {
-    .platform = MLN_OPEN_GL_CONTEXT_PLATFORM_WGL,
+    .kind = MLN_OPEN_GL_CONTEXT_PLATFORM_WGL,
     .data = {
       .wgl = {
         .device_context = context->wgl_device_context,
@@ -298,7 +299,7 @@ static mln_gpu_device host_device(
 #else
   (void)state;
   const mln_open_gl_context_descriptor descriptor = {
-    .platform = MLN_OPEN_GL_CONTEXT_PLATFORM_EGL,
+    .kind = MLN_OPEN_GL_CONTEXT_PLATFORM_EGL,
     .data = {
       .egl = {
         .display = context->egl_display,
@@ -433,7 +434,7 @@ static bool describe_surface(
     return false;
   }
 #if defined(MLN_FFI_TEST_BACKEND_VULKAN) && defined(__APPLE__)
-  if (info.vulkan_surface != MLN_VULKAN_NON_DISPATCHABLE_HANDLE_NULL) {
+  if (info.vulkan_surface != 0) {
     out->kind = MLN_RENDER_TARGET_KIND_VULKAN_SURFACE;
     out->data.vulkan_surface = (mln_vulkan_surface_target){
       .logical_size = logical_size, .surface = info.vulkan_surface
@@ -525,9 +526,8 @@ mln_gpu_device mln_test_create_presenting_device(void) {
 #if defined(WAYLAND_SURFACES)
   static uint8_t uuid[VK_UUID_SIZE];
   if (find_cpu_device(uuid)) {
-    options.fields |= MLN_GPU_DEVICE_OPTION_ADAPTER_UUID;
-    options.adapter_uuid =
-      (mln_buffer_view){.data = uuid, .size = sizeof(uuid)};
+    options.adapter_uuid = uuid;
+    options.adapter_uuid_size = sizeof(uuid);
   }
 #endif
 #else
@@ -757,7 +757,7 @@ mln_status mln_test_render_fixture_start_surface_attach(
 ) {
   return mln_test_render_fixture_start_attach_with(
     map, options, completion, fixture, attach_surface,
-    MLN_RENDER_DRIVER_CORE_WORKER
+    MLN_RENDER_DRIVER_KIND_CORE_WORKER
   );
 }
 
@@ -765,7 +765,7 @@ bool mln_test_render_fixture_create_surface(
   mln_map map, mln_test_render_fixture* fixture
 ) {
   return mln_test_render_fixture_create_on(
-    map, fixture, attach_surface, MLN_RENDER_DRIVER_CORE_WORKER
+    map, fixture, attach_surface, MLN_RENDER_DRIVER_KIND_CORE_WORKER
   );
 }
 

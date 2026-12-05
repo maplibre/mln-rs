@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+#MISE description="Build the Swift binding against this checkout's C library, with `swift build`'s arguments, or `swift test`'s after `test`"
+#MISE tools={"core:zig"="0.17.1","github:rust-cross/cargo-zigbuild"="0.24.1"}
+#USAGE arg "[args]..." var=#true help="Arguments to `swift build`, or `test` and `swift test`'s arguments"
+# Packs the C library as `mise run package:native` does, but with Cargo's dev
+# profile, into <target>/swift-native, writes the binding's generated
+# sources and formats them with swift-format, and builds bindings/swift
+# against the extracted archive (bindings/swift/README.md).
+set -euo pipefail
+source tools/swift-env.sh
+eval "set -- ${usage_args:-}"
+target="${CARGO_TARGET_DIR:-target}"
+[[ $target == /* ]] || target="$PWD/$target"
+out="$target/swift-native"
+rustup component add llvm-tools
+archive="$(cargo run -q --locked -p mln-rs-package -- --profile dev --out "$out")"
+native="${archive%.tar.gz}"
+rm -rf "$native"
+tar -xzf "$archive" -C "$out"
+cargo run -q --locked -p mln-rs-binding-gen -- emit swift --out bindings/swift/Sources/MapLibreNative/Generated
+swift format format --in-place --recursive --configuration bindings/swift/.swift-format \
+  bindings/swift/Sources/MapLibreNative/Generated
+cd bindings/swift
+export PKG_CONFIG_PATH="$native/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+export MLN_NATIVE="$native"
+if [[ ${1:-} == test ]]; then
+  shift
+  swift test "$@"
+else
+  swift build "$@"
+fi

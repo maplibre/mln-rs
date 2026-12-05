@@ -1,0 +1,7 @@
+// The C library's headers, which pkg-config's `maplibre-native-c` puts on the
+// include path: the binding imports them as `CMapLibreNative`.
+module CMapLibreNative [system] {
+  header "shim.h"
+  link "maplibre_native_c"
+  export *
+}

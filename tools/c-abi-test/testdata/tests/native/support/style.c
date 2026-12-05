@@ -42,7 +42,7 @@ typedef struct frame_wait {
 
 static bool frame_arrived(void* context) {
   frame_wait* wait = context;
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   if (
     mln_test_drain_frame_results(wait->session, &batch, NULL) !=
       MLN_STATUS_OK ||
@@ -50,17 +50,17 @@ static bool frame_arrived(void* context) {
   ) {
     return wait->found;
   }
-  const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
-  for (size_t index = 0; index < view.result_count; index += 1) {
+  const mln_render_frame_result_list view = mln_test_render_batch_view(batch);
+  for (size_t index = 0; index < view.count; index += 1) {
     const mln_render_frame_result* result = MLN_STRIDED_AT(
-      mln_render_frame_result, view.results, view.result_size, index
+      mln_render_frame_result, view.items, view.item_size, index
     );
     if (result->token == wait->token) {
       wait->found = true;
       wait->disposition = result->disposition;
     }
   }
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   return wait->found;
 }
 
@@ -71,7 +71,7 @@ uint32_t mln_test_style_render_frame(const mln_test_render_fixture* fixture) {
     .token = atomic_fetch_add(&next_token, 1),
   };
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_FORCE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_FORCE;
   demand.token = wait.token;
   MLN_TEST_OK(mln_render_session_demand_frame(
     fixture->session, &demand, MLN_TEST_DIAGNOSTIC
@@ -216,7 +216,7 @@ mln_test_feature_list mln_test_style_query_rendered(
 ) {
   const mln_rendered_query_geometry geometry = {
     .size = sizeof(mln_rendered_query_geometry),
-    .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
+    .kind = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
     .data = {
       .box = (mln_screen_box){
         .min = {.x = -4096.0, .y = -4096.0},
@@ -254,7 +254,6 @@ mln_test_feature_list mln_test_style_query_source(
   mln_buffer_view layer = {0};
   if (source_layer != NULL) {
     layer = mln_buffer_view_from_cstr(source_layer);
-    options.fields = MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS;
     options.source_layer_ids = &layer;
     options.source_layer_id_count = 1;
   }
@@ -295,12 +294,12 @@ typedef struct served_routes {
 } served_routes;
 
 static void serve_route(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   const served_routes* served = user_data;
   mln_test_style_route* route =
-    find_route(served->routes, served->count, request->requested_url.data);
+    find_route(served->routes, served->count, info->requested_url.data);
   mln_resource_response response = {
     .size = sizeof(mln_resource_response),
     .status = MLN_RESOURCE_RESPONSE_STATUS_ERROR,
@@ -378,11 +377,11 @@ static void copy_list(void* user_data, const mln_completion_result* result) {
     const mln_style_layer_info* entry =
       MLN_STRIDED_AT(void, result->value, result->value_size, index);
     terminated &= mln_test_lent_text_is_terminated(entry->id) &&
-                  mln_test_lent_text_is_terminated(entry->type) &&
+                  mln_test_lent_text_is_terminated(entry->layer_type) &&
                   mln_test_lent_text_is_terminated(entry->source_id) &&
                   mln_test_lent_text_is_terminated(entry->source_layer);
     fits &= copy_text(entry->id, copy->id, sizeof(copy->id));
-    fits &= copy_text(entry->type, copy->type, sizeof(copy->type));
+    fits &= copy_text(entry->layer_type, copy->type, sizeof(copy->type));
     fits &=
       copy_text(entry->source_id, copy->source_id, sizeof(copy->source_id));
     fits &= copy_text(

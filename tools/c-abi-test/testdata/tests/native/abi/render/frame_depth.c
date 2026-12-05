@@ -26,7 +26,7 @@ static const mln_lat_lng dot = {.latitude = 10.0, .longitude = 20.0};
 // the top-left corner, measured at pixel centers.
 static mln_screen_point drawn_dot(const mln_test_render_fixture* fixture) {
   static uint8_t pixels[side * side * 4];
-  mln_texture_image_info info = {0};
+  mln_test_image_info info = {0};
   MLN_TEST_OK(
     mln_test_render_read_back(fixture, &info, pixels, sizeof(pixels))
   );
@@ -82,30 +82,28 @@ static void a_frame_projection_places_points_where_the_frame_drew_them(void) {
   ));
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM |
-                         MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_PITCH |
-                         MLN_CAMERA_OPTION_ROLL | MLN_CAMERA_OPTION_PADDING;
-  update.camera.center = (mln_lat_lng){
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM |
+                  MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_PITCH |
+                  MLN_CAMERA_OPTION_ROLL | MLN_CAMERA_OPTION_PADDING;
+  update.center = (mln_lat_lng){
     .latitude = dot.latitude + 0.01, .longitude = dot.longitude - 0.015
   };
-  update.camera.zoom = 9.0;
-  update.camera.bearing = 30.0;
-  update.camera.pitch = 40.0;
-  update.camera.roll = 12.0;
-  update.camera.padding = (mln_edge_insets){.top = 14.0, .left = 10.0};
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  update.zoom = 9.0;
+  update.bearing = 30.0;
+  update.pitch = 40.0;
+  update.roll = 12.0;
+  update.padding = (mln_edge_insets){.top = 14.0, .left = 10.0};
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
   mln_test_render_until_idle(runtime, map, &fixture);
 
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
+  mln_test_frame_batch batch = mln_test_render_wait_for_results(&fixture);
   const mln_render_frame_result frame = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, frame.disposition);
   const mln_frame_projection* projection = &frame.frame_projection;
   // A session without a device renders with the platform's own backend,
@@ -138,7 +136,7 @@ static void a_frame_projection_places_points_where_the_frame_drew_them(void) {
     );
     batch = mln_test_render_wait_for_results(&fixture);
     unchanged = mln_test_render_batch_result(batch, 0);
-    mln_render_frame_batch_release(batch);
+    mln_test_frame_batch_release(batch);
   } while (unchanged.disposition == MLN_RENDER_RESULT_RENDERED);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_NO_UPDATE, unchanged.disposition);
   TEST_ASSERT_EQUAL_UINT32(0, unchanged.frame_projection.clip_depth_range);
@@ -188,7 +186,7 @@ static void only_an_exported_ring_keeps_depth(void) {
   };
   mln_render_session_attach_options options = {
     .size = sizeof(mln_render_session_attach_options),
-    .driver = MLN_RENDER_DRIVER_CORE_WORKER,
+    .driver = MLN_RENDER_DRIVER_KIND_CORE_WORKER,
     .keep_depth = true,
   };
   const mln_completion discard = mln_test_discard_completion();

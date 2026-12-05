@@ -19,26 +19,26 @@ static mln_feature_state_selector selector_with_id(
 
 static mln_feature_id string_id(const char* text) {
   return (mln_feature_id){
-    .type = MLN_FEATURE_ID_TYPE_STRING,
-    .data.string_value = mln_buffer_view_from_cstr(text),
+    .kind = MLN_FEATURE_ID_TYPE_STRING,
+    .data.string = mln_buffer_view_from_cstr(text),
   };
 }
 
 static mln_feature_id uint_id(uint64_t value) {
   return (mln_feature_id){
-    .type = MLN_FEATURE_ID_TYPE_UINT, .data.uint_value = value
+    .kind = MLN_FEATURE_ID_TYPE_UNSIGNED_INTEGER, .data.unsigned_integer = value
   };
 }
 
 static mln_feature_id int_id(int64_t value) {
   return (mln_feature_id){
-    .type = MLN_FEATURE_ID_TYPE_INT, .data.int_value = value
+    .kind = MLN_FEATURE_ID_TYPE_SIGNED_INTEGER, .data.signed_integer = value
   };
 }
 
 static mln_feature_id double_id(double value) {
   return (mln_feature_id){
-    .type = MLN_FEATURE_ID_TYPE_DOUBLE, .data.double_value = value
+    .kind = MLN_FEATURE_ID_TYPE_NUMBER, .data.number = value
   };
 }
 
@@ -292,10 +292,10 @@ static void remove_everything_under_a_source(void* descriptor) {
   ((feature_state_call*)descriptor)->kind = FEATURE_STATE_REMOVE;
 }
 static void unset_feature_id_type(void* descriptor) {
-  ((feature_state_call*)descriptor)->selector.feature_id.type = 0;
+  ((feature_state_call*)descriptor)->selector.feature_id.kind = 0;
 }
 static void unknown_feature_id_type(void* descriptor) {
-  ((feature_state_call*)descriptor)->selector.feature_id.type = 99;
+  ((feature_state_call*)descriptor)->selector.feature_id.kind = 99;
 }
 static void remove_with_unknown_feature_id_type(void* descriptor) {
   unknown_feature_id_type(descriptor);
@@ -306,7 +306,7 @@ static void get_with_unknown_feature_id_type(void* descriptor) {
   ((feature_state_call*)descriptor)->kind = FEATURE_STATE_GET;
 }
 static void null_feature_id_bytes(void* descriptor) {
-  ((feature_state_call*)descriptor)->selector.feature_id.data.string_value =
+  ((feature_state_call*)descriptor)->selector.feature_id.data.string =
     (mln_buffer_view){.data = NULL, .size = 4};
 }
 static void nan_feature_id(void* descriptor) {
@@ -341,9 +341,9 @@ static void malformed_selectors_are_rejected_at_submission(void) {
     {"undersized selector", undersized_selector, MLN_STATUS_INVALID_ARGUMENT,
      "size is too small"},
     {"unknown selector field", unknown_selector_field,
-     MLN_STATUS_INVALID_ARGUMENT, "unknown fields"},
+     MLN_STATUS_INVALID_ARGUMENT, "unknown bits"},
     {"empty source_id", empty_source_id, MLN_STATUS_INVALID_ARGUMENT,
-     "source_id must not be empty"},
+     "source ID must not be empty"},
     {"null source_id bytes", null_source_id_bytes, MLN_STATUS_INVALID_ARGUMENT,
      NULL},
     {"set without feature_id", no_feature_id, MLN_STATUS_INVALID_ARGUMENT,
@@ -353,21 +353,21 @@ static void malformed_selectors_are_rejected_at_submission(void) {
     {"remove empty state_key without feature_id",
      remove_empty_key_without_feature_id, MLN_STATUS_OK, NULL},
     {"null source_layer_id bytes", null_source_layer_id_bytes,
-     MLN_STATUS_INVALID_ARGUMENT, "must not be null"},
+     MLN_STATUS_INVALID_ARGUMENT, "null with a nonzero size"},
     {"null state_key bytes", null_state_key_bytes, MLN_STATUS_INVALID_ARGUMENT,
-     "must not be null"},
+     "null with a nonzero size"},
     {"unset feature_id type", unset_feature_id_type,
-     MLN_STATUS_INVALID_ARGUMENT, "unknown type"},
+     MLN_STATUS_INVALID_ARGUMENT, "kind is invalid"},
     {"unknown feature_id type", unknown_feature_id_type,
-     MLN_STATUS_INVALID_ARGUMENT, "unknown type"},
+     MLN_STATUS_INVALID_ARGUMENT, "kind is invalid"},
     {"get with unknown feature_id type", get_with_unknown_feature_id_type,
-     MLN_STATUS_INVALID_ARGUMENT, "unknown type"},
+     MLN_STATUS_INVALID_ARGUMENT, "kind is invalid"},
     {"remove with unknown feature_id type", remove_with_unknown_feature_id_type,
-     MLN_STATUS_INVALID_ARGUMENT, "unknown type"},
+     MLN_STATUS_INVALID_ARGUMENT, "kind is invalid"},
     {"unknown feature_id type without its field",
      unknown_feature_id_type_without_its_field, MLN_STATUS_OK, NULL},
     {"null feature_id bytes", null_feature_id_bytes,
-     MLN_STATUS_INVALID_ARGUMENT, "must not be null"},
+     MLN_STATUS_INVALID_ARGUMENT, "null with a nonzero size"},
     {"NaN feature_id", nan_feature_id, MLN_STATUS_INVALID_ARGUMENT,
      "must be finite"},
     {"infinite feature_id", infinite_feature_id, MLN_STATUS_INVALID_ARGUMENT,

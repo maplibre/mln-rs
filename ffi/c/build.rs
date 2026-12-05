@@ -1,7 +1,7 @@
 //! Links the browser build's module with a stack the size of the threads'
 //! that other builds parse on (`mln_engine::exec::thread::STACK_SIZE`): JSON and the
 //! expressions built from it recurse as deep as their input nests, and the
-//! browser's instance parses on its one thread (`src/parse_thread.rs`).
+//! browser's instance parses on its one thread (`ffi/runtime/src/parse_thread.rs`).
 //!
 //! Also sets the cfgs of the native backends that the build draws with: a
 //! backend's feature, on a platform that has the backend.

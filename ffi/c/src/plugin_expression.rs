@@ -24,13 +24,12 @@ use crate::generated::types::{
     MLN_PLUGIN_EXPR_TYPE_STRING, MLN_PLUGIN_EXPR_TYPE_VALUE, MLN_PLUGIN_EXPR_VALUE_ARRAY_JSON,
     MLN_PLUGIN_EXPR_VALUE_BOOLEAN, MLN_PLUGIN_EXPR_VALUE_COLOR, MLN_PLUGIN_EXPR_VALUE_NULL,
     MLN_PLUGIN_EXPR_VALUE_NUMBER, MLN_PLUGIN_EXPR_VALUE_OBJECT_JSON, MLN_PLUGIN_EXPR_VALUE_STRING,
-    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, mln_buffer_view, mln_canonical_tile_id, mln_completion, mln_diagnostic,
-    mln_lat_lng, mln_map, mln_plugin_expr_camera, mln_plugin_expr_color, mln_plugin_expr_eval_cx,
-    mln_plugin_expr_eval_fn, mln_plugin_expr_function_desc, mln_plugin_expr_result, mln_plugin_expr_type,
-    mln_plugin_expr_type_kind, mln_plugin_expr_value, mln_plugin_expr_value_data, mln_registry_builder, mln_status,
-    mln_user_data_release,
+    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, mln_buffer_view, mln_canonical_tile_id, mln_diagnostic, mln_lat_lng,
+    mln_plugin_expr_camera, mln_plugin_expr_color, mln_plugin_expr_eval_cx, mln_plugin_expr_eval_fn,
+    mln_plugin_expr_function_desc, mln_plugin_expr_result, mln_plugin_expr_type, mln_plugin_expr_type_kind,
+    mln_plugin_expr_value, mln_plugin_expr_value_data, mln_registry_builder, mln_status, mln_user_data_release,
 };
-use crate::{buffer, map, process_exit, registry};
+use crate::{buffer, process_exit, registry};
 
 const MAX_OVERLOADS: usize = 256;
 
@@ -612,65 +611,29 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_register_expression_functio
     })
 }
 
-/// `mln_map_invalidate_expression_functions()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_invalidate_expression_functions(
-    map_handle: mln_map,
-    function_names: *const mln_buffer_view,
-    function_count: usize,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        let names = if function_count == 0 {
-            Vec::new()
-        } else if function_names.is_null() {
-            return Err(Error::invalid_argument("function_names must not be null when function_count is nonzero"));
-        } else {
-            // SAFETY: non-null with `function_count > 0`, and caller's contract.
-            let views = unsafe { core::slice::from_raw_parts(function_names, function_count) };
-            let mut names = Vec::with_capacity(views.len());
-            for view in views {
-                // SAFETY: caller's contract.
-                let name = unsafe { buffer::text(*view, "function_names") }?;
-                if name.is_empty() {
-                    return Err(Error::invalid_argument("function_names must not contain an empty name"));
-                }
-                names.push(name.to_owned());
-            }
-            names
-        };
-        // SAFETY: caller's contract.
-        unsafe { map::command(map_handle, completion, move |m| m.invalidate_expression_functions(names)) }
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use core::ffi::c_char;
     use std::sync::atomic::AtomicUsize;
 
     use super::*;
+    use crate::exports::registry::{
+        mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
+        mln_registry_builder_release, mln_registry_release,
+    };
+    use crate::exports::runtime::{mln_runtime_create, mln_runtime_release};
+    use crate::exports::style::mln_map_invalidate_expression_functions;
+    use crate::exports::style_expression::{
+        mln_style_expression_create, mln_style_expression_evaluate, mln_style_expression_release,
+    };
     use crate::generated::types::{
         MLN_STATUS_ALREADY_EXISTS, MLN_STATUS_INVALID_STATE, MLN_STYLE_EXPRESSION_INPUT_CAMERA,
-        MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID, MLN_STYLE_EXPRESSION_OPTION_REGISTRY, mln_completion_result,
-        mln_plugin_expr_overload_desc, mln_style_expression_camera, mln_style_expression_inputs,
+        MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID, MLN_STYLE_EXPRESSION_OPTION_REGISTRY, mln_completion,
+        mln_completion_result, mln_plugin_expr_overload_desc, mln_style_expression_camera, mln_style_expression_inputs,
         mln_style_expression_options,
     };
     use crate::handles;
     use crate::map::tests::{create_map, options as map_options, release_map};
-    use crate::registry::{
-        mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
-        mln_registry_builder_release, mln_registry_release,
-    };
-    use crate::runtime::{mln_runtime_create, mln_runtime_release};
-    use crate::style_expression::{
-        mln_style_expression_create, mln_style_expression_evaluate, mln_style_expression_release,
-    };
 
     fn view(text: &str) -> mln_buffer_view {
         mln_buffer_view { data: text.as_ptr().cast(), size: text.len() }
@@ -794,14 +757,14 @@ mod tests {
             },
             MLN_STATUS_INVALID_STATE
         );
-        unsafe { mln_registry_builder_release(builder) };
+        mln_registry_builder_release(builder);
 
         let expr_opts = mln_style_expression_options {
             size: size_of::<mln_style_expression_options>() as u32,
             fields: MLN_STYLE_EXPRESSION_OPTION_REGISTRY,
             expected_type: crate::generated::types::mln_style_expression_type {
-                kind: crate::generated::types::MLN_STYLE_EXPRESSION_TYPE_VALUE,
-                item_kind: crate::generated::types::MLN_STYLE_EXPRESSION_TYPE_VALUE,
+                kind: crate::generated::types::MLN_STYLE_EXPRESSION_TYPE_KIND_VALUE,
+                item_kind: crate::generated::types::MLN_STYLE_EXPRESSION_TYPE_KIND_VALUE,
                 item_count: 0,
             },
             registry,
@@ -821,7 +784,7 @@ mod tests {
 
         // Releasing the registry while the parsed expression is still alive
         // must keep user_data alive.
-        unsafe { mln_registry_release(registry) };
+        mln_registry_release(registry);
         assert_eq!(releases.load(Ordering::SeqCst), 0);
 
         let inputs = mln_style_expression_inputs {
@@ -908,13 +871,11 @@ mod tests {
             unsafe { mln_registry_builder_build(builder, &raw mut registry, core::ptr::null_mut()) },
             MLN_STATUS_OK
         );
-        let entry = registry::resolve(registry).unwrap();
-        assert!(entry.registry.functions().contains("sin"));
-        assert!(!entry.registry.functions().contains("cos"));
-        unsafe {
-            mln_registry_release(registry);
-            mln_registry_builder_release(builder);
-        }
+        let entry = handles::resolve::<mln_ffi_runtime::api::registry::Registry>(registry).unwrap();
+        assert!(entry.functions().contains("sin"));
+        assert!(!entry.functions().contains("cos"));
+        mln_registry_release(registry);
+        mln_registry_builder_release(builder);
     }
 
     #[test]
@@ -1173,9 +1134,7 @@ mod tests {
         );
         assert_eq!(core::str::from_utf8(&buf[..len]).unwrap(), "26.0");
 
-        unsafe {
-            mln_style_expression_release(expr);
-            mln_registry_release(reg);
-        }
+        mln_style_expression_release(expr);
+        mln_registry_release(reg);
     }
 }

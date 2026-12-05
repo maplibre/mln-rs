@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#MISE description="Build the C++ binding and run its tests against this checkout's C library, with `ctest`'s arguments"
+#MISE tools={"aqua:Kitware/CMake"="4.5.1"}
+#USAGE arg "[args]..." var=#true help="Arguments to `ctest`, such as `-R <regex>`"
+# Builds bindings/cpp with `mise run cpp:build` and runs its tests with CTest
+# (bindings/cpp/README.md). The tests render offscreen, on Metal on macOS and
+# on Vulkan elsewhere, such as Mesa's lavapipe on a machine without a GPU.
+set -euo pipefail
+eval "set -- ${usage_args:-}"
+target="${CARGO_TARGET_DIR:-target}"
+[[ $target == /* ]] || target="$PWD/$target"
+mise run cpp:build
+ctest --test-dir "$target/cpp" --output-on-failure \
+    --parallel "${CTEST_PARALLEL_LEVEL:-4}" "$@"

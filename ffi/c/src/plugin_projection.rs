@@ -228,12 +228,12 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::*;
+    use crate::exports::registry::{
+        mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_release, mln_registry_release,
+    };
     use crate::generated::types::{
         MLN_STATUS_ALREADY_EXISTS, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK,
         mln_buffer_view, mln_crs_bounds, mln_plugin_distance_metric, mln_plugin_tile_matrix_set, mln_registry,
-    };
-    use crate::registry::{
-        mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_release, mln_registry_release,
     };
 
     const NO_DIAG: *mut mln_diagnostic = core::ptr::null_mut();
@@ -353,8 +353,8 @@ mod tests {
 
         // Verify conversion through built registry.
         {
-            let entry = registry::resolve(reg).unwrap();
-            let world = entry.registry.style().projection("org.maplibre.test-planar").expect("registered");
+            let entry = crate::handles::resolve::<mln_ffi_runtime::api::registry::Registry>(reg).unwrap();
+            let world = entry.registry().style().projection("org.maplibre.test-planar").expect("registered");
             assert_eq!(world.meters_per_unit(), 0.3048);
             assert_eq!(world.distance_metric(), DistanceMetric::Planar);
             let p = world.world_from_lat_lng(&mln_style::geo::LatLng::new(45.0, 45.0).unwrap());
@@ -363,12 +363,9 @@ mod tests {
             assert_eq!((back.latitude(), back.longitude()), (45.0, 45.0));
         }
 
-        // SAFETY: valid handles.
-        unsafe {
-            mln_registry_builder_release(builder);
-            assert_eq!(drops.load(Ordering::SeqCst), 0);
-            mln_registry_release(reg);
-        }
+        mln_registry_builder_release(builder);
+        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        mln_registry_release(reg);
         assert_eq!(drops.load(Ordering::SeqCst), 1);
     }
 }

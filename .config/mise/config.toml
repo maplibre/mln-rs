@@ -23,6 +23,8 @@ lockfile_platforms = [
 # Rust comes from rust-toolchain.toml, which rustup and CI also read; mise
 # installs that toolchain through rustup.
 idiomatic_version_file_enable_tools = ["rust"]
+# The distro whose Swift toolchain Linux installs ([tools]).
+swift.platform = "ubuntu24.04"
 # Adopt upcoming mise defaults early:
 # Default in mise 2027.5.0 (removes arg/option/flag template functions in run
 # scripts).
@@ -51,6 +53,27 @@ all_compile = false
 "aqua:pnpm/pnpm" = "12.18.0"
 # The jq that reads Cargo's JSON output.
 "aqua:jqlang/jq" = "1.8.2"
+# The Python binding (bindings/python): the Python that tests it, uv, which
+# makes its environment from uv.lock, and maturin, which builds it.
+"core:python" = "3.14.10"
+"aqua:astral-sh/uv" = "0.13.12"
+"github:PyO3/maturin" = "1.16.0"
+# The Go binding (bindings/go): the Go that builds and tests it, and
+# golangci-lint, which lints it.
+"core:go" = "1.27.4"
+"aqua:golangci/golangci-lint" = "2.15.0"
+# The Swift binding (bindings/swift): its compiler, SwiftPM and swift-format,
+# on Linux. On macOS, Xcode's toolchain builds it, with the SDKs that Swift's
+# Apple platforms need. Swift publishes a toolchain per distro, and none for
+# Ubuntu 26.04: every Linux machine installs Ubuntu 24.04's, which the lockfile
+# records (swift.platform). Its SwiftPM and linkers load libxml2.so.2, which
+# Ubuntu from 26.04 on no longer ships, so the swift tasks load conda-forge's
+# (tools/swift-env.sh).
+"core:swift" = { version = "6.3.1", os = ["linux"] }
+"conda:libxml2" = { version = "2.13.9", os = ["linux"] }
+# The Dart binding (bindings/dart): the Dart SDK that builds, formats, lints
+# and tests it.
+dart = "3.14.2"
 # The formatters and linters (.config/hk.pkl): hk runs them, dprint formats
 # (.config/dprint.jsonc), jactionlint lints the workflows and audits their
 # security, and shellcheck lints the tasks.
@@ -151,13 +174,19 @@ run = "hk fix --all"
 # assumes a 64-bit usize, fails here. ring's and SQLite's C build with Zig's
 # clang (tools/zig-cc.sh), unless CC_i686_unknown_linux_gnu and
 # AR_i686_unknown_linux_gnu name another compiler and archiver.
+# The C library, the binding surface it and the bindings are built from, the
+# binding generator and its fixtures, the Python adapter and the packager, with
+# their tests.
 [tasks."check:32bit"]
-description = "Lint the C library for 32-bit Linux"
+description = "Lint the C library, the binding surface and the bindings for 32-bit Linux"
 tools = { "core:zig" = "0.17.1" }
 env = { CC_i686_unknown_linux_gnu = "{{ get_env(name='CC_i686_unknown_linux_gnu', default=config_root ~ '/tools/zig-cc.sh') }}", AR_i686_unknown_linux_gnu = "{{ get_env(name='AR_i686_unknown_linux_gnu', default='zig ar') }}", MLN_ZIG_CC_TARGET = "x86-linux-gnu" }
 run = [
   "rustup target add i686-unknown-linux-gnu",
-  "cargo clippy --target i686-unknown-linux-gnu -p mln-rs-c",
+  """cargo clippy --target i686-unknown-linux-gnu --all-targets \
+    -p mln-rs-c -p mln-rs-ffi-model -p mln-rs-ffi-macros -p mln-rs-ffi-runtime \
+    -p mln-rs-binding-gen -p mln-rs-binding-fixture -p mln-rs-binding-fixture-python \
+    -p mln-rs-python -p mln-rs-package""",
 ]
 
 [tasks."ci:test-scripts"]
@@ -174,6 +203,7 @@ run = [
   "mise run check:sqlite",
   "mise run check:32bit",
   "mise run test:msrv",
+  "mise run generate:bindings",
   "mise run generate:c-abi",
   "mise run ci:assert-clean",
 ]
@@ -181,6 +211,42 @@ run = [
 [tasks."ci:package"]
 description = "Run what CI's package job runs when a change can change the packages"
 run = ["mise run package", "mise run ci:assert-clean"]
+
+# The C library's archive for one target (tools/package/README.md). Linux's
+# links against glibc 2.17 through cargo-zigbuild, and the static library's
+# merge needs the Rust toolchain's llvm-tools. Cross targets build in their
+# mise environment, as in `mise -E target-apple run package:native ios-arm64`.
+[tasks."package:native"]
+description = "Build the C library's archive for a target, by default this host"
+usage = 'arg "[args]..." var=#true help="The target and options, as `cargo run -p mln-rs-package -- --help` lists them"'
+tools = { "core:zig" = "0.17.1", "github:rust-cross/cargo-zigbuild" = "0.24.1" }
+run = [
+  "rustup component add llvm-tools",
+  'eval "set -- ${usage_args:-}"; cargo run -q --locked -p mln-rs-package -- "$@"',
+]
+# Windows runs tasks with cmd, which has no eval.
+run_windows = [
+  "rustup component add llvm-tools",
+  "cargo run -q --locked -p mln-rs-package -- {{ usage.args | default(value=[]) | join(sep=' ') }}",
+]
+
+# The Zig binding's format check and tests (bindings/zig/README.md), which CI's
+# zig job runs.
+[tasks."zig:test"]
+description = "Check the Zig binding's format and run its tests against this checkout's C library"
+run = "mise run zig:build test --summary all"
+
+# The Swift binding's format check, binding-gen's fixture binding and the
+# binding's tests (bindings/swift/README.md), which CI's swift job runs. The
+# generated sources must read as handwritten ones would: swift:build formats
+# them, and swift-format lints them with the rest once the tests have built.
+[tasks."swift:test"]
+description = "Check the Swift binding's format, type-check binding-gen's fixture binding, and run the binding's tests against this checkout's C library"
+run = [
+  "mise run swift:fixture",
+  "mise run swift:build test",
+  "swift format lint --strict --recursive --configuration bindings/swift/.swift-format bindings/swift/Package.swift bindings/swift/Sources/MapLibreNative bindings/swift/Tests",
+]
 
 [tasks.docs]
 description = "Build the API docs as docs.rs does; `--open` opens them"
@@ -191,10 +257,57 @@ run = 'eval "set -- ${usage_args:-}"; cargo doc --no-deps --workspace "$@"'
 # template instead, each unquoted.
 run_windows = "cargo doc --no-deps --workspace {{ usage.args | default(value=[]) | join(sep=' ') }}"
 
+# binding-gen's generated_code_test checks that the outputs are up to date.
+[tasks."generate:bindings"]
+description = "Regenerate the binding model (ffi/runtime/api.json) from the FFI runtime's binding surface, and the C headers, exports and binding adapters that come from it"
+run = "cargo run -q -p mln-rs-binding-gen -- generate"
+
+# The Python binding (bindings/python/README.md): its Python modules, which
+# binding-gen writes from api.json, the environment of uv.lock, and the
+# extension module, which maturin builds into that environment. The
+# environment's Python is the one that [tools] pins, never one that uv
+# installed itself.
+[tasks."python:build"]
+description = "Build the Python binding into bindings/python/.venv"
+dir = "{{ config_root }}/bindings/python"
+env = { UV_PYTHON_DOWNLOADS = "never", UV_PYTHON_PREFERENCE = "only-system" }
+run = [
+  "cargo run -q --locked -p mln-rs-binding-gen -- emit python --out python",
+  "uv sync --locked --python python3",
+  "maturin develop --uv",
+]
+
+# The generated modules and stubs must read as handwritten ones would: ruff
+# formats and lints them, and mypy checks the stubs and the tests that use them
+# (bindings/python/pyproject.toml).
+[tasks."python:test"]
+description = "Check the Python binding's generated package, and test it (bindings/python/tests) with pytest"
+depends = ["python:build"]
+dir = "{{ config_root }}/bindings/python"
+run = [
+  "uv run --no-sync ruff format --check python/mln tests",
+  "uv run --no-sync ruff check python/mln tests",
+  "uv run --no-sync mypy",
+  "uv run --no-sync pytest",
+]
+
+# The Dart binding's checks and tests (bindings/dart/README.md), which CI's dart
+# job runs. The generated libraries must read as handwritten ones would: dart
+# format and dart analyze check them as they do the runtime and the tests.
+[tasks."dart:test"]
+description = "Check the Dart binding's format and lints, and test it (bindings/dart/test)"
+depends = ["dart:build"]
+dir = "{{ config_root }}/bindings/dart"
+run = [
+  "dart format --output=none --set-exit-if-changed .",
+  "dart analyze --fatal-infos",
+  "dart test",
+]
+
 # Needs libclang, which bindgen loads at run time (LIBCLANG_PATH names its
 # directory if it isn't found).
 [tasks."generate:c-abi"]
-description = "Regenerate the C library's bindings (ffi/c/src/generated) and the C plugin adapter's (ffi/plugin-c/src/sys/generated.rs) from its headers"
+description = "Regenerate the Rust form of the C API's handwritten headers, which binding-gen doesn't write (ffi/c/src/generated), and the C plugin adapter's bindings (ffi/plugin-c/src/sys/generated.rs) from the headers"
 run = "cargo run -q -p mln-rs-c-abi-gen"
 
 # From the files of deps.ucd, which it downloads first if `mise deps` hasn't.

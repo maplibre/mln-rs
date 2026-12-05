@@ -56,11 +56,11 @@ typedef struct mlt_tile {
 } mlt_tile;
 
 static void serve_recorded_tile(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   const mlt_tile* tile = user_data;
-  (void)request;
+  (void)info;
   const mln_resource_response response = {
     .size = sizeof(mln_resource_response),
     .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
@@ -87,8 +87,8 @@ static void deliver_recorded_tile(
   (void)info;
   const mln_plugin_tile_response response = {
     .size = sizeof(mln_plugin_tile_response),
-    .kind = MLN_PLUGIN_TILE_RESPONSE_MLT,
-    .data.mlt = {.bytes = {.data = tile->bytes, .size = tile->byte_count}},
+    .kind = MLN_PLUGIN_TILE_RESPONSE_KIND_MLT,
+    .data.mlt = {.bytes = tile->bytes, .bytes_size = tile->byte_count},
   };
   (void)mln_tile_request_deliver(request, &response, NULL);
 }
@@ -124,12 +124,12 @@ static void render_recorded_tile(
       .size = sizeof(mln_plugin_source_type_options),
       .fields = MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM,
       .name = MLN_BUFFER_LITERAL("test.mlt-source"),
-      .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+      .kind = {.kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY},
       .max_zoom = 0.0,
     };
     const mln_plugin_source_handler handler = {
       .size = sizeof(mln_plugin_source_handler),
-      .fetch_tile = deliver_recorded_tile,
+      .callback = deliver_recorded_tile,
       .user_data = &out->tile,
     };
     MLN_TEST_OK(mln_registry_builder_register_source_type(
@@ -182,7 +182,6 @@ static size_t count_admin_features(const mlt_map* map) {
   mln_source_feature_query_options options = {
     .size = sizeof(mln_source_feature_query_options)
   };
-  options.fields |= MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS;
   options.source_layer_ids = source_layers;
   options.source_layer_id_count = 1;
   mln_test_completion query = mln_test_completion_default(0);

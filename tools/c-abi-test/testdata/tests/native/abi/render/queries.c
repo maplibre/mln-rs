@@ -107,7 +107,7 @@ static void rendered_queries_select_by_geometry_layer_and_filter(void) {
   const rendered_row rows[] = {
     {"a point on the east circle hits it in both layers",
      {.size = sizeof(mln_rendered_query_geometry),
-      .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
+      .kind = MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
       .data = {.point = {.x = 46, .y = 32}}},
      NULL,
      NULL,
@@ -116,7 +116,7 @@ static void rendered_queries_select_by_geometry_layer_and_filter(void) {
      CIRCLES | HALOS},
     {"a layer ID narrows a hit to that layer",
      {.size = sizeof(mln_rendered_query_geometry),
-      .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
+      .kind = MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
       .data = {.point = {.x = 46, .y = 32}}},
      "circles",
      NULL,
@@ -125,7 +125,7 @@ static void rendered_queries_select_by_geometry_layer_and_filter(void) {
      CIRCLES},
     {"a filter keeps the matching feature",
      {.size = sizeof(mln_rendered_query_geometry),
-      .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
+      .kind = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
       .data = {.box = {.min = {.x = 0, .y = 0}, .max = {.x = 64, .y = 64}}}},
      "circles",
      "[\"==\",[\"get\",\"kind\"],\"a\"]",
@@ -134,7 +134,7 @@ static void rendered_queries_select_by_geometry_layer_and_filter(void) {
      CIRCLES},
     {"an empty filter is no filter",
      {.size = sizeof(mln_rendered_query_geometry),
-      .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
+      .kind = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
       .data = {.box = {.min = {.x = 0, .y = 0}, .max = {.x = 64, .y = 64}}}},
      "circles",
      "",
@@ -143,7 +143,7 @@ static void rendered_queries_select_by_geometry_layer_and_filter(void) {
      CIRCLES},
     {"a box past every edge is clipped to the viewport",
      {.size = sizeof(mln_rendered_query_geometry),
-      .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
+      .kind = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
       .data =
         {.box =
            {.min = {.x = -4096, .y = -4096}, .max = {.x = 4096, .y = 4096}}}},
@@ -154,7 +154,7 @@ static void rendered_queries_select_by_geometry_layer_and_filter(void) {
      CIRCLES},
     {"a box with swapped corners is normalized",
      {.size = sizeof(mln_rendered_query_geometry),
-      .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
+      .kind = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
       .data = {.box = {.min = {.x = 64, .y = 40}, .max = {.x = 36, .y = 24}}}},
      "circles",
      NULL,
@@ -163,7 +163,7 @@ static void rendered_queries_select_by_geometry_layer_and_filter(void) {
      CIRCLES},
     {"a box beyond the viewport finds nothing",
      {.size = sizeof(mln_rendered_query_geometry),
-      .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
+      .kind = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
       .data = {.box = {.min = {.x = 100, .y = 0}, .max = {.x = 200, .y = 64}}}},
      NULL,
      NULL,
@@ -172,7 +172,7 @@ static void rendered_queries_select_by_geometry_layer_and_filter(void) {
      0},
     {"a line string through both circles hits both",
      {.size = sizeof(mln_rendered_query_geometry),
-      .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING,
+      .kind = MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING,
       .data = {.line_string = {.points = crossing_line, .point_count = 2}}},
      "circles",
      NULL,
@@ -189,7 +189,6 @@ static void rendered_queries_select_by_geometry_layer_and_filter(void) {
                                     ? (mln_buffer_view){0}
                                     : mln_buffer_view_from_cstr(row->layer);
     if (row->layer != NULL) {
-      options.fields = MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS;
       options.layer_ids = &layer;
       options.layer_id_count = 1;
     }
@@ -244,7 +243,7 @@ static void undersized_geometry(void* call) {
   ((query_call*)call)->geometry.size = sizeof(mln_rendered_query_geometry) - 1;
 }
 static void unknown_geometry_type(void* call) {
-  ((query_call*)call)->geometry.type = 99;
+  ((query_call*)call)->geometry.kind = 99;
 }
 static void non_finite_point(void* call) {
   ((query_call*)call)->geometry.data.point.x = (double)INFINITY;
@@ -252,14 +251,14 @@ static void non_finite_point(void* call) {
 static void empty_line_string(void* call) {
   ((query_call*)call)->geometry = (mln_rendered_query_geometry){
     .size = sizeof(mln_rendered_query_geometry),
-    .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING,
+    .kind = MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING,
     .data = {.line_string = {.points = crossing_line, .point_count = 0}}
   };
 }
 static void null_line_string_points(void* call) {
   ((query_call*)call)->geometry = (mln_rendered_query_geometry){
     .size = sizeof(mln_rendered_query_geometry),
-    .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING,
+    .kind = MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING,
     .data = {.line_string = {.points = NULL, .point_count = 2}}
   };
 }
@@ -267,17 +266,12 @@ static void undersized_rendered_options(void* call) {
   ((query_call*)call)->rendered.size =
     sizeof(mln_rendered_feature_query_options) - 1;
 }
-static void unknown_rendered_field(void* call) {
-  ((query_call*)call)->rendered.fields = UINT32_C(1) << 31;
-}
 static void null_layer_ids(void* call) {
   query_call* query = call;
-  query->rendered.fields = MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS;
   query->rendered.layer_id_count = 1;
 }
 static void layer_id_without_bytes(void* call) {
   query_call* query = call;
-  query->rendered.fields = MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS;
   query->rendered.layer_ids = &no_bytes_layer;
   query->rendered.layer_id_count = 1;
 }
@@ -302,11 +296,6 @@ static void undersized_source_options(void* call) {
   query_call* query = call;
   query->source_query = true;
   query->source.size = sizeof(mln_source_feature_query_options) - 1;
-}
-static void unknown_source_field(void* call) {
-  query_call* query = call;
-  query->source_query = true;
-  query->source.fields = UINT32_C(1) << 31;
 }
 
 static mln_status submit_query(
@@ -380,7 +369,6 @@ static bool both_layers_loaded(void* context) {
   mln_source_feature_query_options query = {
     .size = sizeof(mln_source_feature_query_options)
   };
-  query.fields = MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS;
   query.source_layer_ids = layers;
   query.source_layer_id_count = 2;
   const mln_test_feature_list list =
@@ -410,11 +398,11 @@ static void source_queries_read_the_named_source_layers(void) {
   const mln_plugin_source_type_options source_options = {
     .size = sizeof(mln_plugin_source_type_options),
     .name = MLN_BUFFER_LITERAL("test.query-vector"),
-    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind = {.kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY},
   };
   const mln_plugin_source_handler handler = {
     .size = sizeof(mln_plugin_source_handler),
-    .fetch_tile = hold_root_fetch,
+    .callback = hold_root_fetch,
     .user_data = &state,
   };
   MLN_TEST_OK(mln_registry_builder_register_source_type(
@@ -454,10 +442,8 @@ static void source_queries_read_the_named_source_layers(void) {
   TEST_ASSERT_NOT_EQUAL_UINT64(MLN_HANDLE_NULL, req);
   const mln_plugin_tile_response tile_response = {
     .size = sizeof(mln_plugin_tile_response),
-    .kind = MLN_PLUGIN_TILE_RESPONSE_MVT,
-    .data.mvt = {.bytes = mln_test_buffer_view(
-                   two_layer_tile, sizeof(two_layer_tile)
-                 )},
+    .kind = MLN_PLUGIN_TILE_RESPONSE_KIND_MVT,
+    .data.mvt = {.bytes = two_layer_tile, .bytes_size = sizeof(two_layer_tile)},
   };
   MLN_TEST_OK(mln_tile_request_deliver(req, &tile_response, NULL));
   source_count loaded = {.fixture = &fixture};
@@ -486,7 +472,6 @@ static void source_queries_read_the_named_source_layers(void) {
       layers[layer] = mln_buffer_view_from_cstr(row->layers[layer]);
     }
     if (row->layer_count != 0) {
-      query.fields = MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS;
       query.source_layer_ids = layers;
       query.source_layer_id_count = row->layer_count;
     }
@@ -985,15 +970,13 @@ static void malformed_queries_are_rejected_at_submission(void) {
     {"undersized geometry", undersized_geometry, MLN_STATUS_INVALID_ARGUMENT,
      "too small"},
     {"unknown geometry type", unknown_geometry_type,
-     MLN_STATUS_INVALID_ARGUMENT, "geometry type is invalid"},
+     MLN_STATUS_INVALID_ARGUMENT, "kind is invalid"},
     {"non-finite point", non_finite_point, MLN_STATUS_INVALID_ARGUMENT, NULL},
     {"line string without points", empty_line_string,
      MLN_STATUS_INVALID_ARGUMENT, "must contain points"},
     {"line string with null points", null_line_string_points,
      MLN_STATUS_INVALID_ARGUMENT, "must not be null"},
     {"undersized rendered options", undersized_rendered_options,
-     MLN_STATUS_INVALID_ARGUMENT, NULL},
-    {"unknown rendered option field", unknown_rendered_field,
      MLN_STATUS_INVALID_ARGUMENT, NULL},
     {"layer IDs present but null", null_layer_ids, MLN_STATUS_INVALID_ARGUMENT,
      NULL},
@@ -1008,14 +991,12 @@ static void malformed_queries_are_rejected_at_submission(void) {
      MLN_STATUS_INVALID_ARGUMENT, NULL},
     {"undersized source options", undersized_source_options,
      MLN_STATUS_INVALID_ARGUMENT, NULL},
-    {"unknown source option field", unknown_source_field,
-     MLN_STATUS_INVALID_ARGUMENT, NULL},
   };
   const query_call defaults = {
     .geometry =
       (mln_rendered_query_geometry){
         .size = sizeof(mln_rendered_query_geometry),
-        .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
+        .kind = MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
         .data = {.point = (mln_screen_point){.x = 32, .y = 32}}
       },
     .rendered =
@@ -1035,11 +1016,11 @@ static void malformed_queries_are_rejected_at_submission(void) {
 
   static const mln_test_validation_case cluster_cases[] = {
     {"children of an empty source ID", empty_children_source,
-     MLN_STATUS_INVALID_ARGUMENT, "source_id must not be empty"},
+     MLN_STATUS_INVALID_ARGUMENT, "source ID must not be empty"},
     {"leaves of an empty source ID", empty_leaves_source,
-     MLN_STATUS_INVALID_ARGUMENT, "source_id must not be empty"},
+     MLN_STATUS_INVALID_ARGUMENT, "source ID must not be empty"},
     {"expansion zoom of an empty source ID", empty_expansion_zoom_source,
-     MLN_STATUS_INVALID_ARGUMENT, "source_id must not be empty"},
+     MLN_STATUS_INVALID_ARGUMENT, "source ID must not be empty"},
   };
   const cluster_call cluster_defaults = {
     .source_id = (mln_buffer_view){.data = "", .size = 0},

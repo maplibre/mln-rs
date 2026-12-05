@@ -3,21 +3,61 @@
 The MapLibre Native C API: the headers in `include/` define it, and this crate
 implements it as the C library `libmaplibre_native_c`.
 
-[maplibre-native-ffi](https://github.com/maplibre/maplibre-native-ffi) includes
-mln-rs as a submodule: it builds this crate, packages the library for each
-platform, and generates bindings for other languages from the headers here.
+The language bindings come from the binding model (ffi/runtime/api.json), not
+from these headers: tools/binding-gen generates them, as it generates most of
+the headers.
+[maplibre-native-ffi](https://github.com/maplibre/maplibre-native-ffi), which
+generated its bindings from the handwritten headers' `MLN_BINDING` annotations,
+pins mln-rs at the last commit whose headers were handwritten.
 
 ## Changing the API
 
-- After editing a header, run `mise run generate:c-abi`. `src/lib.rs` explains
-  what it generates and how to implement a function.
+- The binding surface, the annotated items in ffi/runtime/src/api, defines most
+  of the API: `mise run generate:bindings` writes a header in `include/` for
+  each of its modules, and their exports in `src/exports`. Change the surface,
+  not a generated header or export, and run `mise run generate:bindings` and
+  then `mise run generate:c-abi`. Its rustdoc is the headers' reference.
+- The other headers are handwritten: the native-only plugin headers and C's own
+  primitives (below). After editing one, run `mise run generate:c-abi`.
+  `src/lib.rs` explains what it generates and how to implement a function.
+- The exports name an object of the binding surface by handle through
+  `handles::CObject`, which each object's table implements by hand. Its entry
+  can hold state that only the C API needs, and handwritten functions resolve
+  and store objects through the same trait.
+- Put logic that isn't particular to C, which other language bindings would
+  share, in the internal FFI runtime (ffi/runtime) instead of this crate.
 - Wrap every non-trivial `extern "C"` entry point in `export!` (for
   status-returning functions) or `crate::export::catch_and_log` (for void
   functions) so panics never unwind into C callers.
 - Test what the API adds in this crate's tests, and its behavior as a C caller
   sees it in the ABI suite (tools/c-abi-test), which `mise run test:c-abi` runs
   against the library.
-- Follow the guidelines below when you design or review a change to the headers.
+- Follow the guidelines below when you design or review a change to the API.
+
+## The binding model and the headers
+
+The functions and types of the binding surface get their C form from the binding
+model's rules (ffi/runtime/README.md, and the lowering that tools/binding-gen's
+`emit::c_abi` tabulates), which the generator applies to every generated
+declaration: unions, presence masks, `size` members, out parameters, lent lists
+and completions all take their form from the model. A handwritten declaration
+takes that form when the model takes it over.
+
+Some of the API stays outside the model and handwritten in headers of its own:
+the native-only plugin headers (`plugin_layer.h`, `plugin_projection.h`, and the
+registration and evaluation API of `plugin_expression.h`), and C's own
+primitives, which every generated header uses: `mln_status`, whose values
+`mln_ffi_model::c::Status` lists, `mln_diagnostic`, `mln_buffer_view`,
+`MLN_HANDLE_NULL`, completions, delivery queues, `mln_wake`,
+`binding_support.h`, the web glue, Android's `mln_android_init`, and the inline
+helpers for C callers, such as `helpers.h`.
+
+A language binding over the C library ports these primitives by hand, in its
+language's own terms: a completion becomes its future or callback, a delivery
+queue its executor, and a wake its event. The Zig binding's
+`bindings/zig/src/support.zig` is the reference port. The binding model names
+the primitives' types where the surface uses them (`Completion`, `Wake`), and
+each binding generator writes the code that converts them through its port.
 
 ## API guidelines
 
@@ -34,17 +74,32 @@ change increments the epoch.
 
 ### Annotations
 
-Besides the C types, the headers carry `MLN_BINDING` annotations. They say who
-owns each value, how long it lives, whether it can be null, and how each
-function runs. maplibre-native-ffi's generator uses them to write safe wrappers
-in each binding.
+The headers of the binding surface and of C's own primitives carry no
+`MLN_BINDING` annotations: the language bindings are generated from the binding
+model (ffi/runtime/api.json), which says who owns each value, how long it lives,
+whether it can be null, and how each function runs, and port the primitives by
+hand from their docs.
 
-Declarations that expose low-level renderer or plugin internals (such as
-`plugin_layer.h`, `plugin_projection.h`, and the registration/evaluation API of
+The native-only plugin headers keep theirs, as the model doesn't describe them:
+`binding.h` defines the macro, which expands to nothing but under `MLN_BINDGEN`.
+Declarations that expose low-level renderer or plugin internals
+(`plugin_layer.h`, `plugin_projection.h`, and the registration/evaluation API of
 `plugin_expression.h`) carry `MLN_BINDING("native_only=true")`: native language
 bindings (C, C++, Rust, Zig, Swift) bind them, while managed language bindings
 skip them. Synchronous engine callbacks in these headers also carry
-`synchronous=true` (`MLN_BINDING("native_only=true;synchronous=true")`).
+`synchronous=true` (`MLN_BINDING("native_only=true;synchronous=true")`). A
+plugin header's function carries how it runs, as in
+`MLN_BINDING("execution=command")`:
+
+| Execution     | Function                                                   |
+| ------------- | ---------------------------------------------------------- |
+| `command`     | Changes state asynchronously                               |
+| `query`       | Reads state asynchronously                                 |
+| `operation`   | Does other asynchronous work                               |
+| `lifecycle`   | Creates, attaches, or retires a handle asynchronously      |
+| `immediate`   | Returns its result synchronously; the default              |
+| `snapshot`    | Copies the current state behind a handle synchronously     |
+| `event_batch` | Takes the queued frame results as a batch, or a null batch |
 
 ### WebAssembly plugins
 
@@ -74,35 +129,25 @@ For the prebuilt `c-web` `.wasm` package:
   `mln_log_set_callback`.
 - Use `get_` for a function that reads one value, `list_` for one that reads all
   of them, and `is_` for a predicate.
-- Name a bitmask enum `mln_<x>_flag`, and the type that holds a set of its bits
-  `mln_<x>_flags`.
 - Prefer the MapLibre style spec's terms over engine terms.
 - Camera terms from the style spec keep their spec names and units: `bearing`,
   `pitch`, `roll`, and `field_of_view` are in degrees, and `center_altitude` is
   in meters. Their comments state the unit.
-- A `_size` is a count of bytes, and a `_count` is a count of items.
+- A `_size` is a count of bytes, and a `_count` is a count of items. A
+  `_capacity` is the bytes that a caller's buffer holds, and a `_length` the
+  bytes of a string without its terminating NUL.
 - When another plain number's type doesn't show its unit, end its name with the
   unit: `duration_ms`, `expires_unix_ms`.
 
 ### General API design
 
+- `base.h` states the statuses that every function can return, for a bad handle,
+  size, bit, enum value or pointer, and which threads can call a function. A
+  function's comment lists only the statuses of its own.
 - A function that returns an error status must not change any state, except an
   answer to a request, such as `mln_resource_request_complete`. An answer ends
-  its handle whatever it returns, and carries `MLN_BINDING("consumes=always")`.
+  its handle whatever it returns.
 - An asynchronous function takes an `mln_completion`, which receives its result.
-- Annotate each function with how it runs, as in
-  `MLN_BINDING("execution=command")`:
-
-  | Execution     | Function                                                   |
-  | ------------- | ---------------------------------------------------------- |
-  | `command`     | Changes state asynchronously                               |
-  | `query`       | Reads state asynchronously                                 |
-  | `operation`   | Does other asynchronous work                               |
-  | `lifecycle`   | Creates, attaches, or retires a handle asynchronously      |
-  | `immediate`   | Returns its result synchronously; the default              |
-  | `snapshot`    | Copies the current state behind a handle synchronously     |
-  | `event_batch` | Takes the queued frame results as a batch, or a null batch |
-
 - Fix surprising behavior instead of documenting it. When a contract is hard to
   state, change the API instead of writing more prose.
 
@@ -116,12 +161,8 @@ one. `MLN_HANDLE_NULL` is the null handle. The library never reuses a released
 handle.
 
 ```c
-typedef uint64_t mln_style_expression MLN_BINDING(
-  "kind=handle;release=mln_style_expression_release"
-);
-typedef uint64_t mln_map MLN_BINDING(
-  "kind=handle;release=mln_map_release;dispose=mln_map_dispose"
-);
+typedef uint64_t mln_style_expression;
+typedef uint64_t mln_map;
 
 // A create function writes the handle to an output that must hold the null
 // handle on entry.
@@ -174,15 +215,17 @@ typedef struct mln_lat_lng { // No size: this type never changes.
 - An enum declares a fixed underlying type, usually `uint32_t`. A later release
   can add values, so code that reads an enum from the library must accept values
   its headers don't name.
-- A struct passed by pointer begins with `uint32_t size`, and a later release
-  adds members only at its end. The side that allocates the struct sets `size`
-  to its `sizeof`, and the other side reads or writes only the members within
-  that size.
-- A struct that is only ever embedded by value in another struct has no `size`.
-  Its container's `size` versions it.
-- A struct that is also passed by pointer on its own keeps its `size` when
-  another struct embeds it, as `mln_camera_update` embeds `mln_camera_options`.
-  The library ignores the embedded `size`.
+- A struct that can grow begins with `uint32_t size`, and a later release adds
+  members only at its end. The side that allocates the struct sets `size` to its
+  `sizeof`, and the other side reads or writes only the members within that
+  size. Such a struct crosses only on its own, behind a pointer, or as an item
+  of a list that gives its stride.
+- A struct or union that another struct embeds by value never grows, and has no
+  `size`: growing it would move every member after it. A later release extends
+  the struct that holds it instead, as `mln_map_snapshot` could gain members
+  beside its `mln_map_view`. tools/binding-gen rejects a sized type embedded by
+  value. A function takes such a struct by pointer only as an optional
+  parameter, whose null is none, or as a union.
 - A small value type that is not intended to grow, such as a coordinate or an
   ID, does not need `size`.
 
@@ -201,19 +244,16 @@ typedef enum mln_style_expression_option_field : uint32_t {
 typedef struct mln_style_expression_options {
   uint32_t size;
   mln_style_expression_option_fields fields;
-  mln_style_expression_type expected_type
-    MLN_BINDING("mask=fields;bit=MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE");
+  mln_style_expression_type expected_type;
 } mln_style_expression_options;
 
 mln_style_expression_options options = {.size = sizeof(options)};
 options.fields = MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE;
-options.expected_type.kind = MLN_STYLE_EXPRESSION_TYPE_NUMBER;
+options.expected_type.kind = MLN_STYLE_EXPRESSION_TYPE_KIND_NUMBER;
 ```
 
-- The bits are a bitmask enum named `mln_<x>_field`, and `fields` has the type
-  `mln_<x>_fields`.
 - A member with no sensible default, such as a width or a Vulkan device, is
-  required instead. It has no bit and carries `MLN_BINDING("required=true")`.
+  required instead, and has no bit.
 - A struct that updates state a handle keeps, such as the one
   `mln_map_set_viewport_options` takes, changes only the settings whose bits are
   set. The others keep their current values instead of returning to defaults,
@@ -292,26 +332,14 @@ mln_status mln_log_set_callback(
 
 ### Platform-specific APIs
 
-A function that only some platforms can use lists those platforms in its
-annotation, and so does a tagged union's variant. A function that integrates
-with one platform's own objects, such as Android's Java VM, goes in that
-platform's header under `include/maplibre_native_c/platform/`. A feature that
-each platform provides in its own way, such as pacing frames to the display, is
-one function for every platform, which returns `MLN_STATUS_UNSUPPORTED` where
-the platform lacks it.
-
-```c
-MLN_BINDING("platforms=android")
-MLN_API mln_status mln_android_init(/* ... */);
-
-typedef union mln_render_target_data {
-  mln_metal_layer_target metal_layer MLN_BINDING(
-    "variant=MLN_RENDER_TARGET_KIND_METAL_LAYER;"
-    "platforms=ios,macos,tvos,visionos"
-  );
-  /* ... */
-} mln_render_target_data;
-```
+A function that only some platforms can use lists those platforms, and so does a
+tagged union's variant: in the surface, `#[ffi(platforms(..))]`, which the
+generated headers' docs name. A function that integrates with one platform's own
+objects, such as Android's Java VM, goes in that platform's header under
+`include/maplibre_native_c/platform/`, and the browser's in `web.h`. A feature
+that each platform provides in its own way, such as pacing frames to the
+display, is one function for every platform, which returns
+`MLN_STATUS_UNSUPPORTED` where the platform lacks it.
 
 A union that describes something of many kinds, such as a render target, has one
 variant for each kind, in a struct that holds the kind and the union. Bindings
@@ -319,62 +347,69 @@ present the struct as a sum type. A later release adds kinds as new variants.
 
 ### Reference comments
 
-The header comments are the API reference, which maplibre-native-ffi's generator
-copies into every binding. Write them in plain English for someone integrating
-the library: what a declaration does, and what a caller must know to use it
+The rustdoc of the binding surface is the API reference, which the generator
+copies into the headers and every binding, and the comments of the handwritten
+declarations are theirs. Write them in plain English for someone integrating the
+library: what a declaration does, and what a caller must know to use it
 correctly. Promise only that. Behavior that holds today but that an integration
 doesn't need stays out of the comment, so we can change it.
 
-A comment has a one-sentence summary, then paragraphs about behavior, then these
-sections in order. Leave out a section that would be empty:
-
-- `Threads:` says where a callback runs, when its caller needs to know.
-- `Returns:` lists the statuses a correct caller handles, each with its
-  condition.
-- `Completes with:` does the same for the completion.
-- `Lifetimes:` says how long each pointer stays valid and who ends it.
-
 Give every function and type a summary. Comment a field or an enum constant only
-when its name and type don't say what a caller needs.
+when its name and type don't say what a caller needs. Name parameters in
+backticks.
 
-Name parameters in backticks. Leave out what bindings take over: completions,
-`out_diagnostic`, output pointers, `size` fields, and a callback's `user_data`,
-release function, and queue. The rules above cover them, and anything more that
-a C caller needs about them goes under `Lifetimes:`.
+In a generated header, a comment has the doc's summary and paragraphs, then the
+sections that the doc and the model give, in this order: `Threads:`, the doc's
+`# Errors` as `Returns:` and its `# Completion errors` as `Completes with:`, and
+`Lifetimes:`, which the generator writes from the model. A handwritten comment
+has the same sections, written by hand, and leaves out what bindings take over:
+completions, `out_diagnostic`, output pointers, `size` fields, and a callback's
+`user_data`, release function, and queue. Anything more that a C caller needs
+about them goes under `Lifetimes:`.
 
-The generator spells C names and parameters as each binding's symbols, turns
-`Returns:` and `Completes with:` into the binding's errors, and leaves
-`Lifetimes:` in C.
+```rust
+/// Removes a source from the map's style.
+///
+/// # Errors
+///
+/// - [`ErrorKind::InvalidArgument`] when `source_id` is empty.
+/// - [`ErrorKind::InvalidState`] when the map was released.
+///
+/// # Completion errors
+///
+/// - [`ErrorKind::NotFound`] when the style has no source named
+///   `source_id`.
+/// - [`ErrorKind::InvalidState`] when a layer still uses the source, or
+///   while the map's style isn't loaded.
+#[ffi(execution = command)]
+pub fn remove_style_source(&self, source_id: &str) -> Result<Completion<MapUpdate>, Error> {
+```
+
+becomes, in `style.h`:
 
 ```c
 /**
  * Removes a source from the map's style.
  *
+ * Returns:
+ * - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
+ * - MLN_STATUS_INVALID_STATE when the map was released.
+ *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
- * - MLN_STATUS_INVALID_STATE when a layer still uses the source.
+ * - MLN_STATUS_INVALID_STATE when a layer still uses the source, or while the
+ *   map's style isn't loaded.
+ *
+ * Lifetimes:
+ * The library uses `source_id` only until the function returns.
+ *
+ * On success, the completion result's `value` points to one `mln_map_update`,
+ * which stays valid until the callback returns.
+ *
+ * `completion` may be null when the caller doesn't need the result.
  */
-MLN_BINDING("execution=command")
 MLN_API mln_status mln_map_remove_style_source(
   mln_map map, mln_buffer_view source_id, const mln_completion* completion,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
-
-/**
- * Sets the headers of an HTTP request before the library sends it.
- *
- * `url` is the request's URL after any resource transform. The request waits
- * for the callback, so return quickly.
- *
- * Threads:
- * Runs on a library thread.
- *
- * Lifetimes:
- * `url` and `out_response` stay valid until the callback returns.
- */
-MLN_BINDING("failure=MLN_STATUS_NATIVE_ERROR")
-typedef mln_status (*mln_http_header_transform_callback)(
-  void* user_data, mln_resource_kind kind, mln_buffer_view url,
-  mln_http_header_transform_response* out_response MLN_BINDING("direction=out")
-);
 ```

@@ -18,19 +18,20 @@
 static const char empty_style_json[] =
   "{\"version\":8,\"sources\":{},\"layers\":[]}";
 
-static void keep_url(
+static mln_status keep_url(
   void* user_data, uint32_t kind, mln_buffer_view url,
-  mln_resource_transform_request request
+  mln_resource_transform_callback_response* out_response
 ) {
   (void)user_data;
   (void)kind;
   (void)url;
-  mln_resource_transform_request_release(request);
+  (void)out_response;
+  return MLN_STATUS_OK;
 }
 
 static mln_status add_no_headers(
   void* user_data, uint32_t kind, mln_buffer_view url,
-  mln_http_header_transform_response* out_response
+  mln_http_header_transform_callback_response* out_response
 ) {
   (void)user_data;
   (void)kind;
@@ -59,26 +60,10 @@ static void resource_transform_with_zero_size(void* descriptor) {
   ((mln_resource_transform*)descriptor)->size = 0;
 }
 
-static void resource_transform_without_callback_or_rules(void* descriptor) {
-  ((mln_resource_transform*)descriptor)->callback = NULL;
-}
-
-static void resource_transform_with_callback_and_rules(void* descriptor) {
-  static mln_resource_transform_rule rule;
-  rule =
-    (mln_resource_transform_rule){.size = sizeof(mln_resource_transform_rule)};
-  ((mln_resource_transform*)descriptor)->rules = &rule;
-  ((mln_resource_transform*)descriptor)->rule_count = 1;
-}
-
 static const mln_test_validation_case resource_transform_cases[] = {
   {"a well-formed transform", NULL, MLN_STATUS_OK, NULL},
   {"a zero size", resource_transform_with_zero_size,
    MLN_STATUS_INVALID_ARGUMENT, "size"},
-  {"neither a callback nor rules", resource_transform_without_callback_or_rules,
-   MLN_STATUS_INVALID_ARGUMENT, "rules"},
-  {"a callback with rules", resource_transform_with_callback_and_rules,
-   MLN_STATUS_INVALID_ARGUMENT, "rules"},
 };
 
 static void resource_transform_registration_validates_its_descriptor(void) {
@@ -111,7 +96,7 @@ static void reset_rule_under_test(void) {
   };
   rule_under_test = (mln_resource_transform_rule){
     .size = sizeof(mln_resource_transform_rule),
-    .flags = MLN_URL_MATCH_GLOB,
+    .flags = MLN_URL_MATCH_FLAG_GLOB,
     .url = MLN_BUFFER_LITERAL("http://127.0.0.1/**"),
     .parameters = &parameter_under_test,
     .parameter_count = 1,
@@ -132,8 +117,10 @@ static void rules_with_user_data(void* descriptor) {
   ((mln_resource_transform*)descriptor)->user_data = &context;
 }
 
-static void rules_with_a_queue(void* descriptor) {
-  ((mln_resource_transform*)descriptor)->queue = (mln_delivery_queue)1;
+static void release_nothing(void* user_data) { (void)user_data; }
+
+static void rules_with_a_user_data_release(void* descriptor) {
+  ((mln_resource_transform*)descriptor)->release_user_data = release_nothing;
 }
 
 static void rules_that_are_null(void* descriptor) {
@@ -155,11 +142,6 @@ static void rule_with_null_parameters(void* descriptor) {
   rule_under_test.parameters = NULL;
 }
 
-static void parameter_with_an_empty_name(void* descriptor) {
-  (void)descriptor;
-  parameter_under_test.name = (mln_buffer_view){0};
-}
-
 static void parameter_name_with_nul(void* descriptor) {
   (void)descriptor;
   parameter_under_test.name = (mln_buffer_view){.data = "a\0b", .size = 3};
@@ -174,9 +156,9 @@ static void parameter_value_that_is_not_utf8(void* descriptor) {
 static const mln_test_validation_case rules_transform_cases[] = {
   {"well-formed rules", NULL, MLN_STATUS_OK, NULL},
   {"rules with user_data", rules_with_user_data, MLN_STATUS_INVALID_ARGUMENT,
-   "user_data"},
-  {"rules with a queue", rules_with_a_queue, MLN_STATUS_INVALID_ARGUMENT,
-   "queue"},
+   "user data"},
+  {"rules with release_user_data", rules_with_a_user_data_release,
+   MLN_STATUS_INVALID_ARGUMENT, "user data"},
   {"null rules with a count", rules_that_are_null, MLN_STATUS_INVALID_ARGUMENT,
    "rules"},
   {"a rule with a zero size", rule_with_zero_size, MLN_STATUS_INVALID_ARGUMENT,
@@ -185,8 +167,6 @@ static const mln_test_validation_case rules_transform_cases[] = {
    MLN_STATUS_INVALID_ARGUMENT, "kind"},
   {"null parameters with a count", rule_with_null_parameters,
    MLN_STATUS_INVALID_ARGUMENT, "parameters"},
-  {"a parameter with an empty name", parameter_with_an_empty_name,
-   MLN_STATUS_INVALID_ARGUMENT, "name"},
   {"a parameter name with NUL", parameter_name_with_nul,
    MLN_STATUS_INVALID_ARGUMENT, "name"},
   {"a parameter value that is not UTF-8", parameter_value_that_is_not_utf8,
@@ -200,6 +180,7 @@ static void a_rules_transform_validates_its_rules(void) {
     .size = sizeof(mln_resource_transform),
     .rules = &rule_under_test,
     .rule_count = 1,
+    .rule_size = sizeof(mln_resource_transform_rule),
   };
   mln_test_run_validation_table(
     rules_transform_cases,
@@ -229,16 +210,6 @@ static void header_transform_with_zero_size(void* descriptor) {
   ((mln_http_header_transform*)descriptor)->size = 0;
 }
 
-#if MLN_TEST_HEADER_TRANSFORM_SUPPORTED
-static void header_transform_with_rules(void* descriptor) {
-  static mln_http_header_rule rule;
-  rule = (mln_http_header_rule){.size = sizeof(mln_http_header_rule)};
-  rule.url = (mln_buffer_view)MLN_BUFFER_LITERAL("http://127.0.0.1/unused");
-  ((mln_http_header_transform*)descriptor)->rules = &rule;
-  ((mln_http_header_transform*)descriptor)->rule_count = 1;
-}
-#endif
-
 // A transport that cannot drop a transformed header when a redirect changes
 // origin reports MLN_STATUS_UNSUPPORTED rather than leak the credential to the
 // redirect's destination.
@@ -250,10 +221,6 @@ static const mln_test_validation_case header_transform_cases[] = {
 #endif
   {"a zero size", header_transform_with_zero_size, MLN_STATUS_INVALID_ARGUMENT,
    "size"},
-#if MLN_TEST_HEADER_TRANSFORM_SUPPORTED
-  {"a callback with rules", header_transform_with_rules,
-   MLN_STATUS_INVALID_ARGUMENT, "rules"},
-#endif
 };
 
 static void header_transform_registration_validates_its_descriptor(void) {
@@ -272,53 +239,6 @@ static void header_transform_registration_validates_its_descriptor(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-typedef struct header_case {
-  const char* label;
-  const char* name;
-  size_t name_size;
-  const char* value;
-  size_t value_size;
-} header_case;
-
-// Headers the helper refuses: malformed names, values that could split the
-// request, values that are not UTF-8, and headers MapLibre or the transport
-// manage themselves.
-static const header_case refused_headers[] = {
-  {"a name with a space", "Bad Name", 8, "value", 5},
-  {"a value with a line break", "Authorization", 13, "bad\r\nvalue", 10},
-  {"a managed header", "Range", 5, "bytes=0-1", 9},
-  {"a value that is not UTF-8", "Authorization", 13, invalid_utf8,
-   sizeof(invalid_utf8)},
-  {"a null name", NULL, 1, "value", 5},
-  {"a value with NUL", "X-Name", 6, "before\0after", 12},
-};
-
-static void a_header_needs_a_transform_invocation_and_a_valid_field(void) {
-  mln_http_header_transform_response response = {
-    .size = sizeof(mln_http_header_transform_response),
-  };
-  MLN_TEST_STATUS(
-    MLN_STATUS_INVALID_STATE,
-    mln_http_header_transform_response_set_header(
-      &response, (mln_buffer_view){.data = "X-Test", .size = 6},
-      (mln_buffer_view){.data = "value", .size = 5}, NULL
-    )
-  );
-  for (size_t index = 0;
-       index < sizeof(refused_headers) / sizeof(refused_headers[0]);
-       index += 1) {
-    const header_case* row = &refused_headers[index];
-    TEST_ASSERT_EQUAL_INT_MESSAGE(
-      MLN_STATUS_INVALID_ARGUMENT,
-      mln_http_header_transform_response_set_header(
-        &response, (mln_buffer_view){.data = row->name, .size = row->name_size},
-        (mln_buffer_view){.data = row->value, .size = row->value_size}, NULL
-      ),
-      row->label
-    );
-  }
-}
-
 #if MLN_TEST_PLATFORM_HTTP
 
 // Rewrites URLs whose path starts /a/ to /b/, and counts its calls.
@@ -326,9 +246,9 @@ typedef struct rewriting_transform {
   atomic_int calls;
 } rewriting_transform;
 
-static void rewrite_a_to_b(
+static mln_status rewrite_a_to_b(
   void* user_data, uint32_t kind, mln_buffer_view url_view,
-  mln_resource_transform_request request
+  mln_resource_transform_callback_response* out_response
 ) {
   const char* url = url_view.data;
   (void)kind;
@@ -341,17 +261,13 @@ static void rewrite_a_to_b(
                                        rewritten, sizeof(rewritten), "%.*sb/%s",
                                        (int)(path - url + 1), url, path + 3
                                      );
-  if (written > 0 && (size_t)written < sizeof(rewritten)) {
-    TEST_ASSERT_EQUAL_INT(
-      MLN_STATUS_OK,
-      mln_resource_transform_request_complete(
-        request, (mln_buffer_view){.data = rewritten, .size = (size_t)written},
-        NULL
-      )
-    );
-    return;
+  if (written <= 0 || (size_t)written >= sizeof(rewritten)) {
+    return MLN_STATUS_OK;
   }
-  mln_resource_transform_request_release(request);
+  return mln_resource_transform_callback_response_set(
+    out_response,
+    (mln_buffer_view){.data = rewritten, .size = (size_t)written}, NULL
+  );
 }
 
 static void load_from_server(
@@ -470,7 +386,7 @@ static void a_rules_transform_adds_query_parameters(void) {
   const mln_resource_transform_rule rules[] = {
     {.size = sizeof(mln_resource_transform_rule),
      .kinds = MLN_RESOURCE_KIND_FLAG_TILE,
-     .flags = MLN_URL_MATCH_GLOB,
+     .flags = MLN_URL_MATCH_FLAG_GLOB,
      .url = MLN_BUFFER_LITERAL("**"),
      .parameters = &tile_parameter,
      .parameter_count = 1},
@@ -479,12 +395,12 @@ static void a_rules_transform_adds_query_parameters(void) {
      .parameters = &exact_parameter,
      .parameter_count = 1},
     {.size = sizeof(mln_resource_transform_rule),
-     .flags = MLN_URL_MATCH_GLOB,
+     .flags = MLN_URL_MATCH_FLAG_GLOB,
      .url = mln_buffer_view_from_cstr(glob),
      .parameters = glob_parameters,
      .parameter_count = 2},
     {.size = sizeof(mln_resource_transform_rule),
-     .flags = MLN_URL_MATCH_GLOB,
+     .flags = MLN_URL_MATCH_FLAG_GLOB,
      .url = mln_buffer_view_from_cstr(glob_tree),
      .parameters = &shadowed_parameter,
      .parameter_count = 1},
@@ -494,6 +410,7 @@ static void a_rules_transform_adds_query_parameters(void) {
     .size = sizeof(mln_resource_transform),
     .rules = rules,
     .rule_count = sizeof(rules) / sizeof(rules[0]),
+    .rule_size = sizeof(mln_resource_transform_rule),
   };
   MLN_TEST_OK(mln_test_set_resource_transform(runtime, &transform));
 
@@ -514,13 +431,13 @@ static void a_rules_transform_adds_query_parameters(void) {
   // which the cache can't answer.
   const mln_resource_transform_rule invalid_rule = {
     .size = sizeof(mln_resource_transform_rule),
-    .parameters = &(const mln_url_query_parameter){.name = {0}},
-    .parameter_count = 1,
+    .kinds = 1U << 31U,
   };
   const mln_resource_transform invalid = {
     .size = sizeof(mln_resource_transform),
     .rules = &invalid_rule,
     .rule_count = 1,
+    .rule_size = sizeof(mln_resource_transform_rule),
   };
   MLN_TEST_INVALID(mln_test_set_resource_transform(runtime, &invalid));
   load_from_server(runtime, server, "/glob/style.json?v=2", true);
@@ -549,7 +466,7 @@ static void a_retry_keeps_the_parameters_of_its_first_request(void) {
   };
   const mln_resource_transform_rule rule = {
     .size = sizeof(mln_resource_transform_rule),
-    .flags = MLN_URL_MATCH_GLOB,
+    .flags = MLN_URL_MATCH_FLAG_GLOB,
     .url = MLN_BUFFER_LITERAL("**"),
     .parameters = &parameter,
     .parameter_count = 1,
@@ -558,6 +475,7 @@ static void a_retry_keeps_the_parameters_of_its_first_request(void) {
     .size = sizeof(mln_resource_transform),
     .rules = &rule,
     .rule_count = 1,
+    .rule_size = sizeof(mln_resource_transform_rule),
   };
   mln_runtime runtime = mln_test_create_runtime();
   MLN_TEST_OK(mln_test_set_resource_transform(runtime, &transform));
@@ -580,15 +498,15 @@ static char provided_url[256];
 static atomic_bool provided;
 
 static void record_and_pass_through(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)user_data;
   if (!atomic_load(&provided)) {
-    const size_t size = request->requested_url.size < sizeof(provided_url)
-                          ? request->requested_url.size
+    const size_t size = info->requested_url.size < sizeof(provided_url)
+                          ? info->requested_url.size
                           : sizeof(provided_url) - 1;
-    memcpy(provided_url, request->requested_url.data, size);
+    memcpy(provided_url, info->requested_url.data, size);
     provided_url[size] = '\0';
     mln_test_flag_set(&provided);
   }
@@ -610,7 +528,7 @@ static void a_passed_through_request_reaches_the_rules(void) {
   };
   const mln_resource_transform_rule rule = {
     .size = sizeof(mln_resource_transform_rule),
-    .flags = MLN_URL_MATCH_GLOB,
+    .flags = MLN_URL_MATCH_FLAG_GLOB,
     .url = MLN_BUFFER_LITERAL("**"),
     .parameters = &parameter,
     .parameter_count = 1,
@@ -619,6 +537,7 @@ static void a_passed_through_request_reaches_the_rules(void) {
     .size = sizeof(mln_resource_transform),
     .rules = &rule,
     .rule_count = 1,
+    .rule_size = sizeof(mln_resource_transform_rule),
   };
   atomic_store(&provided, false);
   mln_runtime runtime = mln_test_create_runtime();
@@ -652,9 +571,9 @@ typedef struct image_kind_probe {
 
 static const char overlay_path[] = "/overlay.png";
 
-static void record_image_resource_kind(
+static mln_status record_image_resource_kind(
   void* user_data, uint32_t kind, mln_buffer_view url_view,
-  mln_resource_transform_request request
+  mln_resource_transform_callback_response* out_response
 ) {
   const char* url = url_view.data;
   image_kind_probe* probe = user_data;
@@ -666,16 +585,14 @@ static void record_image_resource_kind(
     );
     mln_test_flag_set(&probe->resource_seen);
   }
-  TEST_ASSERT_EQUAL_INT(
-    MLN_STATUS_OK,
-    mln_resource_transform_request_complete(request, url_view, NULL)
-  );
+  (void)out_response;
+  return MLN_STATUS_OK;
 }
 
 #if MLN_TEST_HEADER_TRANSFORM_SUPPORTED
 static mln_status record_image_header_kind(
   void* user_data, uint32_t kind, mln_buffer_view url_view,
-  mln_http_header_transform_response* out_response
+  mln_http_header_transform_callback_response* out_response
 ) {
   const char* url = url_view.data;
   (void)out_response;
@@ -772,19 +689,21 @@ typedef struct token_transform {
   atomic_uint last_kind;
 } token_transform;
 
+static const mln_http_header token = {
+  .name = {.data = token_header, .size = sizeof(token_header) - 1},
+  .value = {.data = token_value, .size = sizeof(token_value) - 1},
+};
+
 static mln_status add_token(
   void* user_data, uint32_t kind, mln_buffer_view url,
-  mln_http_header_transform_response* out_response
+  mln_http_header_transform_callback_response* out_response
 ) {
   (void)url;
   token_transform* transform = user_data;
   atomic_fetch_add(&transform->calls, 1);
   atomic_store(&transform->last_kind, kind);
-  return mln_http_header_transform_response_set_header(
-    out_response,
-    (mln_buffer_view){.data = token_header, .size = sizeof(token_header) - 1},
-    (mln_buffer_view){.data = token_value, .size = sizeof(token_value) - 1},
-    NULL
+  return mln_http_header_transform_callback_response_push(
+    out_response, &token, NULL
   );
 }
 
@@ -893,7 +812,7 @@ static void header_rules_see_the_rewritten_url(void) {
   };
   const mln_resource_transform_rule rule = {
     .size = sizeof(mln_resource_transform_rule),
-    .flags = MLN_URL_MATCH_GLOB,
+    .flags = MLN_URL_MATCH_FLAG_GLOB,
     .url = MLN_BUFFER_LITERAL("**"),
     .parameters = &parameter,
     .parameter_count = 1,
@@ -902,6 +821,7 @@ static void header_rules_see_the_rewritten_url(void) {
     .size = sizeof(mln_resource_transform),
     .rules = &rule,
     .rule_count = 1,
+    .rule_size = sizeof(mln_resource_transform_rule),
   };
   const mln_http_header header = {
     .name = {.data = token_header, .size = sizeof(token_header) - 1},
@@ -917,6 +837,7 @@ static void header_rules_see_the_rewritten_url(void) {
     .size = sizeof(mln_http_header_transform),
     .rules = &header_rule,
     .rule_count = 1,
+    .rule_size = sizeof(mln_http_header_rule),
   };
   mln_runtime runtime = mln_test_create_runtime();
   MLN_TEST_OK(mln_test_set_resource_transform(runtime, &transform));
@@ -924,6 +845,119 @@ static void header_rules_see_the_rewritten_url(void) {
 
   load_from_server(runtime, server, "/keyed.json", true);
   TEST_ASSERT_TRUE(request_carried_token(server, "/keyed.json"));
+  mln_test_destroy_runtime(runtime);
+  mln_test_http_server_stop(server);
+}
+
+// What a header transform's pushes returned, and the response it filled.
+typedef struct pushing_transform {
+  atomic_bool called;
+  mln_status statuses[8];
+  mln_http_header_transform_callback_response* response;
+} pushing_transform;
+
+// Headers that the library drops: malformed names, values that could split
+// the request, and headers that the library or the transport manage.
+static const mln_http_header dropped_headers[] = {
+  {.name = MLN_BUFFER_LITERAL("Bad Name"), .value = MLN_BUFFER_LITERAL("a")},
+  {.name = MLN_BUFFER_LITERAL("X-Split"),
+   .value = MLN_BUFFER_LITERAL("bad\r\nvalue")},
+  {.name = MLN_BUFFER_LITERAL("Range"), .value = MLN_BUFFER_LITERAL("bytes=0-1")},
+};
+
+// Headers that a push refuses, as text it can't read.
+static const mln_http_header refused_headers[] = {
+  {.name = {.data = NULL, .size = 1}, .value = MLN_BUFFER_LITERAL("a")},
+  {.name = MLN_BUFFER_LITERAL("X-Nul"), .value = {.data = "a\0b", .size = 3}},
+  {.name = MLN_BUFFER_LITERAL("X-Bytes"),
+   .value = {.data = invalid_utf8, .size = sizeof(invalid_utf8)}},
+};
+
+#define DROPPED_COUNT (sizeof(dropped_headers) / sizeof(dropped_headers[0]))
+#define REFUSED_COUNT (sizeof(refused_headers) / sizeof(refused_headers[0]))
+
+static mln_status push_each_header(
+  void* user_data, uint32_t kind, mln_buffer_view url,
+  mln_http_header_transform_callback_response* out_response
+) {
+  (void)kind;
+  (void)url;
+  pushing_transform* probe = user_data;
+  if (atomic_load(&probe->called)) return MLN_STATUS_OK;
+  size_t next = 0;
+  for (size_t index = 0; index < DROPPED_COUNT; index += 1) {
+    probe->statuses[next++] = mln_http_header_transform_callback_response_push(
+      out_response, &dropped_headers[index], NULL
+    );
+  }
+  for (size_t index = 0; index < REFUSED_COUNT; index += 1) {
+    probe->statuses[next++] = mln_http_header_transform_callback_response_push(
+      out_response, &refused_headers[index], NULL
+    );
+  }
+  probe->statuses[next] = mln_http_header_transform_callback_response_push(
+    out_response, &token, NULL
+  );
+  probe->response = out_response;
+  mln_test_flag_set(&probe->called);
+  return MLN_STATUS_OK;
+}
+
+// A request carries the headers that it can, and a response takes headers
+// only while its callback runs.
+static void a_header_transform_sends_only_headers_it_can(void) {
+  static const mln_test_http_route routes[] = {
+    {.path = "/pushed.json",
+     .body = empty_style_json,
+     .body_size = sizeof(empty_style_json) - 1},
+  };
+  mln_test_http_server* server = mln_test_http_server_start(routes, 1);
+  pushing_transform probe = {0};
+  atomic_init(&probe.called, false);
+  mln_runtime runtime = mln_test_create_runtime();
+  const mln_http_header_transform transform = {
+    .size = sizeof(mln_http_header_transform),
+    .callback = push_each_header,
+    .user_data = &probe,
+  };
+  MLN_TEST_OK(mln_test_set_http_header_transform(runtime, &transform));
+  load_from_server(runtime, server, "/pushed.json", true);
+  TEST_ASSERT_TRUE(atomic_load(&probe.called));
+
+  for (size_t index = 0; index < DROPPED_COUNT; index += 1) {
+    MLN_TEST_OK(probe.statuses[index]);
+  }
+  for (size_t index = 0; index < REFUSED_COUNT; index += 1) {
+    MLN_TEST_INVALID(probe.statuses[DROPPED_COUNT + index]);
+  }
+  MLN_TEST_OK(probe.statuses[DROPPED_COUNT + REFUSED_COUNT]);
+  TEST_ASSERT_TRUE(request_carried_token(server, "/pushed.json"));
+  static const char* const absent[] = {
+    "Bad Name", "X-Split", "X-Nul", "X-Bytes"
+  };
+  char value[64];
+  for (size_t index = 0; index < sizeof(absent) / sizeof(absent[0]);
+       index += 1) {
+    TEST_ASSERT_FALSE_MESSAGE(
+      mln_test_http_server_request_header(
+        server, "/pushed.json", 0, absent[index], value, sizeof(value)
+      ),
+      absent[index]
+    );
+  }
+  TEST_ASSERT_FALSE(mln_test_http_server_request_header(
+    server, "/pushed.json", 0, "Range", value, sizeof(value)
+  ));
+
+  MLN_TEST_STATUS(
+    MLN_STATUS_INVALID_STATE,
+    mln_http_header_transform_callback_response_push(
+      probe.response, &token, NULL
+    )
+  );
+  MLN_TEST_INVALID(
+    mln_http_header_transform_callback_response_push(NULL, &token, NULL)
+  );
   mln_test_destroy_runtime(runtime);
   mln_test_http_server_stop(server);
 }
@@ -1029,7 +1063,7 @@ static void user_agent_defaults_and_header_transform_overrides_work(void) {
   };
   const mln_http_header_rule rule = {
     .size = sizeof(mln_http_header_rule),
-    .flags = MLN_URL_MATCH_GLOB,
+    .flags = MLN_URL_MATCH_FLAG_GLOB,
     .url = MLN_BUFFER_LITERAL("**"),
     .headers = &header,
     .header_count = 1,
@@ -1038,6 +1072,7 @@ static void user_agent_defaults_and_header_transform_overrides_work(void) {
     .size = sizeof(mln_http_header_transform),
     .rules = &rule,
     .rule_count = 1,
+    .rule_size = sizeof(mln_http_header_rule),
   };
   MLN_TEST_OK(mln_test_set_http_header_transform(runtime, &transform));
 
@@ -1059,7 +1094,6 @@ MLN_TEST_GROUP {
   RUN_TEST(resource_transform_registration_validates_its_descriptor);
   RUN_TEST(a_rules_transform_validates_its_rules);
   RUN_TEST(header_transform_registration_validates_its_descriptor);
-  RUN_TEST(a_header_needs_a_transform_invocation_and_a_valid_field);
 #if MLN_TEST_PLATFORM_HTTP
   RUN_TEST(a_resource_transform_rewrites_until_cleared);
   RUN_TEST(a_rules_transform_adds_query_parameters);
@@ -1069,6 +1103,7 @@ MLN_TEST_GROUP {
 #endif
 #if MLN_TEST_PLATFORM_HTTP && MLN_TEST_HEADER_TRANSFORM_SUPPORTED
   RUN_TEST(a_header_transform_adds_headers_until_cleared);
+  RUN_TEST(a_header_transform_sends_only_headers_it_can);
   RUN_TEST(a_header_transform_skips_requests_that_are_not_http);
   RUN_TEST(a_redirect_keeps_headers_only_within_the_origin);
   RUN_TEST(header_rules_see_the_rewritten_url);

@@ -228,6 +228,27 @@
     "runner": "blacksmith-6vcpu-macos-26",
     "mise_env": "target-apple"
   },
+  {
+    "job": "native-package",
+    "variant": "linux-x64",
+    "unit": "native-package",
+    "platform": "linux-x64",
+    "runner": "blacksmith-4vcpu-ubuntu-2604"
+  },
+  {
+    "job": "native-package",
+    "variant": "macos-arm64",
+    "unit": "native-package",
+    "platform": "macos-arm64",
+    "runner": "blacksmith-6vcpu-macos-26"
+  },
+  { "job": "zig", "unit": "zig" },
+  { "job": "cpp", "unit": "cpp" },
+  { "job": "swift", "unit": "swift" },
+  { "job": "python", "unit": "python" },
+  { "job": "go", "unit": "go" },
+  { "job": "dotnet", "unit": "dotnet" },
+  { "job": "dart", "unit": "dart" },
   { "job": "web", "unit": "web" },
   { "job": "bench", "unit": "bench" }
 ]

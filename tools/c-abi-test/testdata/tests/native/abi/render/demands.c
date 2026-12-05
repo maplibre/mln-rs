@@ -54,9 +54,9 @@ static void fence_driver(const mln_test_render_fixture* fixture) {
 static mln_render_frame_result take_one_result(
   const mln_test_render_fixture* fixture
 ) {
-  mln_render_frame_batch batch = mln_test_render_wait_for_results(fixture);
+  mln_test_frame_batch batch = mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   return result;
 }
 
@@ -70,34 +70,30 @@ static bool frame_woke(void* context) {
   return atomic_load(&wait->fixture->frame_wakes) != wait->before;
 }
 
-static void frame_results_wake_the_host_and_drain_into_an_owned_batch(void) {
+static void frame_results_wake_the_host_and_drain_into_a_lent_list(void) {
   mln_runtime runtime;
   mln_map map;
   mln_test_render_fixture fixture = {0};
   attach(&runtime, &map, &fixture);
   mln_diagnostic diagnostic = {.size = sizeof(diagnostic)};
-  // The drain checks its view before it looks for results.
-  mln_render_frame_batch unread = MLN_HANDLE_NULL;
-  MLN_TEST_INVALID(mln_render_session_drain_frame_results(
-    fixture.session, &unread, NULL, &diagnostic
-  ));
+  // The drain checks its list before it looks for results.
+  MLN_TEST_INVALID(
+    mln_render_session_drain_frame_results(fixture.session, NULL, &diagnostic)
+  );
   TEST_ASSERT_GREATER_THAN_size_t(0, strlen(diagnostic.message));
-  mln_render_frame_batch_view small = {.size = sizeof(small) - 1};
-  MLN_TEST_INVALID(mln_render_session_drain_frame_results(
-    fixture.session, &unread, &small, NULL
-  ));
-  TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, unread);
-  mln_render_frame_batch empty = MLN_HANDLE_NULL;
+  mln_render_frame_result_list small = {.size = sizeof(small) - 1};
+  MLN_TEST_INVALID(
+    mln_render_session_drain_frame_results(fixture.session, &small, NULL)
+  );
   const mln_render_frame_result stale = {.size = sizeof(stale)};
-  mln_render_frame_batch_view empty_view = {
-    .size = sizeof(empty_view), .results = &stale, .result_count = 1
+  mln_render_frame_result_list empty_view = {
+    .size = sizeof(empty_view), .items = &stale, .count = 1
   };
   MLN_TEST_OK(mln_render_session_drain_frame_results(
-    fixture.session, &empty, &empty_view, &diagnostic
+    fixture.session, &empty_view, &diagnostic
   ));
-  TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, empty);
-  TEST_ASSERT_NULL(empty_view.results);
-  TEST_ASSERT_EQUAL_size_t(0, empty_view.result_count);
+  TEST_ASSERT_NULL(empty_view.items);
+  TEST_ASSERT_EQUAL_size_t(0, empty_view.count);
   TEST_ASSERT_EQUAL_size_t(0, strlen(diagnostic.message));
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
   demand.flags = 1U << 8U;
@@ -115,18 +111,16 @@ static void frame_results_wake_the_host_and_drain_into_an_owned_batch(void) {
     &fixture, frame_woke, &wake, mln_test_deadline_default(), "a frame wake"
   ));
   const unsigned int woke = atomic_load(&fixture.frame_wakes);
-  mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
+  mln_test_frame_batch batch = mln_test_render_wait_for_results(&fixture);
   TEST_ASSERT_EQUAL_UINT32(woke, atomic_load(&fixture.frame_wakes));
 
-  const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
-  TEST_ASSERT_EQUAL_UINT32(sizeof(mln_render_frame_result), view.result_size);
-  TEST_ASSERT_EQUAL_size_t(1, view.result_count);
+  const mln_render_frame_result_list view = mln_test_render_batch_view(batch);
+  TEST_ASSERT_EQUAL_UINT32(sizeof(mln_render_frame_result), view.item_size);
+  TEST_ASSERT_EQUAL_size_t(1, view.count);
   const mln_render_frame_result* result = mln_test_render_view_result(&view, 0);
   TEST_ASSERT_EQUAL_UINT32(sizeof(mln_render_frame_result), result->size);
   TEST_ASSERT_EQUAL_UINT64(201, result->token);
-  mln_render_frame_batch_release(batch);
-  mln_render_frame_batch_release(batch);
-  mln_render_frame_batch_release(MLN_HANDLE_NULL);
+  mln_test_frame_batch_release(batch);
   detach(runtime, map, &fixture);
 }
 
@@ -178,14 +172,14 @@ static void a_barrier_ends_a_demand_while_the_ring_stays_acquired(void) {
     MLN_STATUS_OK, &fixture,
     mln_render_session_detach(fixture.session, &completion.descriptor, NULL)
   );
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture.session, &batch, NULL));
-  const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
+  const mln_render_frame_result_list view = mln_test_render_batch_view(batch);
   bool reported = false;
-  for (size_t index = 0; index < view.result_count; index += 1) {
+  for (size_t index = 0; index < view.count; index += 1) {
     reported |= mln_test_render_view_result(&view, index)->token == 503;
   }
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_TRUE(reported);
   snapshot = read_snapshot(fixture.session);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_SESSION_STATE_DETACHED, snapshot.state);
@@ -400,17 +394,17 @@ typedef struct keepalive_wait {
 static bool still_completed_under_keepalive(void* context) {
   keepalive_wait* wait = context;
   if (wait->demand_pending) {
-    mln_render_frame_batch batch = MLN_HANDLE_NULL;
+    mln_test_frame_batch batch = MLN_HANDLE_NULL;
     const mln_status drained =
       mln_test_drain_frame_results(wait->fixture->session, &batch, NULL);
     if (drained == MLN_STATUS_OK && batch == MLN_HANDLE_NULL) {
       return false;
     }
-    mln_render_frame_batch_release(batch);
+    mln_test_frame_batch_release(batch);
     wait->failed = drained != MLN_STATUS_OK;
     wait->demand_pending = false;
     const mln_gpu_sync done = {
-      .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_CPU_COMPLETE
+      .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_KIND_CPU_COMPLETE
     };
     mln_acquired_frame frame = MLN_HANDLE_NULL;
     while (
@@ -466,7 +460,7 @@ static void demand_waiting(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
   demand.token = token;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
 }
@@ -481,21 +475,19 @@ static void expect_waiting(const mln_test_render_fixture* fixture) {
       fixture->session, &completion.descriptor, NULL
     )
   );
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture->session, &batch, NULL));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
 }
 
 static void move_camera(mln_map map, double zoom) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = zoom;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_ZOOM;
+  update.zoom = zoom;
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
 }
 
 static void a_waiting_demand_renders_the_next_map_update(void) {
@@ -583,27 +575,27 @@ static void a_burst_of_held_commands_renders_in_one_frame(void) {
   detach(runtime, map, &fixture);
 }
 
-static mln_camera_update zoom_update(double zoom) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = zoom;
+static mln_camera_options zoom_update(double zoom) {
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_ZOOM;
+  update.zoom = zoom;
   return update;
 }
 
 static void update_zoom(
   mln_map map, double zoom, const mln_completion* completion
 ) {
-  const mln_camera_update update = zoom_update(zoom);
-  MLN_TEST_OK(mln_map_update_camera(map, &update, completion, NULL));
+  const mln_camera_options update = zoom_update(zoom);
+  MLN_TEST_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, completion, NULL
+  ));
 }
 
 static mln_status zoom_to_two(void* context, const mln_completion* completion) {
-  const mln_camera_update update = zoom_update(2.0);
+  const mln_camera_options update = zoom_update(2.0);
   return mln_map_update_camera(
-    *(const mln_map*)context, &update, completion, NULL
+    *(const mln_map*)context, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL,
+    completion, NULL
   );
 }
 
@@ -611,7 +603,7 @@ static mln_status zoom_to_two(void* context, const mln_completion* completion) {
 // such a session would otherwise run it during the service.
 static void expect_demand_waits(const mln_test_render_fixture* fixture) {
   MLN_TEST_OK(mln_test_render_fixture_service(fixture));
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture->session, &batch, NULL));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
 }
@@ -642,12 +634,13 @@ static void a_demand_shows_the_commands_sent_before_it(void) {
 
   mln_test_gate_release(&gate);
   MLN_TEST_OK(mln_test_completion_finish(&moved));
+  mln_map_snapshot moved_snapshot = {.size = sizeof(moved_snapshot)};
+  MLN_TEST_OK(mln_map_get_snapshot(map, &moved_snapshot, NULL));
   const mln_render_frame_result result = take_one_result(&fixture);
   TEST_ASSERT_EQUAL_UINT64(631, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   TEST_ASSERT_GREATER_OR_EQUAL_UINT64(
-    mln_test_completion_render_update_generation(&moved),
-    result.map_update_generation
+    moved_snapshot.latest_render_update_generation, result.map_update_generation
   );
   TEST_ASSERT_EQUAL_DOUBLE(3.0, result.view.camera.zoom);
   mln_test_completion_destroy(&moved);
@@ -726,7 +719,7 @@ static void a_waiting_demand_ends_by_supersession_barrier_or_detach(void) {
   mln_test_render_fixture fixture = {0};
   attach(&runtime, &map, &fixture);
   mln_frame_demand forced_wait = {.size = sizeof(mln_frame_demand)};
-  forced_wait.flags = MLN_FRAME_DEMAND_FORCE | MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  forced_wait.flags = MLN_FRAME_DEMAND_FLAG_FORCE | MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
   MLN_TEST_INVALID(
     mln_render_session_demand_frame(fixture.session, &forced_wait, NULL)
   );
@@ -765,7 +758,7 @@ static void a_waiting_demand_ends_by_supersession_barrier_or_detach(void) {
 }
 
 MLN_TEST_GROUP {
-  RUN_TEST(frame_results_wake_the_host_and_drain_into_an_owned_batch);
+  RUN_TEST(frame_results_wake_the_host_and_drain_into_a_lent_list);
   RUN_TEST(a_barrier_ends_a_demand_while_the_ring_stays_acquired);
   RUN_TEST(sustained_demands_past_the_ring_depth_keep_the_newest_frames);
   RUN_TEST(resizes_apply_in_order_and_publish_generations);

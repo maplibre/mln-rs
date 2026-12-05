@@ -1,0 +1,5 @@
+error: a lifetime is a type fact: borrow the parameter (`&str`), or say it in the body
+  --> tests/ui/fail/lifetimes_section.rs:16:8
+   |
+16 | pub fn log(message: &str) {}
+   |        ^^^

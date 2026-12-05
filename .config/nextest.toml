@@ -59,14 +59,16 @@ default-filter = """
 
 # The tests that a target's device runs (`mise run ci:target`, tools/device-farm):
 # every test but the render suite through the worker codec, which runs on Linux
-# x64 only.
+# x64 only, and the binding macros' compile tests, which run Cargo, which only
+# the host has.
 [profile.target]
-default-filter = "not test(=render_tests::render_tests_through_the_codec)"
+default-filter = "not test(=render_tests::render_tests_through_the_codec) & not binary_id(mln-rs-ffi-macros::ui)"
 
 # Android's and OpenHarmony's devices run each test from a copy of its package,
 # without the host's binaries: not the tests of proc-macro crates, which are
-# built for the host, nor those of the render runner's worker processes, which
-# run the render-test binary. The render suite runs in the test's process there
+# built for the host, nor the binding macros' compile tests, which run Cargo,
+# nor those of the render runner's worker processes, which run the render-test
+# binary. The render suite runs in the test's process there
 # (MLN_RENDER_TEST_JOBS), so it takes longer than the slow timeout allows
 # elsewhere, and starts first, since it's the slowest.
 [[profile.target.overrides]]
@@ -74,6 +76,7 @@ platform = 'cfg(any(target_os = "android", target_env = "ohos"))'
 default-filter = """
 platform(target)
 & not test(=render_tests::render_tests_through_the_codec)
+& not binary_id(mln-rs-ffi-macros::ui)
 & not (package(mln-rs-render-test) & test(/^jobs::/))
 """
 

@@ -1,0 +1,5 @@
+# The tests' checks: the binding's, but a test reads an optional's value
+# after doctest's REQUIRE checks that it holds one, which clang-tidy can't
+# see.
+InheritParentConfig: true
+Checks: -bugprone-unchecked-optional-access

@@ -49,13 +49,13 @@ static void an_attached_session_holds_its_map(void) {
   TEST_ASSERT_EQUAL_UINT32(fixture.driver, capabilities.driver);
   TEST_ASSERT_EQUAL_UINT32(2, capabilities.texture_ring_depth);
   TEST_ASSERT_BITS_HIGH(
-    MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION, capabilities.flags
+    MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION, capabilities.flags
   );
   // A caller driver attaches only when the host services it, so the session
   // is still attaching after submission, and wakes the host for its driver
   // work before any service.
   const bool caller =
-    fixture.driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD;
+    fixture.driver == MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD;
   if (caller) {
     TEST_ASSERT_TRUE(fixture.observed_attaching);
     TEST_ASSERT_TRUE(fixture.observed_driver_ready);
@@ -113,12 +113,12 @@ static void an_attached_session_holds_its_map(void) {
     MLN_RENDER_SESSION_STATE_ATTACHED, read_snapshot(fixture.session).state
   );
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
+  mln_test_frame_batch batch = mln_test_render_wait_for_results(&fixture);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_RESULT_RENDERED,
     mln_test_render_batch_result(batch, 0).disposition
   );
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
 
   mln_test_render_fixture_destroy(&fixture);
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &second));
@@ -205,7 +205,8 @@ static void a_detached_session_frees_its_map_and_refuses_work(void) {
   MLN_TEST_INVALID_STATE(
     mln_render_session_get_snapshot(detached, &snapshot, NULL)
   );
-  MLN_TEST_INVALID_STATE(mln_render_session_dispose(detached, NULL));
+  // A dispose leaves a released session as it is.
+  MLN_TEST_OK(mln_render_session_dispose(detached, NULL));
   MLN_TEST_INVALID(
     mln_render_session_reduce_memory_use(MLN_HANDLE_NULL, &discard, NULL)
   );
@@ -233,7 +234,7 @@ typedef struct maintenance_probe {
 } maintenance_probe;
 
 static void drain_tokens(maintenance_probe* probe) {
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   const mln_status drained =
     mln_test_drain_frame_results(probe->session, &batch, NULL);
   if (drained != MLN_STATUS_OK) {
@@ -241,8 +242,8 @@ static void drain_tokens(maintenance_probe* probe) {
     return;
   }
   if (batch == MLN_HANDLE_NULL) return;
-  const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
-  for (size_t index = 0; index < view.result_count; index += 1) {
+  const mln_render_frame_result_list view = mln_test_render_batch_view(batch);
+  for (size_t index = 0; index < view.count; index += 1) {
     if (
       probe->token_count == sizeof(probe->tokens) / sizeof(probe->tokens[0])
     ) {
@@ -250,12 +251,12 @@ static void drain_tokens(maintenance_probe* probe) {
       break;
     }
     const mln_render_frame_result* result = MLN_STRIDED_AT(
-      mln_render_frame_result, view.results, view.result_size, index
+      mln_render_frame_result, view.items, view.item_size, index
     );
     probe->tokens[probe->token_count] = result->token;
     probe->token_count += 1;
   }
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
 }
 
 static void maintenance_completed(
@@ -418,7 +419,7 @@ static void abandon_completes_pending_work_and_invalidates_accessors(void) {
   TEST_ASSERT_EQUAL_UINT32(1, abandoned.quarantined_resource_count);
 #endif
   TEST_ASSERT_TRUE(mln_test_completion_poll(&pending));
-  if (fixture.driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD) {
+  if (fixture.driver == MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD) {
     MLN_TEST_STATUS(
       MLN_STATUS_TARGET_LOST, mln_test_completion_status(&pending)
     );
@@ -450,7 +451,7 @@ static void abandon_at_exit_keeps_every_graphics_object(void) {
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &fixture));
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_test_frame_batch_release(mln_test_render_wait_for_results(&fixture));
 
   mln_render_abandon_result abandoned = {
     .size = sizeof(mln_render_abandon_result)
@@ -527,7 +528,7 @@ static void abandon_from_a_driver_completion_is_busy(void) {
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &fixture));
   // A rendered frame gives the maintenance command a renderer to act on.
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_test_frame_batch_release(mln_test_render_wait_for_results(&fixture));
 
   for (size_t row = 0;
        row < sizeof(driver_run_commands) / sizeof(driver_run_commands[0]);
@@ -696,7 +697,7 @@ static void a_demand_made_while_attaching_renders_after_the_attach(void) {
   MLN_TEST_OK(
     mln_test_render_fixture_start_attach(map, &options, &completion, &fixture)
   );
-  if (fixture.driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD) {
+  if (fixture.driver == MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD) {
     TEST_ASSERT_EQUAL_UINT32(
       MLN_RENDER_SESSION_STATE_ATTACHING, read_snapshot(fixture.session).state
     );
@@ -712,10 +713,10 @@ static void a_demand_made_while_attaching_renders_after_the_attach(void) {
   MLN_TEST_OK(probe.results.status);
   TEST_ASSERT_FALSE(probe.results.drain_failed);
   TEST_ASSERT_EQUAL_size_t(0, probe.results.token_count);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(&fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(1, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
 
@@ -752,7 +753,7 @@ static void a_session_disposed_while_attaching_frees_the_map(void) {
 
   TEST_ASSERT_TRUE(mln_test_completion_wait(&attach, -1));
   const mln_status attach_status = mln_test_completion_status(&attach);
-  if (fixture.driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD) {
+  if (fixture.driver == MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD) {
     MLN_TEST_STATUS(MLN_STATUS_TARGET_LOST, attach_status);
   } else {
     TEST_ASSERT_TRUE(
@@ -797,7 +798,7 @@ static void a_disposed_attached_session_releases_its_wakes_before_the_device(
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(&fixture, &attach));
   mln_test_completion_destroy(&attach);
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_test_frame_batch_release(mln_test_render_wait_for_results(&fixture));
 
   mln_test_completion queued = mln_test_completion_default(0);
   MLN_TEST_OK(mln_render_session_reduce_memory_use(
@@ -840,7 +841,7 @@ static void release_completes_once_the_session_has_retired(
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &fixture));
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_test_frame_batch_release(mln_test_render_wait_for_results(&fixture));
   if (state == DISPOSED_DETACHED) {
     MLN_TEST_RENDER_AWAIT(
       MLN_STATUS_OK, &fixture,
@@ -936,11 +937,11 @@ static void release_rejects_a_session_whose_frame_the_host_holds(void) {
 }
 
 static void retirement_provider(
-  void* context, const mln_resource_request_info* request,
+  void* context, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)context;
-  (void)request;
+  (void)info;
   mln_test_request_pass_through(handle);
 }
 static void retirement_release(void* context) {
@@ -976,25 +977,28 @@ static void parent_first_disposal_retires_a_native_render_attachment(void) {
   mln_test_render_fixture_destroy(&fixture);
 }
 
-static void lock_nothing(void* context) { (void)context; }
+static void lock_released(void* user_data) { (void)user_data; }
+
+static void lock_nothing(void* user_data, bool locked) {
+  (void)user_data;
+  (void)locked;
+}
 
 // Only a Vulkan device takes a queue lock, because only the Vulkan driver
 // submits to a queue that the host can share.
 static void device_create_checks_the_queue_lock(void) {
-  mln_gpu_device_options options = {.size = sizeof(mln_gpu_device_options)};
+  mln_queue_lock lock = {
+    .size = sizeof(mln_queue_lock), .release_user_data = lock_released
+  };
+  mln_gpu_device_options options = {
+    .size = sizeof(mln_gpu_device_options), .queue_lock = &lock
+  };
   mln_gpu_device device = MLN_HANDLE_NULL;
-  options.queue_lock.release_user_data = lock_nothing;
   MLN_TEST_STATUS(
     MLN_STATUS_INVALID_ARGUMENT,
     mln_gpu_device_create(&options, &device, MLN_TEST_DIAGNOSTIC)
   );
-  options.queue_lock.release_user_data = NULL;
-  options.queue_lock.lock = lock_nothing;
-  MLN_TEST_STATUS(
-    MLN_STATUS_INVALID_ARGUMENT,
-    mln_gpu_device_create(&options, &device, MLN_TEST_DIAGNOSTIC)
-  );
-  options.queue_lock.unlock = lock_nothing;
+  lock.callback = lock_nothing;
   static const struct {
     mln_render_backend backend;
     uint32_t flag;
@@ -1005,7 +1009,7 @@ static void device_create_checks_the_queue_lock(void) {
   };
   for (size_t index = 0; index < sizeof(others) / sizeof(others[0]);
        index += 1) {
-    if ((mln_supported_render_backend_mask() & others[index].flag) == 0) {
+    if ((mln_supported_render_backends() & others[index].flag) == 0) {
       continue;
     }
     options.fields = MLN_GPU_DEVICE_OPTION_BACKEND;
@@ -1038,12 +1042,12 @@ static void attach_picks_a_producer_sync_kind(void) {
   // order.
 #if defined(MLN_FFI_TEST_BACKEND_VULKAN)
   const mln_gpu_sync_kind expected[] = {
-    MLN_GPU_SYNC_CPU_COMPLETE, MLN_GPU_SYNC_QUEUE_ORDER
+    MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_GPU_SYNC_KIND_QUEUE_ORDER
   };
   options.producer_sync_kinds = MLN_GPU_SYNC_KIND_FLAG_OPEN_GL_FENCE;
 #else
   const mln_gpu_sync_kind expected[] = {
-    MLN_GPU_SYNC_CPU_COMPLETE, MLN_GPU_SYNC_CPU_COMPLETE
+    MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_GPU_SYNC_KIND_CPU_COMPLETE
   };
   options.producer_sync_kinds = MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER;
 #endif
@@ -1096,17 +1100,17 @@ static MLN_TEST_THREAD_LOCAL bool on_graphics_thread;
 static void drain_inside_frame_wake(void* context) {
   reentrant_host* host = context;
   if (atomic_load(&host->armed)) {
-    mln_render_frame_batch batch = MLN_HANDLE_NULL;
+    mln_test_frame_batch batch = MLN_HANDLE_NULL;
     mln_status status = MLN_STATUS_OK;
     while (
       (status = mln_test_drain_frame_results(host->session, &batch, NULL)) ==
         MLN_STATUS_OK &&
       batch != MLN_HANDLE_NULL) {
-      const mln_render_frame_batch_view view =
+      const mln_render_frame_result_list view =
         mln_test_render_batch_view(batch);
-      for (size_t index = 0; index < view.result_count; index += 1) {
+      for (size_t index = 0; index < view.count; index += 1) {
         const mln_render_frame_result* result = MLN_STRIDED_AT(
-          mln_render_frame_result, view.results, view.result_size, index
+          mln_render_frame_result, view.items, view.item_size, index
         );
         if (
           result->token == host->token &&
@@ -1114,7 +1118,7 @@ static void drain_inside_frame_wake(void* context) {
         )
           atomic_store(&host->rendered, true);
       }
-      mln_render_frame_batch_release(batch);
+      mln_test_frame_batch_release(batch);
       batch = MLN_HANDLE_NULL;
     }
     if (status != MLN_STATUS_OK) atomic_fetch_add(&host->failures, 1U);
@@ -1216,7 +1220,7 @@ static void wakes_may_call_back_into_the_session(void) {
     "a frame result drained inside the frame wake"
   ));
   disarm_reentrant_host();
-  if (fixture.driver == MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD) {
+  if (fixture.driver == MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD) {
     TEST_ASSERT_NOT_EQUAL_UINT(0, atomic_load(&reentrant.inline_services));
   }
 
@@ -1230,7 +1234,7 @@ static void wakes_may_call_back_into_the_session(void) {
 static atomic_bool render_warning_logged;
 
 static void record_render_warning(
-  void* user_data, uint32_t severity, uint32_t event, int64_t code,
+  void* user_data, uint32_t severity, uint32_t event, const int64_t* code,
   mln_buffer_view message
 ) {
   (void)user_data;
@@ -1259,10 +1263,10 @@ static void attach_caller_driven_with_warnings(
   MLN_TEST_OK(mln_log_set_callback(&handler, NULL));
   mln_test_render_prepare_map(map);
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed_ring(
-    map, fixture, 2, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD
+    map, fixture, 2, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD
   ));
   mln_test_render_demand_forced(fixture, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(fixture));
+  mln_test_frame_batch_release(mln_test_render_wait_for_results(fixture));
 }
 
 // A release hands an attached caller-driven session's detach to its driver and

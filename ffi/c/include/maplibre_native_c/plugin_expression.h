@@ -1,13 +1,12 @@
 /**
  * @file maplibre_native_c/plugin_expression.h
- * Native plugin ABI for registering custom MapLibre style expression functions,
- * plus map-level invalidation for host-dependent expression functions.
+ * Native plugin ABI for registering custom MapLibre style expression
+ * functions. style.h's mln_map_invalidate_expression_functions() invalidates
+ * the host-dependent ones on a map.
  *
  * Registration and evaluation declarations carry
  * `MLN_BINDING("native_only=true")` because evaluation runs synchronously on
  * render, tile-worker, or caller threads.
- * mln_map_invalidate_expression_functions() is available to both native and
- * managed bindings.
  */
 
 #ifndef MAPLIBRE_NATIVE_C_PLUGIN_EXPRESSION_H
@@ -20,7 +19,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "base.h"        // IWYU pragma: export
+#include "base.h"  // IWYU pragma: export
+#include "binding.h"
 #include "completion.h"  // IWYU pragma: export
 #include "map.h"         // IWYU pragma: export
 #include "registry.h"    // IWYU pragma: export
@@ -302,24 +302,6 @@ typedef struct mln_plugin_expr_function_desc {
 MLN_BINDING("native_only=true")
 MLN_API mln_status mln_registry_builder_register_expression_function(
   mln_registry_builder builder, const mln_plugin_expr_function_desc* desc,
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Invalidates host-dependent (`MLN_PLUGIN_EXPR_CAPABILITY_HOST`) expression
- * functions on `map` so affected style properties, color ramps, and tiled
- * layouts re-evaluate on the next frame.
- *
- * Pass `function_count == 0` (`function_names` may be NULL) to invalidate all
- * host-dependent expression functions on `map`. Otherwise, only properties,
- * color ramps, and tiled sources referencing at least one named function are
- * invalidated.
- */
-MLN_BINDING("execution=command")
-MLN_API mln_status mln_map_invalidate_expression_functions(
-  mln_map map,
-  const mln_buffer_view* function_names MLN_BINDING("length=function_count"),
-  size_t function_count, const mln_completion* completion,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 

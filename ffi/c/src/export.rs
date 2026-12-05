@@ -25,7 +25,7 @@ use crate::{diagnostic, log_target};
 /// it on success, and returns the status.
 macro_rules! export {
     ($diagnostic:ident, $(non_null($($pointer:ident),+ $(,)?),)? $body:block) => {{
-        $crate::logging::install_logger();
+        ::mln_ffi_runtime::logging::install();
         // The closure gives the body a scope for `?` and `return`.
         let result = $crate::export::refusal().map_or_else(
             || {
@@ -58,13 +58,13 @@ pub(crate) fn catch(body: impl FnOnce() -> Result<(), Error>) -> Result<(), Erro
 
 /// The failure of a call that a panic with `message` stopped.
 pub(crate) fn panicked(message: &str) -> Error {
-    Error::failed(format!("a panic in the library stopped the call: {message}"))
+    mln_ffi_runtime::panicked(message).into()
 }
 
 /// Runs the `body` of an entry point that returns nothing, such as a
 /// release, and logs a panic in it instead of unwinding into the caller.
 pub(crate) fn catch_and_log(body: impl FnOnce()) {
-    crate::logging::install_logger();
+    mln_ffi_runtime::logging::install();
     if let Err(message) = mln_engine::exec::panic::catch(body) {
         tracing::error!(target: log_target::CRASH, error = panicked(&message).message(), "A panic in the library was caught");
     }
@@ -94,6 +94,10 @@ pub(crate) unsafe fn finish(out_diagnostic: *mut mln_diagnostic, result: Result<
 thread_local! {
     static REFUSAL: Cell<Option<&'static str>> = const { Cell::new(None) };
 }
+
+/// The diagnostic of a call from a callback that isn't reentrant, or from the
+/// release of its user data: the thread may hold a lock that the call needs.
+pub(crate) const REENTRY: &str = "the C API cannot be called from a log callback, wake, or release";
 
 /// A scope around a host callback that must not call back into the library,
 /// because the thread holds something that the call could need again, such as

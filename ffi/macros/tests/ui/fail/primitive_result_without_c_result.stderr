@@ -1,0 +1,5 @@
+error: C returns the value through an out parameter, which a primitive can't name: `#[ffi(c_result = "..")]`
+  --> tests/ui/fail/primitive_result_without_c_result.rs:21:24
+   |
+21 |     pub fn zoom(&self) -> f64 {
+   |                        ^^^^^^

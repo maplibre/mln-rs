@@ -1,0 +1,2448 @@
+// The public API of the Zig binding, from `binding-gen emit zig`: the
+// declarations of its handwritten runtime, which the generated source
+// re-exports as Error, Diagnostic, DeliveryQueue, Wake, Completion, WebObject
+// and checkVersion, of its generated errors, and of its generated source,
+// without their bodies.
+
+// The handwritten runtime, src/support.zig.
+
+pub const Error = errors.Error;
+pub const errorOf = errors.errorOf;
+pub const statusOf = errors.statusOf;
+pub const Diagnostic = struct {
+    raw: c.mln_diagnostic = .{ .size = @sizeOf(c.mln_diagnostic), .message = @splat(0) },
+    pub fn message(self: *const Diagnostic) []const u8;
+};
+pub fn checkVersion() error{Unsupported}!void;
+pub fn call(comptime function: anytype, args: anytype, diagnostic: ?*Diagnostic) Error!void;
+pub fn callInfallible(comptime symbol: []const u8, comptime function: anytype, args: anytype) void;
+pub fn readText(allocator: Allocator, comptime function: anytype, args: anytype, diagnostic: ?*Diagnostic) (Error || Allocator.Error)![]u8;
+pub fn view(text: []const u8) c.mln_buffer_view;
+pub fn optionalView(text: ?[]const u8) c.mln_buffer_view;
+pub fn slice(raw: c.mln_buffer_view) []const u8;
+pub fn optionalSlice(raw: c.mln_buffer_view) ?[]const u8;
+pub fn items(comptime T: type, raw: anytype, count: usize) []const T;
+pub fn Strided(comptime T: type) type {
+    return struct {
+        items: ?*const anyopaque = null,
+        item_size: usize = 0,
+        len: usize = 0,
+        pub fn fromList(raw: anytype) Self;
+        pub fn at(self: Self, index: usize) Decoded(T);
+    };
+}
+pub fn Fixed(comptime T: type, comptime capacity: usize) type {
+    return struct {
+        buffer: [capacity]T = undefined,
+        len: usize = 0,
+        pub fn init(values: []const T) error{Overflow}!Self;
+        pub fn slice(self: *const Self) []const T;
+        pub fn fromC(raw: anytype, count: usize) Self;
+        pub fn toC(self: Self, comptime Raw: type) [capacity]Raw;
+        pub fn fromCEach(raw: anytype, count: usize) Self;
+        pub fn tryFromCEach(raw: anytype, count: usize) error{Failed}!Self;
+        pub fn toCEach(self: Self, comptime Raw: type) [capacity]Raw;
+    };
+}
+pub fn erase(context: anytype) ?*anyopaque;
+pub fn unerase(comptime Context: type, context: ?*anyopaque) Context;
+pub fn userData(value: anytype) Allocator.Error!*anyopaque;
+pub fn callback(comptime Callback: type, user_data: ?*anyopaque) *const Callback;
+pub fn releaseUserData(user_data: ?*anyopaque) callconv(.c) void;
+pub const DeliveryQueue = struct {
+    handle: c.mln_delivery_queue,
+    pub fn create(wake: ?Wake, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!DeliveryQueue;
+    pub fn deinit(self: DeliveryQueue) void;
+    pub fn dispatch(self: DeliveryQueue, diagnostic: ?*Diagnostic) Error!void;
+    pub fn handleOf(queue: ?DeliveryQueue) c.mln_delivery_queue;
+};
+pub const Wake = struct {
+    context: ?*anyopaque,
+    wake: *const fn (context: ?*anyopaque) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime wake: fn (@TypeOf(context)) void, comptime deinit: ?fn (@TypeOf(context)) void) Wake;
+    pub fn intoC(self: Wake) Allocator.Error!c.mln_wake;
+};
+pub fn Completion(comptime T: type) type {
+    return struct {
+        context: ?*anyopaque,
+        complete: *const fn (context: ?*anyopaque, result: Result) void,
+        deinit: ?*const fn (context: ?*anyopaque) void = null,
+        queue: ?DeliveryQueue = null,
+        pub const Result = struct {
+            value: Error!T,
+            message: []const u8,
+        };
+        pub fn init(context: anytype, comptime complete: fn (@TypeOf(context), Result) void, comptime deinit: ?fn (@TypeOf(context)) void) Self;
+        pub fn intoC(self: Self) Allocator.Error!c.mln_completion;
+    };
+}
+pub const WebObject = enum(c.mln_web_object) {
+    none = 0,
+    _,
+};
+
+// The errors, errors.zig, which the runtime re-exports.
+
+pub const Error = error{
+    InvalidArgument,
+    InvalidState,
+    WrongThread,
+    Unsupported,
+    Failed,
+    Cancelled,
+    Busy,
+    TargetLost,
+    NotFound,
+    AlreadyExists,
+};
+pub fn errorOf(status: c.mln_status) ?Error;
+pub fn statusOf(err: ?Error) c.mln_status;
+
+// The generated source.
+
+pub const AnimationOptions = struct {
+    duration_ms: ?f64 = null,
+    velocity: ?f64 = null,
+    min_zoom: ?f64 = null,
+    max_duration_ms: ?f64 = null,
+    easing: ?UnitBezier = null,
+    transition_id: ?u64 = null,
+    pub fn toC(self: AnimationOptions) c.mln_animation_options;
+};
+pub const CameraUpdateMode = enum(u32) {
+    jump = 0,
+    ease = 1,
+    fly = 2,
+    _,
+};
+pub const CameraTransitionOutcome = enum(u32) {
+    completed = 0,
+    cancelled = 1,
+    closed = 2,
+    replaced = 3,
+    _,
+};
+pub const CameraTransitionEnd = struct {
+    outcome: CameraTransitionOutcome,
+    generation: u64,
+    pub fn toC(self: CameraTransitionEnd) c.mln_camera_transition_end;
+    pub fn fromC(raw: c.mln_camera_transition_end) CameraTransitionEnd;
+};
+pub const CameraDelta = struct {
+    offset: ?ScreenPoint = null,
+    scale: ?f64 = null,
+    bearing: ?f64 = null,
+    pitch: ?f64 = null,
+    anchor: ?ScreenPoint = null,
+    pub fn toC(self: CameraDelta) c.mln_camera_delta;
+};
+pub const CameraFitOptions = struct {
+    margin: ?EdgeInsets = null,
+    padding: ?EdgeInsets = null,
+    bearing: ?f64 = null,
+    pitch: ?f64 = null,
+    max_zoom: ?f64 = null,
+    pub fn toC(self: CameraFitOptions) c.mln_camera_fit_options;
+};
+pub const BoundOptions = struct {
+    bounds: ?LatLngBounds = null,
+    min_zoom: ?f64 = null,
+    max_zoom: ?f64 = null,
+    min_pitch: ?f64 = null,
+    max_pitch: ?f64 = null,
+    unbounded: ?bool = null,
+    pub fn toC(self: BoundOptions) c.mln_bound_options;
+};
+pub const FreeCameraOptions = struct {
+    position: ?Vec3 = null,
+    orientation: ?Quaternion = null,
+    pub fn toC(self: FreeCameraOptions) c.mln_free_camera_options;
+};
+pub const ProjectionModeOptions = struct {
+    axonometric: ?bool = null,
+    x_skew: ?f64 = null,
+    y_skew: ?f64 = null,
+    pub fn toC(self: ProjectionModeOptions) c.mln_projection_mode_options;
+};
+pub const MapViewportOptions = struct {
+    north_orientation: ?NorthOrientation = null,
+    constrain_mode: ?ConstrainMode = null,
+    frustum_offset: ?EdgeInsets = null,
+    center_clamped_to_ground: ?bool = null,
+    globe_free_bearing: ?bool = null,
+    pub fn toC(self: MapViewportOptions) c.mln_map_viewport_options;
+};
+pub const MapTileOptions = struct {
+    prefetch_zoom_delta: ?u32 = null,
+    lod_min_radius: ?f64 = null,
+    lod_scale: ?f64 = null,
+    lod_pitch_threshold: ?f64 = null,
+    lod_zoom_shift: ?f64 = null,
+    lod_mode: ?TileLodMode = null,
+    pub fn toC(self: MapTileOptions) c.mln_map_tile_options;
+};
+pub const CameraQueryResult = struct {
+    generation: u64,
+    camera: Camera,
+    pub fn toC(self: CameraQueryResult) c.mln_camera_query_result;
+    pub fn fromC(raw: c.mln_camera_query_result) CameraQueryResult;
+};
+pub const camera = struct {
+    pub fn forTile(tile: CanonicalTileId, logical_size: LogicalSize, diagnostic: ?*Diagnostic) Error!CameraOptions;
+};
+pub const gesture_result_event_capacity: u32 = 4;
+pub const MomentumDecayModel = enum(u32) {
+    friction = 0,
+    curve = 1,
+    _,
+};
+pub const MomentumDecay = struct {
+    model: ?MomentumDecayModel = null,
+    half_life_ms: ?f64 = null,
+    stop_speed: ?f64 = null,
+    reference_speed: ?f64 = null,
+    duration_ms: ?f64 = null,
+    duration_exponent: ?f64 = null,
+    easing: ?UnitBezier = null,
+    min_speed: ?f64 = null,
+    max_speed: ?f64 = null,
+    max_distance: ?f64 = null,
+    pub fn toC(self: MomentumDecay) c.mln_momentum_decay;
+};
+pub const MomentumSnap = struct {
+    spacing: ?f64 = null,
+    offset: ?f64 = null,
+    tolerance: ?f64 = null,
+    duration_ms: ?f64 = null,
+    pub fn toC(self: MomentumSnap) c.mln_momentum_snap;
+};
+pub const GestureNotch = struct {
+    spacing: f64,
+    offset: f64,
+    kind: u32,
+    pub fn toC(self: GestureNotch) c.mln_gesture_notch;
+};
+pub const GestureAnchor = enum(u32) {
+    focal_point = 0,
+    camera_center = 1,
+    _,
+};
+pub const GesturePanOptions = struct {
+    enabled: ?bool = null,
+    glides: ?bool = null,
+    momentum: ?MomentumDecay = null,
+    pub fn toC(self: GesturePanOptions) c.mln_gesture_pan_options;
+};
+pub const GestureAxisOptions = struct {
+    enabled: ?bool = null,
+    glides: ?bool = null,
+    momentum: ?MomentumDecay = null,
+    snaps: ?bool = null,
+    snap: ?MomentumSnap = null,
+    notches: ?[]const GestureNotch = null,
+    pub fn toC(self: GestureAxisOptions, arena: Allocator) Allocator.Error!c.mln_gesture_axis_options;
+};
+pub const GestureAxes = struct {
+    pan: GesturePanOptions = .{},
+    zoom: GestureAxisOptions = .{},
+    bearing: GestureAxisOptions = .{},
+    pitch: GestureAxisOptions = .{},
+    pub fn toC(self: GestureAxes, arena: Allocator) Allocator.Error!c.mln_gesture_axes;
+};
+pub const GestureDragOptions = struct {
+    pan: ?bool = null,
+    rotate_bearing_per_px: ?f64 = null,
+    rotate_pitch_per_px: ?f64 = null,
+    rotate_anchor: ?GestureAnchor = null,
+    pub fn toC(self: GestureDragOptions) c.mln_gesture_drag_options;
+};
+pub const GesturePinchOptions = struct {
+    pan: ?bool = null,
+    zoom: ?bool = null,
+    rotate: ?bool = null,
+    pitch: ?bool = null,
+    rotate_during_zoom: ?bool = null,
+    zoom_anchor: ?GestureAnchor = null,
+    rotate_anchor: ?GestureAnchor = null,
+    pitch_per_px: ?f64 = null,
+    pub fn toC(self: GesturePinchOptions) c.mln_gesture_pinch_options;
+};
+pub const GestureTapDragOptions = struct {
+    enabled: ?bool = null,
+    zoom_per_px: ?f64 = null,
+    anchor: ?GestureAnchor = null,
+    pub fn toC(self: GestureTapDragOptions) c.mln_gesture_tap_drag_options;
+};
+pub const GestureTapZoomOptions = struct {
+    enabled: ?bool = null,
+    zoom_levels: ?f64 = null,
+    anchor: ?GestureAnchor = null,
+    pub fn toC(self: GestureTapZoomOptions) c.mln_gesture_tap_zoom_options;
+};
+pub const GestureBoxZoomOptions = struct {
+    enabled: ?bool = null,
+    duration_ms: ?f64 = null,
+    pub fn toC(self: GestureBoxZoomOptions) c.mln_gesture_box_zoom_options;
+};
+pub const GestureDeltaOptions = struct {
+    step_duration_ms: ?f64 = null,
+    max_step_zoom: ?f64 = null,
+    idle_ms: ?f64 = null,
+    pub fn toC(self: GestureDeltaOptions) c.mln_gesture_delta_options;
+};
+pub const GestureBehaviorOptions = struct {
+    drag: GestureDragOptions = .{},
+    pinch: GesturePinchOptions = .{},
+    tap_drag: GestureTapDragOptions = .{},
+    double_tap: GestureTapZoomOptions = .{},
+    two_finger_tap: GestureTapZoomOptions = .{},
+    box_zoom: GestureBoxZoomOptions = .{},
+    deltas: GestureDeltaOptions = .{},
+    pub fn toC(self: GestureBehaviorOptions) c.mln_gesture_behavior_options;
+};
+pub const GestureMetrics = struct {
+    touch_slop: ?f64 = null,
+    pointer_slop: ?f64 = null,
+    double_tap_slop: ?f64 = null,
+    double_tap_interval_ms: ?f64 = null,
+    long_press_ms: ?f64 = null,
+    pinch_zoom_threshold: ?f64 = null,
+    pinch_rotate_threshold: ?f64 = null,
+    pinch_pitch_slop: ?f64 = null,
+    pub fn toC(self: GestureMetrics) c.mln_gesture_metrics;
+};
+pub const GestureOptions = struct {
+    axes: GestureAxes = .{},
+    gestures: GestureBehaviorOptions = .{},
+    metrics: GestureMetrics = .{},
+    pub fn toC(self: GestureOptions, arena: Allocator) Allocator.Error!c.mln_gesture_options;
+};
+pub const PointerKind = enum(u32) {
+    mouse = 0,
+    touch = 1,
+    pen = 2,
+    _,
+};
+pub const GestureDragAction = enum(u32) {
+    pan = 0,
+    none = 1,
+    rotate = 2,
+    box_zoom = 3,
+    @"defer" = 4,
+    _,
+};
+pub const GesturePointerFlags = packed struct(u32) {
+    allow_pinch: bool = false, // bit 0
+    allow_tap_drag: bool = false, // bit 1
+    zoom_out: bool = false, // bit 2
+};
+pub const GestureModes = packed struct(u32) {
+    rotate: bool = false, // bit 0
+    box_zoom: bool = false, // bit 1
+    zoom_out: bool = false, // bit 2
+};
+pub const GesturePointerDown = struct {
+    id: u32,
+    kind: PointerKind,
+    position: ScreenPoint,
+    drag_action: GestureDragAction,
+    flags: GesturePointerFlags,
+    pub fn toC(self: GesturePointerDown) c.mln_gesture_pointer_down;
+};
+pub const GesturePointer = struct {
+    id: u32,
+    position: ScreenPoint,
+    pub fn toC(self: GesturePointer) c.mln_gesture_pointer;
+};
+pub const GestureDelta = struct {
+    anchor: ?ScreenPoint = null,
+    discrete: bool,
+    pan: ScreenPoint,
+    zoom: f64,
+    bearing: f64,
+    pitch: f64,
+    pub fn toC(self: GestureDelta) c.mln_gesture_delta;
+};
+pub const GestureFling = struct {
+    anchor: ?ScreenPoint = null,
+    pan: ScreenPoint,
+    zoom: f64,
+    bearing: f64,
+    pitch: f64,
+    pub fn toC(self: GestureFling) c.mln_gesture_fling;
+};
+pub const GestureDeltaEnd = struct {
+    fling: ?GestureFling = null,
+    pub fn toC(self: GestureDeltaEnd) c.mln_gesture_delta_end;
+};
+pub const GestureDragDecision = struct {
+    id: u32,
+    drag_action: GestureDragAction,
+    pub fn toC(self: GestureDragDecision) c.mln_gesture_drag_decision;
+};
+pub const GestureInput = union(GestureInput.Kind) {
+    pointer_down: GesturePointerDown,
+    pointer_move: GesturePointer,
+    pointer_up: GesturePointer,
+    pointer_cancel: GesturePointer,
+    modes: GestureModes,
+    delta: GestureDelta,
+    delta_end: GestureDeltaEnd,
+    delta_cancel: void,
+    drag_decision: GestureDragDecision,
+    pub const Kind = enum(u32) {
+        pointer_down = 1,
+        pointer_move = 2,
+        pointer_up = 3,
+        pointer_cancel = 4,
+        modes = 5,
+        delta = 6,
+        delta_end = 7,
+        delta_cancel = 8,
+        drag_decision = 9,
+    };
+    pub fn toC(self: GestureInput) c.mln_gesture_input;
+};
+pub const GestureTap = struct {
+    id: u32,
+    position: ScreenPoint,
+    pub fn toC(self: GestureTap) c.mln_gesture_tap;
+    pub fn fromC(raw: c.mln_gesture_tap) GestureTap;
+};
+pub const GestureAxis = enum(u32) {
+    zoom = 0,
+    bearing = 1,
+    pitch = 2,
+    _,
+};
+pub const GestureNotchEvent = struct {
+    axis: GestureAxis,
+    kind: u32,
+    value: f64,
+    pub fn toC(self: GestureNotchEvent) c.mln_gesture_notch_event;
+    pub fn fromC(raw: c.mln_gesture_notch_event) GestureNotchEvent;
+};
+pub const GestureDragPending = struct {
+    id: u32,
+    origin: ScreenPoint,
+    position: ScreenPoint,
+    pub fn toC(self: GestureDragPending) c.mln_gesture_drag_pending;
+    pub fn fromC(raw: c.mln_gesture_drag_pending) GestureDragPending;
+};
+pub const GestureEvent = union(GestureEvent.Kind) {
+    tap: GestureTap,
+    double_tap: GestureTap,
+    two_finger_tap: GestureTap,
+    notch: GestureNotchEvent,
+    long_press: GestureTap,
+    single_tap: GestureTap,
+    drag_pending: GestureDragPending,
+    pub const Kind = enum(u32) {
+        tap = 1,
+        double_tap = 2,
+        two_finger_tap = 3,
+        notch = 4,
+        long_press = 5,
+        single_tap = 6,
+        drag_pending = 7,
+    };
+    pub fn toC(self: GestureEvent) c.mln_gesture_event;
+    pub fn fromC(raw: c.mln_gesture_event) error{Failed}!GestureEvent;
+};
+pub const GestureNextTick = enum(u32) {
+    none = 0,
+    frame = 1,
+    at = 2,
+    _,
+};
+pub const GestureResult = struct {
+    handled: bool,
+    next_tick: GestureNextTick,
+    next_tick_ms: f64,
+    box_zoom: ?ScreenBox = null,
+    events: support.Fixed(GestureEvent, c.MLN_GESTURE_RESULT_EVENT_CAPACITY),
+    pointer_gesture_active: bool,
+    pub fn toC(self: GestureResult) c.mln_gesture_result;
+    pub fn fromC(raw: c.mln_gesture_result) error{Failed}!GestureResult;
+};
+pub const GestureRecognizer = struct {
+    handle: c.mln_gesture_recognizer,
+    pub fn setOptions(self: GestureRecognizer, allocator: Allocator, options: GestureOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn handleInput(self: GestureRecognizer, gesture_input: GestureInput, time_ms: f64, diagnostic: ?*Diagnostic) Error!GestureResult;
+    pub fn tick(self: GestureRecognizer, time_ms: f64, diagnostic: ?*Diagnostic) Error!GestureResult;
+    pub fn deinit(self: GestureRecognizer) void;
+};
+pub const GpuDevice = struct {
+    handle: c.mln_gpu_device,
+    pub fn create(options: GpuDeviceOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!GpuDevice;
+    pub fn wrapVulkan(allocator: Allocator, descriptor: VulkanDeviceDescriptor, options: VulkanDeviceOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!GpuDevice;
+    pub fn wrapMetal(descriptor: MetalDeviceDescriptor, diagnostic: ?*Diagnostic) Error!GpuDevice;
+    pub fn wrapD3d12(descriptor: D3d12DeviceDescriptor, diagnostic: ?*Diagnostic) Error!GpuDevice;
+    pub fn wrapOpenGl(descriptor: OpenGlContextDescriptor, diagnostic: ?*Diagnostic) Error!GpuDevice;
+    pub fn wrapWebGpu(descriptor: WebGpuDeviceDescriptor, diagnostic: ?*Diagnostic) Error!GpuDevice;
+    pub fn deinit(self: GpuDevice) void;
+    pub fn getCapabilities(self: GpuDevice) GpuDeviceCapabilities;
+    pub fn getVulkanContext(self: GpuDevice, diagnostic: ?*Diagnostic) Error!VulkanDeviceDescriptor;
+    pub fn getD3d12Context(self: GpuDevice, diagnostic: ?*Diagnostic) Error!D3d12DeviceDescriptor;
+};
+pub const GpuDeviceOptions = struct {
+    backend: ?RenderBackend = null,
+    adapter_index: ?u32 = null,
+    adapter_uuid: []const u8 = &.{},
+    adapter_luid: []const u8 = &.{},
+    open_gl_client_api: ?OpenGlClientApi = null,
+    open_gl_single_context: ?bool = null,
+    queue_lock: ?QueueLock = null,
+    pub fn toC(self: GpuDeviceOptions) c.mln_gpu_device_options;
+};
+pub const VulkanDeviceOptions = struct {
+    enabled_extensions: []const []const u8 = &.{},
+    queue_lock: ?QueueLock = null,
+    pub fn toC(self: VulkanDeviceOptions, arena: Allocator) Allocator.Error!c.mln_vulkan_device_options;
+};
+pub const VulkanDeviceDescriptor = struct {
+    instance: *anyopaque,
+    physical_device: *anyopaque,
+    device: *anyopaque,
+    graphics_queue: *anyopaque,
+    graphics_queue_family_index: u32,
+    get_instance_proc_addr: ?*anyopaque = null,
+    get_device_proc_addr: ?*anyopaque = null,
+    pub fn toC(self: VulkanDeviceDescriptor) c.mln_vulkan_device_descriptor;
+    pub fn fromC(raw: c.mln_vulkan_device_descriptor) VulkanDeviceDescriptor;
+};
+pub const WebGpuDeviceDescriptor = struct {
+    device: WebObject,
+    pub fn toC(self: WebGpuDeviceDescriptor) c.mln_web_gpu_device_descriptor;
+};
+pub const MetalDeviceDescriptor = struct {
+    device: *anyopaque,
+    command_queue: ?*anyopaque = null,
+    pub fn toC(self: MetalDeviceDescriptor) c.mln_metal_device_descriptor;
+};
+pub const D3d12DeviceDescriptor = struct {
+    device: *anyopaque,
+    command_queue: *anyopaque,
+    pub fn toC(self: D3d12DeviceDescriptor) c.mln_d3d12_device_descriptor;
+    pub fn fromC(raw: c.mln_d3d12_device_descriptor) D3d12DeviceDescriptor;
+};
+pub const GpuDeviceCapabilities = struct {
+    backend: RenderBackend,
+    target_kinds: RenderTargetKinds,
+    export_kinds: GpuExportKinds,
+    sync_kinds: GpuSyncKinds,
+    depth_stencil_formats: DepthStencilFormats,
+    depth_export_kinds: GpuExportKinds,
+    pub fn toC(self: GpuDeviceCapabilities) c.mln_gpu_device_capabilities;
+    pub fn fromC(raw: c.mln_gpu_device_capabilities) GpuDeviceCapabilities;
+};
+pub const LogSeverity = enum(u32) {
+    info = 1,
+    warning = 2,
+    @"error" = 3,
+    _,
+};
+pub const LogSeverities = packed struct(u32) {
+    info: bool = false, // bit 1
+    warning: bool = false, // bit 2
+    @"error": bool = false, // bit 3
+    pub const default: LogSeverities = .{ .info = true, .warning = true };
+    pub const all: LogSeverities = .{ .info = true, .warning = true, .@"error" = true };
+};
+pub const LogEvent = enum(u32) {
+    general = 0,
+    setup = 1,
+    parse_style = 3,
+    parse_tile = 4,
+    render = 5,
+    style = 6,
+    database = 7,
+    http_request = 8,
+    sprite = 9,
+    image = 10,
+    graphics_backend = 11,
+    crash = 14,
+    glyph = 15,
+    timing = 16,
+    _,
+};
+pub const LogCallback = struct {
+    context: ?*anyopaque,
+    log: *const fn (context: ?*anyopaque, severity: LogSeverity, event: LogEvent, code: ?i64, message: []const u8) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime log: fn (@TypeOf(context), LogSeverity, LogEvent, ?i64, []const u8) void, comptime deinit: ?fn (@TypeOf(context)) void) LogCallback;
+};
+pub const LogHandler = struct {
+    callback: LogCallback,
+    queue: ?DeliveryQueue = null,
+    platform_severities: LogSeverities,
+    pub fn intoC(self: LogHandler) Allocator.Error!c.mln_log_handler;
+};
+pub const logging = struct {
+    pub fn setCallback(handler: LogHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn clearCallback() void;
+    pub fn setAsyncSeverityMask(mask: LogSeverities) void;
+};
+pub const OfflineTilePyramidRegionDefinition = struct {
+    style_url: []const u8,
+    bounds: LatLngBounds,
+    min_zoom: f64,
+    max_zoom: f64,
+    pixel_ratio: f32,
+    include_ideographs: bool,
+    pub fn toC(self: OfflineTilePyramidRegionDefinition) c.mln_offline_tile_pyramid_region_definition;
+    pub fn fromC(raw: c.mln_offline_tile_pyramid_region_definition) OfflineTilePyramidRegionDefinition;
+};
+pub const OfflineGeometryRegionDefinition = struct {
+    style_url: []const u8,
+    geometry: []const u8,
+    min_zoom: f64,
+    max_zoom: f64,
+    pixel_ratio: f32,
+    include_ideographs: bool,
+    pub fn toC(self: OfflineGeometryRegionDefinition) c.mln_offline_geometry_region_definition;
+    pub fn fromC(raw: c.mln_offline_geometry_region_definition) OfflineGeometryRegionDefinition;
+};
+pub const OfflineRegionDefinition = union(OfflineRegionDefinition.Kind) {
+    tile_pyramid: OfflineTilePyramidRegionDefinition,
+    geometry: OfflineGeometryRegionDefinition,
+    pub const Kind = enum(u32) {
+        tile_pyramid = 1,
+        geometry = 2,
+    };
+    pub fn toC(self: OfflineRegionDefinition) c.mln_offline_region_definition;
+    pub fn fromC(raw: c.mln_offline_region_definition) error{Failed}!OfflineRegionDefinition;
+};
+pub const OfflineRegionInfo = struct {
+    id: OfflineRegionId,
+    definition: OfflineRegionDefinition,
+    metadata: []const u8,
+    pub fn toC(self: OfflineRegionInfo) c.mln_offline_region_info;
+    pub fn fromC(raw: c.mln_offline_region_info) error{Failed}!OfflineRegionInfo;
+};
+pub const OfflineRegionExpiry = struct {
+    stale_after_unix_ms: ?i64 = null,
+    usable_offline_until_unix_ms: ?i64 = null,
+    stale_resource_count: u64,
+    unusable_resource_count: u64,
+    pub fn toC(self: OfflineRegionExpiry) c.mln_offline_region_expiry;
+    pub fn fromC(raw: c.mln_offline_region_expiry) OfflineRegionExpiry;
+};
+pub const LogicalSize = struct {
+    width: u32,
+    height: u32,
+    pub fn toC(self: LogicalSize) c.mln_logical_size;
+};
+pub const LatLng = struct {
+    latitude: f64,
+    longitude: f64,
+    pub fn toC(self: LatLng) c.mln_lat_lng;
+    pub fn fromC(raw: c.mln_lat_lng) LatLng;
+};
+pub const LogicalExtent = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    pub fn toC(self: LogicalExtent) c.mln_logical_extent;
+    pub fn fromC(raw: c.mln_logical_extent) LogicalExtent;
+};
+pub const ScreenPoint = struct {
+    x: f64,
+    y: f64,
+    pub fn toC(self: ScreenPoint) c.mln_screen_point;
+    pub fn fromC(raw: c.mln_screen_point) ScreenPoint;
+};
+pub const ScreenBox = struct {
+    min: ScreenPoint,
+    max: ScreenPoint,
+    pub fn toC(self: ScreenBox) c.mln_screen_box;
+    pub fn fromC(raw: c.mln_screen_box) ScreenBox;
+};
+pub const EdgeInsets = struct {
+    top: f64,
+    left: f64,
+    bottom: f64,
+    right: f64,
+    pub fn toC(self: EdgeInsets) c.mln_edge_insets;
+    pub fn fromC(raw: c.mln_edge_insets) EdgeInsets;
+};
+pub const LatLngBounds = struct {
+    southwest: LatLng,
+    northeast: LatLng,
+    pub fn toC(self: LatLngBounds) c.mln_lat_lng_bounds;
+    pub fn fromC(raw: c.mln_lat_lng_bounds) LatLngBounds;
+};
+pub const Vec3 = struct {
+    x: f64,
+    y: f64,
+    z: f64,
+    pub fn toC(self: Vec3) c.mln_vec3;
+    pub fn fromC(raw: c.mln_vec3) Vec3;
+};
+pub const Vec4 = struct {
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+    pub fn toC(self: Vec4) c.mln_vec4;
+    pub fn fromC(raw: c.mln_vec4) Vec4;
+};
+pub const Mat4 = struct {
+    x: Vec4,
+    y: Vec4,
+    z: Vec4,
+    w: Vec4,
+    pub fn toC(self: Mat4) c.mln_mat4;
+    pub fn fromC(raw: c.mln_mat4) Mat4;
+};
+pub const Quaternion = struct {
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+    pub fn toC(self: Quaternion) c.mln_quaternion;
+    pub fn fromC(raw: c.mln_quaternion) Quaternion;
+};
+pub const UnitBezier = struct {
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    pub fn toC(self: UnitBezier) c.mln_unit_bezier;
+    pub fn fromC(raw: c.mln_unit_bezier) UnitBezier;
+};
+pub const Camera = struct {
+    center: LatLng,
+    center_altitude: f64,
+    padding: EdgeInsets,
+    zoom: f64,
+    bearing: f64,
+    pitch: f64,
+    roll: f64,
+    field_of_view: f64,
+    pub fn toC(self: Camera) c.mln_camera;
+    pub fn fromC(raw: c.mln_camera) Camera;
+};
+pub const CameraOptions = struct {
+    center: ?LatLng = null,
+    center_altitude: ?f64 = null,
+    padding: ?EdgeInsets = null,
+    anchor: ?ScreenPoint = null,
+    zoom: ?f64 = null,
+    bearing: ?f64 = null,
+    pitch: ?f64 = null,
+    roll: ?f64 = null,
+    field_of_view: ?f64 = null,
+    pub fn toC(self: CameraOptions) c.mln_camera_options;
+    pub fn fromC(raw: c.mln_camera_options) CameraOptions;
+};
+pub const NorthOrientation = enum(u32) {
+    up = 0,
+    right = 1,
+    down = 2,
+    left = 3,
+    _,
+};
+pub const ConstrainMode = enum(u32) {
+    none = 0,
+    height_only = 1,
+    width_and_height = 2,
+    screen = 3,
+    _,
+};
+pub const MapViewport = struct {
+    north_orientation: NorthOrientation,
+    constrain_mode: ConstrainMode,
+    frustum_offset: EdgeInsets,
+    center_clamped_to_ground: bool,
+    globe_free_bearing: bool,
+    pub fn toC(self: MapViewport) c.mln_map_viewport;
+    pub fn fromC(raw: c.mln_map_viewport) MapViewport;
+};
+pub const ProjectionMode = struct {
+    axonometric: bool,
+    x_skew: f64,
+    y_skew: f64,
+    pub fn toC(self: ProjectionMode) c.mln_projection_mode;
+    pub fn fromC(raw: c.mln_projection_mode) ProjectionMode;
+};
+pub const ProjectionType = enum(u32) {
+    mercator = 0,
+    vertical_perspective = 1,
+    globe = 2,
+    _,
+};
+pub const ProjectionDefinition = struct {
+    from: ProjectionType,
+    to: ProjectionType,
+    transition: f64,
+    pub fn toC(self: ProjectionDefinition) c.mln_projection_definition;
+    pub fn fromC(raw: c.mln_projection_definition) ProjectionDefinition;
+};
+pub const MapView = struct {
+    camera: Camera,
+    extent: LogicalExtent,
+    projection_mode: ProjectionMode,
+    viewport: MapViewport,
+    projection: ProjectionDefinition,
+    pub fn toC(self: MapView) c.mln_map_view;
+    pub fn fromC(raw: c.mln_map_view) MapView;
+};
+pub const ClipDepthRange = enum(u32) {
+    zero_to_one = 1,
+    negative_one_to_one = 2,
+    _,
+};
+pub const FrameProjection = struct {
+    matrix: Mat4,
+    clip_depth_range: ClipDepthRange,
+    near_distance: f64,
+    far_distance: f64,
+    far_depth: f64,
+    globe: bool,
+    pub fn toC(self: FrameProjection) c.mln_frame_projection;
+    pub fn fromC(raw: c.mln_frame_projection) FrameProjection;
+};
+pub const MapMode = enum(u32) {
+    continuous = 0,
+    static = 1,
+    tile = 2,
+    _,
+};
+pub const TerrainSkirtLength = enum(u32) {
+    auto = 0,
+    none = 1,
+    _,
+};
+pub const MapOptions = struct {
+    initial_extent: LogicalExtent,
+    map_mode: MapMode,
+    event_mask: ?RuntimeEvents = null,
+    tile_cache_enabled: ?bool = null,
+    fallback_font_faces: ?[]const u8 = null,
+    system_fonts_enabled: ?bool = null,
+    local_ideographs_enabled: ?bool = null,
+    terrain_skirt_length: ?TerrainSkirtLength = null,
+    terrain_drape_memory_limit: ?u64 = null,
+    pub fn toC(self: MapOptions) c.mln_map_options;
+};
+pub const MapUpdate = struct {
+    generation: u64,
+    render_update_generation: u64,
+    pub fn toC(self: MapUpdate) c.mln_map_update;
+    pub fn fromC(raw: c.mln_map_update) MapUpdate;
+};
+pub const Map = struct {
+    handle: c.mln_map,
+    pub fn release(self: Map, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn dispose(self: Map, diagnostic: ?*Diagnostic) Error!void;
+    pub fn getSnapshot(self: Map, diagnostic: ?*Diagnostic) Error!MapSnapshot;
+    pub fn resize(self: Map, extent: LogicalExtent, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn requestRepaint(self: Map, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn beginCommandGroup(self: Map, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn endCommandGroup(self: Map, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setFeatureState(self: Map, selector: FeatureStateSelector, state: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getFeatureState(self: Map, selector: FeatureStateSelector, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn removeFeatureState(self: Map, selector: FeatureStateSelector, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn requestStillImage(self: Map, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setStyleUrl(self: Map, url: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setStyleJson(self: Map, json: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getLoadedStyleJson(self: Map, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getStyleUrl(self: Map, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setEvents(self: Map, events: RuntimeEvents, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn dumpDebugLogs(self: Map, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setViewportOptions(self: Map, options: MapViewportOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setTileOptions(self: Map, options: MapTileOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn updateCamera(self: Map, mode: CameraUpdateMode, options: CameraOptions, animation: AnimationOptions, completion: ?Completion(CameraTransitionEnd), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn applyCameraDelta(self: Map, delta: CameraDelta, animation: AnimationOptions, completion: ?Completion(CameraTransitionEnd), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn cancelCameraTransitions(self: Map, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn cancelCameraTransitionsWithId(self: Map, transition_id: u64, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getCamera(self: Map, completion: Completion(CameraQueryResult), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn cameraForLatLngBounds(self: Map, bounds: LatLngBounds, fit_options: CameraFitOptions, completion: Completion(CameraOptions), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn cameraForLatLngs(self: Map, allocator: Allocator, coordinates: []const LatLng, fit_options: CameraFitOptions, completion: Completion(CameraOptions), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn cameraForGeometry(self: Map, geometry: []const u8, fit_options: CameraFitOptions, completion: Completion(CameraOptions), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn fitCameraToLatLngBounds(self: Map, bounds: LatLngBounds, mode: CameraUpdateMode, fit_options: CameraFitOptions, animation: AnimationOptions, completion: ?Completion(CameraTransitionEnd), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn fitCameraToLatLngs(self: Map, allocator: Allocator, coordinates: []const LatLng, mode: CameraUpdateMode, fit_options: CameraFitOptions, animation: AnimationOptions, completion: ?Completion(CameraTransitionEnd), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn fitCameraToGeometry(self: Map, geometry: []const u8, mode: CameraUpdateMode, fit_options: CameraFitOptions, animation: AnimationOptions, completion: ?Completion(CameraTransitionEnd), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn latLngBoundsForCamera(self: Map, options: CameraOptions, completion: Completion(LatLngBounds), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setBounds(self: Map, options: BoundOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setFreeCameraOptions(self: Map, options: FreeCameraOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setProjectionMode(self: Map, options: ProjectionModeOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn createGestureRecognizer(self: Map, allocator: Allocator, options: GestureOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!GestureRecognizer;
+    pub fn invalidateSourceTile(self: Map, source_id: []const u8, tile_id: CanonicalTileId, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn invalidateSourceRegion(self: Map, source_id: []const u8, bounds: LatLngBounds, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn clearSourceTiles(self: Map, source_id: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn attach(self: Map, allocator: Allocator, target: RenderTarget, device: ?GpuDevice, options: RenderSessionAttachOptions, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!RenderSession;
+    pub fn setGlobalStateProperty(self: Map, property_name: []const u8, property_value: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getGlobalState(self: Map, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn addStyleSourceJson(self: Map, source_id: []const u8, source_json: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn removeStyleSource(self: Map, source_id: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setStyleSourceVolatile(self: Map, source_id: []const u8, is_volatile: bool, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn addGeoJsonSource(self: Map, source_id: []const u8, options: GeoJsonSourceOptions, attribution: ?[]const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setGeoJsonSourceUrl(self: Map, source_id: []const u8, url: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setGeoJsonSourceData(self: Map, source_id: []const u8, data: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setGeoJsonSourceSynchronousTiling(self: Map, source_id: []const u8, enabled: bool, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setStyleImage(self: Map, allocator: Allocator, image_id: []const u8, image: PremultipliedRgba8Image, options: StyleImageOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn removeStyleImage(self: Map, image_id: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getStyleImage(self: Map, image_id: []const u8, completion: Completion(?StyleImageInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn addImageSourceImage(self: Map, allocator: Allocator, source_id: []const u8, coordinates: []const LatLng, image: PremultipliedRgba8Image, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setImageSourceUrl(self: Map, source_id: []const u8, url: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setImageSourceImage(self: Map, source_id: []const u8, image: PremultipliedRgba8Image, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setImageSourceCoordinates(self: Map, allocator: Allocator, source_id: []const u8, coordinates: []const LatLng, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getImageSourceCoordinates(self: Map, source_id: []const u8, completion: Completion([]const LatLng), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn addStyleLayerJson(self: Map, layer_json: []const u8, before_layer_id: ?[]const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn removeStyleLayer(self: Map, layer_id: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getStyleLayer(self: Map, layer_id: []const u8, completion: Completion(?StyleLayerInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn listStyleLayers(self: Map, completion: Completion([]const StyleLayerInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn moveStyleLayer(self: Map, layer_id: []const u8, before_layer_id: ?[]const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getStyleLayerJson(self: Map, layer_id: []const u8, completion: Completion(?[]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setStyleRootProperty(self: Map, property_name: []const u8, property_value: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getStyleRootProperty(self: Map, property_name: []const u8, completion: Completion(?[]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setStyleTransitionOptions(self: Map, options: StyleTransitionOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getStyleTransitionOptions(self: Map, completion: Completion(StyleTransitionOptions), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setStyleLayerProperty(self: Map, layer_id: []const u8, property_name: []const u8, property_value: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getStyleLayerProperty(self: Map, layer_id: []const u8, property_name: []const u8, completion: Completion(?[]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn invalidateExpressionFunctions(self: Map, allocator: Allocator, function_names: []const []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+};
+pub const TileLodMode = enum(u32) {
+    default = 0,
+    distance = 1,
+    _,
+};
+pub const MapTileSettings = struct {
+    prefetch_zoom_delta: u32,
+    lod_min_radius: f64,
+    lod_scale: f64,
+    lod_pitch_threshold: f64,
+    lod_zoom_shift: f64,
+    lod_mode: TileLodMode,
+    pub fn toC(self: MapTileSettings) c.mln_map_tile_settings;
+    pub fn fromC(raw: c.mln_map_tile_settings) MapTileSettings;
+};
+pub const CameraBounds = struct {
+    bounds: LatLngBounds,
+    unbounded: bool,
+    min_zoom: f64,
+    max_zoom: f64,
+    min_pitch: f64,
+    max_pitch: f64,
+    pub fn toC(self: CameraBounds) c.mln_camera_bounds;
+    pub fn fromC(raw: c.mln_camera_bounds) CameraBounds;
+};
+pub const FreeCamera = struct {
+    position: Vec3,
+    orientation: Quaternion,
+    pub fn toC(self: FreeCamera) c.mln_free_camera;
+    pub fn fromC(raw: c.mln_free_camera) FreeCamera;
+};
+pub const MapSnapshot = struct {
+    generation: u64,
+    fully_loaded: bool,
+    gesture_in_progress: bool,
+    transition_in_progress: bool,
+    event_mask: RuntimeEvents,
+    latest_render_update_generation: u64,
+    tile: MapTileSettings,
+    bounds: CameraBounds,
+    free_camera: FreeCamera,
+    view: MapView,
+    globe_rendering: bool,
+    pub fn toC(self: MapSnapshot) c.mln_map_snapshot;
+    pub fn fromC(raw: c.mln_map_snapshot) MapSnapshot;
+};
+pub const FeatureId = union(FeatureId.Kind) {
+    string: []const u8,
+    unsigned_integer: u64,
+    signed_integer: i64,
+    number: f64,
+    pub const Kind = enum(u32) {
+        string = 1,
+        unsigned_integer = 2,
+        signed_integer = 3,
+        number = 4,
+    };
+    pub fn toC(self: FeatureId) c.mln_feature_id;
+};
+pub const FeatureStateSelector = struct {
+    source_id: []const u8,
+    source_layer_id: ?[]const u8 = null,
+    feature_id: ?FeatureId = null,
+    state_key: ?[]const u8 = null,
+    pub fn toC(self: FeatureStateSelector) c.mln_feature_state_selector;
+};
+pub const PluginTileScheme = enum(u32) {
+    xyz = 0,
+    tms = 1,
+    _,
+};
+pub const PluginTileNecessity = enum(u32) {
+    required = 0,
+    optional = 1,
+    _,
+};
+pub const PluginGeometrySourceOptions = struct {
+    buffer: ?u32 = null,
+    tolerance: ?f64 = null,
+    clip: ?bool = null,
+    wrap: ?bool = null,
+    pub fn toC(self: PluginGeometrySourceOptions) c.mln_plugin_geometry_source_options;
+};
+pub const PluginRasterDemSourceOptions = struct {
+    encoding: ?StyleRasterDemEncoding = null,
+    pub fn toC(self: PluginRasterDemSourceOptions) c.mln_plugin_raster_dem_source_options;
+};
+pub const PluginSourceKindOptions = union(PluginSourceKindOptions.Kind) {
+    geometry: PluginGeometrySourceOptions,
+    raster: void,
+    raster_dem: PluginRasterDemSourceOptions,
+    pub const Kind = enum(u32) {
+        geometry = 1,
+        raster = 2,
+        raster_dem = 3,
+    };
+    pub fn toC(self: PluginSourceKindOptions) c.mln_plugin_source_kind_options;
+};
+pub const PluginSourceTypeOptions = struct {
+    name: []const u8 = "",
+    kind: PluginSourceKindOptions,
+    min_zoom: ?f64 = null,
+    max_zoom: ?f64 = null,
+    tile_size: ?u32 = null,
+    scheme: ?PluginTileScheme = null,
+    bounds: ?LatLngBounds = null,
+    attribution: ?[]const u8 = null,
+    fetches_optional: ?bool = null,
+    pub fn toC(self: PluginSourceTypeOptions) c.mln_plugin_source_type_options;
+};
+pub const PluginTileFetchInfo = struct {
+    source_id: []const u8,
+    options_json: []const u8,
+    tile_id: CanonicalTileId,
+    necessity: PluginTileNecessity,
+    projection_name: []const u8,
+    tile_bounds: CrsBounds,
+    pub fn toC(self: PluginTileFetchInfo) c.mln_plugin_tile_fetch_info;
+    pub fn fromC(raw: c.mln_plugin_tile_fetch_info) PluginTileFetchInfo;
+};
+pub const PluginTileTimes = struct {
+    modified_unix_ms: ?i64 = null,
+    expires_unix_ms: ?i64 = null,
+    pub fn toC(self: PluginTileTimes) c.mln_plugin_tile_times;
+};
+pub const PluginTileJson = struct {
+    json: []const u8,
+    times: PluginTileTimes,
+    pub fn toC(self: PluginTileJson) c.mln_plugin_tile_json;
+};
+pub const PluginTileBytes = struct {
+    bytes: []const u8,
+    times: PluginTileTimes,
+    pub fn toC(self: PluginTileBytes) c.mln_plugin_tile_bytes;
+};
+pub const PluginTileError = struct {
+    message: []const u8,
+    retrying: bool,
+    pub fn toC(self: PluginTileError) c.mln_plugin_tile_error;
+};
+pub const PluginTileResponse = union(PluginTileResponse.Kind) {
+    geo_json: PluginTileJson,
+    mvt: PluginTileBytes,
+    mlt: PluginTileBytes,
+    encoded_image: PluginTileBytes,
+    empty: PluginTileTimes,
+    missing: void,
+    @"error": PluginTileError,
+    pub const Kind = enum(u32) {
+        geo_json = 1,
+        mvt = 2,
+        mlt = 3,
+        encoded_image = 4,
+        empty = 5,
+        missing = 6,
+        @"error" = 7,
+    };
+    pub fn toC(self: PluginTileResponse) c.mln_plugin_tile_response;
+};
+pub const TileRequest = struct {
+    handle: c.mln_tile_request,
+    pub fn deliver(self: TileRequest, response: PluginTileResponse, diagnostic: ?*Diagnostic) Error!void;
+    pub fn waitForCancellation(self: TileRequest, completion: Completion(bool), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn deinit(self: TileRequest) void;
+};
+pub const PluginSourceFetchTileCallback = struct {
+    context: ?*anyopaque,
+    fetch: *const fn (context: ?*anyopaque, info: PluginTileFetchInfo, request: TileRequest) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime fetch: fn (@TypeOf(context), PluginTileFetchInfo, TileRequest) void, comptime deinit: ?fn (@TypeOf(context)) void) PluginSourceFetchTileCallback;
+};
+pub const PluginSourceHandler = struct {
+    callback: PluginSourceFetchTileCallback,
+    queue: ?DeliveryQueue = null,
+    pub fn intoC(self: PluginSourceHandler) Allocator.Error!c.mln_plugin_source_handler;
+};
+pub const ProjectedMeters = struct {
+    northing: f64,
+    easting: f64,
+    pub fn toC(self: ProjectedMeters) c.mln_projected_meters;
+    pub fn fromC(raw: c.mln_projected_meters) ProjectedMeters;
+};
+pub const CrsPoint = struct {
+    x: f64,
+    y: f64,
+    pub fn toC(self: CrsPoint) c.mln_crs_point;
+    pub fn fromC(raw: c.mln_crs_point) CrsPoint;
+};
+pub const CrsBounds = struct {
+    min: CrsPoint,
+    max: CrsPoint,
+    pub fn toC(self: CrsBounds) c.mln_crs_bounds;
+    pub fn fromC(raw: c.mln_crs_bounds) CrsBounds;
+};
+pub const MapProjection = struct {
+    handle: c.mln_map_projection,
+    pub fn create(for_map: Map, view: ?MapView, diagnostic: ?*Diagnostic) Error!MapProjection;
+    pub fn deinit(self: MapProjection) void;
+    pub fn getCamera(self: MapProjection) Camera;
+    pub fn setCamera(self: MapProjection, options: CameraOptions, diagnostic: ?*Diagnostic) Error!void;
+    pub fn pixelForLatLng(self: MapProjection, coordinate: LatLng, diagnostic: ?*Diagnostic) Error!ScreenPoint;
+    pub fn isLocationOccluded(self: MapProjection, coordinate: LatLng, diagnostic: ?*Diagnostic) Error!bool;
+    pub fn latLngForPixel(self: MapProjection, point: ScreenPoint, diagnostic: ?*Diagnostic) Error!LatLng;
+    pub fn latLngForPixelUnwrapped(self: MapProjection, point: ScreenPoint, diagnostic: ?*Diagnostic) Error!LatLng;
+    pub fn getTerrainElevation(self: MapProjection, coordinate: LatLng, diagnostic: ?*Diagnostic) Error!?f64;
+    pub fn metersPerPixelAtLatitude(self: MapProjection, latitude: f64, diagnostic: ?*Diagnostic) Error!f64;
+};
+pub const projection = struct {
+    pub fn projectLatLng(coordinate: LatLng, diagnostic: ?*Diagnostic) Error!ProjectedMeters;
+    pub fn unprojectMeters(meters: ProjectedMeters, diagnostic: ?*Diagnostic) Error!LatLng;
+};
+pub const ScreenLineString = struct {
+    points: []const ScreenPoint,
+    pub fn toC(self: ScreenLineString, arena: Allocator) Allocator.Error!c.mln_screen_line_string;
+};
+pub const RenderedQueryGeometry = union(RenderedQueryGeometry.Kind) {
+    point: ScreenPoint,
+    box: ScreenBox,
+    line_string: ScreenLineString,
+    pub const Kind = enum(u32) {
+        point = 1,
+        box = 2,
+        line_string = 3,
+    };
+    pub fn toC(self: RenderedQueryGeometry, arena: Allocator) Allocator.Error!c.mln_rendered_query_geometry;
+};
+pub const RenderedFeatureQueryOptions = struct {
+    layer_ids: []const []const u8 = &.{},
+    filter: ?[]const u8 = null,
+    pub fn toC(self: RenderedFeatureQueryOptions, arena: Allocator) Allocator.Error!c.mln_rendered_feature_query_options;
+};
+pub const SourceFeatureQueryOptions = struct {
+    source_layer_ids: []const []const u8 = &.{},
+    filter: ?[]const u8 = null,
+    pub fn toC(self: SourceFeatureQueryOptions, arena: Allocator) Allocator.Error!c.mln_source_feature_query_options;
+};
+pub const RenderedFeature = struct {
+    feature: []const u8,
+    layer_id: []const u8,
+    source_id: []const u8,
+    source_layer_id: ?[]const u8 = null,
+    state: ?[]const u8 = null,
+    pub fn toC(self: RenderedFeature) c.mln_rendered_feature;
+    pub fn fromC(raw: c.mln_rendered_feature) RenderedFeature;
+};
+pub const SourceFeature = struct {
+    feature: []const u8,
+    source_layer_id: ?[]const u8 = null,
+    pub fn toC(self: SourceFeature) c.mln_source_feature;
+    pub fn fromC(raw: c.mln_source_feature) SourceFeature;
+};
+pub const Registry = struct {
+    handle: c.mln_registry,
+    pub fn deinit(self: Registry) void;
+};
+pub const RegistryBuilder = struct {
+    handle: c.mln_registry_builder,
+    pub fn create() RegistryBuilder;
+    pub fn deinit(self: RegistryBuilder) void;
+    pub fn registerBuiltins(self: RegistryBuilder, diagnostic: ?*Diagnostic) Error!void;
+    pub fn build(self: RegistryBuilder, diagnostic: ?*Diagnostic) Error!Registry;
+    pub fn registerSourceType(self: RegistryBuilder, options: PluginSourceTypeOptions, handler: PluginSourceHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+};
+pub const frame_demand_token_still_image: u64 = 18446744073709551615;
+pub const RenderSessionAttachOptions = struct {
+    driver: RenderDriverKind,
+    producer_sync_kinds: GpuSyncKinds,
+    frame_wake: ?Wake = null,
+    redraw_wake: ?Wake = null,
+    driver_work_wake: ?Wake = null,
+    keep_depth: bool,
+    pub fn toC(self: RenderSessionAttachOptions) c.mln_render_session_attach_options;
+};
+pub const RenderSession = struct {
+    handle: c.mln_render_session,
+    pub fn detach(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn release(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn dispose(self: RenderSession, diagnostic: ?*Diagnostic) Error!void;
+    pub fn setTarget(self: RenderSession, allocator: Allocator, target: RenderTarget, completion: Completion(?GpuSync), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn serviceDriverWork(self: RenderSession, diagnostic: ?*Diagnostic) Error!void;
+    pub fn abandon(self: RenderSession, diagnostic: ?*Diagnostic) Error!RenderAbandonResult;
+    pub fn getCapabilities(self: RenderSession, diagnostic: ?*Diagnostic) Error!RenderSessionCapabilities;
+    pub fn getSnapshot(self: RenderSession, diagnostic: ?*Diagnostic) Error!RenderSessionSnapshot;
+    pub fn getFailure(self: RenderSession, allocator: Allocator, diagnostic: ?*Diagnostic) (Error || Allocator.Error)![]u8;
+    pub fn demandFrame(self: RenderSession, demand: FrameDemand, diagnostic: ?*Diagnostic) Error!void;
+    pub fn setFramePacing(self: RenderSession, options: FramePacingOptions, diagnostic: ?*Diagnostic) Error!void;
+    pub fn stopFramePacing(self: RenderSession, diagnostic: ?*Diagnostic) Error!void;
+    pub fn drainFrameResults(self: RenderSession, diagnostic: ?*Diagnostic) Error!support.Strided(RenderFrameResult);
+    pub fn resize(self: RenderSession, extent: LogicalExtent, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn releaseTarget(self: RenderSession, completion: Completion(?GpuSync), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn barrier(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn reduceMemoryUse(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn clearData(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn dumpDebugLogs(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn acquireFrame(self: RenderSession, diagnostic: ?*Diagnostic) Error!?AcquiredFrame;
+    pub fn queryRenderedFeatures(self: RenderSession, allocator: Allocator, geometry: RenderedQueryGeometry, options: RenderedFeatureQueryOptions, completion: Completion([]const RenderedFeature), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn querySourceFeatures(self: RenderSession, allocator: Allocator, source_id: []const u8, options: SourceFeatureQueryOptions, completion: Completion([]const SourceFeature), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getClusterChildren(self: RenderSession, source_id: []const u8, cluster_id: u32, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getClusterLeaves(self: RenderSession, source_id: []const u8, cluster_id: u32, limit: u32, offset: u32, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getClusterExpansionZoom(self: RenderSession, source_id: []const u8, cluster_id: u32, completion: Completion(u32), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn readTexture(self: RenderSession, completion: Completion(PremultipliedRgba8Image), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+};
+pub const RenderAbandonDisposition = enum(u32) {
+    clean = 0,
+    quarantined = 1,
+    _,
+};
+pub const RenderAbandonResult = struct {
+    disposition: RenderAbandonDisposition,
+    quarantined_resource_count: u32,
+    pub fn toC(self: RenderAbandonResult) c.mln_render_abandon_result;
+    pub fn fromC(raw: c.mln_render_abandon_result) RenderAbandonResult;
+};
+pub const RenderSessionState = enum(u32) {
+    attaching = 1,
+    attached = 2,
+    detaching = 3,
+    detached = 4,
+    failed = 5,
+    abandoned = 6,
+    _,
+};
+pub const FrameDemandFlags = packed struct(u32) {
+    force: bool = false, // bit 0
+    wait_for_update: bool = false, // bit 1
+};
+pub const FrameDemand = struct {
+    flags: FrameDemandFlags,
+    token: u64,
+    pub fn toC(self: FrameDemand) c.mln_frame_demand;
+};
+pub const FramePacingOptions = struct {
+    maximum_frames_per_second: ?u32 = null,
+    view: ?*anyopaque = null,
+    pub fn toC(self: FramePacingOptions) c.mln_frame_pacing_options;
+};
+pub const RenderResult = enum(u32) {
+    rendered = 0,
+    no_update = 1,
+    target_not_ready = 2,
+    superseded = 3,
+    failed = 4,
+    _,
+};
+pub const RenderFrameResult = struct {
+    disposition: RenderResult,
+    token: u64,
+    map_update_generation: u64,
+    generation: u64,
+    frame_generation: u64,
+    needs_repaint: bool,
+    view: ?MapView = null,
+    frame_projection: ?FrameProjection = null,
+    mode: RenderMode,
+    pub fn toC(self: RenderFrameResult) c.mln_render_frame_result;
+    pub fn fromC(raw: c.mln_render_frame_result) RenderFrameResult;
+};
+pub const RenderSessionSnapshot = struct {
+    state: RenderSessionState,
+    extent: LogicalExtent,
+    generation: u64,
+    frame_generation: u64,
+    acquired_frame_count: u32,
+    failure: ?Error = null,
+    has_target: bool,
+    pub fn toC(self: RenderSessionSnapshot) c.mln_render_session_snapshot;
+    pub fn fromC(raw: c.mln_render_session_snapshot) RenderSessionSnapshot;
+};
+pub const AcquiredFrame = struct {
+    handle: c.mln_acquired_frame,
+    pub fn getResult(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!RenderFrameResult;
+    pub fn getProducerSync(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!GpuSync;
+    pub fn release(self: AcquiredFrame, consumer_completion: GpuSync, diagnostic: ?*Diagnostic) Error!void;
+    pub fn discard(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!void;
+    pub fn viewBegin(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!AcquiredFrameView;
+    pub fn getMetalTexture(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!MetalTextureFrame;
+    pub fn getVulkanTexture(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!VulkanTextureFrame;
+    pub fn getOpenGlTexture(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!OpenGlTextureFrame;
+    pub fn getWebGlTexture(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!WebGlTextureFrame;
+    pub fn getWebGpuTexture(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!WebGpuTextureFrame;
+    pub fn getIoSurface(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!IoSurfaceFrame;
+    pub fn getDmaBuf(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!DmaBufFrame;
+    pub fn getAndroidHardwareBuffer(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!AndroidHardwareBufferFrame;
+    pub fn getD3d12Texture(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!D3d12TextureFrame;
+    pub fn getDxgiSharedTexture(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!DxgiSharedTextureFrame;
+    pub fn getOpaqueFd(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!OpaqueFdFrame;
+};
+pub const AcquiredFrameView = struct {
+    handle: c.mln_acquired_frame_view,
+    pub fn deinit(self: AcquiredFrameView) void;
+};
+pub const texture_ring_max_depth: u32 = 8;
+pub const VulkanNonDispatchableHandle = enum(u64) { _ };
+pub const PhysicalSize = struct {
+    width: u32,
+    height: u32,
+    pub fn toC(self: PhysicalSize) c.mln_physical_size;
+    pub fn fromC(raw: c.mln_physical_size) PhysicalSize;
+};
+pub const RenderBackend = enum(u32) {
+    metal = 1,
+    vulkan = 2,
+    open_gl = 3,
+    web_gpu = 4,
+    d3d12 = 5,
+    _,
+};
+pub const RenderBackends = packed struct(u32) {
+    metal: bool = false, // bit 0
+    vulkan: bool = false, // bit 1
+    open_gl: bool = false, // bit 2
+    web_gpu: bool = false, // bit 3
+    d3d12: bool = false, // bit 4
+};
+pub const RenderDriverKind = enum(u32) {
+    core_worker = 1,
+    caller_graphics_thread = 2,
+    _,
+};
+pub const RenderSessionCapabilityFlags = packed struct(u32) {
+    frame_acquisition: bool = false, // bit 0
+    readback: bool = false, // bit 1
+    presentation: bool = false, // bit 2
+};
+pub const GpuSyncKind = enum(u32) {
+    cpu_complete = 0,
+    open_gl_fence = 1,
+    queue_order = 2,
+    vulkan_timeline_semaphore = 3,
+    sync_fd = 4,
+    metal_shared_event = 5,
+    d3d12_fence = 6,
+    _,
+};
+pub const GpuSyncKinds = packed struct(u32) {
+    cpu_complete: bool = false, // bit 0
+    open_gl_fence: bool = false, // bit 1
+    queue_order: bool = false, // bit 2
+    vulkan_timeline_semaphore: bool = false, // bit 3
+    sync_fd: bool = false, // bit 4
+    metal_shared_event: bool = false, // bit 5
+    d3d12_fence: bool = false, // bit 6
+};
+pub const RenderSessionCapabilities = struct {
+    driver: RenderDriverKind,
+    texture_ring_depth: u32,
+    flags: RenderSessionCapabilityFlags,
+    producer_sync_kind: GpuSyncKind,
+    consumer_sync_kinds: GpuSyncKinds,
+    export_kind: GpuExportKind,
+    pub fn toC(self: RenderSessionCapabilities) c.mln_render_session_capabilities;
+    pub fn fromC(raw: c.mln_render_session_capabilities) RenderSessionCapabilities;
+};
+pub const GpuSync = struct {
+    kind: GpuSyncKind,
+    handle: u64,
+    value: u64,
+    pub fn toC(self: GpuSync) c.mln_gpu_sync;
+    pub fn fromC(raw: c.mln_gpu_sync) GpuSync;
+};
+pub const DepthStencilFormats = packed struct(u32) {
+    depth24_stencil8: bool = false, // bit 0
+    depth32_float_stencil8: bool = false, // bit 1
+};
+pub const RenderTargetKinds = packed struct(u32) {
+    offscreen: bool = false, // bit 0
+    metal_layer: bool = false, // bit 1
+    win32_window: bool = false, // bit 2
+    xlib_window: bool = false, // bit 3
+    wayland_surface: bool = false, // bit 4
+    android_window: bool = false, // bit 5
+    ohos_window: bool = false, // bit 6
+    vulkan_surface: bool = false, // bit 9
+    open_gl_surface: bool = false, // bit 10
+    metal_borrowed_textures: bool = false, // bit 11
+    vulkan_borrowed_textures: bool = false, // bit 12
+    open_gl_borrowed_textures: bool = false, // bit 13
+    web_gpu_borrowed_textures: bool = false, // bit 14
+    exported_ring: bool = false, // bit 15
+    web_canvas: bool = false, // bit 16
+    d3d12_borrowed_textures: bool = false, // bit 17
+    d3d12_composition: bool = false, // bit 18
+    web_gl_borrowed_textures: bool = false, // bit 19
+};
+pub const OpenGlClientApi = enum(u32) {
+    unspecified = 0,
+    gl = 1,
+    gles = 2,
+    _,
+};
+pub const OpenGlContextProviders = packed struct(u32) {
+    wgl: bool = false, // bit 0
+    egl: bool = false, // bit 1
+    web_gl: bool = false, // bit 2
+};
+pub const QueueLockCallback = struct {
+    context: ?*anyopaque,
+    setLocked: *const fn (context: ?*anyopaque, locked: bool) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime setLocked: fn (@TypeOf(context), bool) void, comptime deinit: ?fn (@TypeOf(context)) void) QueueLockCallback;
+};
+pub const QueueLock = struct {
+    callback: QueueLockCallback,
+    pub fn intoC(self: QueueLock) Allocator.Error!c.mln_queue_lock;
+};
+pub const WglContextDescriptor = struct {
+    device_context: *anyopaque,
+    share_context: *anyopaque,
+    get_proc_address: ?*anyopaque = null,
+    pub fn toC(self: WglContextDescriptor) c.mln_wgl_context_descriptor;
+};
+pub const EglContextDescriptor = struct {
+    display: *anyopaque,
+    config: *anyopaque,
+    share_context: *anyopaque,
+    get_proc_address: ?*anyopaque = null,
+    pub fn toC(self: EglContextDescriptor) c.mln_egl_context_descriptor;
+};
+pub const WebGlContextDescriptor = struct {
+    context: WebObject,
+    pub fn toC(self: WebGlContextDescriptor) c.mln_web_gl_context_descriptor;
+};
+pub const OpenGlContextDescriptor = union(OpenGlContextDescriptor.Kind) {
+    wgl: WglContextDescriptor,
+    egl: EglContextDescriptor,
+    web_gl: WebGlContextDescriptor,
+    pub const Kind = enum(u32) {
+        wgl = 1,
+        egl = 2,
+        web_gl = 3,
+    };
+    pub fn toC(self: OpenGlContextDescriptor) c.mln_open_gl_context_descriptor;
+};
+pub const GpuExportKind = enum(u32) {
+    none = 0,
+    io_surface = 1,
+    dma_buf = 2,
+    android_hardware_buffer = 3,
+    dxgi_shared_handle = 4,
+    opaque_fd = 5,
+    _,
+};
+pub const GpuExportKinds = packed struct(u32) {
+    io_surface: bool = false, // bit 0
+    dma_buf: bool = false, // bit 1
+    android_hardware_buffer: bool = false, // bit 2
+    dxgi_shared_handle: bool = false, // bit 3
+    opaque_fd: bool = false, // bit 4
+};
+pub const RenderTarget = union(RenderTarget.Kind) {
+    offscreen: OffscreenTarget,
+    metal_layer: MetalLayerTarget,
+    win32_window: Win32WindowTarget,
+    xlib_window: XlibWindowTarget,
+    wayland_surface: WaylandSurfaceTarget,
+    android_window: AndroidWindowTarget,
+    ohos_window: OhosWindowTarget,
+    vulkan_surface: VulkanSurfaceTarget,
+    open_gl_surface: OpenGlSurfaceTarget,
+    metal_borrowed_textures: MetalBorrowedTexturesTarget,
+    vulkan_borrowed_textures: VulkanBorrowedTexturesTarget,
+    open_gl_borrowed_textures: OpenGlBorrowedTexturesTarget,
+    web_gpu_borrowed_textures: WebGpuBorrowedTexturesTarget,
+    exported_ring: ExportedRingTarget,
+    web_canvas: WebCanvasTarget,
+    d3d12_borrowed_textures: D3d12BorrowedTexturesTarget,
+    d3d12_composition: D3d12CompositionTarget,
+    web_gl_borrowed_textures: WebGlBorrowedTexturesTarget,
+    pub const Kind = enum(u32) {
+        offscreen = 1,
+        metal_layer = 2,
+        win32_window = 3,
+        xlib_window = 4,
+        wayland_surface = 5,
+        android_window = 6,
+        ohos_window = 7,
+        vulkan_surface = 10,
+        open_gl_surface = 11,
+        metal_borrowed_textures = 12,
+        vulkan_borrowed_textures = 13,
+        open_gl_borrowed_textures = 14,
+        web_gpu_borrowed_textures = 15,
+        exported_ring = 16,
+        web_canvas = 17,
+        d3d12_borrowed_textures = 18,
+        d3d12_composition = 19,
+        web_gl_borrowed_textures = 20,
+    };
+    pub fn toC(self: RenderTarget, arena: Allocator) Allocator.Error!c.mln_render_target;
+};
+pub const OffscreenTarget = struct {
+    logical_size: LogicalSize,
+    pub fn toC(self: OffscreenTarget) c.mln_offscreen_target;
+};
+pub const MetalLayerTarget = struct {
+    logical_size: LogicalSize,
+    layer: *anyopaque,
+    pub fn toC(self: MetalLayerTarget) c.mln_metal_layer_target;
+};
+pub const Win32WindowTarget = struct {
+    logical_size: LogicalSize,
+    window: *anyopaque,
+    pub fn toC(self: Win32WindowTarget) c.mln_win32_window_target;
+};
+pub const XlibWindowTarget = struct {
+    logical_size: LogicalSize,
+    display: *anyopaque,
+    window: u64,
+    pub fn toC(self: XlibWindowTarget) c.mln_xlib_window_target;
+};
+pub const WaylandSurfaceTarget = struct {
+    logical_size: LogicalSize,
+    display: *anyopaque,
+    surface: *anyopaque,
+    pub fn toC(self: WaylandSurfaceTarget) c.mln_wayland_surface_target;
+};
+pub const AndroidWindowTarget = struct {
+    logical_size: LogicalSize,
+    window: *anyopaque,
+    pub fn toC(self: AndroidWindowTarget) c.mln_android_window_target;
+};
+pub const OhosWindowTarget = struct {
+    logical_size: LogicalSize,
+    window: *anyopaque,
+    pub fn toC(self: OhosWindowTarget) c.mln_ohos_window_target;
+};
+pub const WebCanvasTarget = struct {
+    logical_size: LogicalSize,
+    canvas: WebObject,
+    format: ?[]const u8 = null,
+    pub fn toC(self: WebCanvasTarget) c.mln_web_canvas_target;
+};
+pub const VulkanSurfaceTarget = struct {
+    logical_size: LogicalSize,
+    surface: VulkanNonDispatchableHandle,
+    pub fn toC(self: VulkanSurfaceTarget) c.mln_vulkan_surface_target;
+};
+pub const OpenGlSurfaceTarget = struct {
+    logical_size: LogicalSize,
+    surface: *anyopaque,
+    pub fn toC(self: OpenGlSurfaceTarget) c.mln_open_gl_surface_target;
+};
+pub const MetalBorrowedTexture = struct {
+    texture: *anyopaque,
+    pub fn toC(self: MetalBorrowedTexture) c.mln_metal_borrowed_texture;
+};
+pub const MetalBorrowedTexturesTarget = struct {
+    logical_size: LogicalSize,
+    physical_width: u32,
+    physical_height: u32,
+    textures: []const MetalBorrowedTexture,
+    depth_textures: []const MetalBorrowedTexture,
+    pub fn toC(self: MetalBorrowedTexturesTarget, arena: Allocator) Allocator.Error!c.mln_metal_borrowed_textures_target;
+};
+pub const VulkanBorrowedTexture = struct {
+    image: VulkanNonDispatchableHandle,
+    image_view: VulkanNonDispatchableHandle,
+    pub fn toC(self: VulkanBorrowedTexture) c.mln_vulkan_borrowed_texture;
+};
+pub const VulkanImageOwner = enum(u32) {
+    graphics_queue = 0,
+    external = 1,
+    foreign = 2,
+    _,
+};
+pub const VulkanBorrowedTexturesTarget = struct {
+    logical_size: LogicalSize,
+    physical_width: u32,
+    physical_height: u32,
+    textures: []const VulkanBorrowedTexture,
+    format: u32,
+    final_layout: u32,
+    owner: VulkanImageOwner,
+    depth_textures: []const VulkanBorrowedTexture,
+    depth_format: u32,
+    depth_final_layout: u32,
+    pub fn toC(self: VulkanBorrowedTexturesTarget, arena: Allocator) Allocator.Error!c.mln_vulkan_borrowed_textures_target;
+};
+pub const OpenGlBorrowedTexture = struct {
+    texture: u32,
+    pub fn toC(self: OpenGlBorrowedTexture) c.mln_open_gl_borrowed_texture;
+};
+pub const OpenGlBorrowedTexturesTarget = struct {
+    logical_size: LogicalSize,
+    physical_width: u32,
+    physical_height: u32,
+    textures: []const OpenGlBorrowedTexture,
+    target: u32,
+    depth_textures: []const OpenGlBorrowedTexture,
+    pub fn toC(self: OpenGlBorrowedTexturesTarget, arena: Allocator) Allocator.Error!c.mln_open_gl_borrowed_textures_target;
+};
+pub const WebGlBorrowedTexture = struct {
+    texture: WebObject,
+    pub fn toC(self: WebGlBorrowedTexture) c.mln_web_gl_borrowed_texture;
+};
+pub const WebGlBorrowedTexturesTarget = struct {
+    logical_size: LogicalSize,
+    physical_width: u32,
+    physical_height: u32,
+    textures: []const WebGlBorrowedTexture,
+    depth_textures: []const WebGlBorrowedTexture,
+    pub fn toC(self: WebGlBorrowedTexturesTarget, arena: Allocator) Allocator.Error!c.mln_web_gl_borrowed_textures_target;
+};
+pub const WebGpuBorrowedTexture = struct {
+    texture: WebObject,
+    pub fn toC(self: WebGpuBorrowedTexture) c.mln_web_gpu_borrowed_texture;
+};
+pub const WebGpuBorrowedTexturesTarget = struct {
+    logical_size: LogicalSize,
+    physical_width: u32,
+    physical_height: u32,
+    textures: []const WebGpuBorrowedTexture,
+    format: []const u8,
+    depth_textures: []const WebGpuBorrowedTexture,
+    depth_format: ?[]const u8 = null,
+    pub fn toC(self: WebGpuBorrowedTexturesTarget, arena: Allocator) Allocator.Error!c.mln_web_gpu_borrowed_textures_target;
+};
+pub const D3d12BorrowedTexture = struct {
+    resource: *anyopaque,
+    pub fn toC(self: D3d12BorrowedTexture) c.mln_d3d12_borrowed_texture;
+};
+pub const D3d12BorrowedTexturesTarget = struct {
+    logical_size: LogicalSize,
+    physical_width: u32,
+    physical_height: u32,
+    textures: []const D3d12BorrowedTexture,
+    state: u32,
+    depth_textures: []const D3d12BorrowedTexture,
+    depth_state: u32,
+    pub fn toC(self: D3d12BorrowedTexturesTarget, arena: Allocator) Allocator.Error!c.mln_d3d12_borrowed_textures_target;
+};
+pub const D3d12CompositionKind = enum(u32) {
+    visual = 1,
+    swap_chain_panel = 2,
+    _,
+};
+pub const D3d12CompositionTarget = struct {
+    logical_size: LogicalSize,
+    kind: D3d12CompositionKind,
+    object: *anyopaque,
+    pub fn toC(self: D3d12CompositionTarget) c.mln_d3d12_composition_target;
+};
+pub const DmaBufFormat = struct {
+    fourcc: u32,
+    modifier: u64,
+    pub fn toC(self: DmaBufFormat) c.mln_dma_buf_format;
+};
+pub const ExportedRingTarget = struct {
+    logical_size: LogicalSize,
+    texture_count: u32,
+    export_kinds: GpuExportKinds,
+    dma_buf_formats: []const DmaBufFormat,
+    android_hardware_buffer_usage: u64,
+    pub fn toC(self: ExportedRingTarget, arena: Allocator) Allocator.Error!c.mln_exported_ring_target;
+};
+pub const render_target = struct {
+    pub fn computePhysicalSize(extent: LogicalExtent, diagnostic: ?*Diagnostic) Error!PhysicalSize;
+    pub fn supportedRenderBackends() RenderBackends;
+    pub fn openGlSupportedContextProviders() OpenGlContextProviders;
+};
+pub const CameraChangeMode = enum(u32) {
+    immediate = 0,
+    animated = 1,
+    _,
+};
+pub const CameraChangeSource = enum(u32) {
+    command = 0,
+    gesture = 1,
+    momentum = 2,
+    _,
+};
+pub const CameraChangeParts = packed struct(u32) {
+    pan: bool = false, // bit 0
+    zoom: bool = false, // bit 1
+    bearing: bool = false, // bit 2
+    pitch: bool = false, // bit 3
+};
+pub const MapLoadError = enum(u32) {
+    unknown = 0,
+    style_parse = 1,
+    style_load = 2,
+    _,
+};
+pub const TileOperation = enum(u32) {
+    requested_from_cache = 0,
+    requested_from_network = 1,
+    load_from_network = 2,
+    load_from_cache = 3,
+    start_parse = 4,
+    end_parse = 5,
+    @"error" = 6,
+    cancelled = 7,
+    null_op = 8,
+    _,
+};
+pub const RenderingStats = struct {
+    encoding_time_ms: f64,
+    rendering_time_ms: f64,
+    frame_count: i64,
+    draw_call_count: i64,
+    total_draw_call_count: i64,
+    pub fn toC(self: RenderingStats) c.mln_rendering_stats;
+    pub fn fromC(raw: c.mln_rendering_stats) RenderingStats;
+};
+pub const RuntimeEventRenderFrame = struct {
+    mode: RenderMode,
+    needs_repaint: bool,
+    placement_changed: bool,
+    stats: RenderingStats,
+    pub fn toC(self: RuntimeEventRenderFrame) c.mln_runtime_event_render_frame;
+    pub fn fromC(raw: c.mln_runtime_event_render_frame) RuntimeEventRenderFrame;
+};
+pub const RuntimeEventCameraChange = struct {
+    mode: CameraChangeMode,
+    source: CameraChangeSource,
+    parts: CameraChangeParts,
+    pub fn toC(self: RuntimeEventCameraChange) c.mln_runtime_event_camera_change;
+    pub fn fromC(raw: c.mln_runtime_event_camera_change) RuntimeEventCameraChange;
+};
+pub const RuntimeEventLoadingFailed = struct {
+    @"error": MapLoadError,
+    pub fn toC(self: RuntimeEventLoadingFailed) c.mln_runtime_event_loading_failed;
+    pub fn fromC(raw: c.mln_runtime_event_loading_failed) RuntimeEventLoadingFailed;
+};
+pub const RuntimeEventStyleImage = struct {
+    image_id: []const u8,
+    pub fn toC(self: RuntimeEventStyleImage) c.mln_runtime_event_style_image;
+    pub fn fromC(raw: c.mln_runtime_event_style_image) RuntimeEventStyleImage;
+};
+pub const RuntimeEventSourceChanged = struct {
+    source_id: []const u8,
+    pub fn toC(self: RuntimeEventSourceChanged) c.mln_runtime_event_source_changed;
+    pub fn fromC(raw: c.mln_runtime_event_source_changed) RuntimeEventSourceChanged;
+};
+pub const TileId = struct {
+    overscaled_z: u32,
+    wrap: i32,
+    canonical_z: u32,
+    canonical_x: u32,
+    canonical_y: u32,
+    pub fn toC(self: TileId) c.mln_tile_id;
+    pub fn fromC(raw: c.mln_tile_id) TileId;
+};
+pub const RuntimeEventTileAction = struct {
+    source_id: []const u8,
+    operation: TileOperation,
+    tile_id: TileId,
+    pub fn toC(self: RuntimeEventTileAction) c.mln_runtime_event_tile_action;
+    pub fn fromC(raw: c.mln_runtime_event_tile_action) RuntimeEventTileAction;
+};
+pub const RuntimeEventGlyphs = struct {
+    font_stack: support.Strided([]const u8),
+    first: u32,
+    last: u32,
+    font_face: bool,
+    pub fn fromC(raw: c.mln_runtime_event_glyphs) RuntimeEventGlyphs;
+};
+pub const RuntimeEventSprite = struct {
+    id: []const u8,
+    url: []const u8,
+    pub fn toC(self: RuntimeEventSprite) c.mln_runtime_event_sprite;
+    pub fn fromC(raw: c.mln_runtime_event_sprite) RuntimeEventSprite;
+};
+pub const RuntimeEventOfflineRegionStatus = struct {
+    region_id: OfflineRegionId,
+    status: OfflineRegionStatus,
+    pub fn toC(self: RuntimeEventOfflineRegionStatus) c.mln_runtime_event_offline_region_status;
+    pub fn fromC(raw: c.mln_runtime_event_offline_region_status) RuntimeEventOfflineRegionStatus;
+};
+pub const RuntimeEventOfflineRegionResponseError = struct {
+    region_id: OfflineRegionId,
+    reason: ResourceErrorReason,
+    pub fn toC(self: RuntimeEventOfflineRegionResponseError) c.mln_runtime_event_offline_region_response_error;
+    pub fn fromC(raw: c.mln_runtime_event_offline_region_response_error) RuntimeEventOfflineRegionResponseError;
+};
+pub const NetworkStatus = enum(u32) {
+    online = 1,
+    offline = 2,
+    _,
+};
+pub const OfflineRegionId = enum(i64) { _ };
+pub const OfflineRegionDownloadState = enum(u32) {
+    inactive = 0,
+    active = 1,
+    _,
+};
+pub const OfflineRegionStatus = struct {
+    download_state: OfflineRegionDownloadState,
+    completed_resource_count: u64,
+    completed_resource_size: u64,
+    completed_tile_count: u64,
+    required_tile_count: u64,
+    completed_tile_size: u64,
+    required_resource_count: u64,
+    required_resource_count_is_precise: bool,
+    complete: bool,
+    pub fn toC(self: OfflineRegionStatus) c.mln_offline_region_status;
+    pub fn fromC(raw: c.mln_offline_region_status) OfflineRegionStatus;
+};
+pub const ResourceKind = enum(u32) {
+    unknown = 0,
+    style = 1,
+    source = 2,
+    tile = 3,
+    glyphs = 4,
+    sprite_image = 5,
+    sprite_json = 6,
+    image = 7,
+    plugin = 8,
+    _,
+};
+pub const ResourceKinds = packed struct(u32) {
+    unknown: bool = false, // bit 0
+    style: bool = false, // bit 1
+    source: bool = false, // bit 2
+    tile: bool = false, // bit 3
+    glyphs: bool = false, // bit 4
+    sprite_image: bool = false, // bit 5
+    sprite_json: bool = false, // bit 6
+    image: bool = false, // bit 7
+    plugin: bool = false, // bit 8
+    pub const all: ResourceKinds = .{ .unknown = true, .style = true, .source = true, .tile = true, .glyphs = true, .sprite_image = true, .sprite_json = true, .image = true, .plugin = true };
+};
+pub const UrlMatchFlags = packed struct(u32) {
+    glob: bool = false, // bit 0
+};
+pub const ResourceLoadingMethod = enum(u32) {
+    all = 0,
+    cache_only = 1,
+    network_only = 2,
+    _,
+};
+pub const ResourcePriority = enum(u32) {
+    regular = 0,
+    low = 1,
+    _,
+};
+pub const ResourceUsage = enum(u32) {
+    online = 0,
+    offline = 1,
+    _,
+};
+pub const ResourceStoragePolicy = enum(u32) {
+    permanent = 0,
+    @"volatile" = 1,
+    _,
+};
+pub const ResourceResponseStatus = enum(u32) {
+    ok = 0,
+    @"error" = 1,
+    no_content = 2,
+    not_modified = 3,
+    _,
+};
+pub const ResourceErrorReason = enum(u32) {
+    other = 0,
+    not_found = 1,
+    server = 2,
+    connection = 3,
+    rate_limit = 4,
+    _,
+};
+pub const ResourceRange = struct {
+    start: u64,
+    end: u64,
+    pub fn toC(self: ResourceRange) c.mln_resource_range;
+    pub fn fromC(raw: c.mln_resource_range) ResourceRange;
+};
+pub const ResourceRequestInfo = struct {
+    requested_url: []const u8,
+    resolved_url: []const u8,
+    kind: ResourceKind,
+    loading_method: ResourceLoadingMethod,
+    priority: ResourcePriority,
+    usage: ResourceUsage,
+    storage_policy: ResourceStoragePolicy,
+    range: ?ResourceRange = null,
+    prior_modified_unix_ms: ?i64 = null,
+    prior_expires_unix_ms: ?i64 = null,
+    prior_etag: ?[]const u8 = null,
+    prior_data: []const u8,
+    pub fn toC(self: ResourceRequestInfo) c.mln_resource_request_info;
+    pub fn fromC(raw: c.mln_resource_request_info) ResourceRequestInfo;
+};
+pub const ResourceResponse = struct {
+    status: ResourceResponseStatus,
+    error_reason: ResourceErrorReason,
+    bytes: []const u8,
+    error_message: ?[]const u8 = null,
+    must_revalidate: bool,
+    modified_unix_ms: ?i64 = null,
+    expires_unix_ms: ?i64 = null,
+    etag: ?[]const u8 = null,
+    retry_after_unix_ms: ?i64 = null,
+    no_store: bool,
+    pub fn toC(self: ResourceResponse) c.mln_resource_response;
+};
+pub const ResourceRequest = struct {
+    handle: c.mln_resource_request,
+    pub fn complete(self: ResourceRequest, response: ResourceResponse, diagnostic: ?*Diagnostic) Error!void;
+    pub fn passThrough(self: ResourceRequest, diagnostic: ?*Diagnostic) Error!void;
+    pub fn isCancelled(self: ResourceRequest) bool;
+    pub fn waitForCancellation(self: ResourceRequest, completion: Completion(bool), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn deinit(self: ResourceRequest) void;
+};
+pub const ResourceRoute = struct {
+    kinds: ResourceKinds,
+    flags: UrlMatchFlags,
+    url: []const u8,
+    pub fn toC(self: ResourceRoute) c.mln_resource_route;
+};
+pub const ResourceProviderCallback = struct {
+    context: ?*anyopaque,
+    request: *const fn (context: ?*anyopaque, info: ResourceRequestInfo, request: ResourceRequest) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime request: fn (@TypeOf(context), ResourceRequestInfo, ResourceRequest) void, comptime deinit: ?fn (@TypeOf(context)) void) ResourceProviderCallback;
+};
+pub const ResourceProvider = struct {
+    callback: ResourceProviderCallback,
+    queue: ?DeliveryQueue = null,
+    routes: []const ResourceRoute,
+    pub fn intoC(self: ResourceProvider, arena: Allocator) Allocator.Error!c.mln_resource_provider;
+};
+pub const UrlQueryParameter = struct {
+    name: []const u8,
+    value: []const u8,
+    pub fn toC(self: UrlQueryParameter) c.mln_url_query_parameter;
+};
+pub const ResourceTransformRule = struct {
+    kinds: ResourceKinds,
+    flags: UrlMatchFlags,
+    url: []const u8,
+    parameters: []const UrlQueryParameter,
+    pub fn toC(self: ResourceTransformRule, arena: Allocator) Allocator.Error!c.mln_resource_transform_rule;
+};
+pub const ResourceTransformCallback = struct {
+    context: ?*anyopaque,
+    transform: *const fn (context: ?*anyopaque, kind: ResourceKind, url: []const u8) ?[]const u8,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime transform: fn (@TypeOf(context), ResourceKind, []const u8) ?[]const u8, comptime deinit: ?fn (@TypeOf(context)) void) ResourceTransformCallback;
+};
+pub const ResourceTransform = struct {
+    callback: ?ResourceTransformCallback = null,
+    rules: []const ResourceTransformRule = &.{},
+    pub fn intoC(self: ResourceTransform, arena: Allocator) Allocator.Error!c.mln_resource_transform;
+};
+pub const HttpHeader = struct {
+    name: []const u8,
+    value: []const u8,
+    pub fn toC(self: HttpHeader) c.mln_http_header;
+};
+pub const HttpHeaderRule = struct {
+    kinds: ResourceKinds,
+    flags: UrlMatchFlags,
+    url: []const u8,
+    headers: []const HttpHeader,
+    pub fn toC(self: HttpHeaderRule, arena: Allocator) Allocator.Error!c.mln_http_header_rule;
+};
+pub const HttpHeaderTransformCallback = struct {
+    context: ?*anyopaque,
+    headers: *const fn (context: ?*anyopaque, kind: ResourceKind, url: []const u8) []const HttpHeader,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime headers: fn (@TypeOf(context), ResourceKind, []const u8) []const HttpHeader, comptime deinit: ?fn (@TypeOf(context)) void) HttpHeaderTransformCallback;
+};
+pub const HttpHeaderTransform = struct {
+    callback: ?HttpHeaderTransformCallback = null,
+    rules: []const HttpHeaderRule = &.{},
+    pub fn intoC(self: HttpHeaderTransform, arena: Allocator) Allocator.Error!c.mln_http_header_transform;
+};
+pub const RuntimeEventType = enum(u32) {
+    map_camera_will_change = 1,
+    map_camera_is_changing = 2,
+    map_camera_did_change = 3,
+    map_style_loaded = 4,
+    map_loading_started = 5,
+    map_loading_finished = 6,
+    map_loading_failed = 7,
+    map_idle = 8,
+    map_render_error = 9,
+    map_render_frame_started = 10,
+    map_render_frame_finished = 11,
+    map_render_map_started = 12,
+    map_render_map_finished = 13,
+    map_style_image_missing = 14,
+    map_tile_action = 15,
+    map_source_changed = 16,
+    offline_region_status_changed = 17,
+    offline_region_response_error = 18,
+    map_glyphs_requested = 19,
+    map_glyphs_loaded = 20,
+    map_glyphs_error = 21,
+    map_sprite_requested = 22,
+    map_sprite_loaded = 23,
+    map_sprite_error = 24,
+    _,
+};
+pub const RuntimeEvents = packed struct(u32) {
+    map_camera_will_change: bool = false, // bit 1
+    map_camera_is_changing: bool = false, // bit 2
+    map_camera_did_change: bool = false, // bit 3
+    map_style_loaded: bool = false, // bit 4
+    map_loading_started: bool = false, // bit 5
+    map_loading_finished: bool = false, // bit 6
+    map_loading_failed: bool = false, // bit 7
+    map_idle: bool = false, // bit 8
+    map_render_error: bool = false, // bit 9
+    map_render_frame_started: bool = false, // bit 10
+    map_render_frame_finished: bool = false, // bit 11
+    map_render_map_started: bool = false, // bit 12
+    map_render_map_finished: bool = false, // bit 13
+    map_style_image_missing: bool = false, // bit 14
+    map_tile_action: bool = false, // bit 15
+    map_source_changed: bool = false, // bit 16
+    offline_region_status_changed: bool = false, // bit 17
+    offline_region_response_error: bool = false, // bit 18
+    map_glyphs_requested: bool = false, // bit 19
+    map_glyphs_loaded: bool = false, // bit 20
+    map_glyphs_error: bool = false, // bit 21
+    map_sprite_requested: bool = false, // bit 22
+    map_sprite_loaded: bool = false, // bit 23
+    map_sprite_error: bool = false, // bit 24
+    pub const all_map_events: RuntimeEvents = .{ .map_camera_will_change = true, .map_camera_is_changing = true, .map_camera_did_change = true, .map_style_loaded = true, .map_loading_started = true, .map_loading_finished = true, .map_loading_failed = true, .map_idle = true, .map_render_error = true, .map_render_frame_started = true, .map_render_frame_finished = true, .map_render_map_started = true, .map_render_map_finished = true, .map_style_image_missing = true, .map_tile_action = true, .map_source_changed = true, .map_glyphs_requested = true, .map_glyphs_loaded = true, .map_glyphs_error = true, .map_sprite_requested = true, .map_sprite_loaded = true, .map_sprite_error = true };
+    pub const all_runtime_events: RuntimeEvents = .{ .offline_region_status_changed = true, .offline_region_response_error = true };
+    pub const all: RuntimeEvents = .{ .map_camera_will_change = true, .map_camera_is_changing = true, .map_camera_did_change = true, .map_style_loaded = true, .map_loading_started = true, .map_loading_finished = true, .map_loading_failed = true, .map_idle = true, .map_render_error = true, .map_render_frame_started = true, .map_render_frame_finished = true, .map_render_map_started = true, .map_render_map_finished = true, .map_style_image_missing = true, .map_tile_action = true, .map_source_changed = true, .offline_region_status_changed = true, .offline_region_response_error = true, .map_glyphs_requested = true, .map_glyphs_loaded = true, .map_glyphs_error = true, .map_sprite_requested = true, .map_sprite_loaded = true, .map_sprite_error = true };
+};
+pub const RenderMode = enum(u32) {
+    partial = 0,
+    full = 1,
+    _,
+};
+pub const CacheDatabaseOperation = enum(u32) {
+    clear = 1,
+    invalidate = 2,
+    pack = 3,
+    reset = 4,
+    _,
+};
+pub const RuntimeOptions = struct {
+    asset_path: ?[]const u8 = null,
+    cache_path: ?[]const u8 = null,
+    registry: ?Registry = null,
+    user_agent: ?[]const u8 = null,
+    pub fn toC(self: RuntimeOptions) c.mln_runtime_options;
+};
+pub const Runtime = struct {
+    handle: c.mln_runtime,
+    pub fn setResourceProvider(self: Runtime, allocator: Allocator, provider: ResourceProvider, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn clearResourceProvider(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setResourceTransform(self: Runtime, allocator: Allocator, transform: ResourceTransform, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn clearResourceTransform(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setHttpHeaderTransform(self: Runtime, allocator: Allocator, transform: HttpHeaderTransform, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn clearHttpHeaderTransform(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn create(options: RuntimeOptions, diagnostic: ?*Diagnostic) Error!Runtime;
+    pub fn runCacheDatabaseOperation(self: Runtime, operation: CacheDatabaseOperation, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setMaximumAmbientCacheSize(self: Runtime, size: u64, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn clearEventHandler(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn release(self: Runtime, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn dispose(self: Runtime, diagnostic: ?*Diagnostic) Error!void;
+    pub fn createOfflineRegion(self: Runtime, definition: OfflineRegionDefinition, metadata: []const u8, completion: Completion(OfflineRegionInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getOfflineRegion(self: Runtime, region_id: OfflineRegionId, completion: Completion(?OfflineRegionInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn listOfflineRegions(self: Runtime, completion: Completion([]const OfflineRegionInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn mergeOfflineRegions(self: Runtime, side_database_path: []const u8, completion: Completion([]const OfflineRegionInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn updateOfflineRegionMetadata(self: Runtime, region_id: OfflineRegionId, metadata: []const u8, completion: Completion(OfflineRegionInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getOfflineRegionStatus(self: Runtime, region_id: OfflineRegionId, completion: Completion(OfflineRegionStatus), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getOfflineRegionExpiry(self: Runtime, region_id: OfflineRegionId, completion: Completion(OfflineRegionExpiry), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setOfflineRegionObserved(self: Runtime, region_id: OfflineRegionId, events: RuntimeEvents, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setOfflineRegionDownloadState(self: Runtime, region_id: OfflineRegionId, state: OfflineRegionDownloadState, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn invalidateOfflineRegion(self: Runtime, region_id: OfflineRegionId, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn deleteOfflineRegion(self: Runtime, region_id: OfflineRegionId, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn createMap(self: Runtime, options: MapOptions, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!Map;
+};
+pub const runtime = struct {
+    pub fn getNetworkStatus() NetworkStatus;
+    pub fn setNetworkStatus(status: NetworkStatus) void;
+};
+pub const CanonicalTileId = struct {
+    z: u32,
+    x: u32,
+    y: u32,
+    pub fn toC(self: CanonicalTileId) c.mln_canonical_tile_id;
+    pub fn fromC(raw: c.mln_canonical_tile_id) CanonicalTileId;
+};
+pub const StyleSourceType = enum(u32) {
+    unknown = 0,
+    vector = 1,
+    raster = 2,
+    raster_dem = 3,
+    geo_json = 4,
+    image = 5,
+    video = 6,
+    _,
+};
+pub const StyleTileScheme = enum(u32) {
+    xyz = 0,
+    tms = 1,
+    _,
+};
+pub const StyleVectorTileEncoding = enum(u32) {
+    mvt = 0,
+    mlt = 1,
+    _,
+};
+pub const StyleRasterDemEncoding = enum(u32) {
+    mapbox = 0,
+    terrarium = 1,
+    _,
+};
+pub const ImageStretch = struct {
+    from: f32,
+    to: f32,
+    pub fn toC(self: ImageStretch) c.mln_image_stretch;
+    pub fn fromC(raw: c.mln_image_stretch) ImageStretch;
+};
+pub const ImageContent = struct {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    pub fn toC(self: ImageContent) c.mln_image_content;
+    pub fn fromC(raw: c.mln_image_content) ImageContent;
+};
+pub const StyleImageTextFit = enum(u32) {
+    stretch_or_shrink = 0,
+    stretch_only = 1,
+    proportional = 2,
+    _,
+};
+pub const StyleLayerVisibility = enum(u32) {
+    visible = 0,
+    none = 1,
+    _,
+};
+pub const StyleSourceTileInfo = struct {
+    tile_urls: support.Strided([]const u8),
+    min_zoom: f64,
+    max_zoom: f64,
+    scheme: StyleTileScheme,
+    pub fn fromC(raw: c.mln_style_source_tile_info) StyleSourceTileInfo;
+};
+pub const GeoJsonSourceOptions = struct {
+    min_zoom: ?f64 = null,
+    max_zoom: ?f64 = null,
+    tolerance: ?f64 = null,
+    cluster_max_zoom: ?f64 = null,
+    cluster_properties: ?[]const u8 = null,
+    buffer: ?u32 = null,
+    cluster_radius: ?u32 = null,
+    cluster_min_points: ?u64 = null,
+    line_metrics: ?bool = null,
+    cluster: ?bool = null,
+    pub fn toC(self: GeoJsonSourceOptions) c.mln_geo_json_source_options;
+};
+pub const GeoJsonSourceInfo = struct {
+    min_zoom: f64,
+    max_zoom: f64,
+    tolerance: f64,
+    cluster_max_zoom: f64,
+    cluster_properties: ?[]const u8 = null,
+    buffer: u32,
+    cluster_radius: u32,
+    cluster_min_points: u64,
+    line_metrics: bool,
+    cluster: bool,
+    pub fn toC(self: GeoJsonSourceInfo) c.mln_geo_json_source_info;
+    pub fn fromC(raw: c.mln_geo_json_source_info) GeoJsonSourceInfo;
+};
+pub const StyleLayerInfo = struct {
+    id: []const u8,
+    layer_type: []const u8,
+    source_id: ?[]const u8 = null,
+    source_layer: ?[]const u8 = null,
+    min_zoom: f64,
+    max_zoom: f64,
+    visibility: StyleLayerVisibility,
+    pub fn toC(self: StyleLayerInfo) c.mln_style_layer_info;
+    pub fn fromC(raw: c.mln_style_layer_info) StyleLayerInfo;
+};
+pub const PremultipliedRgba8Image = struct {
+    width: u32,
+    height: u32,
+    stride: u32,
+    pixels: []const u8,
+    pub fn toC(self: PremultipliedRgba8Image) c.mln_premultiplied_rgba8_image;
+    pub fn fromC(raw: c.mln_premultiplied_rgba8_image) PremultipliedRgba8Image;
+};
+pub const StyleImageOptions = struct {
+    stretch_x: []const ImageStretch = &.{},
+    stretch_y: []const ImageStretch = &.{},
+    content: ?ImageContent = null,
+    text_fit_width: ?StyleImageTextFit = null,
+    text_fit_height: ?StyleImageTextFit = null,
+    pixel_ratio: ?f32 = null,
+    sdf: ?bool = null,
+    keep_unused: ?bool = null,
+    pub fn toC(self: StyleImageOptions, arena: Allocator) Allocator.Error!c.mln_style_image_options;
+};
+pub const StyleImageInfo = struct {
+    width: u32,
+    height: u32,
+    pixels: []const u8,
+    stretch_x: support.Strided(ImageStretch),
+    stretch_y: support.Strided(ImageStretch),
+    content: ?ImageContent = null,
+    text_fit_width: ?StyleImageTextFit = null,
+    text_fit_height: ?StyleImageTextFit = null,
+    pixel_ratio: f32,
+    sdf: bool,
+    keep_unused: bool,
+    pub fn fromC(raw: c.mln_style_image_info) StyleImageInfo;
+};
+pub const StyleTransitionOptions = struct {
+    duration_ms: ?f64 = null,
+    delay_ms: ?f64 = null,
+    enable_placement_transitions: ?bool = null,
+    easing: ?UnitBezier = null,
+    pub fn toC(self: StyleTransitionOptions) c.mln_style_transition_options;
+    pub fn fromC(raw: c.mln_style_transition_options) StyleTransitionOptions;
+};
+pub const StyleExpressionTypeKind = enum(u32) {
+    value = 0,
+    number = 1,
+    string = 2,
+    boolean = 3,
+    color = 4,
+    object = 5,
+    formatted = 6,
+    image = 7,
+    padding = 8,
+    variable_anchor_offset_collection = 9,
+    array = 10,
+    _,
+};
+pub const StyleExpressionType = struct {
+    kind: StyleExpressionTypeKind,
+    item_kind: StyleExpressionTypeKind,
+    item_count: u32,
+    pub fn toC(self: StyleExpressionType) c.mln_style_expression_type;
+};
+pub const StyleExpressionOptions = struct {
+    expected_type: ?StyleExpressionType = null,
+    registry: ?Registry = null,
+    pub fn toC(self: StyleExpressionOptions) c.mln_style_expression_options;
+};
+pub const StyleExpressionCamera = struct {
+    zoom: f64,
+    bearing: f64,
+    pitch: f64,
+    roll: f64,
+    field_of_view: f64,
+    center: LatLng,
+    center_altitude: f64,
+    viewport_width: f64,
+    viewport_height: f64,
+    meters_per_pixel: f64,
+    is_globe: bool,
+    pub fn toC(self: StyleExpressionCamera) c.mln_style_expression_camera;
+};
+pub const StyleExpressionInputs = struct {
+    zoom: ?f64 = null,
+    color_ramp_parameter: ?f64 = null,
+    feature: ?[]const u8 = null,
+    feature_state: ?[]const u8 = null,
+    global_state: ?[]const u8 = null,
+    canonical_tile_id: ?CanonicalTileId = null,
+    available_images: []const []const u8 = &.{},
+    camera: ?StyleExpressionCamera = null,
+    pub fn toC(self: StyleExpressionInputs, arena: Allocator) Allocator.Error!c.mln_style_expression_inputs;
+};
+pub const StyleExpressionInfo = struct {
+    is_feature_constant: bool,
+    is_zoom_constant: bool,
+    pub fn toC(self: StyleExpressionInfo) c.mln_style_expression_info;
+    pub fn fromC(raw: c.mln_style_expression_info) StyleExpressionInfo;
+};
+pub const StyleExpression = struct {
+    handle: c.mln_style_expression,
+    pub fn create(expression: []const u8, options: StyleExpressionOptions, diagnostic: ?*Diagnostic) Error!StyleExpression;
+    pub fn deinit(self: StyleExpression) void;
+    pub fn getInfo(self: StyleExpression) StyleExpressionInfo;
+    pub fn evaluate(self: StyleExpression, allocator: Allocator, inputs: StyleExpressionInputs, diagnostic: ?*Diagnostic) (Error || Allocator.Error)![]u8;
+};
+pub const MetalTextureFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    texture: *anyopaque,
+    device: *anyopaque,
+    pixel_format: u64,
+    depth_texture: ?*anyopaque = null,
+    depth_pixel_format: u64,
+    pub fn toC(self: MetalTextureFrame) c.mln_metal_texture_frame;
+    pub fn fromC(raw: c.mln_metal_texture_frame) MetalTextureFrame;
+};
+pub const VulkanTextureFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    image: VulkanNonDispatchableHandle,
+    image_view: VulkanNonDispatchableHandle,
+    device: *anyopaque,
+    format: u32,
+    layout: u32,
+    depth_image: ?VulkanNonDispatchableHandle = null,
+    depth_image_view: ?VulkanNonDispatchableHandle = null,
+    depth_format: u32,
+    depth_layout: u32,
+    pub fn toC(self: VulkanTextureFrame) c.mln_vulkan_texture_frame;
+    pub fn fromC(raw: c.mln_vulkan_texture_frame) VulkanTextureFrame;
+};
+pub const WebGpuTextureFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    texture: WebObject,
+    device: WebObject,
+    format: []const u8,
+    depth_texture: ?WebObject = null,
+    depth_format: ?[]const u8 = null,
+    pub fn toC(self: WebGpuTextureFrame) c.mln_web_gpu_texture_frame;
+    pub fn fromC(raw: c.mln_web_gpu_texture_frame) WebGpuTextureFrame;
+};
+pub const OpenGlTextureFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    texture: u32,
+    target: u32,
+    depth_texture: ?u32 = null,
+    depth_internal_format: u32,
+    pub fn toC(self: OpenGlTextureFrame) c.mln_open_gl_texture_frame;
+    pub fn fromC(raw: c.mln_open_gl_texture_frame) OpenGlTextureFrame;
+};
+pub const WebGlTextureFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    texture: WebObject,
+    target: u32,
+    depth_texture: ?WebObject = null,
+    pub fn toC(self: WebGlTextureFrame) c.mln_web_gl_texture_frame;
+    pub fn fromC(raw: c.mln_web_gl_texture_frame) WebGlTextureFrame;
+};
+pub const IoSurfaceFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    surface: *anyopaque,
+    pub fn toC(self: IoSurfaceFrame) c.mln_io_surface_frame;
+    pub fn fromC(raw: c.mln_io_surface_frame) IoSurfaceFrame;
+};
+pub const DmaBufPlane = struct {
+    fd: i32,
+    offset: u32,
+    stride: u32,
+    pub fn toC(self: DmaBufPlane) c.mln_dma_buf_plane;
+    pub fn fromC(raw: c.mln_dma_buf_plane) DmaBufPlane;
+};
+pub const DmaBufFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    fourcc: u32,
+    modifier: u64,
+    planes: support.Strided(DmaBufPlane),
+    pub fn fromC(raw: c.mln_dma_buf_frame) DmaBufFrame;
+};
+pub const AndroidHardwareBufferFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    buffer: *anyopaque,
+    pub fn toC(self: AndroidHardwareBufferFrame) c.mln_android_hardware_buffer_frame;
+    pub fn fromC(raw: c.mln_android_hardware_buffer_frame) AndroidHardwareBufferFrame;
+};
+pub const D3d12TextureFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    resource: *anyopaque,
+    device: *anyopaque,
+    format: u32,
+    state: u32,
+    depth_resource: ?*anyopaque = null,
+    depth_format: u32,
+    depth_state: u32,
+    pub fn toC(self: D3d12TextureFrame) c.mln_d3d12_texture_frame;
+    pub fn fromC(raw: c.mln_d3d12_texture_frame) D3d12TextureFrame;
+};
+pub const DxgiSharedTextureFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    format: u32,
+    handle: *anyopaque,
+    pub fn toC(self: DxgiSharedTextureFrame) c.mln_dxgi_shared_texture_frame;
+    pub fn fromC(raw: c.mln_dxgi_shared_texture_frame) DxgiSharedTextureFrame;
+};
+pub const OpaqueFdFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    fd: i32,
+    allocation_size: u64,
+    dedicated: bool,
+    format: u32,
+    depth: ?OpaqueFdDepth = null,
+    pub fn toC(self: OpaqueFdFrame) c.mln_opaque_fd_frame;
+    pub fn fromC(raw: c.mln_opaque_fd_frame) OpaqueFdFrame;
+};
+pub const OpaqueFdDepth = struct {
+    fd: i32,
+    allocation_size: u64,
+    dedicated: bool,
+    format: u32,
+    pub fn toC(self: OpaqueFdDepth) c.mln_opaque_fd_depth;
+    pub fn fromC(raw: c.mln_opaque_fd_depth) OpaqueFdDepth;
+};
+
+// Left out: the model's items that this binding has no form for yet, and why.
+// runtime_event: `runtime_event_payload` is left out: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists
+// runtime_event_callback: `runtime_event` is left out: `runtime_event_payload` is left out: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists
+// runtime_event_handler: `runtime_event_callback` is left out: `runtime_event` is left out: `runtime_event_payload` is left out: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists
+// runtime_event_payload: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists
+// style_source_info: the Zig emitter passes no `style_source_tile_info`, which it decodes with views of the library's lists
+// map.get_style_source: `style_source_info` is left out: the Zig emitter passes no `style_source_tile_info`, which it decodes with views of the library's lists
+// map.list_style_sources: `style_source_info` is left out: the Zig emitter passes no `style_source_tile_info`, which it decodes with views of the library's lists
+// map_projection.lat_lngs_for_pixels: the Zig emitter writes no list of Ref("lat_lng") to the caller's array yet
+// map_projection.lat_lngs_for_pixels_unwrapped: the Zig emitter writes no list of Ref("lat_lng") to the caller's array yet
+// map_projection.pixels_for_lat_lngs: the Zig emitter writes no list of Ref("screen_point") to the caller's array yet
+// runtime.set_event_handler: `runtime_event_handler` is left out: `runtime_event_callback` is left out: `runtime_event` is left out: `runtime_event_payload` is left out: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists

@@ -59,7 +59,7 @@ static void attach(
 ) {
   mln_test_completion completion = mln_test_completion_default(0);
   MLN_TEST_OK(start_attach(
-    map, MLN_RENDER_DRIVER_CORE_WORKER, producer_sync_kinds, &completion,
+    map, MLN_RENDER_DRIVER_KIND_CORE_WORKER, producer_sync_kinds, &completion,
     fixture
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &completion));
@@ -82,8 +82,8 @@ static void wait_for_producer(mln_acquired_frame frame) {
   MLN_TEST_OK(
     mln_acquired_frame_get_producer_sync(frame, &sync, MLN_TEST_DIAGNOSTIC)
   );
-  if (sync.kind == MLN_GPU_SYNC_CPU_COMPLETE) return;
-  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_METAL_SHARED_EVENT, sync.kind);
+  if (sync.kind == MLN_GPU_SYNC_KIND_CPU_COMPLETE) return;
+  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT, sync.kind);
   TEST_ASSERT_TRUE(sync.handle != 0);
   const uint64_t timeout_ms = 10000U * (uint64_t)mln_test_timeout_scale();
   const bool signaled = ((bool (*)(id, SEL, uint64_t, uint64_t))objc_msgSend)(
@@ -123,16 +123,17 @@ static void expect_surface_size(
   mln_acquired_frame frame, uint32_t logical_width, uint32_t logical_height
 ) {
   const mln_io_surface_frame surface = frame_surface(frame);
-  uint32_t width = 0;
-  uint32_t height = 0;
-  MLN_TEST_OK(mln_logical_extent_physical_size(
+  mln_physical_size size = {0};
+  MLN_TEST_OK(mln_render_target_compute_physical_size(
     (mln_logical_extent){
       .width = logical_width,
       .height = logical_height,
       .scale_factor = surface.scale_factor,
     },
-    &width, &height, MLN_TEST_DIAGNOSTIC
+    &size, MLN_TEST_DIAGNOSTIC
   ));
+  const uint32_t width = size.width;
+  const uint32_t height = size.height;
   TEST_ASSERT_EQUAL_UINT32(width, surface.width);
   TEST_ASSERT_EQUAL_UINT32(height, surface.height);
   TEST_ASSERT_EQUAL_size_t(width, IOSurfaceGetWidth(surface.surface));
@@ -178,14 +179,14 @@ static void a_frame_renders_into_a_surface_that_the_host_reads(void) {
     ));
     TEST_ASSERT_EQUAL_UINT32(buffer_count, capabilities.texture_ring_depth);
     TEST_ASSERT_TRUE(
-      (capabilities.flags & MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION) !=
+      (capabilities.flags & MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION) !=
       0
     );
     TEST_ASSERT_EQUAL_UINT32(
       MLN_GPU_EXPORT_KIND_IO_SURFACE, capabilities.export_kind
     );
     TEST_ASSERT_EQUAL_UINT32(
-      MLN_GPU_SYNC_METAL_SHARED_EVENT, capabilities.producer_sync_kind
+      MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT, capabilities.producer_sync_kind
     );
     TEST_ASSERT_EQUAL_HEX32(
       MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE |
@@ -320,7 +321,7 @@ static void an_io_surface_ring_rejects_the_callers_graphics_thread(void) {
     MLN_TEST_STATUS(
       MLN_STATUS_UNSUPPORTED,
       start_attach(
-        map, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, 0, &completion, &fixture
+        map, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, 0, &completion, &fixture
       )
     );
     mln_test_completion_destroy(&completion);
@@ -339,7 +340,7 @@ static void an_io_surface_ring_needs_the_metal_backend(void) {
     mln_test_completion completion = mln_test_completion_default(0);
     MLN_TEST_STATUS(
       MLN_STATUS_UNSUPPORTED,
-      start_attach(map, MLN_RENDER_DRIVER_CORE_WORKER, 0, &completion, &fixture)
+      start_attach(map, MLN_RENDER_DRIVER_KIND_CORE_WORKER, 0, &completion, &fixture)
     );
     mln_test_completion_destroy(&completion);
     TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, fixture.session);

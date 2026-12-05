@@ -3,6 +3,7 @@
 
 use core::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 
 use mln_plugin::backend::TileRequestBackend;
 use mln_plugin::{
@@ -55,13 +56,12 @@ pub fn register_source_type_with_queue<P: SourcePlugin>(
     plugin: P,
     queue: sys::mln_delivery_queue,
 ) -> Result<()> {
-    let plugin_box = Box::new(plugin);
-    let raw_opts = source_type_options_to_raw(plugin_box.options());
-    let user_data = Box::into_raw(plugin_box).cast::<c_void>();
+    let registration = Arc::new(Registration { plugin, queue });
+    let raw_opts = source_type_options_to_raw(registration.plugin.options());
+    let user_data = Arc::into_raw(registration).cast_mut().cast::<c_void>();
     let handler = sys::mln_plugin_source_handler {
         size: size_of::<sys::mln_plugin_source_handler>() as u32,
-        fetch_tile: Some(trampoline_fetch_tile::<P>),
-        cancel_tile: Some(trampoline_cancel_tile::<P>),
+        callback: Some(trampoline_fetch_tile::<P>),
         user_data,
         release_user_data: Some(trampoline_release_source::<P>),
         queue,
@@ -74,10 +74,25 @@ pub fn register_source_type_with_queue<P: SourcePlugin>(
     };
     if status != sys::MLN_STATUS_OK {
         // SAFETY: Registration failed so the host never took ownership of `user_data`.
-        drop(unsafe { Box::from_raw(user_data.cast::<P>()) });
+        drop(unsafe { Arc::from_raw(user_data.cast::<Registration<P>>()) });
         return check_diagnostic(status, &diag);
     }
     Ok(())
+}
+
+/// A registered plugin, shared by its source type and its requests'
+/// cancellations, and the queue its calls run on.
+struct Registration<P> {
+    plugin: P,
+    queue: sys::mln_delivery_queue,
+}
+
+/// The tile that a request's cancellation tells its plugin about.
+struct Cancellation<P> {
+    registration: Arc<Registration<P>>,
+    source_id: String,
+    options_json: String,
+    tile_id: CanonicalTileId,
 }
 
 pub(crate) fn register_source_type<P: SourcePlugin>(builder: sys::mln_registry_builder, plugin: P) -> Result<()> {
@@ -97,40 +112,92 @@ unsafe extern "C" fn trampoline_fetch_tile<P: SourcePlugin>(
         return;
     }
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: `user_data` points to `P` alive until `trampoline_release_source`.
-        let plugin = unsafe { &*user_data.cast::<P>() };
-        // SAFETY: `info` is valid for the duration of this callback.
-        let raw_info = unsafe { &*info };
-        let fetch_info = TileFetchInfo {
-            source_id: buffer_view_to_str(raw_info.source_id),
-            options_json: buffer_view_to_str(raw_info.options_json),
-            tile_id: canonical_tile_id_from_raw(raw_info.tile_id),
-            necessity: tile_necessity_from_raw(raw_info.necessity),
-            projection_name: buffer_view_to_str(raw_info.projection_name),
-            tile_bounds: crs_bounds_from_raw(raw_info.tile_bounds),
+        let registration = user_data.cast_const().cast::<Registration<P>>();
+        // SAFETY: `user_data` is the registration's `Arc`, alive until
+        // `trampoline_release_source`; this takes another reference to it.
+        let registration = unsafe {
+            Arc::increment_strong_count(registration);
+            Arc::from_raw(registration)
         };
-        plugin.fetch_tile(fetch_info, TileRequest::from_backend(Box::new(CTileRequest::new(request))));
+        // SAFETY: the library lends `info` until the callback returns.
+        let info = unsafe { &*info };
+        let fetch_info = TileFetchInfo {
+            source_id: buffer_view_to_str(info.source_id),
+            options_json: buffer_view_to_str(info.options_json),
+            tile_id: canonical_tile_id_from_raw(info.tile_id),
+            necessity: tile_necessity_from_raw(info.necessity),
+            projection_name: buffer_view_to_str(info.projection_name),
+            tile_bounds: crs_bounds_from_raw(info.tile_bounds),
+        };
+        watch_cancellation(
+            request,
+            Cancellation {
+                registration: Arc::clone(&registration),
+                source_id: fetch_info.source_id.to_owned(),
+                options_json: fetch_info.options_json.to_owned(),
+                tile_id: fetch_info.tile_id,
+            },
+        );
+        registration.plugin.fetch_tile(fetch_info, TileRequest::from_backend(Box::new(CTileRequest::new(request))));
     }));
 }
 
-unsafe extern "C" fn trampoline_cancel_tile<P: SourcePlugin>(
+/// Calls the plugin's `cancel_tile` if the map cancels `request` before it
+/// is answered.
+fn watch_cancellation<P: SourcePlugin>(request: sys::mln_tile_request, cancellation: Cancellation<P>) {
+    let queue = cancellation.registration.queue;
+    let user_data = Box::into_raw(Box::new(cancellation)).cast::<c_void>();
+    let completion = sys::mln_completion {
+        size: size_of::<sys::mln_completion>() as u32,
+        callback: Some(trampoline_cancellation::<P>),
+        user_data,
+        release_user_data: Some(trampoline_release_cancellation::<P>),
+        queue,
+    };
+    // SAFETY: `request` is a live request handle and `completion` lives
+    // through the call.
+    let status =
+        unsafe { sys::mln_tile_request_wait_for_cancellation(request, &raw const completion, core::ptr::null_mut()) };
+    if status != sys::MLN_STATUS_OK {
+        // SAFETY: The call failed, so the host never took ownership of `user_data`.
+        drop(unsafe { Box::from_raw(user_data.cast::<Cancellation<P>>()) });
+    }
+}
+
+unsafe extern "C" fn trampoline_cancellation<P: SourcePlugin>(
     user_data: *mut c_void,
-    info: *const sys::mln_plugin_tile_cancel_info,
+    result: *const sys::mln_completion_result,
 ) {
-    if user_data.is_null() || info.is_null() {
+    if user_data.is_null() || result.is_null() {
         return;
     }
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: `user_data` points to `P` alive until `trampoline_release_source`.
-        let plugin = unsafe { &*user_data.cast::<P>() };
-        // SAFETY: `info` is valid for the duration of this callback.
-        let raw_info = unsafe { &*info };
-        let cancel_info = TileCancelInfo {
-            source_id: buffer_view_to_str(raw_info.source_id),
-            options_json: buffer_view_to_str(raw_info.options_json),
-            tile_id: canonical_tile_id_from_raw(raw_info.tile_id),
-        };
-        plugin.cancel_tile(cancel_info);
+        // SAFETY: `result` is valid for the duration of this callback.
+        let result = unsafe { &*result };
+        // SAFETY: A successful cancellation's value is a `bool`.
+        let cancelled =
+            result.status == sys::MLN_STATUS_OK && !result.value.is_null() && unsafe { *result.value.cast::<bool>() };
+        if !cancelled {
+            return;
+        }
+        // SAFETY: `user_data` is the `Cancellation<P>` that
+        // `watch_cancellation` boxed, alive until its release.
+        let cancellation = unsafe { &*user_data.cast::<Cancellation<P>>() };
+        cancellation.registration.plugin.cancel_tile(TileCancelInfo {
+            source_id: &cancellation.source_id,
+            options_json: &cancellation.options_json,
+            tile_id: cancellation.tile_id,
+        });
+    }));
+}
+
+unsafe extern "C" fn trampoline_release_cancellation<P: SourcePlugin>(user_data: *mut c_void) {
+    if user_data.is_null() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `user_data` was allocated by `Box::into_raw` in `watch_cancellation`.
+        drop(unsafe { Box::from_raw(user_data.cast::<Cancellation<P>>()) });
     }));
 }
 
@@ -139,8 +206,9 @@ unsafe extern "C" fn trampoline_release_source<P: SourcePlugin>(user_data: *mut 
         return;
     }
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: `user_data` was allocated by `Box::into_raw` in `register_source_type`.
-        drop(unsafe { Box::from_raw(user_data.cast::<P>()) });
+        // SAFETY: `user_data` is the reference that `register_source_type_with_queue`
+        // gave the host with `Arc::into_raw`.
+        drop(unsafe { Arc::from_raw(user_data.cast_const().cast::<Registration<P>>()) });
     }));
 }
 

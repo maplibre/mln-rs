@@ -9,23 +9,12 @@
 //! Web Workers and load the shaper module; the package that ships those
 //! files beside the module's bindings calls them.
 
+/// The table's JavaScript exports, over the runtime's table
+/// (`mln_ffi_runtime::web`), which surface calls resolve their objects in.
 #[cfg(target_family = "wasm")]
 mod table {
+    use mln_ffi_runtime::web;
     use wasm_bindgen::prelude::*;
-
-    use crate::error::Error;
-
-    /// The objects, by handle; handle `index + 1` is at `index`.
-    struct Table {
-        objects: Vec<Option<JsValue>>,
-        free: Vec<u32>,
-    }
-
-    thread_local! {
-        #[expect(clippy::disallowed_types, reason = "thread-local !Send JS object table on single-threaded wasm32")]
-        static TABLE: std::cell::RefCell<Table> =
-            const { std::cell::RefCell::new(Table { objects: Vec::new(), free: Vec::new() }) };
-    }
 
     /// Puts `value` in the table, and returns its handle: an
     /// `mln_web_object`, which `mln_web_object_release()` releases.
@@ -33,16 +22,7 @@ mod table {
     #[wasm_bindgen(js_name = mlnWebObjectInsert)]
     #[must_use]
     pub fn insert(value: JsValue) -> u32 {
-        TABLE.with(|table| {
-            let mut table = table.borrow_mut();
-            if let Some(handle) = table.free.pop() {
-                table.objects[handle as usize - 1] = Some(value);
-                handle
-            } else {
-                table.objects.push(Some(value));
-                table.objects.len() as u32
-            }
-        })
+        web::insert(value)
     }
 
     /// The object of a handle, or `undefined` for one that names none.
@@ -50,38 +30,16 @@ mod table {
     #[wasm_bindgen(js_name = mlnWebObjectGet)]
     #[must_use]
     pub fn get(handle: u32) -> JsValue {
-        object(handle).unwrap_or(JsValue::UNDEFINED)
+        web::get(handle).unwrap_or(JsValue::UNDEFINED)
     }
 
-    /// The object of `handle`, if it names one.
-    pub(crate) fn object(handle: u32) -> Option<JsValue> {
-        let index = (handle as usize).checked_sub(1)?;
-        TABLE.with(|table| table.borrow().objects.get(index).cloned().flatten())
-    }
-
-    /// The object of a descriptor's `name`d handle, which must name one.
-    pub(crate) fn required(handle: u32, name: &str) -> Result<JsValue, Error> {
-        if handle == 0 {
-            return Err(Error::invalid_argument(format!("{name} must not be 0")));
-        }
-        object(handle).ok_or_else(|| Error::invalid_argument(format!("{name} names no object")))
-    }
-
-    pub(crate) fn release(handle: u32) {
-        let Some(index) = (handle as usize).checked_sub(1) else { return };
-        TABLE.with(|table| {
-            let mut table = table.borrow_mut();
-            if table.objects.get_mut(index).and_then(Option::take).is_some() {
-                table.free.push(handle);
-            }
-        });
-    }
+    pub(crate) use web::release;
 }
 
 #[cfg(all(target_family = "wasm", feature = "gl"))]
 pub(crate) use table::insert;
 #[cfg(target_family = "wasm")]
-pub(crate) use table::{release, required};
+pub(crate) use table::release;
 
 /// The callback trampolines: the browser host can't put its own functions
 /// in the module's function table, so it puts a trampoline's address in a
@@ -117,7 +75,9 @@ mod upcalls {
     #[wasm_bindgen(js_name = mlnWebUpcallPointer)]
     #[must_use]
     pub fn pointer(name: &str) -> u32 {
-        crate::generated::trampolines::pointer(name).map_or(0, |pointer| pointer as u32)
+        crate::exports::trampolines::pointer(name)
+            .or_else(|| crate::generated::trampolines::pointer(name))
+            .map_or(0, |pointer| pointer as u32)
     }
 
     /// Calls the host's dispatcher. A dispatcher that throws, or none, gives
@@ -151,9 +111,9 @@ mod tile_worker {
     #[wasm_bindgen(js_name = mlnWebServeTileWorker)]
     pub fn serve(port: &web_sys::MessagePort, registry: Option<u64>) -> Result<(), JsValue> {
         let registry = match registry {
-            None | Some(0) => crate::registry::registry(),
-            Some(handle) => crate::registry::resolve(handle)
-                .map(|entry| std::sync::Arc::clone(&entry.registry))
+            None | Some(0) => mln_ffi_runtime::registry::default_registry(),
+            Some(handle) => crate::handles::resolve::<mln_ffi_runtime::api::registry::Registry>(handle)
+                .map(|registry| std::sync::Arc::clone(registry.registry()))
                 .map_err(|error| JsValue::from_str(error.message()))?,
         };
         mln_runtime::web::tile_worker::serve(port, registry);

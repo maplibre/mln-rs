@@ -19,6 +19,33 @@ local fileSteps = new Mapping<String, Step> {
   }
   // The tasks in .config/mise/tasks/ and the scripts they source.
   ["shellcheck"] = Builtins.shellcheck
+  // The Go binding's handwritten sources. `mise run go:test` checks its
+  // generated ones, and lints the package (bindings/go/.golangci.yml).
+  ["gofmt"] {
+    glob = List("bindings/go/**/*.go")
+    exclude = List("**/*_gen.go")
+    check = "gofmt -d {{files}}"
+    fix = "gofmt -w {{files}}"
+  }
+  // The Swift binding's handwritten sources (bindings/swift/.swift-format),
+  // where a Swift toolchain is installed: CI's swift job checks them with
+  // `mise run swift:test`.
+  ["swift-format"] {
+    glob = List("bindings/swift/**/*.swift")
+    exclude = List("bindings/swift/Sources/MapLibreNative/Generated/**", "bindings/swift/.build/**")
+    check = "if command -v swift >/dev/null; then swift format lint --strict --configuration bindings/swift/.swift-format {{files}}; fi"
+    fix = "if command -v swift >/dev/null; then swift format --in-place --configuration bindings/swift/.swift-format {{files}}; fi"
+  }
+  // The Dart binding's handwritten Dart, which `mise run dart:test` also
+  // analyzes once binding-gen has generated the rest. The formatter's style
+  // follows the package's language version, which it reads from the package
+  // config that `dart pub get` writes; without one it formats for the SDK's.
+  ["dart-format"] {
+    glob = List("bindings/dart/**/*.dart")
+    exclude = List("bindings/dart/lib/src/generated/**", "bindings/dart/test/fixture/**")
+    check = "dart pub get --directory=bindings/dart >/dev/null && dart format --output=none --set-exit-if-changed {{files}}"
+    fix = "dart pub get --directory=bindings/dart >/dev/null && dart format {{files}}"
+  }
 }
 
 // The whole workspace at once: `check` and `fix` only.

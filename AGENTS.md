@@ -12,19 +12,26 @@ correctness, not another renderer's code.
 ## Project map
 
 - `src/`: the `mln-rs` facade crate.
-- `crates/`: the published Rust libraries (`core/`, `backends/`, `plugin-sdk/`,
-  `plugins/`).
-- `ffi/`: the C API (`c/`), C plugin adapter (`plugin-c/`), runtime
-  (`runtime/`), and browser font-shaper module (`web-shaper/`).
+- `crates/`: the published Rust libraries (`core/`, including the thread-safe
+  runtime, `backends/`, `plugin-sdk/`, `plugins/`).
+- `ffi/`: the C API (`c/`), C plugin adapter (`plugin-c/`), the internal FFI
+  runtime and its binding surface (`runtime/`, unpublished), the binding model
+  and its attribute macros (`model/`, `macros/`), and browser font-shaper module
+  (`web-shaper/`).
+- `bindings/`: the language bindings that tools/binding-gen generates over the
+  binding surface, with their handwritten runtimes.
 - `examples/`: apps that run mln-rs.
 - `tools/`: tools for developing mln-rs.
 
 ## The C API
 
 `ffi/c` holds the MapLibre Native C API's headers and implements them.
-maplibre-native-ffi builds that crate and generates its language bindings from
-the headers. Read `ffi/c/README.md` before you design, change or review the C
-API.
+tools/binding-gen generates most of the headers and their exports, and the
+language bindings in `bindings/`, from the binding surface, ffi/runtime/src/api,
+so change the API there and run `mise run generate:bindings`. The native-only
+plugin headers, C's own primitives and its inline helpers stay handwritten, and
+`mise run generate:c-abi` binds them for ffi/c. Read `ffi/c/README.md` before
+you design, change or review the C API.
 
 ## Library invariants
 
@@ -37,8 +44,8 @@ API.
   never unwinds across FFI.
 - **Structured logging:** Library crates log through `tracing` with an explicit
   `target: log_target::...` and a static message string with structured fields
-  (`ffi/c/src/logging.rs` routes events to C hosts by target), never `log::*` or
-  standard output/error macros.
+  (`ffi/runtime/src/logging.rs` routes events to hosts by target), never
+  `log::*` or standard output/error macros.
 - **Portable clocks:** Crates that build for `wasm32-unknown-unknown` read
   clocks through `mln_style::time`, not `std::time::{Instant, SystemTime}`,
   which compiles on Wasm and panics at runtime.
@@ -94,7 +101,10 @@ the suite owns its own contracts:
   that must become an error rather than a panic. They sit beside the module they
   test; a package's `tests/` holds the tests that cross its modules or go
   through its public API.
-- `mln_runtime`'s tests own threads, sessions, frame pacing and teardown, and
+- `mln_runtime`'s tests own threads, sessions, frame pacing and teardown.
+- `mln_ffi_runtime`'s tests own the rules that every language binding shares,
+  such as the parse thread, process exit, the default registry, URL rules, log
+  routing and the checks on expressions, geometries and offline regions, and
   `mln_c`'s own the C API's contract.
 
 A test:

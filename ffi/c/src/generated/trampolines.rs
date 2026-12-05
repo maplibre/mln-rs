@@ -19,113 +19,9 @@ unsafe extern "C" fn mln_completion_callback(
         &[JsValue::from(user_data as usize), JsValue::from(result as usize)],
     );
 }
-/// `mln_runtime_event_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_runtime_event_callback(
-    user_data: *mut ::core::ffi::c_void,
-    events: *const mln_event_batch_view,
-) {
-    let _ = dispatch(
-        "mln_runtime_event_callback",
-        &[JsValue::from(user_data as usize), JsValue::from(events as usize)],
-    );
-}
-/// `mln_resource_transform_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_resource_transform_callback(
-    user_data: *mut ::core::ffi::c_void,
-    kind: mln_resource_kind,
-    url: mln_buffer_view,
-    request: mln_resource_transform_request,
-) {
-    let _ = dispatch(
-        "mln_resource_transform_callback",
-        &[
-            JsValue::from(user_data as usize),
-            JsValue::from(kind),
-            JsValue::from(&raw const url as usize),
-            JsValue::from(request),
-        ],
-    );
-}
-/// `mln_http_header_transform_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_http_header_transform_callback(
-    user_data: *mut ::core::ffi::c_void,
-    kind: mln_resource_kind,
-    url: mln_buffer_view,
-    out_response: *mut mln_http_header_transform_response,
-) -> mln_status {
-    dispatch(
-            "mln_http_header_transform_callback",
-            &[
-                JsValue::from(user_data as usize),
-                JsValue::from(kind),
-                JsValue::from(&raw const url as usize),
-                JsValue::from(out_response as usize),
-            ],
-        )
-        .as_f64()
-        .unwrap_or(0.0) as mln_status
-}
-/// `mln_resource_provider_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_resource_provider_callback(
-    user_data: *mut ::core::ffi::c_void,
-    request: *const mln_resource_request_info,
-    handle: mln_resource_request,
-) {
-    let _ = dispatch(
-        "mln_resource_provider_callback",
-        &[
-            JsValue::from(user_data as usize),
-            JsValue::from(request as usize),
-            JsValue::from(handle),
-        ],
-    );
-}
-/// `mln_resource_request_cancel_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_resource_request_cancel_callback(
-    user_data: *mut ::core::ffi::c_void,
-    handle: mln_resource_request,
-) {
-    let _ = dispatch(
-        "mln_resource_request_cancel_callback",
-        &[JsValue::from(user_data as usize), JsValue::from(handle)],
-    );
-}
-/// `mln_camera_transition_end_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_camera_transition_end_callback(
-    user_data: *mut ::core::ffi::c_void,
-    end: *const mln_camera_transition_end,
-) {
-    let _ = dispatch(
-        "mln_camera_transition_end_callback",
-        &[JsValue::from(user_data as usize), JsValue::from(end as usize)],
-    );
-}
 /// `mln_wake_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_wake_callback(user_data: *mut ::core::ffi::c_void) {
     let _ = dispatch("mln_wake_callback", &[JsValue::from(user_data as usize)]);
-}
-/// `mln_queue_lock_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_queue_lock_callback(user_data: *mut ::core::ffi::c_void) {
-    let _ = dispatch("mln_queue_lock_callback", &[JsValue::from(user_data as usize)]);
-}
-/// `mln_log_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_log_callback(
-    user_data: *mut ::core::ffi::c_void,
-    severity: mln_log_severity,
-    event: mln_log_event,
-    code: i64,
-    message: mln_buffer_view,
-) {
-    let _ = dispatch(
-        "mln_log_callback",
-        &[
-            JsValue::from(user_data as usize),
-            JsValue::from(severity),
-            JsValue::from(event),
-            JsValue::from(code),
-            JsValue::from(&raw const message as usize),
-        ],
-    );
 }
 /// `mln_plugin_expr_eval_fn`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_plugin_expr_eval_fn(
@@ -463,58 +359,13 @@ unsafe extern "C" fn mln_plugin_projection_inverse_fn(
         ],
     );
 }
-/// `mln_plugin_source_fetch_tile_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_plugin_source_fetch_tile_callback(
-    user_data: *mut ::core::ffi::c_void,
-    info: *const mln_plugin_tile_fetch_info,
-    request: mln_tile_request,
-) {
-    let _ = dispatch(
-        "mln_plugin_source_fetch_tile_callback",
-        &[
-            JsValue::from(user_data as usize),
-            JsValue::from(info as usize),
-            JsValue::from(request),
-        ],
-    );
-}
-/// `mln_plugin_source_cancel_tile_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_plugin_source_cancel_tile_callback(
-    user_data: *mut ::core::ffi::c_void,
-    info: *const mln_plugin_tile_cancel_info,
-) {
-    let _ = dispatch(
-        "mln_plugin_source_cancel_tile_callback",
-        &[JsValue::from(user_data as usize), JsValue::from(info as usize)],
-    );
-}
 /// The address of the trampoline of the callback typedef `name`: its
 /// index in the module's function table.
 pub(crate) fn pointer(name: &str) -> Option<usize> {
     match name {
         "mln_user_data_release" => Some(mln_user_data_release as *const () as usize),
         "mln_completion_callback" => Some(mln_completion_callback as *const () as usize),
-        "mln_runtime_event_callback" => {
-            Some(mln_runtime_event_callback as *const () as usize)
-        }
-        "mln_resource_transform_callback" => {
-            Some(mln_resource_transform_callback as *const () as usize)
-        }
-        "mln_http_header_transform_callback" => {
-            Some(mln_http_header_transform_callback as *const () as usize)
-        }
-        "mln_resource_provider_callback" => {
-            Some(mln_resource_provider_callback as *const () as usize)
-        }
-        "mln_resource_request_cancel_callback" => {
-            Some(mln_resource_request_cancel_callback as *const () as usize)
-        }
-        "mln_camera_transition_end_callback" => {
-            Some(mln_camera_transition_end_callback as *const () as usize)
-        }
         "mln_wake_callback" => Some(mln_wake_callback as *const () as usize),
-        "mln_queue_lock_callback" => Some(mln_queue_lock_callback as *const () as usize),
-        "mln_log_callback" => Some(mln_log_callback as *const () as usize),
         "mln_plugin_expr_eval_fn" => Some(mln_plugin_expr_eval_fn as *const () as usize),
         "mln_plugin_layer_create_instance_fn" => {
             Some(mln_plugin_layer_create_instance_fn as *const () as usize)
@@ -573,12 +424,6 @@ pub(crate) fn pointer(name: &str) -> Option<usize> {
         }
         "mln_plugin_projection_inverse_fn" => {
             Some(mln_plugin_projection_inverse_fn as *const () as usize)
-        }
-        "mln_plugin_source_fetch_tile_callback" => {
-            Some(mln_plugin_source_fetch_tile_callback as *const () as usize)
-        }
-        "mln_plugin_source_cancel_tile_callback" => {
-            Some(mln_plugin_source_cancel_tile_callback as *const () as usize)
         }
         _ => None,
     }

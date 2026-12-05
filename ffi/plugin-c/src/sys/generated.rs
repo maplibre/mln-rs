@@ -40,27 +40,6 @@ pub struct mln_diagnostic {
     pub size: u32,
     pub message: [::core::ffi::c_char; 4096usize],
 }
-pub const MLN_RENDER_BACKEND_FLAG_METAL: mln_render_backend_flag = 1;
-pub const MLN_RENDER_BACKEND_FLAG_VULKAN: mln_render_backend_flag = 2;
-pub const MLN_RENDER_BACKEND_FLAG_OPEN_GL: mln_render_backend_flag = 4;
-pub const MLN_RENDER_BACKEND_FLAG_WEB_GPU: mln_render_backend_flag = 8;
-pub const MLN_RENDER_BACKEND_FLAG_D3D12: mln_render_backend_flag = 16;
-/// A render backend, as a bit in a set.
-pub type mln_render_backend_flag = u32;
-/// A set of mln_render_backend_flag bits.
-pub type mln_render_backend_flags = u32;
-pub const MLN_RENDER_BACKEND_METAL: mln_render_backend = 1;
-pub const MLN_RENDER_BACKEND_VULKAN: mln_render_backend = 2;
-pub const MLN_RENDER_BACKEND_OPEN_GL: mln_render_backend = 3;
-pub const MLN_RENDER_BACKEND_WEB_GPU: mln_render_backend = 4;
-/** D3D12, on Windows. It compiles its shaders at run time with DXC, which
- your app ships: `dxcompiler.dll`, 1.8.2502 or later, beside your app's
- executable or in another directory of the DLL search path, which doesn't
- take the library's own directory. Without it, the library renders on
- another backend.*/
-pub const MLN_RENDER_BACKEND_D3D12: mln_render_backend = 5;
-/// A render backend.
-pub type mln_render_backend = u32;
 /// A runtime owns maps and the network and cache settings that they share.
 pub type mln_runtime = u64;
 /// A map, with its style and camera.
@@ -75,14 +54,12 @@ pub type mln_gpu_device = u64;
 pub type mln_map_projection = u64;
 /// A resource load that a resource provider answers.
 pub type mln_resource_request = u64;
-/// A URL rewrite that a resource transform answers with the URL to load.
-pub type mln_resource_transform_request = u64;
 /// A render session draws a map into a surface or a texture.
 pub type mln_render_session = u64;
 /// A rendered frame that the caller holds to read or show.
 pub type mln_acquired_frame = u64;
-/// The frame results that mln_render_session_drain_frame_results() took.
-pub type mln_render_frame_batch = u64;
+/// A view that keeps an acquired frame's texture and sync objects in place.
+pub type mln_acquired_frame_view = u64;
 /// A queue that holds callback calls until the caller dispatches them.
 pub type mln_delivery_queue = u64;
 /// A builder that collects style and rendering registrations for a registry.
@@ -109,9 +86,9 @@ pub struct mln_buffer_view {
 /** Frees the `user_data` of a callback registration.
 
  Lifetimes:
- Native calls it once, after the last call to the registration's callback.
- When the function that takes the registration fails, native never calls it,
- and the caller still owns `user_data`.*/
+ The library calls it once, after the last call to the registration's
+ callback. When the function that takes the registration fails, the library
+ never calls it, and the caller still owns `user_data`.*/
 pub type mln_user_data_release = ::core::option::Option<
     unsafe extern "C" fn(user_data: *mut ::core::ffi::c_void),
 >;
@@ -119,21 +96,15 @@ pub type mln_user_data_release = ::core::option::Option<
 
  Lifetimes:
  `diagnostic` and `value` stay valid until the callback returns. `value`
- points at `value_count` results of the type that the function's annotation
- names, each `value_size` bytes apart, so read them with MLN_STRIDED_AT().
- `value` is null when there is no result.*/
+ points at `value_count` results of the type that the `Lifetimes:` section of
+ the function that took the completion names, each `value_size` bytes apart,
+ so read them with MLN_STRIDED_AT(). `value` is null when there is no result.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_completion_result {
     pub size: u32,
     pub status: mln_status,
     pub value_size: u32,
-    /** For a map command, the first mln_map_snapshot generation that includes the
- change.*/
-    pub generation: u64,
-    /** For a map command, the first mln_render_frame_result map update generation
- that includes the change.*/
-    pub render_update_generation: u64,
     /// A message that explains a failure. Empty on success.
     pub diagnostic: mln_buffer_view,
     pub value: *const ::core::ffi::c_void,
@@ -167,11 +138,11 @@ pub struct mln_completion {
 }
 /** The ID of a tile.
 
- `canonical_x` and `canonical_y` place the tile in the source's grid at zoom
- `canonical_z`. `overscaled_z` is the zoom that the map draws the tile at,
- and is greater when the source has no tiles that deep. `wrap` says which
- copy of the world holds the tile: zero for the main one, negative to the
- west, and positive to the east.*/
+ mln_tile_id.canonical_x and mln_tile_id.canonical_y place the tile in the
+ source's grid at zoom mln_tile_id.canonical_z. mln_tile_id.overscaled_z is
+ the zoom that the map draws the tile at, and is greater when the source has
+ no tiles that deep. mln_tile_id.wrap says which copy of the world holds the
+ tile: zero for the main one, negative to the west, and positive to the east.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_tile_id {
@@ -181,29 +152,20 @@ pub struct mln_tile_id {
     pub canonical_x: u32,
     pub canonical_y: u32,
 }
-pub const MLN_NORTH_ORIENTATION_UP: mln_north_orientation = 0;
-pub const MLN_NORTH_ORIENTATION_RIGHT: mln_north_orientation = 1;
-pub const MLN_NORTH_ORIENTATION_DOWN: mln_north_orientation = 2;
-pub const MLN_NORTH_ORIENTATION_LEFT: mln_north_orientation = 3;
-/// The screen direction that north points to when the bearing is 0.
-pub type mln_north_orientation = u32;
-pub const MLN_CONSTRAIN_MODE_NONE: mln_constrain_mode = 0;
-/// Keeps the world filling the view from top to bottom.
-pub const MLN_CONSTRAIN_MODE_HEIGHT_ONLY: mln_constrain_mode = 1;
-/// Keeps the world filling the view in both directions.
-pub const MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT: mln_constrain_mode = 2;
-/// Keeps the whole view inside the bounds from mln_map_set_bounds().
-pub const MLN_CONSTRAIN_MODE_SCREEN: mln_constrain_mode = 3;
-/// How the map keeps the camera within the world or within its bounds.
-pub type mln_constrain_mode = u32;
-/// Renders whenever the map changes.
-pub const MLN_MAP_MODE_CONTINUOUS: mln_map_mode = 0;
-/// Renders only when mln_map_request_still_image() asks for an image.
-pub const MLN_MAP_MODE_STATIC: mln_map_mode = 1;
-/// Renders still images of single tiles, as MLN_MAP_MODE_STATIC does.
-pub const MLN_MAP_MODE_TILE: mln_map_mode = 2;
-/// When a map renders.
-pub type mln_map_mode = u32;
+/// A geographic coordinate, in degrees.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_lat_lng {
+    pub latitude: f64,
+    pub longitude: f64,
+}
+/// A rectangle of coordinates, from its southwest to its northeast corner.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_lat_lng_bounds {
+    pub southwest: mln_lat_lng,
+    pub northeast: mln_lat_lng,
+}
 /// A size in logical pixels, and the physical pixels in each logical pixel.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -228,94 +190,6 @@ pub struct mln_edge_insets {
     pub bottom: f64,
     pub right: f64,
 }
-/// A geographic coordinate, in degrees.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_lat_lng {
-    pub latitude: f64,
-    pub longitude: f64,
-}
-/// A map's whole camera.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_camera {
-    pub center: mln_lat_lng,
-    /// The altitude of the center, in meters above sea level.
-    pub center_altitude: f64,
-    /// Insets from the map's edges. The camera centers within the rest.
-    pub padding: mln_edge_insets,
-    pub zoom: f64,
-    /// The rotation from north, in degrees.
-    pub bearing: f64,
-    /// The tilt toward the horizon, in degrees. 0 looks straight down.
-    pub pitch: f64,
-    /// The roll, in degrees.
-    pub roll: f64,
-    /// The vertical field of view, in degrees.
-    pub field_of_view: f64,
-}
-/// A rectangle of coordinates, from its southwest to its northeast corner.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_lat_lng_bounds {
-    pub southwest: mln_lat_lng,
-    pub northeast: mln_lat_lng,
-}
-/** A map's whole projection mode.
-
- Its members mean the same as those of mln_projection_mode_options.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_projection_mode {
-    pub axonometric: bool,
-    pub x_skew: f64,
-    pub y_skew: f64,
-}
-/** A map's whole viewport.
-
- Its members mean the same as those of mln_map_viewport_options.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_map_viewport {
-    pub north_orientation: mln_north_orientation,
-    pub constrain_mode: mln_constrain_mode,
-    pub frustum_offset: mln_edge_insets,
-    pub center_clamped_to_ground: bool,
-    pub globe_free_bearing: bool,
-}
-pub const MLN_PROJECTION_TYPE_MERCATOR: mln_projection_type = 0;
-/// Draws the map as a globe.
-pub const MLN_PROJECTION_TYPE_VERTICAL_PERSPECTIVE: mln_projection_type = 1;
-/** Draws the map as a globe at low zooms, and hands over to Mercator between
- zoom 11 and 12.*/
-pub const MLN_PROJECTION_TYPE_GLOBE: mln_projection_type = 2;
-/** A projection that a style's
- [projection](https://maplibre.org/maplibre-style-spec/projection/) names.*/
-pub type mln_projection_type = u32;
-/** A style's projection at one zoom: `from` turning into `to`.
-
- A zeroed definition is Mercator.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_projection_definition {
-    pub from: mln_projection_type,
-    pub to: mln_projection_type,
-    /** How far `from` has turned into `to`, from 0 to 1. Ignored when `from`
- equals `to`. A value outside that range holds at the nearer end.*/
-    pub transition: f64,
-}
-/// One view of a map: its camera, size, and projection.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_map_view {
-    pub size: u32,
-    pub camera: mln_camera,
-    pub extent: mln_logical_extent,
-    pub projection_mode: mln_projection_mode,
-    pub viewport: mln_map_viewport,
-    /// The style's projection at the camera's zoom.
-    pub projection: mln_projection_definition,
-}
 /// A vector in four dimensions, such as a point in homogeneous coordinates.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -337,8 +211,108 @@ pub struct mln_mat4 {
     pub z: mln_vec4,
     pub w: mln_vec4,
 }
-/** Clip z runs from 0 to w, as in Metal, Vulkan, WebGPU, Direct3D, and
- OpenGL with `glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE)`.*/
+/** A timing curve from (0, 0) to (1, 1), with the control points (`x1`, `y1`)
+ and (`x2`, `y2`).
+
+ `x1` and `x2` are between 0 and 1.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_unit_bezier {
+    pub x1: f64,
+    pub y1: f64,
+    pub x2: f64,
+    pub y2: f64,
+}
+/// A map's whole camera.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_camera {
+    pub center: mln_lat_lng,
+    /// The altitude of the center, in meters above sea level.
+    pub center_altitude: f64,
+    /// Insets from the map's edges. The camera centers within the rest.
+    pub padding: mln_edge_insets,
+    pub zoom: f64,
+    /// The rotation from north, in degrees.
+    pub bearing: f64,
+    /// The tilt toward the horizon, in degrees. 0 looks straight down.
+    pub pitch: f64,
+    /// The roll, in degrees.
+    pub roll: f64,
+    /// The vertical field of view, in degrees.
+    pub field_of_view: f64,
+}
+pub const MLN_NORTH_ORIENTATION_UP: mln_north_orientation = 0;
+pub const MLN_NORTH_ORIENTATION_RIGHT: mln_north_orientation = 1;
+pub const MLN_NORTH_ORIENTATION_DOWN: mln_north_orientation = 2;
+pub const MLN_NORTH_ORIENTATION_LEFT: mln_north_orientation = 3;
+/// Which edge of the screen north points to.
+pub type mln_north_orientation = u32;
+pub const MLN_CONSTRAIN_MODE_NONE: mln_constrain_mode = 0;
+/// Keeps the world filling the view from top to bottom.
+pub const MLN_CONSTRAIN_MODE_HEIGHT_ONLY: mln_constrain_mode = 1;
+/// Keeps the world filling the view in both directions.
+pub const MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT: mln_constrain_mode = 2;
+/// Keeps the whole view inside the map's bounds.
+pub const MLN_CONSTRAIN_MODE_SCREEN: mln_constrain_mode = 3;
+/// How the map keeps the camera within the world or within its bounds.
+pub type mln_constrain_mode = u32;
+/// A map's whole viewport: how it orients and constrains its view.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_map_viewport {
+    pub north_orientation: mln_north_orientation,
+    pub constrain_mode: mln_constrain_mode,
+    pub frustum_offset: mln_edge_insets,
+    /** Whether the camera's center stands on the terrain, in place of the center
+ altitude it's given, the style's included.*/
+    pub center_clamped_to_ground: bool,
+    /** Whether drags and zooms on a globe turn the bearing to keep the planet's
+ orientation, which lets a drag carry the camera over a pole.*/
+    pub globe_free_bearing: bool,
+}
+/** A map's whole projection mode: whether it skews the map or draws it without
+ perspective.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_projection_mode {
+    /// Whether the map draws without perspective.
+    pub axonometric: bool,
+    pub x_skew: f64,
+    pub y_skew: f64,
+}
+pub const MLN_PROJECTION_TYPE_MERCATOR: mln_projection_type = 0;
+/// Draws the map as a globe.
+pub const MLN_PROJECTION_TYPE_VERTICAL_PERSPECTIVE: mln_projection_type = 1;
+/** Draws the map as a globe at low zooms, and hands over to Mercator between
+ zoom 11 and 12.*/
+pub const MLN_PROJECTION_TYPE_GLOBE: mln_projection_type = 2;
+/** A projection that a style's
+ [projection](https://maplibre.org/maplibre-style-spec/projection/) names.*/
+pub type mln_projection_type = u32;
+/// A style's projection at one zoom: `from` turning into `to`.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_projection_definition {
+    pub from: mln_projection_type,
+    pub to: mln_projection_type,
+    /** How far `from` has turned into `to`, from 0 to 1. Ignored when `from`
+ equals `to`. A value outside that range holds at the nearer end.*/
+    pub transition: f64,
+}
+/// One view of a map: its camera, size, and projection.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_map_view {
+    pub camera: mln_camera,
+    pub extent: mln_logical_extent,
+    pub projection_mode: mln_projection_mode,
+    pub viewport: mln_map_viewport,
+    /// The style's projection at the camera's zoom.
+    pub projection: mln_projection_definition,
+}
+/** Clip z runs from 0 to w, as in Metal, Vulkan, WebGPU, Direct3D, and OpenGL
+ with `glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE)`.*/
 pub const MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE: mln_clip_depth_range = 1;
 /// Clip z runs from -w to w, as in OpenGL by default.
 pub const MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE: mln_clip_depth_range = 2;
@@ -347,41 +321,43 @@ pub type mln_clip_depth_range = u32;
 /** Where a frame drew the map, and the depth that it wrote there.
 
  World coordinates are Web Mercator's. x runs from 0 at 180° west to 1 at
- 180° east, and on past both into the copies of the world beside the first.
- y runs from 0 at the north edge of the Mercator world, about 85.05° north, to
+ 180° east, and on past both into the copies of the world beside the first. y
+ runs from 0 at the north edge of the Mercator world, about 85.05° north, to
  1 at its south edge. z is the altitude in meters above sea level, at the
  scale of the heights of the map's 3D layers, and the map draws its ground at
  0.
 
- When the frame drew the map in a registered projection, such as `identity`,
- x and y are that projection's instead, and the world has no copies: (0, 0)
- is the top-left corner of the projection's tile 0/0/0, and (1, 1) its
- bottom-right corner. For `identity`, the tile spans -90° to 90° of longitude
- and of latitude.
+ When the frame drew the map in a registered projection, such as `identity`, x
+ and y are that projection's instead, and the world has no copies: (0, 0) is
+ the top-left corner of the projection's tile 0/0/0, and (1, 1) its
+ bottom-right corner. For `identity`, the tile spans -90° to 90° of
+ longitude and of latitude.
 
- `matrix` takes a world point to the clip coordinates where the frame drew
- it, with the camera's padding, roll, field of view, and center altitude, and
- the map's viewport and projection mode. Clip y points up, as the map draws
- with OpenGL, Metal, and WebGPU. The map negates clip y with Vulkan, so negate
- it there too. At high zooms, single precision can't tell nearby world points
+ `matrix` takes a world point to the clip coordinates where the frame drew it,
+ with the camera's padding, roll, field of view, and center altitude, and the
+ map's viewport and projection mode. Clip y points up, as the map draws with
+ OpenGL, Metal, and WebGPU. The map negates clip y with Vulkan, so negate it
+ there too. At high zooms, single precision can't tell nearby world points
  apart: subtract an origin near your geometry from its coordinates in double
  precision, and fold the origin into the matrix, before you convert to float.
 
- Clip z follows `clip_depth_range`, the convention of the device's graphics
- API. With the API's default depth range of 0 to 1, a fragment that you draw
- through `matrix` gets the depth that the map's 3D layers, such as fill
- extrusions, wrote at the same place: 0 at `near_distance` from the camera,
- up to `far_depth` at `far_distance`. Depth-tested against the frame's depth,
- your fragments hide behind the map's 3D layers where those stand in front of
- them.
+ Clip z follows mln_frame_projection.clip_depth_range, the convention of the
+ device's graphics API. With the API's default depth range of 0 to 1, a
+ fragment that you draw through `matrix` gets the depth that the map's 3D
+ layers, such as fill extrusions, wrote at the same place: 0 at
+ mln_frame_projection.near_distance from the camera, up to
+ mln_frame_projection.far_depth at mln_frame_projection.far_distance.
+ Depth-tested against the frame's depth, your fragments hide behind the map's
+ 3D layers where those stand in front of them.
 
  The frame's depth starts at 1. The map's 3D layers write the depth of each of
  their fragments. A 2D layer below every 3D layer of the style that draws
  opaque fragments, such as an opaque fill, writes one depth over all of them,
  wherever they are: the higher the layer, the lower its depth, and every one
- between `far_depth` and 1. Backgrounds, translucent fragments, and the 2D
- layers above a 3D layer, such as labels, write no depth. So what you draw
- through `matrix`, even on the ground, lies in front of every 2D layer.
+ between mln_frame_projection.far_depth and 1. Backgrounds, translucent
+ fragments, and the 2D layers above a 3D layer, such as labels, write no
+ depth. So what you draw through `matrix`, even on the ground, lies in front
+ of every 2D layer.
 
  While `globe` is true, the frame drew the map onto a globe, and its 2D layers
  wrote no depth. `matrix` then is the map's Mercator one, which doesn't place
@@ -392,22 +368,26 @@ pub struct mln_frame_projection {
     pub matrix: mln_mat4,
     pub clip_depth_range: mln_clip_depth_range,
     /** The distance from the camera to the plane where the depth that you get
- through `matrix` is 0, along the camera's view. Like `far_distance`, it is
- in pixels of the map at the camera's zoom, where the world is
- 512 × 2^zoom pixels wide.*/
+ through `matrix` is 0, along the camera's view. Like
+ mln_frame_projection.far_distance, it is in pixels of the map at the
+ camera's zoom, where the world is 512 × 2^zoom pixels wide.*/
     pub near_distance: f64,
-    /// The distance to the plane where the depth is `far_depth`.
+    /** The distance to the plane where the depth is
+ mln_frame_projection.far_depth.*/
     pub far_distance: f64,
-    /// The depth at `far_distance`, below 1.
+    /// The depth at mln_frame_projection.far_distance, below 1.
     pub far_depth: f64,
-    /** Whether the frame drew the map as a globe, alone or blending into
- Mercator.*/
+    /// Whether the frame drew the map as a globe, alone or blending into Mercator.
     pub globe: bool,
 }
-pub const MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX: mln_style_raster_dem_encoding = 0;
-pub const MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM: mln_style_raster_dem_encoding = 1;
-/// How a raster DEM tile encodes elevation in its colors.
-pub type mln_style_raster_dem_encoding = u32;
+/// Renders continually as the map changes.
+pub const MLN_MAP_MODE_CONTINUOUS: mln_map_mode = 0;
+/// Renders still images of a view.
+pub const MLN_MAP_MODE_STATIC: mln_map_mode = 1;
+/// Renders still images of single tiles.
+pub const MLN_MAP_MODE_TILE: mln_map_mode = 2;
+/// How a map renders.
+pub type mln_map_mode = u32;
 /// A tile's zoom level `z`, column `x`, and row `y`, with row 0 at the north.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -415,6 +395,312 @@ pub struct mln_canonical_tile_id {
     pub z: u32,
     pub x: u32,
     pub y: u32,
+}
+/// A type that a registry adds, such as a plugin source's.
+pub const MLN_STYLE_SOURCE_TYPE_UNKNOWN: mln_style_source_type = 0;
+/// A type that a registry adds, such as a plugin source's.
+pub const MLN_STYLE_SOURCE_TYPE_VECTOR: mln_style_source_type = 1;
+/// A type that a registry adds, such as a plugin source's.
+pub const MLN_STYLE_SOURCE_TYPE_RASTER: mln_style_source_type = 2;
+/// A type that a registry adds, such as a plugin source's.
+pub const MLN_STYLE_SOURCE_TYPE_RASTER_DEM: mln_style_source_type = 3;
+/// A type that a registry adds, such as a plugin source's.
+pub const MLN_STYLE_SOURCE_TYPE_GEO_JSON: mln_style_source_type = 4;
+/// A type that a registry adds, such as a plugin source's.
+pub const MLN_STYLE_SOURCE_TYPE_IMAGE: mln_style_source_type = 5;
+/// A type that a registry adds, such as a plugin source's.
+pub const MLN_STYLE_SOURCE_TYPE_VIDEO: mln_style_source_type = 6;
+/// The type of a style source.
+pub type mln_style_source_type = u32;
+pub const MLN_STYLE_TILE_SCHEME_XYZ: mln_style_tile_scheme = 0;
+pub const MLN_STYLE_TILE_SCHEME_TMS: mln_style_tile_scheme = 1;
+/// Whether a tileset counts tile rows from the north (XYZ) or the south (TMS).
+pub type mln_style_tile_scheme = u32;
+/// Mapbox Vector Tiles.
+pub const MLN_STYLE_VECTOR_TILE_ENCODING_MVT: mln_style_vector_tile_encoding = 0;
+/// MapLibre Tiles.
+pub const MLN_STYLE_VECTOR_TILE_ENCODING_MLT: mln_style_vector_tile_encoding = 1;
+/// The format of vector tiles.
+pub type mln_style_vector_tile_encoding = u32;
+pub const MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX: mln_style_raster_dem_encoding = 0;
+pub const MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM: mln_style_raster_dem_encoding = 1;
+/// How a raster DEM tile encodes elevation in its colors.
+pub type mln_style_raster_dem_encoding = u32;
+/// A range of image pixels, from `from` to `to`, that stretches to fit text.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_image_stretch {
+    pub from: f32,
+    pub to: f32,
+}
+/// The area of an image, in image pixels, that text fits inside.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_image_content {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+pub const MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_OR_SHRINK: mln_style_image_text_fit = 0;
+pub const MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_ONLY: mln_style_image_text_fit = 1;
+pub const MLN_STYLE_IMAGE_TEXT_FIT_PROPORTIONAL: mln_style_image_text_fit = 2;
+/// How an image stretches to fit text along one axis.
+pub type mln_style_image_text_fit = u32;
+pub const MLN_STYLE_LAYER_VISIBILITY_VISIBLE: mln_style_layer_visibility = 0;
+pub const MLN_STYLE_LAYER_VISIBILITY_NONE: mln_style_layer_visibility = 1;
+/// Whether a layer shows.
+pub type mln_style_layer_visibility = u32;
+/// The tiles of a source, as the style lists them.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_style_source_tile_info {
+    pub tile_urls: *const mln_buffer_view,
+    pub tile_url_count: usize,
+    pub min_zoom: f64,
+    pub max_zoom: f64,
+    pub scheme: mln_style_tile_scheme,
+}
+pub const MLN_GEO_JSON_SOURCE_OPTION_MIN_ZOOM: mln_geo_json_source_option_field = 1;
+/// The last zoom level that has tiles, at most 24.
+pub const MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM: mln_geo_json_source_option_field = 2;
+/// How far geometry simplifies, in tile pixels: finite and not negative.
+pub const MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE: mln_geo_json_source_option_field = 4;
+/// The last zoom level that has clusters, at most 30.
+pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MAX_ZOOM: mln_geo_json_source_option_field = 8;
+/// How far each tile reaches past its edges, in tile pixels, at most 512.
+pub const MLN_GEO_JSON_SOURCE_OPTION_BUFFER: mln_geo_json_source_option_field = 16;
+/// How far apart points cluster, in pixels, at most 4095.
+pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_RADIUS: mln_geo_json_source_option_field = 32;
+/** The fewest points that make a cluster, at most 4294967295 on a 32-bit
+ platform.*/
+pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MIN_POINTS: mln_geo_json_source_option_field = 64;
+/// Whether line features carry their length, for `line-progress`.
+pub const MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS: mln_geo_json_source_option_field = 128;
+/// Whether points gather into clusters.
+pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER: mln_geo_json_source_option_field = 256;
+/// The fields that mln_geo_json_source_options sets.
+pub type mln_geo_json_source_option_field = u32;
+/// A set of mln_geo_json_source_option_field bits.
+pub type mln_geo_json_source_option_fields = u32;
+/** Options for a GeoJSON
+ [source](https://maplibre.org/maplibre-style-spec/sources/#geojson).
+
+ Zoom levels are whole numbers.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_geo_json_source_options {
+    pub size: u32,
+    pub fields: mln_geo_json_source_option_fields,
+    pub min_zoom: f64,
+    /// The last zoom level that has tiles, at most 24.
+    pub max_zoom: f64,
+    /// How far geometry simplifies, in tile pixels: finite and not negative.
+    pub tolerance: f64,
+    /// The last zoom level that has clusters, at most 30.
+    pub cluster_max_zoom: f64,
+    /// The `clusterProperties` object, or none.
+    pub cluster_properties: mln_buffer_view,
+    /// How far each tile reaches past its edges, in tile pixels, at most 512.
+    pub buffer: u32,
+    /// How far apart points cluster, in pixels, at most 4095.
+    pub cluster_radius: u32,
+    /** The fewest points that make a cluster, at most 4294967295 on a 32-bit
+ platform.*/
+    pub cluster_min_points: u64,
+    /// Whether line features carry their length, for `line-progress`.
+    pub line_metrics: bool,
+    /// Whether points gather into clusters.
+    pub cluster: bool,
+}
+/** The options of a GeoJSON source in the map's style, as
+ mln_geo_json_source_options describes them.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_geo_json_source_info {
+    pub min_zoom: f64,
+    pub max_zoom: f64,
+    pub tolerance: f64,
+    pub cluster_max_zoom: f64,
+    /// The `clusterProperties` object, or none.
+    pub cluster_properties: mln_buffer_view,
+    pub buffer: u32,
+    pub cluster_radius: u32,
+    pub cluster_min_points: u64,
+    pub line_metrics: bool,
+    pub cluster: bool,
+}
+/// The tiles that the style lists in the source itself, instead of at a URL.
+pub const MLN_STYLE_SOURCE_INFO_TILE_JSON: mln_style_source_info_field = 1;
+/// The tiles that the style lists in the source itself, instead of at a URL.
+pub const MLN_STYLE_SOURCE_INFO_BOUNDS: mln_style_source_info_field = 2;
+/// The tiles that the style lists in the source itself, instead of at a URL.
+pub const MLN_STYLE_SOURCE_INFO_TILE_SIZE: mln_style_source_info_field = 4;
+/// The tiles that the style lists in the source itself, instead of at a URL.
+pub const MLN_STYLE_SOURCE_INFO_VECTOR_ENCODING: mln_style_source_info_field = 8;
+/// The tiles that the style lists in the source itself, instead of at a URL.
+pub const MLN_STYLE_SOURCE_INFO_RASTER_ENCODING: mln_style_source_info_field = 16;
+/// A GeoJSON source's options.
+pub const MLN_STYLE_SOURCE_INFO_GEO_JSON: mln_style_source_info_field = 32;
+/// The fields that mln_style_source_info sets.
+pub type mln_style_source_info_field = u32;
+/// A set of mln_style_source_info_field bits.
+pub type mln_style_source_info_fields = u32;
+/// A source in the map's style.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_style_source_info {
+    pub fields: mln_style_source_info_fields,
+    pub id: mln_buffer_view,
+    pub source_type: mln_style_source_type,
+    pub is_volatile: bool,
+    /// The source's attribution, if any.
+    pub attribution: mln_buffer_view,
+    /// The URL of the source's TileJSON or data, if any.
+    pub url: mln_buffer_view,
+    /// The tiles that the style lists in the source itself, instead of at a URL.
+    pub tile_json: mln_style_source_tile_info,
+    pub bounds: mln_lat_lng_bounds,
+    pub tile_size: u32,
+    pub vector_encoding: mln_style_vector_tile_encoding,
+    pub raster_encoding: mln_style_raster_dem_encoding,
+    /// A GeoJSON source's options.
+    pub geo_json: mln_geo_json_source_info,
+}
+/// A layer in the map's style.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_style_layer_info {
+    pub id: mln_buffer_view,
+    /** The layer's [type](https://maplibre.org/maplibre-style-spec/layers/#type),
+ such as `fill`.*/
+    pub layer_type: mln_buffer_view,
+    /// The ID of the layer's source, for a layer that has one.
+    pub source_id: mln_buffer_view,
+    /// The layer of a vector source that the layer draws, if any.
+    pub source_layer: mln_buffer_view,
+    /** The zoom level where the layer starts to show, or negative infinity when
+ the layer doesn't set one.*/
+    pub min_zoom: f64,
+    /** The zoom level where the layer stops showing, or infinity when the layer
+ doesn't set one.*/
+    pub max_zoom: f64,
+    pub visibility: mln_style_layer_visibility,
+}
+/// An image of 8-bit RGBA pixels whose colors are multiplied by their alpha.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_premultiplied_rgba8_image {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    /** The number of bytes from the start of one row to the start of the next, at
+ least `width` * 4.*/
+    pub stride: u32,
+    /// The rows of pixels, `stride` bytes apart, from the top row down.
+    pub pixels: *const u8,
+    pub byte_length: usize,
+}
+pub const MLN_STYLE_IMAGE_OPTION_CONTENT: mln_style_image_option_field = 16;
+pub const MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH: mln_style_image_option_field = 32;
+pub const MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT: mln_style_image_option_field = 64;
+/// The image's pixels in each logical pixel. Without it, 1.
+pub const MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO: mln_style_image_option_field = 1;
+/// Whether the image is a signed distance field, which icons can color.
+pub const MLN_STYLE_IMAGE_OPTION_SDF: mln_style_image_option_field = 2;
+/** Keeps the image after no layer uses it. Without it, the map can remove an
+ image that it asked for with a
+ MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_IMAGE_MISSING event.*/
+pub const MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED: mln_style_image_option_field = 128;
+/// The fields that mln_style_image_options sets.
+pub type mln_style_image_option_field = u32;
+/// A set of mln_style_image_option_field bits.
+pub type mln_style_image_option_fields = u32;
+/** Options for a style image, as the
+ [sprite](https://maplibre.org/maplibre-style-spec/sprite/) spec describes
+ them.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_style_image_options {
+    pub size: u32,
+    pub fields: mln_style_image_option_fields,
+    /// The ranges of columns that stretch, in increasing order without overlap.
+    pub stretch_x: *const mln_image_stretch,
+    pub stretch_x_count: usize,
+    /// The ranges of rows that stretch, in increasing order without overlap.
+    pub stretch_y: *const mln_image_stretch,
+    pub stretch_y_count: usize,
+    pub content: mln_image_content,
+    pub text_fit_width: mln_style_image_text_fit,
+    pub text_fit_height: mln_style_image_text_fit,
+    /// The image's pixels in each logical pixel. Without it, 1.
+    pub pixel_ratio: f32,
+    /// Whether the image is a signed distance field, which icons can color.
+    pub sdf: bool,
+    /** Keeps the image after no layer uses it. Without it, the map can remove an
+ image that it asked for with a
+ MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_IMAGE_MISSING event.*/
+    pub keep_unused: bool,
+}
+pub const MLN_STYLE_IMAGE_INFO_CONTENT: mln_style_image_info_field = 1;
+pub const MLN_STYLE_IMAGE_INFO_TEXT_FIT_WIDTH: mln_style_image_info_field = 2;
+pub const MLN_STYLE_IMAGE_INFO_TEXT_FIT_HEIGHT: mln_style_image_info_field = 4;
+/// The fields that mln_style_image_info sets.
+pub type mln_style_image_info_field = u32;
+/// A set of mln_style_image_info_field bits.
+pub type mln_style_image_info_fields = u32;
+/// An image in the map's style.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_style_image_info {
+    pub fields: mln_style_image_info_fields,
+    pub width: u32,
+    pub height: u32,
+    /** The premultiplied RGBA pixels, in rows of `width` * 4 bytes, from the top
+ row down.*/
+    pub pixels: *const u8,
+    pub pixels_size: usize,
+    pub stretch_x: *const mln_image_stretch,
+    pub stretch_x_count: usize,
+    pub stretch_y: *const mln_image_stretch,
+    pub stretch_y_count: usize,
+    pub content: mln_image_content,
+    pub text_fit_width: mln_style_image_text_fit,
+    pub text_fit_height: mln_style_image_text_fit,
+    pub pixel_ratio: f32,
+    pub sdf: bool,
+    pub keep_unused: bool,
+}
+pub const MLN_STYLE_TRANSITION_OPTION_DURATION_MS: mln_style_transition_option_field = 1;
+pub const MLN_STYLE_TRANSITION_OPTION_DELAY_MS: mln_style_transition_option_field = 2;
+/** Whether symbols fade in and out as the map places them. Without it, they
+ do.*/
+pub const MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS: mln_style_transition_option_field = 4;
+/** The share of the change that a transition shows over the share of its
+ duration. Without it, transitions ease in and out with (0.65, 0, 0.35, 1).
+ A style can't set it, so loading a style clears it.*/
+pub const MLN_STYLE_TRANSITION_OPTION_EASING: mln_style_transition_option_field = 8;
+/// The fields that mln_style_transition_options sets.
+pub type mln_style_transition_option_field = u32;
+/// A set of mln_style_transition_option_field bits.
+pub type mln_style_transition_option_fields = u32;
+/** The default
+ [transition](https://maplibre.org/maplibre-style-spec/transition/) for
+ changes to a style's paint properties.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_style_transition_options {
+    pub size: u32,
+    pub fields: mln_style_transition_option_fields,
+    pub duration_ms: f64,
+    pub delay_ms: f64,
+    /** Whether symbols fade in and out as the map places them. Without it, they
+ do.*/
+    pub enable_placement_transitions: bool,
+    /** The share of the change that a transition shows over the share of its
+ duration. Without it, transitions ease in and out with (0.65, 0, 0.35, 1).
+ A style can't set it, so loading a style clears it.*/
+    pub easing: mln_unit_bezier,
 }
 /** A handle to a JavaScript object in this module instance's object table.
 
@@ -426,30 +712,21 @@ pub struct mln_canonical_tile_id {
  right after the call. Handles given by the library stay valid until their
  owner is released or the callback returns; don't release them.*/
 pub type mln_web_object = u32;
-/// A Vulkan non-dispatchable handle, such as a `VkImage`, as an integer.
+/** A Vulkan non-dispatchable handle, such as a `VkImage`, as an integer. It is
+ never `VK_NULL_HANDLE` (0), which names none where a handle is optional.*/
 pub type mln_vulkan_non_dispatchable_handle = u64;
-/** The Vulkan device and queue that a render session uses.
-
- Keep these objects alive until a detach or release of the session
- completes, or an abandon of it returns.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_vulkan_context_descriptor {
-    /// A `VkInstance`.
-    pub instance: *mut ::core::ffi::c_void,
-    /// A `VkPhysicalDevice`.
-    pub physical_device: *mut ::core::ffi::c_void,
-    /// A `VkDevice`.
-    pub device: *mut ::core::ffi::c_void,
-    /** A `VkQueue` from `graphics_queue_family_index` that supports graphics. If
- you submit to it too, give the device your mln_queue_lock.*/
-    pub graphics_queue: *mut ::core::ffi::c_void,
-    pub graphics_queue_family_index: u32,
-    /// Your `vkGetInstanceProcAddr`, or null to use the Vulkan loader's.
-    pub get_instance_proc_addr: *mut ::core::ffi::c_void,
-    /// Your `vkGetDeviceProcAddr`, or null to look it up from the instance.
-    pub get_device_proc_addr: *mut ::core::ffi::c_void,
-}
+pub const MLN_RENDER_BACKEND_METAL: mln_render_backend = 1;
+pub const MLN_RENDER_BACKEND_VULKAN: mln_render_backend = 2;
+pub const MLN_RENDER_BACKEND_OPEN_GL: mln_render_backend = 3;
+pub const MLN_RENDER_BACKEND_WEB_GPU: mln_render_backend = 4;
+/** D3D12, on Windows. It compiles its shaders at run time with DXC, which your
+ app ships: `dxcompiler.dll`, 1.8.2502 or later, beside your app's
+ executable or in another directory of the DLL search path, which doesn't
+ take the library's own directory. Without it, the library renders on
+ another backend.*/
+pub const MLN_RENDER_BACKEND_D3D12: mln_render_backend = 5;
+/// A render backend.
+pub type mln_render_backend = u32;
 /// Reads the live camera context (`cx->camera`).
 pub const MLN_PLUGIN_EXPR_CAPABILITY_CAMERA: mln_plugin_expr_capability_flag = 1;
 /** Reads mutable host or platform state invalidated via
@@ -1469,6 +1746,28 @@ pub struct mln_plugin_metal_encoder {
     /// The frame's `MTLCommandBuffer`, with no encoder open.
     pub command_buffer: *mut ::core::ffi::c_void,
 }
+/** The Vulkan instance, device, and graphics queue that a session renders on,
+ as mln_vulkan_device_descriptor holds them.
+
+ It never grows: a later release adds what a plugin needs to the struct that
+ holds it.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_vulkan_device {
+    /// The `VkInstance`.
+    pub instance: *mut ::core::ffi::c_void,
+    /// The `VkPhysicalDevice`.
+    pub physical_device: *mut ::core::ffi::c_void,
+    /// The `VkDevice`.
+    pub device: *mut ::core::ffi::c_void,
+    /// The `VkQueue`, from `graphics_queue_family_index`.
+    pub graphics_queue: *mut ::core::ffi::c_void,
+    pub graphics_queue_family_index: u32,
+    /// The `vkGetInstanceProcAddr` that the session uses.
+    pub get_instance_proc_addr: *mut ::core::ffi::c_void,
+    /// The `vkGetDeviceProcAddr` that the session uses.
+    pub get_device_proc_addr: *mut ::core::ffi::c_void,
+}
 /** The frame's Vulkan command buffer, outside the map's render pass.
 
  Record work such as copies, compute dispatches, and render passes of your
@@ -1482,7 +1781,7 @@ pub struct mln_plugin_vulkan_encoder {
     /** The device that the session renders on. Make the objects that your
  commands use on `context.device`. Don't submit to `context.graphics_queue`
  from a callback.*/
-    pub context: mln_vulkan_context_descriptor,
+    pub context: mln_plugin_vulkan_device,
     /// The frame's `VkCommandBuffer`, recording outside a render pass.
     pub command_buffer: *mut ::core::ffi::c_void,
 }
@@ -1576,7 +1875,7 @@ pub struct mln_plugin_vulkan_pass {
     /** The device that the session renders on. Make the objects that your
  commands use on `context.device`. Don't submit to `context.graphics_queue`
  from a callback.*/
-    pub context: mln_vulkan_context_descriptor,
+    pub context: mln_plugin_vulkan_device,
     /// The frame's `VkCommandBuffer`, recording inside `render_pass`.
     pub command_buffer: *mut ::core::ffi::c_void,
     /// The `VkRenderPass` that `command_buffer` records in.
@@ -2278,15 +2577,16 @@ pub struct mln_plugin_shared_target_info {
     pub height: u32,
     pub channel_type: mln_plugin_texture_channel_type,
 }
-/// A 2D point in a coordinate reference system's planar coordinates.
+/// A point in a coordinate reference system's planar coordinates.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_crs_point {
     pub x: f64,
     pub y: f64,
 }
-/** An axis-aligned rectangle in CRS coordinates (`min.x < max.x`,
- `min.y < max.y`, with `y` growing north/up).*/
+/** An axis-aligned rectangle in a coordinate reference system's planar
+ coordinates, from its least `x` and `y` to its greatest, with `y` growing
+ north.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_crs_bounds {
@@ -2382,27 +2682,163 @@ pub struct mln_plugin_projection_desc {
  been released.*/
     pub release_user_data: mln_user_data_release,
 }
-pub const MLN_PLUGIN_SOURCE_KIND_GEOMETRY: mln_plugin_source_kind = 1;
-pub const MLN_PLUGIN_SOURCE_KIND_RASTER: mln_plugin_source_kind = 2;
-pub const MLN_PLUGIN_SOURCE_KIND_RASTER_DEM: mln_plugin_source_kind = 3;
-/// What kind of tiles a plugin source supplies.
-pub type mln_plugin_source_kind = u32;
 pub const MLN_PLUGIN_TILE_SCHEME_XYZ: mln_plugin_tile_scheme = 0;
 pub const MLN_PLUGIN_TILE_SCHEME_TMS: mln_plugin_tile_scheme = 1;
 /** Whether a plugin source counts tile rows from the north (XYZ) or the south
  (TMS).*/
 pub type mln_plugin_tile_scheme = u32;
 pub const MLN_PLUGIN_TILE_NECESSITY_REQUIRED: mln_plugin_tile_necessity = 0;
+/** A tile that the map prefetches, or shows in place of a tile that hasn't
+ loaded.*/
 pub const MLN_PLUGIN_TILE_NECESSITY_OPTIONAL: mln_plugin_tile_necessity = 1;
 /// How urgently the map needs a tile.
 pub type mln_plugin_tile_necessity = u32;
-pub const MLN_PLUGIN_TILE_TIMES_MODIFIED: mln_plugin_tile_times_field = 1;
-pub const MLN_PLUGIN_TILE_TIMES_EXPIRES: mln_plugin_tile_times_field = 2;
+/** The tile buffer's width in pixels, 128 by default. `buffer` * 8192 / the
+ tile size must be at most 65535.*/
+pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER: mln_plugin_geometry_source_option_field = 1;
+/// The simplification tolerance in pixels, 0.375 by default.
+pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE: mln_plugin_geometry_source_option_field = 2;
+/** Whether to cut geometry at the outer edge of a tile's buffer, false by
+ default.*/
+pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP: mln_plugin_geometry_source_option_field = 4;
+/// Whether to wrap geometry across the antimeridian, false by default.
+pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP: mln_plugin_geometry_source_option_field = 8;
+/// The fields that mln_plugin_geometry_source_options sets.
+pub type mln_plugin_geometry_source_option_field = u32;
+/// A set of mln_plugin_geometry_source_option_field bits.
+pub type mln_plugin_geometry_source_option_fields = u32;
+/// The default GeoJSON tiling options of a geometry plugin source type.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_geometry_source_options {
+    pub fields: mln_plugin_geometry_source_option_fields,
+    /** The tile buffer's width in pixels, 128 by default. `buffer` * 8192 / the
+ tile size must be at most 65535.*/
+    pub buffer: u32,
+    /// The simplification tolerance in pixels, 0.375 by default.
+    pub tolerance: f64,
+    /** Whether to cut geometry at the outer edge of a tile's buffer, false by
+ default.*/
+    pub clip: bool,
+    /// Whether to wrap geometry across the antimeridian, false by default.
+    pub wrap: bool,
+}
+/** How the tiles encode elevation, MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX by
+ default.*/
+pub const MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING: mln_plugin_raster_dem_source_option_field = 1;
+/// The fields that mln_plugin_raster_dem_source_options sets.
+pub type mln_plugin_raster_dem_source_option_field = u32;
+/// A set of mln_plugin_raster_dem_source_option_field bits.
+pub type mln_plugin_raster_dem_source_option_fields = u32;
+/// The default elevation options of a raster DEM plugin source type.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_raster_dem_source_options {
+    pub fields: mln_plugin_raster_dem_source_option_fields,
+    /** How the tiles encode elevation, MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX by
+ default.*/
+    pub encoding: mln_style_raster_dem_encoding,
+}
+/// GeoJSON, Mapbox Vector Tiles or MapLibre Tiles.
+pub const MLN_PLUGIN_SOURCE_KIND_GEOMETRY: mln_plugin_source_kind = 1;
+/// Encoded images.
+pub const MLN_PLUGIN_SOURCE_KIND_RASTER: mln_plugin_source_kind = 2;
+/// Encoded images of elevation.
+pub const MLN_PLUGIN_SOURCE_KIND_RASTER_DEM: mln_plugin_source_kind = 3;
+/// The kind of a mln_plugin_source_kind_options.
+pub type mln_plugin_source_kind = u32;
+/// The data of a mln_plugin_source_kind_options, which its kind selects.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_plugin_source_kind_options_data {
+    pub geometry: mln_plugin_geometry_source_options,
+    pub raster_dem: mln_plugin_raster_dem_source_options,
+}
+/** The kind of tiles that a plugin source type supplies, with the kind's
+ defaults.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_plugin_source_kind_options {
+    pub kind: mln_plugin_source_kind,
+    pub data: mln_plugin_source_kind_options_data,
+}
+/// The lowest zoom level, a whole number from 0 to 32, 0 by default.
+pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM: mln_plugin_source_type_option_field = 1;
+/// The highest zoom level, a whole number from 0 to 32, 22 by default.
+pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM: mln_plugin_source_type_option_field = 2;
+/** The width of a tile in pixels, a power of two from 1 to 8192, 512 by
+ default.*/
+pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE: mln_plugin_source_type_option_field = 4;
+/// How the type counts tile rows, MLN_PLUGIN_TILE_SCHEME_XYZ by default.
+pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME: mln_plugin_source_type_option_field = 8;
+/// The area that the type's tiles cover, or none for the whole world.
+pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS: mln_plugin_source_type_option_field = 16;
+/** Whether the sources also fetch the tiles that the map needs only
+ optionally, false by default.*/
+pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL: mln_plugin_source_type_option_field = 32;
+/// The fields that mln_plugin_source_type_options sets.
+pub type mln_plugin_source_type_option_field = u32;
+/// A set of mln_plugin_source_type_option_field bits.
+pub type mln_plugin_source_type_option_fields = u32;
+/** A plugin source type and its sources' defaults, for
+ mln_registry_builder_register_source_type().
+
+ A source of the type in style JSON overrides these defaults with its standard
+ members, `minzoom`, `maxzoom`, `tileSize`, `scheme`, `bounds` and
+ `attribution`, and the kind's, `encoding`, `buffer`, `tolerance`, `clip` and
+ `wrap`. Each fetch passes the source's JSON object as it is.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_plugin_source_type_options {
+    pub size: u32,
+    pub fields: mln_plugin_source_type_option_fields,
+    /// The type's name, the sources' `"type"` in style JSON.
+    pub name: mln_buffer_view,
+    /// The kind of tiles that the type's sources supply.
+    pub kind: mln_plugin_source_kind_options,
+    /// The lowest zoom level, a whole number from 0 to 32, 0 by default.
+    pub min_zoom: f64,
+    /// The highest zoom level, a whole number from 0 to 32, 22 by default.
+    pub max_zoom: f64,
+    /** The width of a tile in pixels, a power of two from 1 to 8192, 512 by
+ default.*/
+    pub tile_size: u32,
+    /// How the type counts tile rows, MLN_PLUGIN_TILE_SCHEME_XYZ by default.
+    pub scheme: mln_plugin_tile_scheme,
+    /// The area that the type's tiles cover, or none for the whole world.
+    pub bounds: mln_lat_lng_bounds,
+    /// The attribution of the type's sources, or none.
+    pub attribution: mln_buffer_view,
+    /** Whether the sources also fetch the tiles that the map needs only
+ optionally, false by default.*/
+    pub fetches_optional: bool,
+}
+/// A tile fetch that the map asks a plugin source for.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_tile_fetch_info {
+    pub size: u32,
+    /// The source's ID in the map's style.
+    pub source_id: mln_buffer_view,
+    /// The source's object in the style, as it is.
+    pub options_json: mln_buffer_view,
+    /// The tile, whose rows count as the source's scheme says.
+    pub tile_id: mln_canonical_tile_id,
+    pub necessity: mln_plugin_tile_necessity,
+    /** The name of the map's projection, `"mercator"` or a registered
+ projection's.*/
+    pub projection_name: mln_buffer_view,
+    /// The tile's bounds in the projection's coordinates.
+    pub tile_bounds: mln_crs_bounds,
+}
+pub const MLN_PLUGIN_TILE_TIMES_MODIFIED_UNIX_MS: mln_plugin_tile_times_field = 1;
+pub const MLN_PLUGIN_TILE_TIMES_EXPIRES_UNIX_MS: mln_plugin_tile_times_field = 2;
 /// The fields that mln_plugin_tile_times sets.
 pub type mln_plugin_tile_times_field = u32;
 /// A set of mln_plugin_tile_times_field bits.
 pub type mln_plugin_tile_times_fields = u32;
-/// Cache timestamps for a delivered plugin source tile.
+/** When a delivered tile was modified and when it expires, which the map's cache
+ keeps to the second.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_plugin_tile_times {
@@ -2410,226 +2846,59 @@ pub struct mln_plugin_tile_times {
     pub modified_unix_ms: i64,
     pub expires_unix_ms: i64,
 }
-pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER: mln_plugin_geometry_source_option_field = 1;
-pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE: mln_plugin_geometry_source_option_field = 2;
-pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP: mln_plugin_geometry_source_option_field = 4;
-pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP: mln_plugin_geometry_source_option_field = 8;
-/// The fields that mln_plugin_geometry_source_options sets.
-pub type mln_plugin_geometry_source_option_field = u32;
-/// A set of mln_plugin_geometry_source_option_field bits.
-pub type mln_plugin_geometry_source_option_fields = u32;
-/** Default GeoJSON tiling options for a MLN_PLUGIN_SOURCE_KIND_GEOMETRY plugin
- source.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_plugin_geometry_source_options {
-    pub fields: mln_plugin_geometry_source_option_fields,
-    /** Default GeoJSON tile buffer width in pixels (default 128).
- `buffer` * 8192 / `tile_size` must be at most 65535.*/
-    pub buffer: u32,
-    /// Default GeoJSON simplification tolerance in pixels (default 0.375).
-    pub tolerance: f64,
-    /** Default whether to cut GeoJSON geometry at the outer edge of a tile's
- margin (default false).*/
-    pub clip: bool,
-    /** Default whether to wrap GeoJSON geometry across the antimeridian
- (default false).*/
-    pub wrap: bool,
-}
-pub const MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING: mln_plugin_raster_dem_source_option_field = 1;
-/// The fields that mln_plugin_raster_dem_source_options sets.
-pub type mln_plugin_raster_dem_source_option_field = u32;
-/// A set of mln_plugin_raster_dem_source_option_field bits.
-pub type mln_plugin_raster_dem_source_option_fields = u32;
-/** Default elevation options for a MLN_PLUGIN_SOURCE_KIND_RASTER_DEM plugin
- source.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_plugin_raster_dem_source_options {
-    pub fields: mln_plugin_raster_dem_source_option_fields,
-    /** Default elevation pixel encoding
- (default MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX).*/
-    pub encoding: mln_style_raster_dem_encoding,
-}
-/// Kind-specific defaults for a plugin source type, tagged by `kind`.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub union mln_plugin_source_kind_options {
-    pub geometry: mln_plugin_geometry_source_options,
-    pub raster_dem: mln_plugin_raster_dem_source_options,
-}
-pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM: mln_plugin_source_type_option_field = 1;
-pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM: mln_plugin_source_type_option_field = 2;
-pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE: mln_plugin_source_type_option_field = 4;
-pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME: mln_plugin_source_type_option_field = 8;
-pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS: mln_plugin_source_type_option_field = 16;
-pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_ATTRIBUTION: mln_plugin_source_type_option_field = 32;
-pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL: mln_plugin_source_type_option_field = 64;
-/// The fields that mln_plugin_source_type_options sets.
-pub type mln_plugin_source_type_option_field = u32;
-/// A set of mln_plugin_source_type_option_field bits.
-pub type mln_plugin_source_type_option_fields = u32;
-/** Configuration and defaults for a plugin source type registered with
- mln_registry_builder_register_source_type().
-
- When style JSON creates a source of this type, standard members (`minzoom`,
- `maxzoom`, `tileSize`, `scheme`, `bounds`, `attribution`, and kind-specific
- members such as `encoding`, `buffer`, `tolerance`, `clip`, and `wrap`)
- override these defaults for that source instance, and the raw JSON object is
- preserved and passed to `fetch_tile` and `cancel_tile`.*/
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct mln_plugin_source_type_options {
-    pub size: u32,
-    pub fields: mln_plugin_source_type_option_fields,
-    /// Style JSON `"type"` name for this source type. Must not be empty.
-    pub name: mln_buffer_view,
-    /// Kind of tiles this source supplies (GEOMETRY, RASTER, or RASTER_DEM).
-    pub kind: mln_plugin_source_kind,
-    /// Kind-specific default options, tagged by `kind`.
-    pub kind_options: mln_plugin_source_kind_options,
-    /// Default minimum zoom level (whole number in [0, 32]; default 0).
-    pub min_zoom: f64,
-    /// Default maximum zoom level (whole number in [0, 32]; default 22).
-    pub max_zoom: f64,
-    /** Default width of a tile in pixels, a power of two in [1, 8192]
- (default 512).*/
-    pub tile_size: u32,
-    /// Default tile row scheme (default MLN_PLUGIN_TILE_SCHEME_XYZ).
-    pub scheme: mln_plugin_tile_scheme,
-    /// Default geographic bounds covering this source's tiles.
-    pub bounds: mln_lat_lng_bounds,
-    /// Default attribution text.
-    pub attribution: mln_buffer_view,
-    /** Whether the source also fetches optional (prefetch/fallback) tiles.
- Defaults to false (only required tiles are fetched).*/
-    pub fetches_optional: bool,
-}
-/// Details of a tile fetch requested from a plugin source.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_plugin_tile_fetch_info {
-    pub size: u32,
-    /// The source's ID in the map's style.
-    pub source_id: mln_buffer_view,
-    /// Raw JSON of the source object from the style.
-    pub options_json: mln_buffer_view,
-    /// Tile coordinates (z, x, y), using the source's `scheme`.
-    pub tile_id: mln_canonical_tile_id,
-    /// How urgently the map needs the tile.
-    pub necessity: mln_plugin_tile_necessity,
-    /// Active map projection name (`"mercator"` or a registered CRS name).
-    pub projection_name: mln_buffer_view,
-    /// Tile bounding box in the active projection's CRS coordinates.
-    pub tile_bounds: mln_crs_bounds,
-}
-/// Details of a tile fetch cancelled by the map.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_plugin_tile_cancel_info {
-    pub size: u32,
-    /// The source's ID in the map's style.
-    pub source_id: mln_buffer_view,
-    /// Raw JSON of the source object from the style.
-    pub options_json: mln_buffer_view,
-    /// Tile coordinates (z, x, y), using the source's `scheme`.
-    pub tile_id: mln_canonical_tile_id,
-}
-/** Asks a plugin source to load a tile.
-
- Answer `request` now or later from any thread with
- mln_tile_request_deliver(). Releasing `request` without an answer fails the
- tile load.
-
- Lifetimes:
- `info` and the views it holds stay valid until the callback returns. The
- callback owns `request`.*/
-pub type mln_plugin_source_fetch_tile_callback = ::core::option::Option<
-    unsafe extern "C" fn(
-        user_data: *mut ::core::ffi::c_void,
-        info: *const mln_plugin_tile_fetch_info,
-        request: mln_tile_request,
-    ),
->;
-/** Reports that the map no longer needs a previously requested tile.
-
- Lifetimes:
- `info` and the views it holds stay valid until the callback returns.*/
-pub type mln_plugin_source_cancel_tile_callback = ::core::option::Option<
-    unsafe extern "C" fn(
-        user_data: *mut ::core::ffi::c_void,
-        info: *const mln_plugin_tile_cancel_info,
-    ),
->;
-/** Callback registration for a plugin source type, passed to
- mln_registry_builder_register_source_type().
-
- Pass MLN_HANDLE_NULL for `queue` to invoke callbacks directly on a library
- thread, or pass an `mln_delivery_queue` to enqueue callbacks and
- `release_user_data` onto that queue.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_plugin_source_handler {
-    pub size: u32,
-    pub fetch_tile: mln_plugin_source_fetch_tile_callback,
-    pub cancel_tile: mln_plugin_source_cancel_tile_callback,
-    pub user_data: *mut ::core::ffi::c_void,
-    pub release_user_data: mln_user_data_release,
-    pub queue: mln_delivery_queue,
-}
-/// UTF-8 GeoJSON payload for a geometry source.
-pub const MLN_PLUGIN_TILE_RESPONSE_GEOJSON: mln_plugin_tile_response_kind = 1;
-/** Mapbox Vector Tile bytes for a geometry source; empty delivers an empty
-tile.*/
-pub const MLN_PLUGIN_TILE_RESPONSE_MVT: mln_plugin_tile_response_kind = 2;
-/// MapLibre Tile bytes for a geometry source; empty delivers an empty tile.
-pub const MLN_PLUGIN_TILE_RESPONSE_MLT: mln_plugin_tile_response_kind = 3;
-/** Encoded image bytes (PNG, JPEG, or WebP) for a raster or raster-dem
-source.*/
-pub const MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE: mln_plugin_tile_response_kind = 4;
-/// Valid empty tile for any source kind.
-pub const MLN_PLUGIN_TILE_RESPONSE_EMPTY: mln_plugin_tile_response_kind = 5;
-/// No tile at this ID; allows the map to fall back to ancestor tiles.
-pub const MLN_PLUGIN_TILE_RESPONSE_MISSING: mln_plugin_tile_response_kind = 6;
-/// Tile load failure with message and retry flag.
-pub const MLN_PLUGIN_TILE_RESPONSE_ERROR: mln_plugin_tile_response_kind = 7;
-/// Kind of answer passed to mln_tile_request_deliver().
-pub type mln_plugin_tile_response_kind = u32;
-/// UTF-8 GeoJSON payload with optional cache timestamps.
+/// A geometry tile as GeoJSON: a `FeatureCollection`, a `Feature` or a geometry.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_plugin_tile_json {
     pub json: mln_buffer_view,
     pub times: mln_plugin_tile_times,
 }
-/// Binary tile payload with optional cache timestamps.
+/// A tile's encoded bytes.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_plugin_tile_bytes {
-    pub bytes: mln_buffer_view,
+    pub bytes: *const u8,
+    pub bytes_size: usize,
     pub times: mln_plugin_tile_times,
 }
-/// Tile failure payload.
+/// Why a tile failed to load.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_plugin_tile_error {
     pub message: mln_buffer_view,
-    /// When true, marks the tile eligible for retry (e.g. before a still frame).
+    /** Whether the map may ask for the tile again, such as before it renders a
+ still image.*/
     pub retrying: bool,
 }
-/// Payload for mln_plugin_tile_response, tagged by `kind`.
+/// GeoJSON, for a geometry source.
+pub const MLN_PLUGIN_TILE_RESPONSE_KIND_GEO_JSON: mln_plugin_tile_response_kind = 1;
+/** Mapbox Vector Tile bytes, for a geometry source. Empty bytes are an empty
+ tile.*/
+pub const MLN_PLUGIN_TILE_RESPONSE_KIND_MVT: mln_plugin_tile_response_kind = 2;
+/// MapLibre Tile bytes, for a geometry source. Empty bytes are an empty tile.
+pub const MLN_PLUGIN_TILE_RESPONSE_KIND_MLT: mln_plugin_tile_response_kind = 3;
+/// A PNG, JPEG or WebP image, for a raster or raster DEM source.
+pub const MLN_PLUGIN_TILE_RESPONSE_KIND_ENCODED_IMAGE: mln_plugin_tile_response_kind = 4;
+/// An empty tile, for a source of any kind.
+pub const MLN_PLUGIN_TILE_RESPONSE_KIND_EMPTY: mln_plugin_tile_response_kind = 5;
+/// No tile, so the map shows the tiles of lower zoom levels in its place.
+pub const MLN_PLUGIN_TILE_RESPONSE_KIND_MISSING: mln_plugin_tile_response_kind = 6;
+/// A failure to load the tile.
+pub const MLN_PLUGIN_TILE_RESPONSE_KIND_ERROR: mln_plugin_tile_response_kind = 7;
+/// The kind of a mln_plugin_tile_response.
+pub type mln_plugin_tile_response_kind = u32;
+/// The data of a mln_plugin_tile_response, which its kind selects.
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub union mln_plugin_tile_response_data {
-    pub geojson: mln_plugin_tile_json,
+    pub geo_json: mln_plugin_tile_json,
     pub mvt: mln_plugin_tile_bytes,
     pub mlt: mln_plugin_tile_bytes,
     pub encoded_image: mln_plugin_tile_bytes,
     pub empty: mln_plugin_tile_times,
     pub error: mln_plugin_tile_error,
 }
-/** Answer to a plugin source tile request, passed to
- mln_tile_request_deliver().*/
+/// The answer to a plugin source's tile request, for mln_tile_request_deliver().
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct mln_plugin_tile_response {
@@ -2637,56 +2906,842 @@ pub struct mln_plugin_tile_response {
     pub kind: mln_plugin_tile_response_kind,
     pub data: mln_plugin_tile_response_data,
 }
+/** Fetches the tiles of a plugin source type's sources.
+
+ Answer `request` with mln_tile_request_deliver(), now or later, from any
+ thread. A request dropped without an answer fails its tile load.
+
+ A fetch of the tile that `info` describes.
+
+ Lifetimes:
+ What `info` points to stays valid until the callback returns.
+
+ `request` is a new handle, which the callback owns and releases with
+ mln_tile_request_release().*/
+pub type mln_plugin_source_fetch_tile_callback = ::core::option::Option<
+    unsafe extern "C" fn(
+        user_data: *mut ::core::ffi::c_void,
+        info: *const mln_plugin_tile_fetch_info,
+        request: mln_tile_request,
+    ),
+>;
+/** The handler of a plugin source type, for
+ mln_registry_builder_register_source_type().*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_source_handler {
+    pub size: u32,
+    pub callback: mln_plugin_source_fetch_tile_callback,
+    pub user_data: *mut ::core::ffi::c_void,
+    pub release_user_data: mln_user_data_release,
+    pub queue: mln_delivery_queue,
+}
 unsafe extern "C" {
     /** Returns the API epoch of the library.
 
  Headers and a library with different epochs aren't compatible. Compare the
  result with MLN_C_VERSION.*/
     pub fn mln_c_version() -> u32;
-    /// Returns the render backends that this build of the library draws with.
-    pub fn mln_supported_render_backend_mask() -> mln_render_backend_flags;
+    /** Sets a value that the style's `global-state`
+ [expressions](https://maplibre.org/maplibre-style-spec/expressions/) read.
+
+ Completes with:
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `property_name` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_set_global_state_property(
+        map: mln_map,
+        property_name: mln_buffer_view,
+        property_value: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Reads the global state of the map's style as a JSON object.
+
+ Lifetimes:
+ On success, the completion result's `value` points to one `mln_buffer_view`,
+ which stays valid, with what it points to, until the callback returns.*/
+    pub fn mln_map_get_global_state(
+        map: mln_map,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Adds a source to the map's style.
+
+ `source_json` is a
+ [source](https://maplibre.org/maplibre-style-spec/sources/) object.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
+
+ Completes with:
+ - MLN_STATUS_ALREADY_EXISTS when the style already has a source named
+   `source_id`.
+ - MLN_STATUS_INVALID_ARGUMENT when `source_json` isn't a valid source.
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `source_id` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_add_style_source_json(
+        map: mln_map,
+        source_id: mln_buffer_view,
+        source_json: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Removes a source from the map's style.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
+
+ Completes with:
+ - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
+ - MLN_STATUS_INVALID_STATE when a layer still uses the source, or while the
+   map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `source_id` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_remove_style_source(
+        map: mln_map,
+        source_id: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Reads a source of the map's style, or none when the style has no source named
+ `source_id`.
+
+ A tile source with a URL has no attribution until its TileJSON loads, which
+ raises a MLN_RUNTIME_EVENT_TYPE_MAP_SOURCE_CHANGED event.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
+
+ Lifetimes:
+ The library uses `source_id` only until the function returns.
+
+ On success, the completion result's `value` points to one
+ `mln_style_source_info`, or none with a `value_count` of 0, which stays
+ valid, with what it points to, until the callback returns.*/
+    pub fn mln_map_get_style_source(
+        map: mln_map,
+        source_id: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Sets whether a source is volatile.
+
+ The map doesn't store the tiles of a volatile source in the persistent cache.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
+
+ Completes with:
+ - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `source_id` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_set_style_source_volatile(
+        map: mln_map,
+        source_id: mln_buffer_view,
+        is_volatile: bool,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Lists the sources of the map's style.
+
+ Lifetimes:
+ On success, the completion result's `value` points to `value_count`
+ `mln_style_source_info` items, each `value_size` bytes apart, which stay
+ valid, with what they point to, until the callback returns.*/
+    pub fn mln_map_list_style_sources(
+        map: mln_map,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Adds a GeoJSON source with no data.
+
+ Give it data with mln_map_set_geo_json_source_data() or
+ mln_map_set_geo_json_source_url(). Its options stay fixed for as long as the
+ style holds it.
+
+ `attribution` is the source's
+ [attribution](https://maplibre.org/maplibre-style-spec/sources/#attribution),
+ or none.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty, or a GeoJSON source
+   option is out of range.
+
+ Completes with:
+ - MLN_STATUS_ALREADY_EXISTS when the style already has a source named
+   `source_id`.
+ - MLN_STATUS_INVALID_ARGUMENT when an option is out of range.
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `source_id` and `attribution` only until the function
+ returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_add_geo_json_source(
+        map: mln_map,
+        source_id: mln_buffer_view,
+        options: *const mln_geo_json_source_options,
+        attribution: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Makes a GeoJSON source load its data from `url`.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `source_id` or `url` is empty.
+
+ Completes with:
+ - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
+ - MLN_STATUS_INVALID_ARGUMENT when the source named `source_id` isn't a
+   GeoJSON source.
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `source_id` and `url` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_set_geo_json_source_url(
+        map: mln_map,
+        source_id: mln_buffer_view,
+        url: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Replaces the data of a GeoJSON source.
+
+ `data` is a GeoJSON feature collection, feature, or geometry. The library
+ prepares it for the source with the source's options, off the threads that
+ the caller and the runtime use, and the command completes once the source
+ holds it. Later commands don't wait for it. While the source is still
+ preparing earlier data, only the newest data waits to follow it.
+
+ With synchronous tiling on, the command prepares `data` before later commands
+ run, so the data shows in the next frame.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `source_id` or `data` is empty.
+
+ Completes with:
+ - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
+ - MLN_STATUS_INVALID_ARGUMENT when the source named `source_id` isn't a
+   GeoJSON source, when `data` isn't valid GeoJSON, or when the source
+   clusters and `data` isn't a feature collection of points. The source keeps
+   its data.
+ - MLN_STATUS_CANCELLED when newer data for the source replaces `data` while
+   it waits, or when the source's URL, its removal, a style load, or the map's
+   release replaces the source's data before `data` is ready.
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `source_id` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_set_geo_json_source_data(
+        map: mln_map,
+        source_id: mln_buffer_view,
+        data: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Sets whether a GeoJSON source builds its tiles while the map renders.
+
+ Building tiles while the map renders, instead of in the background, makes new
+ data show in the next frame. The setting replaces the `synchronousUpdate`
+ member of the source's JSON, which defaults to false.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
+
+ Completes with:
+ - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
+ - MLN_STATUS_INVALID_ARGUMENT when the source named `source_id` isn't a
+   GeoJSON source.
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `source_id` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_set_geo_json_source_synchronous_tiling(
+        map: mln_map,
+        source_id: mln_buffer_view,
+        enabled: bool,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Adds an image to the map's style, or replaces the image named `image_id`.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `image_id` is empty, the image has no
+   pixels, a stride shorter than its rows or fewer pixels than its rows need,
+   or an option is invalid: a pixel ratio that isn't finite and positive,
+   stretches that aren't finite, increasing and apart, or content insets that
+   aren't finite or run backwards.
+
+ Completes with:
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `image_id` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_set_style_image(
+        map: mln_map,
+        image_id: mln_buffer_view,
+        image: *const mln_premultiplied_rgba8_image,
+        options: *const mln_style_image_options,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Removes an image from the map's style.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `image_id` is empty.
+
+ Completes with:
+ - MLN_STATUS_NOT_FOUND when the style has no image named `image_id`.
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `image_id` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_remove_style_image(
+        map: mln_map,
+        image_id: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Reads an image of the map's style, or none when the style has no image named
+ `image_id`.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `image_id` is empty.
+
+ Lifetimes:
+ The library uses `image_id` only until the function returns.
+
+ On success, the completion result's `value` points to one
+ `mln_style_image_info`, or none with a `value_count` of 0, which stays valid,
+ with what it points to, until the callback returns.*/
+    pub fn mln_map_get_style_image(
+        map: mln_map,
+        image_id: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Adds an image source that shows `image`.
+
+ `coordinates` are the image's four corners, clockwise from the top left.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty, there aren't four
+   coordinates, a coordinate is off the globe, they all match, or the image
+   has no pixels, a stride shorter than its rows or fewer pixels than its rows
+   need.
+
+ Completes with:
+ - MLN_STATUS_ALREADY_EXISTS when the style already has a source named
+   `source_id`.
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `source_id` and `coordinates` only until the function
+ returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_add_image_source_image(
+        map: mln_map,
+        source_id: mln_buffer_view,
+        coordinates: *const mln_lat_lng,
+        coordinate_count: usize,
+        image: *const mln_premultiplied_rgba8_image,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Makes an image source load its image from `url`.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `source_id` or `url` is empty.
+
+ Completes with:
+ - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
+ - MLN_STATUS_INVALID_ARGUMENT when the source named `source_id` isn't an
+   image source.
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `source_id` and `url` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_set_image_source_url(
+        map: mln_map,
+        source_id: mln_buffer_view,
+        url: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Replaces the image of an image source.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty, or the image has no
+   pixels, a stride shorter than its rows or fewer pixels than its rows need.
+
+ Completes with:
+ - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
+ - MLN_STATUS_INVALID_ARGUMENT when the source named `source_id` isn't an
+   image source.
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `source_id` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_set_image_source_image(
+        map: mln_map,
+        source_id: mln_buffer_view,
+        image: *const mln_premultiplied_rgba8_image,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Moves the image of an image source.
+
+ `coordinates` are the image's four corners, clockwise from the top left.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty, there aren't four
+   coordinates, a coordinate is off the globe, or they all match.
+
+ Completes with:
+ - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
+ - MLN_STATUS_INVALID_ARGUMENT when the source named `source_id` isn't an
+   image source.
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `source_id` and `coordinates` only until the function
+ returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_set_image_source_coordinates(
+        map: mln_map,
+        source_id: mln_buffer_view,
+        coordinates: *const mln_lat_lng,
+        coordinate_count: usize,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Reads the corners of an image source's image, clockwise from the top left.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
+
+ Completes with:
+ - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
+ - MLN_STATUS_INVALID_ARGUMENT when the source named `source_id` isn't an
+   image source.
+
+ Lifetimes:
+ The library uses `source_id` only until the function returns.
+
+ On success, the completion result's `value` points to `value_count`
+ `mln_lat_lng` items, each `value_size` bytes apart, which stay valid until
+ the callback returns.*/
+    pub fn mln_map_get_image_source_coordinates(
+        map: mln_map,
+        source_id: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Adds a layer to the map's style.
+
+ `layer_json` is a [layer](https://maplibre.org/maplibre-style-spec/layers/)
+ object. The layer goes below the layer named `before_layer_id`, or above
+ every layer without one.
+
+ Completes with:
+ - MLN_STATUS_NOT_FOUND when the style has no layer named `before_layer_id`,
+   or no source with the ID that the layer uses.
+ - MLN_STATUS_ALREADY_EXISTS when the style already has a layer with the new
+   layer's ID.
+ - MLN_STATUS_INVALID_ARGUMENT when `layer_json` isn't a valid layer.
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `before_layer_id` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_add_style_layer_json(
+        map: mln_map,
+        layer_json: mln_buffer_view,
+        before_layer_id: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Removes a layer from the map's style.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `layer_id` is empty.
+
+ Completes with:
+ - MLN_STATUS_NOT_FOUND when the style has no layer named `layer_id`.
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `layer_id` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_remove_style_layer(
+        map: mln_map,
+        layer_id: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Reads a layer of the map's style, or none when the style has no layer named
+ `layer_id`.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `layer_id` is empty.
+
+ Lifetimes:
+ The library uses `layer_id` only until the function returns.
+
+ On success, the completion result's `value` points to one
+ `mln_style_layer_info`, or none with a `value_count` of 0, which stays valid,
+ with what it points to, until the callback returns.*/
+    pub fn mln_map_get_style_layer(
+        map: mln_map,
+        layer_id: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Lists the layers of the map's style, from bottom to top.
+
+ Lifetimes:
+ On success, the completion result's `value` points to `value_count`
+ `mln_style_layer_info` items, each `value_size` bytes apart, which stay
+ valid, with what they point to, until the callback returns.*/
+    pub fn mln_map_list_style_layers(
+        map: mln_map,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Moves a layer of the map's style below the layer named `before_layer_id`, or
+ above every layer without one.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `layer_id` is empty.
+
+ Completes with:
+ - MLN_STATUS_NOT_FOUND when the style has no layer named `layer_id` or
+   `before_layer_id`.
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `layer_id` and `before_layer_id` only until the function
+ returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_move_style_layer(
+        map: mln_map,
+        layer_id: mln_buffer_view,
+        before_layer_id: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Reads a layer of the map's style as a
+ [layer](https://maplibre.org/maplibre-style-spec/layers/) object, or none
+ when the style has no layer named `layer_id`.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `layer_id` is empty.
+
+ Lifetimes:
+ The library uses `layer_id` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_buffer_view`,
+ or none with a `value_count` of 0, which stays valid, with what it points to,
+ until the callback returns.*/
+    pub fn mln_map_get_style_layer_json(
+        map: mln_map,
+        layer_id: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Sets a [root property](https://maplibre.org/maplibre-style-spec/root/) of the
+ map's style, such as `light`, `sky`, `projection`, or `terrain`, without
+ reloading the style.
+
+ `property_name` is a root property other than `sources` and `layers`, which
+ the source and layer methods change, or an extension's member, named
+ `<namespace>:<name>`. A `null` `property_value` resets the property to its
+ default, as if the style didn't set it.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `property_name` is empty.
+
+ Completes with:
+ - MLN_STATUS_INVALID_ARGUMENT when `property_name` isn't a root property, is
+   `sources` or `layers`, or when `property_value` isn't a valid value for it.
+ - MLN_STATUS_UNSUPPORTED when the library can't change the property while the
+   style is loaded. Load a style that sets it instead.
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `property_name` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_set_style_root_property(
+        map: mln_map,
+        property_name: mln_buffer_view,
+        property_value: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Reads a [root property](https://maplibre.org/maplibre-style-spec/root/) of
+ the map's style, or none when neither the style nor the library sets it. The
+ library can give a property a value of its own, such as a default
+ `transition`.
+
+ The value can differ in form from the value that was set: a color set as
+ `"#ff0000"` reads back as `"rgba(255,0,0,1)"`.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `property_name` is empty.
+
+ Completes with:
+ - MLN_STATUS_INVALID_ARGUMENT when `property_name` isn't a root property, or
+   is `sources` or `layers`.
+
+ Lifetimes:
+ The library uses `property_name` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_buffer_view`,
+ or none with a `value_count` of 0, which stays valid, with what it points to,
+ until the callback returns.*/
+    pub fn mln_map_get_style_root_property(
+        map: mln_map,
+        property_name: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Sets the default transition of the map's style.
+
+ Completes with:
+ - MLN_STATUS_INVALID_ARGUMENT when the duration or delay is negative or not
+   finite, or the easing has a value that isn't finite or an x outside [0, 1].
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_set_style_transition_options(
+        map: mln_map,
+        options: *const mln_style_transition_options,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Reads the default transition of the map's style.
+
+ Lifetimes:
+ On success, the completion result's `value` points to one
+ `mln_style_transition_options`, which stays valid until the callback returns.*/
+    pub fn mln_map_get_style_transition_options(
+        map: mln_map,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Sets a property of a layer in the map's style.
+
+ `property_name` is one of the layer's layout or paint
+ [properties](https://maplibre.org/maplibre-style-spec/layers/), `filter`,
+ `minzoom`, `maxzoom`, `source`, or `source-layer`, or an extension's member,
+ named `<namespace>:<name>`. A `null` `property_value` resets any of these but
+ `source` and `source-layer` to its default.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `layer_id` or `property_name` is empty.
+
+ Completes with:
+ - MLN_STATUS_NOT_FOUND when the style has no layer named `layer_id`.
+ - MLN_STATUS_INVALID_ARGUMENT when `property_value` isn't a valid value of
+   the property.
+ - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
+
+ Lifetimes:
+ The library uses `layer_id` and `property_name` only until the function
+ returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_set_style_layer_property(
+        map: mln_map,
+        layer_id: mln_buffer_view,
+        property_name: mln_buffer_view,
+        property_value: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Reads a property of a layer in the map's style, or none when the layer
+ doesn't set it.
+
+ The value can differ in form from the value that was set: a color set as
+ `"#ff0000"` reads back as `"rgba(255,0,0,1)"`.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `layer_id` or `property_name` is empty.
+
+ Completes with:
+ - MLN_STATUS_NOT_FOUND when the style has no layer named `layer_id`.
+
+ Lifetimes:
+ The library uses `layer_id` and `property_name` only until the function
+ returns.
+
+ On success, the completion result's `value` points to one `mln_buffer_view`,
+ or none with a `value_count` of 0, which stays valid, with what it points to,
+ until the callback returns.*/
+    pub fn mln_map_get_style_layer_property(
+        map: mln_map,
+        layer_id: mln_buffer_view,
+        property_name: mln_buffer_view,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Makes the style re-evaluate what reads host-dependent expression functions,
+ those that a native plugin registers as reading the host's state, in the next
+ frame: the style properties, color ramps, and tiled layouts that use one of
+ `function_names`, or any of them when `function_names` is empty.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when a name is empty.
+
+ Lifetimes:
+ The library uses `function_names` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
+    pub fn mln_map_invalidate_expression_functions(
+        map: mln_map,
+        function_names: *const mln_buffer_view,
+        function_count: usize,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
     /** Creates an empty registry builder.
 
- Call mln_registry_builder_register_builtins() to add the MapLibre Style Spec
- built-ins, register any additional layer or source types, and then call
- mln_registry_builder_build().*/
+ Register the built-ins and any other layer or source types, and then build
+ the registry.*/
     pub fn mln_registry_builder_create(
         out_builder: *mut mln_registry_builder,
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
-    /** Releases a registry builder.
-
- Call this even after mln_registry_builder_build() succeeds.*/
+    /// Releases a mln_registry_builder.
     pub fn mln_registry_builder_release(builder: mln_registry_builder);
-    /** Registers the MapLibre Style Spec built-in layer types, source types,
- expression functions, and projections, plus bundled layer plugins
- (`org.maplibre.location-puck`).
+    /** Registers the MapLibre Style Spec's built-in layer types, source types,
+ expression functions, and projections, and the layer plugins bundled with the
+ library (`org.maplibre.location-puck`).
 
  Returns:
- - MLN_STATUS_INVALID_STATE if the builder has already been built.
- - MLN_STATUS_ALREADY_EXISTS if built-ins were already registered or collide
-   with a type already added to the builder.*/
+ - MLN_STATUS_INVALID_STATE when the builder was built.
+ - MLN_STATUS_ALREADY_EXISTS when the built-ins were registered already, or
+   one of them has the name of a type or function that the builder has. The
+   builder is left as it was.*/
     pub fn mln_registry_builder_register_builtins(
         builder: mln_registry_builder,
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
-    /** Builds an immutable registry from `builder`.
-
- On MLN_STATUS_OK, the builder's registrations move into the new registry. The
- `builder` handle remains valid until mln_registry_builder_release(), and
- further mutations or build calls on it fail with MLN_STATUS_INVALID_STATE.
+    /** Builds an immutable registry of the builder's registrations, which move into
+ it. The builder takes no more registrations after.
 
  Returns:
- - MLN_STATUS_INVALID_STATE if the builder has already been built.*/
+ - MLN_STATUS_INVALID_STATE when the builder was built.
+
+ Lifetimes:
+ On success, `out_registry` is a new handle, which the caller releases with
+ mln_registry_release().*/
     pub fn mln_registry_builder_build(
         builder: mln_registry_builder,
         out_registry: *mut mln_registry,
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
-    /** Releases a registry handle.
-
- Runtimes created with the registry keep their own reference to it and keep
- running after this call.*/
+    /// Releases a mln_registry.
     pub fn mln_registry_release(registry: mln_registry);
     /// Sets the expression result to null.
     pub fn mln_plugin_expr_result_set_null(
@@ -2741,21 +3796,6 @@ unsafe extern "C" {
     pub fn mln_registry_builder_register_expression_function(
         builder: mln_registry_builder,
         desc: *const mln_plugin_expr_function_desc,
-        out_diagnostic: *mut mln_diagnostic,
-    ) -> mln_status;
-    /** Invalidates host-dependent (`MLN_PLUGIN_EXPR_CAPABILITY_HOST`) expression
- functions on `map` so affected style properties, color ramps, and tiled
- layouts re-evaluate on the next frame.
-
- Pass `function_count == 0` (`function_names` may be NULL) to invalidate all
- host-dependent expression functions on `map`. Otherwise, only properties,
- color ramps, and tiled sources referencing at least one named function are
- invalidated.*/
-    pub fn mln_map_invalidate_expression_functions(
-        map: mln_map,
-        function_names: *const mln_buffer_view,
-        function_count: usize,
-        completion: *const mln_completion,
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
     /** Validates `desc` and creates a shader program handle.
@@ -4256,55 +5296,82 @@ unsafe extern "C" {
         desc: *const mln_plugin_projection_desc,
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
-    /** Registers an asynchronous plugin source type on `builder`.
+    /** Answers the request.
 
- Validation and duplicate-name checks run before any process-lifetime state
- is allocated.
+ The map ignores the answer to a request that it cancelled. A failed answer
+ fails the tile load, as dropping the request does.
 
  Returns:
- - MLN_STATUS_INVALID_ARGUMENT if `options` or `handler` is invalid.
- - MLN_STATUS_INVALID_STATE if `builder` has already been built.
- - MLN_STATUS_ALREADY_EXISTS if a source type with the same name is already
-   registered on `builder`.
+ - MLN_STATUS_INVALID_ARGUMENT when the response doesn't suit the source's
+   kind, such as GeoJSON, MVT or MLT for a raster source or an encoded image
+   for a geometry source, when the GeoJSON fails to parse, or when an encoded
+   image's bytes are empty.
+ - MLN_STATUS_INVALID_STATE when the request was answered.
 
  Lifetimes:
- When this function returns an error, the caller keeps `handler->user_data`
- and the library never calls `handler->release_user_data`. Otherwise the
- library calls `release_user_data` once after the builder (if unbuilt) or
- every registry, runtime, source, and pending request using this source type
- has been released.*/
+ The function retires `request` whatever it returns.*/
+    pub fn mln_tile_request_deliver(
+        request: mln_tile_request,
+        response: *const mln_plugin_tile_response,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Waits for the map to cancel the request, as it does once it no longer needs
+ the tile or reloads it, so that the source can stop working on it.
+
+ Completes with true once the map cancels the request, at once if it has, and
+ with false once the request is answered or dropped first.
+
+ Returns:
+ - MLN_STATUS_INVALID_STATE when the request was answered, or an earlier
+   cancellation of it is pending.
+
+ Lifetimes:
+ On success, the completion result's `value` points to one `bool`, which stays
+ valid until the callback returns.*/
+    pub fn mln_tile_request_wait_for_cancellation(
+        request: mln_tile_request,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Registers a plugin source type, whose sources' tiles a callback fetches.
+
+ The builder keeps the callback until it's built or dropped, and then its
+ registry, each runtime, map source and tile request that uses the type, until
+ they are all gone.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when the name is empty, a zoom level isn't a
+   whole number from 0 to 32 or the lowest is greater than the highest, the
+   tile size isn't a power of two from 1 to 8192, the bounds are invalid, the
+   tolerance is negative or not finite, or the buffer is too wide for the tile
+   size.
+ - MLN_STATUS_INVALID_STATE when the builder was built.
+ - MLN_STATUS_ALREADY_EXISTS when the builder has a source type of the name.*/
     pub fn mln_registry_builder_register_source_type(
         builder: mln_registry_builder,
         options: *const mln_plugin_source_type_options,
         handler: *const mln_plugin_source_handler,
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
-    /** Answers a plugin source tile request from any thread.
-
- Returns:
- - MLN_STATUS_INVALID_ARGUMENT when `response` is null or malformed, when its
-   payload kind does not match the source's `kind` (for example,
-   GeoJSON/MVT/MLT for a raster source or encoded image bytes for a geometry
-   source), when GeoJSON fails to parse, or when encoded image bytes are
-   empty.
-
- Lifetimes:
- The call ends `request` whatever it returns.*/
-    pub fn mln_tile_request_deliver(
-        request: mln_tile_request,
-        response: *const mln_plugin_tile_response,
-        out_diagnostic: *mut mln_diagnostic,
-    ) -> mln_status;
-    /// Releases a tile request without answering it, failing the tile load.
-    pub fn mln_tile_request_release(request: mln_tile_request);
     /** Makes a plugin source ask for a tile again when the map needs it.
 
  `tile_id` uses the source's configured `scheme`.
 
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
+
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
  - MLN_STATUS_INVALID_ARGUMENT when `tile_id` is out of range or the source
-   named `source_id` is not a plugin source.*/
+   named `source_id` isn't a plugin source.
+
+ Lifetimes:
+ The library uses `source_id` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
     pub fn mln_map_invalidate_source_tile(
         map: mln_map,
         source_id: mln_buffer_view,
@@ -4315,10 +5382,21 @@ unsafe extern "C" {
     /** Makes a plugin source ask again for the tiles intersecting `bounds` that the
  map still needs.
 
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
+
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
  - MLN_STATUS_INVALID_ARGUMENT when `bounds` is invalid or the source named
-   `source_id` is not a plugin source.*/
+   `source_id` isn't a plugin source.
+
+ Lifetimes:
+ The library uses `source_id` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
     pub fn mln_map_invalidate_source_region(
         map: mln_map,
         source_id: mln_buffer_view,
@@ -4328,14 +5406,27 @@ unsafe extern "C" {
     ) -> mln_status;
     /** Clears all live and cached tiles of a plugin source so they load anew.
 
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
+
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
- - MLN_STATUS_INVALID_ARGUMENT when the source named `source_id` is not a
-   plugin source.*/
+ - MLN_STATUS_INVALID_ARGUMENT when the source named `source_id` isn't a
+   plugin source.
+
+ Lifetimes:
+ The library uses `source_id` only until the function returns.
+
+ On success, the completion result's `value` points to one `mln_map_update`,
+ which stays valid until the callback returns.
+
+ `completion` may be null when the caller doesn't need the result.*/
     pub fn mln_map_clear_source_tiles(
         map: mln_map,
         source_id: mln_buffer_view,
         completion: *const mln_completion,
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
+    /// Releases a mln_tile_request.
+    pub fn mln_tile_request_release(request: mln_tile_request);
 }

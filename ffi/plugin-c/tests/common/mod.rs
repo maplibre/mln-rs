@@ -37,7 +37,7 @@ mod c_abi {
     pub type mln_gpu_device = u64;
 
     pub const MLN_RENDER_TARGET_KIND_OFFSCREEN: u32 = 1;
-    pub const MLN_RENDER_DRIVER_CORE_WORKER: u32 = 1;
+    pub const MLN_RENDER_DRIVER_KIND_CORE_WORKER: u32 = 1;
     pub const MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT: u32 = 1;
 
     pub type mln_wake_callback = Option<unsafe extern "C" fn(user_data: *mut c_void)>;
@@ -143,7 +143,7 @@ mod c_abi {
     #[derive(Clone, Copy)]
     pub struct mln_rendered_query_geometry {
         pub size: u32,
-        pub type_: u32,
+        pub kind: u32,
         pub data: mln_rendered_query_geometry_data,
     }
 
@@ -151,7 +151,6 @@ mod c_abi {
     #[derive(Clone, Copy)]
     pub struct mln_rendered_feature_query_options {
         pub size: u32,
-        pub fields: u32,
         pub layer_ids: *const mln_buffer_view,
         pub layer_id_count: usize,
         pub filter: mln_buffer_view,
@@ -165,22 +164,6 @@ mod c_abi {
         pub source_id: mln_buffer_view,
         pub source_layer_id: mln_buffer_view,
         pub state: mln_buffer_view,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub struct mln_texture_image_info {
-        pub width: u32,
-        pub height: u32,
-        pub stride: u32,
-        pub byte_length: usize,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub struct mln_texture_readback_result {
-        pub data: mln_buffer_view,
-        pub info: mln_texture_image_info,
     }
 
     pub const MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO: u32 = 1 << 0;
@@ -401,13 +384,13 @@ unsafe extern "C" fn on_readback_done(user_data: *mut c_void, result: *const mln
     let tx = unsafe { &*user_data.cast::<mpsc::Sender<(mln_status, Option<ReadbackImage>)>>() };
     let res = unsafe { &*result };
     let image = if res.status == MLN_STATUS_OK && !res.value.is_null() {
-        let rb = unsafe { &*res.value.cast::<c_abi::mln_texture_readback_result>() };
-        let rgba = if rb.data.data.is_null() || rb.data.size == 0 {
+        let image = unsafe { &*res.value.cast::<c_abi::mln_premultiplied_rgba8_image>() };
+        let rgba = if image.pixels.is_null() || image.byte_length == 0 {
             Vec::new()
         } else {
-            unsafe { core::slice::from_raw_parts(rb.data.data.cast::<u8>(), rb.data.size) }.to_vec()
+            unsafe { core::slice::from_raw_parts(image.pixels, image.byte_length) }.to_vec()
         };
-        Some(ReadbackImage { width: rb.info.width, height: rb.info.height, stride: rb.info.stride, rgba })
+        Some(ReadbackImage { width: image.width, height: image.height, stride: image.stride, rgba })
     } else {
         None
     };
@@ -530,7 +513,7 @@ impl CMapHost {
         };
         let attach_opts = c_abi::mln_render_session_attach_options_padded {
             size: size_of::<c_abi::mln_render_session_attach_options_padded>() as u32,
-            driver: c_abi::MLN_RENDER_DRIVER_CORE_WORKER,
+            driver: c_abi::MLN_RENDER_DRIVER_KIND_CORE_WORKER,
             _pad: [0; 32],
         };
         let (comp, rx) = completion_channel::<(mln_status, String)>(on_status_done);
@@ -701,12 +684,11 @@ impl CMapHost {
         let mut diag = new_diag();
         let geom = c_abi::mln_rendered_query_geometry {
             size: size_of::<c_abi::mln_rendered_query_geometry>() as u32,
-            type_: c_abi::MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
+            kind: c_abi::MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
             data: c_abi::mln_rendered_query_geometry_data { point: mln_screen_point { x, y } },
         };
         let opts = c_abi::mln_rendered_feature_query_options {
             size: size_of::<c_abi::mln_rendered_feature_query_options>() as u32,
-            fields: 0,
             layer_ids: core::ptr::null(),
             layer_id_count: 0,
             filter: filter_json.map_or_else(mln_buffer_view::empty, mln_buffer_view::from_str),

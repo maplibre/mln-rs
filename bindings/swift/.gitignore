@@ -1,0 +1,4 @@
+# SwiftPM's build directory.
+/.build/
+# The binding's generated sources, which each build writes.
+/Sources/MapLibreNative/Generated/

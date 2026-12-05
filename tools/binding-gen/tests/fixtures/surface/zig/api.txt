@@ -1,0 +1,430 @@
+// The public API of the Zig binding, from `binding-gen emit zig`: the
+// declarations of its handwritten runtime, which the generated source
+// re-exports as Error, Diagnostic, DeliveryQueue, Wake, Completion, WebObject
+// and checkVersion, of its generated errors, and of its generated source,
+// without their bodies.
+
+// The handwritten runtime, src/support.zig.
+
+pub const Error = errors.Error;
+pub const errorOf = errors.errorOf;
+pub const statusOf = errors.statusOf;
+pub const Diagnostic = struct {
+    raw: c.mln_diagnostic = .{ .size = @sizeOf(c.mln_diagnostic), .message = @splat(0) },
+    pub fn message(self: *const Diagnostic) []const u8;
+};
+pub fn checkVersion() error{Unsupported}!void;
+pub fn call(comptime function: anytype, args: anytype, diagnostic: ?*Diagnostic) Error!void;
+pub fn callInfallible(comptime symbol: []const u8, comptime function: anytype, args: anytype) void;
+pub fn readText(allocator: Allocator, comptime function: anytype, args: anytype, diagnostic: ?*Diagnostic) (Error || Allocator.Error)![]u8;
+pub fn view(text: []const u8) c.mln_buffer_view;
+pub fn optionalView(text: ?[]const u8) c.mln_buffer_view;
+pub fn slice(raw: c.mln_buffer_view) []const u8;
+pub fn optionalSlice(raw: c.mln_buffer_view) ?[]const u8;
+pub fn items(comptime T: type, raw: anytype, count: usize) []const T;
+pub fn Strided(comptime T: type) type {
+    return struct {
+        items: ?*const anyopaque = null,
+        item_size: usize = 0,
+        len: usize = 0,
+        pub fn fromList(raw: anytype) Self;
+        pub fn at(self: Self, index: usize) Decoded(T);
+    };
+}
+pub fn Fixed(comptime T: type, comptime capacity: usize) type {
+    return struct {
+        buffer: [capacity]T = undefined,
+        len: usize = 0,
+        pub fn init(values: []const T) error{Overflow}!Self;
+        pub fn slice(self: *const Self) []const T;
+        pub fn fromC(raw: anytype, count: usize) Self;
+        pub fn toC(self: Self, comptime Raw: type) [capacity]Raw;
+        pub fn fromCEach(raw: anytype, count: usize) Self;
+        pub fn tryFromCEach(raw: anytype, count: usize) error{Failed}!Self;
+        pub fn toCEach(self: Self, comptime Raw: type) [capacity]Raw;
+    };
+}
+pub fn erase(context: anytype) ?*anyopaque;
+pub fn unerase(comptime Context: type, context: ?*anyopaque) Context;
+pub fn userData(value: anytype) Allocator.Error!*anyopaque;
+pub fn callback(comptime Callback: type, user_data: ?*anyopaque) *const Callback;
+pub fn releaseUserData(user_data: ?*anyopaque) callconv(.c) void;
+pub const DeliveryQueue = struct {
+    handle: c.mln_delivery_queue,
+    pub fn create(wake: ?Wake, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!DeliveryQueue;
+    pub fn deinit(self: DeliveryQueue) void;
+    pub fn dispatch(self: DeliveryQueue, diagnostic: ?*Diagnostic) Error!void;
+    pub fn handleOf(queue: ?DeliveryQueue) c.mln_delivery_queue;
+};
+pub const Wake = struct {
+    context: ?*anyopaque,
+    wake: *const fn (context: ?*anyopaque) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime wake: fn (@TypeOf(context)) void, comptime deinit: ?fn (@TypeOf(context)) void) Wake;
+    pub fn intoC(self: Wake) Allocator.Error!c.mln_wake;
+};
+pub fn Completion(comptime T: type) type {
+    return struct {
+        context: ?*anyopaque,
+        complete: *const fn (context: ?*anyopaque, result: Result) void,
+        deinit: ?*const fn (context: ?*anyopaque) void = null,
+        queue: ?DeliveryQueue = null,
+        pub const Result = struct {
+            value: Error!T,
+            message: []const u8,
+        };
+        pub fn init(context: anytype, comptime complete: fn (@TypeOf(context), Result) void, comptime deinit: ?fn (@TypeOf(context)) void) Self;
+        pub fn intoC(self: Self) Allocator.Error!c.mln_completion;
+    };
+}
+pub const WebObject = enum(c.mln_web_object) {
+    none = 0,
+    _,
+};
+
+// The errors, errors.zig, which the runtime re-exports.
+
+pub const Error = error{
+    InvalidArgument,
+    InvalidState,
+    WrongThread,
+    Unsupported,
+    Failed,
+    Cancelled,
+    Busy,
+    TargetLost,
+    NotFound,
+    AlreadyExists,
+};
+pub fn errorOf(status: c.mln_status) ?Error;
+pub fn statusOf(err: ?Error) c.mln_status;
+
+// The generated source.
+
+pub const max_queued_messages: u32 = 1024;
+pub const LogSeverity = enum(u32) {
+    info = 1,
+    warning = 2,
+    @"error" = 3,
+    _,
+};
+pub const LogSeverities = packed struct(u32) {
+    info: bool = false, // bit 1
+    warning: bool = false, // bit 2
+    @"error": bool = false, // bit 3
+    pub const default: LogSeverities = .{ .info = true, .warning = true };
+    pub const all: LogSeverities = .{ .info = true, .warning = true, .@"error" = true };
+};
+pub const LogCallback = struct {
+    context: ?*anyopaque,
+    log: *const fn (context: ?*anyopaque, severity: LogSeverity, code: ?i64, message: []const u8) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime log: fn (@TypeOf(context), LogSeverity, ?i64, []const u8) void, comptime deinit: ?fn (@TypeOf(context)) void) LogCallback;
+};
+pub const LogHandler = struct {
+    callback: LogCallback,
+    queue: ?DeliveryQueue = null,
+    platform_severities: LogSeverities,
+    pub fn intoC(self: LogHandler) Allocator.Error!c.mln_log_handler;
+};
+pub const logging = struct {
+    pub fn setCallback(handler: LogHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn reset() void;
+};
+pub const max_zoom_levels: u32 = 8;
+pub const RuntimeInfo = struct {
+    map_count: u32,
+    cache_path: ?[]const u8 = null,
+    snapshot: []const u8,
+    pub fn toC(self: RuntimeInfo) c.mln_runtime_info;
+    pub fn fromC(raw: c.mln_runtime_info) RuntimeInfo;
+};
+pub const Region = struct {
+    id: i64,
+    name: []const u8,
+    pub fn toC(self: Region) c.mln_region;
+    pub fn fromC(raw: c.mln_region) Region;
+};
+pub const RegionBatch = struct {
+    regions: support.Strided(Region),
+    pub fn fromC(raw: c.mln_region_batch) RegionBatch;
+};
+pub const ZoomLevels = struct {
+    levels: support.Fixed(u16, c.MLN_MAX_ZOOM_LEVELS),
+    pub fn toC(self: ZoomLevels) c.mln_zoom_levels;
+    pub fn fromC(raw: c.mln_zoom_levels) ZoomLevels;
+};
+pub const CacheDatabaseOperation = enum(u32) {
+    clear = 1,
+    reset = 4,
+    _,
+};
+pub const Registry = struct {
+    handle: c.mln_registry,
+    pub fn load(path: []const u8, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!Registry;
+    pub fn deinit(self: Registry) void;
+};
+pub const CacheView = struct {
+    handle: c.mln_cache_view,
+    pub fn deinit(self: CacheView) void;
+};
+pub const Runtime = struct {
+    handle: c.mln_runtime,
+    pub fn new(allocator: Allocator, options: RuntimeOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!Runtime;
+    pub fn release(self: Runtime, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn dispose(self: Runtime, diagnostic: ?*Diagnostic) Error!void;
+    pub fn runCacheDatabaseOperation(self: Runtime, operation: CacheDatabaseOperation, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getCacheSize(self: Runtime, completion: Completion(u64), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getInfo(self: Runtime) RuntimeInfo;
+    pub fn readInfo(self: Runtime, completion: Completion(RuntimeInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn restore(self: Runtime, snapshot: []const u8, diagnostic: ?*Diagnostic) Error!void;
+    pub fn setLabel(self: Runtime, label: []const u8, registry: Registry, diagnostic: ?*Diagnostic) Error!void;
+    pub fn mergeInto(self: Runtime, other: Runtime, diagnostic: ?*Diagnostic) Error!void;
+    pub fn beginCacheView(self: Runtime, diagnostic: ?*Diagnostic) Error!CacheView;
+    pub fn take(self: Runtime, registry: ?Registry, diagnostic: ?*Diagnostic) Error!void;
+    pub fn createMap(self: Runtime, surface: Surface, diagnostic: ?*Diagnostic) Error!Map;
+    pub fn setRequestFilter(self: Runtime, allocator: Allocator, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn createWork(self: Runtime, allocator: Allocator, services: u32, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!HostWork;
+    pub fn setHeaderSource(self: Runtime, allocator: Allocator, source: HeaderSourcing, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn prefetch(self: Runtime, options: PrefetchOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn watch(self: Runtime, options: WatchOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setUrlRewriter(self: Runtime, allocator: Allocator, rewriting: UrlRewriting, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setRequestCallback(self: Runtime, questioner: RequestQuestioner, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setEventHandler(self: Runtime, handler: RuntimeEventHandler, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn clearEventHandler(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setCacheLimit(self: Runtime, bytes: u64, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn findRegion(self: Runtime, name: []const u8, completion: Completion(?Region), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn listRegions(self: Runtime, completion: Completion([]const Region), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn readSettings(self: Runtime, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn regions(self: Runtime) support.Strided(Region);
+    pub fn getLastBatch(self: Runtime) RegionBatch;
+    pub fn getZoomLevels(self: Runtime) ZoomLevels;
+    pub fn downloadZoomLevels(self: Runtime, levels: ZoomLevels, diagnostic: ?*Diagnostic) Error!void;
+    pub fn measureRegions(self: Runtime, ids: []const i64, sizes: []u64, diagnostic: ?*Diagnostic) Error!void;
+    pub fn request(self: Runtime, url: []const u8, diagnostic: ?*Diagnostic) Error!void;
+    pub fn setLogSeverity(self: Runtime, severity: LogSeverity, diagnostic: ?*Diagnostic) Error!void;
+};
+pub const RuntimeOptions = struct {
+    cache_path: ?[]const u8 = null,
+    registry: ?Registry = null,
+    maximum_cache_size: ?u64 = null,
+    tags: []const []const u8 = &.{},
+    statuses: []const u32 = &.{},
+    stretch_x: []const f32 = &.{},
+    pub fn toC(self: RuntimeOptions, arena: Allocator) Allocator.Error!c.mln_runtime_options;
+};
+pub const RequestFilter = struct {
+    context: ?*anyopaque,
+    allows: *const fn (context: ?*anyopaque, url: []const u8) bool,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime allows: fn (@TypeOf(context), []const u8) bool, comptime deinit: ?fn (@TypeOf(context)) void) RequestFilter;
+};
+pub const RequestHandler = struct {
+    callback: ?RequestFilter = null,
+    allowed_hosts: []const []const u8 = &.{},
+    pub fn intoC(self: RequestHandler, arena: Allocator) Allocator.Error!c.mln_request_handler;
+};
+pub const PriorityPicker = struct {
+    context: ?*anyopaque,
+    priority: *const fn (context: ?*anyopaque, url: []const u8) u32,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime priority: fn (@TypeOf(context), []const u8) u32, comptime deinit: ?fn (@TypeOf(context)) void) PriorityPicker;
+};
+pub const PriorityPicking = struct {
+    callback: PriorityPicker,
+    pub fn intoC(self: PriorityPicking) Allocator.Error!c.mln_priority_picking;
+};
+pub const PrefetchOptions = struct {
+    picker: ?PriorityPicking = null,
+    limit: ?u32 = null,
+    pub fn toC(self: PrefetchOptions) c.mln_prefetch_options;
+};
+pub const WatchOptions = struct {
+    wake: ?Wake = null,
+    interval: ?u32 = null,
+    pub fn toC(self: WatchOptions) c.mln_watch_options;
+};
+pub const HeaderSource = struct {
+    context: ?*anyopaque,
+    headers: *const fn (context: ?*anyopaque, url: []const u8) []const RequestHeader,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime headers: fn (@TypeOf(context), []const u8) []const RequestHeader, comptime deinit: ?fn (@TypeOf(context)) void) HeaderSource;
+};
+pub const RequestHeader = struct {
+    name: []const u8,
+    value: []const u8,
+    pub fn toC(self: RequestHeader) c.mln_request_header;
+};
+pub const HeaderSourcing = struct {
+    callback: ?HeaderSource = null,
+    headers: []const RequestHeader = &.{},
+    pub fn intoC(self: HeaderSourcing, arena: Allocator) Allocator.Error!c.mln_header_sourcing;
+};
+pub const UrlRewriter = struct {
+    context: ?*anyopaque,
+    rewrite: *const fn (context: ?*anyopaque, url: []const u8) ?[]const u8,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime rewrite: fn (@TypeOf(context), []const u8) ?[]const u8, comptime deinit: ?fn (@TypeOf(context)) void) UrlRewriter;
+};
+pub const QueryParameter = struct {
+    name: []const u8,
+    value: []const u8,
+    pub fn toC(self: QueryParameter) c.mln_query_parameter;
+};
+pub const RewriteRule = struct {
+    prefix: []const u8,
+    parameters: []const QueryParameter,
+    pub fn toC(self: RewriteRule, arena: Allocator) Allocator.Error!c.mln_rewrite_rule;
+};
+pub const UrlRewriting = struct {
+    callback: ?UrlRewriter = null,
+    rules: []const RewriteRule = &.{},
+    pub fn intoC(self: UrlRewriting, arena: Allocator) Allocator.Error!c.mln_url_rewriting;
+};
+pub const RequestQuestion = struct {
+    handle: c.mln_request_question,
+    pub fn block(self: RequestQuestion, diagnostic: ?*Diagnostic) Error!void;
+    pub fn deinit(self: RequestQuestion) void;
+};
+pub const RequestInfo = struct {
+    url: []const u8,
+    levels: ZoomLevels,
+    pub fn toC(self: RequestInfo) c.mln_request_info;
+    pub fn fromC(raw: c.mln_request_info) RequestInfo;
+};
+pub const RequestCallback = struct {
+    context: ?*anyopaque,
+    ask: *const fn (context: ?*anyopaque, info: RequestInfo, question: RequestQuestion, source: Runtime) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime ask: fn (@TypeOf(context), RequestInfo, RequestQuestion, Runtime) void, comptime deinit: ?fn (@TypeOf(context)) void) RequestCallback;
+};
+pub const RequestQuestioner = struct {
+    callback: ?RequestCallback = null,
+    queue: ?DeliveryQueue = null,
+    pub fn intoC(self: RequestQuestioner) Allocator.Error!c.mln_request_questioner;
+};
+pub const RuntimeEvent = struct {
+    region: i64,
+    message: []const u8,
+    levels: ZoomLevels,
+    pub fn toC(self: RuntimeEvent) c.mln_runtime_event;
+    pub fn fromC(raw: c.mln_runtime_event) RuntimeEvent;
+};
+pub const RuntimeEventCallback = struct {
+    context: ?*anyopaque,
+    events: *const fn (context: ?*anyopaque, events: support.Strided(RuntimeEvent)) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime events: fn (@TypeOf(context), support.Strided(RuntimeEvent)) void, comptime deinit: ?fn (@TypeOf(context)) void) RuntimeEventCallback;
+};
+pub const RuntimeEventHandler = struct {
+    callback: RuntimeEventCallback,
+    queue: ?DeliveryQueue = null,
+    pub fn intoC(self: RuntimeEventHandler) Allocator.Error!c.mln_runtime_event_handler;
+};
+pub const HostWork = struct {
+    handle: c.mln_host_work,
+    pub fn new(services: u32, diagnostic: ?*Diagnostic) Error!HostWork;
+    pub fn release(self: HostWork, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn dispose(self: HostWork, diagnostic: ?*Diagnostic) Error!void;
+    pub fn service(self: HostWork, diagnostic: ?*Diagnostic) Error!u32;
+    pub fn getServiceCount(self: HostWork, diagnostic: ?*Diagnostic) Error!u32;
+};
+pub const runtime = struct {
+    pub fn reset() void;
+};
+pub const LatLng = struct {
+    latitude: f64,
+    longitude: f64,
+    pub fn toC(self: LatLng) c.mln_lat_lng;
+    pub fn fromC(raw: c.mln_lat_lng) LatLng;
+};
+pub const DebugOverlays = packed struct(u64) {
+    tile_borders: bool = false, // bit 0
+    collision: bool = false, // bit 40
+    pub const all: DebugOverlays = .{ .tile_borders = true, .collision = true };
+};
+pub const Edges = struct {
+    top: ?f64 = null,
+    bottom: ?f64 = null,
+    pub fn toC(self: Edges) c.mln_edges;
+    pub fn fromC(raw: c.mln_edges) Edges;
+};
+pub const CameraOptions = struct {
+    center: ?LatLng = null,
+    padding: Edges = .{},
+    surface: ?Surface = null,
+    pub fn toC(self: CameraOptions) c.mln_camera_options;
+    pub fn fromC(raw: c.mln_camera_options) error{Failed}!CameraOptions;
+};
+pub const PaddingOptions = struct {
+    edges: ?Edges = null,
+    zooms: ?[]const f64 = null,
+    pub fn toC(self: PaddingOptions) c.mln_padding_options;
+};
+pub const SourceState = struct {
+    zoom: ?f64 = null,
+    @"error": ?Error = null,
+    pub fn toC(self: SourceState) c.mln_source_state;
+    pub fn fromC(raw: c.mln_source_state) SourceState;
+};
+pub const Surface = union(Surface.Kind) {
+    detached: void,
+    anchored: LatLng,
+    pub const Kind = enum(u32) {
+        detached = 0,
+        anchored = 1,
+    };
+    pub fn toC(self: Surface) c.mln_surface;
+    pub fn fromC(raw: c.mln_surface) error{Failed}!Surface;
+};
+pub const MapStatus = struct {
+    surface: Surface,
+    leader: ?Map = null,
+    pub fn toC(self: MapStatus) c.mln_map_status;
+    pub fn fromC(raw: c.mln_map_status) error{Failed}!MapStatus;
+};
+pub const NativeWindow = struct {
+    window: *anyopaque,
+    display: ?*anyopaque = null,
+    texture: ?u32 = null,
+    canvas: ?WebObject = null,
+    pub fn toC(self: NativeWindow) c.mln_native_window;
+    pub fn fromC(raw: c.mln_native_window) NativeWindow;
+};
+pub const ImageId = enum(u64) { _ };
+pub const FrameImages = struct {
+    color: ImageId,
+    depth: ?ImageId = null,
+    pub fn toC(self: FrameImages) c.mln_frame_images;
+    pub fn fromC(raw: c.mln_frame_images) FrameImages;
+};
+pub const Frame = struct {
+    handle: c.mln_frame,
+    pub fn getImages(self: Frame, diagnostic: ?*Diagnostic) Error!FrameImages;
+    pub fn present(self: Frame, times: u32, diagnostic: ?*Diagnostic) Error!void;
+    pub fn discard(self: Frame, diagnostic: ?*Diagnostic) Error!void;
+};
+pub const Map = struct {
+    handle: c.mln_map,
+    pub fn new(surface: Surface, diagnostic: ?*Diagnostic) Error!Map;
+    pub fn deinit(self: Map) void;
+    pub fn jumpTo(self: Map, options: CameraOptions, diagnostic: ?*Diagnostic) Error!void;
+    pub fn pad(self: Map, options: PaddingOptions, diagnostic: ?*Diagnostic) Error!void;
+    pub fn setCenter(self: Map, center: ?LatLng, zoom: ?f64, overlays: ?DebugOverlays, diagnostic: ?*Diagnostic) Error!void;
+    pub fn getCenter(self: Map) LatLng;
+    pub fn getZoom(self: Map) ?f64;
+    pub fn getDebug(self: Map) DebugOverlays;
+    pub fn getSourceState(self: Map, id: []const u8, diagnostic: ?*Diagnostic) Error!?SourceState;
+    pub fn getSurface(self: Map, diagnostic: ?*Diagnostic) Error!Surface;
+    pub fn getCamera(self: Map, diagnostic: ?*Diagnostic) Error!CameraOptions;
+    pub fn readCamera(self: Map, completion: Completion(CameraOptions), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getStatus(self: Map, diagnostic: ?*Diagnostic) Error!MapStatus;
+    pub fn getLeader(self: Map, diagnostic: ?*Diagnostic) Error!?Map;
+    pub fn follow(self: Map, leader: ?Map, diagnostic: ?*Diagnostic) Error!void;
+    pub fn setWindow(self: Map, window: NativeWindow, diagnostic: ?*Diagnostic) Error!void;
+    pub fn getWindow(self: Map, diagnostic: ?*Diagnostic) Error!NativeWindow;
+    pub fn acquireFrame(self: Map, images: FrameImages, diagnostic: ?*Diagnostic) Error!?Frame;
+};
+pub const values = struct {
+    pub fn maxMaps() u32;
+};

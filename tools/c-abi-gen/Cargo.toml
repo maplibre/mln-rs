@@ -24,6 +24,7 @@ bindgen = { version = "0.73.2", default-features = false, features = [
 prettyplease = "0.2.37"
 proc-macro2 = "1.0.107"
 quote = "1.0.47"
+serde_json.workspace = true
 syn = { version = "2.0.119", features = ["full"] }
 
 [lints]

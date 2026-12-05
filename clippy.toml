@@ -8,6 +8,7 @@ allow-panic-in-tests = true
 doc-valid-idents = [
   "..",
   "BiDi",
+  "DirectComposition",
   "FastPFOR",
   "FreeType",
   "GeoJSON",
@@ -21,12 +22,14 @@ doc-valid-idents = [
   "MBTiles",
   "McNamee",
   "OpenFreeMap",
+  "OpenHarmony",
   "OpenMapTiles",
   "PMTiles",
   "RapidJSON",
   "SwiftShader",
   "TileJSON",
   "TinySDF",
+  "WinUI",
   "ZigZag",
 ]
 

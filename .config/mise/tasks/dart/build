@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#MISE description="Build the Dart binding against this checkout's C library"
+# Writes the libraries that binding-gen generates from api.json, and the
+# fixture surface's that the tests compile, fetches the packages of
+# pubspec.lock, and copies the C library of Cargo's dev profile to where the
+# package's build hook bundles it from (bindings/dart/README.md).
+set -euo pipefail
+target="${CARGO_TARGET_DIR:-target}"
+[[ $target == /* ]] || target="$PWD/$target"
+cargo build -q --locked -p mln-rs-c
+cargo run -q --locked -p mln-rs-binding-gen -- emit dart --out bindings/dart/lib/src/generated
+mkdir -p bindings/dart/test/fixture bindings/dart/.dart_tool/maplibre_native
+cp tools/binding-gen/tests/fixtures/surface/dart/api.dart tools/binding-gen/tests/fixtures/surface/dart/ffi.dart bindings/dart/test/fixture/
+case "$(uname -s)" in
+Darwin) library=libmaplibre_native_c.dylib ;;
+MINGW* | MSYS* | CYGWIN*) library=maplibre_native_c.dll ;;
+*) library=libmaplibre_native_c.so ;;
+esac
+cp "$target/debug/$library" bindings/dart/.dart_tool/maplibre_native/
+cd bindings/dart
+dart pub get --enforce-lockfile
+dart format lib/src/generated test/fixture

@@ -30,17 +30,19 @@ typedef struct mln_delivery_queue_options {
    * released before that function can run. Null leaves that user data
    * unreleased.
    */
-  mln_user_data_release release_abandoned_user_data
-    MLN_BINDING("nullable=true");
+  mln_user_data_release release_abandoned_user_data;
 } mln_delivery_queue_options;
 
 /**
  * Creates a queue that holds callback calls until mln_delivery_queue_dispatch()
  * runs them.
+ *
+ * Lifetimes:
+ * `options` may be null for a queue without a wake. On success, `out_queue` is
+ * a new handle, which the caller releases with mln_delivery_queue_release().
  */
 MLN_API mln_status mln_delivery_queue_create(
-  const mln_delivery_queue_options* options MLN_BINDING("nullable=true"),
-  mln_delivery_queue* out_queue MLN_BINDING("direction=out"),
+  const mln_delivery_queue_options* options, mln_delivery_queue* out_queue,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 

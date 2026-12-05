@@ -1,0 +1,336 @@
+// The public API of the Dart binding, from `binding-gen emit dart`: the
+// public declarations of the handwritten runtime and of the generated
+// libraries, without their bodies or docs. `mise run generate:bindings`
+// writes it; review its diff as the API's.
+
+// The handwritten runtime, lib/src/runtime/public.dart.
+
+enum Overflow {
+  dropOldest,
+  dropNewest,
+  fail,
+}
+final class BoundedStream<T> extends Stream<T> {
+  int get dropped;
+  StreamSubscription<T> listen(void Function(T event)? onData, {Function? onError, void Function()? onDone, bool? cancelOnError});
+}
+final class Signal extends Stream<void> {
+  Signal();
+  StreamSubscription<void> listen(void Function(void event)? onData, {Function? onError, void Function()? onDone, bool? cancelOnError});
+  void close();
+}
+final class Started<T> {
+  final T object;
+  final Future<T> ready;
+}
+extension type const WebObject(int id) implements Object {}
+
+// The exceptions, status.dart.
+
+sealed class MapLibreException implements Exception {
+  const MapLibreException(this.message);
+  final String message;
+  ErrorKind get kind;
+  String toString();
+}
+final class InvalidArgumentException extends MapLibreException {
+  const InvalidArgumentException(super.message);
+  ErrorKind get kind;
+}
+final class InvalidStateException extends MapLibreException {
+  const InvalidStateException(super.message);
+  ErrorKind get kind;
+}
+final class WrongThreadException extends MapLibreException {
+  const WrongThreadException(super.message);
+  ErrorKind get kind;
+}
+final class UnsupportedException extends MapLibreException {
+  const UnsupportedException(super.message);
+  ErrorKind get kind;
+}
+base class FailedException extends MapLibreException {
+  const FailedException(super.message);
+  ErrorKind get kind;
+}
+final class CancelledException extends MapLibreException {
+  const CancelledException(super.message);
+  ErrorKind get kind;
+}
+final class BusyException extends MapLibreException {
+  const BusyException(super.message);
+  ErrorKind get kind;
+}
+final class TargetLostException extends MapLibreException {
+  const TargetLostException(super.message);
+  ErrorKind get kind;
+}
+final class NotFoundException extends MapLibreException {
+  const NotFoundException(super.message);
+  ErrorKind get kind;
+}
+final class AlreadyExistsException extends MapLibreException {
+  const AlreadyExistsException(super.message);
+  ErrorKind get kind;
+}
+final class StreamOverflowException extends FailedException {
+  const StreamOverflowException(super.message);
+  ErrorKind get kind;
+}
+enum ErrorKind {
+  invalidArgument,
+  invalidState,
+  wrongThread,
+  unsupported,
+  failed,
+  cancelled,
+  busy,
+  targetLost,
+  notFound,
+  alreadyExists,
+  streamOverflow,
+}
+
+// The generated surface, api.dart.
+
+const int maxQueuedMessages = 1024;
+extension type const LogSeverity._(int raw) implements Object {
+  static const LogSeverity info = LogSeverity._(1);
+  static const LogSeverity warning = LogSeverity._(2);
+  static const LogSeverity error = LogSeverity._(3);
+  static const List<LogSeverity> values;
+  String get name;
+}
+extension type const LogSeverities(int bits) implements Object {
+  static const LogSeverities none = LogSeverities(0);
+  static const LogSeverities info = LogSeverities(1 << 1);
+  static const LogSeverities warning = LogSeverities(1 << 2);
+  static const LogSeverities error = LogSeverities(1 << 3);
+  static const LogSeverities defaults = LogSeverities(1 << 1 | 1 << 2);
+  static const LogSeverities all = LogSeverities(1 << 1 | 1 << 2 | 1 << 3);
+  LogSeverities operator |(LogSeverities other);
+  LogSeverities operator &(LogSeverities other);
+  LogSeverities without(LogSeverities other);
+  bool contains(LogSeverities other);
+  bool get isEmpty;
+}
+final class LogMessage {
+  const LogMessage({required LogSeverity severity, int? code, required String message});
+  final LogSeverity severity;
+  final int? code;
+  final String message;
+}
+abstract final class Logging {
+  static BoundedStream<LogMessage> messages({required LogSeverities platformSeverities});
+  static void reset();
+}
+const int maxZoomLevels = 8;
+final class RuntimeInfo {
+  const RuntimeInfo({required int mapCount, String? cachePath, required List<int> snapshot});
+  final int mapCount;
+  final String? cachePath;
+  final List<int> snapshot;
+}
+final class Region {
+  const Region({required int id, required String name});
+  final int id;
+  final String name;
+}
+final class RegionBatch {
+  const RegionBatch({required List<Region> regions});
+  final List<Region> regions;
+}
+final class ZoomLevels {
+  const ZoomLevels({required List<int> levels});
+  final List<int> levels;
+}
+extension type const CacheDatabaseOperation._(int raw) implements Object {
+  static const CacheDatabaseOperation clear = CacheDatabaseOperation._(1);
+  static const CacheDatabaseOperation reset = CacheDatabaseOperation._(4);
+  static const List<CacheDatabaseOperation> values;
+  String get name;
+}
+final class Registry implements ffi.Finalizable {
+  static Started<Registry> load(String path);
+  void release();
+}
+final class CacheView implements ffi.Finalizable {
+  void close();
+}
+final class Runtime implements ffi.Finalizable {
+  factory Runtime({String? cachePath, Registry? registry, int? maximumCacheSize, List<String> tags = const [], List<int> statuses = const [], List<double> stretchX = const []});
+  Future<void> release();
+  void dispose();
+  Future<void> runCacheDatabaseOperation(CacheDatabaseOperation operation);
+  Future<int> cacheSize();
+  RuntimeInfo info();
+  Future<RuntimeInfo> readInfo();
+  void restore(List<int> snapshot);
+  void setLabel(String label, Registry registry);
+  void mergeInto(Runtime other);
+  CacheView beginCacheView();
+  void take({Registry? registry});
+  MapLibreMap createMap(Surface surface);
+  void setRequestFilter(RequestRules rules);
+  HostWork createWork(int services, RequestRules rules);
+  void setHeaderSource(HeaderRules rules);
+  void prefetch({int? limit});
+  void watch({Signal? wake, int? interval});
+  void setUrlRewriter(RewriteRules rules);
+  BoundedStream<RequestAsked> requests();
+  BoundedStream<RuntimeEvent> events();
+  Future<void> clearEventHandler();
+  Future<void> setCacheLimit(int bytes);
+  Future<Region?> findRegion(String name);
+  Future<List<Region>> listRegions();
+  Future<Object?> readSettings();
+  List<Region> regions();
+  RegionBatch lastBatch();
+  ZoomLevels zoomLevels();
+  void downloadZoomLevels(ZoomLevels levels);
+  List<int> measureRegions(List<int> ids);
+  void request(String url);
+  void setLogSeverity(LogSeverity severity);
+  static void reset();
+}
+final class RequestRules {
+  const RequestRules({required List<String> allowedHosts});
+  final List<String> allowedHosts;
+}
+final class RequestHeader {
+  const RequestHeader({required String name, required String value});
+  final String name;
+  final String value;
+}
+final class HeaderRules {
+  const HeaderRules({required List<RequestHeader> headers});
+  final List<RequestHeader> headers;
+}
+final class QueryParameter {
+  const QueryParameter({required String name, required String value});
+  final String name;
+  final String value;
+}
+final class RewriteRule {
+  const RewriteRule({required String prefix, required List<QueryParameter> parameters});
+  final String prefix;
+  final List<QueryParameter> parameters;
+}
+final class RewriteRules {
+  const RewriteRules({required List<RewriteRule> rules});
+  final List<RewriteRule> rules;
+}
+final class RequestQuestion implements ffi.Finalizable {
+  void block();
+  void release();
+}
+final class RequestInfo {
+  const RequestInfo({required String url, required ZoomLevels levels});
+  final String url;
+  final ZoomLevels levels;
+}
+final class RequestAsked {
+  const RequestAsked({required RequestInfo info, required RequestQuestion question, required Runtime source});
+  final RequestInfo info;
+  final RequestQuestion question;
+  final Runtime source;
+}
+final class RuntimeEvent {
+  const RuntimeEvent({required int region, required String message, required ZoomLevels levels});
+  final int region;
+  final String message;
+  final ZoomLevels levels;
+}
+final class HostWork implements ffi.Finalizable {
+  factory HostWork(int services);
+  Future<void> release();
+  void dispose();
+  int service();
+  int serviceCount();
+}
+final class LatLng implements Surface {
+  const LatLng({required double latitude, required double longitude});
+  final double latitude;
+  final double longitude;
+}
+extension type const DebugOverlays(int bits) implements Object {
+  static const DebugOverlays none = DebugOverlays(0);
+  static const DebugOverlays tileBorders = DebugOverlays(1 << 0);
+  static const DebugOverlays collision = DebugOverlays(1 << 40);
+  static const DebugOverlays all = DebugOverlays(1 << 0 | 1 << 40);
+  DebugOverlays operator |(DebugOverlays other);
+  DebugOverlays operator &(DebugOverlays other);
+  DebugOverlays without(DebugOverlays other);
+  bool contains(DebugOverlays other);
+  bool get isEmpty;
+}
+final class Edges {
+  const Edges({double? top, double? bottom});
+  final double? top;
+  final double? bottom;
+}
+final class CameraOptions {
+  const CameraOptions({LatLng? center, Edges padding = const Edges(), Surface? surface});
+  final LatLng? center;
+  final Edges padding;
+  final Surface? surface;
+}
+final class SourceState {
+  const SourceState({double? zoom, ErrorKind? error});
+  final double? zoom;
+  final ErrorKind? error;
+}
+sealed class Surface {
+}
+final class DetachedSurface implements Surface {
+  const DetachedSurface();
+}
+final class MapStatus {
+  const MapStatus({required Surface surface, MapLibreMap? leader});
+  final Surface surface;
+  final MapLibreMap? leader;
+}
+final class NativeWindow {
+  const NativeWindow({required ffi.Pointer<ffi.Void> window, ffi.Pointer<ffi.Void>? display, int? texture, WebObject? canvas});
+  final ffi.Pointer<ffi.Void> window;
+  final ffi.Pointer<ffi.Void>? display;
+  final int? texture;
+  final WebObject? canvas;
+}
+extension type const ImageId(int value) implements Object {}
+final class FrameImages {
+  const FrameImages({required ImageId color, ImageId? depth});
+  final ImageId color;
+  final ImageId? depth;
+}
+final class Frame implements ffi.Finalizable {
+  FrameImages images();
+  void present(int times);
+  void discard();
+}
+final class MapLibreMap implements ffi.Finalizable {
+  factory MapLibreMap(Surface surface);
+  void release();
+  void jumpTo({LatLng? center, Edges padding = const Edges(), Surface? surface});
+  void pad({Edges? edges, List<double>? zooms});
+  void setCenter({LatLng? center, double? zoom, DebugOverlays? overlays});
+  LatLng center();
+  double? zoom();
+  DebugOverlays debug();
+  SourceState? sourceState(String id);
+  Surface surface();
+  CameraOptions camera();
+  Future<CameraOptions> readCamera();
+  MapStatus status();
+  MapLibreMap? leader();
+  void follow({MapLibreMap? leader});
+  void setWindow(NativeWindow window);
+  NativeWindow window();
+  Frame? acquireFrame(FrameImages images);
+}
+abstract final class Values {
+  static int maxMaps();
+}
+
+// Left out: the model's items that this binding has no form for yet, and why.
+// prefetch_options.picker: a synchronous callback, which the library calls on its own threads and waits for, and which a Dart isolate can't answer there: the field stays none

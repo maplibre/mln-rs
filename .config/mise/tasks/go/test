@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+#MISE description="Generate the Go binding, check its format and lints, and run its tests against this checkout's C library"
+#MISE tools={"core:zig"="0.17.1","github:rust-cross/cargo-zigbuild"="0.24.1"}
+#USAGE arg "[args]..." var=#true help="Arguments to `go test`, such as `-run Render`"
+# Packs the C library as `mise run package:native` does, but with Cargo's dev
+# profile, into <target>/go-native, and builds bindings/go against the
+# extracted archive (bindings/go/README.md). The fixture binding, the
+# emitter's snapshot of the shapes that the C API's surface lacks, compiles
+# in a package of its own with the handwritten runtime.
+set -euo pipefail
+eval "set -- ${usage_args:-}"
+target="${CARGO_TARGET_DIR:-target}"
+[[ $target == /* ]] || target="$PWD/$target"
+out="$target/go-native"
+repo="$PWD"
+rustup component add llvm-tools
+archive="$(cargo run -q --locked -p mln-rs-package -- --profile dev --out "$out")"
+native="${archive%.tar.gz}"
+rm -rf "$native"
+tar -xzf "$archive" -C "$out"
+export CGO_ENABLED=1
+export CGO_CFLAGS="-I$native/include"
+export CGO_LDFLAGS="-L$native/lib -Wl,-rpath,$native/lib"
+
+cd "$repo/bindings/go"
+go generate ./...
+unformatted="$(gofmt -l .)"
+if [[ -n $unformatted ]]; then
+  echo "gofmt would change these files:" >&2
+  echo "$unformatted" >&2
+  exit 1
+fi
+go vet ./...
+golangci-lint run ./...
+go test -count=1 "$@" ./...
+
+# The fixture binding: the snapshot with the handwritten runtime, which
+# compiles against the fixture's headers.
+fixture="$(mktemp -d "$target/go-fixture.XXXXXX")"
+trap 'rm -rf "$fixture"' EXIT
+mkdir -p "$fixture/mln"
+for file in mln/*.go; do
+  case "$file" in
+  *_gen.go | *_test.go | mln/link.go) ;;
+  *) cp "$file" "$fixture/mln/" ;;
+  esac
+done
+cp "$repo"/tools/binding-gen/tests/fixtures/surface/go/*.go "$fixture/mln/"
+cp testdata/fixture/* "$fixture/mln/"
+printf 'module fixture\n\ngo 1.26\n' >"$fixture/go.mod"
+cd "$fixture"
+export CGO_CFLAGS="-I$fixture/mln -I$repo/tools/binding-gen/fixture/include -I$repo/tools/binding-gen/tests/fixtures/surface/c/include -I$repo/ffi/c/include -I$repo/ffi/c/include/maplibre_native_c"
+# A package builds without linking, so the fixture's C functions needn't be
+# there.
+go build ./...
+go vet ./...

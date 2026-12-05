@@ -1,0 +1,580 @@
+// The public API of the C++ binding, from `binding-gen emit cpp`: the
+// declarations of its handwritten runtime, of its generated errors and of its
+// generated header, without their bodies or docs.
+
+// The handwritten runtime, maplibre_native/support.hpp.
+
+namespace mln {
+  class Error : public std::system_error {
+    Error(Errc code, const std::string& message);
+    [[nodiscard]] Errc errc() const noexcept;
+    [[nodiscard]] const std::string& message() const noexcept;
+  };
+  inline void check_version();
+  struct Adopt {
+    explicit Adopt() = default;
+  };
+  inline constexpr Adopt adopt{};
+  enum class WebObject : mln_web_object {
+  };
+  using Wake = std::function<void()>;
+  class Arena {
+    Arena() = default;
+    Arena(const Arena&) = delete;
+    Arena& operator=(const Arena&) = delete;
+    Arena(Arena&&) = delete;
+    Arena& operator=(Arena&&) = delete;
+    ~Arena();
+    template <class T> T* make(std::size_t count);
+    template <class T> const T* keep(const T& value);
+    template <class Items, class Encode> auto list(const Items& items, Encode encode);
+    void* hold(void* user_data);
+    void commit() noexcept;
+  };
+  class DeliveryQueue {
+    using c_type = mln_delivery_queue;
+    DeliveryQueue();
+    explicit DeliveryQueue(const Wake& wake);
+    DeliveryQueue(Adopt, mln_delivery_queue handle) noexcept;
+    void dispatch() const;
+    [[nodiscard]] mln_delivery_queue handle() const noexcept;
+    [[nodiscard]] mln_delivery_queue into_handle() && noexcept;
+  };
+  template <class Derived, class Bits> class FlagSet {
+    using c_type = Bits;
+    static constexpr Derived from_bits(Bits bits) noexcept;
+    static constexpr Derived from_c(Bits raw) noexcept;
+    [[nodiscard]] constexpr Bits bits() const noexcept;
+    [[nodiscard]] constexpr Bits to_c() const noexcept;
+    [[nodiscard]] constexpr bool empty() const noexcept;
+    [[nodiscard]] constexpr bool contains(const Derived& other) const noexcept;
+    friend constexpr Derived operator|(const Derived& a, const Derived& b);
+    friend constexpr Derived operator&(const Derived& a, const Derived& b);
+    friend constexpr Derived operator^(const Derived& a, const Derived& b);
+    friend constexpr Derived operator-(const Derived& a, const Derived& b);
+    friend constexpr Derived& operator|=(Derived& a, const Derived& b);
+    friend constexpr Derived& operator&=(Derived& a, const Derived& b);
+    friend constexpr bool operator==(const Derived& a, const Derived& b);
+  };
+  template <class T> class Result {
+    Result(T value);
+    Result(Error error);
+    [[nodiscard]] bool has_value() const noexcept;
+    explicit operator bool() const noexcept;
+    T& value() &;
+    const T& value() const&;
+    T&& value() &&;
+    T& operator*() &;
+    const T& operator*() const&;
+    T* operator->();
+    const T* operator->() const;
+    [[nodiscard]] const Error* error() const noexcept;
+  };
+  template <> class Result<void> {
+    Result() = default;
+    Result(Error error);
+    [[nodiscard]] bool has_value() const noexcept;
+    explicit operator bool() const noexcept;
+    void value() const;
+    [[nodiscard]] const Error* error() const noexcept;
+  };
+  template <class T> class Strided {
+    class Iterator {
+      using value_type = T;
+      using difference_type = std::ptrdiff_t;
+      using iterator_concept = std::forward_iterator_tag;
+      Iterator() = default;
+      Iterator(const Strided* list, std::size_t index) noexcept;
+      T operator*() const;
+      Iterator& operator++() noexcept;
+      Iterator operator++(int) noexcept;
+      friend bool operator==(const Iterator& a, const Iterator& b) noexcept;
+    };
+    Strided() = default;
+    Strided(const void* items, std::size_t item_size, std::size_t size) noexcept;
+    template <class List> static Strided from_list(const List& raw) noexcept;
+    [[nodiscard]] std::size_t size() const noexcept;
+    [[nodiscard]] bool empty() const noexcept;
+    T operator[](std::size_t index) const;
+    [[nodiscard]] T at(std::size_t index) const;
+    [[nodiscard]] Iterator begin() const noexcept;
+    [[nodiscard]] Iterator end() const noexcept;
+    [[nodiscard]] std::vector<T> to_vector() const;
+  };
+  template <class T, std::size_t Capacity> class FixedList {
+    FixedList() = default;
+    FixedList(std::span<const T> items);
+    FixedList(std::initializer_list<T> items);
+    [[nodiscard]] static constexpr std::size_t capacity() noexcept;
+    [[nodiscard]] std::size_t size() const noexcept;
+    [[nodiscard]] bool empty() const noexcept;
+    const T& operator[](std::size_t index) const noexcept;
+    [[nodiscard]] const T* begin() const noexcept;
+    [[nodiscard]] const T* end() const noexcept;
+    [[nodiscard]] std::span<const T> items() const noexcept;
+    template <class Raw> static FixedList from_c(const Raw* raw, std::size_t count);
+    template <class Raw, class Encode> std::size_t to_c(Raw* raw, Encode encode) const;
+    friend bool operator==(const FixedList& a, const FixedList& b);
+  };
+  template <class T> class Borrowed {
+    using c_type = typename T::c_type;
+    explicit Borrowed(c_type handle) noexcept;
+    Borrowed(const T& object) noexcept;
+    Borrowed(const Borrowed& other) noexcept;
+    Borrowed(Borrowed&& other) noexcept;
+    Borrowed& operator=(const Borrowed& other) noexcept;
+    Borrowed& operator=(Borrowed&& other) noexcept;
+    ~Borrowed();
+    static Borrowed from_c(c_type raw) noexcept;
+    const T& operator*() const noexcept;
+    const T* operator->() const noexcept;
+    friend bool operator==(const Borrowed& a, const Borrowed& b) noexcept;
+  };
+  template <class T> class Completion {
+    using Callback = std::function<void(Result<T>)>;
+    Completion() = default;
+    template <class F> requires std::constructible_from<Callback, F> && (!std::same_as<std::remove_cvref_t<F>, Completion>) Completion(F&& callback);
+    template <class F> requires std::constructible_from<Callback, F> Completion(const DeliveryQueue& queue, F&& callback);
+    explicit operator bool() const noexcept;
+    mln_completion to_c(Arena& arena) &&;
+  };
+}
+
+// The errors, maplibre_native/errors.hpp.
+
+namespace mln {
+  enum class Errc : std::int32_t {
+    invalid_argument = MLN_STATUS_INVALID_ARGUMENT,
+    invalid_state = MLN_STATUS_INVALID_STATE,
+    wrong_thread = MLN_STATUS_WRONG_THREAD,
+    unsupported = MLN_STATUS_UNSUPPORTED,
+    failed = MLN_STATUS_NATIVE_ERROR,
+    cancelled = MLN_STATUS_CANCELLED,
+    busy = MLN_STATUS_BUSY,
+    target_lost = MLN_STATUS_TARGET_LOST,
+    not_found = MLN_STATUS_NOT_FOUND,
+    already_exists = MLN_STATUS_ALREADY_EXISTS,
+  };
+  enum class ErrorCategory : std::int32_t {
+    argument = 1,
+    state = 2,
+    lookup = 3,
+    unsupported = 4,
+    cancelled = 5,
+    failure = 6,
+  };
+}
+template <> struct std::is_error_code_enum<mln::Errc> : std::true_type {
+};
+template <> struct std::is_error_condition_enum<mln::ErrorCategory> : std::true_type {
+};
+namespace mln {
+  inline const std::error_category& errc_category() noexcept;
+  inline const std::error_category& error_category_category() noexcept;
+  inline std::error_code make_error_code(Errc code) noexcept;
+  inline std::error_condition make_error_condition(ErrorCategory category) noexcept;
+}
+
+// The generated header, maplibre_native.hpp.
+
+namespace mln {
+  inline constexpr std::uint32_t max_queued_messages = MLN_MAX_QUEUED_MESSAGES;
+  inline constexpr std::uint32_t max_zoom_levels = MLN_MAX_ZOOM_LEVELS;
+  enum class LogSeverity : std::uint32_t {
+    info = MLN_LOG_SEVERITY_INFO,
+    warning = MLN_LOG_SEVERITY_WARNING,
+    error = MLN_LOG_SEVERITY_ERROR,
+  };
+  enum class CacheDatabaseOperation : std::uint32_t {
+    clear = MLN_CACHE_DATABASE_OPERATION_CLEAR,
+    reset = MLN_CACHE_DATABASE_OPERATION_RESET,
+  };
+  enum class ImageId : std::uint64_t {
+  };
+  class LogSeverities : public FlagSet<LogSeverities, mln_log_severity_flags> {
+    constexpr LogSeverities() noexcept = default;
+    constexpr LogSeverities(LogSeverity value) noexcept;
+    static const LogSeverities default_;
+    static const LogSeverities all;
+  };
+  constexpr LogSeverities operator|(LogSeverity a, LogSeverity b) noexcept;
+  class DebugOverlays : public FlagSet<DebugOverlays, mln_debug_overlay_flags> {
+    constexpr DebugOverlays() noexcept = default;
+    static const DebugOverlays tile_borders;
+    static const DebugOverlays collision;
+    static const DebugOverlays all;
+  };
+  struct LogHandler;
+  struct RuntimeInfo;
+  struct Region;
+  struct RegionBatch;
+  struct ZoomLevels;
+  class Registry;
+  class CacheView;
+  class Runtime;
+  struct RuntimeOptions;
+  struct RequestHandler;
+  struct PriorityPicking;
+  struct PrefetchOptions;
+  struct WatchOptions;
+  struct RequestHeader;
+  struct HeaderSourcing;
+  struct QueryParameter;
+  struct RewriteRule;
+  struct UrlRewriting;
+  class RequestQuestion;
+  struct RequestInfo;
+  struct RequestQuestioner;
+  struct RuntimeEvent;
+  struct RuntimeEventHandler;
+  class HostWork;
+  struct LatLng;
+  struct Edges;
+  struct CameraOptions;
+  struct PaddingOptions;
+  struct SourceState;
+  class Surface;
+  struct MapStatus;
+  struct NativeWindow;
+  struct FrameImages;
+  class Frame;
+  class Map;
+  using LogCallback = std::function<void(LogSeverity severity, std::optional<std::int64_t> code, std::string_view message)>;
+  using RequestFilter = std::function<bool(std::string_view url)>;
+  using PriorityPicker = std::function<std::uint32_t(std::string_view url)>;
+  using HeaderSource = std::function<std::vector<RequestHeader>(std::string_view url)>;
+  using UrlRewriter = std::function<std::optional<std::string>(std::string_view url)>;
+  using RequestCallback = std::function<void(const RequestInfo& info, RequestQuestion question, const Runtime& source)>;
+  using RuntimeEventCallback = std::function<void(Strided<RuntimeEvent> events)>;
+  struct LogHandler {
+    using c_type = mln_log_handler;
+    LogCallback callback;
+    const DeliveryQueue* queue = nullptr;
+    LogSeverities platform_severities;
+    [[nodiscard]] mln_log_handler to_c(Arena& arena) const;
+  };
+  struct RuntimeInfo {
+    using c_type = mln_runtime_info;
+    std::uint32_t map_count{};
+    std::optional<std::string> cache_path;
+    std::vector<std::uint8_t> snapshot;
+    [[nodiscard]] static RuntimeInfo from_c(const mln_runtime_info& raw);
+    friend bool operator==(const RuntimeInfo&, const RuntimeInfo&) = default;
+  };
+  struct Region {
+    using c_type = mln_region;
+    std::int64_t id{};
+    std::string name;
+    [[nodiscard]] static Region from_c(const mln_region& raw);
+    friend bool operator==(const Region&, const Region&) = default;
+  };
+  struct RegionBatch {
+    using c_type = mln_region_batch;
+    std::vector<Region> regions;
+    [[nodiscard]] static RegionBatch from_c(const mln_region_batch& raw);
+    friend bool operator==(const RegionBatch&, const RegionBatch&) = default;
+  };
+  struct ZoomLevels {
+    using c_type = mln_zoom_levels;
+    FixedList<std::uint16_t, MLN_MAX_ZOOM_LEVELS> levels;
+    [[nodiscard]] mln_zoom_levels to_c() const;
+    [[nodiscard]] static ZoomLevels from_c(const mln_zoom_levels& raw);
+    friend bool operator==(const ZoomLevels&, const ZoomLevels&) = default;
+  };
+  class Registry {
+    using c_type = mln_registry;
+    [[nodiscard]] static Registry load(std::string_view path, Completion<void> completion);
+    Registry(Adopt, mln_registry handle) noexcept;
+    [[nodiscard]] mln_registry handle() const noexcept;
+    [[nodiscard]] mln_registry into_handle() && noexcept;
+  };
+  class CacheView {
+    using c_type = mln_cache_view;
+    CacheView(Adopt, mln_cache_view handle) noexcept;
+    [[nodiscard]] mln_cache_view handle() const noexcept;
+    [[nodiscard]] mln_cache_view into_handle() && noexcept;
+  };
+  struct PriorityPicking {
+    using c_type = mln_priority_picking;
+    PriorityPicker callback;
+    [[nodiscard]] mln_priority_picking to_c(Arena& arena) const;
+  };
+  struct PrefetchOptions {
+    using c_type = mln_prefetch_options;
+    std::optional<PriorityPicking> picker;
+    std::optional<std::uint32_t> limit;
+    [[nodiscard]] mln_prefetch_options to_c(Arena& arena) const;
+  };
+  struct RuntimeOptions {
+    using c_type = mln_runtime_options;
+    std::optional<std::string> cache_path;
+    std::optional<Borrowed<Registry>> registry;
+    std::optional<std::uint64_t> maximum_cache_size;
+    std::vector<std::string> tags;
+    std::vector<std::uint32_t> statuses;
+    std::vector<float> stretch_x;
+    [[nodiscard]] mln_runtime_options to_c(Arena& arena) const;
+    friend bool operator==(const RuntimeOptions&, const RuntimeOptions&) = default;
+  };
+  struct WatchOptions {
+    using c_type = mln_watch_options;
+    Wake wake;
+    std::optional<std::uint32_t> interval;
+    [[nodiscard]] mln_watch_options to_c(Arena& arena) const;
+  };
+  class Runtime {
+    using c_type = mln_runtime;
+    explicit Runtime(const RuntimeOptions& options = {});
+    void release(Completion<void> completion) const;
+    void dispose() const;
+    void run_cache_database_operation(CacheDatabaseOperation operation, Completion<void> completion) const;
+    void get_cache_size(Completion<std::uint64_t> completion) const;
+    [[nodiscard]] RuntimeInfo get_info() const;
+    void read_info(Completion<RuntimeInfo> completion) const;
+    void restore(std::span<const std::uint8_t> snapshot) const;
+    void set_label(std::string_view label, const Registry& registry) const;
+    void merge_into(Runtime other) &&;
+    [[nodiscard]] CacheView begin_cache_view() const;
+    void take(const Registry* registry) const;
+    [[nodiscard]] Map create_map(const Surface& surface) const;
+    void set_request_filter(const RequestHandler& handler) const;
+    [[nodiscard]] HostWork create_work(std::uint32_t services, const RequestHandler& handler) const;
+    void set_header_source(const HeaderSourcing& source) const;
+    void prefetch(const PrefetchOptions& options = {}) const;
+    void watch(const WatchOptions& options = {}) const;
+    void set_url_rewriter(const UrlRewriting& rewriting) const;
+    void set_request_callback(const RequestQuestioner& questioner) const;
+    void set_event_handler(const RuntimeEventHandler& handler, Completion<void> completion = {}) const;
+    void clear_event_handler(Completion<void> completion = {}) const;
+    void set_cache_limit(std::uint64_t bytes, Completion<void> completion = {}) const;
+    void find_region(std::string_view name, Completion<std::optional<Region>> completion) const;
+    void list_regions(Completion<std::vector<Region>> completion) const;
+    void read_settings(Completion<std::string> completion) const;
+    [[nodiscard]] std::vector<Region> regions() const;
+    [[nodiscard]] RegionBatch get_last_batch() const;
+    [[nodiscard]] ZoomLevels get_zoom_levels() const;
+    void download_zoom_levels(const ZoomLevels& levels) const;
+    [[nodiscard]] std::vector<std::uint64_t> measure_regions(std::span<const std::int64_t> ids) const;
+    void request(std::string_view url) const;
+    void set_log_severity(LogSeverity severity) const;
+    Runtime(Adopt, mln_runtime handle) noexcept;
+    [[nodiscard]] mln_runtime handle() const noexcept;
+    [[nodiscard]] mln_runtime into_handle() && noexcept;
+  };
+  struct RequestHandler {
+    using c_type = mln_request_handler;
+    RequestFilter callback;
+    std::vector<std::string> allowed_hosts;
+    [[nodiscard]] mln_request_handler to_c(Arena& arena) const;
+  };
+  struct RequestHeader {
+    using c_type = mln_request_header;
+    std::string name;
+    std::string value;
+    [[nodiscard]] mln_request_header to_c() const;
+    friend bool operator==(const RequestHeader&, const RequestHeader&) = default;
+  };
+  struct HeaderSourcing {
+    using c_type = mln_header_sourcing;
+    HeaderSource callback;
+    std::vector<RequestHeader> headers;
+    [[nodiscard]] mln_header_sourcing to_c(Arena& arena) const;
+  };
+  struct QueryParameter {
+    using c_type = mln_query_parameter;
+    std::string name;
+    std::string value;
+    [[nodiscard]] mln_query_parameter to_c() const;
+    friend bool operator==(const QueryParameter&, const QueryParameter&) = default;
+  };
+  struct RewriteRule {
+    using c_type = mln_rewrite_rule;
+    std::string prefix;
+    std::vector<QueryParameter> parameters;
+    [[nodiscard]] mln_rewrite_rule to_c(Arena& arena) const;
+    friend bool operator==(const RewriteRule&, const RewriteRule&) = default;
+  };
+  struct UrlRewriting {
+    using c_type = mln_url_rewriting;
+    UrlRewriter callback;
+    std::vector<RewriteRule> rules;
+    [[nodiscard]] mln_url_rewriting to_c(Arena& arena) const;
+  };
+  class RequestQuestion {
+    using c_type = mln_request_question;
+    void block() const;
+    RequestQuestion(Adopt, mln_request_question handle) noexcept;
+    [[nodiscard]] mln_request_question handle() const noexcept;
+    [[nodiscard]] mln_request_question into_handle() && noexcept;
+  };
+  struct RequestInfo {
+    using c_type = mln_request_info;
+    std::string url;
+    ZoomLevels levels;
+    [[nodiscard]] static RequestInfo from_c(const mln_request_info& raw);
+    friend bool operator==(const RequestInfo&, const RequestInfo&) = default;
+  };
+  struct RequestQuestioner {
+    using c_type = mln_request_questioner;
+    RequestCallback callback;
+    const DeliveryQueue* queue = nullptr;
+    [[nodiscard]] mln_request_questioner to_c(Arena& arena) const;
+  };
+  struct RuntimeEvent {
+    using c_type = mln_runtime_event;
+    std::int64_t region{};
+    std::string message;
+    ZoomLevels levels;
+    [[nodiscard]] static RuntimeEvent from_c(const mln_runtime_event& raw);
+    friend bool operator==(const RuntimeEvent&, const RuntimeEvent&) = default;
+  };
+  struct RuntimeEventHandler {
+    using c_type = mln_runtime_event_handler;
+    RuntimeEventCallback callback;
+    const DeliveryQueue* queue = nullptr;
+    [[nodiscard]] mln_runtime_event_handler to_c(Arena& arena) const;
+  };
+  class HostWork {
+    using c_type = mln_host_work;
+    explicit HostWork(std::uint32_t services);
+    void release(Completion<void> completion) const;
+    void dispose() const;
+    [[nodiscard]] std::uint32_t service() const;
+    [[nodiscard]] std::uint32_t get_service_count() const;
+    HostWork(Adopt, mln_host_work handle) noexcept;
+    [[nodiscard]] mln_host_work handle() const noexcept;
+    [[nodiscard]] mln_host_work into_handle() && noexcept;
+  };
+  struct LatLng {
+    using c_type = mln_lat_lng;
+    double latitude{};
+    double longitude{};
+    [[nodiscard]] mln_lat_lng to_c() const;
+    [[nodiscard]] static LatLng from_c(const mln_lat_lng& raw);
+    friend bool operator==(const LatLng&, const LatLng&) = default;
+  };
+  struct Edges {
+    using c_type = mln_edges;
+    std::optional<double> top;
+    std::optional<double> bottom;
+    [[nodiscard]] mln_edges to_c() const;
+    [[nodiscard]] static Edges from_c(const mln_edges& raw);
+    friend bool operator==(const Edges&, const Edges&) = default;
+  };
+  class Surface {
+    using c_type = mln_surface;
+    enum class Kind : std::uint32_t {
+      detached = MLN_SURFACE_KIND_DETACHED,
+      anchored = MLN_SURFACE_KIND_ANCHORED,
+    };
+    struct Detached {
+      static constexpr Kind kind = Kind::detached;
+      friend bool operator==(const Detached&, const Detached&) = default;
+    };
+    struct Anchored {
+      static constexpr Kind kind = Kind::anchored;
+      LatLng value;
+      friend bool operator==(const Anchored&, const Anchored&) = default;
+    };
+    using Variant = std::variant<Detached, Anchored>;
+    Surface() = default;
+    Surface(Detached alternative);
+    Surface(Anchored alternative);
+    [[nodiscard]] Kind kind() const noexcept;
+    [[nodiscard]] const Variant& value() const noexcept;
+    template <class Alternative> [[nodiscard]] const Alternative* get_if() const noexcept;
+    [[nodiscard]] mln_surface to_c() const;
+    [[nodiscard]] static Surface from_c(const mln_surface& raw);
+    friend bool operator==(const Surface&, const Surface&) = default;
+  };
+  struct CameraOptions {
+    using c_type = mln_camera_options;
+    std::optional<LatLng> center;
+    Edges padding;
+    std::optional<Surface> surface;
+    [[nodiscard]] mln_camera_options to_c() const;
+    [[nodiscard]] static CameraOptions from_c(const mln_camera_options& raw);
+    friend bool operator==(const CameraOptions&, const CameraOptions&) = default;
+  };
+  struct PaddingOptions {
+    using c_type = mln_padding_options;
+    std::optional<Edges> edges;
+    std::optional<std::vector<double>> zooms;
+    [[nodiscard]] mln_padding_options to_c() const;
+    friend bool operator==(const PaddingOptions&, const PaddingOptions&) = default;
+  };
+  struct SourceState {
+    using c_type = mln_source_state;
+    std::optional<double> zoom;
+    std::optional<Errc> error;
+    [[nodiscard]] static SourceState from_c(const mln_source_state& raw);
+    friend bool operator==(const SourceState&, const SourceState&) = default;
+  };
+  class Map {
+    using c_type = mln_map;
+    explicit Map(const Surface& surface);
+    void jump_to(const CameraOptions& options = {}) const;
+    void pad(const PaddingOptions& options = {}) const;
+    void set_center(const std::optional<LatLng>& center, std::optional<double> zoom, std::optional<DebugOverlays> overlays) const;
+    [[nodiscard]] LatLng get_center() const;
+    [[nodiscard]] std::optional<double> get_zoom() const;
+    [[nodiscard]] DebugOverlays get_debug() const;
+    [[nodiscard]] std::optional<SourceState> get_source_state(std::string_view id) const;
+    [[nodiscard]] Surface get_surface() const;
+    [[nodiscard]] CameraOptions get_camera() const;
+    void read_camera(Completion<CameraOptions> completion) const;
+    [[nodiscard]] MapStatus get_status() const;
+    [[nodiscard]] std::optional<Map> get_leader() const;
+    void follow(const Map* leader) const;
+    void set_window(const NativeWindow& window) const;
+    [[nodiscard]] NativeWindow get_window() const;
+    [[nodiscard]] std::optional<Frame> acquire_frame(const FrameImages& images) const;
+    Map(Adopt, mln_map handle) noexcept;
+    [[nodiscard]] mln_map handle() const noexcept;
+    [[nodiscard]] mln_map into_handle() && noexcept;
+  };
+  struct MapStatus {
+    using c_type = mln_map_status;
+    Surface surface;
+    std::optional<Borrowed<Map>> leader;
+    [[nodiscard]] static MapStatus from_c(const mln_map_status& raw);
+    friend bool operator==(const MapStatus&, const MapStatus&) = default;
+  };
+  struct NativeWindow {
+    using c_type = mln_native_window;
+    void* window = nullptr;
+    void* display = nullptr;
+    std::optional<std::uint32_t> texture;
+    std::optional<WebObject> canvas;
+    [[nodiscard]] mln_native_window to_c() const;
+    [[nodiscard]] static NativeWindow from_c(const mln_native_window& raw);
+    friend bool operator==(const NativeWindow&, const NativeWindow&) = default;
+  };
+  struct FrameImages {
+    using c_type = mln_frame_images;
+    ImageId color{};
+    std::optional<ImageId> depth;
+    [[nodiscard]] mln_frame_images to_c() const;
+    [[nodiscard]] static FrameImages from_c(const mln_frame_images& raw);
+    friend bool operator==(const FrameImages&, const FrameImages&) = default;
+  };
+  class Frame {
+    using c_type = mln_frame;
+    [[nodiscard]] FrameImages get_images() const;
+    void present(std::uint32_t times);
+    void discard();
+    Frame(Adopt, mln_frame handle) noexcept;
+    [[nodiscard]] mln_frame handle() const noexcept;
+    [[nodiscard]] mln_frame into_handle() && noexcept;
+  };
+  namespace logging {
+    inline void set_callback(const LogHandler& handler);
+    inline void reset();
+  }
+  namespace runtime {
+    inline void reset();
+  }
+  namespace values {
+    [[nodiscard]] inline std::uint32_t max_maps();
+  }
+}

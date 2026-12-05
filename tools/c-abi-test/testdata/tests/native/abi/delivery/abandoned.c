@@ -22,36 +22,26 @@ static void start_case(void) {
   on_case_thread = true;
 }
 
-static void record_transform(
-  void* user_data, mln_resource_kind kind, mln_buffer_view url,
-  mln_resource_transform_request request
-) {
-  (void)kind;
-  (void)url;
-  (void)request;
-  mln_test_record_call('t', user_data, MLN_STATUS_OK, 0);
-}
-
 static void record_request(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
-  (void)request;
+  (void)info;
   (void)handle;
   mln_test_record_call('p', user_data, MLN_STATUS_OK, 0);
 }
 
-static void record_events(void* user_data, const mln_event_batch_view* events) {
+static void record_events(void* user_data, const mln_runtime_event_list* events) {
   (void)events;
   mln_test_record_call('e', user_data, MLN_STATUS_OK, 0);
 }
 
-static mln_resource_transform queued_transform(
+static mln_resource_provider queued_provider(
   mln_delivery_queue queue, void* user_data
 ) {
-  return (mln_resource_transform){
-    .size = sizeof(mln_resource_transform),
-    .callback = record_transform,
+  return (mln_resource_provider){
+    .size = sizeof(mln_resource_provider),
+    .callback = record_request,
     .user_data = user_data,
     .release_user_data = mln_test_record_release,
     .queue = queue,
@@ -92,28 +82,25 @@ static void release_reports_each_abandoned_user_data_once(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
 
-  const mln_resource_transform first = queued_transform(queue.handle, &retired);
-  MLN_TEST_OK(mln_test_set_resource_transform(runtime, &first));
-  MLN_TEST_OK(mln_test_clear_resource_transform(runtime));
+  const mln_resource_provider first = queued_provider(queue.handle, &retired);
+  MLN_TEST_OK(mln_test_set_resource_provider(runtime, &first));
+  MLN_TEST_OK(mln_test_clear_resource_provider(runtime));
   dispatch_until_released(queue.handle, &retired);
 
   // The queue is empty, so the request's push wakes it.
   const int wakes = atomic_load(&queue.wakes);
-  const mln_resource_provider provider = {
-    .size = sizeof(provider),
-    .callback = record_request,
-    .user_data = &live,
-    .release_user_data = mln_test_record_release,
-    .queue = queue.handle,
-  };
+  const mln_resource_provider provider = queued_provider(queue.handle, &live);
   MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
   MLN_TEST_OK(mln_test_map_set_style_url(map, "custom://abandoned.json"));
   TEST_ASSERT_TRUE(mln_test_wait_for_count(&queue.wakes, wakes + 1));
 
-  const mln_resource_transform second =
-    queued_transform(queue.handle, &queued_release);
-  MLN_TEST_OK(mln_test_set_resource_transform(runtime, &second));
-  MLN_TEST_OK(mln_test_clear_resource_transform(runtime));
+  // Another runtime's provider, whose release waits in the queue.
+  mln_runtime other = mln_test_create_runtime();
+  const mln_resource_provider second =
+    queued_provider(queue.handle, &queued_release);
+  MLN_TEST_OK(mln_test_set_resource_provider(other, &second));
+  MLN_TEST_OK(mln_test_clear_resource_provider(other));
+  mln_test_destroy_runtime(other);
 
   const mln_completion completion =
     mln_test_queue_completion(queue.handle, &delivered);

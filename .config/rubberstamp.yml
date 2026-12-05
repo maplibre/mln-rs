@@ -4,11 +4,12 @@ version: 1
 context: >-
   mln-rs is a MapLibre map renderer written in Rust, targeting desktop, mobile,
   and the browser. `src/` is the `mln-rs` facade crate, `crates/` holds the
-  published Rust libraries (`core/`, `backends/`, `plugin-sdk/`, and
-  `plugins/`), `ffi/` holds the C API (`c/`), C plugin adapter (`plugin-c/`),
-  runtime (`runtime/`), and browser font-shaper module (`web-shaper/`),
-  `examples/` holds the desktop and browser apps, `tools/` holds developer and
-  test tooling, and `.config/mise/` defines build and test tasks.
+  published Rust libraries (`core/`, including the thread-safe runtime,
+  `backends/`, `plugin-sdk/`, and `plugins/`), `ffi/` holds the C API (`c/`), C
+  plugin adapter (`plugin-c/`), the internal FFI runtime (`runtime/`,
+  unpublished), and browser font-shaper module (`web-shaper/`), `examples/`
+  holds the desktop and browser apps, `tools/` holds developer and test tooling,
+  and `.config/mise/` defines build and test tasks.
 
 labels:
   context: >-
@@ -243,6 +244,153 @@ ci:
               - ffi/c/web-check/**
               - examples/web/**
           then: apply
+    native-package:
+      covers: >-
+        Builds the C library's release archives for Linux x64 (linked against
+        glibc 2.17) and macOS ARM64 (`mise run package:native`), checks that
+        each library makes exactly the C API's functions visible, and uploads
+        them. Catches breakage in the packaging tool, the C library's release
+        build, link flags or symbol exports, and the archives' layout.
+      rules:
+        - if:
+            files:
+              - tools/package/**
+              - ffi/c/Cargo.toml
+              - ffi/c/build.rs
+              - ffi/c/include/**
+          then: apply
+    zig:
+      covers: >-
+        Builds the Zig binding (bindings/zig), whose source binding-gen
+        generates from the binding model at build time, against the C library
+        packed with Cargo's dev profile on Linux x64, and runs its tests and
+        `zig fmt --check`. Catches changes to the binding model, its C names,
+        the Zig emitter or the C headers that break the Zig binding.
+      rules:
+        - if:
+            files:
+              - bindings/zig/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/include/**
+              - .config/mise/tasks/zig/**
+          then: apply
+    cpp:
+      covers: >-
+        Builds the C++ binding (bindings/cpp), whose headers binding-gen
+        generates from the binding model at build time, with CMake against the C
+        library packed with Cargo's dev profile on Linux x64, and runs its
+        doctest suite and the projects that consume it (`mise run cpp:test`).
+        Catches changes to the binding model, its C names, the C++ emitter, the
+        binding's handwritten runtime or the C headers that break the C++
+        binding.
+      rules:
+        - if:
+            files:
+              - bindings/cpp/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/include/**
+              - .config/mise/tasks/cpp/**
+          then: apply
+    swift:
+      covers: >-
+        Builds the Swift binding (bindings/swift), whose sources binding-gen
+        generates from the binding model at build time, against the C library
+        packed with Cargo's dev profile on Linux x64, runs its Swift Testing
+        suite and swift-format's lint, and type-checks binding-gen's fixture
+        Swift binding (`mise run swift:test`). Catches changes to the binding
+        model, its C names, the Swift emitter, the binding's handwritten runtime
+        or the C headers that break the Swift binding.
+      rules:
+        - if:
+            files:
+              - bindings/swift/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/include/**
+              - .config/mise/tasks/swift/**
+              - tools/swift-env.sh
+          then: apply
+    python:
+      covers: >-
+        Builds the Python binding (bindings/python) from the binding model with
+        maturin on Linux x64 and runs its pytest suite (`mise run python:test`):
+        its coroutines, async iterators, objects, values and exceptions, and the
+        interpreter's exit with the library live. Catches breakage in the Python
+        emitter, the binding's handwritten runtime, and binding surface changes
+        that Python's projection or pyo3 rejects.
+      rules:
+        - if:
+            files:
+              - bindings/python/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+          then: apply
+    go:
+      covers: >-
+        Builds the Go binding (bindings/go), whose sources `go generate` writes
+        from the binding model, with cgo against the C library packed with
+        Cargo's dev profile on Linux x64, and runs gofmt, go vet, golangci-lint
+        and its tests (`mise run go:test`): its blocking calls, streams,
+        callbacks, objects, errors and values, offscreen renders, and the
+        process's exit with the library live, then builds the emitter's fixture
+        snapshot with the binding's runtime. Catches changes to the binding
+        model, its C names, the Go emitter, the binding's handwritten runtime or
+        the C headers that break the Go binding.
+      rules:
+        - if:
+            files:
+              - bindings/go/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/include/**
+              - .config/mise/tasks/go/**
+          then: apply
+    dotnet:
+      covers: >-
+        Builds the .NET binding (bindings/dotnet), whose source binding-gen
+        generates from the binding model at build time, against the C library of
+        Cargo's dev profile on Linux x64, checks its format with `dotnet
+        format`, and runs its xUnit tests (`mise run dotnet:test`): its tasks,
+        streams, objects, values and exceptions, rendering, and the process's
+        exit with the library live. Catches changes to the binding model, its C
+        names, the C# emitter, the binding's handwritten runtime or the C
+        library that break the .NET binding.
+      rules:
+        - if:
+            files:
+              - bindings/dotnet/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/**
+              - .config/mise/tasks/dotnet/**
+          then: apply
+    dart:
+      covers: >-
+        Builds the Dart binding (bindings/dart) from the binding model against
+        the C library of Cargo's dev profile on Linux x64, and runs `dart
+        format`, `dart analyze` and its tests (`mise run dart:test`): its
+        futures, streams, objects, values and exceptions, offscreen rendering
+        and the process's exit with the library live. Catches breakage in the
+        Dart emitter, the binding's handwritten runtime, the C library and
+        binding surface changes that Dart's projection rejects.
+      rules:
+        - if:
+            files:
+              - bindings/dart/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/**
+              - .config/mise/tasks/dart/**
+          then: apply
     package:
       covers: >-
         Runs `cargo package --locked` for every publishable crate and builds all
@@ -266,7 +414,6 @@ ci:
             files:
               - tools/bench/**
               - crates/**/src/bench.rs
-              - ffi/*/src/bench.rs
           then: apply
         - if:
             ask:

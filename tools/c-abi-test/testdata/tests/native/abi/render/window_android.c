@@ -139,7 +139,7 @@ static void attach(
 ) {
   mln_test_completion completion = mln_test_completion_default(0);
   MLN_TEST_OK(start_attach(
-    map, window, MLN_HANDLE_NULL, MLN_RENDER_DRIVER_CORE_WORKER, &completion,
+    map, window, MLN_HANDLE_NULL, MLN_RENDER_DRIVER_KIND_CORE_WORKER, &completion,
     fixture
   ));
   finish_attach(fixture, &completion);
@@ -149,10 +149,10 @@ static mln_render_frame_result demand_frame(
   const mln_test_render_fixture* fixture
 ) {
   mln_test_render_demand_forced(fixture, 0);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   return result;
 }
 
@@ -211,7 +211,7 @@ static void a_session_presents_to_a_window_that_the_host_let_go_of(void) {
     ANativeWindow_acquire(reader.window);
     mln_test_completion completion = mln_test_completion_default(0);
     const mln_status attached = start_attach(
-      map, reader.window, MLN_HANDLE_NULL, MLN_RENDER_DRIVER_CORE_WORKER,
+      map, reader.window, MLN_HANDLE_NULL, MLN_RENDER_DRIVER_KIND_CORE_WORKER,
       &completion, &fixture
     );
     ANativeWindow_release(reader.window);
@@ -324,7 +324,7 @@ static void an_android_surface_rejects_the_callers_graphics_thread(void) {
       MLN_STATUS_UNSUPPORTED,
       start_attach(
         map, reader.window, MLN_HANDLE_NULL,
-        MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, &completion, &fixture
+        MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, &completion, &fixture
       )
     );
     mln_test_completion_destroy(&completion);
@@ -356,7 +356,7 @@ static void a_session_presents_with_the_hosts_device(void) {
     const mln_gpu_device device = create_device();
     mln_test_completion completion = mln_test_completion_default(0);
     const mln_status attached = start_attach(
-      map, reader.window, device, MLN_RENDER_DRIVER_CORE_WORKER, &completion,
+      map, reader.window, device, MLN_RENDER_DRIVER_KIND_CORE_WORKER, &completion,
       &fixture
     );
     mln_gpu_device_release(device);

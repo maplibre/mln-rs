@@ -14,7 +14,7 @@ static mln_status attach(
 ) {
   // A borrowed OpenGL texture needs the host's graphics thread, so the core
   // worker renders offscreen instead.
-  if (options->driver == MLN_RENDER_DRIVER_CORE_WORKER) {
+  if (options->driver == MLN_RENDER_DRIVER_KIND_CORE_WORKER) {
     const mln_render_target target = {
       .size = sizeof(mln_render_target),
       .kind = MLN_RENDER_TARGET_KIND_OFFSCREEN,
@@ -25,7 +25,7 @@ static mln_status attach(
     );
   }
   const mln_open_gl_context_descriptor host = {
-    .platform = MLN_OPEN_GL_CONTEXT_PLATFORM_EGL,
+    .kind = MLN_OPEN_GL_CONTEXT_PLATFORM_EGL,
     .data = {
       .egl = {
         .display = context->egl_display,

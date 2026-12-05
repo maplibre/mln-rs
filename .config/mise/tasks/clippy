@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 #MISE description="Lint the Rust code with clippy"
 # On Linux, also lint the C library with each native backend's feature alone,
-# as maplibre-native-ffi's presets build it: the workspace's build turns them
-# all on. Then check that the libraries, built alone with their default
-# features, leave out wgpu: natively it is a feature for hosts to turn on.
+# as maplibre-native-ffi's presets build it, and the FFI runtime alone the
+# same way, so that each backend's cfgs build without the workspace's feature
+# unification, which turns them all on. Then check that the libraries, built
+# alone with their default features, leave out wgpu: natively it is a feature
+# for hosts to turn on.
 set -euo pipefail
 cargo clippy --workspace --all-targets "$@"
 if [[ "$(uname -s)" == Linux ]]; then
     for backend in vulkan gl; do
         cargo clippy -p mln-rs-c --all-targets --no-default-features --features "$backend" "$@"
+        cargo clippy -p mln-rs-ffi-runtime --all-targets --no-default-features --features "$backend" "$@"
     done
 fi
 for package in mln-rs mln-rs-c; do

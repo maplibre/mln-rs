@@ -18,16 +18,8 @@ use crate::error::Error;
 use crate::generated::types::{
     MLN_STATUS_CANCELLED, MLN_STATUS_OK, mln_buffer_view, mln_completion, mln_completion_result,
 };
+use crate::lend::Memory;
 use crate::{abi, log_target, process_exit};
-
-/// The generations that a map command's completion reports.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Generations {
-    /// The first `mln_map_snapshot` generation that includes the change.
-    pub(crate) snapshot: u64,
-    /// The first render update generation that includes the change.
-    pub(crate) render_update: u64,
-}
 
 /// A completion's result: owned data that lends the callback the C items
 /// that its function's header names, as `value`, until the callback returns.
@@ -89,6 +81,52 @@ impl<T: Send + 'static, const N: usize> CompletionValue for [T; N] {
     }
 }
 
+/// Items of the C type that the header names, with the memory they point
+/// to: `value` points to the items, which with what they point to stay valid
+/// until the callback returns. The exports build one for each form of value
+/// ([`Lending::one`], [`Lending::optional`] and [`Lending::list`]).
+pub(crate) struct Lending<T> {
+    items: Vec<T>,
+    memory: Memory,
+}
+
+// SAFETY: the items are C values that point only into `memory`, which is
+// `Send`; nothing reads them but the callback that they're lent to.
+unsafe impl<T> Send for Lending<T> {}
+
+impl<T> Lending<T> {
+    /// One value, which `encode` turns into its C item, copying what it
+    /// points to into the memory it's given.
+    pub(crate) fn one<V>(value: V, encode: impl FnOnce(V, &mut Memory) -> T) -> Self {
+        let mut memory = Memory::default();
+        let item = encode(value, &mut memory);
+        Self { items: vec![item], memory }
+    }
+
+    /// A value or none, as one item or none.
+    pub(crate) fn optional<V>(value: Option<V>, encode: impl FnOnce(V, &mut Memory) -> T) -> Self {
+        let mut memory = Memory::default();
+        let items = value.map(|value| encode(value, &mut memory)).into_iter().collect();
+        Self { items, memory }
+    }
+
+    /// A list, as an item for each value.
+    pub(crate) fn list<V>(values: Vec<V>, mut encode: impl FnMut(V, &mut Memory) -> T) -> Self {
+        let mut memory = Memory::default();
+        let items = values.into_iter().map(|value| encode(value, &mut memory)).collect();
+        Self { items, memory }
+    }
+}
+
+impl<T: 'static> CompletionValue for Lending<T> {
+    type Item = T;
+
+    fn lend<R>(&self, f: impl FnOnce(&[T]) -> R) -> R {
+        let _ = &self.memory;
+        f(&self.items)
+    }
+}
+
 /// A count or a level: `value` is one `uint32_t`.
 impl CompletionValue for u32 {
     type Item = u32;
@@ -109,13 +147,13 @@ struct Sink {
 }
 
 impl Sink {
-    fn deliver<V: CompletionValue>(self, result: Result<V, Error>, generations: Generations) {
+    fn deliver<V: CompletionValue>(self, result: Result<V, Error>) {
         let Self { callback, user_data, release, queue, hold } = self;
         let run = move || {
             if process_exit::exiting() {
                 return;
             }
-            invoke(callback, user_data, &result, generations);
+            invoke(callback, user_data, &result);
             if let Some(release) = release
                 && !process_exit::exiting()
             {
@@ -133,12 +171,7 @@ impl Sink {
     }
 }
 
-fn invoke<V: CompletionValue>(
-    callback: Callback,
-    user_data: UserData,
-    result: &Result<V, Error>,
-    generations: Generations,
-) {
+fn invoke<V: CompletionValue>(callback: Callback, user_data: UserData, result: &Result<V, Error>) {
     let (status, diagnostic) = match result {
         Ok(_) => (MLN_STATUS_OK, LentText::default()),
         Err(error) => (error.status(), LentText::new(error.message())),
@@ -149,8 +182,6 @@ fn invoke<V: CompletionValue>(
             size: size_of::<mln_completion_result>() as u32,
             status,
             value_size: value.stride,
-            generation: generations.snapshot,
-            render_update_generation: generations.render_update,
             diagnostic: diagnostic.view(),
             value: value.items,
             value_count: value.count,
@@ -221,37 +252,30 @@ pub(crate) struct Completion(Option<Sink>);
 
 impl Completion {
     /// Delivers the result: to the callback now, or through its queue.
-    pub(crate) fn complete<V: CompletionValue>(mut self, result: Result<V, Error>, generations: Generations) {
+    pub(crate) fn complete<V: CompletionValue>(mut self, result: Result<V, Error>) {
         if let Some(sink) = self.0.take() {
-            sink.deliver(result, generations);
+            sink.deliver(result);
         }
     }
 }
 
 /// Delivers the result of a runtime command to `sink` once it arrives:
-/// `finish` turns it into the completion's result and generations, on the
-/// thread that resolves it. Without a sink, a failure that isn't a
-/// cancellation is logged as one warning, so it isn't lost.
+/// `finish` turns it into the completion's result, on the thread that
+/// resolves it. Without a sink, a failure that isn't a cancellation is
+/// logged as one warning, so it isn't lost.
 pub(crate) fn forward<T: Send + 'static, V: CompletionValue>(
     completion: mln_runtime::Completion<T>,
     sink: Option<Completion>,
-    finish: impl FnOnce(Result<T, mln_style::error::Error>) -> (Result<V, Error>, Generations) + Send + 'static,
+    finish: impl FnOnce(Result<T, mln_style::error::Error>) -> Result<V, Error> + Send + 'static,
 ) {
-    completion.on_complete(move |result| {
-        let (result, generations) = finish(result);
-        complete_or_log(sink, result, generations);
-    });
+    completion.on_complete(move |result| complete_or_log(sink, finish(result)));
 }
 
 /// Delivers a command's result to `sink`. Without a sink, a failure that
 /// isn't a cancellation is logged as one warning, so it isn't lost.
-pub(crate) fn complete_or_log<V: CompletionValue>(
-    sink: Option<Completion>,
-    result: Result<V, Error>,
-    generations: Generations,
-) {
+pub(crate) fn complete_or_log<V: CompletionValue>(sink: Option<Completion>, result: Result<V, Error>) {
     match sink {
-        Some(sink) => sink.complete(result, generations),
+        Some(sink) => sink.complete(result),
         None => {
             if let Err(error) = result {
                 log_discarded(&error);
@@ -273,7 +297,7 @@ impl Drop for Completion {
     fn drop(&mut self) {
         if let Some(sink) = self.0.take() {
             let cancelled = Error::new(ErrorKind::Cancelled, "asynchronous work was abandoned");
-            sink.deliver::<()>(Err(cancelled), Generations::default());
+            sink.deliver::<()>(Err(cancelled));
         }
     }
 }
@@ -297,7 +321,6 @@ pub(crate) mod tests {
         terminated: bool,
         values: Vec<u64>,
         value_size: u32,
-        generations: Generations,
     }
 
     static SEEN: Mutex<Vec<(usize, Seen)>> = Mutex::new(Vec::new());
@@ -322,7 +345,6 @@ pub(crate) mod tests {
             terminated: bytes[diagnostic.size] == 0,
             values,
             value_size: result.value_size,
-            generations: Generations { snapshot: result.generation, render_update: result.render_update_generation },
         };
         SEEN.lock().push((user_data as usize, seen));
         Log::record(UserData::new(user_data), 'c');
@@ -364,8 +386,7 @@ pub(crate) mod tests {
     fn an_accepted_completion_runs_and_releases_exactly_once() {
         let log = Log::new();
         let user_data = log.pointer('1');
-        let generations = Generations { snapshot: 3, render_update: 4 };
-        pending(&descriptor(user_data, 0)).accept().complete(Ok(Values(vec![7, 8])), generations);
+        pending(&descriptor(user_data, 0)).accept().complete(Ok(Values(vec![7, 8])));
         assert_eq!(log.take(), "1c1r");
         assert_eq!(
             seen(user_data),
@@ -375,7 +396,6 @@ pub(crate) mod tests {
                 terminated: true,
                 values: vec![7, 8],
                 value_size: 8,
-                generations,
             }]
         );
     }
@@ -385,7 +405,7 @@ pub(crate) mod tests {
         let log = Log::new();
         let user_data = log.pointer('1');
         let error = Error::new(ErrorKind::NotFound, "no such layer");
-        pending(&descriptor(user_data, 0)).accept().complete::<()>(Err(error), Generations::default());
+        pending(&descriptor(user_data, 0)).accept().complete::<()>(Err(error));
         let [seen] = <[Seen; 1]>::try_from(seen(user_data)).unwrap();
         assert_eq!(
             (seen.status, seen.diagnostic.as_str(), seen.terminated),
@@ -422,8 +442,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_command_without_a_completion_logs_its_failure_as_a_warning() {
-        let finish =
-            |result: Result<(), mln_style::error::Error>| (result.map_err(Error::from), Generations::default());
+        let finish = |result: Result<(), mln_style::error::Error>| result.map_err(Error::from);
         let warnings = discard_warnings(|| {
             forward(mln_runtime::Completion::ready(Ok(())), None, finish);
             let failed = mln_style::error::Error::new(ErrorKind::InvalidState, "map has no open command group");
@@ -476,7 +495,7 @@ pub(crate) mod tests {
         let log = Log::new();
         let queue = queue();
         let user_data = log.pointer('1');
-        pending(&descriptor(user_data, queue)).accept().complete(Ok(Values(vec![5])), Generations::default());
+        pending(&descriptor(user_data, queue)).accept().complete(Ok(Values(vec![5])));
         assert_eq!(log.take(), "");
         // SAFETY: a null diagnostic.
         assert_eq!(unsafe { mln_delivery_queue_dispatch(queue, core::ptr::null_mut()) }, MLN_STATUS_OK);
@@ -491,7 +510,7 @@ pub(crate) mod tests {
         let (queue, _) = queue_with_abandon(Some(Log::abandon));
         // Queued, and accepted but unresolved; neither has a release.
         let queued = mln_completion { release_user_data: None, ..descriptor(log.pointer('1'), queue) };
-        pending(&queued).accept().complete(Ok(()), Generations::default());
+        pending(&queued).accept().complete(Ok(()));
         let in_flight =
             pending(&mln_completion { release_user_data: None, ..descriptor(log.pointer('2'), queue) }).accept();
         mln_delivery_queue_release(queue);

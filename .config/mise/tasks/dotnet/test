@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Check the .NET binding's format, and run its tests (bindings/dotnet/tests) against this checkout's C library"
+#MISE tools={"core:dotnet"="10.0.403"}
+#MISE depends=["dotnet:build"]
+#MISE env={DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1", TESTINGPLATFORM_TELEMETRY_OPTOUT="1"}
+#USAGE arg "[args]..." var=#true help="Arguments to `dotnet test`, such as `--filter-method '*Stream*'`"
+# The generated source must read as handwritten C# would: `dotnet format`
+# checks it with the rest, but not the test platform's own generated files.
+set -euo pipefail
+eval "set -- ${usage_args:-}"
+cd bindings/dotnet
+dotnet format MapLibre.Native.slnx --verify-no-changes --no-restore --include-generated \
+  --exclude tests/MapLibre.Native.Tests/obj
+# A test waits on the library's events, never on a clock of its own, and the
+# runner ends a run that hangs.
+dotnet test --solution MapLibre.Native.slnx --no-build --timeout 10m "$@"
