@@ -114,6 +114,25 @@ pub(super) fn resolve(
             two_phase.insert(owner.clone());
         }
     }
+    // The dispose of an object with methods that take it after a release
+    // returns the completion of the teardown, which the binding keeps the
+    // handle for those methods until; any other dispose returns nothing.
+    for (at, function) in &functions {
+        let Some(owner) = function.owner.as_ref().filter(|_| function.role == Role::Dispose) else { continue };
+        let taken_after =
+            functions.iter().any(|(_, method)| method.owner.as_ref() == Some(owner) && method.after_release);
+        match (taken_after, &function.result) {
+            (true, Some(TypeRef::Completion(None))) | (false, None) => {}
+            (true, _) => errors.push(format!(
+                "{at}: `{owner}` has methods that take it after a release, so its dispose returns \
+                 `Result<Completion<()>, Error>`, which resolves once its teardown ends"
+            )),
+            (false, _) => errors.push(format!(
+                "{at}: `{owner}` has no methods that take it after a release, so its dispose returns \
+                 `Result<(), Error>`"
+            )),
+        }
+    }
     for (_, def) in &mut types {
         if let TypeKind::Object { phases } = &mut def.kind
             && two_phase.contains(&def.id)

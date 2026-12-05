@@ -1375,22 +1375,26 @@ pub const HostWork = struct {
         try support.call(c.mln_host_work_release, .{ self.handle, &raw_completion }, diagnostic);
     }
 
-    /// Ends the work in the background.
+    /// Ends the work in the background, once a service runs what it left.
+    ///
+    /// The functions that take `self` after a release take it until the
+    /// teardown that this starts ends. A dispose while a release or dispose is
+    /// pending leaves `self` to that teardown.
     ///
     /// C: `mln_host_work_dispose`
     pub fn dispose(self: HostWork, diagnostic: ?*Diagnostic) Error!void {
         try support.call(c.mln_host_work_dispose, .{self.handle}, diagnostic);
     }
 
-    /// Runs the work that's ready, and finishes a pending release; the result
-    /// is how many services ran.
+    /// Runs the work that's ready, and finishes a pending release or dispose;
+    /// the result is how many services ran.
     ///
     /// `self` belongs to the first thread that calls one of its thread-bound
     /// functions, until it's released: a call from another thread fails with
     /// `error.WrongThread`.
     ///
-    /// It takes `self` while its release is pending, until that release
-    /// completes.
+    /// It takes `self` while a release or dispose of it is pending, until the
+    /// teardown that it started ends.
     ///
     /// C: `mln_host_work_service`
     pub fn service(self: HostWork, diagnostic: ?*Diagnostic) Error!u32 {

@@ -1,7 +1,9 @@
 //! Objects of the binding surface as Python objects.
 //!
 //! A generated class holds its object in a [`Handle`], which a call that
-//! consumes the object retires, as does a release or dispose that succeeds. Each object has one Python object at a time:
+//! consumes the object retires, as does a release or dispose that succeeds,
+//! or the end of the teardown that it started for an object with methods
+//! that take it after a release. Each object has one Python object at a time:
 //! its class's [`Identity`] maps the surface's object, which compares by
 //! identity, to a weak reference to the Python object, so that a result or
 //! an event that names an object gives the host's own. The entry goes when
@@ -9,9 +11,10 @@
 //! object, and dropping one never blocks.
 
 use core::hash::Hash;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::thread::ThreadId;
 
+use mln_runtime::Completion;
 use mln_style::error::Error;
 use mln_style::hash::HashMap;
 use parking_lot::Mutex;
@@ -22,7 +25,8 @@ use pyo3::{PyClass, PyTypeInfo};
 /// The object that a Python object holds, until a call consumes it or
 /// tears it down.
 pub(crate) struct Handle<T> {
-    object: Mutex<Slot<T>>,
+    /// The object, shared with the end of a teardown that retires it.
+    object: Arc<Mutex<Slot<T>>>,
     /// What errors call the object, such as "runtime".
     what: &'static str,
     /// The thread that the first thread-bound call came from.
@@ -55,7 +59,7 @@ enum Slot<T> {
 
 impl<T: Clone> Handle<T> {
     pub(crate) fn new(object: T, what: &'static str) -> Self {
-        Self { object: Mutex::new(Slot::Live(object)), what, thread: Mutex::new(None) }
+        Self { object: Arc::new(Mutex::new(Slot::Live(object))), what, thread: Mutex::new(None) }
     }
 
     /// The object, for a call.
@@ -107,6 +111,35 @@ impl<T: Clone> Handle<T> {
         if let Slot::Live(object) = &*slot {
             *slot = Slot::Releasing(object.clone());
         }
+    }
+
+    /// The object, for a dispose whose teardown ends later, which marks the
+    /// object's release as pending as [`begin_release`](Self::begin_release)
+    /// does. `None` when a release or dispose is pending already, or a call
+    /// retired the object, which leaves nothing to do.
+    #[expect(dead_code, reason = "no method of the surface is thread-bound or taken after a release yet")]
+    pub(crate) fn begin_dispose(&self) -> Option<T> {
+        let mut slot = self.object.lock();
+        let Slot::Live(object) = &*slot else { return None };
+        let object = object.clone();
+        *slot = Slot::Releasing(object.clone());
+        Some(object)
+    }
+
+    /// Retires the handle once `ended`, the teardown that a dispose started,
+    /// ends: until then, only the calls that take the object after a release
+    /// take it.
+    #[expect(dead_code, reason = "no method of the surface is thread-bound or taken after a release yet")]
+    pub(crate) fn release_when(&self, ended: Completion<()>)
+    where
+        T: Send + 'static,
+    {
+        let slot = Arc::clone(&self.object);
+        ended.on_complete(move |_| {
+            let released = core::mem::replace(&mut *slot.lock(), Slot::Released);
+            // Outside the lock: the object's drop may run its teardown.
+            drop(released);
+        });
     }
 
     /// The object, for a call that consumes it: the handle is retired

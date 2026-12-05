@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 
 use mln_ffi_model::index::{Segment, Target};
-use mln_ffi_model::schema::{Doc, ErrorDoc, ErrorKind, Overflow, Pass, Platform, TypeDef, TypeKind, TypeRef};
+use mln_ffi_model::schema::{Doc, ErrorDoc, ErrorKind, Overflow, Pass, Platform, Role, TypeDef, TypeKind, TypeRef};
 
 use super::names;
 use super::plan::{Plan, PyFunction, Returns, Shape};
@@ -120,9 +120,18 @@ pub(crate) fn function(plan: &Plan<'_>, function: &PyFunction<'_>, width: usize)
             words(owner)
         ));
     }
+    if let Some(owner) = model.owner.as_deref().filter(|_| model.role == Role::Dispose && model.result.is_some()) {
+        extra.push(format!(
+            "The methods that take the {} after a release take it until the teardown that this starts ends. A dispose \
+             while a release or dispose is pending leaves the {0} to that teardown.",
+            words(owner)
+        ));
+    }
     if let Some(owner) = model.owner.as_deref().filter(|_| model.after_release) {
-        extra
-            .push(format!("It takes the {} while its release is pending, until that release completes.", words(owner)));
+        extra.push(format!(
+            "It takes the {} while a release or dispose of it is pending, until the teardown that it started ends.",
+            words(owner)
+        ));
     }
     if let Some(platforms) = &model.platforms {
         extra.push(format!(

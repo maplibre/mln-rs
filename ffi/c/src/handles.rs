@@ -257,6 +257,27 @@ impl<T> HandleTable<T> {
         }
     }
 
+    /// Starts a dispose of `handle`'s object, whose teardown ends later:
+    /// marks its release as pending, as [`begin_release`](Self::begin_release)
+    /// does, and returns the object. Returns `None` when a release or dispose
+    /// of the object is pending already, or retired the handle, which leaves
+    /// the handle to that teardown.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the disposes of objects with methods taken after a release call it")
+    )]
+    pub(crate) fn begin_dispose(&self, handle: u64) -> Result<Option<Arc<T>>, Error> {
+        let mut table = self.slots.lock();
+        if let Some(slot) = table.live_mut(self.kind, handle) {
+            if slot.releasing {
+                return Ok(None);
+            }
+            slot.releasing = true;
+            return Ok(slot.object.clone());
+        }
+        if table.issued(self.kind, handle) { Ok(None) } else { Err(self.fault(&table, handle)) }
+    }
+
     /// Retires `handle` and returns the object it named. Every copy of the
     /// handle is stale from here on.
     pub(crate) fn remove(&self, handle: u64) -> Result<Arc<T>, Error> {
@@ -438,6 +459,13 @@ pub(crate) fn resolve_as<T: CObject>(handle: u64, access: Access) -> Result<T, E
 #[expect(dead_code, reason = "the releases of objects with methods taken after a release call it")]
 pub(crate) fn begin_release<T: CObject>(handle: u64) -> Result<(), Error> {
     T::table().begin_release(handle)
+}
+
+/// Starts a dispose of `handle`'s object, as [`HandleTable::begin_dispose`]
+/// does.
+#[expect(dead_code, reason = "the disposes of objects with methods taken after a release call it")]
+pub(crate) fn begin_dispose<T: CObject>(handle: u64) -> Result<Option<T>, Error> {
+    Ok(T::table().begin_dispose(handle)?.map(|entry| T::object(&entry)))
 }
 
 /// The object that `handle` names, or `None` for the null handle.
@@ -736,6 +764,26 @@ mod tests {
         std::thread::scope(|scope| {
             scope.spawn(|| assert!(table.get_as(next, bound).is_ok()));
         });
+    }
+
+    #[test]
+    fn a_dispose_takes_the_object_once_and_leaves_a_pending_teardown_alone() {
+        let table = HandleTable::<()>::new(HandleKind::Map);
+        let after_release = Access { thread_bound: false, after_release: true };
+        let handle = table.insert(Arc::new(())).unwrap();
+        assert!(table.begin_dispose(handle).unwrap().is_some());
+        // The handle names the object only for the calls that take it after a
+        // release, and a second dispose leaves it to the first.
+        assert_eq!(table.get(handle).unwrap_err().status(), MLN_STATUS_INVALID_STATE);
+        assert!(table.get_as(handle, after_release).is_ok());
+        assert!(table.begin_dispose(handle).unwrap().is_none());
+        table.remove(handle).unwrap();
+        assert!(table.begin_dispose(handle).unwrap().is_none());
+
+        let released = table.insert(Arc::new(())).unwrap();
+        table.begin_release(released).unwrap();
+        assert!(table.begin_dispose(released).unwrap().is_none());
+        assert_eq!(table.begin_dispose(0).unwrap_err().status(), MLN_STATUS_INVALID_ARGUMENT);
     }
 
     #[test]

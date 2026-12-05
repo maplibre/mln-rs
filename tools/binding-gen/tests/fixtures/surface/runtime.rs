@@ -576,13 +576,14 @@ pub struct HostWork(Arc<HostWorkState>);
 /// What a [`HostWork`] holds.
 pub struct HostWorkState {
     services: Mutex<u32>,
-    /// What completes a pending release, which the next service runs.
-    release: Mutex<Option<Resolve>>,
+    /// What completes the pending release or dispose, which the next service
+    /// ends.
+    release: Mutex<Vec<Resolve>>,
     /// What filters the work's requests.
     filter: Mutex<Option<Box<dyn RequestFilter>>>,
 }
 
-/// What completes a pending release.
+/// What completes a pending release or dispose.
 type Resolve = Box<dyn FnOnce(Result<(), Error>) + Send>;
 
 #[ffi::export]
@@ -592,29 +593,23 @@ impl HostWork {
     pub fn new(services: u32) -> Result<Self, Error> {
         Ok(Self(Arc::new(HostWorkState {
             services: Mutex::new(services),
-            release: Mutex::new(None),
+            release: Mutex::new(Vec::new()),
             filter: Mutex::new(None),
         })))
     }
 
     /// Ends the work once a service runs what it left.
     pub fn release(&self) -> Result<Completion<()>, Error> {
-        let (completion, resolve) = mln_runtime::testing::pending();
-        *self.0.release.lock() = Some(Box::new(resolve));
-        Ok(completion)
+        Ok(self.end())
     }
 
-    /// Ends the work in the background.
-    pub fn dispose(&self) -> Result<(), Error> {
-        let release = self.0.release.lock().take();
-        if let Some(release) = release {
-            release(Ok(()));
-        }
-        Ok(())
+    /// Ends the work in the background, once a service runs what it left.
+    pub fn dispose(&self) -> Result<Completion<()>, Error> {
+        Ok(self.end())
     }
 
-    /// Runs the work that's ready, and finishes a pending release; the
-    /// result is how many services ran.
+    /// Runs the work that's ready, and finishes a pending release or
+    /// dispose; the result is how many services ran.
     #[ffi(thread_bound, after_release, c_result = "count")]
     pub fn service(&self) -> Result<u32, Error> {
         let count = {
@@ -622,7 +617,10 @@ impl HostWork {
             *services += 1;
             *services
         };
-        self.dispose()?;
+        let ended = core::mem::take(&mut *self.0.release.lock());
+        for end in ended {
+            end(Ok(()));
+        }
         Ok(count)
     }
 
@@ -630,6 +628,15 @@ impl HostWork {
     #[ffi(thread_bound, c_result = "count")]
     pub fn get_service_count(&self) -> Result<u32, Error> {
         Ok(*self.0.services.lock())
+    }
+}
+
+impl HostWork {
+    /// A completion that the next service resolves, as the end of the work.
+    fn end(&self) -> Completion<()> {
+        let (completion, resolve) = mln_runtime::testing::pending();
+        self.0.release.lock().push(Box::new(resolve));
+        completion
     }
 }
 

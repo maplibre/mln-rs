@@ -599,6 +599,10 @@ fn a_call_that_fails_to_create_an_object_leaves_its_registrations_user_data_with
     assert_eq!(RELEASED.load(Ordering::SeqCst), 0);
     // SAFETY: the host's handle.
     assert_eq!(unsafe { mln_host_work_dispose(work, null_mut()) }, MLN_STATUS_OK);
+    // The service that ends the work's teardown lets go of the handler.
+    let mut count = 0;
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_host_work_service(work, &raw mut count, null_mut()) }, MLN_STATUS_OK);
     assert_eq!(RELEASED.load(Ordering::SeqCst), 1);
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_runtime_dispose(runtime, null_mut()) }, MLN_STATUS_OK);
@@ -1054,4 +1058,32 @@ fn a_thread_bound_method_refuses_other_threads_and_one_taken_after_release_runs_
     assert_eq!(service(mln_host_work_service), (MLN_STATUS_OK, 2));
     assert_eq!(results.take(), [(MLN_STATUS_OK, vec![])]);
     assert_eq!(service(mln_host_work_service).0, MLN_STATUS_INVALID_STATE);
+}
+
+#[test]
+fn a_dispose_keeps_the_handle_for_the_methods_taken_after_release_until_the_teardown_ends() {
+    let mut work: mln_host_work = 0;
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_host_work_new(0, &raw mut work, null_mut()) }, MLN_STATUS_OK);
+    let service = |function: unsafe extern "C" fn(mln_host_work, *mut u32, *mut mln_diagnostic) -> mln_status| {
+        let mut count = 0;
+        // SAFETY: valid arguments.
+        let status = unsafe { function(work, &raw mut count, null_mut()) };
+        (status, count)
+    };
+    // SAFETY: valid arguments.
+    let dispose = || unsafe { mln_host_work_dispose(work, null_mut()) };
+    assert_eq!(dispose(), MLN_STATUS_OK);
+    assert_eq!(service(mln_host_work_get_service_count).0, MLN_STATUS_INVALID_STATE);
+    // A second dispose, or a release, leaves the handle to the teardown that
+    // the first started.
+    assert_eq!(dispose(), MLN_STATUS_OK);
+    let results = Results::new(|_| ());
+    let completion = results.completion();
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_host_work_release(work, &raw const completion, null_mut()) }, MLN_STATUS_INVALID_STATE);
+    // The service that ends the teardown retires the handle.
+    assert_eq!(service(mln_host_work_service), (MLN_STATUS_OK, 1));
+    assert_eq!(service(mln_host_work_service).0, MLN_STATUS_INVALID_STATE);
+    assert_eq!(dispose(), MLN_STATUS_OK);
 }

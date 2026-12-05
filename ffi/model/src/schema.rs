@@ -727,7 +727,9 @@ pub enum Role {
     Constructor,
     /// Starts an orderly teardown of a two-phase object.
     Release,
-    /// Tears a two-phase object down in the background.
+    /// Tears a two-phase object down in the background. The dispose of an
+    /// object with `after_release` methods returns the completion of its
+    /// teardown, which the binding keeps the object for those methods until.
     Dispose,
     /// Takes an object as its receiver.
     Method,

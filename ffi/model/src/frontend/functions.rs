@@ -4,7 +4,9 @@
 //! returns `Self` or `Result<Self, Error>` is a constructor. On an object,
 //! `release(&self) -> Result<Completion<()>, Error>` and
 //! `dispose(&self) -> Result<(), Error>` together make the object
-//! two-phase; one without the other is an error. A function that takes
+//! two-phase; one without the other is an error. The dispose of an object
+//! with `after_release` methods returns `Result<Completion<()>, Error>`
+//! instead, which the extractor checks across the object's impls. A function that takes
 //! `&self` is a method, and one that takes `self` a method that consumes
 //! its receiver.
 
@@ -167,8 +169,13 @@ fn lower_fn(
             Role::Release
         }
         (Some(_), true) if name == "dispose" => {
-            if consumes || !params.is_empty() || result.is_some() || !fallible {
-                errors.at(sig, "`dispose` is `pub fn dispose(&self) -> Result<(), Error>`");
+            let ends = matches!(result, None | Some(TypeRef::Completion(None)));
+            if consumes || !params.is_empty() || !ends || !fallible {
+                errors.at(
+                    sig,
+                    "`dispose` is `pub fn dispose(&self) -> Result<(), Error>`, or `Result<Completion<()>, Error>` \
+                     for an object with `after_release` methods",
+                );
             }
             Role::Dispose
         }
@@ -190,6 +197,9 @@ fn lower_fn(
         }
     };
 
+    // A dispose's completion stays with the binding, which retires the
+    // handle once it resolves: the call itself returns at once.
+    let completes = completes && role != Role::Dispose;
     let execution = match (role, helpers.execution, completes) {
         (Role::Release, None, _) => Execution::Lifecycle,
         (Role::Release, Some((_, span)), _) => {

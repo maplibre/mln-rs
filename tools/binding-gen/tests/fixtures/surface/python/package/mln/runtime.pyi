@@ -432,18 +432,23 @@ class HostWork:
         """Ends the work once a service runs what it left."""
 
     def dispose(self) -> None:
-        """Ends the work in the background."""
+        """Ends the work in the background, once a service runs what it left.
+
+        The methods that take the host work after a release take it until the
+        teardown that this starts ends. A dispose while a release or dispose is
+        pending leaves the host work to that teardown.
+        """
 
     def service(self) -> int:
-        """Runs the work that's ready, and finishes a pending release; the result is
-        how many services ran.
+        """Runs the work that's ready, and finishes a pending release or dispose; the
+        result is how many services ran.
 
         The host work belongs to the first thread that calls one of its
         thread-bound methods, until it's released: a call from another thread
         raises :class:`~mln.errors.WrongThreadError`.
 
-        It takes the host work while its release is pending, until that release
-        completes.
+        It takes the host work while a release or dispose of it is pending, until
+        the teardown that it started ends.
         """
 
     def get_service_count(self) -> int:

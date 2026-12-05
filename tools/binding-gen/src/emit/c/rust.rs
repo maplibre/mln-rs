@@ -944,7 +944,10 @@ impl<'a> Generator<'a> {
 
     /// The body of a two-phase object's dispose, which retires the handle
     /// whether or not the object's dispose succeeds, and succeeds on a handle
-    /// that was retired already.
+    /// that was retired already. An object with methods that take it after a
+    /// release keeps its handle for them until the teardown that its dispose
+    /// returns the completion of ends, and leaves a handle whose release or
+    /// dispose is pending to that teardown.
     fn dispose(&mut self, function: &Function) -> Result<Vec<TokenStream>, String> {
         let Some(owner) = &function.owner else { return Err(format!("`{}`: a dispose has no owner", function.id)) };
         let owner = self.model.ty(owner)?;
@@ -952,6 +955,27 @@ impl<'a> Generator<'a> {
         let handles = self.krate_module("handles");
         let handle = format_ident!("{}", receiver(owner)?);
         let method = format_ident!("{}", function.name);
+        if function.result.is_some() {
+            let error = self.error();
+            let comment = self
+                .comment("A handle whose release or dispose is pending, or that one retired, leaves nothing to do.");
+            let pending = self.comment(
+                "The handle names the object for the methods that take it after a release until the teardown ends.",
+            );
+            return Ok(vec![quote! {
+                #comment
+                if let Some(object) = #handles::begin_dispose::<#ty>(#handle)? {
+                    #pending
+                    match object.#method() {
+                        Ok(ended) => ended.on_complete(move |_| drop(#handles::remove::<#ty>(#handle))),
+                        Err(error) => {
+                            drop(#handles::remove::<#ty>(#handle));
+                            return Err(#error::from(error));
+                        }
+                    }
+                }
+            }]);
+        }
         let comment = self.comment("A handle that a release or dispose retired already leaves nothing to do.");
         Ok(vec![quote! {
             #comment

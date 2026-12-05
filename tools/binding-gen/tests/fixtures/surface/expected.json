@@ -2515,10 +2515,12 @@
       "role": "dispose",
       "execution": "immediate",
       "params": [],
-      "result": null,
+      "result": {
+        "completion": null
+      },
       "fallible": true,
       "doc": {
-        "summary": "Ends the work in the background."
+        "summary": "Ends the work in the background, once a service runs what it left."
       }
     },
     {
@@ -2539,7 +2541,7 @@
       "thread_bound": true,
       "after_release": true,
       "doc": {
-        "summary": "Runs the work that's ready, and finishes a pending release; the result is how many services ran."
+        "summary": "Runs the work that's ready, and finishes a pending release or dispose; the result is how many services ran."
       }
     },
     {

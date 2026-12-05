@@ -612,7 +612,8 @@ pub(crate) fn lent_result(model: &Model<'_>, function: &Function) -> bool {
 /// its object after a release does so.
 pub(crate) fn receiver_lifetimes(model: &Model<'_>, function: &Function) -> Result<Vec<String>, String> {
     let mut lines = Vec::new();
-    if !function.thread_bound && !function.after_release {
+    let ends_later = function.role == Role::Dispose && function.result.is_some();
+    if !function.thread_bound && !function.after_release && !ends_later {
         return Ok(lines);
     }
     let owner =
@@ -624,8 +625,17 @@ pub(crate) fn receiver_lifetimes(model: &Model<'_>, function: &Function) -> Resu
              released: a call of this function from another thread returns MLN_STATUS_WRONG_THREAD."
         ));
     }
+    if ends_later {
+        lines.push(format!(
+            "The functions that take `{receiver}` after a release take it until the teardown that this starts ends. \
+             A dispose while a release or dispose is pending leaves `{receiver}` to that teardown."
+        ));
+    }
     if function.after_release {
-        lines.push(format!("It takes `{receiver}` while its release is pending, until that release completes."));
+        lines.push(format!(
+            "It takes `{receiver}` while a release or dispose of it is pending, until the teardown that it started \
+             ends."
+        ));
     }
     Ok(lines)
 }
@@ -812,6 +822,8 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
     }
     let optional = matches!(function.result, Some(TypeRef::Optional(_)));
     let result = match &function.result {
+        // A dispose's completion stays with the binding.
+        _ if function.role == Role::Dispose => None,
         Some(TypeRef::Optional(inner)) => Some(&**inner),
         result => result.as_ref(),
     };

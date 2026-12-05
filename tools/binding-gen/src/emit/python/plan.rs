@@ -403,6 +403,8 @@ impl<'a> Plan<'a> {
             }
             (Some(_), Some(_)) => return Err(fail("a stream callback with a result but a command's")),
             (None, None) => Returns::Nothing,
+            // A dispose's completion stays with the binding.
+            (Some(TypeRef::Completion(None)), None) if function.role == Role::Dispose => Returns::Nothing,
             (Some(TypeRef::Completion(value)), None) => Returns::Completion(value.as_deref()),
             (Some(TypeRef::Started(object)), None) => Returns::Started(object),
             (Some(result), None) => Returns::Value(result),

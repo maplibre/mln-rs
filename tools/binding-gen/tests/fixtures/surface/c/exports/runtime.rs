@@ -1696,7 +1696,7 @@ pub(crate) unsafe extern "C" fn mln_host_work_release(
     })
 }
 
-/// Ends the work in the background.
+/// Ends the work in the background, once a service runs what it left.
 ///
 /// # Safety
 ///
@@ -1707,15 +1707,24 @@ pub(crate) unsafe extern "C" fn mln_host_work_dispose(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        // A handle that a release or dispose retired already leaves nothing to do.
-        if let Some(object) = handles::retire::<HostWork>(work)? {
-            object.dispose()?;
+        // A handle whose release or dispose is pending, or that one retired, leaves nothing to do.
+        if let Some(object) = handles::begin_dispose::<HostWork>(work)? {
+            // The handle names the object for the methods that take it after a release until the
+            // teardown ends.
+            match object.dispose() {
+                Ok(ended) => ended.on_complete(move |_| drop(handles::remove::<HostWork>(work))),
+                Err(error) => {
+                    drop(handles::remove::<HostWork>(work));
+                    return Err(Error::from(error));
+                }
+            }
         }
         Ok(())
     })
 }
 
-/// Runs the work that's ready, and finishes a pending release; the result is how many services ran.
+/// Runs the work that's ready, and finishes a pending release or dispose; the result is how many
+/// services ran.
 ///
 /// # Safety
 ///

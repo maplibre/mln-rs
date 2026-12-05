@@ -774,21 +774,29 @@ MLN_API mln_status mln_host_work_release(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
-/** Ends the work in the background. */
+/**
+ * Ends the work in the background, once a service runs what it left.
+ *
+ * Lifetimes:
+ * The functions that take `work` after a release take it until the teardown
+ * that this starts ends. A dispose while a release or dispose is pending leaves
+ * `work` to that teardown.
+ */
 MLN_API mln_status mln_host_work_dispose(
   mln_host_work work, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**
- * Runs the work that's ready, and finishes a pending release; the result is how
- * many services ran.
+ * Runs the work that's ready, and finishes a pending release or dispose; the
+ * result is how many services ran.
  *
  * Lifetimes:
  * `work` belongs to the first thread that calls one of its thread-bound
  * functions, until it's released: a call of this function from another thread
  * returns MLN_STATUS_WRONG_THREAD.
  *
- * It takes `work` while its release is pending, until that release completes.
+ * It takes `work` while a release or dispose of it is pending, until the
+ * teardown that it started ends.
  */
 MLN_API mln_status mln_host_work_service(
   mln_host_work work, uint32_t* out_count, mln_diagnostic* out_diagnostic

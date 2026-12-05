@@ -56,6 +56,10 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
                 "a.rs:22:8: `point`: only an object is lent as `&Object`: pass a record by value",
                 "a.rs:26:8: an `Option<mode>` parameter has no none of its own: options are their defaults",
                 "a.rs:30:8: an `Option<mode>` result has no none of its own: options are their defaults",
+                "a.rs:37:6: `work` has methods that take it after a release, so its dispose returns \
+                 `Result<Completion<()>, Error>`",
+                "a.rs:54:6: `job` has no methods that take it after a release, so its dispose returns `Result<(), \
+                 Error>`",
             ]),
         ),
         (

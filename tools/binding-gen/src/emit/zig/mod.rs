@@ -1843,6 +1843,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
         }
         match &function.result {
             None => {}
+            // A dispose's completion stays with C, which retires the handle
+            // once the teardown ends.
+            Some(TypeRef::Completion(None)) if function.role == Role::Dispose => {}
             Some(TypeRef::Completion(value)) => {
                 let value = match value.as_deref() {
                     // Text and bytes are both `[]const u8`, which a
@@ -2044,8 +2047,18 @@ impl<'m, 'a> Emitter<'m, 'a> {
                     .to_owned(),
             );
         }
+        if function.role == Role::Dispose && function.result.is_some() {
+            notes.push(
+                "The functions that take `self` after a release take it until the teardown that this starts ends. A \
+                 dispose while a release or dispose is pending leaves `self` to that teardown."
+                    .to_owned(),
+            );
+        }
         if function.after_release {
-            notes.push("It takes `self` while its release is pending, until that release completes.".to_owned());
+            notes.push(
+                "It takes `self` while a release or dispose of it is pending, until the teardown that it started ends."
+                    .to_owned(),
+            );
         }
         let extra = Extra {
             errors: &errors_doc,

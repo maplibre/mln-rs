@@ -721,6 +721,10 @@ impl Generator<'_, '_> {
         let doc = doc_lines_attrs(&docs::function(self.plan, function, DOC_WIDTH));
         let signature = signature(function);
         let receiver = match function.shape {
+            // A dispose whose teardown ends later leaves a pending one to end.
+            Shape::Method if function.model.role == Role::Dispose && function.model.result.is_some() => Some(quote! {
+                let Some(object) = self.0.begin_dispose() else { return Ok(()) };
+            }),
             // A teardown of an object that a call retired already does nothing.
             Shape::Method if function.model.role == Role::Dispose => Some(quote! {
                 let Some(object) = self.0.live() else { return Ok(()) };
@@ -817,7 +821,22 @@ impl Generator<'_, '_> {
         let params = sync_params(function);
         let this = if function.shape == Shape::Method { quote!(&self,) } else { quote!() };
         let (returns, mut finish) = self.finish(function, &call, &quote!('py))?;
-        if function.model.role == Role::Dispose {
+        if function.model.role == Role::Dispose && function.model.result.is_some() {
+            // The methods that take the object after a release take it until
+            // the teardown ends.
+            finish = quote! {
+                match runtime::call(py, move || #call) {
+                    Ok(ended) => {
+                        self.0.release_when(ended);
+                        Ok(())
+                    }
+                    Err(error) => {
+                        self.0.release();
+                        Err(error)
+                    }
+                }
+            };
+        } else if function.model.role == Role::Dispose {
             finish = quote! {
                 runtime::call(py, move || #call)?;
                 self.0.release();

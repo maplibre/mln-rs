@@ -123,6 +123,11 @@ The rest comes from types and names:
   object that was released or disposed already does nothing and succeeds, so a
   host's cleanup may dispose whatever happened before; a second release fails
   with `ErrorKind::InvalidState`. In C, disposing a retired handle succeeds too.
+  An object with `after_release` methods disposes with
+  `dispose(&self) -> Result<Completion<()>, Error>` instead, whose completion
+  resolves once the teardown that a release or dispose started ends, even when
+  an earlier one started it. The binding keeps it, never giving it to the host,
+  and keeps the object for those methods until it resolves.
 - An options or record field of type `Option<T>` has a bit unless `T` can hold
   "none" itself, as text, JSON, a platform object, an object or an error kind
   can. A `Vec` field defaults to empty, options inside options to their
@@ -227,10 +232,13 @@ own terms:
   fails with C's `MLN_STATUS_WRONG_THREAD`, Zig's `error.WrongThread` and
   Python's `mln.errors.WrongThreadError`.
 - `#[ffi(after_release)]` lets a two-phase object's method take its object while
-  its release is pending, until that release completes, as a release that waits
-  for the host to service the object's last work needs. Other methods fail with
-  `ErrorKind::InvalidState` from the release on, and the binding retires the
-  handle once the release completes, or at a dispose.
+  a release or dispose of it is pending, until the teardown that it started
+  ends, as a teardown that waits for the host to service the object's last work
+  needs. Other methods fail with `ErrorKind::InvalidState` from the release or
+  dispose on, and the binding retires the handle once the teardown ends: when
+  the release completes, or the dispose's completion resolves. A dispose while a
+  release or dispose is pending leaves the object to that teardown, and
+  succeeds.
 - `#[ffi(result_len = param)]` writes a returned list as long as the list
   parameter `param` to the caller's array of that length, C's `T* out_<word>`,
   so its items hold no memory and aren't sized records.
@@ -343,12 +351,12 @@ lists every kind that the surface raises when it is called, and
 the lists are complete for the surface, so no flag marks them complete, but for
 one rule that they leave out: every method of a two-phase object fails with
 `ErrorKind::InvalidState` once the object was released or disposed, except an
-`after_release` method while its release is pending. A binding adds the failures
-of its own form, which the surface can't raise, and documents them in its own
-terms: C adds `MLN_STATUS_INVALID_STATE` for a released handle or delivery
-queue, `MLN_STATUS_INVALID_ARGUMENT` for a struct size, a `fields` bit or an
-enum value that it doesn't know, and `MLN_STATUS_WRONG_THREAD` for a call from a
-thread that can't make it.
+`after_release` method while a release or dispose of it is pending. A binding
+adds the failures of its own form, which the surface can't raise, and documents
+them in its own terms: C adds `MLN_STATUS_INVALID_STATE` for a released handle
+or delivery queue, `MLN_STATUS_INVALID_ARGUMENT` for a struct size, a `fields`
+bit or an enum value that it doesn't know, and `MLN_STATUS_WRONG_THREAD` for a
+call from a thread that can't make it.
 
 C's statuses are `mln_ffi_model::c::Status`: one for each kind, and
 `WRONG_THREAD`, which only C's projection has, as the bindings that hide the
