@@ -616,8 +616,9 @@ impl Generator<'_, '_> {
         let encoded = self.plan.encoded.contains(id.as_str());
         let consumed = self.plan.consumed.contains(id.as_str());
         let identity = encoded || constructor.is_some();
-        // A class that nothing reads the object of yet only holds it.
-        let unread = (functions.is_empty() && !decoded).then(
+        // A class that nothing reads the object of yet only holds it; a
+        // scope's `close` ends it.
+        let unread = (functions.is_empty() && !decoded && !scoped(def)).then(
             || quote!(#[expect(dead_code, reason = "no method or argument of the surface reads the object yet")]),
         );
         self.items.push(quote! {
