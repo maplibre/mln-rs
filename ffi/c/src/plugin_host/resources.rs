@@ -6,8 +6,8 @@ use core::ffi::c_void;
 use glam::Vec2;
 use mln_engine::draw::ground::{GroundHeights, height_binding};
 use mln_engine::draw::{
-    AfterGpu, Composite, Depth, Draw, DrawRange, Draws, GpuEnd, LendAt, Mesh, MeshDesc, Resources, Textures, Uniforms,
-    VertexAttribute, VertexBinding,
+    Composite, Depth, Draw, DrawRange, Draws, GpuEnd, LendAt, Mesh, MeshDesc, Resources, SendAfterGpu, Textures,
+    Uniforms, VertexAttribute, VertexBinding,
 };
 use mln_engine::layer::dynamic::{DynamicPrepareCx, DynamicTileCx};
 use mln_gfx::color_mode::ColorMode;
@@ -32,6 +32,8 @@ use mln_plugin_abi::wire::{
     decode_draws_push_borrowed, decode_draws_set_block_req_borrowed,
 };
 use mln_plugin_abi::{GuestOp, decode_wire, pod};
+#[cfg(target_family = "wasm")]
+use mln_style::error::ErrorKind;
 use mln_style::types::LayerBlendType;
 
 use crate::error::Error;
@@ -40,8 +42,8 @@ use crate::plugin_host::program::{
     resolve as resolve_program, resolve_attribute_name, resolve_uniform_block, wire_to_attribute_format,
 };
 use crate::plugin_host::{
-    BorrowedEntry, HostReply, abi_error, lookup_borrowed, next_handle, overscaled_tile_id, parse_registration_target,
-    to_projection_variant_wire, unwrapped_tile_id, with_render_handles,
+    BorrowedEntry, GLOBAL_HANDLES, HandleOwner, HostReply, abi_error, lookup_borrowed, next_handle, overscaled_tile_id,
+    parse_registration_target, to_projection_variant_wire, unwrapped_tile_id, with_render_handles,
 };
 
 // ---------------------------------------------------------------------------
@@ -237,11 +239,15 @@ fn to_draw_options(opts: WireDrawOptions) -> Draw {
     Draw { order: opts.order, opaque: opts.opaque, depth, clip: opts.clip }
 }
 
-fn convert_vertex_binding(program: &'static Program, binding: &WireVertexBinding) -> Result<VertexBinding, Error> {
+fn convert_vertex_binding(
+    owner: HandleOwner,
+    program: &'static Program,
+    binding: &WireVertexBinding,
+) -> Result<VertexBinding, Error> {
     if binding.stride == 0 {
         return Err(Error::invalid_argument("vertex_binding.stride must not be zero"));
     }
-    let buf = with_render_handles(|tables| tables.vertex_buffers.get(&binding.buffer_handle).cloned())
+    let buf = with_render_handles(|tables| tables.vertex_buffers.get(owner, binding.buffer_handle).cloned())
         .ok_or_else(|| Error::invalid_argument(format!("unknown vertex_buffer handle {}", binding.buffer_handle)))?;
     let mut attrs = Vec::with_capacity(binding.attributes.len());
     for raw in &binding.attributes {
@@ -256,7 +262,7 @@ fn convert_vertex_binding(program: &'static Program, binding: &WireVertexBinding
 // 0x0700: GPU Resources
 // ---------------------------------------------------------------------------
 
-pub(crate) fn create_vertices(handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn create_vertices(owner: HandleOwner, handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
     let res = borrow_resources(handle)?;
     let CreateVerticesReq { vertex_count, stride, dynamic } = decode_wire(req).map_err(abi_error)?;
     if stride == 0 {
@@ -274,58 +280,58 @@ pub(crate) fn create_vertices(handle: u64, req: &[u8], payload: &[u8]) -> Result
     let buf = res.with_result(|r| Ok(if dynamic { r.dynamic_vertices(payload) } else { r.vertices(payload) }))?;
     let id = next_handle();
     with_render_handles(|tables| {
-        tables.vertex_buffers.insert(id, buf);
+        tables.vertex_buffers.insert(owner, id, buf);
     });
     Ok(HostReply::reply(pod::encode_u64(id).to_vec()))
 }
 
-pub(crate) fn update_vertices(handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn update_vertices(owner: HandleOwner, handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
     let res = borrow_resources(handle)?;
     let HandleReq { handle: vb_handle } = decode_wire(req).map_err(abi_error)?;
-    let Some(vb) = with_render_handles(|tables| tables.vertex_buffers.get(&vb_handle).cloned()) else {
+    let Some(vb) = with_render_handles(|tables| tables.vertex_buffers.get(owner, vb_handle).cloned()) else {
         return HostReply::wire(&BoolReply { value: false });
     };
     let ok = res.with_result(|r| Ok(r.update_vertices(&vb, payload)))?;
     HostReply::wire(&BoolReply { value: ok })
 }
 
-pub(crate) fn create_indexes(handle: u64, payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn create_indexes(owner: HandleOwner, handle: u64, payload: &[u8]) -> Result<HostReply, Error> {
     let res = borrow_resources(handle)?;
     let indexes = pod::decode_u16_slice(payload).map_err(abi_error)?;
     let buf = res.with_result(|r| Ok(r.indexes(&indexes)))?;
     let id = next_handle();
     with_render_handles(|tables| {
-        tables.index_buffers.insert(id, buf);
+        tables.index_buffers.insert(owner, id, buf);
     });
     Ok(HostReply::reply(pod::encode_u64(id).to_vec()))
 }
 
-pub(crate) fn quad_indexes(handle: u64) -> Result<HostReply, Error> {
+pub(crate) fn quad_indexes(owner: HandleOwner, handle: u64) -> Result<HostReply, Error> {
     let res = borrow_resources(handle)?;
     let buf = res.with_result(|r| Ok(r.quad_indexes()))?;
     let id = next_handle();
     with_render_handles(|tables| {
-        tables.index_buffers.insert(id, buf);
+        tables.index_buffers.insert(owner, id, buf);
     });
     Ok(HostReply::reply(pod::encode_u64(id).to_vec()))
 }
 
-pub(crate) fn create_texture(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn create_texture(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let res = borrow_resources(handle)?;
     let CreateTextureReq { format, sampler } = decode_wire(req).map_err(abi_error)?;
     let tex = res.with_result(|r| Ok(r.texture(to_texture_format(format), to_sampler(sampler))))?;
     let tex_id = tex.id();
     let id = next_handle();
     with_render_handles(|tables| {
-        tables.textures.insert(id, tex);
+        tables.textures.insert(owner, id, tex);
     });
     HostReply::wire(&TextureInfoReply { handle: id, id: tex_id })
 }
 
-pub(crate) fn write_texture(handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn write_texture(owner: HandleOwner, handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
     let res = borrow_resources(handle)?;
     let WriteTextureReq { texture_handle, x, y, width, height, is_region } = decode_wire(req).map_err(abi_error)?;
-    let tex = with_render_handles(|tables| tables.textures.get(&texture_handle).cloned())
+    let tex = with_render_handles(|tables| tables.textures.get(owner, texture_handle).cloned())
         .ok_or_else(|| Error::invalid_argument(format!("unknown texture handle {texture_handle}")))?;
     res.with_result(|r| {
         if is_region {
@@ -339,22 +345,22 @@ pub(crate) fn write_texture(handle: u64, req: &[u8], payload: &[u8]) -> Result<H
     Ok(HostReply::empty())
 }
 
-pub(crate) fn create_target(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn create_target(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let res = borrow_resources(handle)?;
     let CreateTargetReq { width, height, channel_type, clear_color } = decode_wire(req).map_err(abi_error)?;
     let clear = Rgba::new(clear_color.r, clear_color.g, clear_color.b, clear_color.a);
     let target = res.with_result(|r| Ok(r.target(Size::new(width, height), to_channel_type(channel_type), clear)))?;
     let id = next_handle();
     with_render_handles(|tables| {
-        tables.targets.insert(id, target);
+        tables.targets.insert(owner, id, target);
     });
     Ok(HostReply::reply(pod::encode_u64(id).to_vec()))
 }
 
-pub(crate) fn target_set_size(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn target_set_size(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let res = borrow_resources(handle)?;
     let TargetSetSizeReq { target_handle, width, height } = decode_wire(req).map_err(abi_error)?;
-    let target = with_render_handles(|tables| tables.targets.get(&target_handle).cloned())
+    let target = with_render_handles(|tables| tables.targets.get(owner, target_handle).cloned())
         .ok_or_else(|| Error::invalid_argument(format!("unknown target handle {target_handle}")))?;
     res.with_result(|r| {
         target.set_size(r, Size::new(width, height));
@@ -363,44 +369,44 @@ pub(crate) fn target_set_size(handle: u64, req: &[u8]) -> Result<HostReply, Erro
     Ok(HostReply::empty())
 }
 
-pub(crate) fn target_holds(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn target_holds(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let res = borrow_resources(handle)?;
     let HandleReq { handle: target_handle } = decode_wire(req).map_err(abi_error)?;
-    let Some(target) = with_render_handles(|tables| tables.targets.get(&target_handle).cloned()) else {
+    let Some(target) = with_render_handles(|tables| tables.targets.get(owner, target_handle).cloned()) else {
         return HostReply::wire(&BoolReply { value: false });
     };
     let holds = res.with_result(|r| Ok(target.holds(r)))?;
     HostReply::wire(&BoolReply { value: holds })
 }
 
-pub(crate) fn target_texture(handle: u64) -> Result<HostReply, Error> {
-    let Some(target) = with_render_handles(|tables| tables.targets.get(&handle).cloned()) else {
+pub(crate) fn target_texture(owner: HandleOwner, handle: u64) -> Result<HostReply, Error> {
+    let Some(target) = with_render_handles(|tables| tables.targets.get(owner, handle).cloned()) else {
         return HostReply::wire(&Option::<TextureInfoReply>::None);
     };
     let tex = target.texture().clone();
     let tex_id = tex.id();
     let id = next_handle();
     with_render_handles(|tables| {
-        tables.textures.insert(id, tex);
+        tables.textures.insert(owner, id, tex);
     });
     HostReply::wire(&Some(TextureInfoReply { handle: id, id: tex_id }))
 }
 
-pub(crate) fn create_mesh(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn create_mesh(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let res = borrow_resources(handle)?;
     let desc: WireMeshDesc = decode_wire(req).map_err(abi_error)?;
-    let program = resolve_program(desc.program_handle)?;
+    let program = resolve_program(owner, desc.program_handle)?;
     let variant = to_projection_variant_wire(desc.projection_variant);
     let color_mode = to_color_mode(desc.color_mode);
     let cull_face_mode = to_cull_face_mode(desc.cull_face_mode);
     let mode = to_draw_mode(desc.draw_mode);
 
-    let indexes = with_render_handles(|tables| tables.index_buffers.get(&desc.indexes_handle).cloned())
+    let indexes = with_render_handles(|tables| tables.index_buffers.get(owner, desc.indexes_handle).cloned())
         .ok_or_else(|| Error::invalid_argument(format!("unknown index_buffer handle {}", desc.indexes_handle)))?;
 
     let mut vertices = Vec::with_capacity(desc.vertex_bindings.len() + 1);
     for b in &desc.vertex_bindings {
-        vertices.push(convert_vertex_binding(program, b)?);
+        vertices.push(convert_vertex_binding(owner, program, b)?);
     }
 
     let mut instances = if desc.instance_bindings.is_empty() {
@@ -408,7 +414,7 @@ pub(crate) fn create_mesh(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     } else {
         let mut inst = Vec::with_capacity(desc.instance_bindings.len() + 1);
         for b in &desc.instance_bindings {
-            inst.push(convert_vertex_binding(program, b)?);
+            inst.push(convert_vertex_binding(owner, program, b)?);
         }
         Some(inst)
     };
@@ -416,7 +422,7 @@ pub(crate) fn create_mesh(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let mut uniforms = Uniforms::default();
     if let Some(paint_handle) = desc.paint_attributes_handle {
         let (paint_uniforms, paint_binding) = with_render_handles(|tables| {
-            tables.paint_attributes.get(&paint_handle).map(|p| (p.uniforms, p.vertices.clone()))
+            tables.paint_attributes.get(owner, paint_handle).map(|p| (p.uniforms, p.vertices.clone()))
         })
         .ok_or_else(|| Error::invalid_argument(format!("unknown paint_attributes handle {paint_handle}")))?;
         uniforms = paint_uniforms;
@@ -460,7 +466,7 @@ pub(crate) fn create_mesh(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
             if let Some(tex_handle) = maybe_handle {
                 let tex = tables
                     .textures
-                    .get(tex_handle)
+                    .get(owner, *tex_handle)
                     .ok_or_else(|| Error::invalid_argument(format!("unknown texture handle {tex_handle}")))?;
                 textures[slot] = Some(tex.clone());
             }
@@ -485,12 +491,12 @@ pub(crate) fn create_mesh(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let seq = mesh.seq();
     let id = next_handle();
     with_render_handles(|tables| {
-        tables.meshes.insert(id, mesh);
+        tables.meshes.insert(owner, id, mesh);
     });
     HostReply::wire(&MeshInfoReply { handle: id, seq })
 }
 
-pub(crate) fn mesh_set_texture(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn mesh_set_texture(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let res = borrow_resources(handle)?;
     let MeshSetTextureReq { mesh_handle, slot, texture_handle } = decode_wire(req).map_err(abi_error)?;
     let slot = slot as usize;
@@ -499,7 +505,7 @@ pub(crate) fn mesh_set_texture(handle: u64, req: &[u8]) -> Result<HostReply, Err
     }
     let tex = match texture_handle {
         Some(th) => Some(
-            with_render_handles(|tables| tables.textures.get(&th).cloned())
+            with_render_handles(|tables| tables.textures.get(owner, th).cloned())
                 .ok_or_else(|| Error::invalid_argument(format!("unknown texture handle {th}")))?,
         ),
         None => None,
@@ -507,7 +513,7 @@ pub(crate) fn mesh_set_texture(handle: u64, req: &[u8]) -> Result<HostReply, Err
     with_render_handles(|tables| -> Result<(), Error> {
         let mesh = tables
             .meshes
-            .get(&mesh_handle)
+            .get(owner, mesh_handle)
             .ok_or_else(|| Error::invalid_argument(format!("unknown mesh handle {mesh_handle}")))?;
         res.with_result(|r| {
             mesh.set_texture(r, slot, tex.as_ref());
@@ -517,7 +523,7 @@ pub(crate) fn mesh_set_texture(handle: u64, req: &[u8]) -> Result<HostReply, Err
     Ok(HostReply::empty())
 }
 
-pub(crate) fn mesh_set_sampler(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn mesh_set_sampler(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let res = borrow_resources(handle)?;
     let MeshSetSamplerReq { mesh_handle, slot, sampler } = decode_wire(req).map_err(abi_error)?;
     let slot = slot as usize;
@@ -528,7 +534,7 @@ pub(crate) fn mesh_set_sampler(handle: u64, req: &[u8]) -> Result<HostReply, Err
     with_render_handles(|tables| -> Result<(), Error> {
         let mesh = tables
             .meshes
-            .get(&mesh_handle)
+            .get(owner, mesh_handle)
             .ok_or_else(|| Error::invalid_argument(format!("unknown mesh handle {mesh_handle}")))?;
         res.with_result(|r| {
             mesh.set_sampler(r, slot, Some(state));
@@ -538,13 +544,13 @@ pub(crate) fn mesh_set_sampler(handle: u64, req: &[u8]) -> Result<HostReply, Err
     Ok(HostReply::empty())
 }
 
-pub(crate) fn mesh_set_paint(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn mesh_set_paint(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let res = borrow_resources(handle)?;
     let MeshSetPaintReq { mesh_handle, paint_handle } = decode_wire(req).map_err(abi_error)?;
     let binding = with_render_handles(|tables| {
         tables
             .paint_attributes
-            .get(&paint_handle)
+            .get(owner, paint_handle)
             .map(|p| p.vertices.clone())
             .ok_or_else(|| Error::invalid_argument(format!("unknown paint_attributes handle {paint_handle}")))
     })?;
@@ -552,7 +558,7 @@ pub(crate) fn mesh_set_paint(handle: u64, req: &[u8]) -> Result<HostReply, Error
         with_render_handles(|tables| -> Result<(), Error> {
             let mesh = tables
                 .meshes
-                .get(&mesh_handle)
+                .get(owner, mesh_handle)
                 .ok_or_else(|| Error::invalid_argument(format!("unknown mesh handle {mesh_handle}")))?;
             res.with_result(|r| {
                 mesh.set_paint(r, &binding);
@@ -563,21 +569,21 @@ pub(crate) fn mesh_set_paint(handle: u64, req: &[u8]) -> Result<HostReply, Error
     Ok(HostReply::empty())
 }
 
-pub(crate) fn mesh_bind_vertices(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn mesh_bind_vertices(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let res = borrow_resources(handle)?;
     let MeshBindVerticesReq { mesh_handle, binding } = decode_wire(req).map_err(abi_error)?;
     let program = with_render_handles(|tables| {
         tables
             .meshes
-            .get(&mesh_handle)
+            .get(owner, mesh_handle)
             .map(Mesh::program)
             .ok_or_else(|| Error::invalid_argument(format!("unknown mesh handle {mesh_handle}")))
     })?;
-    let vb = convert_vertex_binding(program, &binding)?;
+    let vb = convert_vertex_binding(owner, program, &binding)?;
     with_render_handles(|tables| -> Result<(), Error> {
         let mesh = tables
             .meshes
-            .get(&mesh_handle)
+            .get(owner, mesh_handle)
             .ok_or_else(|| Error::invalid_argument(format!("unknown mesh handle {mesh_handle}")))?;
         res.with_result(|r| {
             mesh.bind_vertices(r, &vb);
@@ -587,55 +593,61 @@ pub(crate) fn mesh_bind_vertices(handle: u64, req: &[u8]) -> Result<HostReply, E
     Ok(HostReply::empty())
 }
 
-pub(crate) fn texture_clone(handle: u64) -> Result<HostReply, Error> {
-    let tex = with_render_handles(|tables| tables.textures.get(&handle).cloned())
+pub(crate) fn texture_clone(owner: HandleOwner, handle: u64) -> Result<HostReply, Error> {
+    let tex = with_render_handles(|tables| tables.textures.get(owner, handle).cloned())
         .ok_or_else(|| Error::invalid_argument(format!("unknown texture handle {handle}")))?;
     let tex_id = tex.id();
     let id = next_handle();
     with_render_handles(|tables| {
-        tables.textures.insert(id, tex);
+        tables.textures.insert(owner, id, tex);
     });
     HostReply::wire(&TextureInfoReply { handle: id, id: tex_id })
 }
 
-pub(crate) fn vertex_buffer_release(handle: u64) -> HostReply {
+pub(crate) fn vertex_buffer_release(owner: HandleOwner, handle: u64) -> HostReply {
     if handle != 0 {
-        with_render_handles(|tables| tables.vertex_buffers.remove(&handle));
+        let removed = with_render_handles(|tables| tables.vertex_buffers.remove(owner, handle));
+        drop(removed);
     }
     HostReply::empty()
 }
 
-pub(crate) fn index_buffer_release(handle: u64) -> HostReply {
+pub(crate) fn index_buffer_release(owner: HandleOwner, handle: u64) -> HostReply {
     if handle != 0 {
-        with_render_handles(|tables| tables.index_buffers.remove(&handle));
+        let removed = with_render_handles(|tables| tables.index_buffers.remove(owner, handle));
+        drop(removed);
     }
     HostReply::empty()
 }
 
-pub(crate) fn texture_release(handle: u64) -> HostReply {
+pub(crate) fn texture_release(owner: HandleOwner, handle: u64) -> HostReply {
     if handle != 0 {
-        with_render_handles(|tables| tables.textures.remove(&handle));
+        let removed = with_render_handles(|tables| tables.textures.remove(owner, handle));
+        drop(removed);
     }
     HostReply::empty()
 }
 
-pub(crate) fn target_release(handle: u64) -> HostReply {
+pub(crate) fn target_release(owner: HandleOwner, handle: u64) -> HostReply {
     if handle != 0 {
-        with_render_handles(|tables| tables.targets.remove(&handle));
+        let removed = with_render_handles(|tables| tables.targets.remove(owner, handle));
+        drop(removed);
     }
     HostReply::empty()
 }
 
-pub(crate) fn paint_attributes_release(handle: u64) -> HostReply {
+pub(crate) fn paint_attributes_release(owner: HandleOwner, handle: u64) -> HostReply {
     if handle != 0 {
-        with_render_handles(|tables| tables.paint_attributes.remove(&handle));
+        let removed = with_render_handles(|tables| tables.paint_attributes.remove(owner, handle));
+        drop(removed);
     }
     HostReply::empty()
 }
 
-pub(crate) fn mesh_release(handle: u64) -> HostReply {
+pub(crate) fn mesh_release(owner: HandleOwner, handle: u64) -> HostReply {
     if handle != 0 {
-        with_render_handles(|tables| tables.meshes.remove(&handle));
+        let removed = with_render_handles(|tables| tables.meshes.remove(owner, handle));
+        drop(removed);
     }
     HostReply::empty()
 }
@@ -644,22 +656,28 @@ pub(crate) fn mesh_release(handle: u64) -> HostReply {
 // 0x0105..0x0107: GroundHeights
 // ---------------------------------------------------------------------------
 
-pub(crate) fn ground_heights_create() -> HostReply {
+pub(crate) fn ground_heights_create(owner: HandleOwner) -> HostReply {
     let id = next_handle();
     with_render_handles(|tables| {
-        tables.ground_heights.insert(id, GroundHeights::default());
+        tables.ground_heights.insert(owner, id, GroundHeights::default());
     });
     HostReply::reply(pod::encode_u64(id).to_vec())
 }
 
-pub(crate) fn ground_heights_release(handle: u64) -> HostReply {
+pub(crate) fn ground_heights_release(owner: HandleOwner, handle: u64) -> HostReply {
     if handle != 0 {
-        with_render_handles(|tables| tables.ground_heights.remove(&handle));
+        let removed = with_render_handles(|tables| tables.ground_heights.remove(owner, handle));
+        drop(removed);
     }
     HostReply::empty()
 }
 
-pub(crate) fn ground_heights_apply(handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn ground_heights_apply(
+    owner: HandleOwner,
+    handle: u64,
+    req: &[u8],
+    payload: &[u8],
+) -> Result<HostReply, Error> {
     let GroundHeightsApplyReq { mesh_handle, resources_handle, frame_handle, tile_id, attribute_name } =
         decode_wire(req).map_err(abi_error)?;
     let res = borrow_resources(resources_handle)?;
@@ -668,7 +686,7 @@ pub(crate) fn ground_heights_apply(handle: u64, req: &[u8], payload: &[u8]) -> R
     let program = with_render_handles(|tables| {
         tables
             .meshes
-            .get(&mesh_handle)
+            .get(owner, mesh_handle)
             .map(Mesh::program)
             .ok_or_else(|| Error::invalid_argument(format!("unknown mesh handle {mesh_handle}")))
     })?;
@@ -679,7 +697,7 @@ pub(crate) fn ground_heights_apply(handle: u64, req: &[u8], payload: &[u8]) -> R
     with_render_handles(|tables| -> Result<(), Error> {
         let already = tables
             .ground_heights
-            .get(&handle)
+            .get(owner, handle)
             .ok_or_else(|| Error::invalid_argument(format!("unknown ground_heights handle {handle}")))?
             .are_of(ground);
         if already {
@@ -701,14 +719,14 @@ pub(crate) fn ground_heights_apply(handle: u64, req: &[u8], payload: &[u8]) -> R
         let vb = {
             let heights = tables
                 .ground_heights
-                .get_mut(&handle)
+                .get_mut(owner, handle)
                 .ok_or_else(|| Error::invalid_argument(format!("unknown ground_heights handle {handle}")))?;
             res.with_result(|r| Ok(heights.write(r, ground, &sampled)))?
         };
         if let Some(vb) = vb {
             let mesh = tables
                 .meshes
-                .get(&mesh_handle)
+                .get(owner, mesh_handle)
                 .ok_or_else(|| Error::invalid_argument(format!("unknown mesh handle {mesh_handle}")))?;
             let binding = height_binding(&vb, static_attr);
             res.with_result(|r| {
@@ -725,13 +743,13 @@ pub(crate) fn ground_heights_apply(handle: u64, req: &[u8], payload: &[u8]) -> R
 // 0x0800: Draws & AfterGpu
 // ---------------------------------------------------------------------------
 
-pub(crate) fn draws_push(handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn draws_push(owner: HandleOwner, handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
     let draws = borrow_draws(handle)?;
     decode_draws_push_borrowed(req, payload, |target_handle, mesh_handle, tile, options, slices| {
         let draw = to_draw_options(options);
         let target = match target_handle {
             Some(th) => Some(
-                with_render_handles(|tables| tables.targets.get(&th).cloned())
+                with_render_handles(|tables| tables.targets.get(owner, th).cloned())
                     .ok_or_else(|| Error::invalid_argument(format!("unknown target handle {th}")))?,
             ),
             None => None,
@@ -739,7 +757,7 @@ pub(crate) fn draws_push(handle: u64, req: &[u8], payload: &[u8]) -> Result<Host
         with_render_handles(|tables| -> Result<(), Error> {
             let mesh = tables
                 .meshes
-                .get(&mesh_handle)
+                .get(owner, mesh_handle)
                 .ok_or_else(|| Error::invalid_argument(format!("unknown mesh handle {mesh_handle}")))?;
             let group = match target.as_ref() {
                 Some(t) => draws.target(t),
@@ -759,14 +777,14 @@ pub(crate) fn draws_push(handle: u64, req: &[u8], payload: &[u8]) -> Result<Host
     Ok(HostReply::empty())
 }
 
-pub(crate) fn draws_set_block(handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn draws_set_block(owner: HandleOwner, handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
     let draws = borrow_draws(handle)?;
     let (target_handle, program_handle, buffer_name) = decode_draws_set_block_req_borrowed(req).map_err(abi_error)?;
-    let program = resolve_program(program_handle)?;
+    let program = resolve_program(owner, program_handle)?;
     let block = resolve_uniform_block(program, buffer_name)?;
     let target = match target_handle {
         Some(th) => Some(
-            with_render_handles(|tables| tables.targets.get(&th).cloned())
+            with_render_handles(|tables| tables.targets.get(owner, th).cloned())
                 .ok_or_else(|| Error::invalid_argument(format!("unknown target handle {th}")))?,
         ),
         None => None,
@@ -779,12 +797,12 @@ pub(crate) fn draws_set_block(handle: u64, req: &[u8], payload: &[u8]) -> Result
     Ok(HostReply::empty())
 }
 
-pub(crate) fn draws_set_composite(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn draws_set_composite(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let draws = borrow_draws(handle)?;
     let DrawsSetCompositeReq { target_handle, composite } = decode_wire(req).map_err(abi_error)?;
     let target = match target_handle {
         Some(th) => Some(
-            with_render_handles(|tables| tables.targets.get(&th).cloned())
+            with_render_handles(|tables| tables.targets.get(owner, th).cloned())
                 .ok_or_else(|| Error::invalid_argument(format!("unknown target handle {th}")))?,
         ),
         None => None,
@@ -799,7 +817,16 @@ pub(crate) fn draws_set_composite(handle: u64, req: &[u8]) -> Result<HostReply, 
     Ok(HostReply::empty())
 }
 
-pub(crate) fn draws_lend(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn draws_lend(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+    #[cfg(target_family = "wasm")]
+    if matches!(owner, HandleOwner::Wasm(_)) {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            "Draws::lend is not supported for standalone WebAssembly plugins",
+        ));
+    }
+    #[cfg(not(target_family = "wasm"))]
+    let _ = owner;
     let draws = borrow_draws(handle)?;
     let at = match LendAtPod::from_bytes(req).map_err(abi_error)? {
         LendAtPod::BeforePasses => LendAt::BeforePasses,
@@ -809,45 +836,50 @@ pub(crate) fn draws_lend(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     Ok(HostReply::empty())
 }
 
-fn resolve_after_gpu(handle: u64) -> Result<AfterGpu, Error> {
+fn resolve_after_gpu(owner: HandleOwner, handle: u64) -> Result<SendAfterGpu, Error> {
     if let Some(BorrowedEntry::AfterGpu(ptr)) = lookup_borrowed(handle) {
         // SAFETY: borrowed handle is valid for the enclosing synchronous `LayerLend` call.
-        return Ok(unsafe { &*ptr }.clone());
+        return Ok(unsafe { &*ptr }.send_handle());
     }
-    with_render_handles(|tables| tables.after_gpus.get(&handle).cloned())
+    GLOBAL_HANDLES
+        .lock()
+        .after_gpus
+        .get(owner, handle)
+        .cloned()
         .ok_or_else(|| Error::invalid_argument(format!("unknown after_gpu handle {handle}")))
 }
 
-pub(crate) fn after_gpu_clone(handle: u64) -> Result<HostReply, Error> {
-    let cloned = resolve_after_gpu(handle)?;
+pub(crate) fn after_gpu_clone(owner: HandleOwner, handle: u64) -> Result<HostReply, Error> {
+    let cloned = resolve_after_gpu(owner, handle)?;
     let id = next_handle();
-    with_render_handles(|tables| {
-        tables.after_gpus.insert(id, cloned);
-    });
+    GLOBAL_HANDLES.lock().after_gpus.insert(owner, id, cloned);
     Ok(HostReply::reply(pod::encode_u64(id).to_vec()))
 }
 
-pub(crate) fn after_gpu_release(handle: u64) -> HostReply {
+pub(crate) fn after_gpu_release(owner: HandleOwner, handle: u64) -> HostReply {
     if handle != 0 {
-        with_render_handles(|tables| tables.after_gpus.remove(&handle));
+        let removed = GLOBAL_HANDLES.lock().after_gpus.remove(owner, handle);
+        drop(removed);
     }
     HostReply::empty()
 }
 
-pub(crate) fn after_gpu_push(handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
-    let after_gpu = resolve_after_gpu(handle)?;
+pub(crate) fn after_gpu_push(owner: HandleOwner, handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+    let after_gpu = resolve_after_gpu(owner, handle)?;
     let callback_id = pod::decode_u64(req).map_err(abi_error)?;
-    let target = parse_registration_target(payload, callback_id, false)?;
-    target.accept();
-    after_gpu.push(move |end| {
-        let gpu_end = match end {
-            GpuEnd::Finished => GpuEndPod::Completed,
-            GpuEnd::Lost => GpuEndPod::ContextLost,
-        };
-        if !crate::process_exit::exiting() {
-            let _ = target.invoke(GuestOp::GpuEnd, callback_id, &gpu_end.to_bytes(), &[]);
-        }
-        drop(target);
-    });
-    Ok(HostReply::empty())
+    let target = parse_registration_target(owner, payload, callback_id, false)?;
+    Ok(HostReply::empty().with_on_commit(move || {
+        target.accept();
+        after_gpu.push(move |end| {
+            let gpu_end = match end {
+                GpuEnd::Finished => GpuEndPod::Completed,
+                GpuEnd::Lost => GpuEndPod::ContextLost,
+            };
+            if !crate::process_exit::exiting() {
+                let _ = target.invoke_isolated(GuestOp::GpuEnd, callback_id, &gpu_end.to_bytes(), &[]);
+            }
+            drop(target);
+        });
+        Ok(())
+    }))
 }

@@ -150,13 +150,16 @@ mod tile_worker {
     #[expect(unreachable_pub, reason = "wasm-bindgen exports only `pub` functions")]
     #[wasm_bindgen(js_name = mlnWebServeTileWorker)]
     pub fn serve(port: &web_sys::MessagePort, registry: Option<u64>) -> Result<(), JsValue> {
-        let registry = match registry {
-            None | Some(0) => crate::registry::registry(),
-            Some(handle) => crate::registry::resolve(handle)
-                .map(|entry| std::sync::Arc::clone(&entry.registry))
-                .map_err(|error| JsValue::from_str(error.message()))?,
+        let (registry, keep_alive) = match registry {
+            None | Some(0) => (crate::registry::registry(), None),
+            Some(handle) => {
+                let entry = crate::registry::resolve(handle).map_err(|error| JsValue::from_str(error.message()))?;
+                let keep_alive = std::sync::Arc::clone(&entry.keep_alive);
+                let keep_alive: std::sync::Arc<dyn std::any::Any + Send + Sync> = keep_alive;
+                (std::sync::Arc::clone(&entry.registry), Some(keep_alive))
+            }
         };
-        mln_runtime::web::tile_worker::serve(port, registry);
+        mln_runtime::web::tile_worker::serve_with_keep_alive(port, registry, keep_alive);
         Ok(())
     }
 }

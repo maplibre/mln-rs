@@ -2,7 +2,7 @@
 //! `DynamicLayerInstance` RPC bridge over `mln_plugin_abi`.
 
 use std::any::Any;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use mln_engine::draw::{Draws, LendAt, Lent};
@@ -46,8 +46,9 @@ use crate::plugin_host::context::{HostBuildCx, HostEvaluateCx, HostPrepareCx, Ho
 use crate::plugin_host::query::{HostFrameQueryCx, HostHitCx};
 use crate::plugin_host::resources::HostDraws;
 use crate::plugin_host::{
-    BorrowedEntry, CallScope, GuestTarget, HostReply, abi_error, from_projection_variant_pod, instant_to_ns,
-    next_handle, parse_registration_target, to_layer_input, to_translate_anchor_pod, with_registration,
+    BorrowedEntry, CallScope, GuestTarget, HandleOwner, HostReply, abi_error, from_projection_variant_pod,
+    instant_to_ns, next_handle, parse_registration_target, to_layer_input, to_translate_anchor_pod, validate_color,
+    with_registration,
 };
 
 // ---------------------------------------------------------------------------
@@ -63,7 +64,7 @@ impl Drop for PluginTileState {
     fn drop(&mut self) {
         if self.handle != 0 && !crate::process_exit::exiting() {
             crate::export::catch_and_log(|| {
-                let _ = self.target.invoke(GuestOp::LayerDestroyTileResources, self.handle, &[], &[]);
+                let _ = self.target.invoke_isolated(GuestOp::LayerDestroyTileResources, self.handle, &[], &[]);
             });
         }
     }
@@ -76,7 +77,13 @@ impl Drop for PluginTileState {
 struct PluginLayerHandler {
     name: &'static str,
     registration_id: u64,
-    target: Arc<GuestTarget>,
+    target: Weak<GuestTarget>,
+}
+
+impl PluginLayerHandler {
+    fn snapshot_binding(&self) -> Option<(u64, Arc<GuestTarget>)> {
+        Some((self.registration_id, self.target.upgrade()?))
+    }
 }
 
 struct PluginLayerInstance {
@@ -90,7 +97,7 @@ impl Drop for PluginLayerInstance {
     fn drop(&mut self) {
         if !crate::process_exit::exiting() {
             crate::export::catch_and_log(|| {
-                let _ = self.target.invoke(GuestOp::LayerDestroyInstance, self.instance_handle, &[], &[]);
+                let _ = self.target.invoke_isolated(GuestOp::LayerDestroyInstance, self.instance_handle, &[], &[]);
             });
         }
     }
@@ -107,10 +114,13 @@ impl DynamicLayerInstance for DisabledLayerInstance {
 
 impl DynamicLayerHandler for PluginLayerHandler {
     fn create_instance(&self, values: &DynamicLayerValues) -> Box<dyn DynamicLayerInstance> {
+        let Some((registration_id, target)) = self.snapshot_binding() else {
+            return Box::new(DisabledLayerInstance);
+        };
         let scope = CallScope::enter();
         let evaluated = scope.register(BorrowedEntry::EvaluatedLayer(core::ptr::from_ref(values.evaluated.as_ref())));
         let req = LayerCreateInstanceReqPod { evaluated }.to_bytes();
-        let reply = match self.target.invoke(GuestOp::LayerCreateInstance, self.registration_id, &req, &[]) {
+        let reply = match target.invoke_scoped(&scope, GuestOp::LayerCreateInstance, registration_id, &req, &[]) {
             Ok(reply) => reply,
             Err(err) => {
                 tracing::error!(
@@ -140,19 +150,17 @@ impl DynamicLayerHandler for PluginLayerHandler {
                 }
             }
         };
-        Box::new(PluginLayerInstance {
-            name: self.name,
-            instance_handle,
-            target: Arc::clone(&self.target),
-            warned_unsupported_lend: false,
-        })
+        Box::new(PluginLayerInstance { name: self.name, instance_handle, target, warned_unsupported_lend: false })
     }
 
     fn tile_fade(&self, layer: &DynamicEvaluatedLayer) -> Duration {
+        let Some((registration_id, target)) = self.snapshot_binding() else {
+            return Duration::ZERO;
+        };
         let scope = CallScope::enter();
         let evaluated = scope.register(BorrowedEntry::EvaluatedLayer(core::ptr::from_ref(layer)));
         let req = pod::encode_u64(evaluated);
-        let Ok(reply) = self.target.invoke(GuestOp::LayerTileFadeNs, self.registration_id, &req, &[]) else {
+        let Ok(reply) = target.invoke_scoped(&scope, GuestOp::LayerTileFadeNs, registration_id, &req, &[]) else {
             return Duration::ZERO;
         };
         drop(scope);
@@ -161,6 +169,9 @@ impl DynamicLayerHandler for PluginLayerHandler {
     }
 
     fn build_bucket(&self, cx: &mut DynamicBuildCx<'_>) -> Result<Option<DynamicBucket>, StyleError> {
+        let Some((registration_id, target)) = self.snapshot_binding() else {
+            return Err(StyleError::failed(format!("plugin layer '{}' owner has been released", self.name)));
+        };
         let mut host_cx = HostBuildCx::new(cx)?;
         let mut bucket = DynamicBucket::default();
         let scope = CallScope::enter();
@@ -168,7 +179,8 @@ impl DynamicLayerHandler for PluginLayerHandler {
         let geometry_builder = scope.register(BorrowedEntry::TileGeometryBuilder(core::ptr::from_mut(&mut bucket)));
         let req = LayerBuildTileGeometryReqPod { build_cx, geometry_builder }.to_bytes();
         let outcome =
-            self.target.invoke_with(GuestOp::LayerBuildTileGeometry, self.registration_id, &req, &[], |_, _| Ok(()));
+            target
+                .invoke_scoped_with(&scope, GuestOp::LayerBuildTileGeometry, registration_id, &req, &[], |_, _| Ok(()));
         drop(scope);
         bucket.draw_resources = host_cx.take_draw_resources();
         drop(host_cx);
@@ -197,11 +209,14 @@ impl DynamicLayerHandler for PluginLayerHandler {
         bytes: &[u8],
         out: &mut ResourceDecodeBuilder,
     ) -> Result<(), StyleError> {
+        let Some((registration_id, target)) = self.snapshot_binding() else {
+            return Err(StyleError::failed(format!("plugin layer '{}' owner has been released", self.name)));
+        };
         let scope = CallScope::enter();
         let builder_handle = scope.register(BorrowedEntry::ResourceBuilder(core::ptr::from_mut(out)));
         let req = DecodeResourceReq { kind, url: url.to_owned(), builder_handle };
         let req_bytes = encode_wire(&req).map_err(|err| StyleError::failed(err.to_string()))?;
-        let outcome = self.target.invoke(GuestOp::LayerDecodeResource, self.registration_id, &req_bytes, bytes);
+        let outcome = target.invoke_scoped(&scope, GuestOp::LayerDecodeResource, registration_id, &req_bytes, bytes);
         drop(scope);
         match outcome {
             Ok(_) => Ok(()),
@@ -214,12 +229,15 @@ impl DynamicLayerHandler for PluginLayerHandler {
     }
 
     fn query_radius(&self, bucket: &DynamicBucket, layer: &DynamicEvaluatedLayer) -> f32 {
+        let Some((registration_id, target)) = self.snapshot_binding() else {
+            return 0.0;
+        };
         let scope = CallScope::enter();
         let geometry = scope.register(BorrowedEntry::TileGeometry(core::ptr::from_ref(bucket)));
         let evaluated = scope.register(BorrowedEntry::EvaluatedLayer(core::ptr::from_ref(layer)));
         let req = LayerQueryRadiusReqPod { geometry, evaluated }.to_bytes();
         let Ok(radius) =
-            self.target.invoke_with(GuestOp::LayerQueryRadius, self.registration_id, &req, &[], |reply, _| {
+            target.invoke_scoped_with(&scope, GuestOp::LayerQueryRadius, registration_id, &req, &[], |reply, _| {
                 Ok(if reply.is_empty() { 0.0 } else { pod::decode_f32(reply).unwrap_or(0.0) })
             })
         else {
@@ -239,15 +257,34 @@ impl DynamicLayerInstance for PluginLayerInstance {
         let evaluated = scope.register(BorrowedEntry::EvaluatedLayer(core::ptr::from_ref(cx.evaluated)));
         let req =
             LayerEvaluateReqPod { evaluate_cx, evaluated, time_point_ns: time_point.map(instant_to_ns) }.to_bytes();
-        let Ok(out) = self.target.invoke_with(GuestOp::LayerEvaluate, self.instance_handle, &req, &[], |reply, _| {
-            EvaluationResultPod::from_bytes(reply).map_err(abi_error)
-        }) else {
+        let Ok(out) = self.target.invoke_scoped_with(
+            &scope,
+            GuestOp::LayerEvaluate,
+            self.instance_handle,
+            &req,
+            &[],
+            |reply, _| EvaluationResultPod::from_bytes(reply).map_err(abi_error),
+        ) else {
             return Evaluation::NONE;
         };
         drop(scope);
         let opaque = out.passes & RENDER_PASS_OPAQUE != 0;
         let draws = opaque || (out.passes & RENDER_PASS_TRANSLUCENT != 0);
-        let solid = out.solid_color.map(|[r, g, b, a]| Color::rgba(r, g, b, a));
+        let solid = match out.solid_color {
+            Some([r, g, b, a]) => match validate_color(r, g, b, a, "evaluation.solid_color") {
+                Ok(color) => Some(color),
+                Err(err) => {
+                    tracing::error!(
+                        target: log_target::GENERAL,
+                        layer_type = self.name,
+                        error = err.message(),
+                        "plugin layer evaluate returned invalid solid_color"
+                    );
+                    return Evaluation::NONE;
+                }
+            },
+            None => None,
+        };
         let repaint_at = out.repaint_after_ns.and_then(|ns| time_point?.checked_add(Duration::from_nanos(ns)));
         let placement = out.placement.map(|p| {
             let overlap = match p.overlap {
@@ -288,7 +325,14 @@ impl DynamicLayerInstance for PluginLayerInstance {
         let evaluated = scope.register(BorrowedEntry::EvaluatedLayer(core::ptr::from_ref(host_cx.evaluated)));
         let update_cx = scope.register(BorrowedEntry::UpdateCx(core::ptr::from_mut(&mut host_cx).cast()));
         let req = LayerUpdateReqPod { update_cx, evaluated }.to_bytes();
-        let _ = self.target.invoke_with(GuestOp::LayerUpdate, self.instance_handle, &req, &[], |_, _| Ok(()));
+        let _ = self.target.invoke_scoped_with(
+            &scope,
+            GuestOp::LayerUpdate,
+            self.instance_handle,
+            &req,
+            &[],
+            |_, _| Ok(()),
+        );
         drop(scope);
     }
 
@@ -319,11 +363,14 @@ impl DynamicLayerInstance for PluginLayerInstance {
             projection_variant,
         }
         .to_bytes();
-        let Ok(out_handle) =
-            self.target.invoke_with(GuestOp::LayerCreateTileResources, self.instance_handle, &req, &[], |reply, _| {
-                Ok(if reply.is_empty() { 0 } else { pod::decode_u64(reply).unwrap_or(0) })
-            })
-        else {
+        let Ok(out_handle) = self.target.invoke_scoped_with(
+            &scope,
+            GuestOp::LayerCreateTileResources,
+            self.instance_handle,
+            &req,
+            &[],
+            |reply, _| Ok(if reply.is_empty() { 0 } else { pod::decode_u64(reply).unwrap_or(0) }),
+        ) else {
             return None;
         };
         drop(scope);
@@ -347,12 +394,21 @@ impl DynamicLayerInstance for PluginLayerInstance {
         let prepare_cx = scope.register(BorrowedEntry::PrepareCx(core::ptr::from_mut(&mut host_cx).cast()));
         let draws = scope.register(BorrowedEntry::Draws(core::ptr::from_mut(&mut host_draws).cast()));
         let req = LayerPrepareReqPod { prepare_cx, evaluated, frame, draws, projection_variant }.to_bytes();
-        let _ = self.target.invoke_with(GuestOp::LayerPrepare, self.instance_handle, &req, &[], |_, _| Ok(()));
+        let _ =
+            self.target
+                .invoke_scoped_with(&scope, GuestOp::LayerPrepare, self.instance_handle, &req, &[], |_, _| Ok(()));
         drop(scope);
     }
 
     fn lend(&mut self, at: LendAt, lent: Lent<'_>) {
         if crate::process_exit::exiting() {
+            return;
+        }
+        #[cfg(target_family = "wasm")]
+        if matches!(self.target.as_ref(), GuestTarget::Wasm { .. }) {
+            // Standalone Wasm plugins only import `mln_plugin_host.host_call`
+            // and cannot resolve host `mln_web_object` WebGL2 handles.
+            self.warn_unsupported_lend();
             return;
         }
         let Lent { raw, frame, projection: frame_projection, layer_depth, after_gpu } = lent;
@@ -399,7 +455,7 @@ impl DynamicLayerInstance for PluginLayerInstance {
         let after_gpu_handle = scope.register(BorrowedEntry::AfterGpu(core::ptr::from_ref(after_gpu)));
         let params = LendParametersPod { after_gpu: after_gpu_handle, frame: lend_frame, stage };
         if let Ok(req_bytes) = params.to_bytes() {
-            let _ = self.target.invoke(GuestOp::LayerLend, self.instance_handle, &req_bytes, &[]);
+            let _ = self.target.invoke_scoped(&scope, GuestOp::LayerLend, self.instance_handle, &req_bytes, &[]);
         }
         drop(scope);
         let _ = web_objects;
@@ -417,7 +473,7 @@ impl DynamicLayerInstance for PluginLayerInstance {
         let scope = CallScope::enter();
         let hit_cx = scope.register(BorrowedEntry::HitCx(core::ptr::from_ref(&host_cx).cast()));
         let req = LayerHitReqPod { hit_cx }.to_bytes();
-        let Ok(reply) = self.target.invoke(GuestOp::LayerHit, self.instance_handle, &req, &[]) else {
+        let Ok(reply) = self.target.invoke_scoped(&scope, GuestOp::LayerHit, self.instance_handle, &req, &[]) else {
             return Hit::Miss;
         };
         drop(scope);
@@ -436,7 +492,7 @@ impl DynamicLayerInstance for PluginLayerInstance {
         let scope = CallScope::enter();
         let frame_query_cx = scope.register(BorrowedEntry::FrameQueryCx(core::ptr::from_mut(&mut host_cx).cast()));
         let req = LayerHitFrameReqPod { frame_query_cx }.to_bytes();
-        let _ = self.target.invoke(GuestOp::LayerHitFrame, self.instance_handle, &req, &[]);
+        let _ = self.target.invoke_scoped(&scope, GuestOp::LayerHitFrame, self.instance_handle, &req, &[]);
         drop(scope);
     }
 }
@@ -448,7 +504,7 @@ impl PluginLayerInstance {
             tracing::warn!(
                 target: log_target::GENERAL,
                 layer_type = self.name,
-                "Draws::lend is not supported on the active render backend; WebGPU raw handle lending awaits maplibre/mln-rs#263"
+                "Draws::lend is not supported on the active render backend or standalone WebAssembly plugin; WebGPU raw handle lending awaits maplibre/mln-rs#263"
             );
         }
     }
@@ -758,10 +814,8 @@ fn validate_layer_type(desc: LayerDescJson) -> Result<ValidatedLayerType, Error>
             }
             PropertyDefaultJson::Bool { value } => ValidatedDefault::Bool(value),
             PropertyDefaultJson::Color { r, g, b, a } => {
-                if !r.is_finite() || !g.is_finite() || !b.is_finite() || !a.is_finite() {
-                    return Err(Error::invalid_argument(format!("property '{}' default color must be finite", p.name)));
-                }
-                ValidatedDefault::Color(Color::rgba(r, g, b, a))
+                let color = validate_color(r, g, b, a, &format!("property '{}' default color", p.name))?;
+                ValidatedDefault::Color(color)
             }
             PropertyDefaultJson::Vec2 { x, y } => {
                 if !x.is_finite() || !y.is_finite() {
@@ -842,6 +896,40 @@ fn validate_layer_type(desc: LayerDescJson) -> Result<ValidatedLayerType, Error>
             Some(p.attribute_name)
         };
 
+        if let Some(spec) = resource {
+            let paint = scope == PropertyScope::Paint;
+            if paint && spec.usage != ResourceUse::DRAW {
+                return Err(Error::invalid_argument(format!(
+                    "property '{}': only drawing reads a paint resource property",
+                    p.name
+                )));
+            }
+            if paint && p.data_driven {
+                return Err(Error::invalid_argument(format!(
+                    "property '{}': paint resource properties name one file for the layer",
+                    p.name
+                )));
+            }
+            if !paint && source_kind != SourceKind::Geometry {
+                return Err(Error::invalid_argument(format!(
+                    "property '{}': layout resource properties need a geometry layer",
+                    p.name
+                )));
+            }
+            if attribute.is_some() || p.paint_lays_out {
+                return Err(Error::invalid_argument(format!(
+                    "property '{}': resource properties take no attribute and don't lay out paint",
+                    p.name
+                )));
+            }
+            if transitions {
+                return Err(Error::invalid_argument(format!(
+                    "property '{}': resource properties do not support transitions",
+                    p.name
+                )));
+            }
+        }
+
         properties.push(ValidatedProperty {
             name: p.name,
             scope,
@@ -889,10 +977,26 @@ fn leak_str(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
 
+pub(crate) struct StagedLayer {
+    validated: ValidatedLayerType,
+    registration_id: u64,
+    target: Weak<GuestTarget>,
+}
+
+impl StagedLayer {
+    pub(crate) fn name(&self) -> &str {
+        &self.validated.name
+    }
+
+    pub(crate) fn leak(self) -> Result<&'static DynamicLayerType, Error> {
+        leak_layer_type(self.validated, self.registration_id, self.target)
+    }
+}
+
 fn leak_layer_type(
     validated: ValidatedLayerType,
     registration_id: u64,
-    target: Arc<GuestTarget>,
+    target: Weak<GuestTarget>,
 ) -> Result<&'static DynamicLayerType, Error> {
     let name = leak_str(validated.name);
     let properties: Vec<DynamicPropertyDesc> = validated
@@ -941,31 +1045,38 @@ fn leak_layer_type(
         reads_style_images: validated.reads_style_images,
         participates_in_placement: validated.participates_in_placement,
     };
-
-    let handler = Arc::new(PluginLayerHandler { name, registration_id, target });
+    let handler: Arc<dyn DynamicLayerHandler> = Arc::new(PluginLayerHandler { name, registration_id, target });
     Ok(DynamicLayerType::leak(config, handler))
 }
 
-pub(crate) fn register_layer(req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn register_layer(owner: HandleOwner, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
     let desc: LayerDescJson = decode_json(req).map_err(abi_error)?;
     let validated = validate_layer_type(desc)?;
     let registration_id = next_handle();
-    let target = parse_registration_target(payload, registration_id, true)?;
+    let target = parse_registration_target(owner, payload, registration_id, true)?;
 
-    with_registration(|builder, keep_alive| {
-        if builder.has_layer_type(&validated.name) {
+    with_registration(|builder, staged| {
+        if builder.has_layer_type(&validated.name) || staged.has_layer_type(&validated.name) {
             return Err(Error::new(
                 ErrorKind::AlreadyExists,
                 format!("layer type '{}' is already registered", validated.name),
             ));
         }
-        let layer_type = leak_layer_type(validated, registration_id, Arc::clone(&target))?;
-        builder.add_dynamic_layer_type(layer_type).map_err(|e| Error::invalid_argument(e.to_string()))?;
-        // DynamicLayerType is leaked for the process lifetime, so keep the
-        // backing Wasm instance alive for the process lifetime as well.
-        target.mark_process_lifetime();
-        target.accept();
-        keep_alive.push(target);
-        Ok(HostReply::reply(pod::encode_u64(registration_id).to_vec()))
-    })
+        Ok(())
+    })?;
+
+    Ok(HostReply::reply(pod::encode_u64(registration_id).to_vec()).with_on_commit(move || {
+        with_registration(|builder, staged| {
+            if builder.has_layer_type(&validated.name) || staged.has_layer_type(&validated.name) {
+                return Err(Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!("layer type '{}' is already registered", validated.name),
+                ));
+            }
+            target.accept();
+            let weak = Arc::downgrade(&target);
+            staged.stage_layer(StagedLayer { validated, registration_id, target: weak }, target);
+            Ok(())
+        })
+    }))
 }

@@ -57,7 +57,7 @@ use crate::error::Error;
 use crate::plugin_host::layer::PluginTileState;
 use crate::plugin_host::resources::{HostResources, from_channel_type};
 use crate::plugin_host::{
-    BorrowedEntry, GLOBAL_HANDLES, HostReply, ScratchBuf, abi_error, from_color, from_map_mode,
+    BorrowedEntry, GLOBAL_HANDLES, HandleOwner, HostReply, ScratchBuf, abi_error, from_color, from_map_mode,
     from_overscaled_tile_id, instant_to_ns, lookup_borrowed, next_handle, overscaled_tile_id, push_borrowed,
     render_pass_to_flags, to_color, to_translate_anchor_wire, unwrapped_tile_id, with_render_handles,
 };
@@ -241,12 +241,12 @@ pub(crate) struct HostLoadedResource {
     pub(crate) inner: Arc<DecodedResource>,
 }
 
-fn insert_loaded_resource(id: u64, inner: Arc<DecodedResource>) -> LoadedResourceMeta {
+fn reply_loaded_resource(owner: HandleOwner, id: u64, inner: Arc<DecodedResource>) -> Result<HostReply, Error> {
     let buffer_count = inner.buffers.len() as u32;
     let image_count = inner.images.len() as u32;
     let handle = next_handle();
-    GLOBAL_HANDLES.lock().loaded_resources.insert(handle, Arc::new(HostLoadedResource { inner }));
-    LoadedResourceMeta { handle, id, buffer_count, image_count }
+    GLOBAL_HANDLES.lock().loaded_resources.insert(owner, handle, Arc::new(HostLoadedResource { inner }));
+    HostReply::wire(&Some(LoadedResourceMeta { handle, id, buffer_count, image_count }))
 }
 
 // ---------------------------------------------------------------------------
@@ -438,7 +438,7 @@ pub(crate) fn evaluated_layer_paint(handle: u64, req: &[u8]) -> Result<HostReply
                 if prop.as_color().is_none() {
                     return Err(Error::invalid_argument(format!("paint slot {slot} is not a color property")));
                 }
-                PropertyValueReply::Color(from_color(prop.constant_or_color(to_color(fallback))))
+                PropertyValueReply::Color(from_color(prop.constant_or_color(to_color(fallback)?)))
             }
             EvaluatedPaintQuery::Vec2 => {
                 let [x, y] = layer
@@ -660,7 +660,7 @@ pub(crate) fn frame_ground_height(handle: u64, req: &[u8]) -> Result<HostReply, 
     HostReply::wire(&height)
 }
 
-pub(crate) fn frame_ground_depth_texture(handle: u64) -> Result<HostReply, Error> {
+pub(crate) fn frame_ground_depth_texture(owner: HandleOwner, handle: u64) -> Result<HostReply, Error> {
     let frame = borrow_frame(handle)?;
     let Some(tex) = frame.inner.ground.as_deref().and_then(|g| g.depth()).cloned() else {
         return HostReply::wire(&Option::<TextureInfoReply>::None);
@@ -668,7 +668,7 @@ pub(crate) fn frame_ground_depth_texture(handle: u64) -> Result<HostReply, Error
     let id = tex.id();
     let tex_handle = next_handle();
     with_render_handles(|tables| {
-        tables.textures.insert(tex_handle, tex);
+        tables.textures.insert(owner, tex_handle, tex);
     });
     HostReply::wire(&Some(TextureInfoReply { handle: tex_handle, id }))
 }
@@ -725,7 +725,7 @@ pub(crate) fn tile_info(handle: u64) -> Result<HostReply, Error> {
     })
 }
 
-pub(crate) fn tile_geometry_vertices(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_geometry_vertices(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let tile = borrow_tile(handle)?;
     let U32Req { value: stream_index } = decode_wire(req).map_err(abi_error)?;
     let DynamicTileData::Geometry { bucket, geometry, .. } = tile.inner.data() else {
@@ -739,12 +739,12 @@ pub(crate) fn tile_geometry_vertices(handle: u64, req: &[u8]) -> Result<HostRepl
     };
     let buf_handle = next_handle();
     with_render_handles(|tables| {
-        tables.vertex_buffers.insert(buf_handle, buf);
+        tables.vertex_buffers.insert(owner, buf_handle, buf);
     });
     HostReply::wire(&Some(buf_handle))
 }
 
-pub(crate) fn tile_geometry_indexes(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_geometry_indexes(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let tile = borrow_tile(handle)?;
     let U32Req { value: stream_index } = decode_wire(req).map_err(abi_error)?;
     let DynamicTileData::Geometry { bucket, geometry, .. } = tile.inner.data() else {
@@ -758,12 +758,12 @@ pub(crate) fn tile_geometry_indexes(handle: u64, req: &[u8]) -> Result<HostReply
     };
     let buf_handle = next_handle();
     with_render_handles(|tables| {
-        tables.index_buffers.insert(buf_handle, buf);
+        tables.index_buffers.insert(owner, buf_handle, buf);
     });
     HostReply::wire(&Some(buf_handle))
 }
 
-pub(crate) fn tile_paint_attributes(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_paint_attributes(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let tile = borrow_tile(handle)?;
     let TilePaintAttributesReq { resources_handle, evaluated_handle } = decode_wire(req).map_err(abi_error)?;
     let res = crate::plugin_host::resources::borrow_resources(resources_handle)?;
@@ -780,7 +780,7 @@ pub(crate) fn tile_paint_attributes(handle: u64, req: &[u8]) -> Result<HostReply
     let paint = binders.paint(evaluated.style.dynamic_type(), &evaluated.paint, vertices.as_ref());
     let paint_handle = next_handle();
     with_render_handles(|tables| {
-        tables.paint_attributes.insert(paint_handle, paint);
+        tables.paint_attributes.insert(owner, paint_handle, paint);
     });
     HostReply::wire(&Some(paint_handle))
 }
@@ -801,7 +801,7 @@ pub(crate) fn tile_raster_info(handle: u64) -> Result<HostReply, Error> {
     HostReply::wire_with_payload(&Some(meta), img.data.clone())
 }
 
-pub(crate) fn tile_resource(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_resource(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let tile = borrow_tile(handle)?;
     let U32Req { value: index } = decode_wire(req).map_err(abi_error)?;
     let DynamicTileData::Geometry { bucket, .. } = tile.inner.data() else {
@@ -810,7 +810,7 @@ pub(crate) fn tile_resource(handle: u64, req: &[u8]) -> Result<HostReply, Error>
     let Some((id, inner)) = bucket.held.get(index as usize).and_then(|r| r.loaded()) else {
         return HostReply::wire(&Option::<LoadedResourceMeta>::None);
     };
-    HostReply::wire(&Some(insert_loaded_resource(id, inner)))
+    reply_loaded_resource(owner, id, inner)
 }
 
 pub(crate) fn tile_placement_states(handle: u64) -> Result<HostReply, Error> {
@@ -956,7 +956,7 @@ pub(crate) fn prepare_cx_style_image(handle: u64, req: &[u8]) -> Result<HostRepl
     HostReply::wire_with_payload(&Some(info), pixels)
 }
 
-pub(crate) fn prepare_cx_read_shared_target(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn prepare_cx_read_shared_target(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let cx = borrow_prepare_cx(handle)?;
     let NameReq { name } = decode_wire(req).map_err(abi_error)?;
     // SAFETY: `cx.raw_cx` lives for the enclosing synchronous `prepare` call.
@@ -966,7 +966,7 @@ pub(crate) fn prepare_cx_read_shared_target(handle: u64, req: &[u8]) -> Result<H
     let id = tex.id();
     let tex_handle = next_handle();
     with_render_handles(|tables| {
-        tables.textures.insert(tex_handle, tex);
+        tables.textures.insert(owner, tex_handle, tex);
     });
     HostReply::wire(&Some(TextureInfoReply { handle: tex_handle, id }))
 }
@@ -1000,7 +1000,7 @@ pub(crate) fn prepare_cx_request_repaint(handle: u64, req: &[u8]) -> Result<Host
     Ok(HostReply::empty())
 }
 
-pub(crate) fn paint_resource(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn paint_resource(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let U32Req { value: paint_slot } = decode_wire(req).map_err(abi_error)?;
     let paint_resources: &PaintResources = match lookup_borrowed(handle) {
         // SAFETY: borrowed handle is valid for the enclosing synchronous callback.
@@ -1012,7 +1012,7 @@ pub(crate) fn paint_resource(handle: u64, req: &[u8]) -> Result<HostReply, Error
     let Some((id, inner)) = paint_resources.get(paint_slot).and_then(|r| r.loaded()) else {
         return HostReply::wire(&Option::<LoadedResourceMeta>::None);
     };
-    HostReply::wire(&Some(insert_loaded_resource(id, inner)))
+    reply_loaded_resource(owner, id, inner)
 }
 
 // ---------------------------------------------------------------------------
@@ -1423,12 +1423,12 @@ pub(crate) fn resource_builder_add_encoded_image(handle: u64, req: &[u8], payloa
     HostReply::wire(&U32Reply { value: idx as u32 })
 }
 
-pub(crate) fn loaded_resource_buffer(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn loaded_resource_buffer(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let U32Req { value: index } = decode_wire(req).map_err(abi_error)?;
     let res = GLOBAL_HANDLES
         .lock()
         .loaded_resources
-        .get(&handle)
+        .get(owner, handle)
         .cloned()
         .ok_or_else(|| Error::invalid_argument(format!("unknown loaded_resource handle {handle}")))?;
     let Some(buf) = res.inner.buffers.get(index as usize) else {
@@ -1437,12 +1437,12 @@ pub(crate) fn loaded_resource_buffer(handle: u64, req: &[u8]) -> Result<HostRepl
     HostReply::wire_with_payload(&BoolReply { value: true }, buf.bytes.clone())
 }
 
-pub(crate) fn loaded_resource_image(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn loaded_resource_image(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let U32Req { value: index } = decode_wire(req).map_err(abi_error)?;
     let res = GLOBAL_HANDLES
         .lock()
         .loaded_resources
-        .get(&handle)
+        .get(owner, handle)
         .cloned()
         .ok_or_else(|| Error::invalid_argument(format!("unknown loaded_resource handle {handle}")))?;
     let Some(img) = res.inner.images.get(index as usize) else {
@@ -1456,33 +1456,35 @@ pub(crate) fn loaded_resource_image(handle: u64, req: &[u8]) -> Result<HostReply
     HostReply::wire_with_payload(&Some(meta), img.pixels.clone())
 }
 
-pub(crate) fn loaded_resource_downgrade(handle: u64) -> Result<HostReply, Error> {
+pub(crate) fn loaded_resource_downgrade(owner: HandleOwner, handle: u64) -> Result<HostReply, Error> {
     let res = GLOBAL_HANDLES
         .lock()
         .loaded_resources
-        .get(&handle)
+        .get(owner, handle)
         .cloned()
         .ok_or_else(|| Error::invalid_argument(format!("unknown loaded_resource handle {handle}")))?;
     let weak_handle = next_handle();
-    GLOBAL_HANDLES.lock().weak_resources.insert(weak_handle, Arc::downgrade(&res.inner));
+    GLOBAL_HANDLES.lock().weak_resources.insert(owner, weak_handle, Arc::downgrade(&res.inner));
     Ok(HostReply::reply(pod::encode_u64(weak_handle).to_vec()))
 }
 
-pub(crate) fn loaded_resource_release(handle: u64) -> HostReply {
+pub(crate) fn loaded_resource_release(owner: HandleOwner, handle: u64) -> HostReply {
     if handle != 0 {
-        GLOBAL_HANDLES.lock().loaded_resources.remove(&handle);
+        let removed = GLOBAL_HANDLES.lock().loaded_resources.remove(owner, handle);
+        drop(removed);
     }
     HostReply::empty()
 }
 
-pub(crate) fn weak_resource_is_alive(handle: u64) -> Result<HostReply, Error> {
-    let alive = GLOBAL_HANDLES.lock().weak_resources.get(&handle).is_some_and(|weak| weak.strong_count() > 0);
+pub(crate) fn weak_resource_is_alive(owner: HandleOwner, handle: u64) -> Result<HostReply, Error> {
+    let alive = GLOBAL_HANDLES.lock().weak_resources.get(owner, handle).is_some_and(|weak| weak.strong_count() > 0);
     HostReply::wire(&BoolReply { value: alive })
 }
 
-pub(crate) fn weak_resource_release(handle: u64) -> HostReply {
+pub(crate) fn weak_resource_release(owner: HandleOwner, handle: u64) -> HostReply {
     if handle != 0 {
-        GLOBAL_HANDLES.lock().weak_resources.remove(&handle);
+        let removed = GLOBAL_HANDLES.lock().weak_resources.remove(owner, handle);
+        drop(removed);
     }
     HostReply::empty()
 }

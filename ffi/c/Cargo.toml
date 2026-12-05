@@ -75,11 +75,9 @@ web-sys = { workspace = true, features = ["MessagePort", "WebGlTexture"] }
 mln_vulkan = { workspace = true, optional = true }
 
 # The host's D3D12 devices and textures, and the composition targets that
-# D3D12 presents to. `windows-sys` resolves in-process plugin symbols via
-# `GetModuleHandleW` / `GetProcAddress`.
+# D3D12 presents to.
 [target.'cfg(windows)'.dependencies]
 mln_d3d12 = { workspace = true, optional = true }
-windows-sys.workspace = true
 
 # A style's font faces, shaped in-process. The browser build leaves the
 # shaper to a module of its own (crates/core/engine/Cargo.toml). The C

@@ -1,5 +1,5 @@
-//! Plugin module loading (`mln_registry_builder_load_plugin`) across all four
-//! module kinds: `LIBRARY_PATH`, `HOST_SYMBOL`, `ENTRY_POINT`, and `WEB_MODULE`.
+//! Plugin module loading (`mln_registry_builder_load_plugin`) across all three
+//! module kinds: `LIBRARY_PATH`, `ENTRY_POINT`, and `WEB_MODULE`.
 
 use core::ffi::{CStr, c_void};
 
@@ -8,10 +8,10 @@ use mln_style::error::ErrorKind;
 
 use crate::error::Error;
 use crate::generated::types::{
-    MLN_PLUGIN_MODULE_KIND_ENTRY_POINT, MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL, MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH,
-    MLN_PLUGIN_MODULE_KIND_WEB_MODULE, mln_plugin_module, mln_registry_builder,
+    MLN_PLUGIN_MODULE_KIND_ENTRY_POINT, MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH, MLN_PLUGIN_MODULE_KIND_WEB_MODULE,
+    mln_plugin_module, mln_registry_builder,
 };
-use crate::plugin_host::{CallScope, HostReply, dispatch, status_to_error};
+use crate::plugin_host::{CallScope, HandleOwner, HostReply, StagedLoad, dispatch, next_native_owner, status_to_error};
 use crate::{abi, buffer, diagnostic, registry};
 
 #[cfg(not(target_family = "wasm"))]
@@ -37,21 +37,31 @@ mod native_loader {
 
     fn open_library(path: &Path) -> Result<&'static Library, Error> {
         let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let mut cache = LOADED_LIBRARIES.lock();
-        if let Some(&lib) = cache.get(&key) {
+        if let Some(&lib) = LOADED_LIBRARIES.lock().get(&key) {
             return Ok(lib);
         }
+        // Open outside `LOADED_LIBRARIES` so a library constructor (`DllMain` /
+        // `__attribute__((constructor))`) that loads another plugin cannot
+        // deadlock on the cache mutex. Open the exact resolved path used as the
+        // cache key so a relative filename cannot canonicalize to CWD while the
+        // dynamic loader opens a different library from the system search path.
         // SAFETY: loading a user-specified shared library per `LIBRARY_PATH` contract.
-        let lib = unsafe { Library::new(path) }.map_err(|err| {
-            let missing = !path.exists()
+        let lib = unsafe { Library::new(&key) }.map_err(|err| {
+            let missing = !key.exists()
                 || matches!(err, libloading::Error::DlOpen { .. } | libloading::Error::LoadLibraryExW { .. })
-                    && !path.is_file();
+                    && !key.is_file();
             if missing {
                 Error::new(ErrorKind::NotFound, format!("plugin library '{}' not found: {err}", path.display()))
             } else {
                 Error::failed(format!("failed to load plugin library '{}': {err}", path.display()))
             }
         })?;
+        let mut cache = LOADED_LIBRARIES.lock();
+        if let Some(&existing) = cache.get(&key) {
+            drop(cache);
+            drop(lib);
+            return Ok(existing);
+        }
         let leaked: &'static Library = Box::leak(Box::new(lib));
         cache.insert(key, leaked);
         Ok(leaked)
@@ -79,83 +89,11 @@ mod native_loader {
         })?;
         Ok(Some(*sym))
     }
-
-    #[cfg(unix)]
-    pub(super) fn resolve_host_symbol(symbol_str: &str) -> Result<PluginEntryFn, Error> {
-        if symbol_str.is_empty() {
-            return Err(Error::invalid_argument("plugin.host_symbol.symbol must not be empty"));
-        }
-        let c_symbol = CString::new(symbol_str)
-            .map_err(|_| Error::invalid_argument("plugin.host_symbol.symbol must not contain NUL bytes"))?;
-        // SAFETY: `c_symbol` is a valid NUL-terminated symbol name; `RTLD_DEFAULT` searches the host process.
-        let ptr = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c_symbol.as_ptr()) };
-        if ptr.is_null() {
-            return Err(Error::new(
-                ErrorKind::NotFound,
-                format!("host plugin symbol '{symbol_str}' not found in current process"),
-            ));
-        }
-        // SAFETY: caller's contract that `symbol_str` names an `mln_plugin_entry_fn`.
-        let func = unsafe {
-            core::mem::transmute::<
-                *mut core::ffi::c_void,
-                unsafe extern "C" fn(
-                    *const mln_plugin_abi::raw::PluginHost,
-                    *mut core::ffi::c_void,
-                    mln_plugin_abi::raw::BufferView,
-                    *mut mln_plugin_abi::raw::Diagnostic,
-                ) -> mln_plugin_abi::raw::Status,
-            >(ptr)
-        };
-        Ok(Some(func))
-    }
-
-    #[cfg(windows)]
-    pub(super) fn resolve_host_symbol(symbol_str: &str) -> Result<PluginEntryFn, Error> {
-        if symbol_str.is_empty() {
-            return Err(Error::invalid_argument("plugin.host_symbol.symbol must not be empty"));
-        }
-        let c_symbol = CString::new(symbol_str)
-            .map_err(|_| Error::invalid_argument("plugin.host_symbol.symbol must not contain NUL bytes"))?;
-        // SAFETY: `GetModuleHandleW(null)` returns the current process executable module.
-        let module = unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(core::ptr::null()) };
-        if module.is_null() {
-            return Err(Error::failed("GetModuleHandleW(NULL) returned null"));
-        }
-        // SAFETY: `module` is the current process handle and `c_symbol` is NUL-terminated.
-        let proc = unsafe {
-            windows_sys::Win32::System::LibraryLoader::GetProcAddress(module, c_symbol.as_ptr().cast::<u8>())
-        };
-        let Some(proc) = proc else {
-            return Err(Error::new(
-                ErrorKind::NotFound,
-                format!("host plugin symbol '{symbol_str}' not found in current process"),
-            ));
-        };
-        // SAFETY: caller's contract that `symbol_str` names an `mln_plugin_entry_fn`.
-        let func = unsafe {
-            core::mem::transmute::<
-                unsafe extern "system" fn() -> isize,
-                unsafe extern "C" fn(
-                    *const mln_plugin_abi::raw::PluginHost,
-                    *mut core::ffi::c_void,
-                    mln_plugin_abi::raw::BufferView,
-                    *mut mln_plugin_abi::raw::Diagnostic,
-                ) -> mln_plugin_abi::raw::Status,
-            >(proc)
-        };
-        Ok(Some(func))
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    pub(super) fn resolve_host_symbol(_symbol_str: &str) -> Result<PluginEntryFn, Error> {
-        Err(Error::new(ErrorKind::Unsupported, "HOST_SYMBOL plugin loading is not supported on this platform"))
-    }
 }
 
 /// Process-lifetime native `mln_plugin_host_call_fn` trampoline.
 unsafe extern "C" fn native_host_call(
-    _host_context: *mut c_void,
+    host_context: *mut c_void,
     opcode: u32,
     handle: u64,
     request: raw::BufferView,
@@ -181,11 +119,12 @@ unsafe extern "C" fn native_host_call(
             // SAFETY: non-null with `payload.size` readable bytes.
             unsafe { core::slice::from_raw_parts(payload.data.cast::<u8>(), payload.size) }
         };
-        dispatch::handle_host_call(opcode, handle, req_bytes, payload_bytes)
+        let owner = HandleOwner::Native(host_context.addr());
+        dispatch::handle_host_call(owner, opcode, handle, req_bytes, payload_bytes)
     });
 
     match outcome {
-        Ok(Ok(HostReply { reply, payload })) => {
+        Ok(Ok(HostReply { reply, payload, on_commit })) => {
             // Clear diagnostic on success.
             // SAFETY: `raw::Diagnostic` has identical layout to `mln_diagnostic`.
             unsafe { diagnostic::write(out_diagnostic.cast(), "") };
@@ -202,7 +141,25 @@ unsafe extern "C" fn native_host_call(
                         )
                     };
                     if status != raw::STATUS_OK {
+                        // Reply delivery failed: drop `on_commit` without accepting
+                        // callback ownership or mutating staged/host state.
                         return status;
+                    }
+                }
+            }
+            if let Some(commit) = on_commit {
+                match mln_engine::exec::panic::catch(commit) {
+                    Ok(Ok(())) => {}
+                    Ok(Err(err)) => {
+                        // SAFETY: `raw::Diagnostic` has identical layout to `mln_diagnostic`.
+                        unsafe { diagnostic::write(out_diagnostic.cast(), err.message()) };
+                        return err.status();
+                    }
+                    Err(panic_msg) => {
+                        let err = crate::export::panicked(&panic_msg);
+                        // SAFETY: `raw::Diagnostic` has identical layout to `mln_diagnostic`.
+                        unsafe { diagnostic::write(out_diagnostic.cast(), err.message()) };
+                        return err.status();
                     }
                 }
             }
@@ -232,31 +189,45 @@ fn invoke_native_entry(
         return Err(Error::invalid_argument("plugin entry function pointer must not be null"));
     };
     registry::checkout_builder_for_load(builder, |target| {
-        let _scope = CallScope::enter_registration(target.builder, target.keep_alive);
-        let host = raw::PluginHost {
-            size: size_of::<raw::PluginHost>() as u32,
-            abi_version: ABI_VERSION,
-            context: core::ptr::null_mut(),
-            call: Some(native_host_call),
+        let mut staged = StagedLoad::default();
+        let owner_id = next_native_owner();
+        let status = {
+            let _scope = CallScope::enter_registration(target.builder, &mut staged);
+            let host = raw::PluginHost {
+                size: size_of::<raw::PluginHost>() as u32,
+                abi_version: ABI_VERSION,
+                // Opaque per-load token identifying this plugin instance on
+                // subsequent `native_host_call` invocations (never dereferenced).
+                context: core::ptr::without_provenance_mut(owner_id),
+                call: Some(native_host_call),
+            };
+            let mut diag = raw::Diagnostic::new();
+            let outcome = mln_engine::exec::panic::catch(|| {
+                // SAFETY: `host`, `config`, and `diag` stay valid across the synchronous entry call.
+                unsafe { entry_fn(&raw const host, user_data, raw::BufferView::from_slice(config), &raw mut diag) }
+            });
+            match outcome {
+                Ok(raw::STATUS_OK) => Ok(()),
+                Ok(status) => {
+                    // SAFETY: `diag.message` is zero-initialized and NUL-terminated.
+                    let msg = unsafe { CStr::from_ptr(diag.message.as_ptr()) }.to_string_lossy();
+                    let msg = if msg.is_empty() {
+                        format!("plugin entry failed with status {status}")
+                    } else {
+                        msg.into_owned()
+                    };
+                    Err(status_to_error(status, msg))
+                }
+                Err(panic_msg) => Err(crate::export::panicked(&panic_msg)),
+            }
         };
-        let mut diag = raw::Diagnostic::new();
-        let outcome = mln_engine::exec::panic::catch(|| {
-            // SAFETY: `host`, `config`, and `diag` stay valid across the synchronous entry call.
-            unsafe { entry_fn(&raw const host, user_data, raw::BufferView::from_slice(config), &raw mut diag) }
-        });
-        let status = match outcome {
-            Ok(status) => status,
-            Err(panic_msg) => return Err(crate::export::panicked(&panic_msg)),
-        };
-        if status == raw::STATUS_OK {
-            Ok(())
-        } else {
-            // SAFETY: `diag.message` is zero-initialized and NUL-terminated.
-            let msg = unsafe { CStr::from_ptr(diag.message.as_ptr()) }.to_string_lossy();
-            let msg =
-                if msg.is_empty() { format!("plugin entry failed with status {status}") } else { msg.into_owned() };
-            Err(status_to_error(status, msg))
+        status?;
+        staged.commit(target.builder, target.keep_alive)?;
+        #[cfg(target_family = "wasm")]
+        {
+            *target.has_in_process_plugins = true;
         }
+        Ok(())
     })
 }
 
@@ -292,27 +263,6 @@ pub(crate) unsafe fn load_plugin(
                 // SAFETY: caller's buffer views.
                 let config = unsafe { buffer::bytes(spec.config, "plugin.library_path.config") }?;
                 let entry = native_loader::resolve_library_entry(path, symbol)?;
-                invoke_native_entry(builder, entry, core::ptr::null_mut(), config)
-            }
-        }
-        MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL => {
-            #[cfg(target_family = "wasm")]
-            {
-                let _ = builder;
-                Err(Error::new(
-                    ErrorKind::Unsupported,
-                    "MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL is not supported on WebAssembly",
-                ))
-            }
-            #[cfg(not(target_family = "wasm"))]
-            {
-                // SAFETY: `plugin.kind` selects `host_symbol`.
-                let spec = unsafe { plugin.data.host_symbol };
-                // SAFETY: caller's buffer views.
-                let symbol = unsafe { buffer::text(spec.symbol, "plugin.host_symbol.symbol") }?;
-                // SAFETY: caller's buffer views.
-                let config = unsafe { buffer::bytes(spec.config, "plugin.host_symbol.config") }?;
-                let entry = native_loader::resolve_host_symbol(symbol)?;
                 invoke_native_entry(builder, entry, core::ptr::null_mut(), config)
             }
         }
@@ -363,21 +313,38 @@ pub(crate) unsafe fn load_plugin(
                 registry::checkout_builder_for_load(builder, |target| {
                     let instance_id = crate::plugin_host::web::allocate_instance_id();
                     let guard = crate::plugin_host::web::WasmInstanceGuard::new(instance_id);
+                    let owner_teardown = crate::plugin_host::web::WasmOwnerTeardownGuard::new(instance_id);
+                    let mut staged = StagedLoad::default();
                     let result = {
-                        let _scope = CallScope::enter_registration(target.builder, target.keep_alive);
+                        let _scope = CallScope::enter_registration(target.builder, &mut staged);
                         let _wasm = crate::plugin_host::ActiveWasmGuard::push(std::sync::Arc::clone(&guard));
                         crate::plugin_host::web::load_module(instance_id, &js_module, config)
                     };
                     if let Err(err) = result {
-                        // Drop `guard` (which calls `dropInstance`) before returning error.
+                        // Roll back staged registrations and drain any handles
+                        // created during the failed load while `guard` keeps
+                        // the Wasm instance alive for `ReleaseRegistration`.
+                        drop(staged);
+                        drop(owner_teardown);
                         drop(guard);
                         return Err(err);
                     }
-                    // Retain keep-alive guard and record the module for tile Web Workers.
+                    if let Err(err) = staged.commit(target.builder, target.keep_alive) {
+                        drop(owner_teardown);
+                        drop(guard);
+                        return Err(err);
+                    }
+                    // Push `owner_teardown` before `guard` so on registry
+                    // teardown: (1) staged `GuestTarget`s drop, (2) any leaked
+                    // handles (including compiled expressions referencing this
+                    // plugin's own evaluators) are drained and dropped while
+                    // `guard` still keeps the JS instance alive for
+                    // `ReleaseRegistration`, and (3) `guard` calls `dropInstance`.
+                    target.keep_alive.push(owner_teardown);
                     target.keep_alive.push(guard);
-                    target
-                        .web_plugins
-                        .push(mln_runtime::web::WebWorkerPlugin { module: js_module, config: config.to_vec() });
+                    target.web_steps.push(mln_runtime::web::WebWorkerRegistryStep::Plugin(
+                        mln_runtime::web::WebWorkerPlugin { module: js_module, config: config.to_vec() },
+                    ));
                     Ok(())
                 })
             }

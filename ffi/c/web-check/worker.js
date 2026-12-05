@@ -853,7 +853,7 @@ async function showPluginSourceAndLayer() {
 
       const nullModDesc = alloc(32, 4);
       view().setUint32(nullModDesc + 0, 32, true);
-      view().setUint32(nullModDesc + 4, 4, true); // MLN_PLUGIN_MODULE_KIND_WEB_MODULE
+      view().setUint32(nullModDesc + 4, 3, true); // MLN_PLUGIN_MODULE_KIND_WEB_MODULE
       view().setUint32(nullModDesc + 8, 0, true); // MLN_WEB_OBJECT_NULL
       const nullModStatus = wasm.mln_registry_builder_load_plugin(
         errBuilder,

@@ -18,7 +18,7 @@ use mln_style::expression::{
 
 use crate::error::Error;
 use crate::plugin_host::{
-    GuestTarget, HostReply, ScratchBuf, abi_error, from_color, next_handle, parse_registration_target,
+    GuestTarget, HandleOwner, HostReply, ScratchBuf, abi_error, from_color, next_handle, parse_registration_target,
     with_registration,
 };
 use crate::process_exit;
@@ -60,10 +60,12 @@ fn json_to_color(json: &serde_json::Value) -> Result<Color, EvaluationError> {
                 let (Some(r), Some(g), Some(b), Some(a)) = (r.as_f64(), g.as_f64(), b.as_f64(), a.as_f64()) else {
                     return Err(EvaluationError::new("invalid rgba components in json color"));
                 };
-                if !r.is_finite() || !g.is_finite() || !b.is_finite() || !a.is_finite() {
+                let (rf, gf, bf, af) =
+                    ((r / 255.0) as f32, (g / 255.0) as f32, (b / 255.0) as f32, a.clamp(0.0, 1.0) as f32);
+                if !rf.is_finite() || !gf.is_finite() || !bf.is_finite() || !af.is_finite() {
                     return Err(EvaluationError::new("non-finite rgba component in json color"));
                 }
-                Ok(Color::rgba((r / 255.0) as f32, (g / 255.0) as f32, (b / 255.0) as f32, a.clamp(0.0, 1.0) as f32))
+                Ok(Color::rgba(rf, gf, bf, af))
             }
             [serde_json::Value::String(op), serde_json::Value::String(css)] if op == "to-color" => Color::parse(css)
                 .ok_or_else(|| EvaluationError::new(format!("invalid to-color string in json: '{css}'"))),
@@ -249,7 +251,7 @@ impl DynamicEvaluator for PluginEvaluator {
         .map_err(|err| EvaluationError::new(err.to_string()))??;
         let eval_outcome: EvaluationResult = self
             .target
-            .invoke_with(GuestOp::ExprEval, self.registration_id, &req_buf, &[], |reply, _| {
+            .invoke_isolated_with(GuestOp::ExprEval, self.registration_id, &req_buf, &[], |reply, _| {
                 if reply.is_empty() {
                     return Ok(Ok(Value::Null));
                 }
@@ -284,7 +286,7 @@ impl DynamicEvaluator for PluginEvaluator {
     }
 }
 
-pub(crate) fn register_expression(req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn register_expression(owner: HandleOwner, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
     let desc: ExprFunctionDescJson = decode_json(req).map_err(abi_error)?;
     if desc.name.is_empty() {
         return Err(Error::invalid_argument("expression function name must not be empty"));
@@ -297,7 +299,7 @@ pub(crate) fn register_expression(req: &[u8], payload: &[u8]) -> Result<HostRepl
     }
 
     let registration_id = next_handle();
-    let target = parse_registration_target(payload, registration_id, true)?;
+    let target = parse_registration_target(owner, payload, registration_id, true)?;
 
     let mut overloads = Vec::with_capacity(desc.overloads.len());
     for (index, raw) in desc.overloads.iter().enumerate() {
@@ -327,10 +329,29 @@ pub(crate) fn register_expression(req: &[u8], payload: &[u8]) -> Result<HostRepl
         });
     }
 
-    with_registration(|builder, keep_alive| {
-        builder.functions_mut().add_dynamic(&desc.name, overloads).map_err(map_register_error)?;
-        target.accept();
-        keep_alive.push(target);
-        Ok(HostReply::reply(pod::encode_u64(registration_id).to_vec()))
-    })
+    let name = desc.name;
+    with_registration(|builder, staged| {
+        if staged.has_function(&name) {
+            return Err(Error::new(
+                ErrorKind::AlreadyExists,
+                format!("expression function '{name}' is already registered"),
+            ));
+        }
+        builder.functions().validate_dynamic(&name, &overloads).map_err(map_register_error)
+    })?;
+
+    Ok(HostReply::reply(pod::encode_u64(registration_id).to_vec()).with_on_commit(move || {
+        with_registration(|builder, staged| {
+            if staged.has_function(&name) {
+                return Err(Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!("expression function '{name}' is already registered"),
+                ));
+            }
+            builder.functions().validate_dynamic(&name, &overloads).map_err(map_register_error)?;
+            target.accept();
+            staged.stage_expression(name, overloads, target);
+            Ok(())
+        })
+    }))
 }

@@ -35,15 +35,14 @@ use parking_lot::Mutex;
 
 use crate::diagnostic::tests::message as diagnostic_message;
 use crate::generated::types::{
-    MLN_FRAME_DEMAND_FORCE, MLN_PLUGIN_MODULE_KIND_ENTRY_POINT, MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL,
-    MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH, MLN_PLUGIN_MODULE_KIND_WEB_MODULE, MLN_RENDER_RESULT_RENDERED,
-    MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE,
-    MLN_STATUS_NOT_FOUND, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED, MLN_STYLE_EXPRESSION_OPTION_REGISTRY, mln_buffer_view,
-    mln_completion_result, mln_diagnostic, mln_map, mln_plugin_entry_point_module, mln_plugin_host,
-    mln_plugin_host_symbol_module, mln_plugin_library_path_module, mln_plugin_module, mln_plugin_module_data,
-    mln_plugin_web_module, mln_registry, mln_registry_builder, mln_render_abandon_result, mln_render_session,
-    mln_rendered_query_geometry, mln_rendered_query_geometry_data, mln_runtime, mln_runtime_options, mln_screen_point,
-    mln_status, mln_style_expression_options,
+    MLN_FRAME_DEMAND_FORCE, MLN_PLUGIN_MODULE_KIND_ENTRY_POINT, MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH,
+    MLN_PLUGIN_MODULE_KIND_WEB_MODULE, MLN_RENDER_RESULT_RENDERED, MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
+    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_NOT_FOUND, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED,
+    MLN_STYLE_EXPRESSION_OPTION_REGISTRY, mln_buffer_view, mln_completion_result, mln_diagnostic, mln_map,
+    mln_plugin_entry_point_module, mln_plugin_host, mln_plugin_library_path_module, mln_plugin_module,
+    mln_plugin_module_data, mln_plugin_web_module, mln_registry, mln_registry_builder, mln_render_abandon_result,
+    mln_render_session, mln_rendered_query_geometry, mln_rendered_query_geometry_data, mln_runtime,
+    mln_runtime_options, mln_screen_point, mln_status, mln_style_expression_options,
 };
 use crate::map::tests::{create_map, options as map_options, release_map, view};
 use crate::map::{mln_map_invalidate_expression_functions, mln_map_set_style_json};
@@ -242,29 +241,6 @@ unsafe extern "C" fn send_count(user_data: *mut c_void, result: *const mln_compl
 // 1. Loader validation & entry modes
 // ---------------------------------------------------------------------------
 
-static HOST_SYMBOL_CONFIG_SEEN: Mutex<Option<Vec<u8>>> = Mutex::new(None);
-
-#[unsafe(export_name = "test_host_symbol_plugin_entry")]
-unsafe extern "C" fn test_host_symbol_plugin_entry(
-    host: *const mln_plugin_host,
-    _user_data: *mut c_void,
-    config: mln_buffer_view,
-    _out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    assert!(!host.is_null());
-    // SAFETY: host pointer is valid `PluginHost`.
-    let raw_host = unsafe { &*host.cast::<PluginHost>() };
-    assert_eq!(raw_host.abi_version, mln_plugin_abi::ABI_VERSION);
-    let bytes = if config.data.is_null() || config.size == 0 {
-        Vec::new()
-    } else {
-        // SAFETY: config slice valid during entry.
-        unsafe { core::slice::from_raw_parts(config.data.cast::<u8>(), config.size).to_vec() }
-    };
-    *HOST_SYMBOL_CONFIG_SEEN.lock() = Some(bytes);
-    MLN_STATUS_OK
-}
-
 unsafe extern "C" fn failing_entry(
     _host: *const mln_plugin_host,
     _user_data: *mut c_void,
@@ -363,39 +339,6 @@ fn load_plugin_validates_inputs_and_error_paths() {
         MLN_STATUS_NOT_FOUND
     );
 
-    // Empty HOST_SYMBOL -> INVALID_ARGUMENT; missing symbol -> NOT_FOUND.
-    let empty_sym = mln_plugin_module {
-        size: size_of::<mln_plugin_module>() as u32,
-        kind: MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL,
-        data: mln_plugin_module_data {
-            host_symbol: mln_plugin_host_symbol_module {
-                symbol: view(""),
-                config: mln_buffer_view { data: core::ptr::null(), size: 0 },
-            },
-        },
-    };
-    // SAFETY: local descriptor.
-    assert_eq!(
-        unsafe { mln_registry_builder_load_plugin(builder, &raw const empty_sym, NO_DIAGNOSTIC) },
-        MLN_STATUS_INVALID_ARGUMENT
-    );
-
-    let missing_sym = mln_plugin_module {
-        size: size_of::<mln_plugin_module>() as u32,
-        kind: MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL,
-        data: mln_plugin_module_data {
-            host_symbol: mln_plugin_host_symbol_module {
-                symbol: view("mln_definitely_nonexistent_plugin_symbol_xyz"),
-                config: mln_buffer_view { data: core::ptr::null(), size: 0 },
-            },
-        },
-    };
-    // SAFETY: local descriptor.
-    assert_eq!(
-        unsafe { mln_registry_builder_load_plugin(builder, &raw const missing_sym, NO_DIAGNOSTIC) },
-        MLN_STATUS_NOT_FOUND
-    );
-
     // Entry returning error propagates status and diagnostic.
     let fail_mod = entry_module(Some(failing_entry), core::ptr::null_mut(), &[]);
     let mut diag = sized::<mln_diagnostic>();
@@ -419,35 +362,6 @@ fn load_plugin_validates_inputs_and_error_paths() {
         mln_registry_builder_release(builder);
         mln_registry_release(registry);
     }
-}
-
-#[test]
-fn load_plugin_via_host_symbol_forwards_config() {
-    core::hint::black_box(test_host_symbol_plugin_entry as *const ());
-    *HOST_SYMBOL_CONFIG_SEEN.lock() = None;
-
-    let builder = new_builder();
-    let cfg = b"hello-host-symbol";
-    let module = mln_plugin_module {
-        size: size_of::<mln_plugin_module>() as u32,
-        kind: MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL,
-        data: mln_plugin_module_data {
-            host_symbol: mln_plugin_host_symbol_module {
-                symbol: view("test_host_symbol_plugin_entry"),
-                config: mln_buffer_view { data: cfg.as_ptr().cast(), size: cfg.len() },
-            },
-        },
-    };
-    let mut diag = sized::<mln_diagnostic>();
-    // SAFETY: local module and diagnostic.
-    let status = unsafe { mln_registry_builder_load_plugin(builder, &raw const module, &raw mut diag) };
-    if status == MLN_STATUS_OK {
-        assert_eq!(HOST_SYMBOL_CONFIG_SEEN.lock().as_deref(), Some(cfg.as_slice()));
-    } else {
-        assert_eq!(status, MLN_STATUS_NOT_FOUND);
-    }
-    // SAFETY: live builder.
-    unsafe { mln_registry_builder_release(builder) };
 }
 
 // ---------------------------------------------------------------------------
@@ -1686,6 +1600,1005 @@ fn failed_create_instance_falls_back_cleanly() {
     let (_, pixel) = read_pixel(session);
     let (_, _, rgba) = pixel.expect("read rendered pixel");
     assert_eq!(rgba, [255, 0, 0, 255]);
+
+    release_session(session);
+    release_map(map);
+    release(runtime);
+    // SAFETY: live registry.
+    unsafe { mln_registry_release(registry) };
+}
+
+// ---------------------------------------------------------------------------
+// 7. Call-frame isolation, transactional rollback, reply-writer failure, and
+//    cross-thread AfterGpu handles
+// ---------------------------------------------------------------------------
+
+#[test]
+fn nested_call_scope_cannot_access_outer_borrowed_handles_or_registration() {
+    use super::{BorrowedEntry, CallScope, StagedLoad, lookup_borrowed, with_registration};
+
+    let builder = mln_engine::RegistryBuilder::new();
+    let mut staged = StagedLoad::default();
+    let reg_scope = CallScope::enter_registration(&builder, &mut staged);
+    assert!(with_registration(|_, _| Ok(())).is_ok());
+
+    let dummy: u8 = 0;
+    let outer_handle = reg_scope.register(BorrowedEntry::View((&raw const dummy).cast()));
+    assert!(lookup_borrowed(outer_handle).is_some());
+
+    {
+        let inner_scope = CallScope::enter();
+        assert!(
+            lookup_borrowed(outer_handle).is_none(),
+            "nested call frame must not resolve outer frame's borrowed handle"
+        );
+        assert!(
+            with_registration(|_, _| Ok(())).is_err(),
+            "nested call frame must not access outer registration scope"
+        );
+        let inner_handle = inner_scope.register(BorrowedEntry::View((&raw const dummy).cast()));
+        assert!(lookup_borrowed(inner_handle).is_some());
+    }
+
+    // Outer frame is restored once the nested frame exits.
+    assert!(lookup_borrowed(outer_handle).is_some());
+    assert!(with_registration(|_, _| Ok(())).is_ok());
+    drop(reg_scope);
+}
+
+struct RollbackCtx {
+    fail_after_registering: bool,
+    releases: Arc<AtomicU32>,
+}
+
+unsafe extern "C" fn rollback_noop_invoke(
+    _plugin_data: *mut c_void,
+    _opcode: u32,
+    _handle: u64,
+    _request: BufferView,
+    _payload: BufferView,
+    _out_reply: *const ReplyWriter,
+    _out_diagnostic: *mut Diagnostic,
+) -> mln_status {
+    STATUS_OK
+}
+
+unsafe extern "C" fn rollback_release_counter(user_data: *mut c_void) {
+    // SAFETY: boxed `Arc<AtomicU32>` created by `rollback_entry`.
+    let counter = unsafe { Box::from_raw(user_data.cast::<Arc<AtomicU32>>()) };
+    counter.fetch_add(1, Ordering::SeqCst);
+}
+
+unsafe extern "C" fn rollback_entry(
+    host: *const mln_plugin_host,
+    user_data: *mut c_void,
+    _config: mln_buffer_view,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    // SAFETY: valid host and test context.
+    let raw_host = unsafe { &*host.cast::<PluginHost>() };
+    let ctx = unsafe { &*user_data.cast::<RollbackCtx>() };
+
+    let make_cbs = || {
+        let boxed = Box::into_raw(Box::new(Arc::clone(&ctx.releases)));
+        RegistrationCallbacks {
+            size: size_of::<RegistrationCallbacks>() as u32,
+            flags: 0,
+            invoke: Some(rollback_noop_invoke),
+            user_data: boxed.cast(),
+            release_user_data: Some(rollback_release_counter),
+        }
+    };
+
+    let layer_desc = LayerDescJson {
+        name: "test.staged-rollback-layer".into(),
+        input: LayerInputJson::Frame,
+        ..LayerDescJson::default()
+    };
+    let cbs = make_cbs();
+    host_call(
+        raw_host,
+        HostOp::RegisterLayer,
+        0,
+        &serde_json::to_vec(&layer_desc).expect("json"),
+        register_callbacks_payload(&cbs),
+    )
+    .expect("stage layer");
+
+    let expr_desc = ExprFunctionDescJson {
+        name: "test.staged-rollback-fn".into(),
+        overloads: vec![ExprOverloadDescJson {
+            result: ExprTypeJson::Number,
+            params: ExprParamsJson::Fixed(vec![]),
+            capabilities: vec![],
+        }],
+    };
+    let cbs = make_cbs();
+    host_call(
+        raw_host,
+        HostOp::RegisterExpression,
+        0,
+        &serde_json::to_vec(&expr_desc).expect("json"),
+        register_callbacks_payload(&cbs),
+    )
+    .expect("stage expression");
+
+    let proj_desc = ProjectionDescJson {
+        name: "test:staged-rollback-crs".into(),
+        tile_matrix_set: TileMatrixSetJson { origin: CrsPointJson { x: -180.0, y: 90.0 }, extent_at_zoom0: 360.0 },
+        valid_bounds: None,
+        latitude_range: [-90.0, 90.0],
+        meters_per_unit: 1.0,
+        wraps: false,
+        distance_metric: DistanceMetricJson::Planar,
+    };
+    let cbs = make_cbs();
+    host_call(
+        raw_host,
+        HostOp::RegisterProjection,
+        0,
+        &serde_json::to_vec(&proj_desc).expect("json"),
+        register_callbacks_payload(&cbs),
+    )
+    .expect("stage projection");
+
+    let member_desc = MemberDescJson { name: "test:staged-rollback-member".into(), place: MemberPlaceJson::Root };
+    let cbs = make_cbs();
+    host_call(
+        raw_host,
+        HostOp::RegisterMember,
+        0,
+        &serde_json::to_vec(&member_desc).expect("json"),
+        register_callbacks_payload(&cbs),
+    )
+    .expect("stage member");
+
+    if ctx.fail_after_registering {
+        write_diag(out_diagnostic.cast(), "intentional entry failure after staging");
+        return STATUS_NATIVE_ERROR;
+    }
+    MLN_STATUS_OK
+}
+
+#[test]
+fn failed_plugin_entry_rolls_back_staged_registrations_and_allows_retry() {
+    let builder = new_builder();
+    let failed_releases = Arc::new(AtomicU32::new(0));
+    let mut fail_ctx = RollbackCtx { fail_after_registering: true, releases: Arc::clone(&failed_releases) };
+    let fail_module = entry_module(Some(rollback_entry), (&raw mut fail_ctx).cast(), &[]);
+    // SAFETY: live builder and local module.
+    assert_eq!(
+        unsafe { mln_registry_builder_load_plugin(builder, &raw const fail_module, NO_DIAGNOSTIC) },
+        STATUS_NATIVE_ERROR
+    );
+    assert_eq!(
+        failed_releases.load(Ordering::SeqCst),
+        4,
+        "all 4 staged registrations must release their user_data on rollback"
+    );
+
+    // Retry registering the exact same names must succeed with no collisions.
+    let retry_releases = Arc::new(AtomicU32::new(0));
+    let mut retry_ctx = RollbackCtx { fail_after_registering: false, releases: Arc::clone(&retry_releases) };
+    let retry_module = entry_module(Some(rollback_entry), (&raw mut retry_ctx).cast(), &[]);
+    // SAFETY: live builder and local module.
+    assert_eq!(
+        unsafe { mln_registry_builder_load_plugin(builder, &raw const retry_module, NO_DIAGNOSTIC) },
+        MLN_STATUS_OK
+    );
+    assert_eq!(retry_releases.load(Ordering::SeqCst), 0);
+
+    let mut registry = 0u64;
+    // SAFETY: live builder and out handle.
+    assert_eq!(unsafe { mln_registry_builder_build(builder, &raw mut registry, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+    // SAFETY: live builder and registry.
+    unsafe {
+        mln_registry_builder_release(builder);
+        mln_registry_release(registry);
+    }
+    assert_eq!(
+        retry_releases.load(Ordering::SeqCst),
+        4,
+        "committed registrations must release their user_data when the registry drops"
+    );
+}
+
+unsafe extern "C" fn failing_reply_writer(
+    _context: *mut c_void,
+    _reply: BufferView,
+    _payload: BufferView,
+) -> mln_status {
+    mln_plugin_abi::raw::STATUS_CANCELLED
+}
+
+struct FailingWriterCtx {
+    failed_release_calls: Arc<AtomicU32>,
+    retry_release_calls: Arc<AtomicU32>,
+}
+
+unsafe extern "C" fn failing_writer_entry(
+    host: *const mln_plugin_host,
+    user_data: *mut c_void,
+    _config: mln_buffer_view,
+    _out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    // SAFETY: valid host and context pointers.
+    let raw_host = unsafe { &*host.cast::<PluginHost>() };
+    let ctx = unsafe { &*user_data.cast::<FailingWriterCtx>() };
+    let call_fn = raw_host.call.expect("host.call");
+
+    let expr_desc = ExprFunctionDescJson {
+        name: "test.failing-writer-fn".into(),
+        overloads: vec![ExprOverloadDescJson {
+            result: ExprTypeJson::Number,
+            params: ExprParamsJson::Fixed(vec![]),
+            capabilities: vec![],
+        }],
+    };
+    let desc_bytes = serde_json::to_vec(&expr_desc).expect("json");
+
+    // 1. Registration with a failing ReplyWriter must fail without adopting user_data or staging.
+    let failed_box = Box::into_raw(Box::new(Arc::clone(&ctx.failed_release_calls)));
+    let cbs = RegistrationCallbacks {
+        size: size_of::<RegistrationCallbacks>() as u32,
+        flags: 0,
+        invoke: Some(rollback_noop_invoke),
+        user_data: failed_box.cast(),
+        release_user_data: Some(rollback_release_counter),
+    };
+    let writer = ReplyWriter { context: core::ptr::null_mut(), write: Some(failing_reply_writer) };
+    let mut diag = Diagnostic::new();
+    // SAFETY: valid buffers, writer, and diagnostic.
+    let status = unsafe {
+        call_fn(
+            raw_host.context,
+            HostOp::RegisterExpression.as_u32(),
+            0,
+            BufferView::from_slice(&desc_bytes),
+            BufferView::from_slice(register_callbacks_payload(&cbs)),
+            &raw const writer,
+            &raw mut diag,
+        )
+    };
+    assert_eq!(status, mln_plugin_abi::raw::STATUS_CANCELLED);
+    assert_eq!(
+        ctx.failed_release_calls.load(Ordering::SeqCst),
+        0,
+        "host must not release user_data when reply delivery failed"
+    );
+    // Plugin retains ownership and frees `failed_box` immediately (would UAF if host adopted it).
+    // SAFETY: host did not adopt `failed_box`.
+    drop(unsafe { Box::from_raw(failed_box) });
+
+    // 2. Retrying the exact same name with a succeeding writer must succeed.
+    let retry_box = Box::into_raw(Box::new(Arc::clone(&ctx.retry_release_calls)));
+    let retry_cbs = RegistrationCallbacks {
+        size: size_of::<RegistrationCallbacks>() as u32,
+        flags: 0,
+        invoke: Some(rollback_noop_invoke),
+        user_data: retry_box.cast(),
+        release_user_data: Some(rollback_release_counter),
+    };
+    host_call(raw_host, HostOp::RegisterExpression, 0, &desc_bytes, register_callbacks_payload(&retry_cbs))
+        .expect("retry expression after failed writer");
+    MLN_STATUS_OK
+}
+
+#[test]
+fn failed_reply_writer_leaves_registration_ownership_with_plugin() {
+    let builder = new_builder();
+    let failed_release_calls = Arc::new(AtomicU32::new(0));
+    let retry_release_calls = Arc::new(AtomicU32::new(0));
+    let mut ctx = FailingWriterCtx {
+        failed_release_calls: Arc::clone(&failed_release_calls),
+        retry_release_calls: Arc::clone(&retry_release_calls),
+    };
+    let module = entry_module(Some(failing_writer_entry), (&raw mut ctx).cast(), &[]);
+    // SAFETY: live builder and local module.
+    assert_eq!(unsafe { mln_registry_builder_load_plugin(builder, &raw const module, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+
+    let mut registry = 0u64;
+    // SAFETY: live builder and out handle.
+    assert_eq!(unsafe { mln_registry_builder_build(builder, &raw mut registry, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+    // SAFETY: live builder and registry.
+    unsafe {
+        mln_registry_builder_release(builder);
+        mln_registry_release(registry);
+    }
+    assert_eq!(failed_release_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(retry_release_calls.load(Ordering::SeqCst), 1);
+}
+
+struct SendHost(PluginHost);
+
+// SAFETY: `native_host_call` and its null host context are thread-safe.
+unsafe impl Send for SendHost {}
+
+struct CrossThreadAfterGpuState {
+    host: PluginHost,
+    pushed_from_worker: Arc<AtomicBool>,
+    gpu_ends: Arc<Mutex<Vec<GpuEndPod>>>,
+    cloned_handle: Arc<Mutex<Option<u64>>>,
+}
+
+unsafe extern "C" fn cross_thread_after_gpu_invoke(
+    plugin_data: *mut c_void,
+    opcode: u32,
+    _handle: u64,
+    request: BufferView,
+    _payload: BufferView,
+    out_reply: *const ReplyWriter,
+    _out_diagnostic: *mut Diagnostic,
+) -> mln_status {
+    // SAFETY: valid state pointer.
+    let state = unsafe { &*plugin_data.cast::<CrossThreadAfterGpuState>() };
+    let Some(op) = GuestOp::from_u32(opcode) else {
+        return STATUS_INVALID_ARGUMENT;
+    };
+    match op {
+        GuestOp::LayerCreateInstance => write_reply_out(out_reply, &encode_u64(1), &[]),
+        GuestOp::LayerEvaluate => {
+            let eval = EvaluationResultPod { passes: RENDER_PASS_TRANSLUCENT, ..EvaluationResultPod::default() };
+            write_reply_out(out_reply, &eval.to_bytes(), &[])
+        }
+        GuestOp::LayerPrepare => {
+            let req = LayerPrepareReqPod::from_bytes(view_bytes(request)).expect("prepare req");
+            host_call(&state.host, HostOp::DrawsLend, req.draws, &LendAtPod::Pass.to_bytes(), &[]).expect("lend");
+            STATUS_OK
+        }
+        GuestOp::LayerLend => {
+            let params = LendParametersPod::from_bytes(view_bytes(request)).expect("lend params");
+            if !state.pushed_from_worker.swap(true, Ordering::AcqRel) {
+                let (cloned_bytes, _) =
+                    host_call(&state.host, HostOp::AfterGpuClone, params.after_gpu, &[], &[]).expect("clone after_gpu");
+                let cloned = decode_u64(&cloned_bytes).expect("cloned handle");
+                *state.cloned_handle.lock() = Some(cloned);
+
+                // Move the cloned AfterGpu handle to a completely different OS thread,
+                // push a callback, and release the handle from that thread.
+                let host = SendHost(state.host);
+                let gpu_ends = Arc::clone(&state.gpu_ends);
+                std::thread::spawn(move || {
+                    let host = host;
+                    let cb_state = Box::into_raw(Box::new(Arc::clone(&gpu_ends)));
+                    let cbs = RegistrationCallbacks {
+                        size: size_of::<RegistrationCallbacks>() as u32,
+                        flags: 0,
+                        invoke: Some(gpu_end_invoke),
+                        user_data: cb_state.cast(),
+                        release_user_data: Some(release_gpu_end_log),
+                    };
+                    host_call(
+                        &host.0,
+                        HostOp::AfterGpuPush,
+                        cloned,
+                        &encode_u64(777),
+                        register_callbacks_payload(&cbs),
+                    )
+                    .expect("cross-thread AfterGpuPush must succeed");
+                    host_call(&host.0, HostOp::AfterGpuRelease, cloned, &[], &[])
+                        .expect("cross-thread AfterGpuRelease must succeed");
+                })
+                .join()
+                .expect("worker thread join");
+            }
+            STATUS_OK
+        }
+        _ => STATUS_OK,
+    }
+}
+
+unsafe extern "C" fn release_cross_thread_state(user_data: *mut c_void) {
+    // SAFETY: boxed `CrossThreadAfterGpuState`.
+    drop(unsafe { Box::from_raw(user_data.cast::<CrossThreadAfterGpuState>()) });
+}
+
+struct CrossThreadEntryCtx {
+    pushed_from_worker: Arc<AtomicBool>,
+    gpu_ends: Arc<Mutex<Vec<GpuEndPod>>>,
+    cloned_handle: Arc<Mutex<Option<u64>>>,
+}
+
+unsafe extern "C" fn cross_thread_after_gpu_entry(
+    host: *const mln_plugin_host,
+    user_data: *mut c_void,
+    _config: mln_buffer_view,
+    _out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    // SAFETY: valid host and entry context.
+    let raw_host = unsafe { *host.cast::<PluginHost>() };
+    let ctx = unsafe { &*user_data.cast::<CrossThreadEntryCtx>() };
+    let desc = LayerDescJson {
+        name: "test.cross-thread-after-gpu".into(),
+        input: LayerInputJson::Frame,
+        ..LayerDescJson::default()
+    };
+    let state = Box::into_raw(Box::new(CrossThreadAfterGpuState {
+        host: raw_host,
+        pushed_from_worker: Arc::clone(&ctx.pushed_from_worker),
+        gpu_ends: Arc::clone(&ctx.gpu_ends),
+        cloned_handle: Arc::clone(&ctx.cloned_handle),
+    }));
+    let cbs = RegistrationCallbacks {
+        size: size_of::<RegistrationCallbacks>() as u32,
+        flags: 0,
+        invoke: Some(cross_thread_after_gpu_invoke),
+        user_data: state.cast(),
+        release_user_data: Some(release_cross_thread_state),
+    };
+    host_call(
+        &raw_host,
+        HostOp::RegisterLayer,
+        0,
+        &serde_json::to_vec(&desc).expect("json"),
+        register_callbacks_payload(&cbs),
+    )
+    .expect("register cross-thread after_gpu layer");
+    MLN_STATUS_OK
+}
+
+#[test]
+fn cloned_after_gpu_pushes_and_releases_from_another_thread() {
+    let pushed_from_worker = Arc::new(AtomicBool::new(false));
+    let gpu_ends = Arc::new(Mutex::new(Vec::new()));
+    let cloned_handle = Arc::new(Mutex::new(None));
+    let mut ctx = CrossThreadEntryCtx {
+        pushed_from_worker: Arc::clone(&pushed_from_worker),
+        gpu_ends: Arc::clone(&gpu_ends),
+        cloned_handle: Arc::clone(&cloned_handle),
+    };
+
+    let builder = new_builder();
+    let module = entry_module(Some(cross_thread_after_gpu_entry), (&raw mut ctx).cast(), &[]);
+    // SAFETY: live builder and local module.
+    assert_eq!(unsafe { mln_registry_builder_load_plugin(builder, &raw const module, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+    let (registry, runtime) = build_runtime(builder);
+
+    let map = create_map(runtime, &map_options(1.0));
+    set_style(
+        map,
+        r#"{"version":8,"sources":{},"layers":[{"id":"bg","type":"background"},{"id":"lend","type":"test.cross-thread-after-gpu"}]}"#,
+    );
+    let session = attach_offscreen(map, 16, 16);
+    render_once(session, 1);
+
+    assert!(pushed_from_worker.load(Ordering::Acquire), "cross-thread worker should have pushed callback");
+    let handle = cloned_handle.lock().expect("cloned handle recorded");
+    assert!(
+        !super::GLOBAL_HANDLES.lock().after_gpus.contains_key(handle),
+        "cross-thread AfterGpuRelease must remove the host entry without leaking"
+    );
+
+    release_session(session);
+    release_map(map);
+    release(runtime);
+    // SAFETY: live registry.
+    unsafe { mln_registry_release(registry) };
+
+    assert_eq!(*gpu_ends.lock(), vec![GpuEndPod::Completed]);
+}
+
+// ---------------------------------------------------------------------------
+// 7. Handle isolation, input validation, lock drop, owner drain
+// ---------------------------------------------------------------------------
+
+struct HandleOwnerCtx {
+    shared_program: Arc<std::sync::atomic::AtomicU64>,
+    saved_host: Arc<Mutex<Option<SendHost>>>,
+}
+
+unsafe extern "C" fn owner_a_entry(
+    host: *const mln_plugin_host,
+    user_data: *mut c_void,
+    _config: mln_buffer_view,
+    _out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    // SAFETY: valid host and context pointers.
+    let raw_host = unsafe { *host.cast::<PluginHost>() };
+    let ctx = unsafe { &*user_data.cast::<HandleOwnerCtx>() };
+    let prog_desc = ProgramDescJson {
+        name: "test.owner-isolation-prog".into(),
+        buffers: Vec::new(),
+        paint_params: Some(ShaderStagesJson::Vertex),
+        projection: ProjectionModeJson::None,
+        attributes: vec![
+            AttributeDescJson {
+                name: "pos".into(),
+                format: AttributeFormatJson::Float2,
+                variants: VariantsJson::default(),
+            },
+            AttributeDescJson {
+                name: "color".into(),
+                format: AttributeFormatJson::Float4,
+                variants: VariantsJson::default(),
+            },
+        ],
+        instance_attributes: Vec::new(),
+        textures: Vec::new(),
+        properties: Vec::new(),
+        wgsl: Some(WgslSourceJson {
+            vertex: QUAD_WGSL_VERTEX.into(),
+            fragment: QUAD_WGSL_FRAGMENT.into(),
+            prelude: String::new(),
+        }),
+        msl: Some(MslSourceJson {
+            vertex_main_function: "vertexMain".into(),
+            fragment_main_function: "fragmentMain".into(),
+            source: QUAD_MSL.into(),
+            fast_math: true,
+        }),
+        glsl: Some(GlslSourceJson { vertex: QUAD_GLSL_VERTEX.into(), fragment: QUAD_GLSL_FRAGMENT.into() }),
+        glsl_es: None,
+    };
+    let (reply, _) = host_call(&raw_host, HostOp::ProgramCreate, 0, &serde_json::to_vec(&prog_desc).unwrap(), &[])
+        .expect("owner A creates program");
+    let prog = decode_u64(&reply).expect("program handle");
+    ctx.shared_program.store(prog, Ordering::SeqCst);
+    *ctx.saved_host.lock() = Some(SendHost(raw_host));
+    MLN_STATUS_OK
+}
+
+unsafe extern "C" fn owner_b_entry(
+    host: *const mln_plugin_host,
+    user_data: *mut c_void,
+    _config: mln_buffer_view,
+    _out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    // SAFETY: valid host and context pointers.
+    let raw_host = unsafe { &*host.cast::<PluginHost>() };
+    let ctx = unsafe { &*user_data.cast::<HandleOwnerCtx>() };
+    let foreign_prog = ctx.shared_program.load(Ordering::SeqCst);
+    let name_req = encode_wire(&NameReq { name: "missing".into() }).expect("encode");
+    let err = host_call(raw_host, HostOp::ProgramBufferId, foreign_prog, &name_req, &[])
+        .expect_err("plugin B must not access plugin A's program handle");
+    assert_eq!(err.0, STATUS_INVALID_ARGUMENT);
+    let _ = host_call(raw_host, HostOp::ProgramRelease, foreign_prog, &[], &[]);
+    MLN_STATUS_OK
+}
+
+#[test]
+fn persistent_handles_are_isolated_per_plugin_instance() {
+    let shared_program = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let saved_host = Arc::new(Mutex::new(None));
+    let mut ctx = HandleOwnerCtx { shared_program: Arc::clone(&shared_program), saved_host: Arc::clone(&saved_host) };
+    let builder = new_builder();
+    let mod_a = entry_module(Some(owner_a_entry), (&raw mut ctx).cast(), &[]);
+    let mod_b = entry_module(Some(owner_b_entry), (&raw mut ctx).cast(), &[]);
+    // SAFETY: live builder and local modules.
+    unsafe {
+        assert_eq!(mln_registry_builder_load_plugin(builder, &raw const mod_a, NO_DIAGNOSTIC), MLN_STATUS_OK);
+        assert_eq!(mln_registry_builder_load_plugin(builder, &raw const mod_b, NO_DIAGNOSTIC), MLN_STATUS_OK);
+        mln_registry_builder_release(builder);
+    }
+
+    let prog = shared_program.load(Ordering::SeqCst);
+    assert_ne!(prog, 0);
+    assert!(
+        super::GLOBAL_HANDLES.lock().programs.contains_key(prog),
+        "plugin B's rejected release must leave plugin A's handle intact"
+    );
+
+    // Owner A can still release its own handle.
+    let host_a = saved_host.lock().take().expect("owner A host");
+    host_call(&host_a.0, HostOp::ProgramRelease, prog, &[], &[]).expect("owner A releases its own program");
+    assert!(!super::GLOBAL_HANDLES.lock().programs.contains_key(prog));
+}
+
+#[test]
+fn wire_tile_id_and_color_validation_rejects_malformed_inputs() {
+    use mln_plugin_abi::wire::{WireColor, WireTileId};
+
+    let bad_overscaled = [
+        WireTileId { overscaled_z: 33, wrap: 0, canonical_z: 33, canonical_x: 0, canonical_y: 0 },
+        WireTileId { overscaled_z: 0, wrap: 0, canonical_z: 0, canonical_x: 1, canonical_y: 0 },
+        WireTileId { overscaled_z: 2, wrap: 0, canonical_z: 2, canonical_x: 0, canonical_y: 4 },
+        WireTileId { overscaled_z: 1, wrap: 0, canonical_z: 2, canonical_x: 0, canonical_y: 0 },
+    ];
+    for id in bad_overscaled {
+        assert!(super::overscaled_tile_id(id).is_err(), "expected error for {id:?}");
+    }
+    assert!(
+        super::overscaled_tile_id(WireTileId {
+            overscaled_z: 32,
+            wrap: 0,
+            canonical_z: 32,
+            canonical_x: u32::MAX,
+            canonical_y: u32::MAX,
+        })
+        .is_ok()
+    );
+
+    let bad_unwrapped = [
+        WireTileId { overscaled_z: 33, wrap: 0, canonical_z: 33, canonical_x: 0, canonical_y: 0 },
+        WireTileId { overscaled_z: 1, wrap: 0, canonical_z: 1, canonical_x: 2, canonical_y: 0 },
+    ];
+    for id in bad_unwrapped {
+        assert!(super::unwrapped_tile_id(id).is_err(), "expected error for {id:?}");
+    }
+
+    let bad_colors = [
+        WireColor { r: 1.0, g: 0.0, b: 0.0, a: -0.1 },
+        WireColor { r: 1.0, g: 0.0, b: 0.0, a: 1.5 },
+        WireColor { r: 1.0, g: 0.0, b: 0.0, a: f32::NAN },
+        WireColor { r: f32::INFINITY, g: 0.0, b: 0.0, a: 1.0 },
+    ];
+    for c in bad_colors {
+        assert!(super::to_color(c).is_err(), "expected error for {c:?}");
+    }
+    assert!(super::to_color(WireColor { r: 1.5, g: -0.2, b: 0.5, a: 1.0 }).is_ok());
+    assert!(super::to_color(WireColor { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }).is_ok());
+}
+
+struct ReentrantDropState {
+    host: PluginHost,
+    dropped: Arc<AtomicBool>,
+}
+
+unsafe extern "C" fn reentrant_drop_release(user_data: *mut c_void) {
+    // SAFETY: boxed `ReentrantDropState`.
+    let state = unsafe { Box::from_raw(user_data.cast::<ReentrantDropState>()) };
+    // Calling back into `GLOBAL_HANDLES` while releasing a compiled expression
+    // must not deadlock.
+    host_call(&state.host, HostOp::ProgramRelease, u64::MAX - 1, &[], &[])
+        .expect("reentrant ProgramRelease must not deadlock");
+    state.dropped.store(true, Ordering::SeqCst);
+}
+
+struct ReentrantMemberState {
+    host: PluginHost,
+    compiled: Arc<std::sync::atomic::AtomicU64>,
+}
+
+unsafe extern "C" fn reentrant_member_invoke(
+    plugin_data: *mut c_void,
+    opcode: u32,
+    _handle: u64,
+    request: BufferView,
+    payload: BufferView,
+    out_reply: *const ReplyWriter,
+    _out_diagnostic: *mut Diagnostic,
+) -> mln_status {
+    // SAFETY: boxed `ReentrantMemberState`.
+    let state = unsafe { &*plugin_data.cast::<ReentrantMemberState>() };
+    match GuestOp::from_u32(opcode) {
+        Some(GuestOp::MemberParse) => {
+            let req = MemberParseReqPod::from_bytes(view_bytes(request)).expect("member parse req");
+            let compile_req = ExprCompileReq { kind: CompiledExprKind::F32 };
+            let (reply, _) = host_call(
+                &state.host,
+                HostOp::ExprCompile,
+                req.compile_cx,
+                &encode_wire(&compile_req).expect("encode"),
+                view_bytes(payload),
+            )
+            .expect("compile reentrant expression");
+            let compiled = decode_u64(&reply).expect("compiled handle");
+            state.compiled.store(compiled, Ordering::SeqCst);
+            write_reply_out(out_reply, &encode_u64(1), &[])
+        }
+        Some(GuestOp::MemberDestroyValue) => STATUS_OK,
+        _ => STATUS_INVALID_ARGUMENT,
+    }
+}
+
+unsafe extern "C" fn release_reentrant_member(user_data: *mut c_void) {
+    // SAFETY: boxed `ReentrantMemberState`.
+    drop(unsafe { Box::from_raw(user_data.cast::<ReentrantMemberState>()) });
+}
+
+struct ReentrantDropCtx {
+    dropped: Arc<AtomicBool>,
+    compiled: Arc<std::sync::atomic::AtomicU64>,
+    saved_host: Arc<Mutex<Option<SendHost>>>,
+}
+
+unsafe extern "C" fn reentrant_drop_entry(
+    host: *const mln_plugin_host,
+    user_data: *mut c_void,
+    _config: mln_buffer_view,
+    _out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    // SAFETY: valid host and context pointers.
+    let raw_host = unsafe { *host.cast::<PluginHost>() };
+    let ctx = unsafe { &*user_data.cast::<ReentrantDropCtx>() };
+    *ctx.saved_host.lock() = Some(SendHost(raw_host));
+
+    let expr_desc = ExprFunctionDescJson {
+        name: "test.reentrant-drop".into(),
+        overloads: vec![ExprOverloadDescJson {
+            result: ExprTypeJson::Number,
+            params: ExprParamsJson::Fixed(vec![]),
+            capabilities: vec![mln_plugin_abi::json::ExprCapabilityJson::Host],
+        }],
+    };
+    let expr_state = Box::into_raw(Box::new(ReentrantDropState { host: raw_host, dropped: Arc::clone(&ctx.dropped) }));
+    let expr_cbs = RegistrationCallbacks {
+        size: size_of::<RegistrationCallbacks>() as u32,
+        flags: 0,
+        invoke: Some(rollback_noop_invoke),
+        user_data: expr_state.cast(),
+        release_user_data: Some(reentrant_drop_release),
+    };
+    host_call(
+        &raw_host,
+        HostOp::RegisterExpression,
+        0,
+        &serde_json::to_vec(&expr_desc).unwrap(),
+        register_callbacks_payload(&expr_cbs),
+    )
+    .expect("register reentrant-drop expr");
+
+    let member_desc = MemberDescJson { place: MemberPlaceJson::Root, name: "test:reentrant-drop-member".into() };
+    let member_state =
+        Box::into_raw(Box::new(ReentrantMemberState { host: raw_host, compiled: Arc::clone(&ctx.compiled) }));
+    let member_cbs = RegistrationCallbacks {
+        size: size_of::<RegistrationCallbacks>() as u32,
+        flags: 0,
+        invoke: Some(reentrant_member_invoke),
+        user_data: member_state.cast(),
+        release_user_data: Some(release_reentrant_member),
+    };
+    host_call(
+        &raw_host,
+        HostOp::RegisterMember,
+        0,
+        &serde_json::to_vec(&member_desc).unwrap(),
+        register_callbacks_payload(&member_cbs),
+    )
+    .expect("register reentrant-drop member");
+    MLN_STATUS_OK
+}
+
+#[test]
+fn compiled_expr_release_does_not_deadlock_when_drop_calls_host() {
+    let dropped = Arc::new(AtomicBool::new(false));
+    let compiled = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let saved_host = Arc::new(Mutex::new(None));
+    let mut ctx = ReentrantDropCtx {
+        dropped: Arc::clone(&dropped),
+        compiled: Arc::clone(&compiled),
+        saved_host: Arc::clone(&saved_host),
+    };
+    let builder = new_builder();
+    let module = entry_module(Some(reentrant_drop_entry), (&raw mut ctx).cast(), &[]);
+    // SAFETY: live builder and local module.
+    assert_eq!(unsafe { mln_registry_builder_load_plugin(builder, &raw const module, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+    let (registry, runtime) = build_runtime(builder);
+
+    let map = create_map(runtime, &map_options(1.0));
+    set_style(
+        map,
+        r#"{"version":8,"test:reentrant-drop-member":["test.reentrant-drop"],"sources":{},"layers":[{"id":"bg","type":"background"}]}"#,
+    );
+    let compiled_handle = compiled.load(Ordering::SeqCst);
+    assert_ne!(compiled_handle, 0);
+
+    // Drop map, runtime, and registry so the compiled expression in
+    // `GLOBAL_HANDLES` holds the last reference to `test.reentrant-drop`'s
+    // GuestTarget.
+    release_map(map);
+    release(runtime);
+    // SAFETY: live registry.
+    unsafe { mln_registry_release(registry) };
+    assert!(!dropped.load(Ordering::SeqCst), "compiled expression must still keep function target alive");
+
+    // Releasing the compiled expression drops the GuestTarget and runs
+    // `reentrant_drop_release`, which re-enters `GLOBAL_HANDLES`.
+    let host = saved_host.lock().take().expect("saved host");
+    host_call(&host.0, HostOp::CompiledExprRelease, compiled_handle, &[], &[])
+        .expect("compiled_expr_release must complete without deadlocking");
+    assert!(dropped.load(Ordering::SeqCst), "reentrant drop callback must have run");
+}
+
+struct OwnerDrainEntryCtx {
+    host: Arc<Mutex<Option<SendHost>>>,
+    program_handle: Arc<std::sync::atomic::AtomicU64>,
+}
+
+fn test_drain_program_desc() -> ProgramDescJson {
+    ProgramDescJson {
+        name: "test.drain-shader-prog".into(),
+        buffers: Vec::new(),
+        paint_params: Some(ShaderStagesJson::Vertex),
+        projection: ProjectionModeJson::None,
+        attributes: vec![
+            AttributeDescJson {
+                name: "pos".into(),
+                format: AttributeFormatJson::Float2,
+                variants: VariantsJson::default(),
+            },
+            AttributeDescJson {
+                name: "color".into(),
+                format: AttributeFormatJson::Float4,
+                variants: VariantsJson::default(),
+            },
+        ],
+        instance_attributes: Vec::new(),
+        textures: Vec::new(),
+        properties: Vec::new(),
+        wgsl: Some(WgslSourceJson {
+            vertex: QUAD_WGSL_VERTEX.into(),
+            fragment: QUAD_WGSL_FRAGMENT.into(),
+            prelude: String::new(),
+        }),
+        msl: Some(MslSourceJson {
+            vertex_main_function: "vertexMain".into(),
+            fragment_main_function: "fragmentMain".into(),
+            source: QUAD_MSL.into(),
+            fast_math: true,
+        }),
+        glsl: Some(GlslSourceJson { vertex: QUAD_GLSL_VERTEX.into(), fragment: QUAD_GLSL_FRAGMENT.into() }),
+        glsl_es: None,
+    }
+}
+
+unsafe extern "C" fn owner_drain_entry(
+    host: *const mln_plugin_host,
+    user_data: *mut c_void,
+    _config: mln_buffer_view,
+    _out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    // SAFETY: valid host and entry context pointers.
+    let raw_host = unsafe { *host.cast::<PluginHost>() };
+    let ctx = unsafe { &*user_data.cast::<OwnerDrainEntryCtx>() };
+    let desc_bytes = serde_json::to_vec(&test_drain_program_desc()).expect("json");
+    let (reply, _) = host_call(&raw_host, HostOp::ProgramCreate, 0, &desc_bytes, &[]).expect("create program");
+    ctx.program_handle.store(decode_u64(&reply).expect("program handle"), Ordering::SeqCst);
+    *ctx.host.lock() = Some(SendHost(raw_host));
+    MLN_STATUS_OK
+}
+
+#[test]
+fn drain_owner_handles_reclaims_only_target_owner_handles() {
+    let host_a = Arc::new(Mutex::new(None));
+    let prog_a = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let mut ctx_a = OwnerDrainEntryCtx { host: Arc::clone(&host_a), program_handle: Arc::clone(&prog_a) };
+
+    let host_b = Arc::new(Mutex::new(None));
+    let prog_b = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let mut ctx_b = OwnerDrainEntryCtx { host: Arc::clone(&host_b), program_handle: Arc::clone(&prog_b) };
+
+    let builder = new_builder();
+    let mod_a = entry_module(Some(owner_drain_entry), (&raw mut ctx_a).cast(), &[]);
+    let mod_b = entry_module(Some(owner_drain_entry), (&raw mut ctx_b).cast(), &[]);
+    // SAFETY: live builder and local modules.
+    unsafe {
+        assert_eq!(mln_registry_builder_load_plugin(builder, &raw const mod_a, NO_DIAGNOSTIC), MLN_STATUS_OK);
+        assert_eq!(mln_registry_builder_load_plugin(builder, &raw const mod_b, NO_DIAGNOSTIC), MLN_STATUS_OK);
+        mln_registry_builder_release(builder);
+    }
+
+    let ha = prog_a.load(Ordering::SeqCst);
+    let hb = prog_b.load(Ordering::SeqCst);
+    assert_ne!(ha, 0);
+    assert_ne!(hb, 0);
+    assert_ne!(ha, hb, "each instance must receive its own handle");
+
+    let host_a = host_a.lock().take().expect("host A");
+    let host_b = host_b.lock().take().expect("host B");
+    let owner_a = super::HandleOwner::Native(host_a.0.context.addr());
+
+    let (gh_a_bytes, _) = host_call(&host_a.0, HostOp::GroundHeightsCreate, 0, &[], &[]).expect("gh A");
+    let gh_a = decode_u64(&gh_a_bytes).expect("gh A handle");
+    let (gh_b_bytes, _) = host_call(&host_b.0, HostOp::GroundHeightsCreate, 0, &[], &[]).expect("gh B");
+    let gh_b = decode_u64(&gh_b_bytes).expect("gh B handle");
+
+    super::drain_owner_handles(owner_a);
+    assert!(!super::GLOBAL_HANDLES.lock().programs.contains_key(ha));
+    assert!(super::GLOBAL_HANDLES.lock().programs.contains_key(hb));
+    assert!(!super::with_render_handles(|t| t.ground_heights.contains_key(gh_a)));
+    assert!(super::with_render_handles(|t| t.ground_heights.contains_key(gh_b)));
+
+    host_call(&host_b.0, HostOp::GroundHeightsRelease, gh_b, &[], &[]).expect("release gh B");
+    host_call(&host_b.0, HostOp::ProgramRelease, hb, &[], &[]).expect("release B");
+}
+
+struct Zoom32HostState {
+    host: PluginHost,
+    checked: Arc<AtomicBool>,
+}
+
+unsafe extern "C" fn zoom32_layer_invoke(
+    plugin_data: *mut c_void,
+    opcode: u32,
+    _handle: u64,
+    request: BufferView,
+    _payload: BufferView,
+    out_reply: *const ReplyWriter,
+    _out_diagnostic: *mut Diagnostic,
+) -> mln_status {
+    use mln_plugin_abi::wire::{GroundHeightF32Req, ProjectTilePointReq, WireTileId};
+
+    // SAFETY: boxed `Zoom32HostState`.
+    let state = unsafe { &*plugin_data.cast::<Zoom32HostState>() };
+    match GuestOp::from_u32(opcode) {
+        Some(GuestOp::LayerCreateInstance) => write_reply_out(out_reply, &encode_u64(1), &[]),
+        Some(GuestOp::LayerEvaluate) => {
+            let eval = EvaluationResultPod { passes: RENDER_PASS_TRANSLUCENT, ..EvaluationResultPod::default() };
+            write_reply_out(out_reply, &eval.to_bytes(), &[])
+        }
+        Some(GuestOp::LayerPrepare) => {
+            let req = LayerPrepareReqPod::from_bytes(view_bytes(request)).expect("prepare req");
+            let z32 = WireTileId {
+                overscaled_z: 32,
+                wrap: 0,
+                canonical_z: 32,
+                canonical_x: 1u32 << 31,
+                canonical_y: 1u32 << 31,
+            };
+            let gh_req = encode_wire(&GroundHeightF32Req { tile_id: z32, x: 0.0, y: 0.0 }).expect("encode");
+            let (gh_reply, _) =
+                host_call(&state.host, HostOp::FrameGroundHeight, req.frame, &gh_req, &[]).expect("FrameGroundHeight");
+            let h: f32 = decode_wire(&gh_reply).expect("decode height");
+            assert!(h.is_finite());
+
+            let (frame_info_bytes, _) =
+                host_call(&state.host, HostOp::FrameInfo, req.frame, &[], &[]).expect("FrameInfo");
+            let frame_info: mln_plugin_abi::wire::FrameMetaReply = decode_wire(&frame_info_bytes).expect("frame info");
+            let proj_req =
+                encode_wire(&ProjectTilePointReq { tile_id: z32, x: 0.0, y: 0.0, elevation_m: 0.0 }).expect("encode");
+            let _ = host_call(&state.host, HostOp::ViewProjectTilePoint, frame_info.view_handle, &proj_req, &[])
+                .expect("ViewProjectTilePoint z=32");
+            state.checked.store(true, Ordering::SeqCst);
+            STATUS_OK
+        }
+        _ => STATUS_OK,
+    }
+}
+
+unsafe extern "C" fn release_zoom32_state(user_data: *mut c_void) {
+    // SAFETY: boxed `Zoom32HostState`.
+    drop(unsafe { Box::from_raw(user_data.cast::<Zoom32HostState>()) });
+}
+
+unsafe extern "C" fn zoom32_layer_entry(
+    host: *const mln_plugin_host,
+    user_data: *mut c_void,
+    _config: mln_buffer_view,
+    _out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    // SAFETY: valid host and context pointers.
+    let raw_host = unsafe { *host.cast::<PluginHost>() };
+    let checked = unsafe { &*user_data.cast::<Arc<AtomicBool>>() };
+    let desc =
+        LayerDescJson { name: "test.zoom32-host".into(), input: LayerInputJson::Frame, ..LayerDescJson::default() };
+    let state = Box::into_raw(Box::new(Zoom32HostState { host: raw_host, checked: Arc::clone(checked) }));
+    let cbs = RegistrationCallbacks {
+        size: size_of::<RegistrationCallbacks>() as u32,
+        flags: 0,
+        invoke: Some(zoom32_layer_invoke),
+        user_data: state.cast(),
+        release_user_data: Some(release_zoom32_state),
+    };
+    host_call(
+        &raw_host,
+        HostOp::RegisterLayer,
+        0,
+        &serde_json::to_vec(&desc).expect("json"),
+        register_callbacks_payload(&cbs),
+    )
+    .expect("register zoom32 layer");
+    MLN_STATUS_OK
+}
+
+#[test]
+fn frame_ground_height_and_view_projection_accept_zoom_32_tile_id() {
+    let checked = Arc::new(AtomicBool::new(false));
+    let mut ctx = Arc::clone(&checked);
+    let builder = new_builder();
+    let module = entry_module(Some(zoom32_layer_entry), (&raw mut ctx).cast(), &[]);
+    // SAFETY: live builder and local module.
+    assert_eq!(unsafe { mln_registry_builder_load_plugin(builder, &raw const module, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+    let (registry, runtime) = build_runtime(builder);
+
+    let map = create_map(runtime, &map_options(1.0));
+    set_style(
+        map,
+        r#"{"version":8,"sources":{},"layers":[{"id":"bg","type":"background"},{"id":"z32","type":"test.zoom32-host"}]}"#,
+    );
+    let session = attach_offscreen(map, 16, 16);
+    render_once(session, 1);
+    assert!(checked.load(Ordering::SeqCst), "zoom-32 host calls must have executed cleanly");
 
     release_session(session);
     release_map(map);

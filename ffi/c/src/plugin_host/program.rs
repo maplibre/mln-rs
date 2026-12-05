@@ -22,16 +22,16 @@ use mln_style::error::ErrorKind;
 use mln_style::hash::{HashMap, HashSet};
 
 use crate::error::Error;
-use crate::plugin_host::{GLOBAL_HANDLES, HostReply, abi_error, next_handle};
+use crate::plugin_host::{GLOBAL_HANDLES, HandleOwner, HostReply, abi_error, next_handle};
 
-pub(crate) fn resolve(handle: u64) -> Result<&'static Program, Error> {
+pub(crate) fn resolve(owner: HandleOwner, handle: u64) -> Result<&'static Program, Error> {
     if handle == 0 {
         return Err(Error::invalid_argument("program handle must not be 0"));
     }
     GLOBAL_HANDLES
         .lock()
         .programs
-        .get(&handle)
+        .get(owner, handle)
         .copied()
         .ok_or_else(|| Error::invalid_argument(format!("unknown program handle {handle}")))
 }
@@ -794,24 +794,24 @@ fn leak_program(validated: ValidatedProgram) -> &'static Program {
     }))
 }
 
-pub(crate) fn create_program(req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn create_program(owner: HandleOwner, req: &[u8]) -> Result<HostReply, Error> {
     let desc: ProgramDescJson = decode_json(req).map_err(abi_error)?;
     let validated = validate_program(desc)?;
     let program = leak_program(validated);
     let handle = next_handle();
-    GLOBAL_HANDLES.lock().programs.insert(handle, program);
+    GLOBAL_HANDLES.lock().programs.insert(owner, handle, program);
     Ok(HostReply::reply(pod::encode_u64(handle).to_vec()))
 }
 
-pub(crate) fn release_program(handle: u64) -> HostReply {
+pub(crate) fn release_program(owner: HandleOwner, handle: u64) -> HostReply {
     if handle != 0 {
-        GLOBAL_HANDLES.lock().programs.remove(&handle);
+        let _ = GLOBAL_HANDLES.lock().programs.remove(owner, handle);
     }
     HostReply::empty()
 }
 
-pub(crate) fn buffer_id(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let program = resolve(handle)?;
+pub(crate) fn buffer_id(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+    let program = resolve(owner, handle)?;
     let NameReq { name } = decode_wire(req).map_err(abi_error)?;
     for buf in program.buffers {
         if buf.name == name {
@@ -821,8 +821,8 @@ pub(crate) fn buffer_id(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     Err(Error::new(ErrorKind::NotFound, format!("program '{}' has no buffer named '{name}'", program.name)))
 }
 
-pub(crate) fn texture_slot(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let program = resolve(handle)?;
+pub(crate) fn texture_slot(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+    let program = resolve(owner, handle)?;
     let NameReq { name } = decode_wire(req).map_err(abi_error)?;
     for (slot, tex) in program.textures.iter().enumerate() {
         if !tex.is_unused() && tex.name == name {

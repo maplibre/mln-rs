@@ -125,13 +125,6 @@ fn build_c_abi_registry() -> PluginRegistry {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    struct HostSymbolModule {
-        symbol: BufferView,
-        config: BufferView,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
     struct EntryPointModule {
         entry: PluginEntryFn,
         user_data: *mut c_void,
@@ -149,7 +142,6 @@ fn build_c_abi_registry() -> PluginRegistry {
     #[derive(Clone, Copy)]
     union ModuleData {
         library_path: LibraryPathModule,
-        host_symbol: HostSymbolModule,
         entry_point: EntryPointModule,
         web_module: WebModule,
     }
@@ -161,7 +153,7 @@ fn build_c_abi_registry() -> PluginRegistry {
         data: ModuleData,
     }
 
-    const MODULE_KIND_ENTRY_POINT: u32 = 3;
+    const MODULE_KIND_ENTRY_POINT: u32 = 2;
 
     unsafe extern "C" {
         fn mln_registry_builder_create(out_builder: *mut u64, out_diagnostic: *mut Diagnostic) -> Status;

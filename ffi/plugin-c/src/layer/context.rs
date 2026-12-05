@@ -235,7 +235,7 @@ impl EvaluatedLayerBackend for AbiEvaluatedLayer {
         let req = NameReq { name: name.to_owned() };
         let (reply, _): (OptionalMemberValueReply, _) =
             self.host.call_wire(HostOp::EvaluatedLayerMember, self.handle, &req, &[]).ok()?;
-        let val = lookup_member_value(reply.value?.value_handle)?;
+        let val = lookup_member_value(reply.value?)?;
         Some(self.members.pin_and_borrow(val))
     }
 

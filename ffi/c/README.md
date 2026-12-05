@@ -74,8 +74,9 @@ For the prebuilt `c-web` `.wasm` package:
   and their config bytes from the runtime, instantiates them in each tile Web
   Worker, and builds the worker's `mln_registry` without requiring a custom
   worker script.
-- WebGL2 `Draws::lend` is supported; WebGPU `Draws::lend` is not emitted yet
-  (`maplibre/mln-rs#263`).
+- WebGL2 `Draws::lend` is supported for in-module (`ENTRY_POINT`) plugins;
+  standalone WebAssembly (`WEB_MODULE`) plugins and WebGPU
+  (`maplibre/mln-rs#263`) do not support `Draws::lend`.
 
 ### Naming
 

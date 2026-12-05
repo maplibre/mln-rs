@@ -99,11 +99,16 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
             (runtime_options, options.registry)
         };
         #[cfg(target_family = "wasm")]
-        let (registry, keep_alive, web_plugins) = if registry_handle == handles::NULL {
-            (crate::registry::registry(), crate::registry::empty_keep_alive(), Vec::new())
+        let (registry, keep_alive, web_plan) = if registry_handle == handles::NULL {
+            (crate::registry::registry(), crate::registry::empty_keep_alive(), None)
         } else {
             let entry = crate::registry::resolve(registry_handle)?;
-            (Arc::clone(&entry.registry), Arc::clone(&entry.keep_alive), entry.web_plugins.clone_all())
+            let plan = if entry.has_in_process_plugins {
+                ::mln_runtime::web::WebWorkerRegistryPlan::LocalOnly
+            } else {
+                ::mln_runtime::web::WebWorkerRegistryPlan::ReplaySteps(entry.web_steps.clone_all())
+            };
+            (Arc::clone(&entry.registry), Arc::clone(&entry.keep_alive), Some(plan))
         };
         #[cfg(not(target_family = "wasm"))]
         let (registry, keep_alive) = if registry_handle == handles::NULL {
@@ -117,7 +122,10 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
         // Before the runtime's threads can call the host.
         crate::process_exit::watch();
         #[cfg(target_family = "wasm")]
-        let runtime = Runtime::with_registry_and_web_plugins(&options, registry, web_plugins)?;
+        let runtime = match web_plan {
+            Some(plan) => Runtime::with_registry_and_web_worker_plan(&options, registry, plan)?,
+            None => Runtime::with_registry(&options, registry)?,
+        };
         #[cfg(not(target_family = "wasm"))]
         let runtime = Runtime::with_registry(&options, registry)?;
         *out_runtime = RUNTIMES.insert(Arc::new(RuntimeObject {

@@ -35,7 +35,7 @@ pub(crate) struct MapObject {
     handles: Arc<MapHandles>,
     /// Keeps the runtime's registry callback registrations alive while this map
     /// lives.
-    keep_alive: crate::registry::KeepAlive,
+    pub(crate) keep_alive: crate::registry::KeepAlive,
     /// The scale factor as the caller created the map with, which the map's
     /// views report rather than its single-precision pixel ratio.
     pub(crate) scale_factor: f64,

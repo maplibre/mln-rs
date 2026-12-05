@@ -45,7 +45,7 @@ use mln_engine::storage::OnlineFileSource;
 use mln_engine::storage::network_status::NetworkStatus;
 use mln_engine::worker::worker_codec::RemoteWorkers;
 use mln_style::hash::HashMap;
-pub use tile_workers::WebWorkerPlugin;
+pub use tile_workers::{WebWorkerPlugin, WebWorkerRegistryPlan, WebWorkerRegistryStep};
 
 use crate::log_target;
 use crate::render::{SessionId, SessionQueue};
@@ -257,14 +257,25 @@ pub(crate) fn tile_workers(
     registry: &Arc<Registry>,
     plugins: &tile_workers::WebPluginsHandle,
 ) -> Option<RemoteWorkers> {
+    let steps = match plugins.get() {
+        tile_workers::StoredWebRegistryPlan::DefaultBuiltins => None,
+        tile_workers::StoredWebRegistryPlan::ReplaySteps(steps) => Some(steps),
+        tile_workers::StoredWebRegistryPlan::LocalOnly => {
+            tracing::info!(
+                target: log_target::GENERAL,
+                "The registry contains in-process plugins that stock tile workers cannot replay; laying out tiles on this thread"
+            );
+            return None;
+        }
+    };
     let fatal = |instance: usize, message: wasm_bindgen::JsValue| {
         let message = message.as_string().unwrap_or_else(|| format!("{message:?}"));
-        tracing::error!(target: log_target::GENERAL, instance, error = message, "A tile worker panicked");
+        tracing::error!(target: log_target::GENERAL, instance, error = message, "A tile worker failed");
     };
     let on_respawn_error = |instance: usize, error: String| {
         tracing::error!(target: log_target::GENERAL, instance, error = %error, "No tile worker took a lost one's place");
     };
-    tile_workers::connect_workers(Arc::clone(registry), plugins.get(), fatal, on_respawn_error)
+    tile_workers::connect_workers(Arc::clone(registry), steps, fatal, on_respawn_error)
         .inspect_err(|error| {
             tracing::warn!(
                 target: log_target::GENERAL,

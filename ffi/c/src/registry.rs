@@ -24,17 +24,17 @@ pub(crate) type KeepAlive = Arc<Vec<Arc<dyn Any + Send + Sync>>>;
 pub(crate) mod web_plugins {
     use std::sync::Arc;
 
-    use mln_runtime::web::WebWorkerPlugin;
+    use mln_runtime::web::WebWorkerRegistryStep;
     use mln_style::hash::HashMap;
 
     #[derive(Default)]
     struct Table {
         next_id: u64,
-        entries: HashMap<u64, Vec<WebWorkerPlugin>>,
+        entries: HashMap<u64, Vec<WebWorkerRegistryStep>>,
     }
 
     thread_local! {
-        #[expect(clippy::disallowed_types, reason = "thread-local !Send JS WebWorkerPlugin table on single-threaded wasm32")]
+        #[expect(clippy::disallowed_types, reason = "thread-local !Send JS WebWorkerRegistryStep table on single-threaded wasm32")]
         static TABLE: std::cell::RefCell<Table> = std::cell::RefCell::default();
     }
 
@@ -52,47 +52,40 @@ pub(crate) mod web_plugins {
         }
     }
 
-    /// A `Send + Sync` handle to a list of [`WebWorkerPlugin`]s stored on this
-    /// single-threaded wasm32 instance.
+    /// A `Send + Sync` handle to the ordered [`WebWorkerRegistryStep`]s stored
+    /// on this single-threaded wasm32 instance.
     #[derive(Clone, Default)]
-    pub(crate) struct WebPluginList {
+    pub(crate) struct WebRegistrySteps {
         slot: Option<Arc<Slot>>,
     }
 
-    impl WebPluginList {
-        pub(crate) fn from_vec(plugins: Vec<WebWorkerPlugin>) -> Self {
-            if plugins.is_empty() {
+    impl WebRegistrySteps {
+        pub(crate) fn from_vec(steps: Vec<WebWorkerRegistryStep>) -> Self {
+            if steps.is_empty() {
                 return Self::default();
             }
             let slot = with_table(|table| {
                 let id = table.next_id;
                 table.next_id += 1;
-                table.entries.insert(id, plugins);
+                table.entries.insert(id, steps);
                 Arc::new(Slot { id })
             });
             Self { slot }
         }
 
-        pub(crate) fn push(&mut self, plugin: WebWorkerPlugin) {
+        pub(crate) fn push(&mut self, step: WebWorkerRegistryStep) {
             if let Some(slot) = &self.slot {
                 let _ = with_table(|table| {
                     if let Some(list) = table.entries.get_mut(&slot.id) {
-                        list.push(plugin);
+                        list.push(step);
                     }
                 });
             } else {
-                *self = Self::from_vec(vec![plugin]);
+                *self = Self::from_vec(vec![step]);
             }
         }
 
-        pub(crate) fn take_all(&mut self) -> Vec<WebWorkerPlugin> {
-            let Some(slot) = self.slot.take() else {
-                return Vec::new();
-            };
-            with_table(|table| table.entries.remove(&slot.id)).flatten().unwrap_or_default()
-        }
-
-        pub(crate) fn clone_all(&self) -> Vec<WebWorkerPlugin> {
+        pub(crate) fn clone_all(&self) -> Vec<WebWorkerRegistryStep> {
             let Some(slot) = &self.slot else {
                 return Vec::new();
             };
@@ -107,14 +100,18 @@ struct BuilderState {
     builtins_registered: bool,
     keep_alive: Vec<Arc<dyn Any + Send + Sync>>,
     #[cfg(target_family = "wasm")]
-    web_plugins: web_plugins::WebPluginList,
+    web_steps: web_plugins::WebRegistrySteps,
+    #[cfg(target_family = "wasm")]
+    has_in_process_plugins: bool,
 }
 
 pub(crate) struct RegistryEntry {
     pub(crate) registry: Arc<Registry>,
     pub(crate) keep_alive: KeepAlive,
     #[cfg(target_family = "wasm")]
-    pub(crate) web_plugins: web_plugins::WebPluginList,
+    pub(crate) web_steps: web_plugins::WebRegistrySteps,
+    #[cfg(target_family = "wasm")]
+    pub(crate) has_in_process_plugins: bool,
 }
 
 static BUILDERS: HandleTable<Mutex<BuilderState>> = HandleTable::new(HandleKind::RegistryBuilder);
@@ -186,7 +183,9 @@ pub(crate) struct LoadTarget<'a> {
     pub(crate) builder: &'a mut RegistryBuilder,
     pub(crate) keep_alive: &'a mut Vec<Arc<dyn Any + Send + Sync>>,
     #[cfg(target_family = "wasm")]
-    pub(crate) web_plugins: &'a mut web_plugins::WebPluginList,
+    pub(crate) web_steps: &'a mut web_plugins::WebRegistrySteps,
+    #[cfg(target_family = "wasm")]
+    pub(crate) has_in_process_plugins: &'a mut bool,
 }
 
 /// Temporarily checks out a builder's mutable state for a synchronous plugin
@@ -202,7 +201,9 @@ pub(crate) fn checkout_builder_for_load<R>(
         builder: Option<RegistryBuilder>,
         keep_alive: Vec<Arc<dyn Any + Send + Sync>>,
         #[cfg(target_family = "wasm")]
-        web_plugins: web_plugins::WebPluginList,
+        web_steps: web_plugins::WebRegistrySteps,
+        #[cfg(target_family = "wasm")]
+        has_in_process_plugins: bool,
     }
 
     impl Drop for RestoreGuard {
@@ -212,7 +213,8 @@ pub(crate) fn checkout_builder_for_load<R>(
             state.keep_alive = core::mem::take(&mut self.keep_alive);
             #[cfg(target_family = "wasm")]
             {
-                state.web_plugins = core::mem::take(&mut self.web_plugins);
+                state.web_steps = core::mem::take(&mut self.web_steps);
+                state.has_in_process_plugins = self.has_in_process_plugins;
             }
             state.loading = false;
         }
@@ -232,9 +234,9 @@ pub(crate) fn checkout_builder_for_load<R>(
         (builder, keep_alive)
     };
     #[cfg(target_family = "wasm")]
-    let web_plugins = {
+    let (web_steps, has_in_process_plugins) = {
         let mut state = entry.lock();
-        core::mem::take(&mut state.web_plugins)
+        (core::mem::take(&mut state.web_steps), state.has_in_process_plugins)
     };
 
     let mut guard = RestoreGuard {
@@ -242,7 +244,9 @@ pub(crate) fn checkout_builder_for_load<R>(
         builder: Some(builder),
         keep_alive,
         #[cfg(target_family = "wasm")]
-        web_plugins,
+        web_steps,
+        #[cfg(target_family = "wasm")]
+        has_in_process_plugins,
     };
     let Some(builder) = guard.builder.as_mut() else {
         return Err(Error::invalid_state("mln_registry_builder missing during plugin load"));
@@ -251,7 +255,9 @@ pub(crate) fn checkout_builder_for_load<R>(
         builder,
         keep_alive: &mut guard.keep_alive,
         #[cfg(target_family = "wasm")]
-        web_plugins: &mut guard.web_plugins,
+        web_steps: &mut guard.web_steps,
+        #[cfg(target_family = "wasm")]
+        has_in_process_plugins: &mut guard.has_in_process_plugins,
     };
     let result = f(&mut target);
     drop(guard);
@@ -286,7 +292,9 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_create(
             builtins_registered: false,
             keep_alive: Vec::new(),
             #[cfg(target_family = "wasm")]
-            web_plugins: web_plugins::WebPluginList::default(),
+            web_steps: web_plugins::WebRegistrySteps::default(),
+            #[cfg(target_family = "wasm")]
+            has_in_process_plugins: false,
         };
         *out_builder = BUILDERS.insert(Arc::new(Mutex::new(state)))?;
         Ok(())
@@ -353,6 +361,8 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_register_builtins(
         }
         register_builtins(inner).map_err(map_register_error)?;
         state.builtins_registered = true;
+        #[cfg(target_family = "wasm")]
+        state.web_steps.push(mln_runtime::web::WebWorkerRegistryStep::Builtins);
         Ok(())
     })
 }
@@ -400,13 +410,15 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_build(
         };
         let keep_alive = Arc::new(core::mem::take(&mut state.keep_alive));
         #[cfg(target_family = "wasm")]
-        let web_plugins = web_plugins::WebPluginList::from_vec(state.web_plugins.take_all());
+        let (web_steps, has_in_process_plugins) = (core::mem::take(&mut state.web_steps), state.has_in_process_plugins);
         let built = inner.build();
         *out_registry = REGISTRIES.insert(Arc::new(RegistryEntry {
             registry: built,
             keep_alive,
             #[cfg(target_family = "wasm")]
-            web_plugins,
+            web_steps,
+            #[cfg(target_family = "wasm")]
+            has_in_process_plugins,
         }))?;
         Ok(())
     })

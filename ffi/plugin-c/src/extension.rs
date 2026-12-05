@@ -16,8 +16,8 @@ use mln_plugin::{
 use mln_plugin_abi::json::{MemberDescJson, RouterDescJson};
 use mln_plugin_abi::pod::{self, MemberParseReqPod, RouterRouteReqPod};
 use mln_plugin_abi::wire::{
-    CompiledExprKind, ExprCompileReq, NameReq, OptionalMemberValueReply, RoutesRouteReq, RoutesTargetReq,
-    StyleViewLayerMemberReq,
+    CompiledExprKind, ExprCompileReq, MemberValueRef, NameReq, OptionalMemberValueReply, RoutesRouteReq,
+    RoutesTargetReq, StyleViewLayerMemberReq,
 };
 use mln_plugin_abi::{GuestOp, HostOp};
 
@@ -26,25 +26,34 @@ use crate::transport::{GuestRegistration, GuestReply, HostClient, next_guest_han
 
 type SharedMemberValue = Arc<Box<dyn Any + Send + Sync>>;
 
+struct StoredMemberValue {
+    registration_id: u64,
+    value: SharedMemberValue,
+}
+
 #[expect(
     clippy::disallowed_types,
     reason = "mln-rs-plugin-c intentionally avoids parking_lot and mln-rs-style dependencies"
 )]
-static MEMBER_VALUES: LazyLock<RwLock<HashMap<u64, SharedMemberValue>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
+static MEMBER_VALUES: LazyLock<RwLock<HashMap<u64, StoredMemberValue>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
 
-fn insert_member_value(boxed: Box<dyn Any + Send + Sync>) -> Result<u64> {
+fn insert_member_value(registration_id: u64, boxed: Box<dyn Any + Send + Sync>) -> Result<u64> {
     let handle = next_guest_handle();
     let mut table = MEMBER_VALUES.write().map_err(|_| Error::invalid_state("member value table poisoned"))?;
-    table.insert(handle, Arc::new(boxed));
+    table.insert(handle, StoredMemberValue { registration_id, value: Arc::new(boxed) });
     Ok(handle)
 }
 
-pub(crate) fn lookup_member_value(handle: u64) -> Option<SharedMemberValue> {
-    if handle == 0 {
+pub(crate) fn lookup_member_value(value_ref: MemberValueRef) -> Option<SharedMemberValue> {
+    if value_ref.registration_id == 0 || value_ref.value_handle == 0 {
         return None;
     }
     let table = MEMBER_VALUES.read().ok()?;
-    table.get(&handle).cloned()
+    let entry = table.get(&value_ref.value_handle)?;
+    // Verify the host-assigned globally unique `registration_id` matches so a
+    // colliding guest-local `value_handle` from another plugin module never
+    // resolves to an unrelated value in this module.
+    (entry.registration_id == value_ref.registration_id).then(|| Arc::clone(&entry.value))
 }
 
 fn remove_member_value(handle: u64) {
@@ -157,7 +166,7 @@ impl<M: StyleMember> GuestRegistration for MemberReg<M> {
                 let mut backend = AbiExprCompileCx { host, handle: req.compile_cx };
                 let mut compile_cx = ExprCompileCx::from_backend(&mut backend);
                 let parsed = self.member.parse(json, &mut compile_cx)?;
-                let value_handle = insert_member_value(parsed)?;
+                let value_handle = insert_member_value(handle, parsed)?;
                 Ok(GuestReply::reply(pod::encode_u64(value_handle).to_vec()))
             }
             GuestOp::MemberDestroyValue => {
@@ -200,7 +209,7 @@ impl StyleViewBackend for AbiStyleView {
         let req = NameReq { name: name.to_owned() };
         let (reply, _): (OptionalMemberValueReply, _) =
             self.host.call_wire(HostOp::StyleViewRootMember, self.handle, &req, &[]).ok()?;
-        let val = lookup_member_value(reply.value?.value_handle)?;
+        let val = lookup_member_value(reply.value?)?;
         Some(self.members.pin_and_borrow(val))
     }
 
@@ -217,7 +226,7 @@ impl StyleViewBackend for AbiStyleView {
         let req = StyleViewLayerMemberReq { layer_index, name: name.to_owned() };
         let (reply, _): (OptionalMemberValueReply, _) =
             self.host.call_wire(HostOp::StyleViewLayerMember, self.handle, &req, &[]).ok()?;
-        let val = lookup_member_value(reply.value?.value_handle)?;
+        let val = lookup_member_value(reply.value?)?;
         Some(self.members.pin_and_borrow(val))
     }
 }
@@ -284,4 +293,22 @@ pub(crate) fn register_router<R: TargetRouter>(host: HostClient, router: R) -> R
     let desc_json = mln_plugin_abi::encode_json(&RouterDescJson::default()).map_err(abi_err)?;
     host.register(HostOp::RegisterRouter, &desc_json, Arc::new(RouterReg { router }))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn member_value_lookup_rejects_mismatched_registration_id() {
+        let handle = insert_member_value(42, Box::new(123u32)).expect("insert member value");
+        let matched = lookup_member_value(MemberValueRef { registration_id: 42, value_handle: handle });
+        assert_eq!(matched.as_deref().and_then(|v| v.downcast_ref::<u32>()), Some(&123));
+
+        let mismatched = lookup_member_value(MemberValueRef { registration_id: 99, value_handle: handle });
+        assert!(mismatched.is_none(), "colliding handle from another registration must not resolve");
+
+        remove_member_value(handle);
+        assert!(lookup_member_value(MemberValueRef { registration_id: 42, value_handle: handle }).is_none());
+    }
 }

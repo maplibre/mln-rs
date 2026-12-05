@@ -152,7 +152,7 @@ pub mod __private {
 ///   `mln_plugin_invoke`).
 /// - `mln_plugin_c::export_plugin!(my_custom_entry, register);` — exports
 ///   `my_custom_entry` on native targets (suitable for
-///   `MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL` or custom `LIBRARY_PATH` symbol
+///   `MLN_PLUGIN_MODULE_KIND_ENTRY_POINT` or custom `LIBRARY_PATH` symbol
 ///   names) and the standard WebAssembly plugin exports on `wasm32`.
 ///
 /// `register` must be callable as

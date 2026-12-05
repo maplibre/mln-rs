@@ -144,8 +144,6 @@ fn attach(map: mln_map, target: &mln_render_target, device: mln_gpu_device, prod
     (attached.status(), session)
 }
 
-use crate::generated::types::mln_status;
-
 /// A committed resource of `desc` in a heap of `heap`, made in `state`.
 fn resource(
     device: &ID3D12Device,

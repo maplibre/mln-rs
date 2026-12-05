@@ -3,8 +3,8 @@
 //! Talks to `libmaplibre_native_c` strictly through its public C API headers
 //! (`registry.h`, `plugin_source.h`, `map.h`, `runtime.h`, `render_session.h`)
 //! and loads Rust plugins via `mln_registry_builder_load_plugin` using
-//! `MLN_PLUGIN_MODULE_KIND_ENTRY_POINT`, `MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH`,
-//! and `MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL`.
+//! `MLN_PLUGIN_MODULE_KIND_ENTRY_POINT` and
+//! `MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH`.
 
 #![allow(dead_code, unreachable_pub, reason = "shared test module included by multiple integration test binaries")]
 #![expect(unsafe_code, reason = "C ABI host harness for end-to-end validation")]
@@ -59,8 +59,7 @@ mod c_abi {
     pub const MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT: u32 = 1;
 
     pub const MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH: u32 = 1;
-    pub const MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL: u32 = 2;
-    pub const MLN_PLUGIN_MODULE_KIND_ENTRY_POINT: u32 = 3;
+    pub const MLN_PLUGIN_MODULE_KIND_ENTRY_POINT: u32 = 2;
 
     pub const MLN_PLUGIN_SOURCE_KIND_GEOMETRY: u32 = 1;
     pub const MLN_PLUGIN_SOURCE_KIND_RASTER: u32 = 2;
@@ -209,13 +208,6 @@ mod c_abi {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    pub struct mln_plugin_host_symbol_module {
-        pub symbol: BufferView,
-        pub config: BufferView,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
     pub struct mln_plugin_entry_point_module {
         pub entry: PluginEntryFn,
         pub user_data: *mut c_void,
@@ -233,7 +225,6 @@ mod c_abi {
     #[derive(Clone, Copy)]
     pub union mln_plugin_module_data {
         pub library_path: mln_plugin_library_path_module,
-        pub host_symbol: mln_plugin_host_symbol_module,
         pub entry_point: mln_plugin_entry_point_module,
         pub web_module: mln_plugin_web_module,
     }
@@ -810,25 +801,6 @@ impl RegistryBuilder {
                 library_path: c_abi::mln_plugin_library_path_module {
                     path: view_from_str(path),
                     symbol: symbol.map_or_else(view_empty, view_from_str),
-                    config: BufferView::from_slice(config),
-                },
-            },
-        };
-        let mut diag = new_diag();
-        let st = unsafe { c_abi::mln_registry_builder_load_plugin(self.raw, &raw const module, &raw mut diag) };
-        check_status(st, &diag)?;
-        Ok(self)
-    }
-
-    /// Loads an exported symbol from the current host process via
-    /// `MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL`.
-    pub fn load_host_symbol(&mut self, symbol: &str, config: &[u8]) -> Result<&mut Self> {
-        let module = c_abi::mln_plugin_module {
-            size: size_of::<c_abi::mln_plugin_module>() as u32,
-            kind: c_abi::MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL,
-            data: c_abi::mln_plugin_module_data {
-                host_symbol: c_abi::mln_plugin_host_symbol_module {
-                    symbol: view_from_str(symbol),
                     config: BufferView::from_slice(config),
                 },
             },

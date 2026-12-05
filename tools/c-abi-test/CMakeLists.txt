@@ -177,8 +177,7 @@ set_target_properties(
              C_EXTENSIONS OFF
              CXX_STANDARD 23
              CXX_STANDARD_REQUIRED YES
-             CXX_EXTENSIONS OFF
-             ENABLE_EXPORTS ON)
+             CXX_EXTENSIONS OFF)
 target_include_directories(
   mln_native_abi_tests PRIVATE "${TESTS_DIR}" "${SUPPORT_DIR}" "${registry_dir}"
                                "${VULKAN_INCLUDE_DIR}")

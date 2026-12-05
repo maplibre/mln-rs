@@ -4,7 +4,7 @@
 #[cfg(target_family = "wasm")]
 mod inner {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     use js_sys::{Function, Object, Reflect, Uint8Array};
     use mln_plugin_abi::{ABI_VERSION, GuestOp, raw};
@@ -14,7 +14,7 @@ mod inner {
 
     use crate::error::Error;
     use crate::log_target;
-    use crate::plugin_host::{GuestReply, HostReply, dispatch, status_to_error};
+    use crate::plugin_host::{GuestReply, HandleOwner, active_wasm_instance, dispatch, status_to_error};
 
     static NEXT_INSTANCE_ID: AtomicU32 = AtomicU32::new(1);
 
@@ -133,31 +133,49 @@ mod inner {
         }
     }
 
+    /// Registry-lifetime teardown guard stored only in `RegistryEntry.keep_alive`
+    /// (never retained by `GuestTarget` or `CompiledExpr`), so draining the
+    /// instance's host-owned handles runs deterministically when the registry
+    /// and all maps/sessions/workers built from it drop — breaking any cycle
+    /// where a leaked compiled expression holds `Arc<GuestTarget>` ->
+    /// `Arc<WasmInstanceGuard>`.
+    pub(crate) struct WasmOwnerTeardownGuard {
+        instance_id: u32,
+    }
+
+    impl WasmOwnerTeardownGuard {
+        pub(crate) fn new(instance_id: u32) -> Arc<Self> {
+            Arc::new(Self { instance_id })
+        }
+    }
+
+    impl Drop for WasmOwnerTeardownGuard {
+        fn drop(&mut self) {
+            if !crate::process_exit::exiting() {
+                crate::plugin_host::drain_owner_handles(HandleOwner::Wasm(self.instance_id));
+            }
+        }
+    }
+
     /// Owns the lifetime of one instantiated standalone Wasm plugin instance.
     pub(crate) struct WasmInstanceGuard {
         instance_id: u32,
-        keep_forever: AtomicBool,
     }
 
     impl WasmInstanceGuard {
         pub(crate) fn new(instance_id: u32) -> Arc<Self> {
-            Arc::new(Self { instance_id, keep_forever: AtomicBool::new(false) })
+            Arc::new(Self { instance_id })
         }
 
         pub(crate) fn instance_id(&self) -> u32 {
             self.instance_id
         }
-
-        /// Prevents `dropInstance` from running when process-lifetime layer
-        /// types or programs were registered by this Wasm instance.
-        pub(crate) fn mark_process_lifetime(&self) {
-            self.keep_forever.store(true, Ordering::Release);
-        }
     }
 
     impl Drop for WasmInstanceGuard {
         fn drop(&mut self) {
-            if !self.keep_forever.load(Ordering::Acquire) && !crate::process_exit::exiting() {
+            if !crate::process_exit::exiting() {
+                crate::plugin_host::drain_owner_handles(HandleOwner::Wasm(self.instance_id));
                 drop_instance(self.instance_id);
             }
         }
@@ -192,11 +210,19 @@ mod inner {
     /// Entry point invoked by `mlnWebPluginHostCall`.
     pub(crate) fn handle_plugin_host_call(opcode: u32, handle: u64, req: &[u8], payload: &[u8]) -> JsValue {
         crate::logging::install_logger();
-        let outcome = mln_engine::exec::panic::catch(|| dispatch::handle_host_call(opcode, handle, req, payload));
-        match outcome {
-            Ok(Ok(HostReply { reply, payload })) => {
-                make_host_call_result(raw::STATUS_OK, Some(&reply), Some(&payload), None)
+        let outcome = mln_engine::exec::panic::catch(|| {
+            let guard = active_wasm_instance().ok_or_else(|| {
+                Error::invalid_state("WebAssembly plugin host call outside an active WebAssembly plugin call")
+            })?;
+            let owner = HandleOwner::Wasm(guard.instance_id());
+            let reply = dispatch::handle_host_call(owner, opcode, handle, req, payload)?;
+            if let Some(commit) = reply.on_commit {
+                commit()?;
             }
+            Ok::<_, Error>((reply.reply, reply.payload))
+        });
+        match outcome {
+            Ok(Ok((reply, payload))) => make_host_call_result(raw::STATUS_OK, Some(&reply), Some(&payload), None),
             Ok(Err(err)) => make_host_call_result(err.status(), None, None, Some(err.message())),
             Err(panic_msg) => {
                 let err = crate::export::panicked(&panic_msg);
@@ -208,6 +234,6 @@ mod inner {
 
 #[cfg(target_family = "wasm")]
 pub(crate) use inner::{
-    WasmInstanceGuard, allocate_instance_id, ensure_bridge_installed, handle_plugin_host_call, invoke, load_module,
-    set_bridge,
+    WasmInstanceGuard, WasmOwnerTeardownGuard, allocate_instance_id, ensure_bridge_installed, handle_plugin_host_call,
+    invoke, load_module, set_bridge,
 };

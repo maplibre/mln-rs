@@ -690,8 +690,8 @@ impl Runtime {
     /// against `registry`, and whose renderers and tile workers use it. In
     /// the browser, the tile workers' Web Workers must serve with registries
     /// filled by the same calls (`web::tile_worker::serve`), or use
-    /// [`with_registry_and_web_plugins`](Self::with_registry_and_web_plugins)
-    /// when `registry` holds standalone WebAssembly plugins.
+    /// `with_registry_and_web_worker_plan` (available on `wasm32`)
+    /// when `registry` was assembled from custom built-in and plugin steps.
     ///
     /// Fails as [`new`](Self::new) does.
     pub fn with_registry(options: &RuntimeOptions, registry: Arc<Registry>) -> Result<Runtime, Error> {
@@ -699,25 +699,19 @@ impl Runtime {
     }
 
     /// Starts a runtime as [`with_registry`](Self::with_registry) does, and
-    /// forwards `web_plugins` to each tile worker Web Worker that its maps'
-    /// renderers connect to (including replacements spawned after a worker
-    /// panics).
-    ///
-    /// When `web_plugins` is non-empty, each tile worker init message carries
-    /// `{module, port, plugins}` where each entry is `{module, config}` with
-    /// the plugin's `WebAssembly.Module` and `Uint8Array` configuration bytes.
+    /// configures browser tile workers according to `plan`.
     ///
     /// Fails as [`new`](Self::new) does.
     #[cfg(target_family = "wasm")]
-    pub fn with_registry_and_web_plugins(
+    pub fn with_registry_and_web_worker_plan(
         options: &RuntimeOptions,
         registry: Arc<Registry>,
-        web_plugins: Vec<crate::web::WebWorkerPlugin>,
+        plan: crate::web::WebWorkerRegistryPlan,
     ) -> Result<Runtime, Error> {
         Self::build(
             options,
             registry,
-            crate::web::tile_workers::WebPluginsHandle::new(web_plugins),
+            crate::web::tile_workers::WebPluginsHandle::from_plan(plan),
             runtime_pool(),
             None,
         )

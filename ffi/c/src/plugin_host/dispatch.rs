@@ -4,36 +4,44 @@ use mln_plugin_abi::{HostOp, pod};
 use mln_style::error::ErrorKind;
 
 use crate::error::Error;
-use crate::plugin_host::{HostReply, context, expression, extension, layer, program, projection, query, resources};
+use crate::plugin_host::{
+    HandleOwner, HostReply, context, expression, extension, layer, program, projection, query, resources,
+};
 
-pub(crate) fn handle_host_call(opcode: u32, handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn handle_host_call(
+    owner: HandleOwner,
+    opcode: u32,
+    handle: u64,
+    req: &[u8],
+    payload: &[u8],
+) -> Result<HostReply, Error> {
     let Some(op) = HostOp::from_u32(opcode) else {
         return Err(Error::new(ErrorKind::Unsupported, format!("unknown plugin host opcode {opcode:#x}")));
     };
 
     match op {
         // 0x0000: Registration & global
-        HostOp::RegisterLayer => layer::register_layer(req, payload),
-        HostOp::RegisterExpression => expression::register_expression(req, payload),
-        HostOp::RegisterProjection => projection::register_projection(req, payload),
-        HostOp::RegisterMember => extension::register_member(req, payload),
-        HostOp::RegisterRouter => extension::register_router(req, payload),
+        HostOp::RegisterLayer => layer::register_layer(owner, req, payload),
+        HostOp::RegisterExpression => expression::register_expression(owner, req, payload),
+        HostOp::RegisterProjection => projection::register_projection(owner, req, payload),
+        HostOp::RegisterMember => extension::register_member(owner, req, payload),
+        HostOp::RegisterRouter => extension::register_router(owner, req, payload),
         HostOp::ClockNowNs => Ok(HostReply::inline(&pod::encode_i64(mln_style::time::clock_now_ns()))),
 
         // 0x0100: Shader programs & ground-height caches
-        HostOp::ProgramCreate => program::create_program(req),
-        HostOp::ProgramRelease => Ok(program::release_program(handle)),
-        HostOp::ProgramBufferId => program::buffer_id(handle, req),
-        HostOp::ProgramTextureSlot => program::texture_slot(handle, req),
-        HostOp::GroundHeightsCreate => Ok(resources::ground_heights_create()),
-        HostOp::GroundHeightsRelease => Ok(resources::ground_heights_release(handle)),
-        HostOp::GroundHeightsApply => resources::ground_heights_apply(handle, req, payload),
+        HostOp::ProgramCreate => program::create_program(owner, req),
+        HostOp::ProgramRelease => Ok(program::release_program(owner, handle)),
+        HostOp::ProgramBufferId => program::buffer_id(owner, handle, req),
+        HostOp::ProgramTextureSlot => program::texture_slot(owner, handle, req),
+        HostOp::GroundHeightsCreate => Ok(resources::ground_heights_create(owner)),
+        HostOp::GroundHeightsRelease => Ok(resources::ground_heights_release(owner, handle)),
+        HostOp::GroundHeightsApply => resources::ground_heights_apply(owner, handle, req, payload),
 
         // 0x0200: EvaluatedLayer & EvaluateCx
         HostOp::EvaluatedLayerId => context::evaluated_layer_id(handle),
         HostOp::EvaluatedLayerPaint => context::evaluated_layer_paint(handle, req),
         HostOp::EvaluatedLayerMember => extension::evaluated_layer_member(handle, req),
-        HostOp::EvaluateCxEvalExpr => extension::evaluate_cx_eval_expr(handle, req),
+        HostOp::EvaluateCxEvalExpr => extension::evaluate_cx_eval_expr(owner, handle, req),
 
         // 0x0300: View & Frame
         HostOp::ViewInfo => context::view_info(handle),
@@ -50,16 +58,16 @@ pub(crate) fn handle_host_call(opcode: u32, handle: u64, req: &[u8], payload: &[
         HostOp::FrameTileProjection => context::frame_tile_projection(handle, req),
         HostOp::FrameCameraRelativeProjection => context::frame_camera_relative_projection(handle, req),
         HostOp::FrameGroundHeight => context::frame_ground_height(handle, req),
-        HostOp::FrameGroundDepthTexture => context::frame_ground_depth_texture(handle),
+        HostOp::FrameGroundDepthTexture => context::frame_ground_depth_texture(owner, handle),
         HostOp::FrameCollisionShapes => context::frame_collision_shapes(handle),
 
         // 0x0400: Tile & TileGeometry
         HostOp::TileInfo => context::tile_info(handle),
-        HostOp::TileGeometryVertices => context::tile_geometry_vertices(handle, req),
-        HostOp::TileGeometryIndexes => context::tile_geometry_indexes(handle, req),
-        HostOp::TilePaintAttributes => context::tile_paint_attributes(handle, req),
+        HostOp::TileGeometryVertices => context::tile_geometry_vertices(owner, handle, req),
+        HostOp::TileGeometryIndexes => context::tile_geometry_indexes(owner, handle, req),
+        HostOp::TilePaintAttributes => context::tile_paint_attributes(owner, handle, req),
         HostOp::TileRasterInfo => context::tile_raster_info(handle),
-        HostOp::TileResource => context::tile_resource(handle, req),
+        HostOp::TileResource => context::tile_resource(owner, handle, req),
         HostOp::TilePlacementStates => context::tile_placement_states(handle),
         HostOp::TileGeometryInfo => context::tile_geometry_info(handle),
         HostOp::TileGeometryBinderInterpolationFactor => {
@@ -74,10 +82,10 @@ pub(crate) fn handle_host_call(opcode: u32, handle: u64, req: &[u8], payload: &[
         HostOp::PrepareCxTileResources => context::prepare_cx_tile_resources(handle, req),
         HostOp::PrepareCxTakeTileChanges => context::prepare_cx_take_tile_changes(handle, req),
         HostOp::PrepareCxStyleImage => context::prepare_cx_style_image(handle, req),
-        HostOp::PrepareCxReadSharedTarget => context::prepare_cx_read_shared_target(handle, req),
+        HostOp::PrepareCxReadSharedTarget => context::prepare_cx_read_shared_target(owner, handle, req),
         HostOp::PrepareCxSharedTargetInfo => context::prepare_cx_shared_target_info(handle, req),
         HostOp::PrepareCxRequestRepaint => context::prepare_cx_request_repaint(handle, req),
-        HostOp::PaintResource => context::paint_resource(handle, req),
+        HostOp::PaintResource => context::paint_resource(owner, handle, req),
 
         // 0x0600: TileBuildCx & TileGeometryBuilder
         HostOp::TileBuildCxInfo => context::tile_build_cx_info(handle),
@@ -97,48 +105,48 @@ pub(crate) fn handle_host_call(opcode: u32, handle: u64, req: &[u8], payload: &[
         HostOp::TileGeomBuilderAddCollisionItem => context::tile_geom_builder_add_collision_item(handle, req),
 
         // 0x0700: GPU Resources & handle lifecycle
-        HostOp::ResourcesCreateVertices => resources::create_vertices(handle, req, payload),
-        HostOp::ResourcesUpdateVertices => resources::update_vertices(handle, req, payload),
-        HostOp::ResourcesCreateIndexes => resources::create_indexes(handle, payload),
-        HostOp::ResourcesQuadIndexes => resources::quad_indexes(handle),
-        HostOp::ResourcesCreateTexture => resources::create_texture(handle, req),
-        HostOp::ResourcesWriteTexture => resources::write_texture(handle, req, payload),
-        HostOp::ResourcesCreateTarget => resources::create_target(handle, req),
-        HostOp::ResourcesTargetSetSize => resources::target_set_size(handle, req),
-        HostOp::ResourcesTargetHolds => resources::target_holds(handle, req),
-        HostOp::TargetTexture => resources::target_texture(handle),
-        HostOp::ResourcesCreateMesh => resources::create_mesh(handle, req),
-        HostOp::ResourcesMeshSetTexture => resources::mesh_set_texture(handle, req),
-        HostOp::ResourcesMeshSetSampler => resources::mesh_set_sampler(handle, req),
-        HostOp::ResourcesMeshSetPaint => resources::mesh_set_paint(handle, req),
-        HostOp::ResourcesMeshBindVertices => resources::mesh_bind_vertices(handle, req),
-        HostOp::TextureClone => resources::texture_clone(handle),
-        HostOp::VertexBufferRelease => Ok(resources::vertex_buffer_release(handle)),
-        HostOp::IndexBufferRelease => Ok(resources::index_buffer_release(handle)),
-        HostOp::TextureRelease => Ok(resources::texture_release(handle)),
-        HostOp::TargetRelease => Ok(resources::target_release(handle)),
-        HostOp::PaintAttributesRelease => Ok(resources::paint_attributes_release(handle)),
-        HostOp::MeshRelease => Ok(resources::mesh_release(handle)),
+        HostOp::ResourcesCreateVertices => resources::create_vertices(owner, handle, req, payload),
+        HostOp::ResourcesUpdateVertices => resources::update_vertices(owner, handle, req, payload),
+        HostOp::ResourcesCreateIndexes => resources::create_indexes(owner, handle, payload),
+        HostOp::ResourcesQuadIndexes => resources::quad_indexes(owner, handle),
+        HostOp::ResourcesCreateTexture => resources::create_texture(owner, handle, req),
+        HostOp::ResourcesWriteTexture => resources::write_texture(owner, handle, req, payload),
+        HostOp::ResourcesCreateTarget => resources::create_target(owner, handle, req),
+        HostOp::ResourcesTargetSetSize => resources::target_set_size(owner, handle, req),
+        HostOp::ResourcesTargetHolds => resources::target_holds(owner, handle, req),
+        HostOp::TargetTexture => resources::target_texture(owner, handle),
+        HostOp::ResourcesCreateMesh => resources::create_mesh(owner, handle, req),
+        HostOp::ResourcesMeshSetTexture => resources::mesh_set_texture(owner, handle, req),
+        HostOp::ResourcesMeshSetSampler => resources::mesh_set_sampler(owner, handle, req),
+        HostOp::ResourcesMeshSetPaint => resources::mesh_set_paint(owner, handle, req),
+        HostOp::ResourcesMeshBindVertices => resources::mesh_bind_vertices(owner, handle, req),
+        HostOp::TextureClone => resources::texture_clone(owner, handle),
+        HostOp::VertexBufferRelease => Ok(resources::vertex_buffer_release(owner, handle)),
+        HostOp::IndexBufferRelease => Ok(resources::index_buffer_release(owner, handle)),
+        HostOp::TextureRelease => Ok(resources::texture_release(owner, handle)),
+        HostOp::TargetRelease => Ok(resources::target_release(owner, handle)),
+        HostOp::PaintAttributesRelease => Ok(resources::paint_attributes_release(owner, handle)),
+        HostOp::MeshRelease => Ok(resources::mesh_release(owner, handle)),
 
         // 0x0800: Draws, DrawGroup & AfterGpu
-        HostOp::DrawsPush => resources::draws_push(handle, req, payload),
-        HostOp::DrawsSetBlock => resources::draws_set_block(handle, req, payload),
-        HostOp::DrawsSetComposite => resources::draws_set_composite(handle, req),
-        HostOp::DrawsLend => resources::draws_lend(handle, req),
-        HostOp::AfterGpuClone => resources::after_gpu_clone(handle),
-        HostOp::AfterGpuRelease => Ok(resources::after_gpu_release(handle)),
-        HostOp::AfterGpuPush => resources::after_gpu_push(handle, req, payload),
+        HostOp::DrawsPush => resources::draws_push(owner, handle, req, payload),
+        HostOp::DrawsSetBlock => resources::draws_set_block(owner, handle, req, payload),
+        HostOp::DrawsSetComposite => resources::draws_set_composite(owner, handle, req),
+        HostOp::DrawsLend => resources::draws_lend(owner, handle, req),
+        HostOp::AfterGpuClone => resources::after_gpu_clone(owner, handle),
+        HostOp::AfterGpuRelease => Ok(resources::after_gpu_release(owner, handle)),
+        HostOp::AfterGpuPush => resources::after_gpu_push(owner, handle, req, payload),
 
         // 0x0900: Decoded resources
         HostOp::ResourceBuilderSetLayout => context::resource_builder_set_layout(handle, payload),
         HostOp::ResourceBuilderAddBuffer => context::resource_builder_add_buffer(handle, payload),
         HostOp::ResourceBuilderAddEncodedImage => context::resource_builder_add_encoded_image(handle, req, payload),
-        HostOp::LoadedResourceBuffer => context::loaded_resource_buffer(handle, req),
-        HostOp::LoadedResourceImage => context::loaded_resource_image(handle, req),
-        HostOp::LoadedResourceDowngrade => context::loaded_resource_downgrade(handle),
-        HostOp::LoadedResourceRelease => Ok(context::loaded_resource_release(handle)),
-        HostOp::WeakResourceIsAlive => context::weak_resource_is_alive(handle),
-        HostOp::WeakResourceRelease => Ok(context::weak_resource_release(handle)),
+        HostOp::LoadedResourceBuffer => context::loaded_resource_buffer(owner, handle, req),
+        HostOp::LoadedResourceImage => context::loaded_resource_image(owner, handle, req),
+        HostOp::LoadedResourceDowngrade => context::loaded_resource_downgrade(owner, handle),
+        HostOp::LoadedResourceRelease => Ok(context::loaded_resource_release(owner, handle)),
+        HostOp::WeakResourceIsAlive => context::weak_resource_is_alive(owner, handle),
+        HostOp::WeakResourceRelease => Ok(context::weak_resource_release(owner, handle)),
 
         // 0x0A00: Rendered-feature queries (HitCx & FrameQueryCx)
         HostOp::HitCxInfo => query::hit_cx_info(handle),
@@ -158,8 +166,8 @@ pub(crate) fn handle_host_call(opcode: u32, handle: u64, req: &[u8], payload: &[
         HostOp::FrameQueryCxPushPointFeature => query::frame_query_cx_push_point_feature(handle, req),
 
         // 0x0B00: Style extensions (ExprCompileCx, StyleView & Routes)
-        HostOp::ExprCompile => extension::expr_compile(handle, req, payload),
-        HostOp::CompiledExprRelease => Ok(extension::compiled_expr_release(handle)),
+        HostOp::ExprCompile => extension::expr_compile(owner, handle, req, payload),
+        HostOp::CompiledExprRelease => Ok(extension::compiled_expr_release(owner, handle)),
         HostOp::StyleViewLayers => extension::style_view_layers(handle),
         HostOp::StyleViewRootMember => extension::style_view_root_member(handle, req),
         HostOp::StyleViewLayerMember => extension::style_view_layer_member(handle, req),

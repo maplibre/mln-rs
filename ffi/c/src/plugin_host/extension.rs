@@ -27,8 +27,8 @@ use crate::error::Error;
 use crate::plugin_host::context::{borrow_evaluate_cx, borrow_evaluated_layer};
 use crate::plugin_host::resources::to_channel_type;
 use crate::plugin_host::{
-    BorrowedEntry, CallScope, GLOBAL_HANDLES, GuestTarget, HostReply, abi_error, from_color, lookup_borrowed,
-    next_handle, parse_registration_target, to_color, with_registration,
+    BorrowedEntry, CallScope, GLOBAL_HANDLES, GuestTarget, HandleOwner, HostReply, abi_error, from_color,
+    lookup_borrowed, next_handle, parse_registration_target, to_color, with_registration,
 };
 use crate::process_exit;
 
@@ -92,7 +92,7 @@ fn borrow_compile_cx<'a>(handle: u64) -> Result<&'a mut HostExprCompileCx<'a>, E
     }
 }
 
-pub(crate) fn expr_compile(handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn expr_compile(owner: HandleOwner, handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
     let cx = borrow_compile_cx(handle)?;
     let ExprCompileReq { kind } = decode_wire(req).map_err(abi_error)?;
     let json_str =
@@ -113,27 +113,31 @@ pub(crate) fn expr_compile(handle: u64, req: &[u8], payload: &[u8]) -> Result<Ho
     };
     cx.dependencies |= deps;
     let id = next_handle();
-    GLOBAL_HANDLES.lock().compiled_exprs.insert(id, Arc::new(compiled));
+    GLOBAL_HANDLES.lock().compiled_exprs.insert(owner, id, Arc::new(compiled));
     Ok(HostReply::reply(pod::encode_u64(id).to_vec()))
 }
 
-pub(crate) fn compiled_expr_release(handle: u64) -> HostReply {
+pub(crate) fn compiled_expr_release(owner: HandleOwner, handle: u64) -> HostReply {
     if handle != 0 {
-        GLOBAL_HANDLES.lock().compiled_exprs.remove(&handle);
+        // Drop the removed expression outside the `GLOBAL_HANDLES` lock so any
+        // plugin evaluator destructor cannot deadlock if it releases handles.
+        let removed = GLOBAL_HANDLES.lock().compiled_exprs.remove(owner, handle);
+        drop(removed);
     }
     HostReply::empty()
 }
 
-pub(crate) fn evaluate_cx_eval_expr(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn evaluate_cx_eval_expr(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let cx = borrow_evaluate_cx(handle)?;
     let EvalCompiledExprReq { expr_handle, fallback } = decode_wire(req).map_err(abi_error)?;
-    let expr = GLOBAL_HANDLES.lock().compiled_exprs.get(&expr_handle).cloned();
+    let expr = GLOBAL_HANDLES.lock().compiled_exprs.get(owner, expr_handle).cloned();
     let result = match (expr.as_deref(), fallback) {
         (Some(HostCompiledExpr::F32(prop)), CompiledExprValue::F32(fb)) => {
             CompiledExprValue::F32(eval_prop(prop, cx.parameters, fb))
         }
         (Some(HostCompiledExpr::Color(prop)), CompiledExprValue::Color(fb)) => {
-            CompiledExprValue::Color(from_color(eval_prop(prop, cx.parameters, to_color(fb))))
+            let fallback_color = to_color(fb)?;
+            CompiledExprValue::Color(from_color(eval_prop(prop, cx.parameters, fallback_color)))
         }
         (Some(HostCompiledExpr::Vec2(prop)), CompiledExprValue::Vec2(fb)) => {
             let [x, y] = eval_prop(prop, cx.parameters, [fb.x, fb.y]);
@@ -160,7 +164,7 @@ impl Drop for HostMemberValue {
             return;
         }
         crate::export::catch_and_log(|| {
-            let _ = self.target.invoke(GuestOp::MemberDestroyValue, self.value_handle, &[], &[]);
+            let _ = self.target.invoke_isolated(GuestOp::MemberDestroyValue, self.value_handle, &[], &[]);
         });
     }
 }
@@ -203,7 +207,7 @@ impl ErasedMember for PluginStyleMember {
         let req = MemberParseReqPod { compile_cx }.to_bytes();
         let reply = self
             .target
-            .invoke(GuestOp::MemberParse, self.registration_id, &req, json.as_bytes())
+            .invoke_scoped(&scope, GuestOp::MemberParse, self.registration_id, &req, json.as_bytes())
             .map_err(|err| ConversionError::new(err.message().to_owned()))?;
         drop(scope);
         let value_handle = pod::decode_u64(&reply.reply)
@@ -217,7 +221,7 @@ impl ErasedMember for PluginStyleMember {
     }
 }
 
-pub(crate) fn register_member(req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn register_member(owner: HandleOwner, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
     let desc: MemberDescJson = decode_json(req).map_err(abi_error)?;
     if !is_extension_member(&desc.name) {
         return Err(Error::invalid_argument(format!(
@@ -230,27 +234,38 @@ pub(crate) fn register_member(req: &[u8], payload: &[u8]) -> Result<HostReply, E
         MemberPlaceJson::Layer => Place::Layer,
     };
     let registration_id = next_handle();
-    let target = parse_registration_target(payload, registration_id, true)?;
+    let target = parse_registration_target(owner, payload, registration_id, true)?;
     let name_box: Box<str> = Box::from(desc.name);
 
-    with_registration(|builder, keep_alive| {
-        if builder.has_member(place, &name_box) {
-            let place_str = match place {
-                Place::Root => "root",
-                Place::Layer => "layer",
-            };
+    let place_str = match place {
+        Place::Root => "root",
+        Place::Layer => "layer",
+    };
+    with_registration(|builder, staged| {
+        if builder.has_member(place, &name_box) || staged.has_member(place, &name_box) {
             return Err(Error::new(
                 ErrorKind::AlreadyExists,
                 format!("{place_str} member {name_box} is already registered"),
             ));
         }
-        let member =
-            Arc::new(PluginStyleMember { registration_id, name: name_box, place, target: Arc::clone(&target) });
-        builder.add_erased_member(member).map_err(|err| Error::new(ErrorKind::AlreadyExists, err.to_string()))?;
-        target.accept();
-        keep_alive.push(target);
-        Ok(HostReply::reply(pod::encode_u64(registration_id).to_vec()))
-    })
+        Ok(())
+    })?;
+
+    Ok(HostReply::reply(pod::encode_u64(registration_id).to_vec()).with_on_commit(move || {
+        with_registration(|builder, staged| {
+            if builder.has_member(place, &name_box) || staged.has_member(place, &name_box) {
+                return Err(Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!("{place_str} member {name_box} is already registered"),
+                ));
+            }
+            let member =
+                Arc::new(PluginStyleMember { registration_id, name: name_box, place, target: Arc::clone(&target) });
+            target.accept();
+            staged.stage_member(member, target);
+            Ok(())
+        })
+    }))
 }
 
 pub(crate) fn evaluated_layer_member(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
@@ -280,21 +295,24 @@ impl Router for PluginTargetRouter {
         let style_view = scope.register(BorrowedEntry::StyleView(core::ptr::from_ref(style)));
         let routes_handle = scope.register(BorrowedEntry::Routes(core::ptr::from_mut(routes)));
         let req = RouterRouteReqPod { style_view, routes: routes_handle }.to_bytes();
-        let _ = self.target.invoke(GuestOp::RouterRoute, self.registration_id, &req, &[]);
+        let _ = self.target.invoke_scoped(&scope, GuestOp::RouterRoute, self.registration_id, &req, &[]);
         drop(scope);
     }
 }
 
-pub(crate) fn register_router(req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn register_router(owner: HandleOwner, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
     let _desc: RouterDescJson = decode_json_or_default(req).map_err(abi_error)?;
     let registration_id = next_handle();
-    let target = parse_registration_target(payload, registration_id, true)?;
-    with_registration(|builder, keep_alive| {
-        builder.add_arc_router(Arc::new(PluginTargetRouter { registration_id, target: Arc::clone(&target) }));
-        target.accept();
-        keep_alive.push(target);
-        Ok(HostReply::reply(pod::encode_u64(registration_id).to_vec()))
-    })
+    let target = parse_registration_target(owner, payload, registration_id, true)?;
+    with_registration(|_, _| Ok(()))?;
+    Ok(HostReply::reply(pod::encode_u64(registration_id).to_vec()).with_on_commit(move || {
+        with_registration(|_, staged| {
+            let router = Arc::new(PluginTargetRouter { registration_id, target: Arc::clone(&target) });
+            target.accept();
+            staged.stage_router(router, target);
+            Ok(())
+        })
+    }))
 }
 
 fn borrow_style_view<'a>(handle: u64) -> Result<&'a Style, Error> {

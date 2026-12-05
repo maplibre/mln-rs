@@ -42,19 +42,14 @@ typedef mln_status (*mln_plugin_entry_fn)(
 typedef enum mln_plugin_module_kind : uint32_t {
   /** Loads a native shared library from disk and resolves its entry symbol. */
   MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH = 1,
-  /**
-   * Resolves a plugin entry symbol already linked into the host process (for
-   * example, a statically linked plugin on iOS or an app-linked library).
-   */
-  MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL = 2,
   /** Calls an in-process C/Rust plugin entry function directly. */
-  MLN_PLUGIN_MODULE_KIND_ENTRY_POINT = 3,
+  MLN_PLUGIN_MODULE_KIND_ENTRY_POINT = 2,
   /**
    * Instantiates a separately compiled WebAssembly plugin
    * (`WebAssembly.Module`) in the browser and forwards it to tile Web Workers
    * automatically.
    */
-  MLN_PLUGIN_MODULE_KIND_WEB_MODULE = 4,
+  MLN_PLUGIN_MODULE_KIND_WEB_MODULE = 3,
 } mln_plugin_module_kind;
 
 /** A plugin loaded from a shared library file on disk. */
@@ -69,15 +64,6 @@ typedef struct mln_plugin_library_path_module {
    */
   mln_buffer_view config MLN_BINDING("encoding=bytes");
 } mln_plugin_library_path_module;
-
-/** A plugin loaded by resolving an exported symbol in the host process. */
-typedef struct mln_plugin_host_symbol_module {
-  /** Exported entry symbol name to look up in the current process. */
-  mln_buffer_view symbol MLN_BINDING("required=true");
-  /** Optional opaque configuration bytes forwarded to the plugin entry point.
-   */
-  mln_buffer_view config MLN_BINDING("encoding=bytes");
-} mln_plugin_host_symbol_module;
 
 /** A plugin loaded directly from an in-process entry function pointer. */
 typedef struct mln_plugin_entry_point_module {
@@ -108,10 +94,6 @@ typedef struct mln_plugin_web_module {
 typedef union mln_plugin_module_data {
   mln_plugin_library_path_module library_path MLN_BINDING(
     "variant=MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH;"
-    "platforms=android,freebsd,ios,linux,macos,ohos,tvos,visionos,windows"
-  );
-  mln_plugin_host_symbol_module host_symbol MLN_BINDING(
-    "variant=MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL;"
     "platforms=android,freebsd,ios,linux,macos,ohos,tvos,visionos,windows"
   );
   mln_plugin_entry_point_module entry_point

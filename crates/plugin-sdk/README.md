@@ -15,8 +15,8 @@ A plugin crate written against `mln_plugin` has zero dependencies on
   and loaded over the MapLibre Plugin ABI with
   `mln_registry_builder_load_plugin()`:
   - native shared or static libraries (`.so`, `.dylib`, `.dll`, `.a`) loaded via
-    `MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH`, `MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL`,
-    or `MLN_PLUGIN_MODULE_KIND_ENTRY_POINT`, and
+    `MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH` or
+    `MLN_PLUGIN_MODULE_KIND_ENTRY_POINT`, and
   - standalone `wasm32-unknown-unknown` `.wasm` modules loaded in the browser
     via `MLN_PLUGIN_MODULE_KIND_WEB_MODULE`.
 

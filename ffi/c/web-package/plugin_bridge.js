@@ -19,7 +19,7 @@ const WASM_OUTPUT_SIZE = 24;
 // wasm32 layout of `mln_plugin_module` (`ffi/c/include/maplibre_native_c/registry.h`):
 // size @ 0, kind @ 4, data.web_module.module @ 8,
 // data.web_module.config.data @ 12, data.web_module.config.size @ 16.
-const MLN_PLUGIN_MODULE_KIND_WEB_MODULE = 4;
+const MLN_PLUGIN_MODULE_KIND_WEB_MODULE = 3;
 const MLN_PLUGIN_MODULE_SIZE = 32;
 const MLN_PLUGIN_MODULE_ALIGN = 4;
 const MLN_PLUGIN_MODULE_KIND_OFFSET = 4;
@@ -227,8 +227,14 @@ export function createPluginBridge(glue) {
             }
             return (res?.status ?? MLN_STATUS_NATIVE_ERROR) | 0;
           } catch (error) {
+            if (globalThis.mlnPanic != null) throw error;
             if (outMetaPtr >>> 0 !== 0) {
               try {
+                new Uint8Array(
+                  exports.memory.buffer,
+                  outMetaPtr >>> 0,
+                  WASM_OUTPUT_SIZE,
+                ).fill(0);
                 writeWasmOutput(
                   exports,
                   outMetaPtr,
@@ -286,13 +292,15 @@ export function createPluginBridge(glue) {
         ) | 0;
       out = readWasmOutput(exports, outMetaPtr);
 
+      // Keep `instanceId` in `instances` even on failure so the host can send
+      // `ReleaseRegistration` for any staged registrations during rollback
+      // before its `WasmInstanceGuard` calls `dropInstance(instanceId)`.
       if (status !== MLN_STATUS_OK) {
-        instances.delete(instanceId);
         return { status, diagnostic: out.diagnostic };
       }
       return { status: MLN_STATUS_OK, diagnostic: null };
     } catch (error) {
-      instances.delete(instanceId);
+      if (globalThis.mlnPanic != null) throw error;
       return {
         status: MLN_STATUS_NATIVE_ERROR,
         diagnostic: String(error),
@@ -350,6 +358,7 @@ export function createPluginBridge(glue) {
         diagnostic: out.diagnostic,
       };
     } catch (error) {
+      if (globalThis.mlnPanic != null) throw error;
       return {
         status: MLN_STATUS_NATIVE_ERROR,
         reply: null,
@@ -391,70 +400,63 @@ export function loadWebPlugin(
   diagnosticPtr = 0,
 ) {
   const config = toUint8Array(configBytes);
-  let pluginPtr = 0;
+  const pluginPtr =
+    wasm.mln_web_alloc(MLN_PLUGIN_MODULE_SIZE, MLN_PLUGIN_MODULE_ALIGN) >>> 0;
+  if (pluginPtr === 0) {
+    throw new Error("mln_web_alloc failed for mln_plugin_module");
+  }
   let configPtr = 0;
-  let moduleHandle = 0;
-  try {
-    pluginPtr =
-      wasm.mln_web_alloc(MLN_PLUGIN_MODULE_SIZE, MLN_PLUGIN_MODULE_ALIGN) >>> 0;
-    if (pluginPtr === 0) {
-      throw new Error("mln_web_alloc failed for mln_plugin_module");
-    }
-    if (config.byteLength > 0) {
-      configPtr = wasm.mln_web_alloc(config.byteLength, 1) >>> 0;
-      if (configPtr === 0) {
-        throw new Error("mln_web_alloc failed for plugin config");
-      }
-      new Uint8Array(wasm.memory.buffer, configPtr, config.byteLength).set(
-        config,
-      );
-    }
-
-    moduleHandle = glue.mlnWebObjectInsert(wasmModule) >>> 0;
-
-    // Re-read `wasm.memory.buffer` after all `mln_web_alloc` calls.
-    new Uint8Array(wasm.memory.buffer, pluginPtr, MLN_PLUGIN_MODULE_SIZE).fill(
-      0,
-    );
-    const dv = new DataView(wasm.memory.buffer);
-    dv.setUint32(pluginPtr, MLN_PLUGIN_MODULE_SIZE, true);
-    dv.setUint32(
-      pluginPtr + MLN_PLUGIN_MODULE_KIND_OFFSET,
-      MLN_PLUGIN_MODULE_KIND_WEB_MODULE,
-      true,
-    );
-    dv.setUint32(
-      pluginPtr + MLN_PLUGIN_MODULE_WEB_MODULE_OFFSET,
-      moduleHandle,
-      true,
-    );
-    dv.setUint32(
-      pluginPtr + MLN_PLUGIN_MODULE_WEB_CONFIG_DATA_OFFSET,
-      configPtr,
-      true,
-    );
-    dv.setUint32(
-      pluginPtr + MLN_PLUGIN_MODULE_WEB_CONFIG_SIZE_OFFSET,
-      config.byteLength,
-      true,
-    );
-
-    return (
-      wasm.mln_registry_builder_load_plugin(
-        builder,
-        pluginPtr,
-        diagnosticPtr >>> 0,
-      ) | 0
-    );
-  } finally {
-    if (moduleHandle !== 0) wasm.mln_web_object_release(moduleHandle);
-    if (configPtr !== 0) wasm.mln_web_free(configPtr, config.byteLength, 1);
-    if (pluginPtr !== 0) {
+  if (config.byteLength > 0) {
+    configPtr = wasm.mln_web_alloc(config.byteLength, 1) >>> 0;
+    if (configPtr === 0) {
       wasm.mln_web_free(
         pluginPtr,
         MLN_PLUGIN_MODULE_SIZE,
         MLN_PLUGIN_MODULE_ALIGN,
       );
+      throw new Error("mln_web_alloc failed for plugin config");
     }
+    new Uint8Array(wasm.memory.buffer, configPtr, config.byteLength).set(
+      config,
+    );
   }
+
+  const moduleHandle = glue.mlnWebObjectInsert(wasmModule) >>> 0;
+
+  // Re-read `wasm.memory.buffer` after all `mln_web_alloc` calls.
+  new Uint8Array(wasm.memory.buffer, pluginPtr, MLN_PLUGIN_MODULE_SIZE).fill(0);
+  const dv = new DataView(wasm.memory.buffer);
+  dv.setUint32(pluginPtr, MLN_PLUGIN_MODULE_SIZE, true);
+  dv.setUint32(
+    pluginPtr + MLN_PLUGIN_MODULE_KIND_OFFSET,
+    MLN_PLUGIN_MODULE_KIND_WEB_MODULE,
+    true,
+  );
+  dv.setUint32(
+    pluginPtr + MLN_PLUGIN_MODULE_WEB_MODULE_OFFSET,
+    moduleHandle,
+    true,
+  );
+  dv.setUint32(
+    pluginPtr + MLN_PLUGIN_MODULE_WEB_CONFIG_DATA_OFFSET,
+    configPtr,
+    true,
+  );
+  dv.setUint32(
+    pluginPtr + MLN_PLUGIN_MODULE_WEB_CONFIG_SIZE_OFFSET,
+    config.byteLength,
+    true,
+  );
+
+  const status =
+    wasm.mln_registry_builder_load_plugin(
+      builder,
+      pluginPtr,
+      diagnosticPtr >>> 0,
+    ) | 0;
+
+  wasm.mln_web_object_release(moduleHandle);
+  if (configPtr !== 0) wasm.mln_web_free(configPtr, config.byteLength, 1);
+  wasm.mln_web_free(pluginPtr, MLN_PLUGIN_MODULE_SIZE, MLN_PLUGIN_MODULE_ALIGN);
+  return status;
 }

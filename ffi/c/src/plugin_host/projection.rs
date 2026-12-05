@@ -12,7 +12,8 @@ use mln_style::expression::functions::RegisterError;
 
 use crate::error::Error;
 use crate::plugin_host::{
-    GuestTarget, HostReply, ScratchBuf, abi_error, next_handle, parse_registration_target, with_registration,
+    GuestTarget, HandleOwner, HostReply, ScratchBuf, abi_error, next_handle, parse_registration_target,
+    with_registration,
 };
 use crate::process_exit;
 
@@ -38,7 +39,7 @@ impl CrsConverter for PluginProjectionConverter {
             buf.extend_from_slice(&c.latitude.to_le_bytes());
             buf.extend_from_slice(&c.longitude.to_le_bytes());
         }
-        let outcome = self.target.invoke_with(
+        let outcome = self.target.invoke_isolated_with(
             GuestOp::ProjectionForward,
             self.registration_id,
             &[],
@@ -82,7 +83,7 @@ impl CrsConverter for PluginProjectionConverter {
             buf.extend_from_slice(&p.x.to_le_bytes());
             buf.extend_from_slice(&p.y.to_le_bytes());
         }
-        let outcome = self.target.invoke_with(
+        let outcome = self.target.invoke_isolated_with(
             GuestOp::ProjectionInverse,
             self.registration_id,
             &[],
@@ -120,10 +121,10 @@ fn map_register_error(err: RegisterError) -> Error {
     }
 }
 
-pub(crate) fn register_projection(req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn register_projection(owner: HandleOwner, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
     let desc: ProjectionDescJson = decode_json(req).map_err(abi_error)?;
     let registration_id = next_handle();
-    let target = parse_registration_target(payload, registration_id, true)?;
+    let target = parse_registration_target(owner, payload, registration_id, true)?;
 
     let tile_matrix_set = TileMatrixSet::new(
         CrsPoint::new(desc.tile_matrix_set.origin.x, desc.tile_matrix_set.origin.y),
@@ -148,11 +149,29 @@ pub(crate) fn register_projection(req: &[u8], payload: &[u8]) -> Result<HostRepl
         wraps: desc.wraps,
         distance_metric,
     };
+    crs.validate().map_err(map_register_error)?;
 
-    with_registration(|builder, keep_alive| {
-        builder.add_projection(crs).map_err(map_register_error)?;
-        target.accept();
-        keep_alive.push(target);
-        Ok(HostReply::reply(pod::encode_u64(registration_id).to_vec()))
-    })
+    with_registration(|builder, staged| {
+        if builder.has_projection(&crs.name) || staged.has_projection(&crs.name) {
+            return Err(Error::new(
+                ErrorKind::AlreadyExists,
+                format!("projection '{}' is already registered", crs.name),
+            ));
+        }
+        Ok(())
+    })?;
+
+    Ok(HostReply::reply(pod::encode_u64(registration_id).to_vec()).with_on_commit(move || {
+        with_registration(|builder, staged| {
+            if builder.has_projection(&crs.name) || staged.has_projection(&crs.name) {
+                return Err(Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!("projection '{}' is already registered", crs.name),
+                ));
+            }
+            target.accept();
+            staged.stage_projection(crs, target);
+            Ok(())
+        })
+    }))
 }

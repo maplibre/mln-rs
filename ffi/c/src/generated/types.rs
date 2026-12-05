@@ -4095,15 +4095,12 @@ pub type mln_plugin_entry_fn = ::core::option::Option<
 >;
 /// Loads a native shared library from disk and resolves its entry symbol.
 pub const MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH: mln_plugin_module_kind = 1;
-/** Resolves a plugin entry symbol already linked into the host process (for
- example, a statically linked plugin on iOS or an app-linked library).*/
-pub const MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL: mln_plugin_module_kind = 2;
 /// Calls an in-process C/Rust plugin entry function directly.
-pub const MLN_PLUGIN_MODULE_KIND_ENTRY_POINT: mln_plugin_module_kind = 3;
+pub const MLN_PLUGIN_MODULE_KIND_ENTRY_POINT: mln_plugin_module_kind = 2;
 /** Instantiates a separately compiled WebAssembly plugin
  (`WebAssembly.Module`) in the browser and forwards it to tile Web Workers
  automatically.*/
-pub const MLN_PLUGIN_MODULE_KIND_WEB_MODULE: mln_plugin_module_kind = 4;
+pub const MLN_PLUGIN_MODULE_KIND_WEB_MODULE: mln_plugin_module_kind = 3;
 /// How mln_registry_builder_load_plugin() locates and loads a plugin module.
 pub type mln_plugin_module_kind = u32;
 /// A plugin loaded from a shared library file on disk.
@@ -4113,15 +4110,6 @@ pub struct mln_plugin_library_path_module {
     /// Filesystem path to the shared library (`.so`, `.dylib`, `.dll`).
     pub path: mln_buffer_view,
     /// Exported entry symbol name. Empty defaults to `"mln_plugin_entry"`.
-    pub symbol: mln_buffer_view,
-    /// Optional opaque configuration bytes forwarded to the plugin entry point.
-    pub config: mln_buffer_view,
-}
-/// A plugin loaded by resolving an exported symbol in the host process.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_plugin_host_symbol_module {
-    /// Exported entry symbol name to look up in the current process.
     pub symbol: mln_buffer_view,
     /// Optional opaque configuration bytes forwarded to the plugin entry point.
     pub config: mln_buffer_view,
@@ -4155,7 +4143,6 @@ pub struct mln_plugin_web_module {
 #[derive(Copy, Clone)]
 pub union mln_plugin_module_data {
     pub library_path: mln_plugin_library_path_module,
-    pub host_symbol: mln_plugin_host_symbol_module,
     pub entry_point: mln_plugin_entry_point_module,
     pub web_module: mln_plugin_web_module,
 }

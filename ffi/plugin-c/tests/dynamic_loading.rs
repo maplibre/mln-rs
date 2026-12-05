@@ -4,8 +4,6 @@
 //!   `dynamic_test_plugin` `cdylib` (linked with zero `libmaplibre_native_c`
 //!   symbols), exercises its layer, expressions, projection, and JSON `config`
 //!   propagation, and checks missing-path / missing-symbol error statuses.
-//! - `MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL`: resolves an exported
-//!   `export_plugin!(symbol, fn)` entry point in the current host process.
 
 mod common;
 
@@ -14,8 +12,7 @@ use std::process::Command;
 
 use approx::assert_relative_eq;
 use common::{CMapHost, RegistryBuilder};
-use mln_plugin::{ExprArg, ExprEvalCx, ExprOverloadDesc, ExprParams, ExprType, ExprValue, ExpressionPlugin, Status};
-use mln_plugin_c::PluginRegistrar;
+use mln_plugin::Status;
 use mln_style::conversion::Convertible;
 use mln_style::expression::{EvaluationContext, ParsingContext, Value};
 use mln_style::geo::LatLng as StyleLatLng;
@@ -186,75 +183,4 @@ fn library_path_reports_not_found_for_missing_file_or_symbol() {
         .load_library_path(lib_path.to_str().expect("path"), Some("mln_nonexistent_symbol_xyz"), &[])
         .expect_err("missing symbol must fail");
     assert_eq!(err.status, Status::NotFound);
-}
-
-// ---------------------------------------------------------------------------
-// In-process exported symbol tested via `MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL`
-// ---------------------------------------------------------------------------
-
-struct HostSymbolEchoExpr {
-    prefix: String,
-}
-
-impl ExpressionPlugin for HostSymbolEchoExpr {
-    fn name(&self) -> &'static str {
-        "test.host-sym-echo"
-    }
-
-    fn overloads(&self) -> Vec<ExprOverloadDesc> {
-        vec![ExprOverloadDesc::new(ExprParams::Fixed(vec![ExprType::Number]), ExprType::String)]
-    }
-
-    fn evaluate(
-        &self,
-        _overload_index: usize,
-        args: &[ExprArg<'_>],
-        _cx: &ExprEvalCx<'_>,
-    ) -> Result<ExprValue, String> {
-        let [ExprArg::Number(n)] = args else {
-            return Err("test.host-sym-echo expects one number".into());
-        };
-        Ok(ExprValue::String(format!("{}:{n}", self.prefix)))
-    }
-}
-
-fn register_host_symbol_plugin(reg: &mut PluginRegistrar<'_>) -> mln_plugin::Result<()> {
-    let prefix = if reg.config().is_empty() { "none".to_owned() } else { reg.config_str()?.to_owned() };
-    reg.register_expression(HostSymbolEchoExpr { prefix })?;
-    Ok(())
-}
-
-mln_plugin_c::export_plugin!(test_host_symbol_plugin_entry, register_host_symbol_plugin);
-
-#[test]
-fn host_symbol_loads_exported_entry_point_and_reports_missing_symbol() {
-    // Keep the exported symbol referenced so link-time GC cannot strip it.
-    let _keep = core::hint::black_box(test_host_symbol_plugin_entry as *const ());
-
-    let mut builder = RegistryBuilder::new().expect("builder");
-    builder.register_builtins().expect("builtins");
-
-    let missing =
-        builder.load_host_symbol("mln_nonexistent_host_symbol_xyz", &[]).expect_err("missing host symbol must fail");
-    assert_eq!(missing.status, Status::NotFound);
-
-    // Apple Mach-O executables export `#[no_mangle]` symbols to `RTLD_DEFAULT` by
-    // default; Linux ELF and Windows test binaries omit `-rdynamic` / `/EXPORT`
-    // unless configured by the host build (covered unconditionally in
-    // `tools/c-abi-test` with `ENABLE_EXPORTS ON`).
-    match builder.load_host_symbol("test_host_symbol_plugin_entry", b"host-ok") {
-        Ok(_) => {
-            let registry = builder.build().expect("build");
-            let extracted = maplibre_native_c::extract_registry(registry.raw()).expect("extract");
-            let json = serde_json::json!(["test.host-sym-echo", 7]);
-            let mut ctx = ParsingContext::new(extracted.registry().functions());
-            let expr = ctx.parse_expression(&Convertible::from(&json), None).expect("parse host-sym-echo");
-            assert_eq!(
-                expr.evaluate(&EvaluationContext::default()).expect("eval host-sym-echo"),
-                Value::String("host-ok:7".into())
-            );
-        }
-        Err(err) if !cfg!(target_vendor = "apple") && err.status == Status::NotFound => {}
-        Err(err) => panic!("unexpected load_host_symbol error: {err}"),
-    }
 }

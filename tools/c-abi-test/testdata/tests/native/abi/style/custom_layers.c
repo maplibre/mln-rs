@@ -1,7 +1,7 @@
 // Plugin layers using Draws::lend and AfterGpu over the memory-isolated Plugin
 // ABI (`maplibre_plugin_abi.h`): their place in the style, the order of their
 // callbacks across a frame, GPU teardown on removal or session abandon, and
-// plugin module loading (`ENTRY_POINT`, `HOST_SYMBOL`, and invalid modules).
+// plugin module loading (`ENTRY_POINT` and invalid modules).
 
 #include <maplibre_plugin_abi.h>
 #include <stdatomic.h>
@@ -10,12 +10,6 @@
 
 #include "support/style.h"
 #include "support/test_support.h"
-
-#ifdef _WIN32
-#define MLN_TEST_PLUGIN_EXPORT __declspec(dllexport)
-#else
-#define MLN_TEST_PLUGIN_EXPORT __attribute__((visibility("default")))
-#endif
 
 enum { call_capacity = 64 };
 
@@ -567,28 +561,6 @@ static void a_rejected_registration_validates_descriptor(void) {
     mln_registry_builder_load_plugin(builder, &missing_lib, MLN_TEST_DIAGNOSTIC)
   );
 
-  // HOST_SYMBOL with empty symbol -> INVALID_ARGUMENT; missing -> NOT_FOUND.
-  const mln_plugin_module empty_sym = {
-    .size = sizeof(mln_plugin_module),
-    .kind = MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL,
-    .data.host_symbol = {.symbol = MLN_BUFFER_LITERAL("")},
-  };
-  TEST_ASSERT_EQUAL_INT(
-    MLN_STATUS_INVALID_ARGUMENT,
-    mln_registry_builder_load_plugin(builder, &empty_sym, MLN_TEST_DIAGNOSTIC)
-  );
-  const mln_plugin_module missing_sym = {
-    .size = sizeof(mln_plugin_module),
-    .kind = MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL,
-    .data.host_symbol = {
-      .symbol = MLN_BUFFER_LITERAL("mln_c_abi_test_no_such_plugin_symbol")
-    },
-  };
-  TEST_ASSERT_EQUAL_INT(
-    MLN_STATUS_NOT_FOUND,
-    mln_registry_builder_load_plugin(builder, &missing_sym, MLN_TEST_DIAGNOSTIC)
-  );
-
   // WEB_MODULE on native -> UNSUPPORTED.
   const mln_plugin_module web_mod = {
     .size = sizeof(mln_plugin_module),
@@ -617,111 +589,6 @@ static void a_rejected_registration_validates_descriptor(void) {
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&unused_host.releases));
 
   mln_registry_builder_release(builder);
-}
-
-static atomic_int host_symbol_calls;
-static char host_symbol_config[32];
-
-static mln_status noop_layer_invoke(
-  void* plugin_data, uint32_t opcode, uint64_t handle, mln_buffer_view request,
-  mln_buffer_view payload, const mln_plugin_reply_writer* out_reply,
-  mln_diagnostic* out_diagnostic
-) {
-  (void)plugin_data;
-  (void)handle;
-  (void)request;
-  (void)payload;
-  (void)out_reply;
-  (void)out_diagnostic;
-  if (
-    opcode == MLN_PLUGIN_GUEST_OP_LAYER_CREATE_INSTANCE ||
-    opcode == MLN_PLUGIN_GUEST_OP_LAYER_DESTROY_INSTANCE
-  ) {
-    return MLN_STATUS_OK;
-  }
-  return MLN_STATUS_UNSUPPORTED;
-}
-
-MLN_TEST_PLUGIN_EXPORT mln_status mln_c_abi_test_host_symbol_entry(
-  const mln_plugin_host* host, void* user_data, mln_buffer_view config,
-  mln_diagnostic* out_diagnostic
-);
-
-MLN_TEST_PLUGIN_EXPORT mln_status mln_c_abi_test_host_symbol_entry(
-  const mln_plugin_host* host, void* user_data, mln_buffer_view config,
-  mln_diagnostic* out_diagnostic
-) {
-  (void)user_data;
-  if (host == NULL || host->abi_version != MLN_PLUGIN_ABI_VERSION) {
-    return MLN_STATUS_INVALID_ARGUMENT;
-  }
-  const size_t n = config.size < sizeof(host_symbol_config) - 1
-                     ? config.size
-                     : sizeof(host_symbol_config) - 1;
-  if (n > 0 && config.data != NULL) {
-    memcpy(host_symbol_config, config.data, n);
-  }
-  host_symbol_config[n] = '\0';
-  atomic_fetch_add(&host_symbol_calls, 1);
-
-  const mln_plugin_registration_callbacks callbacks = {
-    .size = sizeof(mln_plugin_registration_callbacks),
-    .flags = 0,
-    .invoke = noop_layer_invoke,
-    .user_data = NULL,
-    .release_user_data = NULL,
-  };
-  return host->call(
-    host->context, MLN_PLUGIN_HOST_OP_REGISTER_LAYER, 0,
-    MLN_BUFFER_LITERAL("{\"name\":\"test.host-symbol\",\"input\":\"frame\"}"),
-    (mln_buffer_view){
-      .data = (const char*)&callbacks,
-      .size = sizeof(callbacks),
-    },
-    NULL, out_diagnostic
-  );
-}
-
-static void a_host_symbol_plugin_loads_with_config(void) {
-  atomic_store(&host_symbol_calls, 0);
-  host_symbol_config[0] = '\0';
-
-  mln_registry_builder builder = MLN_HANDLE_NULL;
-  mln_registry registry = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
-  MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
-
-  const mln_plugin_module module = {
-    .size = sizeof(mln_plugin_module),
-    .kind = MLN_PLUGIN_MODULE_KIND_HOST_SYMBOL,
-    .data.host_symbol = {
-      .symbol = MLN_BUFFER_LITERAL("mln_c_abi_test_host_symbol_entry"),
-      .config = MLN_BUFFER_LITERAL("host-symbol-cfg"),
-    },
-  };
-  MLN_TEST_OK_MESSAGE(
-    mln_registry_builder_load_plugin(builder, &module, MLN_TEST_DIAGNOSTIC),
-    mln_test_last_error()
-  );
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&host_symbol_calls));
-  TEST_ASSERT_EQUAL_STRING("host-symbol-cfg", host_symbol_config);
-
-  MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
-  mln_registry_builder_release(builder);
-  mln_runtime runtime =
-    mln_test_create_runtime_with_options((mln_runtime_options){
-      .size = sizeof(mln_runtime_options),
-      .registry = registry,
-    });
-  mln_registry_release(registry);
-  mln_map map = mln_test_create_styled_map(runtime);
-  add_plugin_layer(map, "sym-layer", "test.host-symbol", NULL);
-
-  const char* const ids[] = {"sym-layer"};
-  expect_layers(map, ids, 1);
-
-  mln_test_destroy_map(map);
-  mln_test_destroy_runtime(runtime);
 }
 
 static void attach(mln_map map, mln_test_render_fixture* fixture) {
@@ -864,7 +731,6 @@ MLN_TEST_GROUP {
   RUN_TEST(a_plugin_layer_goes_below_the_layer_that_it_names);
   RUN_TEST(a_failed_add_reports_duplicate_and_missing_before);
   RUN_TEST(a_rejected_registration_validates_descriptor);
-  RUN_TEST(a_host_symbol_plugin_loads_with_config);
   RUN_TEST(a_frame_prerenders_every_layer_before_it_renders_one);
   RUN_TEST(render_gets_the_frame_and_the_layer_depth);
   RUN_TEST(a_session_deinitializes_each_layer_that_it_stops_drawing);
