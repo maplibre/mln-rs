@@ -1,43 +1,65 @@
-// The host that runs the suite, Node, Bun or Deno, and what the suite does
-// differently on each: how it collects garbage, and how it runs a script in
-// a process of its own.
+// What the suite needs of the host that runs it, which differs between
+// hosts: its runner installs it before the tests run. A test that needs what
+// a host lacks, such as files in a browser, skips there.
 
-/** Bun's global, which only Bun has. */
-interface BunGlobal {
-  gc(force: boolean): void;
+import { skip } from "./harness.ts";
+
+/** A host's files, for the suite's caches and scripts. */
+export interface Files {
+  /** A new directory of the suite's own. */
+  directory(): string;
+  /** The path of `name` in `directory`. */
+  join(directory: string, name: string): string;
+  /** Writes `text` to the file at `path`. */
+  write(path: string, text: string): void;
 }
-
-const bun = (globalThis as { Bun?: BunGlobal }).Bun;
-const deno = (globalThis as { Deno?: unknown }).Deno;
 
 /** The host that runs the suite. */
-export const HOST: "node" | "bun" | "deno" =
-  bun !== undefined ? "bun" : deno !== undefined ? "deno" : "node";
-
-/**
- * Collects the garbage now, which runs the finalizers of what nothing
- * reaches. Node and Deno expose their collector to the suite's runs as
- * `gc`; Bun always has its own.
- */
-export function collect(): void {
-  if (bun !== undefined) {
-    bun.gc(true);
-    return;
-  }
-  const gc = (globalThis as { gc?: () => void }).gc;
-  if (gc === undefined) {
-    throw new Error("the run doesn't expose the collector");
-  }
-  gc();
+export interface Host {
+  readonly name: "node" | "bun" | "deno" | "browser";
+  /**
+   * Collects the garbage now, which runs the finalizers of what nothing
+   * reaches, where the host exposes its collector.
+   */
+  readonly collect?: () => void;
+  /** The host's files, where it has them. */
+  readonly files?: Files;
+  /**
+   * A new `OffscreenCanvas` of `width` by `height` pixels, where the
+   * package's module renders into one.
+   */
+  readonly canvas?: (width: number, height: number) => object;
 }
 
-/**
- * The arguments that run `script`, a module's file, on this host, with what
- * the package needs: Deno's permissions to load the native module, read its
- * files and its environment.
- */
-export function scriptArguments(script: string): string[] {
-  return HOST === "deno"
-    ? ["run", "--allow-ffi", "--allow-read", "--allow-env", script]
-    : [script];
+let installed: Host | undefined;
+
+/** Makes `runner` the host that runs the suite. */
+export function install(runner: Host): void {
+  installed = runner;
+}
+
+/** The host that runs the suite. */
+export function host(): Host {
+  if (installed === undefined) {
+    throw new Error("the suite's runner installed no host");
+  }
+  return installed;
+}
+
+/** Collects the garbage now; the test skips where the host can't. */
+export function collect(): void {
+  const { collect: collectNow } = host();
+  if (collectNow === undefined) {
+    skip(`${host().name} doesn't expose its collector`);
+  }
+  collectNow();
+}
+
+/** The host's files; the test skips where it has none. */
+export function files(): Files {
+  const { files: hostFiles } = host();
+  if (hostFiles === undefined) {
+    skip(`${host().name} has no files`);
+  }
+  return hostFiles;
 }

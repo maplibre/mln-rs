@@ -1,8 +1,6 @@
 // Errors: the library's errors are MapLibreErrors of their kinds, thrown by
 // a call or rejecting its promise.
 
-import assert from "node:assert/strict";
-
 import {
   type ErrorKind,
   GpuDevice,
@@ -11,8 +9,9 @@ import {
   Runtime,
   renderTarget,
   UrlMatchFlags,
-} from "../src/node.ts";
+} from "../src/index.ts";
 import { native } from "../src/runtime/native.ts";
+import * as assert from "./assert.ts";
 import { assertKind, test, watch } from "./harness.ts";
 import { EMPTY_STYLE } from "./support.ts";
 

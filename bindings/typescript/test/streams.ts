@@ -1,11 +1,10 @@
 // Streams: a callback's calls are an async iterator of its items.
 
-import assert from "node:assert/strict";
-
-import { log, type LogMessage, MapLibreError } from "../src/node.ts";
+import { log, type LogMessage, MapLibreError } from "../src/index.ts";
 import { native } from "../src/runtime/native.ts";
+import * as assert from "./assert.ts";
 import { assertKind, test, throwsKind, turn, watch } from "./harness.ts";
-import { corruptCache, openCache } from "./support.ts";
+import { corruptCache, openCache, PROVOKED, provokeLogs } from "./support.ts";
 
 const QUIET = { platformSeverities: 0 };
 
@@ -27,6 +26,20 @@ function database(messages: readonly LogMessage[]): string[] {
 
 test("calls arrive in order as items", async () => {
   const messages = log.messages(QUIET);
+  await provokeLogs();
+  log.clearCallback();
+  const received = (await rest(messages)).filter(
+    (message) => message.event === "parse-style",
+  );
+  assert.equal(received.length, PROVOKED.length);
+  received.forEach((message, index) => {
+    assert.equal(message.severity, "warning");
+    assert.match(message.message, PROVOKED[index] ?? /^$/);
+  });
+});
+
+test("an item holds its call's values", async () => {
+  const messages = log.messages(QUIET);
   await openCache(corruptCache());
   log.clearCallback();
   const received = await rest(messages);
@@ -42,7 +55,7 @@ test("a waiting consumer wakes for the next item", async () => {
   const waiting = watch(messages.next());
   await turn();
   assert.equal(waiting.settled, false);
-  await openCache(corruptCache());
+  await provokeLogs();
   const next = await waiting.promise;
   assert.equal(next.done, false);
   await messages.return();
@@ -134,14 +147,14 @@ test("ending a stream ends its wait and drops later items", async () => {
     const waiting = messages.next();
     await end(messages);
     assert.deepEqual(await waiting, { value: undefined, done: true }, what);
-    await openCache(corruptCache());
+    await provokeLogs();
     assert.deepEqual(await rest(messages), [], what);
   }
 });
 
 test("breaking out of a loop ends the stream", async () => {
   const messages = log.messages(QUIET);
-  await openCache(corruptCache());
+  await provokeLogs();
   for await (const message of messages) {
     assert.equal(typeof message.message, "string");
     break;
@@ -153,7 +166,7 @@ test("ending a replaced stream keeps its replacement", async () => {
   const first = log.messages(QUIET);
   const second = log.messages(QUIET);
   await first.return();
-  await openCache(corruptCache());
+  await provokeLogs();
   assert.equal((await second.next()).done, false);
   await second.return();
 });
@@ -190,7 +203,7 @@ test("a registration's fields are checked before the callback is set", async () 
     }
   }
   // None of them replaced the callback.
-  await openCache(corruptCache());
+  await provokeLogs();
   assert.equal((await kept.next()).done, false);
   await kept.return();
 });

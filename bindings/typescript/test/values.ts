@@ -1,18 +1,16 @@
 // Values: records, unions, enums, flags, bytes and JSON cross as
 // JavaScript's values, and a bad one throws an error that names it.
 
-import assert from "node:assert/strict";
-import { join } from "node:path";
-
 import {
   LogSeverities,
   type OfflineRegionDefinition,
   Runtime,
   StyleExpression,
   type StyleExpressionCamera,
-} from "../src/node.ts";
+} from "../src/index.ts";
+import * as assert from "./assert.ts";
 import { assertKind, test } from "./harness.ts";
-import { directory } from "./support.ts";
+import { cachePath } from "./support.ts";
 
 const CAMERA: StyleExpressionCamera = {
   zoom: 2,
@@ -58,9 +56,7 @@ test("options and inputs are objects of their fields", () => {
 });
 
 test("records, unions, bytes and 64-bit integers round-trip", async () => {
-  await using runtime = new Runtime({
-    cachePath: join(directory(), "cache.db"),
-  });
+  await using runtime = new Runtime({ cachePath: cachePath() });
   const definition: OfflineRegionDefinition = {
     kind: "tile-pyramid",
     styleUrl: "test://style.json",

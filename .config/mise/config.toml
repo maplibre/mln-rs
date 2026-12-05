@@ -322,13 +322,15 @@ run = [
 ]
 
 # The TypeScript binding's type check (bindings/typescript/README.md): its
-# package with the modules that binding-gen generates from api.json, and
-# binding-gen's fixture modules, which hk's tsc step runs.
+# package with the modules that binding-gen generates from api.json, for Node's
+# hosts and for a browser, its tests, and binding-gen's fixture modules, which
+# hk's tsc step runs.
 [tasks."typescript:check"]
-description = "Type-check the TypeScript binding's package and binding-gen's fixture modules"
+description = "Type-check the TypeScript binding's package, its tests and binding-gen's fixture modules"
 run = [
   "cargo run -q --locked -p mln-rs-binding-gen -- emit typescript --out bindings/typescript/src/generated",
   "bindings/typescript/node_modules/.bin/tsc -p bindings/typescript/tsconfig.json",
+  "bindings/typescript/node_modules/.bin/tsc -p bindings/typescript/tsconfig.web-test.json --noEmit",
   "mise run typescript:fixture",
 ]
 
@@ -342,6 +344,7 @@ depends = ["typescript:build"]
 dir = "{{ config_root }}/bindings/typescript"
 run = [
   "node_modules/.bin/tsc -p tsconfig.json",
+  "node_modules/.bin/tsc -p tsconfig.web-test.json --noEmit",
   "node_modules/.bin/oxlint --deny-warnings src test",
   "node --expose-gc test/run.ts",
   "bun test/run.ts",

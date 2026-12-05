@@ -1,17 +1,16 @@
 // Plugin source types: a registry builder's stream of their tile fetches.
 
-import assert from "node:assert/strict";
-
 import {
   type PluginSourceTypeOptions,
   RegistryBuilder,
   Runtime,
   type Stream,
   type TileRequested,
-} from "../src/node.ts";
+} from "../src/index.ts";
+import * as assert from "./assert.ts";
 import { test, throwsKind } from "./harness.ts";
 import { collect } from "./host.ts";
-import { attach, BLUE, offscreen, pixel } from "./support.ts";
+import { attach, BLUE, pixel, readBack, stillTarget } from "./support.ts";
 
 const NAME = "test.typescript-source";
 
@@ -81,10 +80,11 @@ test("a source type serves the tiles that a map draws", async () => {
     mapMode: "static",
   });
   await map.setStyleJson(PLUGIN_STYLE);
-  await using session = await attach(map, offscreen(64, 32));
+  const target = stillTarget(64, 32);
+  await using session = await attach(map, target);
   const served = serve(requests);
   await map.requestStillImage();
-  const image = await session.readTexture();
+  const image = await readBack(session, target);
   assert.deepEqual(pixel(image, 32, 16), BLUE);
   await requests.return();
   await served;

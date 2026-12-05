@@ -13,8 +13,9 @@
   },
   "overrides": [
     {
-      // The runner imports each suite for its tests' registrations.
-      "files": ["test/run.ts"],
+      // The runners import each suite for its tests' registrations, and the
+      // entry that binds their host's native module.
+      "files": ["test/run.ts", "test/suites.ts", "test/web/worker.ts"],
       "rules": { "import/no-unassigned-import": "off" }
     }
   ]

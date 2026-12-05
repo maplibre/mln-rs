@@ -1,14 +1,10 @@
 // Completions: a function whose result comes later returns a promise of it.
 
-import assert from "node:assert/strict";
-import { once } from "node:events";
-import { join } from "node:path";
-import { Worker } from "node:worker_threads";
-
-import { type CacheDatabaseOperation, Runtime } from "../src/node.ts";
+import { type CacheDatabaseOperation, Runtime } from "../src/index.ts";
 import { native } from "../src/runtime/native.ts";
+import * as assert from "./assert.ts";
 import { rejectsKind, test, watch } from "./harness.ts";
-import { directory } from "./support.ts";
+import { cachePath, EMPTY_STYLE } from "./support.ts";
 
 test("a completion resolves its promise with its value", async () => {
   assert.equal(await native.testingReady("value"), "value");
@@ -16,9 +12,25 @@ test("a completion resolves its promise with its value", async () => {
 });
 
 test("completions run together", async () => {
-  await using runtime = new Runtime({
-    cachePath: join(directory(), "cache.db"),
+  await using runtime = new Runtime();
+  await using map = await runtime.createMap({
+    initialExtent: { width: 64, height: 64, scaleFactor: 1 },
+    mapMode: "static",
   });
+  await map.setStyleJson(EMPTY_STYLE);
+  const [camera, layers, sources, style] = await Promise.all([
+    map.getCamera(),
+    map.listStyleLayers(),
+    map.listStyleSources(),
+    map.getLoadedStyleJson(),
+  ]);
+  assert.equal(camera.camera.zoom, 0);
+  assert.deepEqual([layers, sources], [[], []]);
+  assert.deepEqual((style as { layers?: unknown }).layers, []);
+});
+
+test("a database operation's promise settles with its completion", async () => {
+  await using runtime = new Runtime({ cachePath: cachePath() });
   const operations: CacheDatabaseOperation[] = [
     "clear",
     "invalidate",
@@ -56,44 +68,22 @@ test("a call that fails to start rejects its promise", async () => {
 
 test("an aborted signal rejects with its reason, and the work goes on", async () => {
   const runtime = new Runtime();
+  const map = await runtime.createMap({
+    initialExtent: { width: 64, height: 64, scaleFactor: 1 },
+    mapMode: "static",
+  });
   const aborted = AbortSignal.abort(new Error("before"));
-  await assert.rejects(
-    runtime.runCacheDatabaseOperation("clear", { signal: aborted }),
-    { message: "before" },
-  );
+  await assert.rejects(map.getCamera({ signal: aborted }), {
+    message: "before",
+  });
   const controller = new AbortController();
-  const operation = watch(
-    runtime.runCacheDatabaseOperation("clear", { signal: controller.signal }),
-  );
+  const query = watch(map.getCamera({ signal: controller.signal }));
   controller.abort(new Error("during"));
-  await assert.rejects(operation.promise, { message: "during" });
-  // The runtime stays usable, and its release waits for the operation.
+  await assert.rejects(query.promise, { message: "during" });
+  // The map stays usable, and its release waits for the query.
+  assert.equal((await map.getCamera()).camera.zoom, 0);
+  await map.release();
   await runtime.release();
-});
-
-test("each worker thread settles its promises on its own loop", async () => {
-  const entry = new URL("../src/node.ts", import.meta.url).href;
-  const script = `
-    Promise.all([import(${JSON.stringify(entry)}), import("node:worker_threads")])
-      .then(async ([{ Runtime }, { parentPort }]) => {
-        const runtime = new Runtime();
-        await runtime.clearEventHandler();
-        await runtime.release();
-        parentPort.postMessage("released");
-      });
-  `;
-  const workers = Array.from(
-    { length: 4 },
-    () => new Worker(script, { eval: true }),
-  );
-  const messages = await Promise.all(
-    workers.map(async (worker) => {
-      const [message] = (await once(worker, "message")) as [string];
-      await once(worker, "exit");
-      return message;
-    }),
-  );
-  assert.deepEqual(messages, ["released", "released", "released", "released"]);
 });
 
 test("a started object is its promise's value once it's ready", async () => {

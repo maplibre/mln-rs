@@ -2,17 +2,18 @@
 // promises live, once nothing that it waits for is pending, and a pending
 // promise keeps it running until it settles.
 
-import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { test } from "./harness.ts";
+import * as assert from "../assert.ts";
+import { test } from "../harness.ts";
+import { files } from "../host.ts";
+import { corruptCache } from "../support.ts";
 import { scriptArguments } from "./host.ts";
-import { corruptCache, directory } from "./support.ts";
 
-const ENTRY = new URL("../src/node.ts", import.meta.url).href;
+const ENTRY = new URL("../../src/node.ts", import.meta.url).href;
 
 /** A script that runs in a process of its own, and what it prints. */
 interface Exit {
@@ -76,7 +77,7 @@ async function runScript(script: string): Promise<{
   readonly stdout: string;
   readonly stderr: string;
 }> {
-  const file = join(directory(), "exit.mjs");
+  const file = join(files().directory(), "exit.mjs");
   writeFileSync(file, script);
   const child = spawn(process.execPath, scriptArguments(file), {
     stdio: ["ignore", "pipe", "pipe"],

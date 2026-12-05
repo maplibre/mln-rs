@@ -1,9 +1,9 @@
-// The suite's harness: suites register their tests, and test/run.ts runs
-// them one at a time, as the library's log callback is global.
+// The suite's harness, which every host runs: suites register their tests,
+// and a host's runner runs them one at a time, as the library's log callback
+// is global.
 
-import assert from "node:assert/strict";
-
-import { type ErrorKind, MapLibreError } from "../src/node.ts";
+import { type ErrorKind, MapLibreError } from "../src/index.ts";
+import * as assert from "./assert.ts";
 
 type Body = () => void | Promise<void>;
 
@@ -25,6 +25,26 @@ class Skipped extends Error {}
 /** Ends a test that this machine can't run, with the reason. */
 export function skip(reason: string): never {
   throw new Skipped(reason);
+}
+
+/**
+ * `error`'s stack, or its text, with the errors that it holds: a
+ * disposal's suppressed one, and its cause. A browser's console shows only
+ * an error's own stack.
+ */
+function describe(error: unknown): string {
+  if (!(error instanceof Error)) {
+    return String(error);
+  }
+  const parts = [error.stack ?? String(error)];
+  if (error instanceof SuppressedError) {
+    parts.push(`which suppressed: ${describe(error.suppressed)}`);
+    parts.push(`while handling: ${describe(error.error)}`);
+  }
+  if (error.cause !== undefined) {
+    parts.push(`caused by: ${describe(error.cause)}`);
+  }
+  return parts.join("\n");
 }
 
 /**
@@ -53,7 +73,7 @@ export async function run(
       } else {
         failed.push(name);
         console.log(`FAIL  ${name}`);
-        console.log(error);
+        console.log(describe(error));
       }
     }
   }
@@ -113,6 +133,6 @@ export function watch<T>(promise: Promise<T>): Watched<T> {
 /** Lets the event loop run the work that waits for it once. */
 export async function turn(): Promise<void> {
   await new Promise<void>((resolve) => {
-    setImmediate(resolve);
+    setTimeout(resolve, 0);
   });
 }

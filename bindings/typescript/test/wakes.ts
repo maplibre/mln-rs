@@ -1,9 +1,8 @@
 // Wakes: a signal is an async iterator of the wakes that come.
 
-import assert from "node:assert/strict";
-
-import { Signal } from "../src/node.ts";
+import { Signal } from "../src/index.ts";
 import { native } from "../src/runtime/native.ts";
+import * as assert from "./assert.ts";
 import { test, turn, watch } from "./harness.ts";
 
 test("a signal yields once for the wakes before its consumer waits, and again for one while it waits", async () => {

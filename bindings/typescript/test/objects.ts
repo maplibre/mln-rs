@@ -1,16 +1,15 @@
 // Objects: one JavaScript object for each of the library's, and their
 // teardown.
 
-import assert from "node:assert/strict";
-
 import {
   Map as MapLibreMap,
   Registry,
   RegistryBuilder,
   Runtime,
   StyleExpression,
-} from "../src/node.ts";
+} from "../src/index.ts";
 import { native } from "../src/runtime/native.ts";
+import * as assert from "./assert.ts";
 import { rejectsKind, test } from "./harness.ts";
 import { collect } from "./host.ts";
 

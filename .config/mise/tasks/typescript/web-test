@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#MISE description="Test the TypeScript binding's browser package in headless Chromium, with WebGPU and with WebGL2"
+#USAGE flag "--profile <profile>" default="dev-opt" help="The Cargo profile, as for `web:build`"
+#USAGE arg "[args]..." var=#true help="Arguments to test/web/run.ts: `--backend webgpu` or `--backend webgl2`, and a pattern of the tests' names"
+# Builds the package (typescript:web-build), and runs the suite in a Web
+# Worker of a page in the Chromium that examples/web's playwright-core pins
+# (`pnpm -C examples/web exec playwright-core install --no-shell chromium`),
+# once per backend, after a Web Worker that the page terminates with the
+# library live (bindings/typescript/test/web).
+set -euo pipefail
+mise run typescript:web-build --profile "$usage_profile"
+eval "set -- ${usage_args:-}"
+node bindings/typescript/test/web/run.ts "$@"
