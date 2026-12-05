@@ -698,6 +698,12 @@ async function run({
           map.lab_select_probe(data.id ?? undefined);
           syncLab();
           break;
+        case "labDismissStyleProbe":
+          map.lab_dismiss_style_probe(
+            data.nextCamera ? new Float64Array(data.nextCamera) : undefined,
+          );
+          syncLab();
+          break;
         case "labControl":
           map.lab_set_control(data.id, JSON.stringify(data.value));
           syncLab();

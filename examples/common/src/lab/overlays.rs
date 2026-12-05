@@ -12,6 +12,14 @@ const TOOL_TILE_BOUNDARIES_PREFIX: &str = "lab-tool-tile-boundaries-";
 const TOOL_TILE_TINT_SOURCE: &str = "lab-tool-tile-tint-source";
 const TOOL_TILE_TINT_LAYER: &str = "lab-tool-tile-tint-layer";
 
+/// Returns whether `layer_id` belongs to a synthetic debug overlay added by
+/// [`apply_tool_overlays`], so generic feature inspection skips it.
+pub(super) fn is_tool_overlay_layer(layer_id: &str) -> bool {
+    layer_id == TOOL_COLLISION_BOXES_ID
+        || layer_id == TOOL_TILE_TINT_LAYER
+        || layer_id.starts_with(TOOL_TILE_BOUNDARIES_PREFIX)
+}
+
 /// Applies the developer tool overlays (`org.maplibre.tile-boundaries` +
 /// faint `org.maplibre.tile-debug-color` tint, and `org.maplibre.collision-boxes`)
 /// on top of the loaded style.

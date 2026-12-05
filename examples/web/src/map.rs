@@ -756,6 +756,23 @@ impl WebMap {
         self.run_lab_effects(effects);
     }
 
+    /// Stops a style-owning probe because the host is loading another style,
+    /// optionally deferring `next_camera` (`[lat, lon, zoom, bearing, pitch]`)
+    /// until that replacement style finishes loading.
+    pub fn lab_dismiss_style_probe(&mut self, next_camera: Option<Vec<f64>>) {
+        let deferred = next_camera.and_then(|c| {
+            let [lat, lon, zoom, bearing, pitch] = c.try_into().ok()?;
+            Some(CameraUpdate {
+                mode: CameraUpdateMode::Jump,
+                camera: camera_options(lat, lon, zoom, bearing, pitch),
+                animation: AnimationOptions::default(),
+                phase: GesturePhase::None,
+            })
+        });
+        let effects = self.lab.dismiss_style_probe(&self.map, deferred);
+        self.run_lab_effects(effects);
+    }
+
     /// Applies one control change (JSON-encoded `ControlValue`) to the active probe.
     pub fn lab_set_control(&mut self, id: &str, value_json: &str) {
         if let Ok(value) = serde_json::from_str::<ControlValue>(value_json) {

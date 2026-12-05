@@ -1074,14 +1074,17 @@ impl View {
             }
             Action::PickStyle(index) => {
                 if let Some(style) = self.styles.get(index).cloned() {
-                    if self.lab.active_owns_style() {
-                        let effects = self.lab.select_probe(None, &self.map);
-                        self.run_lab_effects(effects);
-                    }
                     let camera = style.camera;
-                    self.load_style(style);
-                    if let Some(camera) = camera {
-                        self.gestures.step_to(&CameraUpdate { camera: camera.options(), ..Default::default() });
+                    if self.lab.active_owns_style() {
+                        let deferred = camera.map(|c| CameraUpdate { camera: c.options(), ..Default::default() });
+                        let effects = self.lab.dismiss_style_probe(&self.map, deferred);
+                        self.run_lab_effects(effects);
+                        self.load_style(style);
+                    } else {
+                        self.load_style(style);
+                        if let Some(camera) = camera {
+                            self.gestures.step_to(&CameraUpdate { camera: camera.options(), ..Default::default() });
+                        }
                     }
                 }
             }

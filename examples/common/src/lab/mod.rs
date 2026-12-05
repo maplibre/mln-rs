@@ -304,6 +304,30 @@ impl Lab {
         effects
     }
 
+    /// Stops a style-owning showcase because the host is loading a different
+    /// style directly. Drops the outgoing showcase's `RestoreCatalogStyle` and
+    /// deactivate camera reset, and optionally defers `next_camera` until the
+    /// replacement style loads (so a planar showcase projection cannot clamp it).
+    pub fn dismiss_style_probe(&mut self, map: &Map, next_camera: Option<CameraUpdate>) -> Vec<LabEffect> {
+        let mut effects = Vec::new();
+        self.popup = None;
+        self.pending_camera = next_camera.map(Box::new);
+        let mut deactivate_effects = Vec::new();
+        if let Some(prev) = self.active.take()
+            && let Some(probe) = self.probes.get_mut(prev)
+        {
+            let mut cx = ProbeCx { map, effects: &mut deactivate_effects, popup: &mut self.popup };
+            probe.deactivate(&mut cx);
+        }
+        for effect in deactivate_effects {
+            if !matches!(effect, LabEffect::Camera(_) | LabEffect::RestoreCatalogStyle) {
+                effects.push(effect);
+            }
+        }
+        self.revision += 1;
+        effects
+    }
+
     /// Forwards a control change to the active showcase.
     pub fn set_control(&mut self, id: &str, value: ControlValue, map: &Map) -> Vec<LabEffect> {
         let mut effects = Vec::new();
@@ -397,7 +421,9 @@ impl Lab {
             probe_set_popup = self.popup != before && self.popup.is_some();
         }
         if self.tools.inspect && !probe_set_popup {
-            self.popup = Some(popup_from_hits(tap, hits));
+            let filtered: Vec<QueryHit> =
+                hits.iter().filter(|h| !overlays::is_tool_overlay_layer(&h.layer)).cloned().collect();
+            self.popup = Some(popup_from_hits(tap, &filtered));
         }
         self.revision += 1;
         effects

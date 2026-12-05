@@ -583,53 +583,62 @@ export function App({ bridge }: { bridge: MapBridge }) {
         )}
 
         {/* Anchored Map Popup (Tap inspect or showcase feature tap) */}
-        {lab?.popup && (
-          <div
-            role="dialog"
-            aria-label={lab.popup.title}
-            style={{
-              left: `clamp(12px, ${Math.round(lab.popup.screen_x)}px, calc(100vw - 276px))`,
-              top: `clamp(12px, ${Math.round(lab.popup.screen_y) - 16}px, calc(100vh - 200px))`,
-            }}
-            className="survey-surface pointer-events-auto fixed z-40 w-[264px] -translate-y-full rounded-[12px] p-3 text-ink"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="truncate text-[13px] font-semibold text-ink">
-                  {lab.popup.title}
-                </div>
-                {lab.popup.subtitle && (
-                  <div className="truncate text-[11px] text-ink-muted">
-                    {lab.popup.subtitle}
+        {lab?.popup &&
+          (() => {
+            const flipBelow = lab.popup.screen_y < 200;
+            const top = flipBelow
+              ? `clamp(12px, ${Math.round(lab.popup.screen_y) + 14}px, calc(100vh - 200px))`
+              : `clamp(200px, ${Math.round(lab.popup.screen_y) - 14}px, calc(100vh - 12px))`;
+            return (
+              <div
+                role="dialog"
+                aria-label={lab.popup.title}
+                style={{
+                  left: `clamp(12px, ${Math.round(lab.popup.screen_x)}px, calc(100vw - 276px))`,
+                  top,
+                }}
+                className={`survey-surface pointer-events-auto fixed z-40 w-[264px] rounded-[12px] p-3 text-ink ${
+                  flipBelow ? "" : "-translate-y-full"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-[13px] font-semibold text-ink">
+                      {lab.popup.title}
+                    </div>
+                    {lab.popup.subtitle && (
+                      <div className="truncate text-[11px] text-ink-muted">
+                        {lab.popup.subtitle}
+                      </div>
+                    )}
                   </div>
+                  <button
+                    type="button"
+                    aria-label="Dismiss popup"
+                    onClick={() => bridge.actions.clearPopup()}
+                    className="flex size-6 shrink-0 items-center justify-center rounded-[6px] text-ink-muted hover:bg-hover hover:text-ink"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+                {lab.popup.rows.length > 0 && (
+                  <dl className="mt-2 space-y-1 border-t border-rule pt-2 text-[11px]">
+                    {lab.popup.rows.map(([k, v]) => (
+                      <div
+                        key={k}
+                        className="flex items-baseline justify-between gap-2"
+                      >
+                        <dt className="shrink-0 text-ink-muted">{k}</dt>
+                        <dd className="truncate text-right font-mono text-ink tabular-nums">
+                          {v}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
                 )}
               </div>
-              <button
-                type="button"
-                aria-label="Dismiss popup"
-                onClick={() => bridge.actions.clearPopup()}
-                className="flex size-6 shrink-0 items-center justify-center rounded-[6px] text-ink-muted hover:bg-hover hover:text-ink"
-              >
-                <X className="size-3.5" />
-              </button>
-            </div>
-            {lab.popup.rows.length > 0 && (
-              <dl className="mt-2 space-y-1 border-t border-rule pt-2 text-[11px]">
-                {lab.popup.rows.map(([k, v]) => (
-                  <div
-                    key={k}
-                    className="flex items-baseline justify-between gap-2"
-                  >
-                    <dt className="shrink-0 text-ink-muted">{k}</dt>
-                    <dd className="truncate text-right font-mono text-ink tabular-nums">
-                      {v}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-          </div>
-        )}
+            );
+          })()}
       </div>
     </Tooltip.Provider>
   );

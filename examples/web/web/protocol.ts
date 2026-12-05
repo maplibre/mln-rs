@@ -296,6 +296,7 @@ export type ToMap =
   | { type: "debug"; on: boolean }
   // Showcase & Tools interactions forwarded to the shared Rust Lab core.
   | { type: "labSelectProbe"; id: string | null }
+  | { type: "labDismissStyleProbe"; nextCamera?: Camera }
   | { type: "labControl"; id: string; value: LabControlValue }
   | { type: "labTool"; id: string; on: boolean }
   | { type: "labClearPopup" };

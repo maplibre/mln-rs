@@ -452,9 +452,22 @@ const bridge = new MapBridge(
     },
     selectStyle(next) {
       if (probeOwnsStyle) {
-        toMap({ type: "labSelectProbe", id: null });
+        const [, , , bearing, pitch] = latestCamera;
+        const nextCamera: Camera | undefined = next.camera
+          ? [
+              next.camera.center[1],
+              next.camera.center[0],
+              next.camera.zoom,
+              bearing,
+              pitch,
+            ]
+          : undefined;
+        toMap({ type: "labDismissStyleProbe", nextCamera });
         setParam("probe", null);
-      } else if (sameStyle(next, current)) {
+        loadCatalogStyle(next, false);
+        return;
+      }
+      if (sameStyle(next, current)) {
         return;
       }
       loadCatalogStyle(next, true);
@@ -462,7 +475,7 @@ const bridge = new MapBridge(
     selectStyleUrl(url) {
       const next = styleFor(url);
       if (probeOwnsStyle) {
-        toMap({ type: "labSelectProbe", id: null });
+        toMap({ type: "labDismissStyleProbe" });
         setParam("probe", null);
       }
       loadCatalogStyle(next, false);
