@@ -700,9 +700,16 @@ jobs:
       ${{ github.event.pull_request.state != 'closed' &&
       contains(fromJSON(needs.plan.outputs.jobs), 'typescript') }}
     runs-on: blacksmith-4vcpu-ubuntu-2604
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: $/.github/actions/checkout
+
+      # Hermes, which the desktop Hermes host builds against, built from its
+      # pinned release once (tools/hermes-build.sh).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/mln-rs/hermes
+          key: hermes-${{ runner.os }}-${{ hashFiles('tools/hermes-build.sh') }}
 
       - uses: $/.github/actions/setup-ci-deps
         with:
@@ -711,6 +718,11 @@ jobs:
 
       - name: Test
         run: mise run typescript:test
+
+      # The suite on Hermes, React Native's engine, in the desktop Hermes host,
+      # over the React Native package's Node-API shim.
+      - name: Test on Hermes
+        run: mise run typescript:hermes-test
 
   # The TypeScript binding's browser package (`mise run typescript:web-test`,
   # bindings/typescript/README.md): its native module's WebGPU and WebGL2

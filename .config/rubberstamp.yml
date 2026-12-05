@@ -396,9 +396,11 @@ ci:
         x64, and runs tsc, oxlint and its tests on Node, Bun and Deno (`mise run
         typescript:test`): its promises, async iterators, objects, values and
         errors, offscreen rendering and the process's exit with the library live
-        on each host. Catches breakage in the TypeScript emitter, the binding's
-        handwritten runtime, and binding surface changes that TypeScript's
-        projection rejects.
+        on each host, then the same tests on Hermes in a desktop host over the
+        React Native package's Node-API shim (`mise run
+        typescript:hermes-test`). Catches breakage in the TypeScript emitter,
+        the binding's handwritten runtime, the Node-API shim over JSI, and
+        binding surface changes that TypeScript's projection rejects.
       rules:
         - if:
             files:
@@ -406,6 +408,7 @@ ci:
               - tools/binding-gen/**
               - ffi/model/**
               - ffi/runtime/api.json
+              - tools/hermes-build.sh
               - .config/mise/tasks/typescript/**
           then: apply
     typescript-web:
