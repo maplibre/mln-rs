@@ -822,7 +822,7 @@ impl Generator<'_, '_> {
             };
         }
         let (generics, py) = lifetime(function);
-        let many = many_arguments(function.args.len() + 2);
+        let many = many_arguments(function.args.len() + 1 + usize::from(function.shape == Shape::Method));
         Ok(quote! {
             #doc
             #statics
