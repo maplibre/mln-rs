@@ -5,7 +5,7 @@ made, with `closed` once the library stops sending them."""
 from pathlib import Path
 
 import pytest
-from conftest import drain, run, runtime
+from conftest import drain, json, map_options, run, runtime
 from gi.repository import GLib, MapLibre
 
 NONE = MapLibre.LogSeverities(0)
@@ -152,3 +152,34 @@ def test_closing_a_replaced_stream_keeps_its_replacement(corrupt_cache: Path) ->
     assert replaced.items == []
     assert received.closed == []
     second.close()
+
+
+def test_a_full_stream_that_cant_drop_closes_with_an_overflow() -> None:
+    # A context that nothing dispatches until the runtime has sent them all.
+    context = GLib.MainContext.new()
+
+    async def overflows() -> MapLibre.Stream:
+        rt = runtime()
+        context.push_thread_default()
+        try:
+            events = rt.events()
+        finally:
+            context.pop_thread_default()
+        the_map = await rt.create_map_async(
+            map_options(MapLibre.RuntimeEvents.MAP_STYLE_LOADED), None
+        )
+        # Runtime events can't drop items: each style that loads sends one.
+        for index in range(1100):
+            style = {"version": 8, "name": str(index), "sources": {}, "layers": []}
+            await the_map.set_style_json_async(json(style), None)
+        assert await the_map.release_async(None)
+        assert await rt.release_async(None)
+        return events
+
+    events = run(overflows())
+    received = Received(events)
+    drain(context)
+    assert len(received.items) == 1024
+    [error] = received.closed
+    assert error is not None
+    assert error.matches(MapLibre.error_quark(), MapLibre.Error.STREAM_OVERFLOW)
