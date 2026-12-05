@@ -276,13 +276,13 @@ test("a borrowed ring of WebGL2 textures lends each frame's texture as the host'
       textures: textures.map((texture) => ({ texture })),
       depthTextures: [],
     },
-    device,
     {
       driver: "core-worker",
       producerSyncKinds: 0,
       keepDepth: false,
       frameWake: frames,
     },
+    device,
   );
   await render(session, frames, 1n);
   const frame = session.acquireFrame();

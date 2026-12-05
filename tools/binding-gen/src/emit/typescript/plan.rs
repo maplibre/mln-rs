@@ -215,6 +215,21 @@ fn project<'a>(index: &Index<'a>, lowered: Lowered<'a>) -> Result<TsFunction<'a>
             }
         }
     }
+    // An argument that may be left out comes after those that can't, so
+    // that a call leaves it out rather than passes `undefined`.
+    let required_end = args.iter().rposition(|arg| !arg.optional).map_or(0, |last| last + 1);
+    let mut order: Vec<usize> = (0..required_end).filter(|&index| !args[index].optional).collect();
+    order.extend((0..required_end).filter(|&index| args[index].optional));
+    order.extend(required_end..args.len());
+    let mut moved = vec![0; args.len()];
+    for (to, &from) in order.iter().enumerate() {
+        moved[from] = to;
+    }
+    let mut taken: Vec<Option<Arg<'a>>> = args.into_iter().map(Some).collect();
+    let args: Vec<Arg<'a>> = order.iter().filter_map(|&from| taken[from].take()).collect();
+    for slot in slots.iter_mut().filter(|slot| **slot != usize::MAX) {
+        *slot = moved[*slot];
+    }
     let mut seen = BTreeSet::new();
     for arg in &args {
         if !seen.insert(arg.name.as_str()) {

@@ -2557,8 +2557,8 @@ export declare class Map implements AsyncDisposable {
    */
   attach(
     target: RenderTarget,
-    device: GpuDevice | undefined,
     options: RenderSessionAttachOptions,
+    device?: GpuDevice,
   ): Promise<RenderSession>;
 
   /**

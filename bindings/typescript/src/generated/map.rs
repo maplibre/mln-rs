@@ -1171,11 +1171,11 @@ pub(crate) fn map_attach(cx: &mut Cx, args: &Args) -> JsResult<Value> {
     let object = handle.get(cx)?;
     let param_target: api::render_target::RenderTarget =
         crate::generated::render_target::decode_render_target(cx, &args.get(1), Name::Arg("target"))?;
-    let param_device: Option<api::gpu_device::GpuDevice> = runtime::value::optional(cx, &args.get(2), |cx, value| {
+    let param_device: Option<api::gpu_device::GpuDevice> = runtime::value::optional(cx, &args.get(3), |cx, value| {
         crate::generated::gpu_device::decode_gpu_device(cx, value, Name::Arg("device"))
     })?;
     let param_options =
-        crate::generated::render_session::decode_render_session_attach_options(cx, &args.get(3), Name::Arg("options"))?;
+        crate::generated::render_session::decode_render_session_attach_options(cx, &args.get(2), Name::Arg("options"))?;
     let started = runtime::call(cx, move || object.attach(param_target, param_device.as_ref(), param_options))?;
     let (object, ready) = (started.object, started.ready);
     let object = crate::generated::render_session::encode_render_session(cx, object)?;

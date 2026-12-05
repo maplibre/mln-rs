@@ -142,7 +142,7 @@ export async function attach(
   target: RenderTarget,
   frameWake?: Signal,
 ): Promise<RenderSession> {
-  return map.attach(target, undefined, {
+  return map.attach(target, {
     driver: "core-worker",
     producerSyncKinds: 0,
     keepDepth: false,
