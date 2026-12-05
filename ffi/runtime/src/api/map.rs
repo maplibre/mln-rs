@@ -642,6 +642,373 @@ impl std::fmt::Debug for Map {
     }
 }
 
+/// How the map picks the level of detail of its tiles.
+#[ffi::remote(mln_engine::tile_store::TileLodMode)]
+#[repr(u32)]
+pub enum TileLodMode {
+    /// Uses the most detail at the center of the screen.
+    Default = 0,
+    /// Uses the most detail closest to the camera.
+    Distance = 1,
+}
+
+/// All the settings for how a map picks the tiles to load, as
+/// [`MapTileOptions`](crate::api::camera::MapTileOptions) sets them.
+#[ffi::record]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MapTileSettings {
+    /// How many zoom levels lower the map also loads tiles for.
+    pub prefetch_zoom_delta: u32,
+    /// The radius around the view point, in tiles, that keeps full detail.
+    pub lod_min_radius: f64,
+    /// Scales the distance to the view point.
+    pub lod_scale: f64,
+    /// The pitch, in degrees, above which the map lowers the detail.
+    pub lod_pitch_threshold: f64,
+    /// Zoom levels to add for picking the detail.
+    pub lod_zoom_shift: f64,
+    pub lod_mode: TileLodMode,
+}
+
+/// All the limits on a map's camera, as
+/// [`BoundOptions`](crate::api::camera::BoundOptions) sets them.
+#[ffi::record]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CameraBounds {
+    /// The area that the camera's center stays within, which covers the
+    /// whole world when the camera is [unbounded](CameraBounds::unbounded).
+    pub bounds: LatLngBounds,
+    /// Whether no area limits the camera's center.
+    pub unbounded: bool,
+    pub min_zoom: f64,
+    pub max_zoom: f64,
+    /// The lowest pitch, in degrees.
+    pub min_pitch: f64,
+    /// The highest pitch, in degrees.
+    pub max_pitch: f64,
+}
+
+/// A map camera's whole position and orientation in three dimensions, as
+/// [`FreeCameraOptions`](crate::api::camera::FreeCameraOptions) sets them.
+#[ffi::record]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FreeCamera {
+    pub position: Vec3,
+    pub orientation: Quaternion,
+}
+
+/// A map's state, as [`Map::get_snapshot`] reads it.
+#[ffi::record(sized)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MapSnapshot {
+    /// Grows with each change to the map's state.
+    pub generation: u64,
+    /// Whether the style and every resource that the view needs have loaded.
+    pub fully_loaded: bool,
+    /// Whether a gesture recognizer's gesture, or the glide and snap after
+    /// it, moves the camera.
+    pub gesture_in_progress: bool,
+    /// Whether a camera change is still animating.
+    pub transition_in_progress: bool,
+    /// The events that the map reports.
+    pub event_mask: RuntimeEvents,
+    /// Counts the render updates that the map has made for its render
+    /// session.
+    pub latest_render_update_generation: u64,
+    pub tile: MapTileSettings,
+    pub bounds: CameraBounds,
+    pub free_camera: FreeCamera,
+    pub view: MapView,
+    /// Whether the map draws as a globe, alone or blending into Mercator.
+    pub globe_rendering: bool,
+}
+
+/// The ID of a feature in a source, as the source's data gives it.
+///
+/// The map compares feature IDs as text. A number names the same feature as
+/// the string of its shortest decimal form, so 7, 7.0, and "7" name one
+/// feature.
+#[ffi::union(c_kind = "feature_id_type")]
+#[derive(Clone, Debug, PartialEq)]
+#[repr(u32)]
+pub enum FeatureId {
+    String(String) = 1,
+    UnsignedInteger(u64) = 2,
+    SignedInteger(i64) = 3,
+    /// A finite number.
+    Number(f64) = 4,
+}
+
+/// The features whose state to set, read, or remove.
+#[ffi::record(sized)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FeatureStateSelector {
+    pub source_id: String,
+    /// The source layer, for a vector source. Other sources have none.
+    pub source_layer_id: Option<String>,
+    /// The feature's ID. Setting or reading state needs it. Without it,
+    /// [`Map::remove_feature_state`] removes the state of every feature in
+    /// the source layer.
+    #[ffi(bit = 0)]
+    pub feature_id: Option<FeatureId>,
+    /// The one key that [`Map::remove_feature_state`] removes, which needs a
+    /// [feature ID](FeatureStateSelector::feature_id). Without it, it removes
+    /// every key.
+    pub state_key: Option<String>,
+}
+
+#[ffi::export]
+impl Map {
+    /// Copies the map's state.
+    ///
+    /// The copy doesn't wait for pending commands. To read the camera after
+    /// they apply, use [`get_camera`](Self::get_camera).
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] until the map is ready, or when it was
+    ///   released.
+    pub fn get_snapshot(&self) -> Result<MapSnapshot, Error> {
+        map::snapshot(self)
+    }
+
+    /// Sets the map's size and scale factor.
+    ///
+    /// The map keeps its loaded tiles. A map with a render session takes its
+    /// size and scale factor from the session, so resize the session instead.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidArgument`] when the extent has no area, or a
+    ///   scale factor that isn't finite and positive.
+    /// - [`ErrorKind::InvalidState`] when the map has a render session, or was
+    ///   released.
+    ///
+    /// # Completion errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when a render session attached to the
+    ///   map before the resize applied.
+    #[ffi(execution = command)]
+    pub fn resize(&self, extent: LogicalExtent) -> Result<Completion<MapUpdate>, Error> {
+        let extent = mln_runtime::LogicalExtent::try_from(extent)?;
+        Ok(self.inner().resize(extent)?.map(MapUpdate::from))
+    }
+
+    /// Renders a new frame of a continuous map, even when nothing changed.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when the map was released.
+    #[ffi(execution = command)]
+    pub fn request_repaint(&self) -> Result<Completion<MapUpdate>, Error> {
+        Ok(self.inner().request_repaint()?.map(MapUpdate::from))
+    }
+
+    /// Holds back the map's changes from rendering until
+    /// [`end_command_group`](Self::end_command_group), so they show in the
+    /// same frame.
+    ///
+    /// Groups nest, and the changes render when the outermost group ends.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when the map was released.
+    #[ffi(execution = command)]
+    pub fn begin_command_group(&self) -> Result<Completion<MapUpdate>, Error> {
+        Ok(self.inner().begin_command_group()?.map(MapUpdate::from))
+    }
+
+    /// Ends the group that [`begin_command_group`](Self::begin_command_group)
+    /// began.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when the map was released.
+    #[ffi(execution = command)]
+    pub fn end_command_group(&self) -> Result<Completion<MapUpdate>, Error> {
+        Ok(self.inner().end_command_group()?.map(MapUpdate::from))
+    }
+
+    /// Merges `state` into the state of a feature.
+    ///
+    /// The state is a JSON object. Its keys replace the same keys in the
+    /// feature's state, and the other keys stay.
+    ///
+    /// The map keeps the state until it is removed, its source leaves the
+    /// style, or a style loads. Removing a source from the style removes the
+    /// state of its features, and a style that loads removes the state of
+    /// every source, so a later source with the same ID starts with no state.
+    /// To set state for a new style's sources, wait until
+    /// [`set_style_url`](Self::set_style_url) or
+    /// [`set_style_json`](Self::set_style_json) completes. The style load
+    /// removes state set before then.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidArgument`] when the selector has no source ID or
+    ///   feature ID, or the state isn't a JSON object.
+    /// - [`ErrorKind::InvalidState`] when the map was released.
+    #[ffi(execution = command)]
+    pub fn set_feature_state(
+        &self,
+        selector: FeatureStateSelector,
+        state: Json,
+    ) -> Result<Completion<MapUpdate>, Error> {
+        let selector = selector.try_into()?;
+        let Json(state) = state;
+        let state = map::feature_state(&state)?;
+        Ok(self.inner().set_feature_state(&selector, state)?.map(MapUpdate::from))
+    }
+
+    /// Reads the state of a feature, as a JSON object.
+    ///
+    /// The object is empty when the feature has no state, including after its
+    /// source leaves the style or a style loads, as
+    /// [`set_feature_state`](Self::set_feature_state) describes.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidArgument`] when the selector has no source ID or
+    ///   feature ID.
+    /// - [`ErrorKind::InvalidState`] when the map was released.
+    #[ffi(execution = query)]
+    pub fn get_feature_state(&self, selector: FeatureStateSelector) -> Result<Completion<Json>, Error> {
+        let selector = selector.try_into()?;
+        Ok(self.inner().feature_state(&selector)?.map(map::feature_state_json))
+    }
+
+    /// Removes the feature state that a selector selects.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidArgument`] when the selector has no source ID,
+    ///   or a [state key](FeatureStateSelector::state_key) without a feature
+    ///   ID.
+    /// - [`ErrorKind::InvalidState`] when the map was released.
+    #[ffi(execution = command)]
+    pub fn remove_feature_state(&self, selector: FeatureStateSelector) -> Result<Completion<MapUpdate>, Error> {
+        let selector = selector.try_into()?;
+        Ok(self.inner().remove_feature_state(&selector)?.map(MapUpdate::from))
+    }
+
+    /// Renders a still image of a static or tile map.
+    ///
+    /// The map's render session draws the image once every resource that the
+    /// image needs has loaded. While the image waits, the session holds a
+    /// frame demand of its own for it, whose frame result names the still
+    /// image:
+    ///
+    /// - It waits for the map to load what the image needs, and while every
+    ///   texture of a borrowed ring holds a frame.
+    /// - It finishes with the image's frame, and the image completes once
+    ///   that frame's result is queued. Frames of your own demands complete
+    ///   no image.
+    /// - Your demands never replace it, nor it them.
+    /// - A barrier ends it with no update, and a detach or a release of the
+    ///   session's target ends it as the target not being ready. The image
+    ///   gets a new demand once the barrier runs, the session has a target
+    ///   again, or the next session attaches.
+    /// - An image that fails ends its demand with no update.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when the map is
+    ///   [continuous](MapMode::Continuous), or was released.
+    ///
+    /// # Completion errors
+    ///
+    /// - [`ErrorKind::InvalidState`] while another still image is on its way
+    ///   or a command group is open.
+    /// - [`ErrorKind::Cancelled`] when the map is released before the image
+    ///   is done.
+    /// - [`ErrorKind::Failed`] when the style or a resource that the image
+    ///   needs fails to load, or rendering the image fails on the GPU.
+    #[ffi(execution = operation)]
+    pub fn request_still_image(&self) -> Result<Completion<()>, Error> {
+        self.inner().request_still_image()
+    }
+
+    /// Loads the map's style from `url`.
+    ///
+    /// The command completes once the style document has loaded and parsed.
+    /// The style's sources, sprites, and glyphs then load in the background.
+    ///
+    /// The map's style is loaded from the time a style document parses until
+    /// the next style load. While the style isn't loaded, the commands that
+    /// change it fail as invalid state. To change a new map's style without a
+    /// style document, first load an empty style, such as
+    /// `{"version":8,"sources":{},"layers":[]}`.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidArgument`] when the URL is empty.
+    /// - [`ErrorKind::InvalidState`] when the map was released.
+    ///
+    /// # Completion errors
+    ///
+    /// - [`ErrorKind::Failed`] when the style document fails to load or isn't
+    ///   a valid style.
+    /// - [`ErrorKind::Cancelled`] when the map is released, or another style
+    ///   load begins, before the style document parses.
+    #[ffi(execution = command)]
+    pub fn set_style_url(&self, url: &str) -> Result<Completion<MapUpdate>, Error> {
+        Ok(self.inner().set_style_url(url)?.map(MapUpdate::from))
+    }
+
+    /// Loads the map's style from `json`.
+    ///
+    /// The command completes once the style has parsed, and the map's style
+    /// is then loaded, as [`set_style_url`](Self::set_style_url) describes.
+    /// The style's sources, sprites, and glyphs load in the background.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when the map was released.
+    ///
+    /// # Completion errors
+    ///
+    /// - [`ErrorKind::InvalidArgument`] when the JSON isn't a valid style.
+    ///   The map keeps its current style.
+    #[ffi(execution = command)]
+    pub fn set_style_json(&self, json: Json) -> Result<Completion<MapUpdate>, Error> {
+        Ok(self.inner().set_style_json(json.0)?.map(MapUpdate::from))
+    }
+
+    /// Reads the JSON of the style that the map loaded.
+    ///
+    /// The JSON doesn't include the changes made to the style since it
+    /// loaded.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when the map was released.
+    #[ffi(execution = query)]
+    pub fn get_loaded_style_json(&self) -> Result<Completion<Json>, Error> {
+        Ok(self.inner().loaded_style_json()?.map(Json))
+    }
+
+    /// Reads the URL of the map's style, which is empty when the style came
+    /// from [`set_style_json`](Self::set_style_json).
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when the map was released.
+    #[ffi(execution = query)]
+    pub fn get_style_url(&self) -> Result<Completion<String>, Error> {
+        Ok(self.inner().style_url()?.map(Option::unwrap_or_default))
+    }
+
+    /// Selects the events that the map reports.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when the map was released.
+    #[ffi(execution = command)]
+    pub fn set_event_mask(&self, mask: RuntimeEvents) -> Result<Completion<MapUpdate>, Error> {
+        Ok(self.inner().set_event_mask(mask.into())?.map(MapUpdate::from))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use mln_engine::map::TerrainSkirtLength as EngineSkirtLength;

@@ -3,6 +3,12 @@
   "epoch": 0,
   "modules": [
     {
+      "name": "camera",
+      "doc": {
+        "summary": "Move the camera, and set how the map shows and limits its view."
+      }
+    },
+    {
       "name": "gpu_device",
       "doc": {
         "summary": "The GPU devices that render sessions render on."
@@ -18,6 +24,12 @@
       "name": "map",
       "doc": {
         "summary": "Maps, the types that describe their camera and view, and offline regions."
+      }
+    },
+    {
+      "name": "projection",
+      "doc": {
+        "summary": "Convert between coordinates, screen points, and projected meters."
       }
     },
     {
@@ -58,6 +70,851 @@
     }
   ],
   "types": [
+    {
+      "id": "animation_options",
+      "module": "camera",
+      "rust": "camera::AnimationOptions",
+      "c": {
+        "name": "mln_animation_options",
+        "receiver": "options",
+        "field": "mln_animation_option_field",
+        "fields": "mln_animation_option_fields"
+      },
+      "doc": {
+        "summary": "How a camera change animates."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "duration_ms",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_ANIMATION_OPTION_DURATION_MS"
+          },
+          "doc": {
+            "summary": "How long the change takes, in milliseconds."
+          }
+        },
+        {
+          "name": "velocity",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_ANIMATION_OPTION_VELOCITY"
+          },
+          "doc": {
+            "summary": "The average speed of a [[camera_update_mode.fly|fly]], in screens per second. A [[animation_options.duration_ms|duration]] overrides it."
+          }
+        },
+        {
+          "name": "min_zoom",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 2,
+          "c": {
+            "bit": "MLN_ANIMATION_OPTION_MIN_ZOOM"
+          },
+          "doc": {
+            "summary": "The zoom level at the peak of a [[camera_update_mode.fly|fly]]."
+          }
+        },
+        {
+          "name": "max_duration_ms",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 5,
+          "c": {
+            "bit": "MLN_ANIMATION_OPTION_MAX_DURATION_MS"
+          },
+          "doc": {
+            "summary": "The longest a [[camera_update_mode.fly|fly]] may take, in milliseconds. A fly whose duration, set or derived from the [[animation_options.velocity|velocity]], is longer moves the camera at once instead, and so does one too slow for the library to time, without it. Other changes ignore it."
+          }
+        },
+        {
+          "name": "easing",
+          "type": {
+            "optional": {
+              "ref": "unit_bezier"
+            }
+          },
+          "bit": 3,
+          "c": {
+            "bit": "MLN_ANIMATION_OPTION_EASING"
+          },
+          "doc": {
+            "summary": "The timing curve of the change."
+          }
+        },
+        {
+          "name": "transition_id",
+          "type": {
+            "optional": {
+              "prim": "u64"
+            }
+          },
+          "bit": 4,
+          "c": {
+            "bit": "MLN_ANIMATION_OPTION_TRANSITION_ID"
+          },
+          "doc": {
+            "summary": "An ID that [[map.cancel_camera_transitions_with_id]] cancels the change by. Several changes can share one."
+          }
+        }
+      ]
+    },
+    {
+      "id": "camera_update_mode",
+      "module": "camera",
+      "rust": "camera::CameraUpdateMode",
+      "remote": "mln_engine::camera::CameraUpdateMode",
+      "c": {
+        "name": "mln_camera_update_mode"
+      },
+      "doc": {
+        "summary": "How a camera command moves the camera."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "jump",
+          "value": 0,
+          "c": "MLN_CAMERA_UPDATE_MODE_JUMP",
+          "doc": {
+            "summary": "Moves the camera at once, whatever the animation's duration."
+          }
+        },
+        {
+          "name": "ease",
+          "value": 1,
+          "c": "MLN_CAMERA_UPDATE_MODE_EASE",
+          "doc": {
+            "summary": "Animates the camera straight to the target."
+          }
+        },
+        {
+          "name": "fly",
+          "value": 2,
+          "c": "MLN_CAMERA_UPDATE_MODE_FLY",
+          "doc": {
+            "summary": "Zooms out, travels to the target, and zooms back in."
+          }
+        }
+      ]
+    },
+    {
+      "id": "camera_transition_outcome",
+      "module": "camera",
+      "rust": "camera::CameraTransitionOutcome",
+      "remote": "mln_engine::camera::TransitionOutcome",
+      "c": {
+        "name": "mln_camera_transition_outcome"
+      },
+      "doc": {
+        "summary": "How a camera change ended.",
+        "body": "A change that ends in more than one way reports\n[[camera_transition_outcome.cancelled|`Cancelled`]] if any of it was cancelled, and otherwise\n[[camera_transition_outcome.replaced|`Replaced`]] if any of it was replaced."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "completed",
+          "value": 0,
+          "c": "MLN_CAMERA_TRANSITION_OUTCOME_COMPLETED",
+          "doc": {
+            "summary": "The camera finished the change."
+          }
+        },
+        {
+          "name": "cancelled",
+          "value": 1,
+          "c": "MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED",
+          "doc": {
+            "summary": "[[map.cancel_camera_transitions]], [[map.cancel_camera_transitions_with_id]], a gesture that a gesture recognizer begins or cancels, [[map.set_free_camera_options]], or a resize that moved the camera back inside its bounds stopped the change."
+          }
+        },
+        {
+          "name": "closed",
+          "value": 2,
+          "c": "MLN_CAMERA_TRANSITION_OUTCOME_CLOSED",
+          "doc": {
+            "summary": "The map was released before the change ended."
+          }
+        },
+        {
+          "name": "replaced",
+          "value": 3,
+          "c": "MLN_CAMERA_TRANSITION_OUTCOME_REPLACED",
+          "doc": {
+            "summary": "A later camera change set every field that a part of the change was still animating, so that part stopped. Its other parts keep animating, and the change reports this outcome when they end, unless one was cancelled.",
+            "body": "A later change that sets only some of those fields leaves the change\nanimating the rest. A fly's center and zoom count as one field, and so\ndo an anchored change's center and the fields that the anchor holds in\nplace."
+          }
+        }
+      ]
+    },
+    {
+      "id": "camera_transition_end",
+      "module": "camera",
+      "rust": "camera::CameraTransitionEnd",
+      "c": {
+        "name": "mln_camera_transition_end",
+        "receiver": "end"
+      },
+      "doc": {
+        "summary": "The end of a camera change, which the change's command completes with."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "outcome",
+          "type": {
+            "ref": "camera_transition_outcome"
+          }
+        },
+        {
+          "name": "generation",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "The generation of the first map snapshot that shows where the change left the camera, or 0 when the map was released first."
+          }
+        }
+      ]
+    },
+    {
+      "id": "camera_delta",
+      "module": "camera",
+      "rust": "camera::CameraDelta",
+      "c": {
+        "name": "mln_camera_delta",
+        "receiver": "delta",
+        "field": "mln_camera_delta_field",
+        "fields": "mln_camera_delta_fields"
+      },
+      "doc": {
+        "summary": "A change to the camera from where it is now."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "offset",
+          "type": {
+            "optional": {
+              "ref": "screen_point"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_CAMERA_DELTA_OFFSET"
+          },
+          "doc": {
+            "summary": "Moves the map's content this far on the screen, as a drag does."
+          }
+        },
+        {
+          "name": "scale",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_CAMERA_DELTA_SCALE"
+          },
+          "doc": {
+            "summary": "Multiplies the map's scale. 2 zooms in by one level."
+          }
+        },
+        {
+          "name": "bearing",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 2,
+          "c": {
+            "bit": "MLN_CAMERA_DELTA_BEARING"
+          },
+          "doc": {
+            "summary": "Degrees to add to the bearing."
+          }
+        },
+        {
+          "name": "pitch",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 3,
+          "c": {
+            "bit": "MLN_CAMERA_DELTA_PITCH"
+          },
+          "doc": {
+            "summary": "Degrees to add to the pitch."
+          }
+        },
+        {
+          "name": "anchor",
+          "type": {
+            "optional": {
+              "ref": "screen_point"
+            }
+          },
+          "bit": 4,
+          "c": {
+            "bit": "MLN_CAMERA_DELTA_ANCHOR"
+          },
+          "doc": {
+            "summary": "The screen point that the [[camera_delta.scale|scale]], [[camera_delta.bearing|bearing]], and [[camera_delta.pitch|pitch]] keep in place. It needs one of them, and it combines with an [[camera_delta.offset|offset]] only in a change without a duration."
+          }
+        }
+      ]
+    },
+    {
+      "id": "camera_fit_options",
+      "module": "camera",
+      "rust": "camera::CameraFitOptions",
+      "c": {
+        "name": "mln_camera_fit_options",
+        "receiver": "options",
+        "field": "mln_camera_fit_option_field",
+        "fields": "mln_camera_fit_option_fields"
+      },
+      "doc": {
+        "summary": "Options for finding the camera that fits an area.",
+        "body": "The area fits inside the view inset by the camera's padding and by the\n[[camera_fit_options.margin|margin]]. Together, the left and right insets\nmust add up to less than the map's width, and the top and bottom to less\nthan its height."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "margin",
+          "type": {
+            "optional": {
+              "ref": "edge_insets"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_CAMERA_FIT_OPTION_MARGIN"
+          },
+          "doc": {
+            "summary": "Space to leave between the area and each edge of the padded view. Without it, none. An uneven margin moves the area off the camera's center."
+          }
+        },
+        {
+          "name": "padding",
+          "type": {
+            "optional": {
+              "ref": "edge_insets"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_CAMERA_FIT_OPTION_PADDING"
+          },
+          "doc": {
+            "summary": "The camera's padding. Without it, the camera keeps the padding that the map's camera animations head for, or else the map's padding."
+          }
+        },
+        {
+          "name": "bearing",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 2,
+          "c": {
+            "bit": "MLN_CAMERA_FIT_OPTION_BEARING"
+          },
+          "doc": {
+            "summary": "The rotation from north, in degrees. Without it, the map's."
+          }
+        },
+        {
+          "name": "pitch",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 3,
+          "c": {
+            "bit": "MLN_CAMERA_FIT_OPTION_PITCH"
+          },
+          "doc": {
+            "summary": "The tilt toward the horizon, in degrees. Without it, the map's."
+          }
+        },
+        {
+          "name": "max_zoom",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 4,
+          "c": {
+            "bit": "MLN_CAMERA_FIT_OPTION_MAX_ZOOM"
+          },
+          "doc": {
+            "summary": "The highest zoom that the fit may choose, as for an area too small to fill the view. Without it, the map's maximum zoom."
+          }
+        }
+      ]
+    },
+    {
+      "id": "bound_options",
+      "module": "camera",
+      "rust": "camera::BoundOptions",
+      "c": {
+        "name": "mln_bound_options",
+        "receiver": "options",
+        "field": "mln_bound_option_field",
+        "fields": "mln_bound_option_fields"
+      },
+      "doc": {
+        "summary": "Limits on the camera, for [[map.set_bounds]]."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "bounds",
+          "type": {
+            "optional": {
+              "ref": "lat_lng_bounds"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_BOUND_OPTION_BOUNDS"
+          },
+          "doc": {
+            "summary": "The area that the camera's center stays within."
+          }
+        },
+        {
+          "name": "min_zoom",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_BOUND_OPTION_MIN_ZOOM"
+          }
+        },
+        {
+          "name": "max_zoom",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 2,
+          "c": {
+            "bit": "MLN_BOUND_OPTION_MAX_ZOOM"
+          }
+        },
+        {
+          "name": "min_pitch",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 3,
+          "c": {
+            "bit": "MLN_BOUND_OPTION_MIN_PITCH"
+          },
+          "doc": {
+            "summary": "The lowest pitch, in degrees."
+          }
+        },
+        {
+          "name": "max_pitch",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 4,
+          "c": {
+            "bit": "MLN_BOUND_OPTION_MAX_PITCH"
+          },
+          "doc": {
+            "summary": "The highest pitch, in degrees."
+          }
+        },
+        {
+          "name": "unbounded",
+          "type": {
+            "optional": {
+              "prim": "bool"
+            }
+          },
+          "bit": 5,
+          "c": {
+            "bit": "MLN_BOUND_OPTION_UNBOUNDED"
+          },
+          "doc": {
+            "summary": "Whether to remove the area that limits the camera's center, which can't be combined with [[bound_options.bounds|bounds]]. False changes nothing."
+          }
+        }
+      ]
+    },
+    {
+      "id": "free_camera_options",
+      "module": "camera",
+      "rust": "camera::FreeCameraOptions",
+      "c": {
+        "name": "mln_free_camera_options",
+        "receiver": "options",
+        "field": "mln_free_camera_option_field",
+        "fields": "mln_free_camera_option_fields"
+      },
+      "doc": {
+        "summary": "The camera's position and orientation in three dimensions."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "position",
+          "type": {
+            "optional": {
+              "ref": "vec3"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_FREE_CAMERA_OPTION_POSITION"
+          },
+          "doc": {
+            "summary": "The camera's position in the map's world, which is 1 wide: (0, 0) is its northwest corner and (1, 1) its southeast corner. `z` is the altitude in the same units.",
+            "body": "On a Mercator map these are Web Mercator units. When the map's style\nprojection is a registered one, such as `identity`, they are that\nprojection's, as a frame's world coordinates are: (0, 0) is the\ntop-left corner of its tile 0/0/0, (1, 1) is its bottom-right corner,\nand `z` counts the projection's units as meters."
+          }
+        },
+        {
+          "name": "orientation",
+          "type": {
+            "optional": {
+              "ref": "quaternion"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_FREE_CAMERA_OPTION_ORIENTATION"
+          },
+          "doc": {
+            "summary": "The camera's rotation from looking straight down with north at the top of the screen."
+          }
+        }
+      ]
+    },
+    {
+      "id": "projection_mode_options",
+      "module": "camera",
+      "rust": "camera::ProjectionModeOptions",
+      "c": {
+        "name": "mln_projection_mode_options",
+        "receiver": "options",
+        "field": "mln_projection_mode_option_field",
+        "fields": "mln_projection_mode_option_fields"
+      },
+      "doc": {
+        "summary": "Settings that skew the map or draw it without perspective."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "axonometric",
+          "type": {
+            "optional": {
+              "prim": "bool"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_PROJECTION_MODE_OPTION_AXONOMETRIC"
+          },
+          "doc": {
+            "summary": "Whether the map draws without perspective."
+          }
+        },
+        {
+          "name": "x_skew",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_PROJECTION_MODE_OPTION_X_SKEW"
+          }
+        },
+        {
+          "name": "y_skew",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 2,
+          "c": {
+            "bit": "MLN_PROJECTION_MODE_OPTION_Y_SKEW"
+          }
+        }
+      ]
+    },
+    {
+      "id": "map_viewport_options",
+      "module": "camera",
+      "rust": "camera::MapViewportOptions",
+      "c": {
+        "name": "mln_map_viewport_options",
+        "receiver": "options",
+        "field": "mln_map_viewport_option_field",
+        "fields": "mln_map_viewport_option_fields"
+      },
+      "doc": {
+        "summary": "How the map orients and constrains its view."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "north_orientation",
+          "type": {
+            "optional": {
+              "ref": "north_orientation"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION"
+          }
+        },
+        {
+          "name": "constrain_mode",
+          "type": {
+            "optional": {
+              "ref": "constrain_mode"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE"
+          }
+        },
+        {
+          "name": "frustum_offset",
+          "type": {
+            "optional": {
+              "ref": "edge_insets"
+            }
+          },
+          "bit": 2,
+          "c": {
+            "bit": "MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET"
+          }
+        },
+        {
+          "name": "center_clamped_to_ground",
+          "type": {
+            "optional": {
+              "prim": "bool"
+            }
+          },
+          "bit": 3,
+          "c": {
+            "bit": "MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND"
+          },
+          "doc": {
+            "summary": "Whether the camera's center stands on the terrain, in place of the center altitude it's given, the style's included. On at first."
+          }
+        },
+        {
+          "name": "globe_free_bearing",
+          "type": {
+            "optional": {
+              "prim": "bool"
+            }
+          },
+          "bit": 4,
+          "c": {
+            "bit": "MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING"
+          },
+          "doc": {
+            "summary": "Whether drags and zooms on a globe turn the bearing to keep the planet's orientation, which lets a drag carry the camera over a pole. Off at first."
+          }
+        }
+      ]
+    },
+    {
+      "id": "map_tile_options",
+      "module": "camera",
+      "rust": "camera::MapTileOptions",
+      "c": {
+        "name": "mln_map_tile_options",
+        "receiver": "options",
+        "field": "mln_map_tile_option_field",
+        "fields": "mln_map_tile_option_fields"
+      },
+      "doc": {
+        "summary": "How the map picks the tiles to load.",
+        "body": "The level of detail lowers away from the camera, so the map loads fewer\ntiles when the pitch is high."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "prefetch_zoom_delta",
+          "type": {
+            "optional": {
+              "prim": "u32"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA"
+          },
+          "doc": {
+            "summary": "How many zoom levels lower the map also loads tiles for, so it can show a coarse map while the current tiles load, up to 255. 0 loads only the current tiles."
+          }
+        },
+        {
+          "name": "lod_min_radius",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_MAP_TILE_OPTION_LOD_MIN_RADIUS"
+          },
+          "doc": {
+            "summary": "The radius around the view point, in tiles, that keeps full detail."
+          }
+        },
+        {
+          "name": "lod_scale",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 2,
+          "c": {
+            "bit": "MLN_MAP_TILE_OPTION_LOD_SCALE"
+          },
+          "doc": {
+            "summary": "Scales the distance to the view point. Above 1 lowers the detail."
+          }
+        },
+        {
+          "name": "lod_pitch_threshold",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 3,
+          "c": {
+            "bit": "MLN_MAP_TILE_OPTION_LOD_PITCH_THRESHOLD"
+          },
+          "doc": {
+            "summary": "The pitch, in degrees, above which the map lowers the detail."
+          }
+        },
+        {
+          "name": "lod_zoom_shift",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 4,
+          "c": {
+            "bit": "MLN_MAP_TILE_OPTION_LOD_ZOOM_SHIFT"
+          },
+          "doc": {
+            "summary": "Zoom levels to add for picking the detail. Below 0 loads fewer tiles."
+          }
+        },
+        {
+          "name": "lod_mode",
+          "type": {
+            "optional": {
+              "ref": "tile_lod_mode"
+            }
+          },
+          "bit": 5,
+          "c": {
+            "bit": "MLN_MAP_TILE_OPTION_LOD_MODE"
+          },
+          "doc": {
+            "summary": "[[tile_lod_mode.distance|`TileLodMode::Distance`]] ignores the [[map_tile_options.lod_min_radius|minimum radius]]."
+          }
+        }
+      ]
+    },
+    {
+      "id": "camera_query_result",
+      "module": "camera",
+      "rust": "camera::CameraQueryResult",
+      "c": {
+        "name": "mln_camera_query_result",
+        "receiver": "result"
+      },
+      "doc": {
+        "summary": "A map's camera, with the snapshot generation that it matches."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "generation",
+          "type": {
+            "prim": "u64"
+          }
+        },
+        {
+          "name": "camera",
+          "type": {
+            "ref": "camera"
+          }
+        }
+      ]
+    },
     {
       "id": "gpu_device",
       "module": "gpu_device",
@@ -1650,6 +2507,452 @@
       },
       "kind": "object",
       "phases": "two"
+    },
+    {
+      "id": "tile_lod_mode",
+      "module": "map",
+      "rust": "map::TileLodMode",
+      "remote": "mln_engine::tile_store::TileLodMode",
+      "c": {
+        "name": "mln_tile_lod_mode"
+      },
+      "doc": {
+        "summary": "How the map picks the level of detail of its tiles."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "default",
+          "value": 0,
+          "c": "MLN_TILE_LOD_MODE_DEFAULT",
+          "doc": {
+            "summary": "Uses the most detail at the center of the screen."
+          }
+        },
+        {
+          "name": "distance",
+          "value": 1,
+          "c": "MLN_TILE_LOD_MODE_DISTANCE",
+          "doc": {
+            "summary": "Uses the most detail closest to the camera."
+          }
+        }
+      ]
+    },
+    {
+      "id": "map_tile_settings",
+      "module": "map",
+      "rust": "map::MapTileSettings",
+      "c": {
+        "name": "mln_map_tile_settings",
+        "receiver": "settings"
+      },
+      "doc": {
+        "summary": "All the settings for how a map picks the tiles to load, as [[map_tile_options|`MapTileOptions`]] sets them."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "prefetch_zoom_delta",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "How many zoom levels lower the map also loads tiles for."
+          }
+        },
+        {
+          "name": "lod_min_radius",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "The radius around the view point, in tiles, that keeps full detail."
+          }
+        },
+        {
+          "name": "lod_scale",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "Scales the distance to the view point."
+          }
+        },
+        {
+          "name": "lod_pitch_threshold",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "The pitch, in degrees, above which the map lowers the detail."
+          }
+        },
+        {
+          "name": "lod_zoom_shift",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "Zoom levels to add for picking the detail."
+          }
+        },
+        {
+          "name": "lod_mode",
+          "type": {
+            "ref": "tile_lod_mode"
+          }
+        }
+      ]
+    },
+    {
+      "id": "camera_bounds",
+      "module": "map",
+      "rust": "map::CameraBounds",
+      "c": {
+        "name": "mln_camera_bounds",
+        "receiver": "bounds"
+      },
+      "doc": {
+        "summary": "All the limits on a map's camera, as [[bound_options|`BoundOptions`]] sets them."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "bounds",
+          "type": {
+            "ref": "lat_lng_bounds"
+          },
+          "doc": {
+            "summary": "The area that the camera's center stays within, which covers the whole world when the camera is [[camera_bounds.unbounded|unbounded]]."
+          }
+        },
+        {
+          "name": "unbounded",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "Whether no area limits the camera's center."
+          }
+        },
+        {
+          "name": "min_zoom",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "max_zoom",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "min_pitch",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "The lowest pitch, in degrees."
+          }
+        },
+        {
+          "name": "max_pitch",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "The highest pitch, in degrees."
+          }
+        }
+      ]
+    },
+    {
+      "id": "free_camera",
+      "module": "map",
+      "rust": "map::FreeCamera",
+      "c": {
+        "name": "mln_free_camera",
+        "receiver": "camera"
+      },
+      "doc": {
+        "summary": "A map camera's whole position and orientation in three dimensions, as [[free_camera_options|`FreeCameraOptions`]] sets them."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "position",
+          "type": {
+            "ref": "vec3"
+          }
+        },
+        {
+          "name": "orientation",
+          "type": {
+            "ref": "quaternion"
+          }
+        }
+      ]
+    },
+    {
+      "id": "map_snapshot",
+      "module": "map",
+      "rust": "map::MapSnapshot",
+      "c": {
+        "name": "mln_map_snapshot",
+        "receiver": "snapshot"
+      },
+      "doc": {
+        "summary": "A map's state, as [[map.get_snapshot]] reads it."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "generation",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "Grows with each change to the map's state."
+          }
+        },
+        {
+          "name": "fully_loaded",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "Whether the style and every resource that the view needs have loaded."
+          }
+        },
+        {
+          "name": "gesture_in_progress",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "Whether a gesture recognizer's gesture, or the glide and snap after it, moves the camera."
+          }
+        },
+        {
+          "name": "transition_in_progress",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "Whether a camera change is still animating."
+          }
+        },
+        {
+          "name": "event_mask",
+          "type": {
+            "ref": "runtime_events"
+          },
+          "doc": {
+            "summary": "The events that the map reports."
+          }
+        },
+        {
+          "name": "latest_render_update_generation",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "Counts the render updates that the map has made for its render session."
+          }
+        },
+        {
+          "name": "tile",
+          "type": {
+            "ref": "map_tile_settings"
+          }
+        },
+        {
+          "name": "bounds",
+          "type": {
+            "ref": "camera_bounds"
+          }
+        },
+        {
+          "name": "free_camera",
+          "type": {
+            "ref": "free_camera"
+          }
+        },
+        {
+          "name": "view",
+          "type": {
+            "ref": "map_view"
+          }
+        },
+        {
+          "name": "globe_rendering",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "Whether the map draws as a globe, alone or blending into Mercator."
+          }
+        }
+      ]
+    },
+    {
+      "id": "feature_id",
+      "module": "map",
+      "rust": "map::FeatureId",
+      "c": {
+        "name": "mln_feature_id",
+        "receiver": "id",
+        "kind": "mln_feature_id_type",
+        "data": "mln_feature_id_data"
+      },
+      "doc": {
+        "summary": "The ID of a feature in a source, as the source's data gives it.",
+        "body": "The map compares feature IDs as text. A number names the same feature as\nthe string of its shortest decimal form, so 7, 7.0, and \"7\" name one\nfeature."
+      },
+      "kind": "union",
+      "repr": "u32",
+      "sized": false,
+      "variants": [
+        {
+          "name": "string",
+          "value": 1,
+          "c": "MLN_FEATURE_ID_TYPE_STRING",
+          "payload": "string"
+        },
+        {
+          "name": "unsigned_integer",
+          "value": 2,
+          "c": "MLN_FEATURE_ID_TYPE_UNSIGNED_INTEGER",
+          "payload": {
+            "prim": "u64"
+          }
+        },
+        {
+          "name": "signed_integer",
+          "value": 3,
+          "c": "MLN_FEATURE_ID_TYPE_SIGNED_INTEGER",
+          "payload": {
+            "prim": "i64"
+          }
+        },
+        {
+          "name": "number",
+          "value": 4,
+          "c": "MLN_FEATURE_ID_TYPE_NUMBER",
+          "payload": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "A finite number."
+          }
+        }
+      ]
+    },
+    {
+      "id": "feature_state_selector",
+      "module": "map",
+      "rust": "map::FeatureStateSelector",
+      "c": {
+        "name": "mln_feature_state_selector",
+        "receiver": "selector",
+        "field": "mln_feature_state_selector_field",
+        "fields": "mln_feature_state_selector_fields"
+      },
+      "doc": {
+        "summary": "The features whose state to set, read, or remove."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "source_id",
+          "type": "string"
+        },
+        {
+          "name": "source_layer_id",
+          "type": {
+            "optional": "string"
+          },
+          "doc": {
+            "summary": "The source layer, for a vector source. Other sources have none."
+          }
+        },
+        {
+          "name": "feature_id",
+          "type": {
+            "optional": {
+              "ref": "feature_id"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_FEATURE_STATE_SELECTOR_FEATURE_ID"
+          },
+          "doc": {
+            "summary": "The feature's ID. Setting or reading state needs it. Without it, [[map.remove_feature_state]] removes the state of every feature in the source layer."
+          }
+        },
+        {
+          "name": "state_key",
+          "type": {
+            "optional": "string"
+          },
+          "doc": {
+            "summary": "The one key that [[map.remove_feature_state]] removes, which needs a [[feature_state_selector.feature_id|feature ID]]. Without it, it removes every key."
+          }
+        }
+      ]
+    },
+    {
+      "id": "projected_meters",
+      "module": "projection",
+      "rust": "projection::ProjectedMeters",
+      "c": {
+        "name": "mln_projected_meters",
+        "receiver": "meters"
+      },
+      "doc": {
+        "summary": "A point in the Web Mercator projection, in meters."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "northing",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "easting",
+          "type": {
+            "prim": "f64"
+          }
+        }
+      ]
+    },
+    {
+      "id": "map_projection",
+      "module": "projection",
+      "rust": "projection::MapProjection",
+      "c": {
+        "name": "mln_map_projection",
+        "receiver": "projection",
+        "release": "mln_map_projection_release"
+      },
+      "doc": {
+        "summary": "Converts coordinates as a map does, for one view of it.",
+        "body": "Over terrain, coordinates convert on the ground that the map drew. The\nprojection doesn't follow the map, so create a new one after the map's\nview or terrain changes."
+      },
+      "kind": "object",
+      "phases": "one"
     },
     {
       "id": "registry",
@@ -4568,6 +5871,827 @@
   ],
   "functions": [
     {
+      "id": "map.dump_debug_logs",
+      "name": "dump_debug_logs",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::dump_debug_logs",
+      "c": "mln_map_dump_debug_logs",
+      "role": "method",
+      "execution": "command",
+      "params": [],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Logs debugging information about the map's style and sources."
+      }
+    },
+    {
+      "id": "map.set_viewport_options",
+      "name": "set_viewport_options",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::set_viewport_options",
+      "c": "mln_map_set_viewport_options",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "map_viewport_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the [[map_viewport_options.frustum_offset|frustum offset]] isn't finite and at least 0."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Sets how the map orients and constrains its view.",
+        "body": "Settings that the options leave out keep their values."
+      }
+    },
+    {
+      "id": "map.set_tile_options",
+      "name": "set_tile_options",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::set_tile_options",
+      "c": "mln_map_set_tile_options",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "map_tile_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the [[map_tile_options.prefetch_zoom_delta|prefetch zoom delta]] is above 255, or a number isn't finite."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Sets how the map picks the tiles to load, and at what detail.",
+        "body": "Settings that the options leave out keep their values."
+      }
+    },
+    {
+      "id": "map.update_camera",
+      "name": "update_camera",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::update_camera",
+      "c": "mln_map_update_camera",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "mode",
+          "type": {
+            "ref": "camera_update_mode"
+          }
+        },
+        {
+          "name": "options",
+          "type": {
+            "ref": "camera_options"
+          }
+        },
+        {
+          "name": "animation",
+          "type": {
+            "ref": "animation_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "camera_transition_end"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when a part of the camera or the animation is out of range, such as a number that isn't finite."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Moves the camera, at once or with an animation, and completes once the change ends.",
+        "body": "Camera fields that the camera options leave out keep their values,\nand the change stops any running animation of the fields that it sets.\nA [[camera_update_mode.jump|jump]] ends as soon as the camera moves."
+      }
+    },
+    {
+      "id": "map.apply_camera_delta",
+      "name": "apply_camera_delta",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::apply_camera_delta",
+      "c": "mln_map_apply_camera_delta",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "delta",
+          "type": {
+            "ref": "camera_delta"
+          }
+        },
+        {
+          "name": "animation",
+          "type": {
+            "ref": "animation_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "camera_transition_end"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when a part of the delta or the animation is out of range, or an anchor has no [[camera_delta.scale|scale]], [[camera_delta.bearing|bearing]], or [[camera_delta.pitch|pitch]] to hold in place."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Moves the camera relative to where it is, and completes once the change ends.",
+        "body": "The delta can pan the map's content by an offset on the screen, scale\nthe zoom, and add to the bearing and pitch. An anchor keeps one screen\npoint in place while the scale, bearing, or pitch changes.\n\nA delta that replaces an animated one starts from where that animation\nleft the camera, so the rest of the replaced change never happens. To\nreach an exact camera, use [[map.update_camera|`update_camera`]]."
+      }
+    },
+    {
+      "id": "map.cancel_camera_transitions",
+      "name": "cancel_camera_transitions",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::cancel_camera_transitions",
+      "c": "mln_map_cancel_camera_transitions",
+      "role": "method",
+      "execution": "command",
+      "params": [],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Stops every running camera animation where it is.",
+        "body": "Each stopped change ends as\n[[camera_transition_outcome.cancelled|cancelled]]."
+      }
+    },
+    {
+      "id": "map.cancel_camera_transitions_with_id",
+      "name": "cancel_camera_transitions_with_id",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::cancel_camera_transitions_with_id",
+      "c": "mln_map_cancel_camera_transitions_with_id",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "transition_id",
+          "type": {
+            "prim": "u64"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Stops the running camera animations whose [[animation_options.transition_id|transition ID]] is `transition_id`.",
+        "body": "Other animations keep running. Each stopped change ends as\n[[camera_transition_outcome.cancelled|cancelled]]."
+      }
+    },
+    {
+      "id": "map.get_camera",
+      "name": "get_camera",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::get_camera",
+      "c": "mln_map_get_camera",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": {
+          "ref": "camera_query_result"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the map's camera, after the map applies the commands sent before."
+      }
+    },
+    {
+      "id": "map.camera_for_lat_lng_bounds",
+      "name": "camera_for_lat_lng_bounds",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::camera_for_lat_lng_bounds",
+      "c": "mln_map_camera_for_lat_lng_bounds",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "bounds",
+          "type": {
+            "ref": "lat_lng_bounds"
+          }
+        },
+        {
+          "name": "fit_options",
+          "type": {
+            "ref": "camera_fit_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "camera_options"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the bounds aren't on the globe or their southwest isn't south and west of their northeast, or a part of the fit is out of range."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the padding and margin leave no room for the area."
+        }
+      ],
+      "doc": {
+        "summary": "Computes a camera that fits `bounds` in the map's view.",
+        "body": "The camera sets the center, zoom, padding, bearing, and pitch, so\nmoving to it shows the view that it fits. Its zoom stays within the\nmap's zoom limits."
+      }
+    },
+    {
+      "id": "map.camera_for_lat_lngs",
+      "name": "camera_for_lat_lngs",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::camera_for_lat_lngs",
+      "c": "mln_map_camera_for_lat_lngs",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "coordinates",
+          "type": {
+            "list": {
+              "ref": "lat_lng"
+            }
+          },
+          "pass": "lent",
+          "c_count": "coordinate_count"
+        },
+        {
+          "name": "fit_options",
+          "type": {
+            "ref": "camera_fit_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "camera_options"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when there are no coordinates, one isn't on the globe, or a part of the fit is out of range."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the padding and margin leave no room for the area."
+        }
+      ],
+      "doc": {
+        "summary": "Computes a camera that fits `coordinates` in the map's view, as [[map.camera_for_lat_lng_bounds|`camera_for_lat_lng_bounds`]] does."
+      }
+    },
+    {
+      "id": "map.camera_for_geometry",
+      "name": "camera_for_geometry",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::camera_for_geometry",
+      "c": "mln_map_camera_for_geometry",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "geometry",
+          "type": "json"
+        },
+        {
+          "name": "fit_options",
+          "type": {
+            "ref": "camera_fit_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "camera_options"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the geometry isn't a GeoJSON geometry with a coordinate, or a part of the fit is out of range."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the padding and margin leave no room for the area."
+        }
+      ],
+      "doc": {
+        "summary": "Computes a camera that fits a GeoJSON geometry in the map's view, as [[map.camera_for_lat_lng_bounds|`camera_for_lat_lng_bounds`]] does.",
+        "body": "The geometry is a GeoJSON geometry object with at least one\ncoordinate, not a feature."
+      }
+    },
+    {
+      "id": "map.fit_camera_to_lat_lng_bounds",
+      "name": "fit_camera_to_lat_lng_bounds",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::fit_camera_to_lat_lng_bounds",
+      "c": "mln_map_fit_camera_to_lat_lng_bounds",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "bounds",
+          "type": {
+            "ref": "lat_lng_bounds"
+          }
+        },
+        {
+          "name": "mode",
+          "type": {
+            "ref": "camera_update_mode"
+          }
+        },
+        {
+          "name": "fit_options",
+          "type": {
+            "ref": "camera_fit_options"
+          }
+        },
+        {
+          "name": "animation",
+          "type": {
+            "ref": "animation_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "camera_transition_end"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the bounds aren't on the globe or their southwest isn't south and west of their northeast, or a part of the fit or the animation is out of range."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the padding and margin leave no room for the area. The camera doesn't move."
+        }
+      ],
+      "doc": {
+        "summary": "Moves the camera to fit `bounds` in the map's view, at once or with an animation, and completes once the change ends.",
+        "body": "The camera is the one that\n[[map.camera_for_lat_lng_bounds|`camera_for_lat_lng_bounds`]]\ncomputes after the commands sent before this one apply. Animations of\nthe padding, bearing, and pitch that the fit leaves out keep running,\nunless the change's center stops them, as\n[[camera_transition_outcome.replaced]] describes."
+      }
+    },
+    {
+      "id": "map.fit_camera_to_lat_lngs",
+      "name": "fit_camera_to_lat_lngs",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::fit_camera_to_lat_lngs",
+      "c": "mln_map_fit_camera_to_lat_lngs",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "coordinates",
+          "type": {
+            "list": {
+              "ref": "lat_lng"
+            }
+          },
+          "pass": "lent",
+          "c_count": "coordinate_count"
+        },
+        {
+          "name": "mode",
+          "type": {
+            "ref": "camera_update_mode"
+          }
+        },
+        {
+          "name": "fit_options",
+          "type": {
+            "ref": "camera_fit_options"
+          }
+        },
+        {
+          "name": "animation",
+          "type": {
+            "ref": "animation_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "camera_transition_end"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when there are no coordinates, one isn't on the globe, or a part of the fit or the animation is out of range."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the padding and margin leave no room for the area. The camera doesn't move."
+        }
+      ],
+      "doc": {
+        "summary": "Moves the camera to fit `coordinates` in the map's view, as [[map.fit_camera_to_lat_lng_bounds]] does."
+      }
+    },
+    {
+      "id": "map.fit_camera_to_geometry",
+      "name": "fit_camera_to_geometry",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::fit_camera_to_geometry",
+      "c": "mln_map_fit_camera_to_geometry",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "geometry",
+          "type": "json"
+        },
+        {
+          "name": "mode",
+          "type": {
+            "ref": "camera_update_mode"
+          }
+        },
+        {
+          "name": "fit_options",
+          "type": {
+            "ref": "camera_fit_options"
+          }
+        },
+        {
+          "name": "animation",
+          "type": {
+            "ref": "animation_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "camera_transition_end"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the geometry isn't a GeoJSON geometry with a coordinate, or a part of the fit or the animation is out of range."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the padding and margin leave no room for the area. The camera doesn't move."
+        }
+      ],
+      "doc": {
+        "summary": "Moves the camera to fit a GeoJSON geometry in the map's view, as [[map.fit_camera_to_lat_lng_bounds]] does.",
+        "body": "The geometry is a GeoJSON geometry object with at least one\ncoordinate, not a feature."
+      }
+    },
+    {
+      "id": "map.lat_lng_bounds_for_camera",
+      "name": "lat_lng_bounds_for_camera",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::lat_lng_bounds_for_camera",
+      "c": "mln_map_lat_lng_bounds_for_camera",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "camera_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "lat_lng_bounds"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when a part of the camera is out of range."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Computes the area that the map would show with a camera.",
+        "body": "Camera fields that the options leave out come from the map's camera.\nThe longitudes can fall outside -180 to 180, so a view across the\nantimeridian gives one continuous range."
+      }
+    },
+    {
+      "id": "map.set_bounds",
+      "name": "set_bounds",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::set_bounds",
+      "c": "mln_map_set_bounds",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "bound_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the options both set and remove the bounds, a number isn't finite, or a minimum is above its maximum."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": ", changing nothing, when the minimum zoom would be above the maximum zoom, the minimum pitch above the maximum pitch, or the maximum zoom below the lowest zoom that the map can show at its size."
+        }
+      ],
+      "doc": {
+        "summary": "Limits the camera's center to an area, and its zoom and pitch to ranges.",
+        "body": "Limits that the options leave out keep their values. When the camera\nis outside the new limits, it moves inside them."
+      }
+    },
+    {
+      "id": "map.set_free_camera_options",
+      "name": "set_free_camera_options",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::set_free_camera_options",
+      "c": "mln_map_set_free_camera_options",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "free_camera_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the position isn't finite, or the orientation isn't finite or has no length."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Places the camera at a position and orientation in space.",
+        "body": "The map adjusts them to a camera that it can show. It stops the\nrunning camera animations first, which end as\n[[camera_transition_outcome.cancelled|cancelled]]."
+      }
+    },
+    {
+      "id": "map.set_projection_mode",
+      "name": "set_projection_mode",
+      "module": "camera",
+      "owner": "map",
+      "rust": "map::Map::set_projection_mode",
+      "c": "mln_map_set_projection_mode",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "projection_mode_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when a skew isn't finite."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Sets whether the map draws in perspective or axonometric projection, and how much it skews the view.",
+        "body": "Settings that the options leave out keep their values."
+      }
+    },
+    {
+      "id": "camera::for_tile",
+      "name": "for_tile",
+      "module": "camera",
+      "rust": "camera::for_tile",
+      "c": "mln_camera_for_tile",
+      "role": "free",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "tile",
+          "type": {
+            "ref": "canonical_tile_id"
+          }
+        },
+        {
+          "name": "logical_size",
+          "type": {
+            "ref": "logical_size"
+          }
+        }
+      ],
+      "result": {
+        "ref": "camera_options"
+      },
+      "fallible": true,
+      "c_result": "camera",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `logical_size` isn't square, or is wider than 512 pixels. For denser tiles, raise the map's scale factor instead."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when the tile's column or row isn't less than 2 to the power of its zoom level, or when the tile can't fill the map at a zoom from 0 to 25.5, as for tile 0/0/0 on a 256-pixel map."
+        }
+      ],
+      "doc": {
+        "summary": "Computes the camera that shows exactly one tile on a square map.",
+        "body": "Jump a map in [[map_mode.tile|`MapMode::Tile`]] to the\ncamera to render the tile, where `logical_size` is the map's size. The\ncamera centers the tile, zooms until the tile fills the map, and looks\nstraight down with north up and no padding. The map keeps its camera\nwithin its zoom limits, so for a deep tile, raise the maximum zoom past\nthe camera's with [[map.set_bounds]]."
+      }
+    },
+    {
       "id": "logging::set_callback",
       "name": "set_callback",
       "module": "logging",
@@ -4708,6 +6832,949 @@
       "doc": {
         "summary": "Releases a map in any state, and finishes in the background.",
         "body": "Use it from destructors and finalizers, and [[map.release|`release`]]\nelsewhere. A map that was released or disposed already is left as it\nis."
+      }
+    },
+    {
+      "id": "map.get_snapshot",
+      "name": "get_snapshot",
+      "module": "map",
+      "owner": "map",
+      "rust": "map::Map::get_snapshot",
+      "c": "mln_map_get_snapshot",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "map_snapshot"
+      },
+      "fallible": true,
+      "c_result": "snapshot",
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "until the map is ready, or when it was released."
+        }
+      ],
+      "doc": {
+        "summary": "Copies the map's state.",
+        "body": "The copy doesn't wait for pending commands. To read the camera after\nthey apply, use [[map.get_camera|`get_camera`]]."
+      }
+    },
+    {
+      "id": "map.resize",
+      "name": "resize",
+      "module": "map",
+      "owner": "map",
+      "rust": "map::Map::resize",
+      "c": "mln_map_resize",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "extent",
+          "type": {
+            "ref": "logical_extent"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the extent has no area, or a scale factor that isn't finite and positive."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map has a render session, or was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when a render session attached to the map before the resize applied."
+        }
+      ],
+      "doc": {
+        "summary": "Sets the map's size and scale factor.",
+        "body": "The map keeps its loaded tiles. A map with a render session takes its\nsize and scale factor from the session, so resize the session instead."
+      }
+    },
+    {
+      "id": "map.request_repaint",
+      "name": "request_repaint",
+      "module": "map",
+      "owner": "map",
+      "rust": "map::Map::request_repaint",
+      "c": "mln_map_request_repaint",
+      "role": "method",
+      "execution": "command",
+      "params": [],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Renders a new frame of a continuous map, even when nothing changed."
+      }
+    },
+    {
+      "id": "map.begin_command_group",
+      "name": "begin_command_group",
+      "module": "map",
+      "owner": "map",
+      "rust": "map::Map::begin_command_group",
+      "c": "mln_map_begin_command_group",
+      "role": "method",
+      "execution": "command",
+      "params": [],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Holds back the map's changes from rendering until [[map.end_command_group|`end_command_group`]], so they show in the same frame.",
+        "body": "Groups nest, and the changes render when the outermost group ends."
+      }
+    },
+    {
+      "id": "map.end_command_group",
+      "name": "end_command_group",
+      "module": "map",
+      "owner": "map",
+      "rust": "map::Map::end_command_group",
+      "c": "mln_map_end_command_group",
+      "role": "method",
+      "execution": "command",
+      "params": [],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Ends the group that [[map.begin_command_group|`begin_command_group`]] began."
+      }
+    },
+    {
+      "id": "map.set_feature_state",
+      "name": "set_feature_state",
+      "module": "map",
+      "owner": "map",
+      "rust": "map::Map::set_feature_state",
+      "c": "mln_map_set_feature_state",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "selector",
+          "type": {
+            "ref": "feature_state_selector"
+          }
+        },
+        {
+          "name": "state",
+          "type": "json"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the selector has no source ID or feature ID, or the state isn't a JSON object."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Merges `state` into the state of a feature.",
+        "body": "The state is a JSON object. Its keys replace the same keys in the\nfeature's state, and the other keys stay.\n\nThe map keeps the state until it is removed, its source leaves the\nstyle, or a style loads. Removing a source from the style removes the\nstate of its features, and a style that loads removes the state of\nevery source, so a later source with the same ID starts with no state.\nTo set state for a new style's sources, wait until\n[[map.set_style_url|`set_style_url`]] or\n[[map.set_style_json|`set_style_json`]] completes. The style load\nremoves state set before then."
+      }
+    },
+    {
+      "id": "map.get_feature_state",
+      "name": "get_feature_state",
+      "module": "map",
+      "owner": "map",
+      "rust": "map::Map::get_feature_state",
+      "c": "mln_map_get_feature_state",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "selector",
+          "type": {
+            "ref": "feature_state_selector"
+          }
+        }
+      ],
+      "result": {
+        "completion": "json"
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the selector has no source ID or feature ID."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the state of a feature, as a JSON object.",
+        "body": "The object is empty when the feature has no state, including after its\nsource leaves the style or a style loads, as\n[[map.set_feature_state|`set_feature_state`]] describes."
+      }
+    },
+    {
+      "id": "map.remove_feature_state",
+      "name": "remove_feature_state",
+      "module": "map",
+      "owner": "map",
+      "rust": "map::Map::remove_feature_state",
+      "c": "mln_map_remove_feature_state",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "selector",
+          "type": {
+            "ref": "feature_state_selector"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the selector has no source ID, or a [[feature_state_selector.state_key|state key]] without a feature ID."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Removes the feature state that a selector selects."
+      }
+    },
+    {
+      "id": "map.request_still_image",
+      "name": "request_still_image",
+      "module": "map",
+      "owner": "map",
+      "rust": "map::Map::request_still_image",
+      "c": "mln_map_request_still_image",
+      "role": "method",
+      "execution": "operation",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map is [[map_mode.continuous|continuous]], or was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "while another still image is on its way or a command group is open."
+        },
+        {
+          "kind": "cancelled",
+          "doc": "when the map is released before the image is done."
+        },
+        {
+          "kind": "failed",
+          "doc": "when the style or a resource that the image needs fails to load, or rendering the image fails on the GPU."
+        }
+      ],
+      "doc": {
+        "summary": "Renders a still image of a static or tile map.",
+        "body": "The map's render session draws the image once every resource that the\nimage needs has loaded. While the image waits, the session holds a\nframe demand of its own for it, whose frame result names the still\nimage:\n\n- It waits for the map to load what the image needs, and while every\n  texture of a borrowed ring holds a frame.\n- It finishes with the image's frame, and the image completes once\n  that frame's result is queued. Frames of your own demands complete\n  no image.\n- Your demands never replace it, nor it them.\n- A barrier ends it with no update, and a detach or a release of the\n  session's target ends it as the target not being ready. The image\n  gets a new demand once the barrier runs, the session has a target\n  again, or the next session attaches.\n- An image that fails ends its demand with no update."
+      }
+    },
+    {
+      "id": "map.set_style_url",
+      "name": "set_style_url",
+      "module": "map",
+      "owner": "map",
+      "rust": "map::Map::set_style_url",
+      "c": "mln_map_set_style_url",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "url",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the URL is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "failed",
+          "doc": "when the style document fails to load or isn't a valid style."
+        },
+        {
+          "kind": "cancelled",
+          "doc": "when the map is released, or another style load begins, before the style document parses."
+        }
+      ],
+      "doc": {
+        "summary": "Loads the map's style from `url`.",
+        "body": "The command completes once the style document has loaded and parsed.\nThe style's sources, sprites, and glyphs then load in the background.\n\nThe map's style is loaded from the time a style document parses until\nthe next style load. While the style isn't loaded, the commands that\nchange it fail as invalid state. To change a new map's style without a\nstyle document, first load an empty style, such as\n`{\"version\":8,\"sources\":{},\"layers\":[]}`."
+      }
+    },
+    {
+      "id": "map.set_style_json",
+      "name": "set_style_json",
+      "module": "map",
+      "owner": "map",
+      "rust": "map::Map::set_style_json",
+      "c": "mln_map_set_style_json",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "json",
+          "type": "json"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the JSON isn't a valid style. The map keeps its current style."
+        }
+      ],
+      "doc": {
+        "summary": "Loads the map's style from `json`.",
+        "body": "The command completes once the style has parsed, and the map's style\nis then loaded, as [[map.set_style_url|`set_style_url`]] describes.\nThe style's sources, sprites, and glyphs load in the background."
+      }
+    },
+    {
+      "id": "map.get_loaded_style_json",
+      "name": "get_loaded_style_json",
+      "module": "map",
+      "owner": "map",
+      "rust": "map::Map::get_loaded_style_json",
+      "c": "mln_map_get_loaded_style_json",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": "json"
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the JSON of the style that the map loaded.",
+        "body": "The JSON doesn't include the changes made to the style since it\nloaded."
+      }
+    },
+    {
+      "id": "map.get_style_url",
+      "name": "get_style_url",
+      "module": "map",
+      "owner": "map",
+      "rust": "map::Map::get_style_url",
+      "c": "mln_map_get_style_url",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": "string"
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the URL of the map's style, which is empty when the style came from [[map.set_style_json|`set_style_json`]]."
+      }
+    },
+    {
+      "id": "map.set_event_mask",
+      "name": "set_event_mask",
+      "module": "map",
+      "owner": "map",
+      "rust": "map::Map::set_event_mask",
+      "c": "mln_map_set_event_mask",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "mask",
+          "type": {
+            "ref": "runtime_events"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Selects the events that the map reports."
+      }
+    },
+    {
+      "id": "map_projection.create",
+      "name": "create",
+      "module": "projection",
+      "owner": "map_projection",
+      "rust": "projection::MapProjection::create",
+      "c": "mln_map_projection_create",
+      "role": "constructor",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "for_map",
+          "type": {
+            "ref": "map"
+          },
+          "pass": "lent"
+        },
+        {
+          "name": "view",
+          "type": {
+            "optional": {
+              "ref": "map_view"
+            }
+          }
+        }
+      ],
+      "result": {
+        "ref": "map_projection"
+      },
+      "fallible": true,
+      "c_result": "projection",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when a part of the view is out of range."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "until the map is ready, or when it was released."
+        }
+      ],
+      "doc": {
+        "summary": "Creates a projection for a view of a map, such as a frame's, or for the map's current view without one.",
+        "body": "A view doesn't record a registered projection, so a projection of a\nview converts in the view's [[map_view.projection|projection]],\nMercator or a globe, unless the map draws in a registered projection\nnow, which it converts in instead."
+      }
+    },
+    {
+      "id": "map_projection.get_camera",
+      "name": "get_camera",
+      "module": "projection",
+      "owner": "map_projection",
+      "rust": "projection::MapProjection::get_camera",
+      "c": "mln_map_projection_get_camera",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "camera"
+      },
+      "fallible": false,
+      "c_result": "camera",
+      "doc": {
+        "summary": "Reads the projection's camera."
+      }
+    },
+    {
+      "id": "map_projection.set_camera",
+      "name": "set_camera",
+      "module": "projection",
+      "owner": "map_projection",
+      "rust": "projection::MapProjection::set_camera",
+      "c": "mln_map_projection_set_camera",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "camera_options"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when a part of the camera is out of range."
+        }
+      ],
+      "doc": {
+        "summary": "Moves the projection's camera, without changing the map.",
+        "body": "Camera fields that the options leave out keep their values. The\nstyle's projection stays as the view had it, even at another zoom."
+      }
+    },
+    {
+      "id": "map_projection.pixel_for_lat_lng",
+      "name": "pixel_for_lat_lng",
+      "module": "projection",
+      "owner": "map_projection",
+      "rust": "projection::MapProjection::pixel_for_lat_lng",
+      "c": "mln_map_projection_pixel_for_lat_lng",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "coordinate",
+          "type": {
+            "ref": "lat_lng"
+          }
+        }
+      ],
+      "result": {
+        "ref": "screen_point"
+      },
+      "fallible": true,
+      "c_result": "point",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the coordinate isn't on the globe."
+        }
+      ],
+      "doc": {
+        "summary": "Finds the screen point of a coordinate.",
+        "body": "The point is in the copy of the world nearest the camera's center. On\na globe, a coordinate on the far side also gets a point;\n[[map_projection.is_location_occluded]] says whether the\nglobe hides it."
+      }
+    },
+    {
+      "id": "map_projection.is_location_occluded",
+      "name": "is_location_occluded",
+      "module": "projection",
+      "owner": "map_projection",
+      "rust": "projection::MapProjection::is_location_occluded",
+      "c": "mln_map_projection_is_location_occluded",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "coordinate",
+          "type": {
+            "ref": "lat_lng"
+          }
+        }
+      ],
+      "result": {
+        "prim": "bool"
+      },
+      "fallible": true,
+      "c_result": "occluded",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the coordinate isn't on the globe."
+        }
+      ],
+      "doc": {
+        "summary": "Reports whether the globe hides a coordinate from the camera.",
+        "body": "Mercator hides nothing, so this reports false unless the view's\nstyle projection draws a globe."
+      }
+    },
+    {
+      "id": "map_projection.lat_lng_for_pixel",
+      "name": "lat_lng_for_pixel",
+      "module": "projection",
+      "owner": "map_projection",
+      "rust": "projection::MapProjection::lat_lng_for_pixel",
+      "c": "mln_map_projection_lat_lng_for_pixel",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "point",
+          "type": {
+            "ref": "screen_point"
+          }
+        }
+      ],
+      "result": {
+        "ref": "lat_lng"
+      },
+      "fallible": true,
+      "c_result": "coordinate",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the point isn't finite."
+        }
+      ],
+      "doc": {
+        "summary": "Finds the coordinate at a screen point.",
+        "body": "The longitude stays between -180 and 180."
+      }
+    },
+    {
+      "id": "map_projection.lat_lng_for_pixel_unwrapped",
+      "name": "lat_lng_for_pixel_unwrapped",
+      "module": "projection",
+      "owner": "map_projection",
+      "rust": "projection::MapProjection::lat_lng_for_pixel_unwrapped",
+      "c": "mln_map_projection_lat_lng_for_pixel_unwrapped",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "point",
+          "type": {
+            "ref": "screen_point"
+          }
+        }
+      ],
+      "result": {
+        "ref": "lat_lng"
+      },
+      "fallible": true,
+      "c_result": "coordinate",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the point isn't finite."
+        }
+      ],
+      "doc": {
+        "summary": "Finds the coordinate at a screen point, without wrapping its longitude.",
+        "body": "The longitude can fall outside -180 to 180, to show which copy of the\nworld the point is in."
+      }
+    },
+    {
+      "id": "map_projection.pixels_for_lat_lngs",
+      "name": "pixels_for_lat_lngs",
+      "module": "projection",
+      "owner": "map_projection",
+      "rust": "projection::MapProjection::pixels_for_lat_lngs",
+      "c": "mln_map_projection_pixels_for_lat_lngs",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "coordinates",
+          "type": {
+            "list": {
+              "ref": "lat_lng"
+            }
+          },
+          "pass": "lent",
+          "c_count": "coordinate_count"
+        }
+      ],
+      "result": {
+        "list": {
+          "ref": "screen_point"
+        }
+      },
+      "fallible": true,
+      "result_len": "coordinates",
+      "c_result": "points",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when a coordinate isn't on the globe."
+        }
+      ],
+      "doc": {
+        "summary": "Finds the screen points of several coordinates, as [[map_projection.pixel_for_lat_lng|`pixel_for_lat_lng`]] does."
+      }
+    },
+    {
+      "id": "map_projection.lat_lngs_for_pixels",
+      "name": "lat_lngs_for_pixels",
+      "module": "projection",
+      "owner": "map_projection",
+      "rust": "projection::MapProjection::lat_lngs_for_pixels",
+      "c": "mln_map_projection_lat_lngs_for_pixels",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "points",
+          "type": {
+            "list": {
+              "ref": "screen_point"
+            }
+          },
+          "pass": "lent",
+          "c_count": "point_count"
+        }
+      ],
+      "result": {
+        "list": {
+          "ref": "lat_lng"
+        }
+      },
+      "fallible": true,
+      "result_len": "points",
+      "c_result": "coordinates",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when a point isn't finite."
+        }
+      ],
+      "doc": {
+        "summary": "Finds the coordinates at several screen points, as [[map_projection.lat_lng_for_pixel|`lat_lng_for_pixel`]] does."
+      }
+    },
+    {
+      "id": "map_projection.lat_lngs_for_pixels_unwrapped",
+      "name": "lat_lngs_for_pixels_unwrapped",
+      "module": "projection",
+      "owner": "map_projection",
+      "rust": "projection::MapProjection::lat_lngs_for_pixels_unwrapped",
+      "c": "mln_map_projection_lat_lngs_for_pixels_unwrapped",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "points",
+          "type": {
+            "list": {
+              "ref": "screen_point"
+            }
+          },
+          "pass": "lent",
+          "c_count": "point_count"
+        }
+      ],
+      "result": {
+        "list": {
+          "ref": "lat_lng"
+        }
+      },
+      "fallible": true,
+      "result_len": "points",
+      "c_result": "coordinates",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when a point isn't finite."
+        }
+      ],
+      "doc": {
+        "summary": "Finds the coordinates at several screen points, as [[map_projection.lat_lng_for_pixel_unwrapped]] does."
+      }
+    },
+    {
+      "id": "map_projection.get_terrain_elevation",
+      "name": "get_terrain_elevation",
+      "module": "projection",
+      "owner": "map_projection",
+      "rust": "projection::MapProjection::get_terrain_elevation",
+      "c": "mln_map_projection_get_terrain_elevation",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "coordinate",
+          "type": {
+            "ref": "lat_lng"
+          }
+        }
+      ],
+      "result": {
+        "optional": {
+          "prim": "f64"
+        }
+      },
+      "fallible": true,
+      "c_result": "elevation",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the coordinate isn't on the globe."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the height of the terrain that the map drew at a coordinate, in meters above sea level with the terrain's exaggeration, or none where the map drew no terrain."
+      }
+    },
+    {
+      "id": "map_projection.meters_per_pixel_at_latitude",
+      "name": "meters_per_pixel_at_latitude",
+      "module": "projection",
+      "owner": "map_projection",
+      "rust": "projection::MapProjection::meters_per_pixel_at_latitude",
+      "c": "mln_map_projection_meters_per_pixel_at_latitude",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "latitude",
+          "type": {
+            "prim": "f64"
+          }
+        }
+      ],
+      "result": {
+        "prim": "f64"
+      },
+      "fallible": true,
+      "c_result": "meters_per_pixel",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the latitude isn't from -90 to 90."
+        }
+      ],
+      "doc": {
+        "summary": "Computes how many meters one screen pixel covers at `latitude`, at the projection's zoom.",
+        "body": "The result ignores the camera's pitch.\n\nWhen the map's style projection is a registered one, such as\n`identity`, a pixel can cover more meters in one direction than in\nanother. The result is then the meters that a pixel covers from left\nto right on the screen, at `latitude` on the longitude of the camera's\ncenter, which a scale bar or an accuracy circle there measures with."
+      }
+    },
+    {
+      "id": "projection::projected_meters_for_lat_lng",
+      "name": "projected_meters_for_lat_lng",
+      "module": "projection",
+      "rust": "projection::projected_meters_for_lat_lng",
+      "c": "mln_projected_meters_for_lat_lng",
+      "role": "free",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "coordinate",
+          "type": {
+            "ref": "lat_lng"
+          }
+        }
+      ],
+      "result": {
+        "ref": "projected_meters"
+      },
+      "fallible": true,
+      "c_result": "meters",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the coordinate isn't on the globe."
+        }
+      ],
+      "doc": {
+        "summary": "Converts a coordinate to meters in the Web Mercator projection."
+      }
+    },
+    {
+      "id": "projection::lat_lng_for_projected_meters",
+      "name": "lat_lng_for_projected_meters",
+      "module": "projection",
+      "rust": "projection::lat_lng_for_projected_meters",
+      "c": "mln_lat_lng_for_projected_meters",
+      "role": "free",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "meters",
+          "type": {
+            "ref": "projected_meters"
+          }
+        }
+      ],
+      "result": {
+        "ref": "lat_lng"
+      },
+      "fallible": true,
+      "c_result": "coordinate",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the meters aren't finite."
+        }
+      ],
+      "doc": {
+        "summary": "Converts meters in the Web Mercator projection to a coordinate."
       }
     },
     {

@@ -4,9 +4,16 @@
 
 use mln_ffi_runtime::api;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyTuple};
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyDict, PyTuple, PyType};
 
 use crate::runtime::{self, Name};
+
+/// The class `mln.runtime.RuntimeEvents`.
+pub(crate) fn runtime_events_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RuntimeEvents")
+}
 
 /// `value`, an integer of `RuntimeEvents`'s bits.
 pub(crate) fn decode_runtime_events(

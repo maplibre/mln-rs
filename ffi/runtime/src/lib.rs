@@ -12,7 +12,11 @@
 //!   map;
 //! - `geometry`: the GeoJSON geometries that callers pass as text;
 //! - `query`: the filters of feature queries;
-//! - `map`: a map's fallback font faces and the state of its features;
+//! - `map`: a map's fallback font faces, the state of its features, its
+//!   snapshot and its views;
+//! - `camera`: the camera's values, checked, and the camera that shows a
+//!   tile;
+//! - `projection`: projections of a map's views;
 //! - `geojson_source`: the cluster properties of a GeoJSON source;
 //! - `custom_source`: the options of custom sources, whose tiles a host
 //!   supplies, and the GeoJSON it answers a tile with;
@@ -41,6 +45,7 @@
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
 
 pub mod api;
+mod camera;
 pub mod custom_source;
 pub mod geojson_source;
 pub mod geometry;
@@ -54,6 +59,7 @@ pub mod parse_thread;
 pub mod platform;
 #[cfg_attr(not(target_family = "wasm"), expect(unsafe_code, reason = "registers an atexit handler"))]
 pub mod process_exit;
+mod projection;
 pub mod query;
 pub mod registry;
 pub mod render_target;

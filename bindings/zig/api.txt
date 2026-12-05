@@ -98,6 +98,96 @@ pub fn statusOf(err: ?Error) c.mln_status;
 
 // The generated source.
 
+pub const AnimationOptions = struct {
+    duration_ms: ?f64 = null,
+    velocity: ?f64 = null,
+    min_zoom: ?f64 = null,
+    max_duration_ms: ?f64 = null,
+    easing: ?UnitBezier = null,
+    transition_id: ?u64 = null,
+    pub fn toC(self: AnimationOptions) c.mln_animation_options;
+};
+pub const CameraUpdateMode = enum(u32) {
+    jump = 0,
+    ease = 1,
+    fly = 2,
+    _,
+};
+pub const CameraTransitionOutcome = enum(u32) {
+    completed = 0,
+    cancelled = 1,
+    closed = 2,
+    replaced = 3,
+    _,
+};
+pub const CameraTransitionEnd = struct {
+    outcome: CameraTransitionOutcome,
+    generation: u64,
+    pub fn toC(self: CameraTransitionEnd) c.mln_camera_transition_end;
+    pub fn fromC(raw: c.mln_camera_transition_end) CameraTransitionEnd;
+};
+pub const CameraDelta = struct {
+    offset: ?ScreenPoint = null,
+    scale: ?f64 = null,
+    bearing: ?f64 = null,
+    pitch: ?f64 = null,
+    anchor: ?ScreenPoint = null,
+    pub fn toC(self: CameraDelta) c.mln_camera_delta;
+};
+pub const CameraFitOptions = struct {
+    margin: ?EdgeInsets = null,
+    padding: ?EdgeInsets = null,
+    bearing: ?f64 = null,
+    pitch: ?f64 = null,
+    max_zoom: ?f64 = null,
+    pub fn toC(self: CameraFitOptions) c.mln_camera_fit_options;
+};
+pub const BoundOptions = struct {
+    bounds: ?LatLngBounds = null,
+    min_zoom: ?f64 = null,
+    max_zoom: ?f64 = null,
+    min_pitch: ?f64 = null,
+    max_pitch: ?f64 = null,
+    unbounded: ?bool = null,
+    pub fn toC(self: BoundOptions) c.mln_bound_options;
+};
+pub const FreeCameraOptions = struct {
+    position: ?Vec3 = null,
+    orientation: ?Quaternion = null,
+    pub fn toC(self: FreeCameraOptions) c.mln_free_camera_options;
+};
+pub const ProjectionModeOptions = struct {
+    axonometric: ?bool = null,
+    x_skew: ?f64 = null,
+    y_skew: ?f64 = null,
+    pub fn toC(self: ProjectionModeOptions) c.mln_projection_mode_options;
+};
+pub const MapViewportOptions = struct {
+    north_orientation: ?NorthOrientation = null,
+    constrain_mode: ?ConstrainMode = null,
+    frustum_offset: ?EdgeInsets = null,
+    center_clamped_to_ground: ?bool = null,
+    globe_free_bearing: ?bool = null,
+    pub fn toC(self: MapViewportOptions) c.mln_map_viewport_options;
+};
+pub const MapTileOptions = struct {
+    prefetch_zoom_delta: ?u32 = null,
+    lod_min_radius: ?f64 = null,
+    lod_scale: ?f64 = null,
+    lod_pitch_threshold: ?f64 = null,
+    lod_zoom_shift: ?f64 = null,
+    lod_mode: ?TileLodMode = null,
+    pub fn toC(self: MapTileOptions) c.mln_map_tile_options;
+};
+pub const CameraQueryResult = struct {
+    generation: u64,
+    camera: Camera,
+    pub fn toC(self: CameraQueryResult) c.mln_camera_query_result;
+    pub fn fromC(raw: c.mln_camera_query_result) CameraQueryResult;
+};
+pub const camera = struct {
+    pub fn forTile(tile: CanonicalTileId, logical_size: LogicalSize, diagnostic: ?*Diagnostic) Error!CameraOptions;
+};
 pub const GpuDevice = struct {
     handle: c.mln_gpu_device,
     pub fn deinit(self: GpuDevice) void;
@@ -158,17 +248,20 @@ pub const LatLng = struct {
     latitude: f64,
     longitude: f64,
     pub fn toC(self: LatLng) c.mln_lat_lng;
+    pub fn fromC(raw: c.mln_lat_lng) LatLng;
 };
 pub const LogicalExtent = struct {
     width: u32,
     height: u32,
     scale_factor: f64,
     pub fn toC(self: LogicalExtent) c.mln_logical_extent;
+    pub fn fromC(raw: c.mln_logical_extent) LogicalExtent;
 };
 pub const ScreenPoint = struct {
     x: f64,
     y: f64,
     pub fn toC(self: ScreenPoint) c.mln_screen_point;
+    pub fn fromC(raw: c.mln_screen_point) ScreenPoint;
 };
 pub const ScreenBox = struct {
     min: ScreenPoint,
@@ -181,17 +274,20 @@ pub const EdgeInsets = struct {
     bottom: f64,
     right: f64,
     pub fn toC(self: EdgeInsets) c.mln_edge_insets;
+    pub fn fromC(raw: c.mln_edge_insets) EdgeInsets;
 };
 pub const LatLngBounds = struct {
     southwest: LatLng,
     northeast: LatLng,
     pub fn toC(self: LatLngBounds) c.mln_lat_lng_bounds;
+    pub fn fromC(raw: c.mln_lat_lng_bounds) LatLngBounds;
 };
 pub const Vec3 = struct {
     x: f64,
     y: f64,
     z: f64,
     pub fn toC(self: Vec3) c.mln_vec3;
+    pub fn fromC(raw: c.mln_vec3) Vec3;
 };
 pub const Vec4 = struct {
     x: f64,
@@ -213,6 +309,7 @@ pub const Quaternion = struct {
     z: f64,
     w: f64,
     pub fn toC(self: Quaternion) c.mln_quaternion;
+    pub fn fromC(raw: c.mln_quaternion) Quaternion;
 };
 pub const UnitBezier = struct {
     x1: f64,
@@ -231,6 +328,7 @@ pub const Camera = struct {
     roll: f64,
     field_of_view: f64,
     pub fn toC(self: Camera) c.mln_camera;
+    pub fn fromC(raw: c.mln_camera) Camera;
 };
 pub const CameraOptions = struct {
     center: ?LatLng = null,
@@ -243,6 +341,7 @@ pub const CameraOptions = struct {
     roll: ?f64 = null,
     field_of_view: ?f64 = null,
     pub fn toC(self: CameraOptions) c.mln_camera_options;
+    pub fn fromC(raw: c.mln_camera_options) CameraOptions;
 };
 pub const NorthOrientation = enum(u32) {
     up = 0,
@@ -265,12 +364,14 @@ pub const MapViewport = struct {
     center_clamped_to_ground: bool,
     globe_free_bearing: bool,
     pub fn toC(self: MapViewport) c.mln_map_viewport;
+    pub fn fromC(raw: c.mln_map_viewport) MapViewport;
 };
 pub const ProjectionMode = struct {
     axonometric: bool,
     x_skew: f64,
     y_skew: f64,
     pub fn toC(self: ProjectionMode) c.mln_projection_mode;
+    pub fn fromC(raw: c.mln_projection_mode) ProjectionMode;
 };
 pub const ProjectionType = enum(u32) {
     mercator = 0,
@@ -283,6 +384,7 @@ pub const ProjectionDefinition = struct {
     to: ProjectionType,
     transition: f64,
     pub fn toC(self: ProjectionDefinition) c.mln_projection_definition;
+    pub fn fromC(raw: c.mln_projection_definition) ProjectionDefinition;
 };
 pub const MapView = struct {
     camera: Camera,
@@ -291,6 +393,7 @@ pub const MapView = struct {
     viewport: MapViewport,
     projection: ProjectionDefinition,
     pub fn toC(self: MapView) c.mln_map_view;
+    pub fn fromC(raw: c.mln_map_view) MapView;
 };
 pub const ClipDepthRange = enum(u32) {
     zero_to_one = 1,
@@ -321,11 +424,133 @@ pub const MapUpdate = struct {
     generation: u64,
     render_update_generation: u64,
     pub fn toC(self: MapUpdate) c.mln_map_update;
+    pub fn fromC(raw: c.mln_map_update) MapUpdate;
 };
 pub const Map = struct {
     handle: c.mln_map,
     pub fn release(self: Map, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn dispose(self: Map, diagnostic: ?*Diagnostic) Error!void;
+    pub fn getSnapshot(self: Map, diagnostic: ?*Diagnostic) Error!MapSnapshot;
+    pub fn resize(self: Map, extent: LogicalExtent, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn requestRepaint(self: Map, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn beginCommandGroup(self: Map, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn endCommandGroup(self: Map, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setFeatureState(self: Map, selector: FeatureStateSelector, state: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getFeatureState(self: Map, selector: FeatureStateSelector, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn removeFeatureState(self: Map, selector: FeatureStateSelector, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn requestStillImage(self: Map, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setStyleUrl(self: Map, url: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setStyleJson(self: Map, json: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getLoadedStyleJson(self: Map, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getStyleUrl(self: Map, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setEventMask(self: Map, mask: RuntimeEvents, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn dumpDebugLogs(self: Map, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setViewportOptions(self: Map, options: MapViewportOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setTileOptions(self: Map, options: MapTileOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn updateCamera(self: Map, mode: CameraUpdateMode, options: CameraOptions, animation: AnimationOptions, completion: ?Completion(CameraTransitionEnd), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn applyCameraDelta(self: Map, delta: CameraDelta, animation: AnimationOptions, completion: ?Completion(CameraTransitionEnd), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn cancelCameraTransitions(self: Map, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn cancelCameraTransitionsWithId(self: Map, transition_id: u64, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getCamera(self: Map, completion: Completion(CameraQueryResult), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn cameraForLatLngBounds(self: Map, bounds: LatLngBounds, fit_options: CameraFitOptions, completion: Completion(CameraOptions), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn cameraForLatLngs(self: Map, allocator: Allocator, coordinates: []const LatLng, fit_options: CameraFitOptions, completion: Completion(CameraOptions), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn cameraForGeometry(self: Map, geometry: []const u8, fit_options: CameraFitOptions, completion: Completion(CameraOptions), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn fitCameraToLatLngBounds(self: Map, bounds: LatLngBounds, mode: CameraUpdateMode, fit_options: CameraFitOptions, animation: AnimationOptions, completion: ?Completion(CameraTransitionEnd), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn fitCameraToLatLngs(self: Map, allocator: Allocator, coordinates: []const LatLng, mode: CameraUpdateMode, fit_options: CameraFitOptions, animation: AnimationOptions, completion: ?Completion(CameraTransitionEnd), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn fitCameraToGeometry(self: Map, geometry: []const u8, mode: CameraUpdateMode, fit_options: CameraFitOptions, animation: AnimationOptions, completion: ?Completion(CameraTransitionEnd), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn latLngBoundsForCamera(self: Map, options: CameraOptions, completion: Completion(LatLngBounds), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setBounds(self: Map, options: BoundOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setFreeCameraOptions(self: Map, options: FreeCameraOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setProjectionMode(self: Map, options: ProjectionModeOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+};
+pub const TileLodMode = enum(u32) {
+    default = 0,
+    distance = 1,
+    _,
+};
+pub const MapTileSettings = struct {
+    prefetch_zoom_delta: u32,
+    lod_min_radius: f64,
+    lod_scale: f64,
+    lod_pitch_threshold: f64,
+    lod_zoom_shift: f64,
+    lod_mode: TileLodMode,
+    pub fn toC(self: MapTileSettings) c.mln_map_tile_settings;
+    pub fn fromC(raw: c.mln_map_tile_settings) MapTileSettings;
+};
+pub const CameraBounds = struct {
+    bounds: LatLngBounds,
+    unbounded: bool,
+    min_zoom: f64,
+    max_zoom: f64,
+    min_pitch: f64,
+    max_pitch: f64,
+    pub fn toC(self: CameraBounds) c.mln_camera_bounds;
+    pub fn fromC(raw: c.mln_camera_bounds) CameraBounds;
+};
+pub const FreeCamera = struct {
+    position: Vec3,
+    orientation: Quaternion,
+    pub fn toC(self: FreeCamera) c.mln_free_camera;
+    pub fn fromC(raw: c.mln_free_camera) FreeCamera;
+};
+pub const MapSnapshot = struct {
+    generation: u64,
+    fully_loaded: bool,
+    gesture_in_progress: bool,
+    transition_in_progress: bool,
+    event_mask: RuntimeEvents,
+    latest_render_update_generation: u64,
+    tile: MapTileSettings,
+    bounds: CameraBounds,
+    free_camera: FreeCamera,
+    view: MapView,
+    globe_rendering: bool,
+    pub fn toC(self: MapSnapshot) c.mln_map_snapshot;
+    pub fn fromC(raw: c.mln_map_snapshot) MapSnapshot;
+};
+pub const FeatureId = union(FeatureId.Kind) {
+    string: []const u8,
+    unsigned_integer: u64,
+    signed_integer: i64,
+    number: f64,
+    pub const Kind = enum(u32) {
+        string = 1,
+        unsigned_integer = 2,
+        signed_integer = 3,
+        number = 4,
+    };
+    pub fn toC(self: FeatureId) c.mln_feature_id;
+};
+pub const FeatureStateSelector = struct {
+    source_id: []const u8,
+    source_layer_id: ?[]const u8 = null,
+    feature_id: ?FeatureId = null,
+    state_key: ?[]const u8 = null,
+    pub fn toC(self: FeatureStateSelector) c.mln_feature_state_selector;
+};
+pub const ProjectedMeters = struct {
+    northing: f64,
+    easting: f64,
+    pub fn toC(self: ProjectedMeters) c.mln_projected_meters;
+    pub fn fromC(raw: c.mln_projected_meters) ProjectedMeters;
+};
+pub const MapProjection = struct {
+    handle: c.mln_map_projection,
+    pub fn create(for_map: Map, view: ?MapView, diagnostic: ?*Diagnostic) Error!MapProjection;
+    pub fn deinit(self: MapProjection) void;
+    pub fn getCamera(self: MapProjection) Camera;
+    pub fn setCamera(self: MapProjection, options: CameraOptions, diagnostic: ?*Diagnostic) Error!void;
+    pub fn pixelForLatLng(self: MapProjection, coordinate: LatLng, diagnostic: ?*Diagnostic) Error!ScreenPoint;
+    pub fn isLocationOccluded(self: MapProjection, coordinate: LatLng, diagnostic: ?*Diagnostic) Error!bool;
+    pub fn latLngForPixel(self: MapProjection, point: ScreenPoint, diagnostic: ?*Diagnostic) Error!LatLng;
+    pub fn latLngForPixelUnwrapped(self: MapProjection, point: ScreenPoint, diagnostic: ?*Diagnostic) Error!LatLng;
+    pub fn getTerrainElevation(self: MapProjection, coordinate: LatLng, diagnostic: ?*Diagnostic) Error!?f64;
+    pub fn metersPerPixelAtLatitude(self: MapProjection, latitude: f64, diagnostic: ?*Diagnostic) Error!f64;
+};
+pub const projection = struct {
+    pub fn projectedMetersForLatLng(coordinate: LatLng, diagnostic: ?*Diagnostic) Error!ProjectedMeters;
+    pub fn latLngForProjectedMeters(meters: ProjectedMeters, diagnostic: ?*Diagnostic) Error!LatLng;
 };
 pub const Registry = struct {
     handle: c.mln_registry,
@@ -805,4 +1030,7 @@ pub const StyleExpression = struct {
 
 // Left out: the model's items that this binding has no form for yet, and why.
 // map_options: the Zig emitter has no default for an options field of Ref("logical_extent")
+// map_projection.lat_lngs_for_pixels: the Zig emitter writes no list of Ref("lat_lng") to the caller's array yet
+// map_projection.lat_lngs_for_pixels_unwrapped: the Zig emitter writes no list of Ref("lat_lng") to the caller's array yet
+// map_projection.pixels_for_lat_lngs: the Zig emitter writes no list of Ref("screen_point") to the caller's array yet
 // runtime.create_map: `map_options` is left out: the Zig emitter has no default for an options field of Ref("logical_extent")

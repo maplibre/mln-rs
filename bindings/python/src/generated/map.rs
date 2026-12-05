@@ -5,9 +5,33 @@
 use mln_ffi_runtime::api;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::PyType;
+use pyo3::types::{PyDict, PyTuple, PyType};
 
 use crate::runtime::{self, Name};
+
+/// The class `mln.maps.LogicalSize`.
+pub(crate) fn logical_size_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "LogicalSize")
+}
+
+/// `value`, an instance of `LogicalSize`.
+pub(crate) fn decode_logical_size(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::LogicalSize> {
+    runtime::value::instance(value, logical_size_class(value.py())?, name)?;
+    Ok(api::map::LogicalSize {
+        width: runtime::value::extract(
+            &runtime::value::field(value, "width")?,
+            name.field("width"),
+        )?,
+        height: runtime::value::extract(
+            &runtime::value::field(value, "height")?,
+            name.field("height"),
+        )?,
+    })
+}
 
 /// The class `mln.maps.LatLng`.
 pub(crate) fn lat_lng_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
@@ -31,6 +55,18 @@ pub(crate) fn decode_lat_lng(
             name.field("longitude"),
         )?,
     })
+}
+
+/// `value` as an instance of `LatLng`.
+pub(crate) fn encode_lat_lng(
+    py: Python<'_>,
+    value: api::map::LatLng,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.latitude)?,
+        runtime::value::encode(py, value.longitude)?,
+    ];
+    lat_lng_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// The class `mln.maps.LogicalExtent`.
@@ -61,6 +97,609 @@ pub(crate) fn decode_logical_extent(
     })
 }
 
+/// `value` as an instance of `LogicalExtent`.
+pub(crate) fn encode_logical_extent(
+    py: Python<'_>,
+    value: api::map::LogicalExtent,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.width)?,
+        runtime::value::encode(py, value.height)?,
+        runtime::value::encode(py, value.scale_factor)?,
+    ];
+    logical_extent_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.ScreenPoint`.
+pub(crate) fn screen_point_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "ScreenPoint")
+}
+
+/// `value`, an instance of `ScreenPoint`.
+pub(crate) fn decode_screen_point(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::ScreenPoint> {
+    runtime::value::instance(value, screen_point_class(value.py())?, name)?;
+    Ok(api::map::ScreenPoint {
+        x: runtime::value::extract(
+            &runtime::value::field(value, "x")?,
+            name.field("x"),
+        )?,
+        y: runtime::value::extract(&runtime::value::field(value, "y")?, name.field("y"))?,
+    })
+}
+
+/// `value` as an instance of `ScreenPoint`.
+pub(crate) fn encode_screen_point(
+    py: Python<'_>,
+    value: api::map::ScreenPoint,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.x)?,
+        runtime::value::encode(py, value.y)?,
+    ];
+    screen_point_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.EdgeInsets`.
+pub(crate) fn edge_insets_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "EdgeInsets")
+}
+
+/// `value`, an instance of `EdgeInsets`.
+pub(crate) fn decode_edge_insets(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::EdgeInsets> {
+    runtime::value::instance(value, edge_insets_class(value.py())?, name)?;
+    Ok(api::map::EdgeInsets {
+        top: runtime::value::extract(
+            &runtime::value::field(value, "top")?,
+            name.field("top"),
+        )?,
+        left: runtime::value::extract(
+            &runtime::value::field(value, "left")?,
+            name.field("left"),
+        )?,
+        bottom: runtime::value::extract(
+            &runtime::value::field(value, "bottom")?,
+            name.field("bottom"),
+        )?,
+        right: runtime::value::extract(
+            &runtime::value::field(value, "right")?,
+            name.field("right"),
+        )?,
+    })
+}
+
+/// `value` as an instance of `EdgeInsets`.
+pub(crate) fn encode_edge_insets(
+    py: Python<'_>,
+    value: api::map::EdgeInsets,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.top)?,
+        runtime::value::encode(py, value.left)?,
+        runtime::value::encode(py, value.bottom)?,
+        runtime::value::encode(py, value.right)?,
+    ];
+    edge_insets_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.LatLngBounds`.
+pub(crate) fn lat_lng_bounds_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "LatLngBounds")
+}
+
+/// `value`, an instance of `LatLngBounds`.
+pub(crate) fn decode_lat_lng_bounds(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::LatLngBounds> {
+    runtime::value::instance(value, lat_lng_bounds_class(value.py())?, name)?;
+    Ok(api::map::LatLngBounds {
+        southwest: decode_lat_lng(
+            &runtime::value::field(value, "southwest")?,
+            name.field("southwest"),
+        )?,
+        northeast: decode_lat_lng(
+            &runtime::value::field(value, "northeast")?,
+            name.field("northeast"),
+        )?,
+    })
+}
+
+/// `value` as an instance of `LatLngBounds`.
+pub(crate) fn encode_lat_lng_bounds(
+    py: Python<'_>,
+    value: api::map::LatLngBounds,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        encode_lat_lng(py, value.southwest)?,
+        encode_lat_lng(py, value.northeast)?,
+    ];
+    lat_lng_bounds_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.Vec3`.
+pub(crate) fn vec3_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "Vec3")
+}
+
+/// `value`, an instance of `Vec3`.
+pub(crate) fn decode_vec3(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::Vec3> {
+    runtime::value::instance(value, vec3_class(value.py())?, name)?;
+    Ok(api::map::Vec3 {
+        x: runtime::value::extract(
+            &runtime::value::field(value, "x")?,
+            name.field("x"),
+        )?,
+        y: runtime::value::extract(
+            &runtime::value::field(value, "y")?,
+            name.field("y"),
+        )?,
+        z: runtime::value::extract(&runtime::value::field(value, "z")?, name.field("z"))?,
+    })
+}
+
+/// `value` as an instance of `Vec3`.
+pub(crate) fn encode_vec3(
+    py: Python<'_>,
+    value: api::map::Vec3,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.x)?,
+        runtime::value::encode(py, value.y)?,
+        runtime::value::encode(py, value.z)?,
+    ];
+    vec3_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.Quaternion`.
+pub(crate) fn quaternion_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "Quaternion")
+}
+
+/// `value`, an instance of `Quaternion`.
+pub(crate) fn decode_quaternion(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::Quaternion> {
+    runtime::value::instance(value, quaternion_class(value.py())?, name)?;
+    Ok(api::map::Quaternion {
+        x: runtime::value::extract(
+            &runtime::value::field(value, "x")?,
+            name.field("x"),
+        )?,
+        y: runtime::value::extract(
+            &runtime::value::field(value, "y")?,
+            name.field("y"),
+        )?,
+        z: runtime::value::extract(
+            &runtime::value::field(value, "z")?,
+            name.field("z"),
+        )?,
+        w: runtime::value::extract(&runtime::value::field(value, "w")?, name.field("w"))?,
+    })
+}
+
+/// `value` as an instance of `Quaternion`.
+pub(crate) fn encode_quaternion(
+    py: Python<'_>,
+    value: api::map::Quaternion,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.x)?,
+        runtime::value::encode(py, value.y)?,
+        runtime::value::encode(py, value.z)?,
+        runtime::value::encode(py, value.w)?,
+    ];
+    quaternion_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.UnitBezier`.
+pub(crate) fn unit_bezier_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "UnitBezier")
+}
+
+/// `value`, an instance of `UnitBezier`.
+pub(crate) fn decode_unit_bezier(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::UnitBezier> {
+    runtime::value::instance(value, unit_bezier_class(value.py())?, name)?;
+    Ok(api::map::UnitBezier {
+        x1: runtime::value::extract(
+            &runtime::value::field(value, "x1")?,
+            name.field("x1"),
+        )?,
+        y1: runtime::value::extract(
+            &runtime::value::field(value, "y1")?,
+            name.field("y1"),
+        )?,
+        x2: runtime::value::extract(
+            &runtime::value::field(value, "x2")?,
+            name.field("x2"),
+        )?,
+        y2: runtime::value::extract(
+            &runtime::value::field(value, "y2")?,
+            name.field("y2"),
+        )?,
+    })
+}
+
+/// The class `mln.maps.Camera`.
+pub(crate) fn camera_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "Camera")
+}
+
+/// `value`, an instance of `Camera`.
+pub(crate) fn decode_camera(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::Camera> {
+    runtime::value::instance(value, camera_class(value.py())?, name)?;
+    Ok(api::map::Camera {
+        center: decode_lat_lng(
+            &runtime::value::field(value, "center")?,
+            name.field("center"),
+        )?,
+        center_altitude: runtime::value::extract(
+            &runtime::value::field(value, "center_altitude")?,
+            name.field("center_altitude"),
+        )?,
+        padding: decode_edge_insets(
+            &runtime::value::field(value, "padding")?,
+            name.field("padding"),
+        )?,
+        zoom: runtime::value::extract(
+            &runtime::value::field(value, "zoom")?,
+            name.field("zoom"),
+        )?,
+        bearing: runtime::value::extract(
+            &runtime::value::field(value, "bearing")?,
+            name.field("bearing"),
+        )?,
+        pitch: runtime::value::extract(
+            &runtime::value::field(value, "pitch")?,
+            name.field("pitch"),
+        )?,
+        roll: runtime::value::extract(
+            &runtime::value::field(value, "roll")?,
+            name.field("roll"),
+        )?,
+        field_of_view: runtime::value::extract(
+            &runtime::value::field(value, "field_of_view")?,
+            name.field("field_of_view"),
+        )?,
+    })
+}
+
+/// `value` as an instance of `Camera`.
+pub(crate) fn encode_camera(
+    py: Python<'_>,
+    value: api::map::Camera,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        encode_lat_lng(py, value.center)?,
+        runtime::value::encode(py, value.center_altitude)?,
+        encode_edge_insets(py, value.padding)?,
+        runtime::value::encode(py, value.zoom)?,
+        runtime::value::encode(py, value.bearing)?,
+        runtime::value::encode(py, value.pitch)?,
+        runtime::value::encode(py, value.roll)?,
+        runtime::value::encode(py, value.field_of_view)?,
+    ];
+    camera_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.CameraOptions`.
+pub(crate) fn camera_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "CameraOptions")
+}
+
+/// `value` as an instance of `CameraOptions`.
+pub(crate) fn encode_camera_options(
+    py: Python<'_>,
+    value: api::map::CameraOptions,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = PyDict::new(py);
+    fields
+        .set_item(
+            "center",
+            runtime::value::encode_optional(py, value.center, encode_lat_lng)?,
+        )?;
+    fields
+        .set_item(
+            "center_altitude",
+            runtime::value::encode_optional(
+                py,
+                value.center_altitude,
+                runtime::value::encode,
+            )?,
+        )?;
+    fields
+        .set_item(
+            "padding",
+            runtime::value::encode_optional(py, value.padding, encode_edge_insets)?,
+        )?;
+    fields
+        .set_item(
+            "anchor",
+            runtime::value::encode_optional(py, value.anchor, encode_screen_point)?,
+        )?;
+    fields
+        .set_item(
+            "zoom",
+            runtime::value::encode_optional(py, value.zoom, runtime::value::encode)?,
+        )?;
+    fields
+        .set_item(
+            "bearing",
+            runtime::value::encode_optional(py, value.bearing, runtime::value::encode)?,
+        )?;
+    fields
+        .set_item(
+            "pitch",
+            runtime::value::encode_optional(py, value.pitch, runtime::value::encode)?,
+        )?;
+    fields
+        .set_item(
+            "roll",
+            runtime::value::encode_optional(py, value.roll, runtime::value::encode)?,
+        )?;
+    fields
+        .set_item(
+            "field_of_view",
+            runtime::value::encode_optional(
+                py,
+                value.field_of_view,
+                runtime::value::encode,
+            )?,
+        )?;
+    camera_options_class(py)?.call((), Some(&fields))
+}
+
+/// The class `mln.maps.NorthOrientation`.
+pub(crate) fn north_orientation_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "NorthOrientation")
+}
+
+/// The class `mln.maps.ConstrainMode`.
+pub(crate) fn constrain_mode_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "ConstrainMode")
+}
+
+/// The class `mln.maps.MapViewport`.
+pub(crate) fn map_viewport_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "MapViewport")
+}
+
+/// `value`, an instance of `MapViewport`.
+pub(crate) fn decode_map_viewport(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::MapViewport> {
+    runtime::value::instance(value, map_viewport_class(value.py())?, name)?;
+    Ok(api::map::MapViewport {
+        north_orientation: runtime::value::enumeration(
+            &runtime::value::field(value, "north_orientation")?,
+            name.field("north_orientation"),
+        )?,
+        constrain_mode: runtime::value::enumeration(
+            &runtime::value::field(value, "constrain_mode")?,
+            name.field("constrain_mode"),
+        )?,
+        frustum_offset: decode_edge_insets(
+            &runtime::value::field(value, "frustum_offset")?,
+            name.field("frustum_offset"),
+        )?,
+        center_clamped_to_ground: runtime::value::extract(
+            &runtime::value::field(value, "center_clamped_to_ground")?,
+            name.field("center_clamped_to_ground"),
+        )?,
+        globe_free_bearing: runtime::value::extract(
+            &runtime::value::field(value, "globe_free_bearing")?,
+            name.field("globe_free_bearing"),
+        )?,
+    })
+}
+
+/// `value` as an instance of `MapViewport`.
+pub(crate) fn encode_map_viewport(
+    py: Python<'_>,
+    value: api::map::MapViewport,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_enumeration(
+            north_orientation_class(py)?,
+            value.north_orientation,
+        )?,
+        runtime::value::encode_enumeration(
+            constrain_mode_class(py)?,
+            value.constrain_mode,
+        )?,
+        encode_edge_insets(py, value.frustum_offset)?,
+        runtime::value::encode(py, value.center_clamped_to_ground)?,
+        runtime::value::encode(py, value.globe_free_bearing)?,
+    ];
+    map_viewport_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.ProjectionMode`.
+pub(crate) fn projection_mode_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "ProjectionMode")
+}
+
+/// `value`, an instance of `ProjectionMode`.
+pub(crate) fn decode_projection_mode(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::ProjectionMode> {
+    runtime::value::instance(value, projection_mode_class(value.py())?, name)?;
+    Ok(api::map::ProjectionMode {
+        axonometric: runtime::value::extract(
+            &runtime::value::field(value, "axonometric")?,
+            name.field("axonometric"),
+        )?,
+        x_skew: runtime::value::extract(
+            &runtime::value::field(value, "x_skew")?,
+            name.field("x_skew"),
+        )?,
+        y_skew: runtime::value::extract(
+            &runtime::value::field(value, "y_skew")?,
+            name.field("y_skew"),
+        )?,
+    })
+}
+
+/// `value` as an instance of `ProjectionMode`.
+pub(crate) fn encode_projection_mode(
+    py: Python<'_>,
+    value: api::map::ProjectionMode,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.axonometric)?,
+        runtime::value::encode(py, value.x_skew)?,
+        runtime::value::encode(py, value.y_skew)?,
+    ];
+    projection_mode_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.ProjectionType`.
+pub(crate) fn projection_type_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "ProjectionType")
+}
+
+/// The class `mln.maps.ProjectionDefinition`.
+pub(crate) fn projection_definition_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "ProjectionDefinition")
+}
+
+/// `value`, an instance of `ProjectionDefinition`.
+pub(crate) fn decode_projection_definition(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::ProjectionDefinition> {
+    runtime::value::instance(value, projection_definition_class(value.py())?, name)?;
+    Ok(api::map::ProjectionDefinition {
+        from: runtime::value::enumeration(
+            &runtime::value::field(value, "from_")?,
+            name.field("from_"),
+        )?,
+        to: runtime::value::enumeration(
+            &runtime::value::field(value, "to")?,
+            name.field("to"),
+        )?,
+        transition: runtime::value::extract(
+            &runtime::value::field(value, "transition")?,
+            name.field("transition"),
+        )?,
+    })
+}
+
+/// `value` as an instance of `ProjectionDefinition`.
+pub(crate) fn encode_projection_definition(
+    py: Python<'_>,
+    value: api::map::ProjectionDefinition,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_enumeration(projection_type_class(py)?, value.from)?,
+        runtime::value::encode_enumeration(projection_type_class(py)?, value.to)?,
+        runtime::value::encode(py, value.transition)?,
+    ];
+    projection_definition_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.MapView`.
+pub(crate) fn map_view_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "MapView")
+}
+
+/// `value`, an instance of `MapView`.
+pub(crate) fn decode_map_view(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::MapView> {
+    runtime::value::instance(value, map_view_class(value.py())?, name)?;
+    Ok(api::map::MapView {
+        camera: decode_camera(
+            &runtime::value::field(value, "camera")?,
+            name.field("camera"),
+        )?,
+        extent: decode_logical_extent(
+            &runtime::value::field(value, "extent")?,
+            name.field("extent"),
+        )?,
+        projection_mode: decode_projection_mode(
+            &runtime::value::field(value, "projection_mode")?,
+            name.field("projection_mode"),
+        )?,
+        viewport: decode_map_viewport(
+            &runtime::value::field(value, "viewport")?,
+            name.field("viewport"),
+        )?,
+        projection: decode_projection_definition(
+            &runtime::value::field(value, "projection")?,
+            name.field("projection"),
+        )?,
+    })
+}
+
+/// `value` as an instance of `MapView`.
+pub(crate) fn encode_map_view(
+    py: Python<'_>,
+    value: api::map::MapView,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        encode_camera(py, value.camera)?,
+        encode_logical_extent(py, value.extent)?,
+        encode_projection_mode(py, value.projection_mode)?,
+        encode_map_viewport(py, value.viewport)?,
+        encode_projection_definition(py, value.projection)?,
+    ];
+    map_view_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.MapUpdate`.
+pub(crate) fn map_update_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "MapUpdate")
+}
+
+/// `value` as an instance of `MapUpdate`.
+pub(crate) fn encode_map_update(
+    py: Python<'_>,
+    value: api::map::MapUpdate,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.generation)?,
+        runtime::value::encode(py, value.render_update_generation)?,
+    ];
+    map_update_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
 /// A map: a style, a camera, and the state that its render session draws.
 #[pyclass(frozen, weakref, module = "mln.maps", name = "Map")]
 pub(crate) struct PyMap(runtime::object::Handle<api::map::Map>);
@@ -76,6 +715,17 @@ pub(crate) fn encode_map(
     let python = MAP_OBJECTS
         .wrap(py, object, |object| PyMap(runtime::object::Handle::new(object, "map")))?;
     Ok(python.into_any())
+}
+
+/// The map that `value`, a `Map`, holds.
+pub(crate) fn decode_map(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::Map> {
+    let python = value
+        .cast::<PyMap>()
+        .map_err(|_| runtime::value::type_error(value, name, "a Map"))?;
+    python.get().0.get(value.py())
 }
 
 #[pymethods]
@@ -113,6 +763,1852 @@ impl PyMap {
         Ok(())
     }
 
+    /// Copies the map's state.
+    ///
+    /// The copy doesn't wait for pending commands. To read the camera after they apply, use
+    /// :meth:``get_camera` <mln.maps.Map.get_camera>`.
+    ///
+    /// :raises ~mln.errors.StateError: until the map is ready, or when it was released.
+    #[pyo3(signature = ())]
+    fn get_snapshot<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_snapshot())?;
+        encode_map_snapshot(py, result)
+    }
+
+    /// Sets the map's size and scale factor.
+    ///
+    /// The map keeps its loaded tiles. A map with a render session takes its size and scale factor from
+    /// the session, so resize the session instead.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when the extent has no area, or a scale factor that
+    ///     isn't finite and positive.
+    /// :raises ~mln.errors.StateError: when the map has a render session, or was released.
+    /// :raises ~mln.errors.StateError: when a render session attached to the map before the resize
+    ///     applied.
+    #[pyo3(signature = (extent))]
+    fn resize<'py>(
+        &self,
+        py: Python<'py>,
+        extent: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let extent = decode_logical_extent(extent, Name::Arg("extent"))?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.resize(extent))?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Renders a new frame of a continuous map, even when nothing changed.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = ())]
+    fn request_repaint<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.request_repaint())?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Holds back the map's changes from rendering until
+    /// :meth:``end_command_group` <mln.maps.Map.end_command_group>`, so they show in the same frame.
+    ///
+    /// Groups nest, and the changes render when the outermost group ends.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = ())]
+    fn begin_command_group<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.begin_command_group())?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Ends the group that :meth:``begin_command_group` <mln.maps.Map.begin_command_group>` began.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = ())]
+    fn end_command_group<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.end_command_group())?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Merges ``state`` into the state of a feature.
+    ///
+    /// The state is a JSON object. Its keys replace the same keys in the feature's state, and the other
+    /// keys stay.
+    ///
+    /// The map keeps the state until it is removed, its source leaves the style, or a style loads.
+    /// Removing a source from the style removes the state of its features, and a style that loads
+    /// removes the state of every source, so a later source with the same ID starts with no state. To
+    /// set state for a new style's sources, wait until
+    /// :meth:``set_style_url` <mln.maps.Map.set_style_url>` or
+    /// :meth:``set_style_json` <mln.maps.Map.set_style_json>` completes. The style load removes state
+    /// set before then.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when the selector has no source ID or feature ID, or
+    ///     the state isn't a JSON object.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = (selector, state))]
+    fn set_feature_state<'py>(
+        &self,
+        py: Python<'py>,
+        selector: &Bound<'py, PyAny>,
+        state: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let selector = decode_feature_state_selector(selector, Name::Arg("selector"))?;
+        let state = runtime::value::json(state, Name::Arg("state"))?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.set_feature_state(selector, state),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Reads the state of a feature, as a JSON object.
+    ///
+    /// The object is empty when the feature has no state, including after its source leaves the style
+    /// or a style loads, as :meth:``set_feature_state` <mln.maps.Map.set_feature_state>` describes.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when the selector has no source ID or feature ID.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = (selector))]
+    async fn get_feature_state(&self, selector: Py<PyAny>) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let selector = selector.bind(py);
+            let selector = decode_feature_state_selector(
+                selector,
+                Name::Arg("selector"),
+            )?;
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.get_feature_state(selector))
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(runtime::value::encode_json(py, &value)?.unbind())
+        })
+    }
+
+    /// Removes the feature state that a selector selects.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when the selector has no source ID, or a :attr:`state
+    ///     key <mln.maps.FeatureStateSelector.state_key>` without a feature ID.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = (selector))]
+    fn remove_feature_state<'py>(
+        &self,
+        py: Python<'py>,
+        selector: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let selector = decode_feature_state_selector(selector, Name::Arg("selector"))?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.remove_feature_state(selector))?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Renders a still image of a static or tile map.
+    ///
+    /// The map's render session draws the image once every resource that the image needs has loaded.
+    /// While the image waits, the session holds a frame demand of its own for it, whose frame result
+    /// names the still image:
+    ///
+    /// - It waits for the map to load what the image needs, and while every texture of a borrowed ring
+    ///   holds a frame.
+    /// - It finishes with the image's frame, and the image completes once that frame's result is
+    ///   queued. Frames of your own demands complete no image.
+    /// - Your demands never replace it, nor it them.
+    /// - A barrier ends it with no update, and a detach or a release of the session's target ends it as
+    ///   the target not being ready. The image gets a new demand once the barrier runs, the session has
+    ///   a target again, or the next session attaches.
+    /// - An image that fails ends its demand with no update.
+    ///
+    /// :raises ~mln.errors.StateError: when the map is :attr:`continuous
+    ///     <mln.maps.MapMode.CONTINUOUS>`, or was released.
+    /// :raises ~mln.errors.StateError: while another still image is on its way or a command group is
+    ///     open.
+    /// :raises ~mln.errors.OperationCancelledError: when the map is released before the image is done.
+    /// :raises ~mln.errors.FailedError: when the style or a resource that the image needs fails to
+    ///     load, or rendering the image fails on the GPU.
+    #[pyo3(signature = ())]
+    async fn request_still_image(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.request_still_image())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            result.map_err(|error| runtime::raise(py, error))?;
+            Ok(py.None())
+        })
+    }
+
+    /// Loads the map's style from ``url``.
+    ///
+    /// The command completes once the style document has loaded and parsed. The style's sources,
+    /// sprites, and glyphs then load in the background.
+    ///
+    /// The map's style is loaded from the time a style document parses until the next style load. While
+    /// the style isn't loaded, the commands that change it fail as invalid state. To change a new map's
+    /// style without a style document, first load an empty style, such as
+    /// ``{"version":8,"sources":{},"layers":[]}``.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when the URL is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.FailedError: when the style document fails to load or isn't a valid style.
+    /// :raises ~mln.errors.OperationCancelledError: when the map is released, or another style load
+    ///     begins, before the style document parses.
+    #[pyo3(signature = (url))]
+    fn set_style_url<'py>(
+        &self,
+        py: Python<'py>,
+        url: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let url = runtime::value::lent_text(url, Name::Arg("url"))?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.set_style_url(&url))?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Loads the map's style from ``json``.
+    ///
+    /// The command completes once the style has parsed, and the map's style is then loaded, as
+    /// :meth:``set_style_url` <mln.maps.Map.set_style_url>` describes. The style's sources, sprites,
+    /// and glyphs load in the background.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.InvalidArgumentError: when the JSON isn't a valid style. The map keeps its
+    ///     current style.
+    #[pyo3(signature = (json))]
+    fn set_style_json<'py>(
+        &self,
+        py: Python<'py>,
+        json: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let json = runtime::value::json(json, Name::Arg("json"))?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.set_style_json(json))?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Reads the JSON of the style that the map loaded.
+    ///
+    /// The JSON doesn't include the changes made to the style since it loaded.
+    ///
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = ())]
+    async fn get_loaded_style_json(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.get_loaded_style_json())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(runtime::value::encode_json(py, &value)?.unbind())
+        })
+    }
+
+    /// Reads the URL of the map's style, which is empty when the style came from
+    /// :meth:``set_style_json` <mln.maps.Map.set_style_json>`.
+    ///
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = ())]
+    async fn get_style_url(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.get_style_url())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(runtime::value::encode(py, value)?.unbind())
+        })
+    }
+
+    /// Selects the events that the map reports.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = (mask))]
+    fn set_event_mask<'py>(
+        &self,
+        py: Python<'py>,
+        mask: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let mask = crate::generated::runtime::decode_runtime_events(
+            mask,
+            Name::Arg("mask"),
+        )?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.set_event_mask(mask))?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Logs debugging information about the map's style and sources.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = ())]
+    fn dump_debug_logs<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.dump_debug_logs())?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Sets how the map orients and constrains its view.
+    ///
+    /// Settings that the options leave out keep their values.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :param center_clamped_to_ground: Whether the camera's center stands on the terrain, in place of
+    ///     the center altitude it's given, the style's included. On at first.
+    /// :param globe_free_bearing: Whether drags and zooms on a globe turn the bearing to keep the
+    ///     planet's orientation, which lets a drag carry the camera over a pole. Off at first.
+    /// :raises ~mln.errors.InvalidArgumentError: when the :meth:`frustum offset
+    ///     <mln.maps.Map.set_viewport_options>` isn't finite and at least 0.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(
+        signature = (
+            *,
+            north_orientation = None,
+            constrain_mode = None,
+            frustum_offset = None,
+            center_clamped_to_ground = None,
+            globe_free_bearing = None
+        )
+    )]
+    fn set_viewport_options<'py>(
+        &self,
+        py: Python<'py>,
+        north_orientation: Option<&Bound<'py, PyAny>>,
+        constrain_mode: Option<&Bound<'py, PyAny>>,
+        frustum_offset: Option<&Bound<'py, PyAny>>,
+        center_clamped_to_ground: Option<&Bound<'py, PyAny>>,
+        globe_free_bearing: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let north_orientation = runtime::value::optional_arg(
+            north_orientation,
+            |value| runtime::value::enumeration(value, Name::Arg("north_orientation")),
+        )?;
+        let constrain_mode = runtime::value::optional_arg(
+            constrain_mode,
+            |value| runtime::value::enumeration(value, Name::Arg("constrain_mode")),
+        )?;
+        let frustum_offset = runtime::value::optional_arg(
+            frustum_offset,
+            |value| decode_edge_insets(value, Name::Arg("frustum_offset")),
+        )?;
+        let center_clamped_to_ground = runtime::value::optional_arg(
+            center_clamped_to_ground,
+            |value| runtime::value::extract(value, Name::Arg("center_clamped_to_ground")),
+        )?;
+        let globe_free_bearing = runtime::value::optional_arg(
+            globe_free_bearing,
+            |value| runtime::value::extract(value, Name::Arg("globe_free_bearing")),
+        )?;
+        let param_options = api::camera::MapViewportOptions {
+            north_orientation,
+            constrain_mode,
+            frustum_offset,
+            center_clamped_to_ground,
+            globe_free_bearing,
+        };
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.set_viewport_options(param_options),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Sets how the map picks the tiles to load, and at what detail.
+    ///
+    /// Settings that the options leave out keep their values.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :param prefetch_zoom_delta: How many zoom levels lower the map also loads tiles for, so it can
+    ///     show a coarse map while the current tiles load, up to 255. 0 loads only the current tiles.
+    /// :param lod_min_radius: The radius around the view point, in tiles, that keeps full detail.
+    /// :param lod_scale: Scales the distance to the view point. Above 1 lowers the detail.
+    /// :param lod_pitch_threshold: The pitch, in degrees, above which the map lowers the detail.
+    /// :param lod_zoom_shift: Zoom levels to add for picking the detail. Below 0 loads fewer tiles.
+    /// :param lod_mode: :attr:``TileLodMode::Distance` <mln.maps.TileLodMode.DISTANCE>` ignores the
+    ///     :meth:`minimum radius <mln.maps.Map.set_tile_options>`.
+    /// :raises ~mln.errors.InvalidArgumentError: when the :meth:`prefetch zoom delta
+    ///     <mln.maps.Map.set_tile_options>` is above 255, or a number isn't finite.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(
+        signature = (
+            *,
+            prefetch_zoom_delta = None,
+            lod_min_radius = None,
+            lod_scale = None,
+            lod_pitch_threshold = None,
+            lod_zoom_shift = None,
+            lod_mode = None
+        )
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is an argument of the Python function"
+    )]
+    fn set_tile_options<'py>(
+        &self,
+        py: Python<'py>,
+        prefetch_zoom_delta: Option<&Bound<'py, PyAny>>,
+        lod_min_radius: Option<&Bound<'py, PyAny>>,
+        lod_scale: Option<&Bound<'py, PyAny>>,
+        lod_pitch_threshold: Option<&Bound<'py, PyAny>>,
+        lod_zoom_shift: Option<&Bound<'py, PyAny>>,
+        lod_mode: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let prefetch_zoom_delta = runtime::value::optional_arg(
+            prefetch_zoom_delta,
+            |value| runtime::value::extract(value, Name::Arg("prefetch_zoom_delta")),
+        )?;
+        let lod_min_radius = runtime::value::optional_arg(
+            lod_min_radius,
+            |value| runtime::value::extract(value, Name::Arg("lod_min_radius")),
+        )?;
+        let lod_scale = runtime::value::optional_arg(
+            lod_scale,
+            |value| runtime::value::extract(value, Name::Arg("lod_scale")),
+        )?;
+        let lod_pitch_threshold = runtime::value::optional_arg(
+            lod_pitch_threshold,
+            |value| runtime::value::extract(value, Name::Arg("lod_pitch_threshold")),
+        )?;
+        let lod_zoom_shift = runtime::value::optional_arg(
+            lod_zoom_shift,
+            |value| runtime::value::extract(value, Name::Arg("lod_zoom_shift")),
+        )?;
+        let lod_mode = runtime::value::optional_arg(
+            lod_mode,
+            |value| runtime::value::enumeration(value, Name::Arg("lod_mode")),
+        )?;
+        let param_options = api::camera::MapTileOptions {
+            prefetch_zoom_delta,
+            lod_min_radius,
+            lod_scale,
+            lod_pitch_threshold,
+            lod_zoom_shift,
+            lod_mode,
+        };
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.set_tile_options(param_options))?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Moves the camera, at once or with an animation, and completes once the change ends.
+    ///
+    /// Camera fields that the camera options leave out keep their values, and the change stops any
+    /// running animation of the fields that it sets. A :attr:`jump <mln.camera.CameraUpdateMode.JUMP>`
+    /// ends as soon as the camera moves.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :param center_altitude: The altitude of the center, in meters above sea level.
+    /// :param padding: Insets from the map's edges. The camera centers within the rest.
+    /// :param anchor: The screen point that a change to the zoom, bearing, or pitch keeps in place. A
+    ///     ``center`` overrides it.
+    /// :param bearing: The rotation from north, in degrees.
+    /// :param pitch: The tilt toward the horizon, in degrees. 0 looks straight down.
+    /// :param roll: The roll, in degrees.
+    /// :param field_of_view: The vertical field of view, in degrees.
+    /// :param duration_ms: How long the change takes, in milliseconds.
+    /// :param velocity: The average speed of a :attr:`fly <mln.camera.CameraUpdateMode.FLY>`, in
+    ///     screens per second. A ``duration`` overrides it.
+    /// :param min_zoom: The zoom level at the peak of a :attr:`fly <mln.camera.CameraUpdateMode.FLY>`.
+    /// :param max_duration_ms: The longest a :attr:`fly <mln.camera.CameraUpdateMode.FLY>` may take, in
+    ///     milliseconds. A fly whose duration, set or derived from the ``velocity``, is longer moves
+    ///     the camera at once instead, and so does one too slow for the library to time, without it.
+    ///     Other changes ignore it.
+    /// :param easing: The timing curve of the change.
+    /// :param transition_id: An ID that :meth:`~mln.maps.Map.cancel_camera_transitions_with_id` cancels
+    ///     the change by. Several changes can share one.
+    /// :raises ~mln.errors.InvalidArgumentError: when a part of the camera or the animation is out of
+    ///     range, such as a number that isn't finite.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(
+        signature = (
+            mode,
+            *,
+            center = None,
+            center_altitude = None,
+            padding = None,
+            anchor = None,
+            zoom = None,
+            bearing = None,
+            pitch = None,
+            roll = None,
+            field_of_view = None,
+            duration_ms = None,
+            velocity = None,
+            min_zoom = None,
+            max_duration_ms = None,
+            easing = None,
+            transition_id = None
+        )
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is an argument of the Python function"
+    )]
+    fn update_camera<'py>(
+        &self,
+        py: Python<'py>,
+        mode: &Bound<'py, PyAny>,
+        center: Option<&Bound<'py, PyAny>>,
+        center_altitude: Option<&Bound<'py, PyAny>>,
+        padding: Option<&Bound<'py, PyAny>>,
+        anchor: Option<&Bound<'py, PyAny>>,
+        zoom: Option<&Bound<'py, PyAny>>,
+        bearing: Option<&Bound<'py, PyAny>>,
+        pitch: Option<&Bound<'py, PyAny>>,
+        roll: Option<&Bound<'py, PyAny>>,
+        field_of_view: Option<&Bound<'py, PyAny>>,
+        duration_ms: Option<&Bound<'py, PyAny>>,
+        velocity: Option<&Bound<'py, PyAny>>,
+        min_zoom: Option<&Bound<'py, PyAny>>,
+        max_duration_ms: Option<&Bound<'py, PyAny>>,
+        easing: Option<&Bound<'py, PyAny>>,
+        transition_id: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let mode = runtime::value::enumeration(mode, Name::Arg("mode"))?;
+        let center = runtime::value::optional_arg(
+            center,
+            |value| decode_lat_lng(value, Name::Arg("center")),
+        )?;
+        let center_altitude = runtime::value::optional_arg(
+            center_altitude,
+            |value| runtime::value::extract(value, Name::Arg("center_altitude")),
+        )?;
+        let padding = runtime::value::optional_arg(
+            padding,
+            |value| decode_edge_insets(value, Name::Arg("padding")),
+        )?;
+        let anchor = runtime::value::optional_arg(
+            anchor,
+            |value| decode_screen_point(value, Name::Arg("anchor")),
+        )?;
+        let zoom = runtime::value::optional_arg(
+            zoom,
+            |value| runtime::value::extract(value, Name::Arg("zoom")),
+        )?;
+        let bearing = runtime::value::optional_arg(
+            bearing,
+            |value| runtime::value::extract(value, Name::Arg("bearing")),
+        )?;
+        let pitch = runtime::value::optional_arg(
+            pitch,
+            |value| runtime::value::extract(value, Name::Arg("pitch")),
+        )?;
+        let roll = runtime::value::optional_arg(
+            roll,
+            |value| runtime::value::extract(value, Name::Arg("roll")),
+        )?;
+        let field_of_view = runtime::value::optional_arg(
+            field_of_view,
+            |value| runtime::value::extract(value, Name::Arg("field_of_view")),
+        )?;
+        let param_options = api::map::CameraOptions {
+            center,
+            center_altitude,
+            padding,
+            anchor,
+            zoom,
+            bearing,
+            pitch,
+            roll,
+            field_of_view,
+        };
+        let duration_ms = runtime::value::optional_arg(
+            duration_ms,
+            |value| runtime::value::extract(value, Name::Arg("duration_ms")),
+        )?;
+        let velocity = runtime::value::optional_arg(
+            velocity,
+            |value| runtime::value::extract(value, Name::Arg("velocity")),
+        )?;
+        let min_zoom = runtime::value::optional_arg(
+            min_zoom,
+            |value| runtime::value::extract(value, Name::Arg("min_zoom")),
+        )?;
+        let max_duration_ms = runtime::value::optional_arg(
+            max_duration_ms,
+            |value| runtime::value::extract(value, Name::Arg("max_duration_ms")),
+        )?;
+        let easing = runtime::value::optional_arg(
+            easing,
+            |value| decode_unit_bezier(value, Name::Arg("easing")),
+        )?;
+        let transition_id = runtime::value::optional_arg(
+            transition_id,
+            |value| runtime::value::extract(value, Name::Arg("transition_id")),
+        )?;
+        let param_animation = api::camera::AnimationOptions {
+            duration_ms,
+            velocity,
+            min_zoom,
+            max_duration_ms,
+            easing,
+            transition_id,
+        };
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.update_camera(mode, param_options, param_animation),
+        )?;
+        runtime::completion::sent(
+            py,
+            started,
+            crate::generated::camera::encode_camera_transition_end,
+        )
+    }
+
+    /// Moves the camera relative to where it is, and completes once the change ends.
+    ///
+    /// The delta can pan the map's content by an offset on the screen, scale the zoom, and add to the
+    /// bearing and pitch. An anchor keeps one screen point in place while the scale, bearing, or pitch
+    /// changes.
+    ///
+    /// A delta that replaces an animated one starts from where that animation left the camera, so the
+    /// rest of the replaced change never happens. To reach an exact camera, use
+    /// :meth:``update_camera` <mln.maps.Map.update_camera>`.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :param offset: Moves the map's content this far on the screen, as a drag does.
+    /// :param scale: Multiplies the map's scale. 2 zooms in by one level.
+    /// :param bearing: Degrees to add to the bearing.
+    /// :param pitch: Degrees to add to the pitch.
+    /// :param anchor: The screen point that the :meth:`scale <mln.maps.Map.apply_camera_delta>`,
+    ///     :meth:`bearing <mln.maps.Map.apply_camera_delta>`, and :meth:`pitch
+    ///     <mln.maps.Map.apply_camera_delta>` keep in place. It needs one of them, and it combines with
+    ///     an :meth:`offset <mln.maps.Map.apply_camera_delta>` only in a change without a duration.
+    /// :param duration_ms: How long the change takes, in milliseconds.
+    /// :param velocity: The average speed of a :attr:`fly <mln.camera.CameraUpdateMode.FLY>`, in
+    ///     screens per second. A ``duration`` overrides it.
+    /// :param min_zoom: The zoom level at the peak of a :attr:`fly <mln.camera.CameraUpdateMode.FLY>`.
+    /// :param max_duration_ms: The longest a :attr:`fly <mln.camera.CameraUpdateMode.FLY>` may take, in
+    ///     milliseconds. A fly whose duration, set or derived from the ``velocity``, is longer moves
+    ///     the camera at once instead, and so does one too slow for the library to time, without it.
+    ///     Other changes ignore it.
+    /// :param easing: The timing curve of the change.
+    /// :param transition_id: An ID that :meth:`~mln.maps.Map.cancel_camera_transitions_with_id` cancels
+    ///     the change by. Several changes can share one.
+    /// :raises ~mln.errors.InvalidArgumentError: when a part of the delta or the animation is out of
+    ///     range, or an anchor has no :meth:`scale <mln.maps.Map.apply_camera_delta>`, :meth:`bearing
+    ///     <mln.maps.Map.apply_camera_delta>`, or :meth:`pitch <mln.maps.Map.apply_camera_delta>` to
+    ///     hold in place.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(
+        signature = (
+            *,
+            offset = None,
+            scale = None,
+            bearing = None,
+            pitch = None,
+            anchor = None,
+            duration_ms = None,
+            velocity = None,
+            min_zoom = None,
+            max_duration_ms = None,
+            easing = None,
+            transition_id = None
+        )
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is an argument of the Python function"
+    )]
+    fn apply_camera_delta<'py>(
+        &self,
+        py: Python<'py>,
+        offset: Option<&Bound<'py, PyAny>>,
+        scale: Option<&Bound<'py, PyAny>>,
+        bearing: Option<&Bound<'py, PyAny>>,
+        pitch: Option<&Bound<'py, PyAny>>,
+        anchor: Option<&Bound<'py, PyAny>>,
+        duration_ms: Option<&Bound<'py, PyAny>>,
+        velocity: Option<&Bound<'py, PyAny>>,
+        min_zoom: Option<&Bound<'py, PyAny>>,
+        max_duration_ms: Option<&Bound<'py, PyAny>>,
+        easing: Option<&Bound<'py, PyAny>>,
+        transition_id: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let offset = runtime::value::optional_arg(
+            offset,
+            |value| decode_screen_point(value, Name::Arg("offset")),
+        )?;
+        let scale = runtime::value::optional_arg(
+            scale,
+            |value| runtime::value::extract(value, Name::Arg("scale")),
+        )?;
+        let bearing = runtime::value::optional_arg(
+            bearing,
+            |value| runtime::value::extract(value, Name::Arg("bearing")),
+        )?;
+        let pitch = runtime::value::optional_arg(
+            pitch,
+            |value| runtime::value::extract(value, Name::Arg("pitch")),
+        )?;
+        let anchor = runtime::value::optional_arg(
+            anchor,
+            |value| decode_screen_point(value, Name::Arg("anchor")),
+        )?;
+        let param_delta = api::camera::CameraDelta {
+            offset,
+            scale,
+            bearing,
+            pitch,
+            anchor,
+        };
+        let duration_ms = runtime::value::optional_arg(
+            duration_ms,
+            |value| runtime::value::extract(value, Name::Arg("duration_ms")),
+        )?;
+        let velocity = runtime::value::optional_arg(
+            velocity,
+            |value| runtime::value::extract(value, Name::Arg("velocity")),
+        )?;
+        let min_zoom = runtime::value::optional_arg(
+            min_zoom,
+            |value| runtime::value::extract(value, Name::Arg("min_zoom")),
+        )?;
+        let max_duration_ms = runtime::value::optional_arg(
+            max_duration_ms,
+            |value| runtime::value::extract(value, Name::Arg("max_duration_ms")),
+        )?;
+        let easing = runtime::value::optional_arg(
+            easing,
+            |value| decode_unit_bezier(value, Name::Arg("easing")),
+        )?;
+        let transition_id = runtime::value::optional_arg(
+            transition_id,
+            |value| runtime::value::extract(value, Name::Arg("transition_id")),
+        )?;
+        let param_animation = api::camera::AnimationOptions {
+            duration_ms,
+            velocity,
+            min_zoom,
+            max_duration_ms,
+            easing,
+            transition_id,
+        };
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.apply_camera_delta(param_delta, param_animation),
+        )?;
+        runtime::completion::sent(
+            py,
+            started,
+            crate::generated::camera::encode_camera_transition_end,
+        )
+    }
+
+    /// Stops every running camera animation where it is.
+    ///
+    /// Each stopped change ends as :attr:`cancelled <mln.camera.CameraTransitionOutcome.CANCELLED>`.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = ())]
+    fn cancel_camera_transitions<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.cancel_camera_transitions())?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Stops the running camera animations whose ``transition ID`` is ``transition_id``.
+    ///
+    /// Other animations keep running. Each stopped change ends as
+    /// :attr:`cancelled <mln.camera.CameraTransitionOutcome.CANCELLED>`.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = (transition_id))]
+    fn cancel_camera_transitions_with_id<'py>(
+        &self,
+        py: Python<'py>,
+        transition_id: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let transition_id = runtime::value::extract(
+            transition_id,
+            Name::Arg("transition_id"),
+        )?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.cancel_camera_transitions_with_id(transition_id),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Reads the map's camera, after the map applies the commands sent before.
+    ///
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = ())]
+    async fn get_camera(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.get_camera())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(crate::generated::camera::encode_camera_query_result(py, value)?.unbind())
+        })
+    }
+
+    /// Computes a camera that fits ``bounds`` in the map's view.
+    ///
+    /// The camera sets the center, zoom, padding, bearing, and pitch, so moving to it shows the view
+    /// that it fits. Its zoom stays within the map's zoom limits.
+    ///
+    /// :param margin: Space to leave between the area and each edge of the padded view. Without it,
+    ///     none. An uneven margin moves the area off the camera's center.
+    /// :param padding: The camera's padding. Without it, the camera keeps the padding that the map's
+    ///     camera animations head for, or else the map's padding.
+    /// :param bearing: The rotation from north, in degrees. Without it, the map's.
+    /// :param pitch: The tilt toward the horizon, in degrees. Without it, the map's.
+    /// :param max_zoom: The highest zoom that the fit may choose, as for an area too small to fill the
+    ///     view. Without it, the map's maximum zoom.
+    /// :raises ~mln.errors.InvalidArgumentError: when the bounds aren't on the globe or their southwest
+    ///     isn't south and west of their northeast, or a part of the fit is out of range.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.InvalidArgumentError: when the padding and margin leave no room for the
+    ///     area.
+    #[pyo3(
+        signature = (
+            bounds,
+            *,
+            margin = None,
+            padding = None,
+            bearing = None,
+            pitch = None,
+            max_zoom = None
+        )
+    )]
+    async fn camera_for_lat_lng_bounds(
+        &self,
+        bounds: Py<PyAny>,
+        margin: Option<Py<PyAny>>,
+        padding: Option<Py<PyAny>>,
+        bearing: Option<Py<PyAny>>,
+        pitch: Option<Py<PyAny>>,
+        max_zoom: Option<Py<PyAny>>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let bounds = bounds.bind(py);
+            let margin = margin.as_ref().map(|value| value.bind(py));
+            let padding = padding.as_ref().map(|value| value.bind(py));
+            let bearing = bearing.as_ref().map(|value| value.bind(py));
+            let pitch = pitch.as_ref().map(|value| value.bind(py));
+            let max_zoom = max_zoom.as_ref().map(|value| value.bind(py));
+            let bounds = decode_lat_lng_bounds(bounds, Name::Arg("bounds"))?;
+            let margin = runtime::value::optional_arg(
+                margin,
+                |value| decode_edge_insets(value, Name::Arg("margin")),
+            )?;
+            let padding = runtime::value::optional_arg(
+                padding,
+                |value| decode_edge_insets(value, Name::Arg("padding")),
+            )?;
+            let bearing = runtime::value::optional_arg(
+                bearing,
+                |value| runtime::value::extract(value, Name::Arg("bearing")),
+            )?;
+            let pitch = runtime::value::optional_arg(
+                pitch,
+                |value| runtime::value::extract(value, Name::Arg("pitch")),
+            )?;
+            let max_zoom = runtime::value::optional_arg(
+                max_zoom,
+                |value| runtime::value::extract(value, Name::Arg("max_zoom")),
+            )?;
+            let param_fit_options = api::camera::CameraFitOptions {
+                margin,
+                padding,
+                bearing,
+                pitch,
+                max_zoom,
+            };
+            let object = self.0.get(py)?;
+            runtime::call(
+                py,
+                move || object.camera_for_lat_lng_bounds(bounds, param_fit_options),
+            )
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(encode_camera_options(py, value)?.unbind())
+        })
+    }
+
+    /// Computes a camera that fits ``coordinates`` in the map's view, as
+    /// :meth:``camera_for_lat_lng_bounds` <mln.maps.Map.camera_for_lat_lng_bounds>` does.
+    ///
+    /// :param margin: Space to leave between the area and each edge of the padded view. Without it,
+    ///     none. An uneven margin moves the area off the camera's center.
+    /// :param padding: The camera's padding. Without it, the camera keeps the padding that the map's
+    ///     camera animations head for, or else the map's padding.
+    /// :param bearing: The rotation from north, in degrees. Without it, the map's.
+    /// :param pitch: The tilt toward the horizon, in degrees. Without it, the map's.
+    /// :param max_zoom: The highest zoom that the fit may choose, as for an area too small to fill the
+    ///     view. Without it, the map's maximum zoom.
+    /// :raises ~mln.errors.InvalidArgumentError: when there are no coordinates, one isn't on the globe,
+    ///     or a part of the fit is out of range.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.InvalidArgumentError: when the padding and margin leave no room for the
+    ///     area.
+    #[pyo3(
+        signature = (
+            coordinates,
+            *,
+            margin = None,
+            padding = None,
+            bearing = None,
+            pitch = None,
+            max_zoom = None
+        )
+    )]
+    async fn camera_for_lat_lngs(
+        &self,
+        coordinates: Py<PyAny>,
+        margin: Option<Py<PyAny>>,
+        padding: Option<Py<PyAny>>,
+        bearing: Option<Py<PyAny>>,
+        pitch: Option<Py<PyAny>>,
+        max_zoom: Option<Py<PyAny>>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let coordinates = coordinates.bind(py);
+            let margin = margin.as_ref().map(|value| value.bind(py));
+            let padding = padding.as_ref().map(|value| value.bind(py));
+            let bearing = bearing.as_ref().map(|value| value.bind(py));
+            let pitch = pitch.as_ref().map(|value| value.bind(py));
+            let max_zoom = max_zoom.as_ref().map(|value| value.bind(py));
+            let coordinates = runtime::value::list(
+                coordinates,
+                Name::Arg("coordinates"),
+                decode_lat_lng,
+            )?;
+            let margin = runtime::value::optional_arg(
+                margin,
+                |value| decode_edge_insets(value, Name::Arg("margin")),
+            )?;
+            let padding = runtime::value::optional_arg(
+                padding,
+                |value| decode_edge_insets(value, Name::Arg("padding")),
+            )?;
+            let bearing = runtime::value::optional_arg(
+                bearing,
+                |value| runtime::value::extract(value, Name::Arg("bearing")),
+            )?;
+            let pitch = runtime::value::optional_arg(
+                pitch,
+                |value| runtime::value::extract(value, Name::Arg("pitch")),
+            )?;
+            let max_zoom = runtime::value::optional_arg(
+                max_zoom,
+                |value| runtime::value::extract(value, Name::Arg("max_zoom")),
+            )?;
+            let param_fit_options = api::camera::CameraFitOptions {
+                margin,
+                padding,
+                bearing,
+                pitch,
+                max_zoom,
+            };
+            let object = self.0.get(py)?;
+            runtime::call(
+                py,
+                move || object.camera_for_lat_lngs(&coordinates, param_fit_options),
+            )
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(encode_camera_options(py, value)?.unbind())
+        })
+    }
+
+    /// Computes a camera that fits a GeoJSON geometry in the map's view, as
+    /// :meth:``camera_for_lat_lng_bounds` <mln.maps.Map.camera_for_lat_lng_bounds>` does.
+    ///
+    /// The geometry is a GeoJSON geometry object with at least one coordinate, not a feature.
+    ///
+    /// :param margin: Space to leave between the area and each edge of the padded view. Without it,
+    ///     none. An uneven margin moves the area off the camera's center.
+    /// :param padding: The camera's padding. Without it, the camera keeps the padding that the map's
+    ///     camera animations head for, or else the map's padding.
+    /// :param bearing: The rotation from north, in degrees. Without it, the map's.
+    /// :param pitch: The tilt toward the horizon, in degrees. Without it, the map's.
+    /// :param max_zoom: The highest zoom that the fit may choose, as for an area too small to fill the
+    ///     view. Without it, the map's maximum zoom.
+    /// :raises ~mln.errors.InvalidArgumentError: when the geometry isn't a GeoJSON geometry with a
+    ///     coordinate, or a part of the fit is out of range.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.InvalidArgumentError: when the padding and margin leave no room for the
+    ///     area.
+    #[pyo3(
+        signature = (
+            geometry,
+            *,
+            margin = None,
+            padding = None,
+            bearing = None,
+            pitch = None,
+            max_zoom = None
+        )
+    )]
+    async fn camera_for_geometry(
+        &self,
+        geometry: Py<PyAny>,
+        margin: Option<Py<PyAny>>,
+        padding: Option<Py<PyAny>>,
+        bearing: Option<Py<PyAny>>,
+        pitch: Option<Py<PyAny>>,
+        max_zoom: Option<Py<PyAny>>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let geometry = geometry.bind(py);
+            let margin = margin.as_ref().map(|value| value.bind(py));
+            let padding = padding.as_ref().map(|value| value.bind(py));
+            let bearing = bearing.as_ref().map(|value| value.bind(py));
+            let pitch = pitch.as_ref().map(|value| value.bind(py));
+            let max_zoom = max_zoom.as_ref().map(|value| value.bind(py));
+            let geometry = runtime::value::json(geometry, Name::Arg("geometry"))?;
+            let margin = runtime::value::optional_arg(
+                margin,
+                |value| decode_edge_insets(value, Name::Arg("margin")),
+            )?;
+            let padding = runtime::value::optional_arg(
+                padding,
+                |value| decode_edge_insets(value, Name::Arg("padding")),
+            )?;
+            let bearing = runtime::value::optional_arg(
+                bearing,
+                |value| runtime::value::extract(value, Name::Arg("bearing")),
+            )?;
+            let pitch = runtime::value::optional_arg(
+                pitch,
+                |value| runtime::value::extract(value, Name::Arg("pitch")),
+            )?;
+            let max_zoom = runtime::value::optional_arg(
+                max_zoom,
+                |value| runtime::value::extract(value, Name::Arg("max_zoom")),
+            )?;
+            let param_fit_options = api::camera::CameraFitOptions {
+                margin,
+                padding,
+                bearing,
+                pitch,
+                max_zoom,
+            };
+            let object = self.0.get(py)?;
+            runtime::call(
+                py,
+                move || object.camera_for_geometry(geometry, param_fit_options),
+            )
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(encode_camera_options(py, value)?.unbind())
+        })
+    }
+
+    /// Moves the camera to fit ``bounds`` in the map's view, at once or with an animation, and
+    /// completes once the change ends.
+    ///
+    /// The camera is the one that
+    /// :meth:``camera_for_lat_lng_bounds` <mln.maps.Map.camera_for_lat_lng_bounds>` computes after the
+    /// commands sent before this one apply. Animations of the padding, bearing, and pitch that the fit
+    /// leaves out keep running, unless the change's center stops them, as
+    /// :attr:`~mln.camera.CameraTransitionOutcome.REPLACED` describes.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :param margin: Space to leave between the area and each edge of the padded view. Without it,
+    ///     none. An uneven margin moves the area off the camera's center.
+    /// :param padding: The camera's padding. Without it, the camera keeps the padding that the map's
+    ///     camera animations head for, or else the map's padding.
+    /// :param bearing: The rotation from north, in degrees. Without it, the map's.
+    /// :param pitch: The tilt toward the horizon, in degrees. Without it, the map's.
+    /// :param max_zoom: The highest zoom that the fit may choose, as for an area too small to fill the
+    ///     view. Without it, the map's maximum zoom.
+    /// :param duration_ms: How long the change takes, in milliseconds.
+    /// :param velocity: The average speed of a :attr:`fly <mln.camera.CameraUpdateMode.FLY>`, in
+    ///     screens per second. A ``duration`` overrides it.
+    /// :param min_zoom: The zoom level at the peak of a :attr:`fly <mln.camera.CameraUpdateMode.FLY>`.
+    /// :param max_duration_ms: The longest a :attr:`fly <mln.camera.CameraUpdateMode.FLY>` may take, in
+    ///     milliseconds. A fly whose duration, set or derived from the ``velocity``, is longer moves
+    ///     the camera at once instead, and so does one too slow for the library to time, without it.
+    ///     Other changes ignore it.
+    /// :param easing: The timing curve of the change.
+    /// :param transition_id: An ID that :meth:`~mln.maps.Map.cancel_camera_transitions_with_id` cancels
+    ///     the change by. Several changes can share one.
+    /// :raises ~mln.errors.InvalidArgumentError: when the bounds aren't on the globe or their southwest
+    ///     isn't south and west of their northeast, or a part of the fit or the animation is out of
+    ///     range.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.InvalidArgumentError: when the padding and margin leave no room for the
+    ///     area. The camera doesn't move.
+    #[pyo3(
+        signature = (
+            bounds,
+            mode,
+            *,
+            margin = None,
+            padding = None,
+            bearing = None,
+            pitch = None,
+            max_zoom = None,
+            duration_ms = None,
+            velocity = None,
+            min_zoom = None,
+            max_duration_ms = None,
+            easing = None,
+            transition_id = None
+        )
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is an argument of the Python function"
+    )]
+    fn fit_camera_to_lat_lng_bounds<'py>(
+        &self,
+        py: Python<'py>,
+        bounds: &Bound<'py, PyAny>,
+        mode: &Bound<'py, PyAny>,
+        margin: Option<&Bound<'py, PyAny>>,
+        padding: Option<&Bound<'py, PyAny>>,
+        bearing: Option<&Bound<'py, PyAny>>,
+        pitch: Option<&Bound<'py, PyAny>>,
+        max_zoom: Option<&Bound<'py, PyAny>>,
+        duration_ms: Option<&Bound<'py, PyAny>>,
+        velocity: Option<&Bound<'py, PyAny>>,
+        min_zoom: Option<&Bound<'py, PyAny>>,
+        max_duration_ms: Option<&Bound<'py, PyAny>>,
+        easing: Option<&Bound<'py, PyAny>>,
+        transition_id: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let bounds = decode_lat_lng_bounds(bounds, Name::Arg("bounds"))?;
+        let mode = runtime::value::enumeration(mode, Name::Arg("mode"))?;
+        let margin = runtime::value::optional_arg(
+            margin,
+            |value| decode_edge_insets(value, Name::Arg("margin")),
+        )?;
+        let padding = runtime::value::optional_arg(
+            padding,
+            |value| decode_edge_insets(value, Name::Arg("padding")),
+        )?;
+        let bearing = runtime::value::optional_arg(
+            bearing,
+            |value| runtime::value::extract(value, Name::Arg("bearing")),
+        )?;
+        let pitch = runtime::value::optional_arg(
+            pitch,
+            |value| runtime::value::extract(value, Name::Arg("pitch")),
+        )?;
+        let max_zoom = runtime::value::optional_arg(
+            max_zoom,
+            |value| runtime::value::extract(value, Name::Arg("max_zoom")),
+        )?;
+        let param_fit_options = api::camera::CameraFitOptions {
+            margin,
+            padding,
+            bearing,
+            pitch,
+            max_zoom,
+        };
+        let duration_ms = runtime::value::optional_arg(
+            duration_ms,
+            |value| runtime::value::extract(value, Name::Arg("duration_ms")),
+        )?;
+        let velocity = runtime::value::optional_arg(
+            velocity,
+            |value| runtime::value::extract(value, Name::Arg("velocity")),
+        )?;
+        let min_zoom = runtime::value::optional_arg(
+            min_zoom,
+            |value| runtime::value::extract(value, Name::Arg("min_zoom")),
+        )?;
+        let max_duration_ms = runtime::value::optional_arg(
+            max_duration_ms,
+            |value| runtime::value::extract(value, Name::Arg("max_duration_ms")),
+        )?;
+        let easing = runtime::value::optional_arg(
+            easing,
+            |value| decode_unit_bezier(value, Name::Arg("easing")),
+        )?;
+        let transition_id = runtime::value::optional_arg(
+            transition_id,
+            |value| runtime::value::extract(value, Name::Arg("transition_id")),
+        )?;
+        let param_animation = api::camera::AnimationOptions {
+            duration_ms,
+            velocity,
+            min_zoom,
+            max_duration_ms,
+            easing,
+            transition_id,
+        };
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || {
+                object
+                    .fit_camera_to_lat_lng_bounds(
+                        bounds,
+                        mode,
+                        param_fit_options,
+                        param_animation,
+                    )
+            },
+        )?;
+        runtime::completion::sent(
+            py,
+            started,
+            crate::generated::camera::encode_camera_transition_end,
+        )
+    }
+
+    /// Moves the camera to fit ``coordinates`` in the map's view, as
+    /// :meth:`~mln.maps.Map.fit_camera_to_lat_lng_bounds` does.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :param margin: Space to leave between the area and each edge of the padded view. Without it,
+    ///     none. An uneven margin moves the area off the camera's center.
+    /// :param padding: The camera's padding. Without it, the camera keeps the padding that the map's
+    ///     camera animations head for, or else the map's padding.
+    /// :param bearing: The rotation from north, in degrees. Without it, the map's.
+    /// :param pitch: The tilt toward the horizon, in degrees. Without it, the map's.
+    /// :param max_zoom: The highest zoom that the fit may choose, as for an area too small to fill the
+    ///     view. Without it, the map's maximum zoom.
+    /// :param duration_ms: How long the change takes, in milliseconds.
+    /// :param velocity: The average speed of a :attr:`fly <mln.camera.CameraUpdateMode.FLY>`, in
+    ///     screens per second. A ``duration`` overrides it.
+    /// :param min_zoom: The zoom level at the peak of a :attr:`fly <mln.camera.CameraUpdateMode.FLY>`.
+    /// :param max_duration_ms: The longest a :attr:`fly <mln.camera.CameraUpdateMode.FLY>` may take, in
+    ///     milliseconds. A fly whose duration, set or derived from the ``velocity``, is longer moves
+    ///     the camera at once instead, and so does one too slow for the library to time, without it.
+    ///     Other changes ignore it.
+    /// :param easing: The timing curve of the change.
+    /// :param transition_id: An ID that :meth:`~mln.maps.Map.cancel_camera_transitions_with_id` cancels
+    ///     the change by. Several changes can share one.
+    /// :raises ~mln.errors.InvalidArgumentError: when there are no coordinates, one isn't on the globe,
+    ///     or a part of the fit or the animation is out of range.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.InvalidArgumentError: when the padding and margin leave no room for the
+    ///     area. The camera doesn't move.
+    #[pyo3(
+        signature = (
+            coordinates,
+            mode,
+            *,
+            margin = None,
+            padding = None,
+            bearing = None,
+            pitch = None,
+            max_zoom = None,
+            duration_ms = None,
+            velocity = None,
+            min_zoom = None,
+            max_duration_ms = None,
+            easing = None,
+            transition_id = None
+        )
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is an argument of the Python function"
+    )]
+    fn fit_camera_to_lat_lngs<'py>(
+        &self,
+        py: Python<'py>,
+        coordinates: &Bound<'py, PyAny>,
+        mode: &Bound<'py, PyAny>,
+        margin: Option<&Bound<'py, PyAny>>,
+        padding: Option<&Bound<'py, PyAny>>,
+        bearing: Option<&Bound<'py, PyAny>>,
+        pitch: Option<&Bound<'py, PyAny>>,
+        max_zoom: Option<&Bound<'py, PyAny>>,
+        duration_ms: Option<&Bound<'py, PyAny>>,
+        velocity: Option<&Bound<'py, PyAny>>,
+        min_zoom: Option<&Bound<'py, PyAny>>,
+        max_duration_ms: Option<&Bound<'py, PyAny>>,
+        easing: Option<&Bound<'py, PyAny>>,
+        transition_id: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let coordinates = runtime::value::list(
+            coordinates,
+            Name::Arg("coordinates"),
+            decode_lat_lng,
+        )?;
+        let mode = runtime::value::enumeration(mode, Name::Arg("mode"))?;
+        let margin = runtime::value::optional_arg(
+            margin,
+            |value| decode_edge_insets(value, Name::Arg("margin")),
+        )?;
+        let padding = runtime::value::optional_arg(
+            padding,
+            |value| decode_edge_insets(value, Name::Arg("padding")),
+        )?;
+        let bearing = runtime::value::optional_arg(
+            bearing,
+            |value| runtime::value::extract(value, Name::Arg("bearing")),
+        )?;
+        let pitch = runtime::value::optional_arg(
+            pitch,
+            |value| runtime::value::extract(value, Name::Arg("pitch")),
+        )?;
+        let max_zoom = runtime::value::optional_arg(
+            max_zoom,
+            |value| runtime::value::extract(value, Name::Arg("max_zoom")),
+        )?;
+        let param_fit_options = api::camera::CameraFitOptions {
+            margin,
+            padding,
+            bearing,
+            pitch,
+            max_zoom,
+        };
+        let duration_ms = runtime::value::optional_arg(
+            duration_ms,
+            |value| runtime::value::extract(value, Name::Arg("duration_ms")),
+        )?;
+        let velocity = runtime::value::optional_arg(
+            velocity,
+            |value| runtime::value::extract(value, Name::Arg("velocity")),
+        )?;
+        let min_zoom = runtime::value::optional_arg(
+            min_zoom,
+            |value| runtime::value::extract(value, Name::Arg("min_zoom")),
+        )?;
+        let max_duration_ms = runtime::value::optional_arg(
+            max_duration_ms,
+            |value| runtime::value::extract(value, Name::Arg("max_duration_ms")),
+        )?;
+        let easing = runtime::value::optional_arg(
+            easing,
+            |value| decode_unit_bezier(value, Name::Arg("easing")),
+        )?;
+        let transition_id = runtime::value::optional_arg(
+            transition_id,
+            |value| runtime::value::extract(value, Name::Arg("transition_id")),
+        )?;
+        let param_animation = api::camera::AnimationOptions {
+            duration_ms,
+            velocity,
+            min_zoom,
+            max_duration_ms,
+            easing,
+            transition_id,
+        };
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || {
+                object
+                    .fit_camera_to_lat_lngs(
+                        &coordinates,
+                        mode,
+                        param_fit_options,
+                        param_animation,
+                    )
+            },
+        )?;
+        runtime::completion::sent(
+            py,
+            started,
+            crate::generated::camera::encode_camera_transition_end,
+        )
+    }
+
+    /// Moves the camera to fit a GeoJSON geometry in the map's view, as
+    /// :meth:`~mln.maps.Map.fit_camera_to_lat_lng_bounds` does.
+    ///
+    /// The geometry is a GeoJSON geometry object with at least one coordinate, not a feature.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :param margin: Space to leave between the area and each edge of the padded view. Without it,
+    ///     none. An uneven margin moves the area off the camera's center.
+    /// :param padding: The camera's padding. Without it, the camera keeps the padding that the map's
+    ///     camera animations head for, or else the map's padding.
+    /// :param bearing: The rotation from north, in degrees. Without it, the map's.
+    /// :param pitch: The tilt toward the horizon, in degrees. Without it, the map's.
+    /// :param max_zoom: The highest zoom that the fit may choose, as for an area too small to fill the
+    ///     view. Without it, the map's maximum zoom.
+    /// :param duration_ms: How long the change takes, in milliseconds.
+    /// :param velocity: The average speed of a :attr:`fly <mln.camera.CameraUpdateMode.FLY>`, in
+    ///     screens per second. A ``duration`` overrides it.
+    /// :param min_zoom: The zoom level at the peak of a :attr:`fly <mln.camera.CameraUpdateMode.FLY>`.
+    /// :param max_duration_ms: The longest a :attr:`fly <mln.camera.CameraUpdateMode.FLY>` may take, in
+    ///     milliseconds. A fly whose duration, set or derived from the ``velocity``, is longer moves
+    ///     the camera at once instead, and so does one too slow for the library to time, without it.
+    ///     Other changes ignore it.
+    /// :param easing: The timing curve of the change.
+    /// :param transition_id: An ID that :meth:`~mln.maps.Map.cancel_camera_transitions_with_id` cancels
+    ///     the change by. Several changes can share one.
+    /// :raises ~mln.errors.InvalidArgumentError: when the geometry isn't a GeoJSON geometry with a
+    ///     coordinate, or a part of the fit or the animation is out of range.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.InvalidArgumentError: when the padding and margin leave no room for the
+    ///     area. The camera doesn't move.
+    #[pyo3(
+        signature = (
+            geometry,
+            mode,
+            *,
+            margin = None,
+            padding = None,
+            bearing = None,
+            pitch = None,
+            max_zoom = None,
+            duration_ms = None,
+            velocity = None,
+            min_zoom = None,
+            max_duration_ms = None,
+            easing = None,
+            transition_id = None
+        )
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is an argument of the Python function"
+    )]
+    fn fit_camera_to_geometry<'py>(
+        &self,
+        py: Python<'py>,
+        geometry: &Bound<'py, PyAny>,
+        mode: &Bound<'py, PyAny>,
+        margin: Option<&Bound<'py, PyAny>>,
+        padding: Option<&Bound<'py, PyAny>>,
+        bearing: Option<&Bound<'py, PyAny>>,
+        pitch: Option<&Bound<'py, PyAny>>,
+        max_zoom: Option<&Bound<'py, PyAny>>,
+        duration_ms: Option<&Bound<'py, PyAny>>,
+        velocity: Option<&Bound<'py, PyAny>>,
+        min_zoom: Option<&Bound<'py, PyAny>>,
+        max_duration_ms: Option<&Bound<'py, PyAny>>,
+        easing: Option<&Bound<'py, PyAny>>,
+        transition_id: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let geometry = runtime::value::json(geometry, Name::Arg("geometry"))?;
+        let mode = runtime::value::enumeration(mode, Name::Arg("mode"))?;
+        let margin = runtime::value::optional_arg(
+            margin,
+            |value| decode_edge_insets(value, Name::Arg("margin")),
+        )?;
+        let padding = runtime::value::optional_arg(
+            padding,
+            |value| decode_edge_insets(value, Name::Arg("padding")),
+        )?;
+        let bearing = runtime::value::optional_arg(
+            bearing,
+            |value| runtime::value::extract(value, Name::Arg("bearing")),
+        )?;
+        let pitch = runtime::value::optional_arg(
+            pitch,
+            |value| runtime::value::extract(value, Name::Arg("pitch")),
+        )?;
+        let max_zoom = runtime::value::optional_arg(
+            max_zoom,
+            |value| runtime::value::extract(value, Name::Arg("max_zoom")),
+        )?;
+        let param_fit_options = api::camera::CameraFitOptions {
+            margin,
+            padding,
+            bearing,
+            pitch,
+            max_zoom,
+        };
+        let duration_ms = runtime::value::optional_arg(
+            duration_ms,
+            |value| runtime::value::extract(value, Name::Arg("duration_ms")),
+        )?;
+        let velocity = runtime::value::optional_arg(
+            velocity,
+            |value| runtime::value::extract(value, Name::Arg("velocity")),
+        )?;
+        let min_zoom = runtime::value::optional_arg(
+            min_zoom,
+            |value| runtime::value::extract(value, Name::Arg("min_zoom")),
+        )?;
+        let max_duration_ms = runtime::value::optional_arg(
+            max_duration_ms,
+            |value| runtime::value::extract(value, Name::Arg("max_duration_ms")),
+        )?;
+        let easing = runtime::value::optional_arg(
+            easing,
+            |value| decode_unit_bezier(value, Name::Arg("easing")),
+        )?;
+        let transition_id = runtime::value::optional_arg(
+            transition_id,
+            |value| runtime::value::extract(value, Name::Arg("transition_id")),
+        )?;
+        let param_animation = api::camera::AnimationOptions {
+            duration_ms,
+            velocity,
+            min_zoom,
+            max_duration_ms,
+            easing,
+            transition_id,
+        };
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || {
+                object
+                    .fit_camera_to_geometry(
+                        geometry,
+                        mode,
+                        param_fit_options,
+                        param_animation,
+                    )
+            },
+        )?;
+        runtime::completion::sent(
+            py,
+            started,
+            crate::generated::camera::encode_camera_transition_end,
+        )
+    }
+
+    /// Computes the area that the map would show with a camera.
+    ///
+    /// Camera fields that the options leave out come from the map's camera. The longitudes can fall
+    /// outside -180 to 180, so a view across the antimeridian gives one continuous range.
+    ///
+    /// :param center_altitude: The altitude of the center, in meters above sea level.
+    /// :param padding: Insets from the map's edges. The camera centers within the rest.
+    /// :param anchor: The screen point that a change to the zoom, bearing, or pitch keeps in place. A
+    ///     ``center`` overrides it.
+    /// :param bearing: The rotation from north, in degrees.
+    /// :param pitch: The tilt toward the horizon, in degrees. 0 looks straight down.
+    /// :param roll: The roll, in degrees.
+    /// :param field_of_view: The vertical field of view, in degrees.
+    /// :raises ~mln.errors.InvalidArgumentError: when a part of the camera is out of range.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(
+        signature = (
+            *,
+            center = None,
+            center_altitude = None,
+            padding = None,
+            anchor = None,
+            zoom = None,
+            bearing = None,
+            pitch = None,
+            roll = None,
+            field_of_view = None
+        )
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is an argument of the Python function"
+    )]
+    async fn lat_lng_bounds_for_camera(
+        &self,
+        center: Option<Py<PyAny>>,
+        center_altitude: Option<Py<PyAny>>,
+        padding: Option<Py<PyAny>>,
+        anchor: Option<Py<PyAny>>,
+        zoom: Option<Py<PyAny>>,
+        bearing: Option<Py<PyAny>>,
+        pitch: Option<Py<PyAny>>,
+        roll: Option<Py<PyAny>>,
+        field_of_view: Option<Py<PyAny>>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let center = center.as_ref().map(|value| value.bind(py));
+            let center_altitude = center_altitude.as_ref().map(|value| value.bind(py));
+            let padding = padding.as_ref().map(|value| value.bind(py));
+            let anchor = anchor.as_ref().map(|value| value.bind(py));
+            let zoom = zoom.as_ref().map(|value| value.bind(py));
+            let bearing = bearing.as_ref().map(|value| value.bind(py));
+            let pitch = pitch.as_ref().map(|value| value.bind(py));
+            let roll = roll.as_ref().map(|value| value.bind(py));
+            let field_of_view = field_of_view.as_ref().map(|value| value.bind(py));
+            let center = runtime::value::optional_arg(
+                center,
+                |value| decode_lat_lng(value, Name::Arg("center")),
+            )?;
+            let center_altitude = runtime::value::optional_arg(
+                center_altitude,
+                |value| runtime::value::extract(value, Name::Arg("center_altitude")),
+            )?;
+            let padding = runtime::value::optional_arg(
+                padding,
+                |value| decode_edge_insets(value, Name::Arg("padding")),
+            )?;
+            let anchor = runtime::value::optional_arg(
+                anchor,
+                |value| decode_screen_point(value, Name::Arg("anchor")),
+            )?;
+            let zoom = runtime::value::optional_arg(
+                zoom,
+                |value| runtime::value::extract(value, Name::Arg("zoom")),
+            )?;
+            let bearing = runtime::value::optional_arg(
+                bearing,
+                |value| runtime::value::extract(value, Name::Arg("bearing")),
+            )?;
+            let pitch = runtime::value::optional_arg(
+                pitch,
+                |value| runtime::value::extract(value, Name::Arg("pitch")),
+            )?;
+            let roll = runtime::value::optional_arg(
+                roll,
+                |value| runtime::value::extract(value, Name::Arg("roll")),
+            )?;
+            let field_of_view = runtime::value::optional_arg(
+                field_of_view,
+                |value| runtime::value::extract(value, Name::Arg("field_of_view")),
+            )?;
+            let param_options = api::map::CameraOptions {
+                center,
+                center_altitude,
+                padding,
+                anchor,
+                zoom,
+                bearing,
+                pitch,
+                roll,
+                field_of_view,
+            };
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.lat_lng_bounds_for_camera(param_options))
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(encode_lat_lng_bounds(py, value)?.unbind())
+        })
+    }
+
+    /// Limits the camera's center to an area, and its zoom and pitch to ranges.
+    ///
+    /// Limits that the options leave out keep their values. When the camera is outside the new limits,
+    /// it moves inside them.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :param bounds: The area that the camera's center stays within.
+    /// :param min_pitch: The lowest pitch, in degrees.
+    /// :param max_pitch: The highest pitch, in degrees.
+    /// :param unbounded: Whether to remove the area that limits the camera's center, which can't be
+    ///     combined with :meth:`bounds <mln.maps.Map.set_bounds>`. False changes nothing.
+    /// :raises ~mln.errors.InvalidArgumentError: when the options both set and remove the bounds, a
+    ///     number isn't finite, or a minimum is above its maximum.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.InvalidArgumentError: , changing nothing, when the minimum zoom would be
+    ///     above the maximum zoom, the minimum pitch above the maximum pitch, or the maximum zoom below
+    ///     the lowest zoom that the map can show at its size.
+    #[pyo3(
+        signature = (
+            *,
+            bounds = None,
+            min_zoom = None,
+            max_zoom = None,
+            min_pitch = None,
+            max_pitch = None,
+            unbounded = None
+        )
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is an argument of the Python function"
+    )]
+    fn set_bounds<'py>(
+        &self,
+        py: Python<'py>,
+        bounds: Option<&Bound<'py, PyAny>>,
+        min_zoom: Option<&Bound<'py, PyAny>>,
+        max_zoom: Option<&Bound<'py, PyAny>>,
+        min_pitch: Option<&Bound<'py, PyAny>>,
+        max_pitch: Option<&Bound<'py, PyAny>>,
+        unbounded: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let bounds = runtime::value::optional_arg(
+            bounds,
+            |value| decode_lat_lng_bounds(value, Name::Arg("bounds")),
+        )?;
+        let min_zoom = runtime::value::optional_arg(
+            min_zoom,
+            |value| runtime::value::extract(value, Name::Arg("min_zoom")),
+        )?;
+        let max_zoom = runtime::value::optional_arg(
+            max_zoom,
+            |value| runtime::value::extract(value, Name::Arg("max_zoom")),
+        )?;
+        let min_pitch = runtime::value::optional_arg(
+            min_pitch,
+            |value| runtime::value::extract(value, Name::Arg("min_pitch")),
+        )?;
+        let max_pitch = runtime::value::optional_arg(
+            max_pitch,
+            |value| runtime::value::extract(value, Name::Arg("max_pitch")),
+        )?;
+        let unbounded = runtime::value::optional_arg(
+            unbounded,
+            |value| runtime::value::extract(value, Name::Arg("unbounded")),
+        )?;
+        let param_options = api::camera::BoundOptions {
+            bounds,
+            min_zoom,
+            max_zoom,
+            min_pitch,
+            max_pitch,
+            unbounded,
+        };
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.set_bounds(param_options))?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Places the camera at a position and orientation in space.
+    ///
+    /// The map adjusts them to a camera that it can show. It stops the running camera animations first,
+    /// which end as :attr:`cancelled <mln.camera.CameraTransitionOutcome.CANCELLED>`.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :param position: The camera's position in the map's world, which is 1 wide: (0, 0) is its
+    ///     northwest corner and (1, 1) its southeast corner. ``z`` is the altitude in the same units.
+    ///     On a Mercator map these are Web Mercator units. When the map's style projection is a
+    ///     registered one, such as ``identity``, they are that projection's, as a frame's world
+    ///     coordinates are: (0, 0) is the top-left corner of its tile 0/0/0, (1, 1) is its bottom-right
+    ///     corner, and ``z`` counts the projection's units as meters.
+    /// :param orientation: The camera's rotation from looking straight down with north at the top of
+    ///     the screen.
+    /// :raises ~mln.errors.InvalidArgumentError: when the position isn't finite, or the orientation
+    ///     isn't finite or has no length.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = (*, position = None, orientation = None))]
+    fn set_free_camera_options<'py>(
+        &self,
+        py: Python<'py>,
+        position: Option<&Bound<'py, PyAny>>,
+        orientation: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let position = runtime::value::optional_arg(
+            position,
+            |value| decode_vec3(value, Name::Arg("position")),
+        )?;
+        let orientation = runtime::value::optional_arg(
+            orientation,
+            |value| decode_quaternion(value, Name::Arg("orientation")),
+        )?;
+        let param_options = api::camera::FreeCameraOptions {
+            position,
+            orientation,
+        };
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.set_free_camera_options(param_options),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Sets whether the map draws in perspective or axonometric projection, and how much it skews the
+    /// view.
+    ///
+    /// Settings that the options leave out keep their values.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :param axonometric: Whether the map draws without perspective.
+    /// :raises ~mln.errors.InvalidArgumentError: when a skew isn't finite.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = (*, axonometric = None, x_skew = None, y_skew = None))]
+    fn set_projection_mode<'py>(
+        &self,
+        py: Python<'py>,
+        axonometric: Option<&Bound<'py, PyAny>>,
+        x_skew: Option<&Bound<'py, PyAny>>,
+        y_skew: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let axonometric = runtime::value::optional_arg(
+            axonometric,
+            |value| runtime::value::extract(value, Name::Arg("axonometric")),
+        )?;
+        let x_skew = runtime::value::optional_arg(
+            x_skew,
+            |value| runtime::value::extract(value, Name::Arg("x_skew")),
+        )?;
+        let y_skew = runtime::value::optional_arg(
+            y_skew,
+            |value| runtime::value::extract(value, Name::Arg("y_skew")),
+        )?;
+        let param_options = api::camera::ProjectionModeOptions {
+            axonometric,
+            x_skew,
+            y_skew,
+        };
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.set_projection_mode(param_options),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
     /// Returns the map.
     #[expect(
         clippy::unused_async,
@@ -146,6 +2642,217 @@ impl PyMap {
             released => released,
         })
     }
+}
+
+/// The class `mln.maps.TileLodMode`.
+pub(crate) fn tile_lod_mode_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "TileLodMode")
+}
+
+/// The class `mln.maps.MapTileSettings`.
+pub(crate) fn map_tile_settings_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "MapTileSettings")
+}
+
+/// `value` as an instance of `MapTileSettings`.
+pub(crate) fn encode_map_tile_settings(
+    py: Python<'_>,
+    value: api::map::MapTileSettings,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.prefetch_zoom_delta)?,
+        runtime::value::encode(py, value.lod_min_radius)?,
+        runtime::value::encode(py, value.lod_scale)?,
+        runtime::value::encode(py, value.lod_pitch_threshold)?,
+        runtime::value::encode(py, value.lod_zoom_shift)?,
+        runtime::value::encode_enumeration(tile_lod_mode_class(py)?, value.lod_mode)?,
+    ];
+    map_tile_settings_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.CameraBounds`.
+pub(crate) fn camera_bounds_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "CameraBounds")
+}
+
+/// `value` as an instance of `CameraBounds`.
+pub(crate) fn encode_camera_bounds(
+    py: Python<'_>,
+    value: api::map::CameraBounds,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        encode_lat_lng_bounds(py, value.bounds)?,
+        runtime::value::encode(py, value.unbounded)?,
+        runtime::value::encode(py, value.min_zoom)?,
+        runtime::value::encode(py, value.max_zoom)?,
+        runtime::value::encode(py, value.min_pitch)?,
+        runtime::value::encode(py, value.max_pitch)?,
+    ];
+    camera_bounds_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.FreeCamera`.
+pub(crate) fn free_camera_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "FreeCamera")
+}
+
+/// `value` as an instance of `FreeCamera`.
+pub(crate) fn encode_free_camera(
+    py: Python<'_>,
+    value: api::map::FreeCamera,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        encode_vec3(py, value.position)?,
+        encode_quaternion(py, value.orientation)?,
+    ];
+    free_camera_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.MapSnapshot`.
+pub(crate) fn map_snapshot_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "MapSnapshot")
+}
+
+/// `value` as an instance of `MapSnapshot`.
+pub(crate) fn encode_map_snapshot(
+    py: Python<'_>,
+    value: api::map::MapSnapshot,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.generation)?,
+        runtime::value::encode(py, value.fully_loaded)?,
+        runtime::value::encode(py, value.gesture_in_progress)?,
+        runtime::value::encode(py, value.transition_in_progress)?,
+        crate::generated::runtime::runtime_events_class(py)?
+            .call1((value.event_mask.bits(),))?,
+        runtime::value::encode(py, value.latest_render_update_generation)?,
+        encode_map_tile_settings(py, value.tile)?,
+        encode_camera_bounds(py, value.bounds)?,
+        encode_free_camera(py, value.free_camera)?,
+        encode_map_view(py, value.view)?,
+        runtime::value::encode(py, value.globe_rendering)?,
+    ];
+    map_snapshot_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.StringFeatureId`.
+pub(crate) fn string_feature_id_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "StringFeatureId")
+}
+
+/// The class `mln.maps.UnsignedIntegerFeatureId`.
+pub(crate) fn unsigned_integer_feature_id_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "UnsignedIntegerFeatureId")
+}
+
+/// The class `mln.maps.SignedIntegerFeatureId`.
+pub(crate) fn signed_integer_feature_id_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "SignedIntegerFeatureId")
+}
+
+/// The class `mln.maps.NumberFeatureId`.
+pub(crate) fn number_feature_id_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "NumberFeatureId")
+}
+
+/// `value`, an instance of one of `FeatureId`'s classes.
+pub(crate) fn decode_feature_id(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::FeatureId> {
+    let py = value.py();
+    if value.is_instance(string_feature_id_class(py)?)? {
+        return Ok(
+            api::map::FeatureId::String(
+                runtime::value::text(
+                    &runtime::value::field(value, "value")?,
+                    name.field("value"),
+                )?,
+            ),
+        );
+    }
+
+    if value.is_instance(unsigned_integer_feature_id_class(py)?)? {
+        return Ok(
+            api::map::FeatureId::UnsignedInteger(
+                runtime::value::extract(
+                    &runtime::value::field(value, "value")?,
+                    name.field("value"),
+                )?,
+            ),
+        );
+    }
+
+    if value.is_instance(signed_integer_feature_id_class(py)?)? {
+        return Ok(
+            api::map::FeatureId::SignedInteger(
+                runtime::value::extract(
+                    &runtime::value::field(value, "value")?,
+                    name.field("value"),
+                )?,
+            ),
+        );
+    }
+
+    if value.is_instance(number_feature_id_class(py)?)? {
+        return Ok(
+            api::map::FeatureId::Number(
+                runtime::value::extract(
+                    &runtime::value::field(value, "value")?,
+                    name.field("value"),
+                )?,
+            ),
+        );
+    }
+
+    Err(runtime::value::type_error(value, name, "a FeatureId"))
+}
+
+/// The class `mln.maps.FeatureStateSelector`.
+pub(crate) fn feature_state_selector_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "FeatureStateSelector")
+}
+
+/// `value`, an instance of `FeatureStateSelector`.
+pub(crate) fn decode_feature_state_selector(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::FeatureStateSelector> {
+    runtime::value::instance(value, feature_state_selector_class(value.py())?, name)?;
+    Ok(api::map::FeatureStateSelector {
+        source_id: runtime::value::text(
+            &runtime::value::field(value, "source_id")?,
+            name.field("source_id"),
+        )?,
+        source_layer_id: runtime::value::optional(
+            &runtime::value::field(value, "source_layer_id")?,
+            |value| runtime::value::text(value, name.field("source_layer_id")),
+        )?,
+        feature_id: runtime::value::optional(
+            &runtime::value::field(value, "feature_id")?,
+            |value| decode_feature_id(value, name.field("feature_id")),
+        )?,
+        state_key: runtime::value::optional(
+            &runtime::value::field(value, "state_key")?,
+            |value| runtime::value::text(value, name.field("state_key")),
+        )?,
+    })
 }
 
 /// Adds the module's classes and functions to the extension module.

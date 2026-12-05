@@ -29,6 +29,8 @@ gl = ["mln_runtime/gl"]
 # The GeoJSON geometries and features that callers pass as text.
 geo-types.workspace = true
 geojson.workspace = true
+# The free camera's position and orientation.
+glam.workspace = true
 serde_json.workspace = true
 # The built-in registrations and bundled layer plugins of the default
 # registry, and the tile cutting of custom sources' GeoJSON.

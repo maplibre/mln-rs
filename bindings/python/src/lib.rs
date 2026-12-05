@@ -17,6 +17,10 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 #[expect(clippy::doc_markdown, reason = "its docs are Python's docstrings, in reStructuredText")]
+#[expect(
+    clippy::large_types_passed_by_value,
+    reason = "its encoders consume the values they encode, a map's snapshot among them"
+)]
 mod generated;
 mod runtime;
 

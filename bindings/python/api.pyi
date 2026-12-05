@@ -13,10 +13,12 @@ from types import TracebackType
 from typing import Self, final
 
 from mln import (
+    camera,
     errors,
     gpu_device,
     log,
     maps,
+    projection,
     registry,
     render_session,
     render_target,
@@ -96,10 +98,12 @@ __all__ = [
     "Json",
     "Signal",
     "Stream",
+    "camera",
     "errors",
     "gpu_device",
     "log",
     "maps",
+    "projection",
     "registry",
     "render_session",
     "render_target",
@@ -107,6 +111,100 @@ __all__ = [
     "style",
     "style_expression",
 ]
+
+# ---- mln.camera ----
+
+"""Move the camera, and set how the map shows and limits its view."""
+
+import enum
+from dataclasses import dataclass
+
+from mln.maps import Camera, CameraOptions, LogicalSize
+from mln.style import CanonicalTileId
+
+__all__ = [
+    "CameraQueryResult",
+    "CameraTransitionEnd",
+    "CameraTransitionOutcome",
+    "CameraUpdateMode",
+    "for_tile",
+]
+
+class CameraUpdateMode(enum.IntEnum):
+    """How a camera command moves the camera."""
+
+    JUMP = 0
+    """Moves the camera at once, whatever the animation's duration."""
+    EASE = 1
+    """Animates the camera straight to the target."""
+    FLY = 2
+    """Zooms out, travels to the target, and zooms back in."""
+
+class CameraTransitionOutcome(enum.IntEnum):
+    """How a camera change ended.
+
+    A change that ends in more than one way reports
+    :attr:``Cancelled` <mln.camera.CameraTransitionOutcome.CANCELLED>` if any of
+    it was cancelled, and otherwise
+    :attr:``Replaced` <mln.camera.CameraTransitionOutcome.REPLACED>` if any of it
+    was replaced.
+    """
+
+    COMPLETED = 0
+    """The camera finished the change."""
+    CANCELLED = 1
+    """:meth:`~mln.maps.Map.cancel_camera_transitions`,
+    :meth:`~mln.maps.Map.cancel_camera_transitions_with_id`, a gesture that a
+    gesture recognizer begins or cancels,
+    :meth:`~mln.maps.Map.set_free_camera_options`, or a resize that moved the
+    camera back inside its bounds stopped the change.
+    """
+    CLOSED = 2
+    """The map was released before the change ended."""
+    REPLACED = 3
+    """A later camera change set every field that a part of the change was still
+    animating, so that part stopped. Its other parts keep animating, and the
+    change reports this outcome when they end, unless one was cancelled.
+
+    A later change that sets only some of those fields leaves the change animating
+    the rest. A fly's center and zoom count as one field, and so do an anchored
+    change's center and the fields that the anchor holds in place.
+    """
+
+@dataclass(frozen=True, slots=True)
+class CameraTransitionEnd:
+    """The end of a camera change, which the change's command completes with."""
+
+    outcome: CameraTransitionOutcome
+    generation: int
+    """The generation of the first map snapshot that shows where the change left the
+    camera, or 0 when the map was released first.
+    """
+
+@dataclass(frozen=True, slots=True)
+class CameraQueryResult:
+    """A map's camera, with the snapshot generation that it matches."""
+
+    generation: int
+    camera: Camera
+
+def for_tile(tile: CanonicalTileId, logical_size: LogicalSize) -> CameraOptions:
+    """Computes the camera that shows exactly one tile on a square map.
+
+    Jump a map in :attr:``MapMode::Tile` <mln.maps.MapMode.TILE>` to the camera to
+    render the tile, where ``logical_size`` is the map's size. The camera centers
+    the tile, zooms until the tile fills the map, and looks straight down with
+    north up and no padding. The map keeps its camera within its zoom limits, so
+    for a deep tile, raise the maximum zoom past the camera's with
+    :meth:`~mln.maps.Map.set_bounds`.
+
+    :raises ~mln.errors.InvalidArgumentError: when ``logical_size`` isn't square,
+        or is wider than 512 pixels. For denser tiles, raise the map's scale
+        factor instead.
+    :raises ~mln.errors.InvalidArgumentError: when the tile's column or row isn't
+        less than 2 to the power of its zoom level, or when the tile can't fill
+        the map at a zoom from 0 to 25.5, as for tile 0/0/0 on a 256-pixel map.
+    """
 
 # ---- mln.errors ----
 
@@ -299,35 +397,52 @@ def set_async_severity_mask(mask: LogSeverities) -> None:
 """Maps, the types that describe their camera and view, and offline regions."""
 
 import enum
+from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Self, final
 
+from mln import Json
+from mln.camera import CameraQueryResult, CameraTransitionEnd, CameraUpdateMode
+from mln.runtime import RuntimeEvents
+
 __all__ = [
     "Camera",
+    "CameraBounds",
+    "CameraOptions",
     "ClipDepthRange",
     "ConstrainMode",
     "EdgeInsets",
+    "FeatureId",
+    "FeatureStateSelector",
     "FrameProjection",
+    "FreeCamera",
     "LatLng",
     "LatLngBounds",
     "LogicalExtent",
     "LogicalSize",
     "Map",
     "MapMode",
+    "MapSnapshot",
+    "MapTileSettings",
     "MapUpdate",
     "MapView",
     "MapViewport",
     "Mat4",
     "NorthOrientation",
+    "NumberFeatureId",
     "ProjectionDefinition",
     "ProjectionMode",
     "ProjectionType",
     "Quaternion",
     "ScreenBox",
     "ScreenPoint",
+    "SignedIntegerFeatureId",
+    "StringFeatureId",
     "TerrainSkirtLength",
+    "TileLodMode",
     "UnitBezier",
+    "UnsignedIntegerFeatureId",
     "Vec3",
     "Vec4",
 ]
@@ -453,6 +568,29 @@ class Camera:
     roll: float
     """The roll, in degrees."""
     field_of_view: float
+    """The vertical field of view, in degrees."""
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CameraOptions:
+    """A camera, with only the parts that it sets."""
+
+    center: LatLng | None = None
+    center_altitude: float | None = None
+    """The altitude of the center, in meters above sea level."""
+    padding: EdgeInsets | None = None
+    """Insets from the map's edges. The camera centers within the rest."""
+    anchor: ScreenPoint | None = None
+    """The screen point that a change to the zoom, bearing, or pitch keeps in place.
+    A ``center`` overrides it.
+    """
+    zoom: float | None = None
+    bearing: float | None = None
+    """The rotation from north, in degrees."""
+    pitch: float | None = None
+    """The tilt toward the horizon, in degrees. 0 looks straight down."""
+    roll: float | None = None
+    """The roll, in degrees."""
+    field_of_view: float | None = None
     """The vertical field of view, in degrees."""
 
 class NorthOrientation(enum.IntEnum):
@@ -660,6 +798,853 @@ class Map:
         released or disposed already is left as it is.
         """
 
+    def get_snapshot(self) -> MapSnapshot:
+        """Copies the map's state.
+
+        The copy doesn't wait for pending commands. To read the camera after they
+        apply, use :meth:``get_camera` <mln.maps.Map.get_camera>`.
+
+        :raises ~mln.errors.StateError: until the map is ready, or when it was
+            released.
+        """
+
+    def resize(self, extent: LogicalExtent) -> Awaitable[MapUpdate]:
+        """Sets the map's size and scale factor.
+
+        The map keeps its loaded tiles. A map with a render session takes its size
+        and scale factor from the session, so resize the session instead.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when the extent has no area, or
+            a scale factor that isn't finite and positive.
+        :raises ~mln.errors.StateError: when the map has a render session, or was
+            released.
+        :raises ~mln.errors.StateError: when a render session attached to the map
+            before the resize applied.
+        """
+
+    def request_repaint(self) -> Awaitable[MapUpdate]:
+        """Renders a new frame of a continuous map, even when nothing changed.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def begin_command_group(self) -> Awaitable[MapUpdate]:
+        """Holds back the map's changes from rendering until
+        :meth:``end_command_group` <mln.maps.Map.end_command_group>`, so they show
+        in the same frame.
+
+        Groups nest, and the changes render when the outermost group ends.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def end_command_group(self) -> Awaitable[MapUpdate]:
+        """Ends the group that
+        :meth:``begin_command_group` <mln.maps.Map.begin_command_group>` began.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def set_feature_state(
+        self,
+        selector: FeatureStateSelector,
+        state: Json,
+    ) -> Awaitable[MapUpdate]:
+        """Merges ``state`` into the state of a feature.
+
+        The state is a JSON object. Its keys replace the same keys in the
+        feature's state, and the other keys stay.
+
+        The map keeps the state until it is removed, its source leaves the style,
+        or a style loads. Removing a source from the style removes the state of
+        its features, and a style that loads removes the state of every source, so
+        a later source with the same ID starts with no state. To set state for a
+        new style's sources, wait until
+        :meth:``set_style_url` <mln.maps.Map.set_style_url>` or
+        :meth:``set_style_json` <mln.maps.Map.set_style_json>` completes. The
+        style load removes state set before then.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when the selector has no source
+            ID or feature ID, or the state isn't a JSON object.
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    async def get_feature_state(self, selector: FeatureStateSelector) -> Json:
+        """Reads the state of a feature, as a JSON object.
+
+        The object is empty when the feature has no state, including after its
+        source leaves the style or a style loads, as
+        :meth:``set_feature_state` <mln.maps.Map.set_feature_state>` describes.
+
+        :raises ~mln.errors.InvalidArgumentError: when the selector has no source
+            ID or feature ID.
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def remove_feature_state(
+        self,
+        selector: FeatureStateSelector,
+    ) -> Awaitable[MapUpdate]:
+        """Removes the feature state that a selector selects.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when the selector has no source
+            ID, or a :attr:`state key <mln.maps.FeatureStateSelector.state_key>`
+            without a feature ID.
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    async def request_still_image(self) -> None:
+        """Renders a still image of a static or tile map.
+
+        The map's render session draws the image once every resource that the
+        image needs has loaded. While the image waits, the session holds a frame
+        demand of its own for it, whose frame result names the still image:
+
+        - It waits for the map to load what the image needs, and while every
+          texture of a borrowed ring holds a frame.
+        - It finishes with the image's frame, and the image completes once that
+          frame's result is queued. Frames of your own demands complete no image.
+        - Your demands never replace it, nor it them.
+        - A barrier ends it with no update, and a detach or a release of the
+          session's target ends it as the target not being ready. The image gets a
+          new demand once the barrier runs, the session has a target again, or the
+          next session attaches.
+        - An image that fails ends its demand with no update.
+
+        :raises ~mln.errors.StateError: when the map is :attr:`continuous
+            <mln.maps.MapMode.CONTINUOUS>`, or was released.
+        :raises ~mln.errors.StateError: while another still image is on its way or
+            a command group is open.
+        :raises ~mln.errors.OperationCancelledError: when the map is released
+            before the image is done.
+        :raises ~mln.errors.FailedError: when the style or a resource that the
+            image needs fails to load, or rendering the image fails on the GPU.
+        """
+
+    def set_style_url(self, url: str) -> Awaitable[MapUpdate]:
+        """Loads the map's style from ``url``.
+
+        The command completes once the style document has loaded and parsed. The
+        style's sources, sprites, and glyphs then load in the background.
+
+        The map's style is loaded from the time a style document parses until the
+        next style load. While the style isn't loaded, the commands that change it
+        fail as invalid state. To change a new map's style without a style
+        document, first load an empty style, such as
+        ``{"version":8,"sources":{},"layers":[]}``.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when the URL is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.FailedError: when the style document fails to load or
+            isn't a valid style.
+        :raises ~mln.errors.OperationCancelledError: when the map is released, or
+            another style load begins, before the style document parses.
+        """
+
+    def set_style_json(self, json: Json) -> Awaitable[MapUpdate]:
+        """Loads the map's style from ``json``.
+
+        The command completes once the style has parsed, and the map's style is
+        then loaded, as :meth:``set_style_url` <mln.maps.Map.set_style_url>`
+        describes. The style's sources, sprites, and glyphs load in the
+        background.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.InvalidArgumentError: when the JSON isn't a valid
+            style. The map keeps its current style.
+        """
+
+    async def get_loaded_style_json(self) -> Json:
+        """Reads the JSON of the style that the map loaded.
+
+        The JSON doesn't include the changes made to the style since it loaded.
+
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    async def get_style_url(self) -> str:
+        """Reads the URL of the map's style, which is empty when the style came from
+        :meth:``set_style_json` <mln.maps.Map.set_style_json>`.
+
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def set_event_mask(self, mask: RuntimeEvents) -> Awaitable[MapUpdate]:
+        """Selects the events that the map reports.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def dump_debug_logs(self) -> Awaitable[MapUpdate]:
+        """Logs debugging information about the map's style and sources.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def set_viewport_options(
+        self,
+        *,
+        north_orientation: NorthOrientation | None = None,
+        constrain_mode: ConstrainMode | None = None,
+        frustum_offset: EdgeInsets | None = None,
+        center_clamped_to_ground: bool | None = None,
+        globe_free_bearing: bool | None = None,
+    ) -> Awaitable[MapUpdate]:
+        """Sets how the map orients and constrains its view.
+
+        Settings that the options leave out keep their values.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :param center_clamped_to_ground: Whether the camera's center stands on the
+            terrain, in place of the center altitude it's given, the style's
+            included. On at first.
+        :param globe_free_bearing: Whether drags and zooms on a globe turn the
+            bearing to keep the planet's orientation, which lets a drag carry the
+            camera over a pole. Off at first.
+        :raises ~mln.errors.InvalidArgumentError: when the :meth:`frustum offset
+            <mln.maps.Map.set_viewport_options>` isn't finite and at least 0.
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def set_tile_options(
+        self,
+        *,
+        prefetch_zoom_delta: int | None = None,
+        lod_min_radius: float | None = None,
+        lod_scale: float | None = None,
+        lod_pitch_threshold: float | None = None,
+        lod_zoom_shift: float | None = None,
+        lod_mode: TileLodMode | None = None,
+    ) -> Awaitable[MapUpdate]:
+        """Sets how the map picks the tiles to load, and at what detail.
+
+        Settings that the options leave out keep their values.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :param prefetch_zoom_delta: How many zoom levels lower the map also loads
+            tiles for, so it can show a coarse map while the current tiles load,
+            up to 255. 0 loads only the current tiles.
+        :param lod_min_radius: The radius around the view point, in tiles, that
+            keeps full detail.
+        :param lod_scale: Scales the distance to the view point. Above 1 lowers
+            the detail.
+        :param lod_pitch_threshold: The pitch, in degrees, above which the map
+            lowers the detail.
+        :param lod_zoom_shift: Zoom levels to add for picking the detail. Below 0
+            loads fewer tiles.
+        :param lod_mode: :attr:``TileLodMode::Distance`
+            <mln.maps.TileLodMode.DISTANCE>` ignores the :meth:`minimum radius
+            <mln.maps.Map.set_tile_options>`.
+        :raises ~mln.errors.InvalidArgumentError: when the :meth:`prefetch zoom
+            delta <mln.maps.Map.set_tile_options>` is above 255, or a number isn't
+            finite.
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def update_camera(
+        self,
+        mode: CameraUpdateMode,
+        *,
+        center: LatLng | None = None,
+        center_altitude: float | None = None,
+        padding: EdgeInsets | None = None,
+        anchor: ScreenPoint | None = None,
+        zoom: float | None = None,
+        bearing: float | None = None,
+        pitch: float | None = None,
+        roll: float | None = None,
+        field_of_view: float | None = None,
+        duration_ms: float | None = None,
+        velocity: float | None = None,
+        min_zoom: float | None = None,
+        max_duration_ms: float | None = None,
+        easing: UnitBezier | None = None,
+        transition_id: int | None = None,
+    ) -> Awaitable[CameraTransitionEnd]:
+        """Moves the camera, at once or with an animation, and completes once the
+        change ends.
+
+        Camera fields that the camera options leave out keep their values, and the
+        change stops any running animation of the fields that it sets. A
+        :attr:`jump <mln.camera.CameraUpdateMode.JUMP>` ends as soon as the camera
+        moves.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :param center_altitude: The altitude of the center, in meters above sea
+            level.
+        :param padding: Insets from the map's edges. The camera centers within the
+            rest.
+        :param anchor: The screen point that a change to the zoom, bearing, or
+            pitch keeps in place. A ``center`` overrides it.
+        :param bearing: The rotation from north, in degrees.
+        :param pitch: The tilt toward the horizon, in degrees. 0 looks straight
+            down.
+        :param roll: The roll, in degrees.
+        :param field_of_view: The vertical field of view, in degrees.
+        :param duration_ms: How long the change takes, in milliseconds.
+        :param velocity: The average speed of a :attr:`fly
+            <mln.camera.CameraUpdateMode.FLY>`, in screens per second. A
+            ``duration`` overrides it.
+        :param min_zoom: The zoom level at the peak of a :attr:`fly
+            <mln.camera.CameraUpdateMode.FLY>`.
+        :param max_duration_ms: The longest a :attr:`fly
+            <mln.camera.CameraUpdateMode.FLY>` may take, in milliseconds. A fly
+            whose duration, set or derived from the ``velocity``, is longer moves
+            the camera at once instead, and so does one too slow for the library
+            to time, without it. Other changes ignore it.
+        :param easing: The timing curve of the change.
+        :param transition_id: An ID that
+            :meth:`~mln.maps.Map.cancel_camera_transitions_with_id` cancels the
+            change by. Several changes can share one.
+        :raises ~mln.errors.InvalidArgumentError: when a part of the camera or the
+            animation is out of range, such as a number that isn't finite.
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def apply_camera_delta(
+        self,
+        *,
+        offset: ScreenPoint | None = None,
+        scale: float | None = None,
+        bearing: float | None = None,
+        pitch: float | None = None,
+        anchor: ScreenPoint | None = None,
+        duration_ms: float | None = None,
+        velocity: float | None = None,
+        min_zoom: float | None = None,
+        max_duration_ms: float | None = None,
+        easing: UnitBezier | None = None,
+        transition_id: int | None = None,
+    ) -> Awaitable[CameraTransitionEnd]:
+        """Moves the camera relative to where it is, and completes once the change
+        ends.
+
+        The delta can pan the map's content by an offset on the screen, scale the
+        zoom, and add to the bearing and pitch. An anchor keeps one screen point
+        in place while the scale, bearing, or pitch changes.
+
+        A delta that replaces an animated one starts from where that animation
+        left the camera, so the rest of the replaced change never happens. To
+        reach an exact camera, use
+        :meth:``update_camera` <mln.maps.Map.update_camera>`.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :param offset: Moves the map's content this far on the screen, as a drag
+            does.
+        :param scale: Multiplies the map's scale. 2 zooms in by one level.
+        :param bearing: Degrees to add to the bearing.
+        :param pitch: Degrees to add to the pitch.
+        :param anchor: The screen point that the :meth:`scale
+            <mln.maps.Map.apply_camera_delta>`, :meth:`bearing
+            <mln.maps.Map.apply_camera_delta>`, and :meth:`pitch
+            <mln.maps.Map.apply_camera_delta>` keep in place. It needs one of
+            them, and it combines with an :meth:`offset
+            <mln.maps.Map.apply_camera_delta>` only in a change without a
+            duration.
+        :param duration_ms: How long the change takes, in milliseconds.
+        :param velocity: The average speed of a :attr:`fly
+            <mln.camera.CameraUpdateMode.FLY>`, in screens per second. A
+            ``duration`` overrides it.
+        :param min_zoom: The zoom level at the peak of a :attr:`fly
+            <mln.camera.CameraUpdateMode.FLY>`.
+        :param max_duration_ms: The longest a :attr:`fly
+            <mln.camera.CameraUpdateMode.FLY>` may take, in milliseconds. A fly
+            whose duration, set or derived from the ``velocity``, is longer moves
+            the camera at once instead, and so does one too slow for the library
+            to time, without it. Other changes ignore it.
+        :param easing: The timing curve of the change.
+        :param transition_id: An ID that
+            :meth:`~mln.maps.Map.cancel_camera_transitions_with_id` cancels the
+            change by. Several changes can share one.
+        :raises ~mln.errors.InvalidArgumentError: when a part of the delta or the
+            animation is out of range, or an anchor has no :meth:`scale
+            <mln.maps.Map.apply_camera_delta>`, :meth:`bearing
+            <mln.maps.Map.apply_camera_delta>`, or :meth:`pitch
+            <mln.maps.Map.apply_camera_delta>` to hold in place.
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def cancel_camera_transitions(self) -> Awaitable[MapUpdate]:
+        """Stops every running camera animation where it is.
+
+        Each stopped change ends as
+        :attr:`cancelled <mln.camera.CameraTransitionOutcome.CANCELLED>`.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def cancel_camera_transitions_with_id(
+        self,
+        transition_id: int,
+    ) -> Awaitable[MapUpdate]:
+        """Stops the running camera animations whose ``transition ID`` is
+        ``transition_id``.
+
+        Other animations keep running. Each stopped change ends as
+        :attr:`cancelled <mln.camera.CameraTransitionOutcome.CANCELLED>`.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    async def get_camera(self) -> CameraQueryResult:
+        """Reads the map's camera, after the map applies the commands sent before.
+
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    async def camera_for_lat_lng_bounds(
+        self,
+        bounds: LatLngBounds,
+        *,
+        margin: EdgeInsets | None = None,
+        padding: EdgeInsets | None = None,
+        bearing: float | None = None,
+        pitch: float | None = None,
+        max_zoom: float | None = None,
+    ) -> CameraOptions:
+        """Computes a camera that fits ``bounds`` in the map's view.
+
+        The camera sets the center, zoom, padding, bearing, and pitch, so moving
+        to it shows the view that it fits. Its zoom stays within the map's zoom
+        limits.
+
+        :param margin: Space to leave between the area and each edge of the padded
+            view. Without it, none. An uneven margin moves the area off the
+            camera's center.
+        :param padding: The camera's padding. Without it, the camera keeps the
+            padding that the map's camera animations head for, or else the map's
+            padding.
+        :param bearing: The rotation from north, in degrees. Without it, the
+            map's.
+        :param pitch: The tilt toward the horizon, in degrees. Without it, the
+            map's.
+        :param max_zoom: The highest zoom that the fit may choose, as for an area
+            too small to fill the view. Without it, the map's maximum zoom.
+        :raises ~mln.errors.InvalidArgumentError: when the bounds aren't on the
+            globe or their southwest isn't south and west of their northeast, or a
+            part of the fit is out of range.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.InvalidArgumentError: when the padding and margin
+            leave no room for the area.
+        """
+
+    async def camera_for_lat_lngs(
+        self,
+        coordinates: Sequence[LatLng],
+        *,
+        margin: EdgeInsets | None = None,
+        padding: EdgeInsets | None = None,
+        bearing: float | None = None,
+        pitch: float | None = None,
+        max_zoom: float | None = None,
+    ) -> CameraOptions:
+        """Computes a camera that fits ``coordinates`` in the map's view, as
+        :meth:``camera_for_lat_lng_bounds` <mln.maps.Map.camera_for_lat_lng_bounds>`
+        does.
+
+        :param margin: Space to leave between the area and each edge of the padded
+            view. Without it, none. An uneven margin moves the area off the
+            camera's center.
+        :param padding: The camera's padding. Without it, the camera keeps the
+            padding that the map's camera animations head for, or else the map's
+            padding.
+        :param bearing: The rotation from north, in degrees. Without it, the
+            map's.
+        :param pitch: The tilt toward the horizon, in degrees. Without it, the
+            map's.
+        :param max_zoom: The highest zoom that the fit may choose, as for an area
+            too small to fill the view. Without it, the map's maximum zoom.
+        :raises ~mln.errors.InvalidArgumentError: when there are no coordinates,
+            one isn't on the globe, or a part of the fit is out of range.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.InvalidArgumentError: when the padding and margin
+            leave no room for the area.
+        """
+
+    async def camera_for_geometry(
+        self,
+        geometry: Json,
+        *,
+        margin: EdgeInsets | None = None,
+        padding: EdgeInsets | None = None,
+        bearing: float | None = None,
+        pitch: float | None = None,
+        max_zoom: float | None = None,
+    ) -> CameraOptions:
+        """Computes a camera that fits a GeoJSON geometry in the map's view, as
+        :meth:``camera_for_lat_lng_bounds` <mln.maps.Map.camera_for_lat_lng_bounds>`
+        does.
+
+        The geometry is a GeoJSON geometry object with at least one coordinate,
+        not a feature.
+
+        :param margin: Space to leave between the area and each edge of the padded
+            view. Without it, none. An uneven margin moves the area off the
+            camera's center.
+        :param padding: The camera's padding. Without it, the camera keeps the
+            padding that the map's camera animations head for, or else the map's
+            padding.
+        :param bearing: The rotation from north, in degrees. Without it, the
+            map's.
+        :param pitch: The tilt toward the horizon, in degrees. Without it, the
+            map's.
+        :param max_zoom: The highest zoom that the fit may choose, as for an area
+            too small to fill the view. Without it, the map's maximum zoom.
+        :raises ~mln.errors.InvalidArgumentError: when the geometry isn't a
+            GeoJSON geometry with a coordinate, or a part of the fit is out of
+            range.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.InvalidArgumentError: when the padding and margin
+            leave no room for the area.
+        """
+
+    def fit_camera_to_lat_lng_bounds(
+        self,
+        bounds: LatLngBounds,
+        mode: CameraUpdateMode,
+        *,
+        margin: EdgeInsets | None = None,
+        padding: EdgeInsets | None = None,
+        bearing: float | None = None,
+        pitch: float | None = None,
+        max_zoom: float | None = None,
+        duration_ms: float | None = None,
+        velocity: float | None = None,
+        min_zoom: float | None = None,
+        max_duration_ms: float | None = None,
+        easing: UnitBezier | None = None,
+        transition_id: int | None = None,
+    ) -> Awaitable[CameraTransitionEnd]:
+        """Moves the camera to fit ``bounds`` in the map's view, at once or with an
+        animation, and completes once the change ends.
+
+        The camera is the one that
+        :meth:``camera_for_lat_lng_bounds` <mln.maps.Map.camera_for_lat_lng_bounds>`
+        computes after the commands sent before this one apply. Animations of the
+        padding, bearing, and pitch that the fit leaves out keep running, unless
+        the change's center stops them, as
+        :attr:`~mln.camera.CameraTransitionOutcome.REPLACED` describes.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :param margin: Space to leave between the area and each edge of the padded
+            view. Without it, none. An uneven margin moves the area off the
+            camera's center.
+        :param padding: The camera's padding. Without it, the camera keeps the
+            padding that the map's camera animations head for, or else the map's
+            padding.
+        :param bearing: The rotation from north, in degrees. Without it, the
+            map's.
+        :param pitch: The tilt toward the horizon, in degrees. Without it, the
+            map's.
+        :param max_zoom: The highest zoom that the fit may choose, as for an area
+            too small to fill the view. Without it, the map's maximum zoom.
+        :param duration_ms: How long the change takes, in milliseconds.
+        :param velocity: The average speed of a :attr:`fly
+            <mln.camera.CameraUpdateMode.FLY>`, in screens per second. A
+            ``duration`` overrides it.
+        :param min_zoom: The zoom level at the peak of a :attr:`fly
+            <mln.camera.CameraUpdateMode.FLY>`.
+        :param max_duration_ms: The longest a :attr:`fly
+            <mln.camera.CameraUpdateMode.FLY>` may take, in milliseconds. A fly
+            whose duration, set or derived from the ``velocity``, is longer moves
+            the camera at once instead, and so does one too slow for the library
+            to time, without it. Other changes ignore it.
+        :param easing: The timing curve of the change.
+        :param transition_id: An ID that
+            :meth:`~mln.maps.Map.cancel_camera_transitions_with_id` cancels the
+            change by. Several changes can share one.
+        :raises ~mln.errors.InvalidArgumentError: when the bounds aren't on the
+            globe or their southwest isn't south and west of their northeast, or a
+            part of the fit or the animation is out of range.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.InvalidArgumentError: when the padding and margin
+            leave no room for the area. The camera doesn't move.
+        """
+
+    def fit_camera_to_lat_lngs(
+        self,
+        coordinates: Sequence[LatLng],
+        mode: CameraUpdateMode,
+        *,
+        margin: EdgeInsets | None = None,
+        padding: EdgeInsets | None = None,
+        bearing: float | None = None,
+        pitch: float | None = None,
+        max_zoom: float | None = None,
+        duration_ms: float | None = None,
+        velocity: float | None = None,
+        min_zoom: float | None = None,
+        max_duration_ms: float | None = None,
+        easing: UnitBezier | None = None,
+        transition_id: int | None = None,
+    ) -> Awaitable[CameraTransitionEnd]:
+        """Moves the camera to fit ``coordinates`` in the map's view, as
+        :meth:`~mln.maps.Map.fit_camera_to_lat_lng_bounds` does.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :param margin: Space to leave between the area and each edge of the padded
+            view. Without it, none. An uneven margin moves the area off the
+            camera's center.
+        :param padding: The camera's padding. Without it, the camera keeps the
+            padding that the map's camera animations head for, or else the map's
+            padding.
+        :param bearing: The rotation from north, in degrees. Without it, the
+            map's.
+        :param pitch: The tilt toward the horizon, in degrees. Without it, the
+            map's.
+        :param max_zoom: The highest zoom that the fit may choose, as for an area
+            too small to fill the view. Without it, the map's maximum zoom.
+        :param duration_ms: How long the change takes, in milliseconds.
+        :param velocity: The average speed of a :attr:`fly
+            <mln.camera.CameraUpdateMode.FLY>`, in screens per second. A
+            ``duration`` overrides it.
+        :param min_zoom: The zoom level at the peak of a :attr:`fly
+            <mln.camera.CameraUpdateMode.FLY>`.
+        :param max_duration_ms: The longest a :attr:`fly
+            <mln.camera.CameraUpdateMode.FLY>` may take, in milliseconds. A fly
+            whose duration, set or derived from the ``velocity``, is longer moves
+            the camera at once instead, and so does one too slow for the library
+            to time, without it. Other changes ignore it.
+        :param easing: The timing curve of the change.
+        :param transition_id: An ID that
+            :meth:`~mln.maps.Map.cancel_camera_transitions_with_id` cancels the
+            change by. Several changes can share one.
+        :raises ~mln.errors.InvalidArgumentError: when there are no coordinates,
+            one isn't on the globe, or a part of the fit or the animation is out
+            of range.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.InvalidArgumentError: when the padding and margin
+            leave no room for the area. The camera doesn't move.
+        """
+
+    def fit_camera_to_geometry(
+        self,
+        geometry: Json,
+        mode: CameraUpdateMode,
+        *,
+        margin: EdgeInsets | None = None,
+        padding: EdgeInsets | None = None,
+        bearing: float | None = None,
+        pitch: float | None = None,
+        max_zoom: float | None = None,
+        duration_ms: float | None = None,
+        velocity: float | None = None,
+        min_zoom: float | None = None,
+        max_duration_ms: float | None = None,
+        easing: UnitBezier | None = None,
+        transition_id: int | None = None,
+    ) -> Awaitable[CameraTransitionEnd]:
+        """Moves the camera to fit a GeoJSON geometry in the map's view, as
+        :meth:`~mln.maps.Map.fit_camera_to_lat_lng_bounds` does.
+
+        The geometry is a GeoJSON geometry object with at least one coordinate,
+        not a feature.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :param margin: Space to leave between the area and each edge of the padded
+            view. Without it, none. An uneven margin moves the area off the
+            camera's center.
+        :param padding: The camera's padding. Without it, the camera keeps the
+            padding that the map's camera animations head for, or else the map's
+            padding.
+        :param bearing: The rotation from north, in degrees. Without it, the
+            map's.
+        :param pitch: The tilt toward the horizon, in degrees. Without it, the
+            map's.
+        :param max_zoom: The highest zoom that the fit may choose, as for an area
+            too small to fill the view. Without it, the map's maximum zoom.
+        :param duration_ms: How long the change takes, in milliseconds.
+        :param velocity: The average speed of a :attr:`fly
+            <mln.camera.CameraUpdateMode.FLY>`, in screens per second. A
+            ``duration`` overrides it.
+        :param min_zoom: The zoom level at the peak of a :attr:`fly
+            <mln.camera.CameraUpdateMode.FLY>`.
+        :param max_duration_ms: The longest a :attr:`fly
+            <mln.camera.CameraUpdateMode.FLY>` may take, in milliseconds. A fly
+            whose duration, set or derived from the ``velocity``, is longer moves
+            the camera at once instead, and so does one too slow for the library
+            to time, without it. Other changes ignore it.
+        :param easing: The timing curve of the change.
+        :param transition_id: An ID that
+            :meth:`~mln.maps.Map.cancel_camera_transitions_with_id` cancels the
+            change by. Several changes can share one.
+        :raises ~mln.errors.InvalidArgumentError: when the geometry isn't a
+            GeoJSON geometry with a coordinate, or a part of the fit or the
+            animation is out of range.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.InvalidArgumentError: when the padding and margin
+            leave no room for the area. The camera doesn't move.
+        """
+
+    async def lat_lng_bounds_for_camera(
+        self,
+        *,
+        center: LatLng | None = None,
+        center_altitude: float | None = None,
+        padding: EdgeInsets | None = None,
+        anchor: ScreenPoint | None = None,
+        zoom: float | None = None,
+        bearing: float | None = None,
+        pitch: float | None = None,
+        roll: float | None = None,
+        field_of_view: float | None = None,
+    ) -> LatLngBounds:
+        """Computes the area that the map would show with a camera.
+
+        Camera fields that the options leave out come from the map's camera. The
+        longitudes can fall outside -180 to 180, so a view across the antimeridian
+        gives one continuous range.
+
+        :param center_altitude: The altitude of the center, in meters above sea
+            level.
+        :param padding: Insets from the map's edges. The camera centers within the
+            rest.
+        :param anchor: The screen point that a change to the zoom, bearing, or
+            pitch keeps in place. A ``center`` overrides it.
+        :param bearing: The rotation from north, in degrees.
+        :param pitch: The tilt toward the horizon, in degrees. 0 looks straight
+            down.
+        :param roll: The roll, in degrees.
+        :param field_of_view: The vertical field of view, in degrees.
+        :raises ~mln.errors.InvalidArgumentError: when a part of the camera is out
+            of range.
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def set_bounds(
+        self,
+        *,
+        bounds: LatLngBounds | None = None,
+        min_zoom: float | None = None,
+        max_zoom: float | None = None,
+        min_pitch: float | None = None,
+        max_pitch: float | None = None,
+        unbounded: bool | None = None,
+    ) -> Awaitable[MapUpdate]:
+        """Limits the camera's center to an area, and its zoom and pitch to ranges.
+
+        Limits that the options leave out keep their values. When the camera is
+        outside the new limits, it moves inside them.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :param bounds: The area that the camera's center stays within.
+        :param min_pitch: The lowest pitch, in degrees.
+        :param max_pitch: The highest pitch, in degrees.
+        :param unbounded: Whether to remove the area that limits the camera's
+            center, which can't be combined with :meth:`bounds
+            <mln.maps.Map.set_bounds>`. False changes nothing.
+        :raises ~mln.errors.InvalidArgumentError: when the options both set and
+            remove the bounds, a number isn't finite, or a minimum is above its
+            maximum.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.InvalidArgumentError: , changing nothing, when the
+            minimum zoom would be above the maximum zoom, the minimum pitch above
+            the maximum pitch, or the maximum zoom below the lowest zoom that the
+            map can show at its size.
+        """
+
+    def set_free_camera_options(
+        self,
+        *,
+        position: Vec3 | None = None,
+        orientation: Quaternion | None = None,
+    ) -> Awaitable[MapUpdate]:
+        """Places the camera at a position and orientation in space.
+
+        The map adjusts them to a camera that it can show. It stops the running
+        camera animations first, which end as
+        :attr:`cancelled <mln.camera.CameraTransitionOutcome.CANCELLED>`.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :param position: The camera's position in the map's world, which is 1
+            wide: (0, 0) is its northwest corner and (1, 1) its southeast corner.
+            ``z`` is the altitude in the same units. On a Mercator map these are
+            Web Mercator units. When the map's style projection is a registered
+            one, such as ``identity``, they are that projection's, as a frame's
+            world coordinates are: (0, 0) is the top-left corner of its tile
+            0/0/0, (1, 1) is its bottom-right corner, and ``z`` counts the
+            projection's units as meters.
+        :param orientation: The camera's rotation from looking straight down with
+            north at the top of the screen.
+        :raises ~mln.errors.InvalidArgumentError: when the position isn't finite,
+            or the orientation isn't finite or has no length.
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def set_projection_mode(
+        self,
+        *,
+        axonometric: bool | None = None,
+        x_skew: float | None = None,
+        y_skew: float | None = None,
+    ) -> Awaitable[MapUpdate]:
+        """Sets whether the map draws in perspective or axonometric projection, and
+        how much it skews the view.
+
+        Settings that the options leave out keep their values.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :param axonometric: Whether the map draws without perspective.
+        :raises ~mln.errors.InvalidArgumentError: when a skew isn't finite.
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
     async def __aenter__(self) -> Self:
         """Returns the map."""
 
@@ -673,6 +1658,327 @@ class Map:
         When the block raised, a release that fails disposes of the map instead,
         so that the block's exception propagates.
         """
+
+class TileLodMode(enum.IntEnum):
+    """How the map picks the level of detail of its tiles."""
+
+    DEFAULT = 0
+    """Uses the most detail at the center of the screen."""
+    DISTANCE = 1
+    """Uses the most detail closest to the camera."""
+
+@dataclass(frozen=True, slots=True)
+class MapTileSettings:
+    """All the settings for how a map picks the tiles to load, as `MapTileOptions`
+    sets them.
+    """
+
+    prefetch_zoom_delta: int
+    """How many zoom levels lower the map also loads tiles for."""
+    lod_min_radius: float
+    """The radius around the view point, in tiles, that keeps full detail."""
+    lod_scale: float
+    """Scales the distance to the view point."""
+    lod_pitch_threshold: float
+    """The pitch, in degrees, above which the map lowers the detail."""
+    lod_zoom_shift: float
+    """Zoom levels to add for picking the detail."""
+    lod_mode: TileLodMode
+
+@dataclass(frozen=True, slots=True)
+class CameraBounds:
+    """All the limits on a map's camera, as `BoundOptions` sets them."""
+
+    bounds: LatLngBounds
+    """The area that the camera's center stays within, which covers the whole world
+    when the camera is :attr:`unbounded <mln.maps.CameraBounds.unbounded>`.
+    """
+    unbounded: bool
+    """Whether no area limits the camera's center."""
+    min_zoom: float
+    max_zoom: float
+    min_pitch: float
+    """The lowest pitch, in degrees."""
+    max_pitch: float
+    """The highest pitch, in degrees."""
+
+@dataclass(frozen=True, slots=True)
+class FreeCamera:
+    """A map camera's whole position and orientation in three dimensions, as
+    `FreeCameraOptions` sets them.
+    """
+
+    position: Vec3
+    orientation: Quaternion
+
+@dataclass(frozen=True, slots=True)
+class MapSnapshot:
+    """A map's state, as :meth:`~mln.maps.Map.get_snapshot` reads it."""
+
+    generation: int
+    """Grows with each change to the map's state."""
+    fully_loaded: bool
+    """Whether the style and every resource that the view needs have loaded."""
+    gesture_in_progress: bool
+    """Whether a gesture recognizer's gesture, or the glide and snap after it, moves
+    the camera.
+    """
+    transition_in_progress: bool
+    """Whether a camera change is still animating."""
+    event_mask: RuntimeEvents
+    """The events that the map reports."""
+    latest_render_update_generation: int
+    """Counts the render updates that the map has made for its render session."""
+    tile: MapTileSettings
+    bounds: CameraBounds
+    free_camera: FreeCamera
+    view: MapView
+    globe_rendering: bool
+    """Whether the map draws as a globe, alone or blending into Mercator."""
+
+@dataclass(frozen=True, slots=True)
+class StringFeatureId:
+    value: str
+
+@dataclass(frozen=True, slots=True)
+class UnsignedIntegerFeatureId:
+    value: int
+
+@dataclass(frozen=True, slots=True)
+class SignedIntegerFeatureId:
+    value: int
+
+@dataclass(frozen=True, slots=True)
+class NumberFeatureId:
+    """A finite number."""
+
+    value: float
+
+type FeatureId = (
+    StringFeatureId
+    | UnsignedIntegerFeatureId
+    | SignedIntegerFeatureId
+    | NumberFeatureId
+)
+"""The ID of a feature in a source, as the source's data gives it.
+
+The map compares feature IDs as text. A number names the same feature as the
+string of its shortest decimal form, so 7, 7.0, and "7" name one feature.
+
+- :class:`StringFeatureId`:
+- :class:`UnsignedIntegerFeatureId`:
+- :class:`SignedIntegerFeatureId`:
+- :class:`NumberFeatureId`: A finite number.
+"""
+
+@dataclass(frozen=True, slots=True)
+class FeatureStateSelector:
+    """The features whose state to set, read, or remove."""
+
+    source_id: str
+    source_layer_id: str | None
+    """The source layer, for a vector source. Other sources have none."""
+    feature_id: FeatureId | None
+    """The feature's ID. Setting or reading state needs it. Without it,
+    :meth:`~mln.maps.Map.remove_feature_state` removes the state of every feature
+    in the source layer.
+    """
+    state_key: str | None
+    """The one key that :meth:`~mln.maps.Map.remove_feature_state` removes, which
+    needs a :attr:`feature ID <mln.maps.FeatureStateSelector.feature_id>`. Without
+    it, it removes every key.
+    """
+
+# ---- mln.projection ----
+
+"""Convert between coordinates, screen points, and projected meters."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import final
+
+from mln.maps import Camera, EdgeInsets, LatLng, Map, MapView, ScreenPoint
+
+__all__ = [
+    "MapProjection",
+    "ProjectedMeters",
+    "lat_lng_for_projected_meters",
+    "projected_meters_for_lat_lng",
+]
+
+@dataclass(frozen=True, slots=True)
+class ProjectedMeters:
+    """A point in the Web Mercator projection, in meters."""
+
+    northing: float
+    easting: float
+
+@final
+class MapProjection:
+    """Converts coordinates as a map does, for one view of it.
+
+    Over terrain, coordinates convert on the ground that the map drew. The
+    projection doesn't follow the map, so create a new one after the map's view or
+    terrain changes.
+    """
+
+    def __init__(self, for_map: Map, *, view: MapView | None = None) -> None:
+        """Creates a projection for a view of a map, such as a frame's, or for the
+        map's current view without one.
+
+        A view doesn't record a registered projection, so a projection of a view
+        converts in the view's :attr:`projection <mln.maps.MapView.projection>`,
+        Mercator or a globe, unless the map draws in a registered projection now,
+        which it converts in instead.
+
+        :raises ~mln.errors.InvalidArgumentError: when a part of the view is out
+            of range.
+        :raises ~mln.errors.StateError: until the map is ready, or when it was
+            released.
+        """
+
+    def get_camera(self) -> Camera:
+        """Reads the projection's camera."""
+
+    def set_camera(
+        self,
+        *,
+        center: LatLng | None = None,
+        center_altitude: float | None = None,
+        padding: EdgeInsets | None = None,
+        anchor: ScreenPoint | None = None,
+        zoom: float | None = None,
+        bearing: float | None = None,
+        pitch: float | None = None,
+        roll: float | None = None,
+        field_of_view: float | None = None,
+    ) -> None:
+        """Moves the projection's camera, without changing the map.
+
+        Camera fields that the options leave out keep their values. The style's
+        projection stays as the view had it, even at another zoom.
+
+        :param center_altitude: The altitude of the center, in meters above sea
+            level.
+        :param padding: Insets from the map's edges. The camera centers within the
+            rest.
+        :param anchor: The screen point that a change to the zoom, bearing, or
+            pitch keeps in place. A ``center`` overrides it.
+        :param bearing: The rotation from north, in degrees.
+        :param pitch: The tilt toward the horizon, in degrees. 0 looks straight
+            down.
+        :param roll: The roll, in degrees.
+        :param field_of_view: The vertical field of view, in degrees.
+        :raises ~mln.errors.InvalidArgumentError: when a part of the camera is out
+            of range.
+        """
+
+    def pixel_for_lat_lng(self, coordinate: LatLng) -> ScreenPoint:
+        """Finds the screen point of a coordinate.
+
+        The point is in the copy of the world nearest the camera's center. On a
+        globe, a coordinate on the far side also gets a point;
+        :meth:`~mln.projection.MapProjection.is_location_occluded` says whether
+        the globe hides it.
+
+        :raises ~mln.errors.InvalidArgumentError: when the coordinate isn't on the
+            globe.
+        """
+
+    def is_location_occluded(self, coordinate: LatLng) -> bool:
+        """Reports whether the globe hides a coordinate from the camera.
+
+        Mercator hides nothing, so this reports false unless the view's style
+        projection draws a globe.
+
+        :raises ~mln.errors.InvalidArgumentError: when the coordinate isn't on the
+            globe.
+        """
+
+    def lat_lng_for_pixel(self, point: ScreenPoint) -> LatLng:
+        """Finds the coordinate at a screen point.
+
+        The longitude stays between -180 and 180.
+
+        :raises ~mln.errors.InvalidArgumentError: when the point isn't finite.
+        """
+
+    def lat_lng_for_pixel_unwrapped(self, point: ScreenPoint) -> LatLng:
+        """Finds the coordinate at a screen point, without wrapping its longitude.
+
+        The longitude can fall outside -180 to 180, to show which copy of the
+        world the point is in.
+
+        :raises ~mln.errors.InvalidArgumentError: when the point isn't finite.
+        """
+
+    def pixels_for_lat_lngs(
+        self,
+        coordinates: Sequence[LatLng],
+    ) -> Sequence[ScreenPoint]:
+        """Finds the screen points of several coordinates, as
+        :meth:``pixel_for_lat_lng` <mln.projection.MapProjection.pixel_for_lat_lng>`
+        does.
+
+        :raises ~mln.errors.InvalidArgumentError: when a coordinate isn't on the
+            globe.
+        """
+
+    def lat_lngs_for_pixels(self, points: Sequence[ScreenPoint]) -> Sequence[LatLng]:
+        """Finds the coordinates at several screen points, as
+        :meth:``lat_lng_for_pixel` <mln.projection.MapProjection.lat_lng_for_pixel>`
+        does.
+
+        :raises ~mln.errors.InvalidArgumentError: when a point isn't finite.
+        """
+
+    def lat_lngs_for_pixels_unwrapped(
+        self,
+        points: Sequence[ScreenPoint],
+    ) -> Sequence[LatLng]:
+        """Finds the coordinates at several screen points, as
+        :meth:`~mln.projection.MapProjection.lat_lng_for_pixel_unwrapped` does.
+
+        :raises ~mln.errors.InvalidArgumentError: when a point isn't finite.
+        """
+
+    def get_terrain_elevation(self, coordinate: LatLng) -> float | None:
+        """Reads the height of the terrain that the map drew at a coordinate, in
+        meters above sea level with the terrain's exaggeration, or none where the
+        map drew no terrain.
+
+        :raises ~mln.errors.InvalidArgumentError: when the coordinate isn't on the
+            globe.
+        """
+
+    def meters_per_pixel_at_latitude(self, latitude: float) -> float:
+        """Computes how many meters one screen pixel covers at ``latitude``, at the
+        projection's zoom.
+
+        The result ignores the camera's pitch.
+
+        When the map's style projection is a registered one, such as ``identity``,
+        a pixel can cover more meters in one direction than in another. The result
+        is then the meters that a pixel covers from left to right on the screen,
+        at ``latitude`` on the longitude of the camera's center, which a scale bar
+        or an accuracy circle there measures with.
+
+        :raises ~mln.errors.InvalidArgumentError: when the latitude isn't from -90
+            to 90.
+        """
+
+def projected_meters_for_lat_lng(coordinate: LatLng) -> ProjectedMeters:
+    """Converts a coordinate to meters in the Web Mercator projection.
+
+    :raises ~mln.errors.InvalidArgumentError: when the coordinate isn't on the
+        globe.
+    """
+
+def lat_lng_for_projected_meters(meters: ProjectedMeters) -> LatLng:
+    """Converts meters in the Web Mercator projection to a coordinate.
+
+    :raises ~mln.errors.InvalidArgumentError: when the meters aren't finite.
+    """
 
 # ---- mln.registry ----
 

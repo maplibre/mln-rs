@@ -3,9 +3,11 @@
 //! The binding surface's modules in Python's terms, from ffi/runtime/api.json.
 
 pub(crate) mod errors;
+pub(crate) mod camera;
 pub(crate) mod gpu_device;
 pub(crate) mod logging;
 pub(crate) mod map;
+pub(crate) mod projection;
 pub(crate) mod registry;
 pub(crate) mod render_session;
 pub(crate) mod runtime;
@@ -17,9 +19,11 @@ use pyo3::prelude::*;
 /// Adds each module's classes and functions to the extension module, as
 /// a submodule of its own.
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    camera::register(module)?;
     gpu_device::register(module)?;
     logging::register(module)?;
     map::register(module)?;
+    projection::register(module)?;
     registry::register(module)?;
     render_session::register(module)?;
     runtime::register(module)?;
