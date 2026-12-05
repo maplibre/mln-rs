@@ -29,6 +29,16 @@ android {
         cmake { path = file("src/main/cpp/CMakeLists.txt") }
     }
 
+    packaging {
+        jniLibs {
+            // Flutter's debug engine ships Vulkan's validation layer for
+            // Impeller. Android's loader then layers it under the map's
+            // Vulkan device too, where it crashes the emulator's driver
+            // naming objects.
+            excludes += "**/libVkLayer_khronos_validation.so"
+        }
+    }
+
     buildTypes {
         release {
             // An example, so its release build signs with the debug key to install anywhere.
