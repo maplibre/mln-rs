@@ -5709,6 +5709,62 @@
       ]
     },
     {
+      "id": "crs_point",
+      "module": "projection",
+      "rust": "projection::CrsPoint",
+      "c": {
+        "name": "mln_crs_point",
+        "receiver": "point"
+      },
+      "doc": {
+        "summary": "A point in a coordinate reference system's planar coordinates."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "x",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "y",
+          "type": {
+            "prim": "f64"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crs_bounds",
+      "module": "projection",
+      "rust": "projection::CrsBounds",
+      "c": {
+        "name": "mln_crs_bounds",
+        "receiver": "bounds"
+      },
+      "doc": {
+        "summary": "An axis-aligned rectangle in a coordinate reference system's planar coordinates, from its least `x` and `y` to its greatest, with `y` growing north."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "min",
+          "type": {
+            "ref": "crs_point"
+          }
+        },
+        {
+          "name": "max",
+          "type": {
+            "ref": "crs_point"
+          }
+        }
+      ]
+    },
+    {
       "id": "map_projection",
       "module": "projection",
       "rust": "projection::MapProjection",

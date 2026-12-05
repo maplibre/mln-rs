@@ -949,6 +949,16 @@ pub const ProjectedMeters = struct {
     pub fn toC(self: ProjectedMeters) c.mln_projected_meters;
     pub fn fromC(raw: c.mln_projected_meters) ProjectedMeters;
 };
+pub const CrsPoint = struct {
+    x: f64,
+    y: f64,
+    pub fn toC(self: CrsPoint) c.mln_crs_point;
+};
+pub const CrsBounds = struct {
+    min: CrsPoint,
+    max: CrsPoint,
+    pub fn toC(self: CrsBounds) c.mln_crs_bounds;
+};
 pub const MapProjection = struct {
     handle: c.mln_map_projection,
     pub fn create(for_map: Map, view: ?MapView, diagnostic: ?*Diagnostic) Error!MapProjection;

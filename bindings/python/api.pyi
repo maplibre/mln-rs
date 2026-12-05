@@ -3691,6 +3691,8 @@ from typing import final
 from mln.maps import Camera, EdgeInsets, LatLng, Map, MapView, ScreenPoint
 
 __all__ = [
+    "CrsBounds",
+    "CrsPoint",
     "MapProjection",
     "ProjectedMeters",
     "lat_lng_for_projected_meters",
@@ -3703,6 +3705,23 @@ class ProjectedMeters:
 
     northing: float
     easting: float
+
+@dataclass(frozen=True, slots=True)
+class CrsPoint:
+    """A point in a coordinate reference system's planar coordinates."""
+
+    x: float
+    y: float
+
+@dataclass(frozen=True, slots=True)
+class CrsBounds:
+    """An axis-aligned rectangle in a coordinate reference system's planar
+    coordinates, from its least ``x`` and ``y`` to its greatest, with ``y``
+    growing north.
+    """
+
+    min: CrsPoint
+    max: CrsPoint
 
 @final
 class MapProjection:

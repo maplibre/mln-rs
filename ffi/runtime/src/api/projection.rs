@@ -20,6 +20,24 @@ pub struct ProjectedMeters {
     pub easting: f64,
 }
 
+/// A point in a coordinate reference system's planar coordinates.
+#[ffi::record]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CrsPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// An axis-aligned rectangle in a coordinate reference system's planar
+/// coordinates, from its least `x` and `y` to its greatest, with `y` growing
+/// north.
+#[ffi::record]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CrsBounds {
+    pub min: CrsPoint,
+    pub max: CrsPoint,
+}
+
 /// Converts coordinates as a map does, for one view of it.
 ///
 /// Over terrain, coordinates convert on the ground that the map drew. The
