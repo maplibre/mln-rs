@@ -5,6 +5,10 @@
 // desktop Hermes host, run it.
 
 import "./runtime/dispose.ts";
+// The class of the streams that the native module makes registers as its
+// module loads, which Metro's inlined requires would put off until the app
+// names `Stream`.
+import "./runtime/stream.ts";
 import { MapLibreError } from "./generated/errors.ts";
 import { bind, type Module } from "./runtime/native.ts";
 import { create } from "./runtime/object.ts";
